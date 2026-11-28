@@ -18,7 +18,7 @@ a `double`, and the kernel is bounded to the bitmap dimensions.
 `tests/suites/557-canvas-shadow-blur-gaussian.cpp` checks a one-pixel impulse at
 σ=1 (shadowBlur 2): alpha 41 at the centre, 25 axially, 15 diagonally and 5 two
 pixels away. It also checks σ=0.5 (shadowBlur 1): 158 at the centre, 21
-axially and 3 diagonally. The suite passed as part of `make -j2 test` (**592
+axially and 3 diagonally. The suite passed as part of `make -j2 test` (**593
 engine suites**, plus **114/114** cross-origin checks).
 
 **Still open:** the shadow's capture and blur buffers are canvas-sized rather

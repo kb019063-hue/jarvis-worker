@@ -56,12 +56,13 @@ half-value mapping from the former rounded three-box approximation.
   mutations, **2,400** media cases, **5,009** CSS Color inputs, and **2,000**
   Brotli mutations, all with 0 findings. `make deep`: **1,332** runs over
   **465** pages, 0 failures.
-- Full `make asan` did not complete: it timed out after 30 minutes while
-  compiling `tests/test_suite.cpp`. On the merged tree, `make asan-build`
-  passed; rebuilding `build-asan/test_suite` with `-g0` allowed the Phase 557
-  suite to pass under AddressSanitizer and UndefinedBehaviorSanitizer (**1/1**).
-  No full sanitizer-suite pass is claimed.
-- `python3 tools/ci/check_suites.py`: **202** standalone suite files passed
+- `make asan-build` passed on the latest tree. A full `make asan` did not
+  complete: its unit-test process was killed while running
+  `deep_nesting_never_exhausts_the_native_stack`; no full sanitizer-suite pass
+  is claimed. Rebuilding `build-asan/test_suite` with `-g0` and running the
+  isolated Phase 557 suite passed under AddressSanitizer and
+  UndefinedBehaviorSanitizer (**1/1**).
+- `python3 tools/ci/check_suites.py`: **203** standalone suite files passed
   the one-file shape check; `python3 tools/ci/check_docs.py`,
   `python3 tools/ci/check_rows.py`, `make check-numbers`, and `git diff --check`
   passed. The README suite count is intentionally left for the landing session.

@@ -32,9 +32,12 @@ half-value mapping from the former rounded three-box approximation.
 
 ## Verification
 
-- `make -j2 test`: all **585 engine test suites** passed; the cross-origin
+- `make -j2 test`: all **592 engine test suites** passed; the cross-origin
   Window/Location/MessageChannel suite passed **114 checks** with 0 failures.
-  The isolated Phase 557 suite also passed under ASan/UBSan (**1/1**).
+  `ASAN_OPTIONS=detect_leaks=0 LITEBIRD_SUITE_SHARD=1/3
+  LITEBIRD_SUITE_CUTS=canvas_shadow_blur_uses_gaussian_weights_and_fractional_sigma,the_bytecode_vm_returns_through_finalizers_and_outer_loops
+  ./build-asan/test_suite` passed the isolated Phase 557 suite under ASan/UBSan
+  (**1/1**).
 - `make render-conformance`: **67/68** render pages matched (the remaining
   AVIF decoder case is the recorded known failure), body-origin **41/41**,
   Canvas `toDataURL` **45,016/45,016**.
@@ -53,12 +56,13 @@ half-value mapping from the former rounded three-box approximation.
   mutations, **2,400** media cases, **5,009** CSS Color inputs, and **2,000**
   Brotli mutations, all with 0 findings. `make deep`: **1,332** runs over
   **465** pages, 0 failures.
-- `make asan-build` passed. Full `make asan` did not complete: it timed out
-  after 30 minutes while compiling `tests/test_suite.cpp`. Rebuilding the test
-  binary with debug information disabled allowed the Phase 557 suite to pass
-  under AddressSanitizer and UndefinedBehaviorSanitizer; no full sanitizer
-  suite pass is claimed.
-- `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py`,
+- Full `make asan` did not complete: it timed out after 30 minutes while
+  compiling `tests/test_suite.cpp`. On the merged tree, `make asan-build`
+  passed; rebuilding `build-asan/test_suite` with `-g0` allowed the Phase 557
+  suite to pass under AddressSanitizer and UndefinedBehaviorSanitizer (**1/1**).
+  No full sanitizer-suite pass is claimed.
+- `python3 tools/ci/check_suites.py`: **202** standalone suite files passed
+  the one-file shape check; `python3 tools/ci/check_docs.py`,
   `python3 tools/ci/check_rows.py`, `make check-numbers`, and `git diff --check`
   passed. The README suite count is intentionally left for the landing session.
 

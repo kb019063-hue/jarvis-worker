@@ -94,6 +94,7 @@ JsInterpreter::JsInterpreter(std::shared_ptr<Document> doc)
         // "Active scopes" in JsEval.cpp); the global scope is always live.
         if (m_global_env) m_global_env->collect_roots(roots);
         roots.push_back(&m_global_object);
+        roots.push_back(&m_generator_proto);
         for (auto& [k, v] : m_vm.globals()) roots.push_back(&v);
 
         // A coroutine (async function) parked mid-body, or any frame currently
@@ -1166,8 +1167,22 @@ void JsInterpreter::init_language_builtins() {
                 params += js_to_string(args[i]);
             }
         }
+        JsValue this_val;
+        JsValue callee;
+        const JsValue* new_target = nullptr;
+        bool is_construct = false;
+        JsValue::take_call_context(this_val, is_construct, &callee, &new_target);
         try {
-            return run("(function anonymous(" + params + "\n) {\n" + body + "\n})");
+            JsValue fn = run("(function anonymous(" + params + "\n) {\n" + body + "\n})");
+            if (new_target && new_target->is_function() && new_target->identity() != callee.identity()) {
+                JsValue target_proto = new_target->get_property("prototype");
+                if (target_proto.is_object_like()) {
+                    if (JsObject* cell = fn.property_cell(/*create=*/true)) {
+                        cell->prototype = target_proto.as_prototype();
+                    }
+                }
+            }
+            return fn;
         } catch (const JsSyntaxError& error) {
             js_throw_error(JsErrorKind::SyntaxError, error.what());
         }
@@ -1181,31 +1196,91 @@ void JsInterpreter::init_language_builtins() {
     // `[object GeneratorFunction]` and `[object AsyncFunction]`; `object_tag`
     // asks for @@toStringTag before its built-in "Function" now, because a
     // function is not always an ordinary one.
-    struct Kind { JsObject* proto; const char* tag; };
-    for (const Kind& kind : {Kind{m_realm->generator_function_proto, "GeneratorFunction"},
-                             Kind{m_realm->async_function_proto, "AsyncFunction"}}) {
-        JsValue proto = JsValue::make_object(kind.proto);
-        // The tag is symbol-keyed and neither writable nor enumerable, but
-        // configurable — Node's descriptor exactly.
-        proto.define_property("@@toStringTag", JsValue::make_string(kind.tag), PropertyMap::Configurable);
-        proto.define_property("Symbol.toStringTag", JsValue::make_string(kind.tag), PropertyMap::Configurable);
-        // The constructor is not a global (Node: `typeof AsyncFunction` is
-        // "undefined"), but each prototype has one, with one parameter: the
-        // function's body.
-        JsValue ctor = js_make_native(kind.tag, 1, [](const std::vector<JsValue>&) {
+    {
+        JsValue proto = JsValue::make_object(m_realm->generator_function_proto);
+        // §27.3.3.2: %GeneratorPrototype% inherits from %IteratorPrototype%,
+        // carries `constructor`, `next`, `return`, `throw`, and @@toStringTag.
+        JsObject* gen = Heap::default_heap().allocate_object();
+        gen->prototype = m_realm->iterator_proto;
+        m_generator_proto = JsValue::make_object(gen);
+        m_generator_proto.define_property("constructor", proto, PropertyMap::Configurable);
+        js_define_method(m_generator_proto, "next", 1, &JsInterpreter::generator_next);
+        js_define_method(m_generator_proto, "return", 1, &JsInterpreter::generator_return);
+        js_define_method(m_generator_proto, "throw", 1, &JsInterpreter::generator_throw);
+        m_generator_proto.define_property("@@toStringTag", JsValue::make_string("Generator"),
+                                          PropertyMap::Configurable);
+
+        // The constructor is not a global (`typeof GeneratorFunction === "undefined"`),
+        // inherits from %Function%, and compiles dynamic generator functions.
+        JsValue gen_ctor = js_make_native("GeneratorFunction", 1, [this](const std::vector<JsValue>& args) {
+            std::string params;
+            std::string body;
+            for (size_t i = 0; i < args.size(); ++i) {
+                if (i + 1 == args.size()) {
+                    body = js_to_string(args[i]);
+                } else {
+                    if (!params.empty()) params += ",";
+                    params += js_to_string(args[i]);
+                }
+            }
+            JsValue this_val;
+            JsValue callee;
+            const JsValue* new_target = nullptr;
+            bool is_construct = false;
+            JsValue::take_call_context(this_val, is_construct, &callee, &new_target);
+
+            auto parse_single_fn = [&](const std::string& src) {
+                auto text = std::make_shared<const std::string>(src);
+                JsLexer lexer(*text);
+                auto tokens = lexer.tokenize_all();
+                JsParser parser(std::move(tokens), text);
+                auto program = parser.parse_program();
+                if (program->statements.size() != 1 || program->statements[0]->kind != NodeKind::ExprStmt) {
+                    js_throw_error(JsErrorKind::SyntaxError, "Invalid dynamic GeneratorFunction syntax");
+                }
+                const auto* es = static_cast<const ExprStmt*>(program->statements[0].get());
+                if (!es->expression || es->expression->kind != NodeKind::Function) {
+                    js_throw_error(JsErrorKind::SyntaxError, "Invalid dynamic GeneratorFunction syntax");
+                }
+            };
+
+            try {
+                if (args.size() > 1) parse_single_fn("(function* anonymous(" + params + "\n) {})");
+                parse_single_fn("(function* anonymous() {\n" + body + "\n})");
+                const std::string full = "(function* anonymous(" + params + "\n) {\n" + body + "\n})";
+                parse_single_fn(full);
+                JsValue fn = run(full);
+                if (new_target && new_target->is_function() && new_target->identity() != callee.identity()) {
+                    JsValue target_proto = new_target->get_property("prototype");
+                    if (target_proto.is_object_like()) {
+                        if (JsObject* cell = fn.property_cell(/*create=*/true)) {
+                            cell->prototype = target_proto.as_prototype();
+                        }
+                    }
+                }
+                return fn;
+            } catch (const JsSyntaxError& error) {
+                js_throw_error(JsErrorKind::SyntaxError, error.what());
+            }
+        });
+        if (JsObject* ctor_cell = gen_ctor.function_cell()) {
+            ctor_cell->prototype = function_ctor.as_prototype();
+        }
+        gen_ctor.define_property("prototype", proto, 0);
+        proto.define_property("prototype", m_generator_proto, PropertyMap::Configurable);
+        proto.define_property("constructor", gen_ctor, PropertyMap::Configurable);
+        proto.define_property("@@toStringTag", JsValue::make_string("GeneratorFunction"), PropertyMap::Configurable);
+    }
+
+    {
+        JsValue proto = JsValue::make_object(m_realm->async_function_proto);
+        proto.define_property("@@toStringTag", JsValue::make_string("AsyncFunction"), PropertyMap::Configurable);
+        proto.define_property("Symbol.toStringTag", JsValue::make_string("AsyncFunction"), PropertyMap::Configurable);
+        JsValue ctor = js_make_native("AsyncFunction", 1, [](const std::vector<JsValue>&) {
             return JsValue::make_undefined();
         });
         ctor.define_property("prototype", proto, 0);
         proto.define_property("constructor", ctor, PropertyMap::Configurable | PropertyMap::Writable);
-        if (kind.proto == m_realm->generator_function_proto) {
-            // §27.3.3.2: the generator kind's prototype is itself a prototype
-            // for the objects a generator function makes, tagged "Generator".
-            JsObject* gen = Heap::default_heap().allocate_object();
-            gen->prototype = m_realm->object_proto;
-            JsValue instance = JsValue::make_object(gen);
-            instance.define_property("@@toStringTag", JsValue::make_string("Generator"), 0);
-            proto.define_property("prototype", instance, 0);
-        }
     }
 
     // The poison pill: `caller` and `arguments` are a pair of throwing

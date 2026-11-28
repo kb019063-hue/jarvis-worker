@@ -77,7 +77,7 @@ its exact result assertion. Restoring the fix makes the isolated suite pass.
 ## Verification
 
 * the Phase 556 suite passes alone after the mutation is restored;
-* the final merged-tree normal and ASan+UBSan unit runs pass **593/593** engine
+* the final merged-tree normal and ASan+UBSan unit runs pass **594/594** engine
   suites and 114/114 cross-origin checks;
 * normal conformance passes 1,973/1,973 HTML tree-construction, 1,154/1,158 JS,
   678/678 DOM, 1,188/1,188 URL, 1,718/1,718 XML, and the listed WPT floor at

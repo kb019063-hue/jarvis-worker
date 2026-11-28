@@ -540,7 +540,7 @@ void CanvasRenderingContext2D::reset() {
     stroke_paint = JsValue();
     image_smoothing_enabled = true;
     image_smoothing_quality = "low";
-    shadow_blur = 0.0f;
+    shadow_blur = 0.0;
     shadow_color = Color(0, 0, 0, 0);
     shadow_offset_x = 0.0f;
     shadow_offset_y = 0.0f;
@@ -822,75 +822,19 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     return layout;
 }
 
-float CanvasRenderingContext2D::shadow_padding() const {
-    // A Gaussian's visible extent is about three standard deviations, and the
-    // specification maps `shadowBlur` to a standard deviation of half its value,
-    // so 1.5 times the blur is where the shadow has faded out. The offset is
-    // added because the shadow may land entirely outside the shape.
-    if (shadow_color.a == 0) return 0.0f;
-    const float reach = 1.5f * std::max(0.0f, shadow_blur);
-    return std::abs(shadow_offset_x) + std::abs(shadow_offset_y) + reach;
-}
-
 void CanvasRenderingContext2D::paint_shadow(const std::vector<uint8_t>& coverage) {
     if (!has_backing_store() || shadow_color.a == 0) return;
     const std::size_t expected = static_cast<std::size_t>(m_width) * static_cast<std::size_t>(m_height);
     if (coverage.size() != expected) return;
 
-    const int pad = static_cast<int>(std::ceil(shadow_padding())) + 1;
     const int ox = static_cast<int>(std::lround(shadow_offset_x));
     const int oy = static_cast<int>(std::lround(shadow_offset_y));
 
-    // §4.12.5.1: the blur is applied to the shape's own alpha, and the colour is
-    // the shadow colour's, not the shape's. Three box passes approximate a
-    // Gaussian well enough that the edge falls off smoothly; a single box would
-    // leave a hard step and no box at all would leave the shape's own edge.
+    // §4.12.5.1 maps `shadowBlur` to a Gaussian standard deviation of half its
+    // value. Blur only the captured shape alpha; the shadow gets its own colour
+    // below, and zero blur leaves the original sharp coverage untouched.
     std::vector<uint8_t> alpha = coverage;
-    const int radius = static_cast<int>(std::lround(shadow_blur * 0.5f));
-    if (radius > 0) {
-        auto box_pass = [this](const std::vector<uint8_t>& in, int r) {
-            std::vector<uint8_t> out(in.size(), 0);
-            const int w = m_width;
-            const int h = m_height;
-            // Horizontal, then vertical, with a running sum so the cost does
-            // not grow with the radius.
-            std::vector<uint8_t> tmp(in.size(), 0);
-            for (int y = 0; y < h; ++y) {
-                const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(w);
-                int sum = 0;
-                for (int x = -r; x <= r; ++x) {
-                    if (x >= 0 && x < w) sum += in[row + static_cast<std::size_t>(x)];
-                }
-                for (int x = 0; x < w; ++x) {
-                    tmp[row + static_cast<std::size_t>(x)] =
-                        static_cast<uint8_t>((sum + (2 * r + 1) / 2) / (2 * r + 1));
-                    const int add = x + r + 1;
-                    const int drop = x - r;
-                    if (add < w) sum += in[row + static_cast<std::size_t>(add)];
-                    if (drop >= 0) sum -= in[row + static_cast<std::size_t>(drop)];
-                }
-            }
-            for (int x = 0; x < w; ++x) {
-                int sum = 0;
-                for (int y = -r; y <= r; ++y) {
-                    if (y >= 0 && y < h) sum += tmp[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
-                                                   static_cast<std::size_t>(x)];
-                }
-                for (int y = 0; y < h; ++y) {
-                    out[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)] =
-                        static_cast<uint8_t>((sum + (2 * r + 1) / 2) / (2 * r + 1));
-                    const int add = y + r + 1;
-                    const int drop = y - r;
-                    if (add < h) sum += tmp[static_cast<std::size_t>(add) * static_cast<std::size_t>(w) +
-                                            static_cast<std::size_t>(x)];
-                    if (drop >= 0) sum -= tmp[static_cast<std::size_t>(drop) * static_cast<std::size_t>(w) +
-                                              static_cast<std::size_t>(x)];
-                }
-            }
-            return out;
-        };
-        for (int pass = 0; pass < 3; ++pass) alpha = box_pass(alpha, radius);
-    }
+    ImageFilter::blur_alpha(alpha, m_width, m_height, std::max(0.0, shadow_blur) * 0.5);
 
     // The shadow's colour never changes the shape's, and a shadow is not itself
     // shadowed: `set_pixel_safe` composites it under whatever is already there.
@@ -917,7 +861,6 @@ void CanvasRenderingContext2D::paint_shadow(const std::vector<uint8_t>& coverage
             // and the capture has already applied both once. Passing the blurred
             // value as coverage scaled it a second time and made an opaque shadow
             // of a solid shape come out at 25% (measured: 0,0,0,64).
-            (void)pad;
             Color sc = shadow_color;
             sc.a = static_cast<uint8_t>(std::clamp(
                 std::lround(static_cast<float>(shadow_color.a) * (static_cast<float>(a) / 255.0f)), 0l, 255l));
@@ -3450,9 +3393,9 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
         JsValue::make_native_function([get_ctx](const std::vector<JsValue>& args) {
             if (args.empty()) return JsValue::make_undefined();
             const double v = args[0].to_number();
-            // A negative or non-finite blur is ignored, as the specification's
-            // `[EnforceRange]`-style clamping asks.
-            if (std::isfinite(v) && v >= 0.0) get_ctx()->shadow_blur = static_cast<float>(v);
+            // A negative or non-finite blur is ignored. Keep the valid finite
+            // double intact; the Gaussian helper bounds its kernel to the canvas.
+            if (std::isfinite(v) && v >= 0.0) get_ctx()->shadow_blur = v;
             return JsValue::make_undefined();
         }),
         kAccFlags

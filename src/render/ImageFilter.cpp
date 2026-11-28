@@ -11,6 +11,93 @@ static inline uint8_t clamp_u8(float v) {
     return static_cast<uint8_t>(std::round(v));
 }
 
+namespace {
+
+struct GaussianKernel {
+    int sample_radius{0};
+    std::vector<double> weights;
+};
+
+GaussianKernel make_gaussian_kernel(int width, int height, double requested_sigma) {
+    const int max_dimension = std::max(width, height);
+    const double sigma = std::min(requested_sigma,
+                                  std::min(static_cast<double>(max_dimension),
+                                           static_cast<double>(std::numeric_limits<int>::max() / 3)));
+    const int kernel_radius = std::max(1, static_cast<int>(std::ceil(3.0 * sigma)));
+    // Offsets farther apart than the largest image dimension cannot connect
+    // two pixels in this bitmap. They still contribute to the normalization,
+    // so the area beyond the bitmap is transparent rather than edge-clamped.
+    const int sample_radius = std::min(kernel_radius, max_dimension);
+    GaussianKernel kernel;
+    kernel.sample_radius = sample_radius;
+    kernel.weights.assign(static_cast<std::size_t>(sample_radius) * 2u + 1u, 0.0);
+    double weight_sum = 0.0;
+    for (int offset = -kernel_radius; offset <= kernel_radius; ++offset) {
+        const double scaled = static_cast<double>(offset) / sigma;
+        const double weight = std::exp(-0.5 * scaled * scaled);
+        weight_sum += weight;
+        if (offset >= -sample_radius && offset <= sample_radius) {
+            kernel.weights[static_cast<std::size_t>(offset + sample_radius)] = weight;
+        }
+    }
+    for (double& weight : kernel.weights) {
+        weight /= weight_sum;
+    }
+    return kernel;
+}
+
+} // namespace
+
+void ImageFilter::blur_alpha(std::vector<uint8_t>& alpha, int width, int height, double sigma_value) {
+    if (!std::isfinite(sigma_value) || sigma_value <= 0.0 || width <= 0 || height <= 0) {
+        return;
+    }
+    const std::size_t pixel_count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    if (alpha.size() != pixel_count) {
+        return;
+    }
+
+    GaussianKernel kernel = make_gaussian_kernel(width, height, static_cast<double>(sigma_value));
+    const int sample_radius = kernel.sample_radius;
+    const std::vector<double>& weights = kernel.weights;
+    std::vector<float> horizontal(pixel_count, 0.0f);
+
+    // A coverage plane is already premultiplied alpha: convolve its scalar
+    // values directly, retaining the same full-kernel normalization and
+    // transparent-outside boundary as the colour blur.
+    for (int y = 0; y < height; ++y) {
+        const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(width);
+        for (int x = 0; x < width; ++x) {
+            const int first_x = std::max(0, x - sample_radius);
+            const int last_x = std::min(width - 1, x + sample_radius);
+            double sum = 0.0;
+            for (int source_x = first_x; source_x <= last_x; ++source_x) {
+                const int offset = source_x - x;
+                const double weight = weights[static_cast<std::size_t>(offset + sample_radius)];
+                sum += static_cast<double>(alpha[row + static_cast<std::size_t>(source_x)]) * weight;
+            }
+            horizontal[row + static_cast<std::size_t>(x)] = static_cast<float>(sum);
+        }
+    }
+
+    for (int y = 0; y < height; ++y) {
+        const int first_y = std::max(0, y - sample_radius);
+        const int last_y = std::min(height - 1, y + sample_radius);
+        for (int x = 0; x < width; ++x) {
+            double sum = 0.0;
+            for (int source_y = first_y; source_y <= last_y; ++source_y) {
+                const int offset = source_y - y;
+                const double weight = weights[static_cast<std::size_t>(offset + sample_radius)];
+                sum += static_cast<double>(horizontal[static_cast<std::size_t>(source_y) *
+                                                      static_cast<std::size_t>(width) +
+                                                      static_cast<std::size_t>(x)]) * weight;
+            }
+            alpha[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                  static_cast<std::size_t>(x)] = clamp_u8(static_cast<float>(sum));
+        }
+    }
+}
+
 void ImageFilter::blur(std::vector<Color>& pixels, int width, int height, float radius) {
     if (!std::isfinite(radius) || radius <= 0.0f || width <= 0 || height <= 0) {
         return;
@@ -21,31 +108,11 @@ void ImageFilter::blur(std::vector<Color>& pixels, int width, int height, float 
     }
 
     // CSS `blur(<length>)` uses the length as a Gaussian standard deviation.
-    // Keep the existing canvas-sized upper bound, but retain fractional sigma:
-    // rounding it first makes small blurs jump in visible steps.
-    const int max_dimension = std::max(width, height);
-    const double sigma = std::min(static_cast<double>(radius),
-                                  std::min(static_cast<double>(max_dimension),
-                                           static_cast<double>(std::numeric_limits<int>::max() / 3)));
-    const int kernel_radius = std::max(1, static_cast<int>(std::ceil(3.0 * sigma)));
-    // Offsets farther apart than the largest image dimension cannot connect
-    // two pixels in this bitmap. The omitted taps still contribute to the
-    // normalization above, so the area beyond the bitmap is transparent rather
-    // than a clamped copy of its edge.
-    const int sample_radius = std::min(kernel_radius, max_dimension);
-    std::vector<double> weights(static_cast<std::size_t>(sample_radius) * 2u + 1u, 0.0);
-    double weight_sum = 0.0;
-    for (int offset = -kernel_radius; offset <= kernel_radius; ++offset) {
-        const double scaled = static_cast<double>(offset) / sigma;
-        const double weight = std::exp(-0.5 * scaled * scaled);
-        weight_sum += weight;
-        if (offset >= -sample_radius && offset <= sample_radius) {
-            weights[static_cast<std::size_t>(offset + sample_radius)] = weight;
-        }
-    }
-    for (double& weight : weights) {
-        weight /= weight_sum;
-    }
+    // Retain fractional sigma: rounding it first makes small blurs jump in
+    // visible steps. ShadowBlur uses this same kernel with sigma = value / 2.
+    GaussianKernel kernel = make_gaussian_kernel(width, height, static_cast<double>(radius));
+    const int sample_radius = kernel.sample_radius;
+    const std::vector<double>& weights = kernel.weights;
 
     struct PremultipliedPixel {
         float red;

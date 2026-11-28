@@ -97,15 +97,13 @@ failed a different assertion of this suite.
 
 ## What is still open
 
-- **The blur is a box approximation, not a `feGaussianBlur`.** Three passes of a
-  box are close enough that the edge falls off smoothly, but not a Gaussian, and
-  `shadowBlur`'s exact mapping (the specification says half the value is the
-  standard deviation) is applied as a radius, not as a standard deviation.
+- **The box and half-value mapping issue is closed in Phase 557** ([phase](557-canvas-shadow-blur-gaussian.md), [finding](557-shadow-blur-was-a-box.md)). `paint_shadow` now blurs coverage with the shared normalized Gaussian kernel at sigma `shadowBlur / 2`, preserving fractional values; the impulse suite asserts its weights.
 - **A shadow is captured per whole canvas, not per bounding box.** The buffers
   are `width × height`; a small rectangle on a large canvas pays for the canvas.
 - **Since this finding:** Canvas `filter` arrived in Phase 406, and its
-  `blur()`/filter `drop-shadow()` kernel changed to a Gaussian in Phase 535; this
-  is separate from `shadowBlur`'s three-box approximation above.
+  `blur()`/filter `drop-shadow()` kernel changed to a Gaussian in Phase 535.
+  Phase 557 shared that normalized kernel with `shadowBlur`, while preserving
+  the property-specific sigma of half its value.
 - **Shadows on a `putImageData`** are correctly absent (that method replaces
   pixels), and nothing tests it yet.
 - **Not this row's:** shadow on `fillText` with a gradient fill, `OffscreenCanvas`,

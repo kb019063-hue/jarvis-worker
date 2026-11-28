@@ -33,6 +33,5 @@ failed: the old 3-by-3 box result was alpha 28. The existing
 Canvas integration suite now expects alpha 239, not 255, at the interior of its
 10-by-8 `blur(2px)` rectangle; its outward ramp and hard-edge control remain.
 
-The `shadowBlur` property still uses its own three-pass box approximation and
-its `shadowBlur / 2` mapping is still applied as a radius rather than a standard
-deviation. Those are separate from the `filter` blur corrected here.
+At this phase, the separate `shadowBlur` path still used three box passes and
+applied `shadowBlur / 2` as a radius. **Phase 557** ([phase](../phases/557-canvas-shadow-blur-gaussian.md), [finding](557-shadow-blur-was-a-box.md)) closes that separate issue: it shares the normalized Gaussian kernel for its coverage plane while retaining the property-specific σ of half its value.

@@ -76,12 +76,22 @@ its exact result assertion. Restoring the fix makes the isolated suite pass.
 
 ## Verification
 
-* implementation checkpoint: **585/585** engine suites;
 * the Phase 556 suite passes alone after the mutation is restored;
+* the final merged-tree normal and ASan+UBSan unit runs pass **591/591** engine
+  suites and 114/114 cross-origin checks;
+* normal conformance passes 1,973/1,973 HTML tree-construction, 1,154/1,158 JS,
+  678/678 DOM, 1,188/1,188 URL, 1,718/1,718 XML, and the listed WPT floor at
+  9,570/9,824; the sanitizer counterparts pass their floors with no crash or
+  timeout (the sanitizer JS run is 1,153/1,158);
+* the normal differentials pass 6,000 HTML trees, 4,000 generated XML documents
+  with zero difference, and 3,000 XML round trips; sanitizer-generated XML
+  passes 1,000 differential documents and 1,000 round trips;
+* normal and sanitizer fuzz targets complete with no finding, including 2,400
+  media mutations and 2,000 Brotli mutations in each build; normal deep testing
+  passes 1,332 runs at depth 200,000 and sanitizer deep testing passes 882 runs
+  at depth 10,000 on a 2 MB stack;
 * `python3 tools/ci/check_suites.py` confirms one standalone suite and no new
   `RUN_TEST` line.
-
-Final merged-tree and repository-wide gate results are recorded before landing.
 
 ## Files
 

@@ -864,6 +864,18 @@ JsValue JsInterpreter::make_function(const std::shared_ptr<FunctionNode>& node, 
             proto_entry.second = proto;
             proto_entry.flags = PropertyMap::Writable;
         }
+        // §15.5.5 / §25.2.4: every sync generator function (including concise/class
+        // generator methods) owns a writable, non-enumerable, non-configurable
+        // `.prototype` object inheriting directly from %GeneratorPrototype%.
+        if (node->is_generator && !node->is_async) {
+            auto& proto_entry = cell->properties.entry("prototype");
+            JsObject* proto_obj = Heap::default_heap().allocate_object();
+            proto_obj->prototype = m_generator_proto.is_object_like()
+                                       ? m_generator_proto.as_prototype()
+                                       : (m_realm ? m_realm->object_proto : nullptr);
+            proto_entry.second = JsValue::make_object(proto_obj);
+            proto_entry.flags = PropertyMap::Writable;
+        }
     }
     return fn;
 }
@@ -1288,7 +1300,7 @@ JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>
     }
     prepare();
 
-    if (node->is_generator) return make_generator(node, exec_env);
+    if (node->is_generator) return make_generator(node, exec_env, callee);
 
     // A base class runs its field initialisers before the constructor body; a
     // derived class runs them when super() returns.
@@ -1405,6 +1417,56 @@ bool resume_frame(GeneratorData& frame, JsValue sent) {
     }
 }
 
+JsValue generator_result_object(const JsValue& value, bool done) {
+    JsValue result = JsValue::make_object();
+    result.define_property("value", value, PropertyMap::Default);
+    result.define_property("done", JsValue::make_boolean(done), PropertyMap::Default);
+    return result;
+}
+
+std::shared_ptr<GeneratorData> validate_sync_generator(const JsValue& receiver, const char* method_name) {
+    if (!receiver.is_object_like() || !receiver.object_val ||
+        receiver.object_val->klass != ObjectClass::Generator || !receiver.object_val->internal) {
+        js_throw_type_error(std::string("Method Generator.prototype.") + method_name +
+                            " called on incompatible receiver " + js_describe_thrown(receiver));
+    }
+    auto frame = std::static_pointer_cast<GeneratorData>(receiver.object_val->internal);
+    if (frame->is_async) {
+        js_throw_type_error(std::string("Method Generator.prototype.") + method_name +
+                            " called on incompatible receiver " + js_describe_thrown(receiver));
+    }
+    return frame;
+}
+
+JsValue advance_sync_generator(const std::shared_ptr<GeneratorData>& frame, const JsValue& sent) {
+    if (!frame || frame->is_done) return generator_result_object(JsValue::make_undefined(), true);
+    if (!resume_frame(*frame, sent)) js_throw_type_error("Generator is already running");
+    JsValue error;
+    if (frame->take_error(error)) {
+        frame->yielded_value = JsValue::make_undefined();
+        frame->reap();
+        js_throw(error);        // the body threw: it surfaces in the caller of next()
+    }
+    if (frame->is_done) {
+        // The return value is reported once; later calls see undefined.
+        JsValue returned = std::move(frame->yielded_value);
+        frame->yielded_value = JsValue::make_undefined();
+        frame->reap();
+        return generator_result_object(returned, true);
+    }
+    if (frame->yielded_raw) {
+        // A sync generator's `yield*` passes the delegate's raw step
+        // object out; the consumer reads value/done off it lazily.
+        frame->yielded_raw = false;
+        JsValue raw = std::move(frame->yielded_value);
+        frame->yielded_value = JsValue::make_undefined();
+        return raw;
+    }
+    JsValue yielded = std::move(frame->yielded_value);
+    frame->yielded_value = JsValue::make_undefined();
+    return generator_result_object(yielded, false);
+}
+
 // Runs an async function's frame until its next `await` (or its end), then
 // arranges for itself to be called again when the awaited promise settles.
 void drive_coroutine(const std::shared_ptr<GeneratorData>& frame, const std::shared_ptr<PromiseData>& promise,
@@ -1440,6 +1502,35 @@ void drive_coroutine(const std::shared_ptr<GeneratorData>& frame, const std::sha
 
 } // namespace
 
+JsValue JsInterpreter::generator_next(const std::vector<JsValue>& args) {
+    auto frame = validate_sync_generator(JsValue::current_this(), "next");
+    return advance_sync_generator(frame, js_arg(args, 0));
+}
+
+JsValue JsInterpreter::generator_return(const std::vector<JsValue>& args) {
+    auto frame = validate_sync_generator(JsValue::current_this(), "return");
+    const JsValue value = js_arg(args, 0);
+    if (frame->is_running()) js_throw_type_error("Generator is already running");
+    if (!frame->started || frame->is_done) {
+        frame->terminate(false);
+        return generator_result_object(value, true);
+    }
+    frame->inject_return(value);
+    return advance_sync_generator(frame, JsValue::make_undefined());
+}
+
+JsValue JsInterpreter::generator_throw(const std::vector<JsValue>& args) {
+    auto frame = validate_sync_generator(JsValue::current_this(), "throw");
+    const JsValue error = js_arg(args, 0);
+    if (frame->is_running()) js_throw_type_error("Generator is already running");
+    if (!frame->started || frame->is_done) {
+        frame->terminate(false);
+        js_throw(error);
+    }
+    frame->inject_throw(error);
+    return advance_sync_generator(frame, JsValue::make_undefined());
+}
+
 JsValue JsInterpreter::run_async_body(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env) {
     auto promise = std::make_shared<PromiseData>();
 
@@ -1463,11 +1554,21 @@ JsValue JsInterpreter::run_async_body(const std::shared_ptr<const FunctionNode>&
     return Promise::create_promise_instance(promise);
 }
 
-JsValue JsInterpreter::make_generator(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env) {
+JsValue JsInterpreter::make_generator(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env,
+                                      const JsValue& callee) {
+    JsObject* sync_proto = nullptr;
+    if (!node->is_async) {
+        JsValue proto = callee.is_object_like() ? callee.get_property("prototype") : JsValue::make_undefined();
+        sync_proto = proto.is_object_like()
+                         ? proto.as_prototype()
+                         : (m_generator_proto.is_object_like() ? m_generator_proto.as_prototype()
+                                                               : m_realm->object_proto);
+    }
     auto gen = spawn_frame(node, env, /*is_coroutine=*/false);
     gen->is_async = node->is_async;    // an async generator: the result objects cross to the consumer
 
     JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = sync_proto;
     cell->klass = ObjectClass::Generator;
     cell->internal = gen;
     cell->trace_extra = [cell](Heap& heap) {
@@ -1510,12 +1611,10 @@ JsValue JsInterpreter::make_generator(const std::shared_ptr<const FunctionNode>&
         heap.mark_value(frame->pending_return);
     };
     JsValue object = JsValue::make_object(cell);
+    if (!node->is_async) return object;
 
     auto result_object = [](const JsValue& value, bool done) {
-        JsValue result = JsValue::make_object();
-        result.set_property("value", value);
-        result.set_property("done", JsValue::make_boolean(done));
-        return result;
+        return generator_result_object(value, done);
     };
 
     auto current_gen = []() -> std::shared_ptr<GeneratorData> {
@@ -2088,6 +2187,8 @@ JsValue JsInterpreter::eval_super_call(const SuperCallExpr* expr, const EnvPtr& 
             if (built.object_val && built.object_val != in_place.object_val) {
                 take_over(built.object_val, in_place.object_val);
             }
+        } else if (built.is_function()) {
+            made = built;
         } else if (built.object_val && receiver.object_val && built.object_val != receiver.object_val) {
             if (receiver.object_val->dom_node) {
                 // `this` is an element that is being upgraded, and the parent
@@ -3097,11 +3198,17 @@ JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& e
         throw;
     } catch (const GeneratorReturnException&) {
         // `.return(value)` was called by the consumer. `catch` never sees
-        // that either; `finally` always runs. What carries the value on is
-        // the frame's completion.
+        // that either; `finally` always runs. An abrupt completion inside the
+        // finalizer (`return` / `break` / `continue` / throw) supersedes the
+        // pending generator return (ECMA-262 §14.15.3).
         if (stmt->finalizer) {
             Frame scratch;
-            exec_block(stmt->finalizer.get(), env, scratch);
+            Flow final_flow = exec_block(stmt->finalizer.get(), env, scratch);
+            if (final_flow != Flow::Normal) {
+                frame.return_value = std::move(scratch.return_value);
+                frame.label = scratch.label;
+                return final_flow;
+            }
         }
         throw;
     } catch (const JsThrow& thrown) {

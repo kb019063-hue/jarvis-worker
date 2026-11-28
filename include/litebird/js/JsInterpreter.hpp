@@ -559,6 +559,10 @@ public:
     /// not a script has since assigned something else to the global name.
     JsValue m_eval_function;
 
+    /// %GeneratorPrototype%: shared prototype of all sync generator objects
+    /// and prototype of every sync generator function's `.prototype`.
+    JsValue m_generator_proto;
+
     /// Evaluates `source` as `eval` was called: inline when the innermost
     /// frame says the call was direct and its environment is the one the
     /// running function's code sees, global code otherwise.
@@ -707,7 +711,11 @@ private:
                             const std::vector<JsValue>& args, const JsValue* new_target);
     JsValue run_function_body(const FunctionNode& node, const EnvPtr& env);
     JsValue run_async_body(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env);
-    JsValue make_generator(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env);
+    JsValue make_generator(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env,
+                           const JsValue& callee);
+    static JsValue generator_next(const std::vector<JsValue>& args);
+    static JsValue generator_return(const std::vector<JsValue>& args);
+    static JsValue generator_throw(const std::vector<JsValue>& args);
     std::shared_ptr<struct GeneratorData> spawn_frame(const std::shared_ptr<const FunctionNode>& node,
                                                       const EnvPtr& env, bool is_coroutine);
     void bind_parameters(const FunctionNode& node, const EnvPtr& env, const std::vector<JsValue>& args);

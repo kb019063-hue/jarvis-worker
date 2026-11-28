@@ -75,11 +75,4 @@ assertion of this suite.
 
 ## What is still open
 
-The blur is a box approximation rather than a Gaussian, and `shadowBlur`'s
-half-value mapping is applied as a radius rather than a standard deviation. The
-capture buffers are canvas-sized, not bounding-box-sized. `ctx.filter` was
-added in Phase 406, and its blur uses a separate Gaussian implementation since
-Phase 535; neither change alters this `shadowBlur` three-box path. The seven text
-properties (`letterSpacing`, `wordSpacing`, `direction`, `fontKerning`,
-`fontStretch`, `fontVariantCaps`, `textRendering`) were measured in the same pass
-and are all still `undefined`.
+Phase 557 ([`docs/phases/557-canvas-shadow-blur-gaussian.md`](557-canvas-shadow-blur-gaussian.md), finding 557) closes the box/half-value issue: `paint_shadow` now blurs coverage with the shared normalized Gaussian kernel at sigma `shadowBlur / 2`, preserving fractional values. The capture buffers remain canvas-sized, not bounding-box-sized. `ctx.filter` was added in Phase 406, and its Gaussian blur is shared with this shadow path since Phase 557. The seven text properties (`letterSpacing`, `wordSpacing`, `direction`, `fontKerning`, `fontStretch`, `fontVariantCaps`, `textRendering`) were measured in the same pass and are all still `undefined`.

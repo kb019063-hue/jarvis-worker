@@ -1,10 +1,11 @@
 #pragma once
 
 #include "litebird/common/Color.hpp"
-#include <vector>
-#include <string>
-#include <cmath>
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 namespace litebird {
 
@@ -41,6 +42,8 @@ public:
     static void apply_filters(std::vector<Color>& pixels, int width, int height, const std::vector<FilterFunction>& filters);
 
     static void blur(std::vector<Color>& pixels, int width, int height, float radius);
+    /// Apply the same normalized Gaussian kernel to an alpha/coverage plane.
+    static void blur_alpha(std::vector<uint8_t>& alpha, int width, int height, double sigma);
     static void brightness(std::vector<Color>& pixels, float amount);
     static void contrast(std::vector<Color>& pixels, float amount);
     static void grayscale(std::vector<Color>& pixels, float amount);

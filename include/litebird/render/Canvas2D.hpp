@@ -191,7 +191,7 @@ public:
     /// black, which is what makes a shadow invisible until a page sets a colour;
     /// the other three start at zero. Before Phase 391 none of the four existed
     /// and nothing this engine drew ever cast one.
-    float shadow_blur{0.0f};
+    double shadow_blur{0.0};
     Color shadow_color{0, 0, 0, 0};
     float shadow_offset_x{0.0f};
     float shadow_offset_y{0.0f};
@@ -372,7 +372,7 @@ private:
         JsValue stroke_paint;
         bool image_smoothing_enabled{true};
         std::string image_smoothing_quality;
-        float shadow_blur{0.0f};
+        double shadow_blur{0.0};
         Color shadow_color{0, 0, 0, 0};
         float shadow_offset_x{0.0f};
         float shadow_offset_y{0.0f};
@@ -445,8 +445,6 @@ private:
     /// `coverage` is the shape's own coverage mask and it is blurred, offset and
     /// tinted here. A no-op when `shadow_color` is fully transparent.
     void paint_shadow(const std::vector<uint8_t>& coverage);
-    /// The extra room the current shadow needs around a bounding box.
-    [[nodiscard]] float shadow_padding() const;
     /// The direction text is laid out in, resolved from `direction` and, for
     /// `inherit`, the document's root element. §4.12.5.1's `direction` is what
     /// chooses between "start" = left and "start" = right, which is the one

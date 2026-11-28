@@ -28,22 +28,25 @@ still-unsupported interleavings.
 
 ## Verification
 
-- `make verify-bytecode`: **240/240 agree, 8/8 still refused**. The oracle's
-  six self-test readings pass.
-- `make -j2 all test`: **586 engine suites and 114 cross-origin checks pass**.
-  Suite 558 puts the original refusal first and tests close order, nested
-  cursors/finalizers, exceptions, lexical locals, GC and reentrant callbacks.
+- `make verify-bytecode`: **240/240 agree, 8/8 still refused** before
+  merging Phase 552's 13 independent witnesses; **253/253 agree and 8/8
+  refused** afterward. The oracle's six self-test readings pass.
+- `make -j2 all test` after merging main: **591 engine suites and 114
+  cross-origin checks pass**. Suite 558 puts the original refusal first and
+  tests close order, nested cursors/finalizers, exceptions, lexical locals,
+  GC and reentrant callbacks.
 - A 72-case product of catch returns, nested finalizers and iterator-close
   outcomes agreed between the tree-walker and VM.
-- HTML tree construction was 1973/1973, JS 1154/1158, DOM 678/678,
-  URL 1188/1188 and XML 1718/1718. WPT was 9570/9824, with all 254 failures
-  listed. Tree and XML differential gates passed; `make fuzz` found nothing,
-  and `make deep` passed 1332 runs at depth 200000.
-- The ASan/UBSan build and oracle passed (240/240 and 8/8); an 82-suite
-  sanitized stretch including this and earlier VM exception/iterator suites
-  passed. Full `make asan TEST_OPT=-O0` was terminated after 480 seconds in
-  the existing `deep_nesting_never_exhausts_the_native_stack` suite; it is not
-  a full pass.
+- After merging main, HTML tree construction was 1973/1973, JS 1154/1158,
+  DOM 678/678, URL 1188/1188 and XML 1718/1718. WPT was 9570/9824, with all
+  254 failures listed; tree and XML differential gates passed. Before the
+  merge, `make fuzz` found nothing and `make deep` passed 1332 runs at depth
+  200000.
+- After merging main, the ASan/UBSan oracle passed (253/253 and 8/8), as did
+  an 87-suite sanitized stretch including this and earlier VM exception and
+  iterator suites. Before the merge, full `make asan TEST_OPT=-O0` was
+  terminated after 480 seconds in the existing
+  `deep_nesting_never_exhausts_the_native_stack` suite; it is not a full pass.
 
 ## Still open
 

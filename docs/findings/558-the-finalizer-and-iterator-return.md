@@ -19,8 +19,9 @@ handler/loop cases are explicitly refused rather than unwound out of order.
 
 ## Verification
 
-`make verify-bytecode` reports **240/240 agree and 8/8 still refused**. The
-original case is first in `tests/suites/558-the-vm-returns-through-finalizers-and-outer-loops.cpp`,
+`make verify-bytecode` reports **253/253 agree and 8/8 still refused** after
+merging Phase 552's 13 independent witnesses (240/240 before that merge).
+The original case is first in `tests/suites/558-the-vm-returns-through-finalizers-and-outer-loops.cpp`,
 which checks close order, throw precedence, nested iterators, lexical scope,
 GC, callback reentrancy and retained refusals.
 

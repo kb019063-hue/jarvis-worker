@@ -80,7 +80,9 @@ TEST(generator_gc_reclaims_frames_and_threads) {
             out.push(it.next().value); gc(); gc();
             out.push(it.next().value); gc(); gc();
             out.push(it.next().value); gc(); gc();
-            var nextFn = it.next;
+            // 2. Live suspended generators survive repeated GC (locals, for-let, yield*,
+            //    and a bound next() method after dropping the generator variable).
+            var nextFn = it.next.bind(it);
             it = null;
             gc(); gc();
             out.push(nextFn().value); gc(); gc();

@@ -174,6 +174,7 @@ bool parse_iso(const std::string& s, double& out) {
     int month = 1, day = 1, hour = 0, minute = 0, second = 0, ms = 0;
     bool has_time = false;
     bool has_offset = false;
+    bool invalid_offset = false;
     double offset_minutes = 0;
 
     if (i < s.size() && s[i] == '-') {
@@ -219,6 +220,7 @@ bool parse_iso(const std::string& s, double& out) {
             if (!read_digits(s, i, 2, oh)) return false;
             if (i < s.size() && s[i] == ':') ++i;
             if (!read_digits(s, i, 2, om)) return false;
+            invalid_offset = oh > 23 || om > 59;
             offset_minutes = offset_sign * (oh * 60 + om);
             has_offset = true;
         }
@@ -226,9 +228,9 @@ bool parse_iso(const std::string& s, double& out) {
     if (i != s.size()) return false;
     if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 24 || minute > 59 || second > 59) return false;
     if (hour == 24 && (minute || second || ms)) return false;
-    // A recognized ISO form with the forbidden expanded year -000000 is
-    // invalid, not a request to try the legacy parser after losing the sign.
-    if (sign < 0 && year == 0) {
+    // A recognized ISO-like form with a forbidden negative-zero year or
+    // an out-of-range UTC offset is invalid, not a request for legacy parsing.
+    if ((sign < 0 && year == 0) || invalid_offset) {
         out = kNaN;
         return true;
     }

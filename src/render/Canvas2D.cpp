@@ -3,6 +3,9 @@
 #include "litebird/render/FontRenderer.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/Node.hpp"
+#include "litebird/dom/Document.hpp"
+#include "litebird/css/StyleResolver.hpp"
+#include "litebird/css/DocumentStyles.hpp"
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/RasterBudget.hpp"
 #include <algorithm>
@@ -945,23 +948,41 @@ bool parse_angle(const std::string& text, float& out) {
     return parse_css_number(body, out);
 }
 
-// A `<length>` for `blur()` and `drop-shadow()`. Canvas draws in CSS pixels, so
-// `px` is the one unit that can mean what it says; `em`, `rem`, `pt` would need
-// a font and a resolution this context does not consult. A bare number is
-// accepted only for zero, which is the one value CSS lets stand alone.
-bool parse_length(const std::string& text, float& out) {
+// A `<length>` for `blur()` and `drop-shadow()`. Canvas draws in CSS pixels.
+// `px` is exact; the other units resolve the way §4.12.5.1.1 resolves any
+// CSS length in this API — against the canvas element's computed style, so
+// `em` and `ex` take the element's font size, `rem` the root's, and the
+// absolute units (pt, pc, in, cm, mm, q) are their CSS-px constants. A bare
+// number is accepted only for zero, which is the one value CSS lets stand
+// alone. A percentage has nothing to be a percentage of here and stays
+// invalid, as does any unit the element could not resolve (the caller then
+// leaves the previous filter in place, per the specification's "ignored").
+bool parse_length(const std::string& text, const FilterEnvironment& env, float& out) {
     if (!text.empty() && text.back() == '%') return false;
     std::string body = text;
-    bool had_px = false;
+    std::string unit = "px";
     if (body.size() > 2 && body.compare(body.size() - 2, 2, "px") == 0) {
         body.resize(body.size() - 2);
-        had_px = true;
+    } else {
+        std::size_t unit_at = body.size();
+        while (unit_at > 0 && std::isalpha(static_cast<unsigned char>(body[unit_at - 1]))) --unit_at;
+        unit = body.substr(unit_at);
+        body.resize(unit_at);
     }
     float v = 0.0f;
     if (!parse_css_number(body, v)) return false;
-    if (!had_px && v != 0.0f) return false;
-    out = v;
-    return true;
+    if (unit == "px") { out = v; return true; }
+    if (v == 0.0f) { out = 0.0f; return true; }   // `0`, any unit or none
+    if (unit == "em") { out = v * env.font_size; return true; }
+    if (unit == "ex") { out = v * env.font_size * 0.5f; return true; }
+    if (unit == "rem") { out = v * env.root_font_size; return true; }
+    if (unit == "pt") { out = v * 96.0f / 72.0f; return true; }
+    if (unit == "pc") { out = v * 16.0f; return true; }
+    if (unit == "in") { out = v * 96.0f; return true; }
+    if (unit == "cm") { out = v * 96.0f / 2.54f; return true; }
+    if (unit == "mm") { out = v * 96.0f / 25.4f; return true; }
+    if (unit == "q") { out = v * 96.0f / 101.6f; return true; }
+    return false;
 }
 
 std::string lower_ascii(std::string v) {
@@ -979,7 +1000,7 @@ std::string trim_ascii(const std::string& v) {
 // `drop-shadow( <dx> <dy> [blur] [colour] )`. The first two are required; the
 // optional colour is the *last* token because a CSS colour can itself contain
 // spaces, and `rgba(0, 0, 0, 0.5)` is four of them.
-bool parse_drop_shadow(const std::string& body, FilterFunction& f) {
+bool parse_drop_shadow(const std::string& body, const FilterEnvironment& env, FilterFunction& f) {
     std::vector<std::string> tokens;
     std::string current;
     int depth = 0;
@@ -993,29 +1014,30 @@ bool parse_drop_shadow(const std::string& body, FilterFunction& f) {
         }
     }
     if (!current.empty()) tokens.push_back(current);
-    // A zero-blur drop shadow is still a shadow, but CSS makes the colour
-    // optional and defaults it to the used `color`, which this engine does not
-    // carry; transparent black is what an unstated shadow colour paints.
     f.type = FilterType::DropShadow;
-    f.color = Color(0, 0, 0, 255);
     f.dx = 0.0f;
     f.dy = 0.0f;
     f.blur_radius = 0.0f;
     std::size_t i = 0;
     if (tokens.size() < 2) return false;
-    // A colour may come first in CSS. Only the `#rgb`/`#rrggbb` and
-    // `rgb()`/`rgba()` forms are treated as a leading colour: a number is never
-    // a colour, so this cannot swallow an offset.
-    if (tokens[0][0] == '#') {
-        f.color = Color::parse(tokens[0]);
-        ++i;
-    } else if (lower_ascii(tokens[0]).rfind("rgb", 0) == 0) {
-        f.color = Color::parse(tokens[0]);
-        ++i;
+    // A colour may come first in CSS. `Color::try_parse` is the recognition:
+    // it reads every CSS <color> form (named, `#rgb`, `rgb()`/`rgba()`,
+    // `hsl()`), refuses anything that is a length or a bare number, and
+    // resolves `currentcolor` — and any form that depends on it — against the
+    // element colour this context was given.
+    bool saw_colour = false;
+    {
+        Color parsed;
+        if (Color::try_parse(tokens[0], parsed, env.used_color)) {
+            f.color = parsed;
+            saw_colour = true;
+            f.color_is_currentcolor = lower_ascii(tokens[0]) == "currentcolor";
+            ++i;
+        }
     }
     if (i + 1 >= tokens.size()) return false;
     float dx = 0.0f, dy = 0.0f;
-    if (!parse_length(tokens[i], dx) || !parse_length(tokens[i + 1], dy)) return false;
+    if (!parse_length(tokens[i], env, dx) || !parse_length(tokens[i + 1], env, dy)) return false;
     f.dx = dx;
     f.dy = dy;
     i += 2;
@@ -1023,7 +1045,7 @@ bool parse_drop_shadow(const std::string& body, FilterFunction& f) {
     // recognisable by shape: a blur is a length and a colour never is.
     if (i < tokens.size()) {
         float blur = 0.0f;
-        if (parse_length(tokens[i], blur)) {
+        if (parse_length(tokens[i], env, blur)) {
             // A negative blur is invalid CSS, so the value is rejected whole.
             if (blur < 0.0f) return false;
             f.blur_radius = blur;
@@ -1031,11 +1053,24 @@ bool parse_drop_shadow(const std::string& body, FilterFunction& f) {
         }
     }
     // At most one colour may follow, and it may equally have come first.
-    if (i < tokens.size() && (tokens[i][0] == '#' || lower_ascii(tokens[i]).rfind("rgb", 0) == 0)) {
-        f.color = Color::parse(tokens[i]);
+    if (i < tokens.size()) {
+        Color parsed;
+        if (!Color::try_parse(tokens[i], parsed, env.used_color)) return false;
+        f.color = parsed;
+        saw_colour = true;
+        f.color_is_currentcolor = lower_ascii(tokens[i]) == "currentcolor";
         ++i;
     }
     if (i != tokens.size()) return false;
+    // No colour anywhere: the used `color` of the canvas element, which is
+    // what Filter Effects makes an unstated drop-shadow colour (`currentcolor`
+    // by the CSSWG's resolution of issue 2766) and what §4.12.5.1.1 resolves
+    // `currentColor` to in this API. The environment carries the element's
+    // computed colour, or the initial black where there is none.
+    if (!saw_colour) {
+        f.color = env.used_color;
+        f.color_is_currentcolor = true;
+    }
     return true;
 }
 
@@ -1110,7 +1145,7 @@ bool parse_css_length_px(const std::string& text, float font_size_px, float& px)
     return false;
 }
 
-FilterParse parse_filter_list(const std::string& text) {
+FilterParse parse_filter_list(const std::string& text, const FilterEnvironment& env) {
     FilterParse out;
     const std::string v = lower_ascii(trim_ascii(text));
     if (v == "none") { out.ok = true; return out; }
@@ -1146,7 +1181,7 @@ FilterParse parse_filter_list(const std::string& text) {
             // The one filter whose argument is a length, and it may be empty:
             // `blur()` is `blur(0)`.
             float radius = 0.0f;
-            if (!arg.empty() && !parse_length(arg, radius)) return out;
+            if (!arg.empty() && !parse_length(arg, env, radius)) return out;
             if (radius < 0.0f) return out;
             f.type = FilterType::Blur;
             f.amount = radius;
@@ -1170,7 +1205,7 @@ FilterParse parse_filter_list(const std::string& text) {
             f.type = FilterType::HueRotate;
             f.amount = degrees;
         } else if (name == "drop-shadow") {
-            if (!parse_drop_shadow(arg, f)) return out;
+            if (!parse_drop_shadow(arg, env, f)) return out;
         } else {
             return out;  // `url()` and anything else this engine cannot do
         }
@@ -2981,6 +3016,42 @@ static FillRule parse_fill_rule_arg(const std::vector<JsValue>& args, size_t idx
     return FillRule::NonZero;
 }
 
+/// The filter environment for a `filter` set on this context: the canvas
+/// element's computed `color` and font sizes at the moment of the call. The
+/// element is whatever `set_owner_element` wired in, resolved through its own
+/// document's stylesheets — an element added to the page inherits the page's
+/// `color` and font, and a detached one resolves against nothing, which lands
+/// on the initial values (black, 16px). Where there is no element at all — an
+/// OffscreenCanvas, a context made bare — §4.12.5.1.1's fallback is the same
+/// initial values, so one resolver serves every context.
+FilterEnvironment CanvasRenderingContext2D::filter_environment() const {
+    FilterEnvironment env;
+    const std::shared_ptr<const Node> element = m_owner_element.lock();
+    if (!element) return env;
+    // The element's document gives the styles to resolve against, and the
+    // specification's fallback is per connection: an element that is not in a
+    // document — created, never appended — has no styles to ask, so both the
+    // colour and the lengths land on the initial values below.
+    if (!element->is_connected()) return env;
+    const std::shared_ptr<Document> doc = element->owner_document();
+    if (!doc) return env;
+
+    StyleResolver resolver = DocumentStyles::build_resolver(*doc, &doc->stylesheet_cache(),
+                                                            doc->viewport_width(), doc->viewport_height());
+    if (element->is_element()) {
+        const auto owner = std::const_pointer_cast<Element>(
+            std::static_pointer_cast<const Element>(element->shared_from_this()));
+        const ComputedStyle style = resolver.resolve_style(owner, nullptr);
+        env.used_color = style.color;
+        env.font_size = style.font_size;
+    }
+    if (const std::shared_ptr<Element> root = doc->document_element()) {
+        const ComputedStyle root_style = resolver.resolve_style(root, nullptr);
+        env.root_font_size = root_style.font_size;
+    }
+    return env;
+}
+
 JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingContext2D> self) {
     JsValue ctx = JsValue::make_object();
     ctx.set_canvas_context(self);
@@ -3478,10 +3549,16 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
         JsValue::make_native_function([get_ctx](const std::vector<JsValue>&) {
             return JsValue::make_string(get_ctx()->filter_source);
         }),
-        JsValue::make_native_function([get_ctx](const std::vector<JsValue>& args) {
+        JsValue::make_native_function([get_ctx, this](const std::vector<JsValue>& args) {
             if (args.empty()) return JsValue::make_undefined();
             const std::string asked = args[0].to_string();
-            FilterParse parsed = parse_filter_list(asked);
+            // The environment is taken when the colour is specified: this
+            // setter call. Colours already fixed in the value — `red`, `#rgb`,
+            // and every other form that does not say `currentcolor` — resolve
+            // to themselves; only the parts that depend on the element look at
+            // it, and only here.
+            const FilterEnvironment env = filter_environment();
+            FilterParse parsed = parse_filter_list(asked, env);
             // An invalid value is ignored, per the specification, so the
             // previous source and list both stay. A valid one, including
             // `"none"`, replaces both.

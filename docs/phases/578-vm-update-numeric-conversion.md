@@ -31,10 +31,16 @@ NaN, signed zero and infinity; `valueOf`, fallback `toString` and
 `Symbol.toPrimitive`; conversion errors, getters, setters, GC and finally.
 The oracle gains 28 cases: `make verify-bytecode` reports 340/340 agreements
 and 6/6 still refused after Phase 568. `make test` passed 612 suites and 114
-cross-origin checks. HTML conformance was 1973/1973, JS 1154/1158 and its
+cross-origin checks; after merging Phases 564 and 567 it passed 614 and 114.
+On the pre-merge tree HTML conformance was 1973/1973, JS 1154/1158 and its
 everyday probe 90/90, DOM 678/678, URL 1188/1188, XML 1718/1718, and WPT
-9570/9824 with no unlisted failures. `diff-trees`, `diff-xml`,
-`check-numbers`, `check-suites` and `check_docs.py` passed.
+9570/9824 with no unlisted failures; `diff-trees`, `diff-xml` and `make fuzz`
+passed. The merged tree retains the same JS score; `check-numbers`,
+`check-suites` and `check_docs.py` passed. Locally before that merge `make
+asan TEST_OPT='-O0 -g0'` built the instrumented engine and the new suite
+passed under ASan/UBSan. The full local run was stopped in the unrelated
+deep-nesting suite at the sandbox's 3.8 GB memory limit, so it is not a full
+sanitizer pass; full sanitizer and deep jobs remain required in CI.
 
 ## Still open
 

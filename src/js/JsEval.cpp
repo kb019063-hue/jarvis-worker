@@ -2200,12 +2200,14 @@ JsValue JsInterpreter::eval_super_call(const SuperCallExpr* expr, const EnvPtr& 
     // there, a function that is not a constructor.
     JsValue parent;
     if (JsObject* link = ctor.prototype_object()) parent = JsValue::make_object(link);
-    const auto* parent_fd = parent.function_data();
+    // GetSuperConstructor precedes ArgumentListEvaluation, but IsConstructor
+    // follows it. Keep the selected parent rooted while arguments run: they
+    // may mutate the constructor's prototype or trigger collection.
+    std::vector<JsValue> args = eval_arguments(expr->args, env);
     if (!js_is_constructor(parent)) {
         js_throw_type_error("Super constructor is not a constructor");
     }
-
-    std::vector<JsValue> args = eval_arguments(expr->args, env);
+    const auto* parent_fd = parent.function_data();
 
     // `this` is bound once. A second `super(...)` runs the parent all the
     // same, as the language has it, and is refused when the parent comes

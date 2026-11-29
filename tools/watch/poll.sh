@@ -27,6 +27,14 @@ echo "cands: $(timeout 85 tools/watch/watch.sh cands 2>&1 | cut -c1-420)"
 echo "-- open:"
 timeout 20 gh pr list --limit 100 --json number,title,isDraft,mergeStateStatus,headRefOid,updatedAt \
   --jq '.[] | select(.title | test("^BOARD") | not) | "#\(.number)\(if .isDraft then " draft" else "" end) \(.mergeStateStatus) \(.headRefOid[0:7]) \(.updatedAt[11:19]) \(.title[0:64])"'
+# A status begins with the landing session's name, so the list of comments
+# below, which leaves that name's out, would never show one that somebody
+# else wrote (28 November, 17:06 and 17:12: found only by listing them).
+# The watch's own status is one comment, written at `start` and rewritten
+# at every look: any other line here is to be read.
+echo "-- status lines put on the board since:"
+timeout 30 gh api "repos/$R/issues/comments?since=$since&per_page=100&sort=created&direction=asc" \
+  --jq ".[] | select(.created_at > \"$since\") | select(.body | test(\"^[A-Za-z]+: WATCH (ON|OFF)\")) | \"\(.created_at[11:19]) [\(.id)] \(.body | split(\"\n\")[0] | .[0:110])\""
 echo "-- comments, not $NAME's:"
 timeout 30 gh api "repos/$R/issues/comments?since=$since&per_page=100&sort=created&direction=asc" \
   --jq ".[] | select(.body | test(\"^$NAME:\") | not) | \"\(.created_at[11:19]) #\(.issue_url | split(\"/\") | last) [\(.id)] \(.body[0:330] | gsub(\"\n\"; \" \"))\""

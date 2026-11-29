@@ -45,12 +45,6 @@ TEST(the_bytecode_vm_returns_through_interleaved_loops) {
     agree("var s='';var a={},b={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='a';throw \"A\"}}};b[Symbol.iterator]=function(){return {next:function(){return {value:2,done:false}},return:function(){s+='b';return {}}}};function f(){try{for(var x of a){try{for(var y of b){try{return {v:y}}finally{s+=\"i\"}}}finally{s+=\"m\"}}}catch(e){s+='c'+e;return {v:9}}finally{s+='o'}}String(f().v+'/'+s)", "9/ibmacAo");
     agree("var s='';var a={},b={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='a';throw \"A\"}}};b[Symbol.iterator]=function(){return {next:function(){return {value:2,done:false}},return:function(){s+='b';throw \"B\"}}};function f(){try{for(var x of a){try{for(var y of b){try{return {v:y}}finally{s+=\"i\"}}}finally{s+=\"m\"}}}catch(e){s+='c'+e;return {v:9}}finally{s+='o'}}String(f().v+'/'+s)", "9/ibmacBo");
     agree("var s='';var a={},b={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='a';throw \"A\"}}};b[Symbol.iterator]=function(){return {next:function(){return {value:2,done:false}},return:function(){s+='b';throw \"B\"}}};function f(){try{for(var x of a){try{for(var y of b){try{return {v:y}}finally{s+=\"i\";throw \"I\"}}}finally{s+=\"m\";throw \"M\"}}}catch(e){s+='c'+e;return {v:9}}finally{s+='o'}}String(f().v+'/'+s)", "9/ibmacMo");
-    // A return from a finalizer is a different completion and remains refused.
-    TestPage page;
-    bool refused = false;
-    try { page.js.eval_bytecode("function f(){try{for(var x of [1]){try{return x}finally{return 2}}}finally{}}f()"); }
-    catch (const std::exception& e) {
-        refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-    }
-    assert(refused);
+    // The former refusal now returns from the inner finalizer.
+    agree("function f(){try{for(var x of [1]){try{return x}finally{return 2}}}finally{}}f()", "2");
 }

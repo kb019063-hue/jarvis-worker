@@ -621,10 +621,12 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // A catch body has already left its own handler. Active handlers and
         // loops both enclose the return: unwind them in lexical order, so a
         // close error can still reach an enclosing catch or finalizer.
+        // A finalizer's own handler has already been removed. Returning here
+        // replaces any pending completion and unwinds only the still-active
+        // enclosing handlers and loops, just like any other return.
         const bool through_handlers = !m_return_handlers.empty() &&
-            static_cast<size_t>(m_protected_depth) == m_return_handlers.size() &&
-            !m_finalizer_depth;
-        if ((m_protected_depth || m_finalizer_depth) && !through_handlers)
+            static_cast<size_t>(m_protected_depth) == m_return_handlers.size();
+        if (m_protected_depth && !through_handlers)
             throw std::runtime_error("This return from try or finally is not supported by the bytecode compiler");
         if (ret_stmt->value) {
             compile_expr(ret_stmt->value.get());
@@ -935,6 +937,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             emit_opcode(OpCode::OpDup);                           // [base, base]
             emit_opcode(OpCode::OpGetProperty);
             emit_byte(static_cast<uint8_t>(prop_idx));            // [base, old]
+            emit_opcode(OpCode::OpToNumber);                      // [base, numeric old]
             if (!update->prefix) emit_opcode(OpCode::OpDup);      // [base, old, old]
             emit_constant(JsValue::make_number(1));
             emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
@@ -965,6 +968,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         };
 
         load_target();                                  // [old]
+        emit_opcode(OpCode::OpToNumber);                 // [numeric old]
         if (!update->prefix) emit_opcode(OpCode::OpDup); // [old, old]
         emit_constant(JsValue::make_number(1));
         emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);

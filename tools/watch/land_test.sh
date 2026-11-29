@@ -60,6 +60,7 @@ done
 say() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 case "${a[0]:-} ${a[1]:-}" in
   "pr view") say < "$W/pr${a[2]}.json" ;;
+  "pr list") jq -s '[.[] | select(.state == "OPEN")]' "$W"/pr*.json | say ;;
   "pr comment") echo "https://github.invalid/pull/${a[2]}#issuecomment-1" ;;
   "pr merge")
     n="${a[2]}"; sha=""; body=""
@@ -214,6 +215,37 @@ same "...and what is merged is the head as it is now" "$(git -C "$W/origin.git" 
 world && echo 8 > "$W/refuse"
 try "GitHub refuses the second merge after it said yes: it stops there and says so; main has #7 alone, a tree no run passed on" 4 \
     "STOP: gh pr merge 8 failed" "7" another
+
+# The end of a watch: `endcheck N` of the watch's own pull request, #9 here.
+endtry() {  # endtry "what the case is" STATUS "words in what it printed"
+  local out rc
+  out="$(cd "$W/clone" && "$script" endcheck 9 2>&1)"; rc=$?
+  cases=$((cases + 1))
+  if [ "$rc" = "$2" ] && [[ "$out" == *"$3"* ]]; then echo "  [ok  ] $1"
+  else
+    echo "  [FAIL] $1"; echo "         wanted status $2 and the words '$3'"
+    echo "         got    status $rc, and:"; echo "$out" | sed 's/^/           /'
+    failed=$((failed + 1))
+  fi
+}
+own_pr() { printf '{"number":9,"state":"OPEN","headRefOid":"%s","title":"WATCH: a watch","isDraft":true,"mergeStateStatus":"CLEAN"}\n' "$LOT" > "$W/pr9.json"; }
+ended() {  # the lot has landed with `land last`, the branch is pushed, and #9 is a draft that GitHub can merge
+  world && (cd "$W/clone" && "$script" land last > /dev/null 2>&1 && "$script" push > /dev/null 2>&1) && own_pr
+}
+ended && endtry "the end of a watch: the lot has landed, the branch on GitHub is its head, every job passed on it, GitHub can merge it, nothing waits" 0 \
+    "ok  GitHub says it can merge #9"
+ended && pr 9 mergeStateStatus '"DIRTY"'
+endtry "GitHub says the watch's own pull request is in conflict where git here merges it (#577, 29 November): no, and what to do" 1 \
+    "NO  GitHub says #9 is in conflict with main, whatever git says here"
+ended && checks "$LOT" going
+endtry "...a job is still going on its head: no" 1 "NO  not every job has passed on"
+ended && git -C "$W/work" checkout -q main && git -C "$W/work" pull -q "$W/origin.git" main && echo new > "$W/work/src/new.txt" \
+  && git -C "$W/work" add -A && git -C "$W/work" commit -q -m "somebody's merge" && git -C "$W/work" push -q "$W/origin.git" main
+endtry "...main has something that the lot has not: no" 1 "has not the tree of main with the lot's pull requests"
+world && (cd "$W/clone" && "$script" land last > /dev/null 2>&1) && own_pr
+endtry "...the branch was not pushed: no" 1 "NO  the branch on GitHub is at"
+ended && printf '{"number":10,"state":"OPEN","headRefOid":"%s","title":"A finished one","isDraft":false,"mergeStateStatus":"CLEAN"}\n' "$LOT" > "$W/pr10.json"
+endtry "...a pull request is finished and was not taken: no" 1 "NO  finished and not taken: #10"
 
 echo "$((cases - failed))/$cases pass"
 [ "$failed" -eq 0 ]

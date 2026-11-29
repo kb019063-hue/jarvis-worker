@@ -175,6 +175,7 @@ bool parse_iso(const std::string& s, double& out) {
     bool has_time = false;
     bool has_offset = false;
     bool invalid_offset = false;
+    bool nonzero_fraction = false;
     double offset_minutes = 0;
 
     if (i < s.size() && s[i] == '-') {
@@ -201,6 +202,7 @@ bool parse_iso(const std::string& s, double& out) {
                 int digits = 0;
                 int value = 0;
                 while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+                    nonzero_fraction = nonzero_fraction || s[i] != '0';
                     if (digits < 3) value = value * 10 + (s[i] - '0');
                     ++digits;
                     ++i;
@@ -227,10 +229,11 @@ bool parse_iso(const std::string& s, double& out) {
     }
     if (i != s.size()) return false;
     if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 24 || minute > 59 || second > 59) return false;
-    if (hour == 24 && (minute || second || ms)) return false;
-    // A recognized ISO-like form with a forbidden negative-zero year or
-    // an out-of-range UTC offset is invalid, not a request for legacy parsing.
-    if ((sign < 0 && year == 0) || invalid_offset) {
+    // Recognized invalid forms must not fall through to legacy parsing.
+    // For 24:00, check every fractional digit, including those discarded
+    // when converting to millisecond precision.
+    if ((sign < 0 && year == 0) || invalid_offset ||
+        (hour == 24 && (minute || second || nonzero_fraction))) {
         out = kNaN;
         return true;
     }

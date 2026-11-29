@@ -606,7 +606,8 @@ void install_date_builtins(JsIntrinsics& realm) {
     js_define_method(dp, "getTimezoneOffset", 0, [](Args) {
         double t = *time_slot(self(), "getTimezoneOffset");
         if (std::isnan(t)) return JsValue::make_number(kNaN);
-        return JsValue::make_number(-local_offset_ms(t) / 60000.0);
+        // Subtract as specified: negating a zero offset would produce -0.
+        return JsValue::make_number((t - to_local(t)) / 60000.0);
     });
     js_define_method(dp, "getYear", 0, [](Args) {
         double t = *time_slot(self(), "getYear");

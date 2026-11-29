@@ -529,15 +529,34 @@ Agent: $NAME"
       carried="$carried$n,"
     done < "$STATE/carry"
   fi
-  except="$(echo "$carried$asis" | sed 's/,$//')"
+  # What holds no row any more: the pull requests this branch carried, whose
+  # changes reach main through this branch alone. Not the members that are
+  # merged as they are: until 29 November 2026 those were left out too, on
+  # the grounds that their rows are in this tree. They are, and they reach
+  # main by the member's own merge as well. At the end of that day's second
+  # watch the move had taken out a finished row that stood under the row #568
+  # had rewritten, #568 landed as it was, and GitHub would not merge the
+  # watch's own pull request: with main as it was before #568 for a base,
+  # main had changed a row and this branch had taken out the lines beside
+  # it. (`git merge-tree` here merged it, from both bases.) A change beside
+  # a member's row waits for the next watch, when the member is on main.
+  except="$(echo "$carried" | sed 's/,$//')"
+  # The table is for what is open: the rows whose task is finished go to
+  # docs/tasks-done.md (since 29 November 2026; 29 of the 101 rows that
+  # day), but for those that an open pull request holds or stands beside.
+  # shellcheck disable=SC2086
+  python3 tools/ci/check_rows.py --move-done ${except:+--except "$except"} > "$STATE/land/done.log" 2>&1 \
+    || { echo "full: check_rows.py --move-done failed"; tail -3 "$STATE/land/done.log"; exit 9; }
+  tail -1 "$STATE/land/done.log"
   # shellcheck disable=SC2086
   python3 tools/ci/check_rows.py --write ${except:+--except "$except"} > "$STATE/land/rows.log" 2>&1; tail -1 "$STATE/land/rows.log"
   make metrics-suites > "$STATE/land/metrics.log" 2>&1 || { echo "full: make metrics-suites failed"; tail -3 "$STATE/land/metrics.log"; exit 9; }
-  if ! git diff --quiet; then
+  if [ -n "$(git status --porcelain)" ]; then
     git add -A
     git commit -q -m "Empty rows in \"Open tasks\" where no open pull request holds a row; README's count of suites
 
-$(tail -1 "$STATE/land/rows.log" | cut -c1-76)
+$(tail -1 "$STATE/land/done.log" | fold -s -w 76)
+$(tail -1 "$STATE/land/rows.log" | fold -s -w 76)
 README's count of suites is the one make metrics-suites writes: $(ls tests/suites/*.cpp | wc -l) files
 in tests/suites and the suites of tests/test_suite.cpp.
 
@@ -577,6 +596,9 @@ lot)
   while read -r n sha; do
     [ -n "$n" ] || continue
     read -r is at word <<< "$(member_now "$n")"; st="$is ${at:0:7} $word"
+    # No answer is not an answer: on 29 November, with GitHub giving 504s, this
+    # said "#574 is '  '" of a member that had not changed, and 3 for it.
+    [ -n "$is" ] || { echo "lot: #$n could not be read (no answer from GitHub): ask again"; exit 4; }
     if [ "$st" != "OPEN $sha finished" ]; then echo "lot: #$n is '$st', the lot holds it finished at $sha"; exit 3; fi
   done < "$STATE/lot.heads"
   while read -r n sha; do   # a member that was taken while its own run was going: has that run failed?

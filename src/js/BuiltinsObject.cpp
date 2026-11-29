@@ -546,8 +546,11 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
     // array length, and a negative one is a RangeError before any attribute is
     // looked at (finding 253).
     if (array_length && value.present) {
+        // ArraySetLength deliberately converts the original value twice:
+        // ToUint32 first, then a separate ToNumber (observable for objects).
+        const uint32_t uint_length = js_to_uint32(js_to_number(value.value));
         const double asked = js_to_number(value.value);
-        if (!(asked >= 0) || asked != std::floor(asked) || asked > 4294967295.0) {
+        if (asked != static_cast<double>(uint_length)) {
             js_throw_range_error("Invalid array length");
         }
         // §10.4.2.4 step 3.b, which this path did not have (Phase 428): a

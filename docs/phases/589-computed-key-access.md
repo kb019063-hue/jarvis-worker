@@ -43,8 +43,11 @@ separately with `python3 tools/fuzz/deep_pages.py --binary build/litebird
 --quiet --random 300 --runs MODE --jobs 2`, passed: dumps 465/465, terminal
 465/465 and html5lib 402/402. `make fuzz` passed. An ASan/UBSan build
 (`make -j2 asan-build ASAN_BUILD_ALSO=build-asan/test_suite TEST_OPT='-O0 -g0'`)
-passed the new suite and its 129 following suites in a single stretch; full
-sanitizer and deep jobs remain required in CI.
+passed the new suite and its 129 following suites in a single stretch.
+`make asan-verify asan-js asan-dom asan-xml asan-wpt asan-xml-generated
+asan-fuzz` also passed when run separately; the Expat-only XML differential
+reported one known difference (that mode checks crashes and timeouts). Full
+sanitizer unit coverage remains required in CI.
 
 ## Still open
 

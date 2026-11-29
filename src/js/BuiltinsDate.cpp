@@ -366,6 +366,14 @@ std::string format_year(double year) {
     return buffer;
 }
 
+// DateString and toUTCString use a minimum-four-digit magnitude, not ISO's
+// signed-six-digit expanded year. Positive display years never have a plus.
+std::string format_display_year(double year) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%s%04d", year < 0 ? "-" : "", static_cast<int>(std::fabs(year)));
+    return buffer;
+}
+
 std::string to_iso_string(double t) {
     Civil c = civil_from_time(t);
     char buffer[64];
@@ -376,7 +384,7 @@ std::string to_iso_string(double t) {
 std::string date_part(const Civil& c) {
     char buffer[64];
     std::snprintf(buffer, sizeof(buffer), "%s %s %02d ", kDayNames[c.weekday], kMonthNames[c.month], c.day);
-    return buffer + (c.year >= 0 && c.year <= 9999 ? format_year(c.year) : js_number_to_string(c.year));
+    return buffer + format_display_year(c.year);
 }
 
 std::string time_part(double t, const Civil& c) {
@@ -392,7 +400,7 @@ std::string to_utc_string(double t) {
     Civil c = civil_from_time(t);
     char buffer[96];
     std::snprintf(buffer, sizeof(buffer), "%s, %02d %s %s %02d:%02d:%02d GMT", kDayNames[c.weekday], c.day,
-                  kMonthNames[c.month], format_year(c.year).c_str(), c.hour, c.minute, c.second);
+                  kMonthNames[c.month], format_display_year(c.year).c_str(), c.hour, c.minute, c.second);
     return buffer;
 }
 

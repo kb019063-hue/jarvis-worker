@@ -26,6 +26,53 @@
   ],
   "tests": [
     {
+      "name": "svg_nested_viewport_transform_does_not_move_its_children",
+      "html": "<!doctype html><style>body{margin:0}</style><svg width=\"120\" height=\"60\"><defs><svg id=\"s\" x=\"3\" y=\"4\" width=\"20\" height=\"20\" transform=\"translate(10 10)\"><g transform=\"translate(6 7)\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></g></svg><rect id=\"r\" width=\"10\" height=\"10\" transform=\"translate(10 10)\" fill=\"#00ff00\"/></defs><use href=\"#s\" x=\"20\" y=\"10\"/><use href=\"#r\" x=\"60\"/><svg x=\"90\" y=\"10\" width=\"20\" height=\"20\" transform=\"translate(10 10)\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></svg></svg>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 29,
+          "y": 21,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "target SVG transform ignored, child transform retained"
+        },
+        {
+          "kind": "pixel",
+          "x": 39,
+          "y": 31,
+          "colour": "#ffffff",
+          "describe": "no second translation by the target SVG"
+        },
+        {
+          "kind": "rect",
+          "x": 70,
+          "y": 10,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "a referenced rectangle transform is retained"
+        },
+        {
+          "kind": "rect",
+          "x": 90,
+          "y": 10,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "ordinary nested SVG also ignores its own transform"
+        },
+        {
+          "kind": "pixel",
+          "x": 105,
+          "y": 25,
+          "colour": "#ffffff",
+          "describe": "ordinary nested SVG was not translated"
+        }
+      ]
+    },
+    {
       "name": "svg_use_svg_viewport_respects_instance_size",
       "html": "<!doctype html><style>body{margin:0}</style><svg width=\"120\" height=\"60\" viewBox=\"0 0 120 60\"><defs><svg id=\"s\" width=\"20\" height=\"10\" viewBox=\"0 0 10 10\" preserveAspectRatio=\"none\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></svg></defs><use href=\"#s\" width=\"40\" height=\"20\"/><use href=\"#s\" x=\"50\" width=\"10\" height=\"10\"/><use href=\"#s\" x=\"70\" width=\"0\" height=\"20\"/></svg>",
       "assert": [

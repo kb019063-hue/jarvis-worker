@@ -92,4 +92,34 @@ python3 tools/conformance/run_test262.py \
   round trip **3,000/3,000** trees.
 - Render conformance including canvas **45,016/45,016** checks.
 
-Additional sanitizer and fuzz results are recorded when complete below.
+- Plain JS corpus: **1,153/1,158**, everyday **90/90**, matching the saved
+  base exactly, with zero crashes/timeouts. The first run during concurrent
+  cold compilation had one timeout (1,152/1,158); the rerun is clean.
+- Canonical `make asan-build` (`-O1 -g`, ASan/UBSan): focused probe
+  **199/199**; the same selected test262 **1,813/1,823**, every status
+  identical to the fixed plain binary, with no sanitizer diagnostics.
+- `make asan-js asan-dom`: JS **1,153/1,158**, everyday **90/90**;
+  DOM **678/678**, everyday **68/68**; URL **1,188/1,188**. All have zero
+  crashes/timeouts on the rerun. The initial concurrent sanitizer corpus
+  run reported one crash and one timeout (1,151/1,158) without identifying
+  the cases in quiet output; it is not counted as a clean run.
+- `make fuzz`: 400 parser mutations, 400 pipeline runs, 600 XML mutations
+  over 1,927 originals, 2,400 media cases, 5,009 colour inputs; Brotli
+  53 valid, 49 bomb-cap, six invalid and 2,000 mutations; zero findings.
+- Documentation/suite shape, `make check-numbers` and `git diff --check`
+  pass. The existing array-length task row is updated by a one-row patch;
+  no new row for this completed subcase and no shared suite-count edits.
+
+This sandbox has 4 GB RAM. Concurrent sanitizer compiles were paused when
+the existing plain deep unit suite grew to about 2.5 GB, and resumed with
+one compiler after the full plain unit suite passed. The full local
+`make asan` / `make deep` aggregates were **not** run: earlier sessions
+exhausted this sandbox on the sanitizer deep unit suite. The focused
+canonical sanitizer checks above are not a claim of those aggregate
+passes. Full sanitizer/deep CI must be green before landing.
+
+Reproduce sanitizer checks with `make -j1 asan-build`, then
+`ASAN_OPTIONS=detect_leaks=0 build-asan/litebird --run-js "$(cat build/587-probe.js)"`,
+the paired test262 command with `--binary asan=build-asan/litebird`, and
+`make asan-js asan-dom`. Logs and generated suites remain under ignored
+build directories.

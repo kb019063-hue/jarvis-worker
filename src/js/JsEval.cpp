@@ -653,7 +653,12 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
         if (global_var_target) {
             if (m_global_env->has_own(name)) continue;
             if (global_cell) {
-                if (global_cell->properties.find(name) == global_cell->properties.end()) {
+                auto existing = global_cell->properties.find(name);
+                const bool moved_member = existing != global_cell->properties.end() &&
+                    (existing->flags & PropertyMap::Accessor) &&
+                    (existing->flags & PropertyMap::FromGlobalInterface);
+                if (moved_member ||
+                    global_cell->properties.find(name) == global_cell->properties.end()) {
                     const uint8_t flags =
                         eval_mode ? static_cast<uint8_t>(PropertyMap::Default)
                                   : static_cast<uint8_t>(PropertyMap::Writable | PropertyMap::Enumerable);

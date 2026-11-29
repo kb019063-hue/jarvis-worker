@@ -657,63 +657,54 @@ std::size_t parse_module_export(const std::vector<JsToken>& tokens,
         const JsToken& star_token = tokens[pos++];
         const bool namespace_reexport =
             pos < tokens.size() && module_contextual(tokens[pos], "as");
+        const JsToken* exported = nullptr;
         if (namespace_reexport) {
             ++pos;
             if (pos >= tokens.size() || !module_export_name_token(tokens[pos])) {
                 module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
                                     "expected an exported name after export * as");
             }
-            const JsToken& exported = tokens[pos++];
+            exported = &tokens[pos++];
+        }
+        if (pos >= tokens.size() || !module_contextual(tokens[pos], "from")) {
+            module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
+                                namespace_reexport ? "expected 'from' after export * as"
+                                                   : "expected 'from' after export *");
+        }
+        ++pos;
+        if (pos >= tokens.size() || tokens[pos].type != JsTokenType::String) {
+            module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
+                                "expected a string module specifier after from");
+        }
+        const std::string specifier = tokens[pos++].text;
+        if (specifier.empty()) {
+            module_syntax_error(star_token, namespace_reexport
+                ? "empty module specifier in export * as"
+                : "empty module specifier in export *");
+        }
+
+        ModuleDependency dependency;
+        dependency.specifier = specifier;
+        if (namespace_reexport) {
             // A namespace re-export is the same binding shape as `import *
             // as local` followed by `export { local as name }`. Use a fresh
             // identifier so the generated binding cannot collide with source.
             const std::string local = module_fresh_identifier(source, name_serial, "namespace");
-            ModuleDependency dependency;
-            module_add_import(transform, exported, dependency, {}, local, true);
-            module_add_export(transform, exported, module_token_name(exported), local);
-            if (pos >= tokens.size() || !module_contextual(tokens[pos], "from")) {
-                module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
-                                    "expected 'from' after export * as");
-            }
-            ++pos;
-            if (pos >= tokens.size() || tokens[pos].type != JsTokenType::String) {
-                module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
-                                    "expected a string module specifier after from");
-            }
-            dependency.specifier = tokens[pos++].text;
-            if (dependency.specifier.empty()) {
-                module_syntax_error(star_token, "empty module specifier in export * as");
-            }
-            transform.dependencies.push_back(std::move(dependency));
+            module_add_import(transform, *exported, dependency, {}, local, true);
+            module_add_export(transform, *exported, module_token_name(*exported), local);
         } else {
-            if (pos >= tokens.size() || !module_contextual(tokens[pos], "from")) {
-                module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
-                                    "expected 'from' after export *");
-            }
-            ++pos;
-            if (pos >= tokens.size() || tokens[pos].type != JsTokenType::String) {
-                module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
-                                    "expected a string module specifier after from");
-            }
-            const std::string specifier = tokens[pos++].text;
-            if (specifier.empty()) {
-                module_syntax_error(star_token, "empty module specifier in export *");
-            }
-
             // The named exports of the source are not known until it is loaded,
-            // so the dependency carries no bindings: `evaluate_source` evaluates
-            // it and reads its namespace key by key.
-            ModuleDependency dependency;
-            dependency.specifier = specifier;
-            transform.dependencies.push_back(std::move(dependency));
+            // so `evaluate_source` reads its namespace key by key.
             transform.star_exports.push_back(specifier);
         }
+        transform.dependencies.push_back(std::move(dependency));
 
         const std::size_t end = module_statement_end(tokens, pos);
         const std::size_t end_byte = end > begin ? tokens[end - 1].end : export_token.end;
         edits.push_back({export_token.start, end_byte, {}});
         return end;
     }
+
     module_syntax_error(tokens[pos], "unsupported export form");
 }
 

@@ -2668,9 +2668,11 @@ void JsInterpreter::check_reference_base(const Reference& ref) {
 
 void JsInterpreter::resolve_reference_key(Reference& ref) {
     if (!ref.has_pending_key) return;
+    // The reference retains the raw key, not its first conversion. GetValue
+    // and PutValue each apply ToPropertyKey; user code can change its result
+    // (or throw) between the two. The retained JsValue also roots the key
+    // while getters, the RHS, numeric conversion and setters may run GC.
     ref.name = js_to_property_key(ref.pending_key);
-    ref.has_pending_key = false;
-    ref.pending_key = JsValue();
 }
 
 JsValue JsInterpreter::read_reference(Reference& ref, const EnvPtr& env) {

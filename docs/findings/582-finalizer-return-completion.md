@@ -18,10 +18,12 @@ throw or return takes precedence as usual.
 
 ## Verification
 
-`make verify-bytecode` reports **351/351 agree and 5/5 still refused**.
+`make verify-bytecode` reports **379/379 agree and 5/5 still refused** after
+merging Phase 578's 28 independent witnesses (351/351 before that merge).
 `tests/suites/582-return-from-a-finalizer.cpp` starts with the original refusal
 and tests completion precedence, nested handlers, iterators, scope, GC and
-callbacks. `make -j2 all test` passes 612 suites and 114 cross-origin checks.
+callbacks. After merging main, `make -j2 all test` passes 617 suites and 114
+cross-origin checks.
 
 ## Still open
 

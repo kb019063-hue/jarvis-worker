@@ -27,6 +27,13 @@ CASES = [
     ('symbol-transform', '<symbol id="src" viewBox="0 0 20 20" transform="translate(10 10)"><rect width="10" height="10" fill="lime"/></symbol>', '<use href="#src" width="20" height="20"/>'),
     ('nested-use', '<svg id="src" width="20" height="20" transform="translate(10 10)"><rect width="10" height="10" fill="lime"/></svg><g id="middle"><use href="#src" x="5"/></g>', '<use href="#middle" x="5"/>'),
     ('ordinary-svg', '', '<svg x="3" y="4" width="20" height="20" transform="translate(10 10)"><rect width="10" height="10" fill="lime"/></svg>'),
+    ('svg-viewbox-none', '<svg id="src" width="40" height="20" viewBox="0 0 20 20" preserveAspectRatio="none" transform="translate(10 10)"><rect width="10" height="10" fill="lime"/></svg>', '<use href="#src"/>'),
+    ('svg-viewbox-meet', '<svg id="src" width="40" height="20" viewBox="0 0 20 20" transform="scale(2)"><rect width="10" height="10" fill="lime"/></svg>', '<use href="#src"/>'),
+    ('svg-parent-group', '<svg id="src" width="20" height="20" transform="translate(10 10)"><rect width="10" height="10" fill="lime"/></svg>', '<g transform="translate(30 20)"><use href="#src"/></g>'),
+    ('svg-child-scale', '<svg id="src" width="30" height="30" transform="translate(10 10)"><rect width="10" height="10" transform="scale(2)" fill="lime"/></svg>', '<use href="#src"/>'),
+    ('svg-rotate', '<svg id="src" width="20" height="20" transform="rotate(90)"><rect width="10" height="10" fill="lime"/></svg>', '<use href="#src" x="30"/>'),
+    ('ordinary-nested-in-group', '', '<g transform="translate(30 20)"><svg x="3" y="4" width="20" height="20" transform="translate(10 10)"><rect width="10" height="10" fill="lime"/></svg></g>'),
+
 ]
 
 
@@ -41,7 +48,7 @@ def main():
     # Ids are document-wide, not scoped to each <svg>.
     for i in range(len(cells)):
         cells[i] = cells[i].replace('id="src"', f'id="src{i}"').replace('#src"', f'#src{i}"').replace('id="middle"', f'id="middle{i}"').replace('#middle"', f'#middle{i}"')
-    html = '<!doctype html><style>body{margin:0}</style><svg width="800" height="200">'+''.join(cells)+'</svg>'
+    html = '<!doctype html><style>body{margin:0}</style><svg width="800" height="300">'+''.join(cells)+'</svg>'
     with tempfile.TemporaryDirectory(prefix='svg-use-transforms-') as tmp:
         page, expected_path, actual_path = (Path(tmp)/p for p in ('page.html', 'browser.png', 'litebird.png'))
         page.write_text(html)

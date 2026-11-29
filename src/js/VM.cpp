@@ -12,6 +12,7 @@
 #include "litebird/net/Fetch.hpp"
 #include "litebird/net/WebSocket.hpp"
 #include "litebird/js/Worker.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -592,6 +593,9 @@ JsValue VM::run(size_t stop_depth) {
                 break;
             case OpCode::OpSwap:
                 std::swap(m_stack[m_stack.size() - 1], m_stack[m_stack.size() - 2]);
+                break;
+            case OpCode::OpRotate3:
+                std::rotate(m_stack.end() - 3, m_stack.end() - 2, m_stack.end());
                 break;
 
             case OpCode::OpGetLocal: {

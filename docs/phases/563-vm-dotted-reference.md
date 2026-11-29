@@ -31,11 +31,17 @@ supported compound operators, four update forms, changing bases and RHS,
 accessors and their order, base/getter/RHS/setter throws, nullish reads,
 nesting, finalizer flow and garbage collection during callbacks. The
 bytecode oracle gains those 22 witnesses: `make verify-bytecode` gives
-275/275 agreements and 8/8 still refused. `make test` passes 595 suites and
-114 cross-origin checks. HTML conformance is 1973/1973, JS 1154/1158 and
+275/275 agreements and 8/8 still refused. `make test` passed 595 suites and
+114 cross-origin checks; after merging Phase 561 it passed 596 and 114.
+HTML conformance is 1973/1973, JS 1154/1158 and
 its everyday probe 90/90, DOM 678/678, URL 1188/1188, XML 1718/1718, and
 WPT 9570/9824 with no unlisted failures. `diff-trees`, `diff-xml`,
-`check-numbers`, `check-suites` and `check_docs.py` pass.
+`check-numbers`, `check-suites` and `check_docs.py` pass, as does `make
+fuzz`. Locally `make asan TEST_OPT='-O0 -g0'` built the instrumented engine
+and suite, and the new suite passed under ASan/UBSan; the full run was stopped
+during the unrelated deep-nesting suite as it approached the sandbox's 3.8 GB
+memory limit, so it is not a full local pass. Full sanitizer and deep jobs
+remain required in CI.
 
 ## Still open
 

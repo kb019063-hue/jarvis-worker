@@ -22,6 +22,9 @@ n="${1:?the number of a pull request}"
 R="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
 timeout 60 git fetch -q origin main "+refs/pull/$n/head:refs/remotes/origin/pr$n" || { echo "could not fetch #$n"; exit 9; }
 h="$(git rev-parse "origin/pr$n")"
+# Which head was read: `watch.sh full` and `once` take no pull request that
+# was not read at the head it has (below, where they say why).
+mkdir -p "${WATCH_STATE:-/tmp/watch}/read" && echo "$h" > "${WATCH_STATE:-/tmp/watch}/read/$n"
 timeout 30 gh pr view "$n" --json title,isDraft,mergeStateStatus,mergeable,headRefOid,headRefName,createdAt,updatedAt \
   --jq '"#'"$n"' \(.title)\n  draft=\(.isDraft) \(.mergeStateStatus) \(.mergeable) head \(.headRefOid[0:7]) branch \(.headRefName) created \(.createdAt[11:19]) updated \(.updatedAt[11:19])"'
 [ "$(timeout 30 gh pr view "$n" --json headRefOid --jq .headRefOid)" = "$h" ] || echo "  !! the head fetched (${h:0:7}) is not the head GitHub names: read it again"

@@ -489,6 +489,21 @@ full)
   # "N SHORTSHA"), the empty rows of "Open tasks", README's count of suites.
   # Then the checks that read them, and the push. Nothing is pushed when
   # one of those says no.
+  # No pull request goes into a lot unread. "Taken as it is" is said of one
+  # the landing session has read (tools/watch/readpr.sh N: its files, its
+  # claim, what its merge changes outside its own files), and twice in three
+  # watches on 29 November one was in a lot before that: #561 and #580 had
+  # become finished between the reading of another and a command line that
+  # ran `cands`, `plan` and `full` in one go. Nothing was wrong with either,
+  # and nothing had looked.
+  for n in "$@"; do
+    fetch_pr "$n" || { echo "full: could not fetch #$n; nothing was built"; exit 9; }
+    h="$(git rev-parse "origin/pr$n")"
+    if [ "$(cat "$STATE/read/$n" 2>/dev/null)" != "$h" ] && [ -z "${WATCH_UNREAD:-}" ]; then
+      echo "full: #$n is at ${h:0:7} and was not read at that head: \`tools/watch/readpr.sh $n\` first. Nothing was built"
+      exit 9
+    fi
+  done
   "$0" build "$@"; rc=$?
   [ $rc -eq 0 ] || { echo "full: build said $rc; nothing more done"; exit 9; }
   asis="$(cut -d' ' -f1 "$STATE/lot.heads" | tr '\n' ',' | sed 's/,$//')"
@@ -773,6 +788,9 @@ once)
   n="$1"
   timeout 60 git fetch -q origin main && fetch_pr "$n" || exit 9
   full="$(git rev-parse "origin/pr$n")"
+  if [ "$(cat "$STATE/read/$n" 2>/dev/null)" != "$full" ] && [ -z "${WATCH_UNREAD:-}" ]; then
+    echo "STOP: #$n is at ${full:0:7} and was not read at that head: \`tools/watch/readpr.sh $n\` first"; exit 9
+  fi
   git merge-base --is-ancestor origin/main "$full" || { echo "STOP: main is not in #$n's head"; exit 2; }
   out="$(timeout 90 python3 tools/ci/check_pr.py merge "$n" --landing 2>&1)"; echo "$out" | tail -3
   echo "$out" | grep -q '^ready' || { echo "STOP: check_pr.py does not say ready"; exit 3; }

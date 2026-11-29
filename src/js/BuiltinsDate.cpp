@@ -614,6 +614,22 @@ void install_date_builtins(JsIntrinsics& realm) {
         return JsValue::make_number(civil_from_time(to_local(t)).year - 1900);
     });
 
+    js_define_method(dp, "setYear", 1, [](Args args) {
+        auto slot = time_slot(self(), "setYear");
+        // Annex B snapshots/localizes DateValue before year conversion. NaN
+        // recovers at calendar +0, not at the local rendering of the epoch.
+        double t = *slot;
+        t = std::isnan(t) ? 0 : to_local(t);
+        double year = js_to_number(js_arg(args, 0));
+        if (std::isfinite(year)) {
+            double truncated = std::trunc(year);
+            if (truncated >= 0 && truncated <= 99) year = 1900 + truncated;
+        }
+        Civil c = civil_from_time(t);
+        *slot = time_clip(from_local(make_time(year, c.month, c.day, c.hour, c.minute, c.second, c.ms)));
+        return JsValue::make_number(*slot);
+    });
+
     struct Accessor { const char* local; const char* utc; Field field; };
     static const Accessor getters[] = {
         {"getFullYear", "getUTCFullYear", Field::Year},   {"getMonth", "getUTCMonth", Field::Month},

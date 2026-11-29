@@ -40,8 +40,8 @@ a distinct compound/update object-key conversion defect. `make test` passed
 620 suites and 114 cross-origin checks. HTML conformance was 1973/1973, JS
 1153/1158 and its everyday probe 90/90, DOM 678/678, URL 1188/1188, XML
 1718/1718, and WPT 9570/9824 with no unlisted failures. `diff-trees`,
-`diff-xml`, `check-numbers`, `check-suites` and `check_docs.py` passed.
-Locally `make asan TEST_OPT='-O0 -g0'` built the instrumented engine and the
+`diff-xml`, `check-numbers`, `check-suites`, `check_docs.py` and `make fuzz`
+passed. Locally `make asan TEST_OPT='-O0 -g0'` built the instrumented engine and the
 new suite passed under ASan/UBSan. The full local run was stopped in the
 unrelated deep-nesting suite at the sandbox's 3.8 GB memory limit, so it is
 not a full sanitizer pass; full sanitizer and deep jobs remain required in CI.

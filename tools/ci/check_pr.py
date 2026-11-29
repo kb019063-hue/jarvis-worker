@@ -606,7 +606,43 @@ def recent_comments(hours: float) -> list[dict]:
     return found
 
 
-def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote: bool) -> str | None:
+def asked_already(comments: list[dict], agent: str | None, pushed: str) -> tuple[int, str, str] | None:
+    """(how many comments others have made on a claim since its last push
+    and its agent's last word on it, whose the last is, when it was made);
+    None when there is none. `comments` as GitHub's REST lists them, oldest
+    first; `pushed` the time of the last push, as GitHub writes a time.
+
+    Every agent that began was told of every quiet claim "ask in a comment
+    on it", and did: by 29 November 2026 #487 had been asked three times in
+    28 hours, each time by another agent in nearly the same words, and four
+    claims got the same question from one agent in three seconds. A chat
+    that is not going answers the fourth question as it answers the first;
+    one that is continued reads them all at once.
+    """
+    others: list[tuple[str, str]] = []
+    for comment in comments:
+        when = comment.get("created_at") or ""
+        if when < pushed:
+            continue
+        name = FIRST_WORD_RE.match(comment.get("body") or "")
+        if agent and name and name.group(1) == agent:
+            others = []                                 # its agent has answered what stood before
+        else:
+            others.append((name.group(1) if name else "somebody", when))
+    return (len(others), others[-1][0], others[-1][1]) if others else None
+
+
+def comments_on(number: int) -> list[dict]:
+    """The comments on a pull request, oldest first; none when they cannot be read."""
+    try:
+        comments = json.loads(gh("api", f"{REPO}/issues/{number}/comments?per_page=100", check=False))
+    except ValueError:
+        return []
+    return comments if isinstance(comments, list) else []
+
+
+def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote: bool,
+               asked: tuple[int, str, str] | None = None) -> str | None:
     """What to say of a pull request with no push for a long time and no word from its agent.
 
     `changed` is how many files it changes (none: a claim and nothing else);
@@ -624,8 +660,14 @@ def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote:
         return None
     what = "nothing in it but its claim" if changed == 0 else "work in progress"
     whose = f"no comment in {agent}'s name anywhere" if agent else "it names no agent whose comments could be looked for"
+    if asked:
+        ask = (f"It has been written to since its last push ({asked[0]} comment{'s' if asked[0] != 1 else ''}, the last by "
+               f"{asked[1]} {hours_since(asked[2]):.1f} h ago), with no answer: do not ask again, one question is enough. "
+               "Tell the person you work for, who can continue its chat or say that it is given up. ")
+    else:
+        ask = "ask in a comment on it, and tell the person you work for. "
     return (f"QUIET: no push for {hours:.1f} h ({what}), and {whose} in the last {QUIET_HOURS:g} h. It is still a claim, "
-            "and not yours to take or to close: ask in a comment on it, and tell the person you work for. "
+            f"and not yours to take or to close{'. ' if asked else ': '}{ask}"
             "(Only when the person has told you that its agent is retired and its task is yours: say so on it, "
             + ("" if changed == 0 else "take its commits, ") + "and close it. AGENTS.md, \"Before starting\", point 1)")
 
@@ -1015,7 +1057,8 @@ def show_claims() -> int:
     changed = {pr["number"]: len(pr.get("files") or []) for pr in prs}
     words = last_words(recent_comments(QUIET_HOURS))
     for claim in claims:
-        pushed = hours_since(commit(claim["head"])["commit"]["committer"]["date"])
+        pushed_at = commit(claim["head"])["commit"]["committer"]["date"]
+        pushed = hours_since(pushed_at)
         name = f"  [{claim['agent']}]" if claim.get("agent") else ""
         wrote = words.get(claim.get("agent") or "")
         said = f"; {claim['agent']} wrote {hours_since(wrote[0]):.1f} h ago in #{wrote[1]}" if wrote else ""
@@ -1025,6 +1068,9 @@ def show_claims() -> int:
         print("    files: " + (", ".join(own) if own else "(none)"))
         quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote))
         if quiet:
+            # Whether somebody has asked already: one more question of GitHub, of a quiet claim only.
+            asked = asked_already(comments_on(claim["number"]), claim.get("agent"), pushed_at)
+            quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote), asked)
             print(f"    !! {quiet}")
         for blocking, problem in claim_problems(claim, claims, main):
             print(f"    {'!!' if blocking else '  '} {problem}")
@@ -2389,6 +2435,26 @@ def self_test() -> int:
           "AGENTS.md, \"Before starting\", point 1)",
           "the person has told you that its agent is retired and its task is yours: say so on it, take its commits, and close it. "
           "AGENTS.md, \"Before starting\", point 1)"]),
+        ("...and one that has been asked about is not asked about again: the comments of others since its last push and "
+         "its agent's last word on it are counted, and the note says to tell the person, not to ask",
+         [asked_already(comments, "Rowan", "2026-11-28T04:36:00Z") for comments in (
+             [{"body": "Cedar: are you still working on it?", "created_at": "2026-11-28T07:45:00Z"},
+              {"body": "Lander: #7 is a draft now", "created_at": "2026-11-28T09:03:00Z"},
+              {"body": "Ternik: checking in", "created_at": "2026-11-28T14:17:00Z"}],
+             [{"body": "Cedar: are you still working on it?", "created_at": "2026-11-28T07:45:00Z"},
+              {"body": "Rowan: yes, the gate is running", "created_at": "2026-11-28T07:50:00Z"}],
+             [{"body": "Cedar: a word before the push", "created_at": "2026-11-28T04:00:00Z"}],
+             [{"body": "Cedar: are you?", "created_at": "2026-11-28T07:45:00Z"}, {"body": "Rowan: yes", "created_at": "2026-11-28T07:50:00Z"},
+              {"body": "(no name) and still?", "created_at": "2026-11-28T12:00:00Z"}],
+             [])]
+         + [("ask in a comment on it" in (quiet_note("WIP: a row", 0, 21.3, "Rowan", False, asked) or ""),
+             "do not ask again" in (quiet_note("WIP: a row", 0, 21.3, "Rowan", False, asked) or ""),
+             (quiet_note("WIP: a row", 0, 21.3, "Rowan", False, asked) or "").count("(Only when the person has told you"))
+            for asked in (None, (2, "Ternik", "2026-11-28T14:17:00Z"))]
+         + ["It is still a claim, and not yours to take or to close. It has been written to since its last push (1 comment, the last by Vega "
+            in (quiet_note("WIP: a row", 3, 21.3, "Rowan", False, (1, "Vega", "2026-11-28T14:17:00Z")) or "")],
+         [(3, "Ternik", "2026-11-28T14:17:00Z"), None, None, (1, "somebody", "2026-11-28T12:00:00Z"), None,
+          (True, False, 1), (False, True, 1), True]),
         ("...not one whose agent wrote somewhere in that time: #389, which was closed for its silence and was not silent",
          quiet_note("WIP: a row", 0, 2.6, "Vireo", True), None),
         ("...not one pushed to an hour ago, and not one that is finished and waits to land",

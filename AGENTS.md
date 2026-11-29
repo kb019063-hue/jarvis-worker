@@ -517,7 +517,9 @@ without one, and leaves the board and a watch out of the claims.
    agent's name anywhere in that time, is marked `QUIET` by `python3
    tools/ci/check_pr.py`. It is still a claim, and not yours to take or
    to close: ask in a comment on it, and tell the person you work for,
-   who can continue its chat or say that it is given up.)
+   who can continue its chat or say that it is given up. One question
+   is enough: when somebody has asked since its last push, the list
+   says so, and you tell the person only.)
    **When the person tells you that an agent is retired and its task is
    yours**, three things, in this order. Say so in a comment on its pull
    request, your name first, with the number of your own. Take what it

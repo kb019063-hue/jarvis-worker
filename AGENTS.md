@@ -517,7 +517,9 @@ without one, and leaves the board and a watch out of the claims.
    agent's name anywhere in that time, is marked `QUIET` by `python3
    tools/ci/check_pr.py`. It is still a claim, and not yours to take or
    to close: ask in a comment on it, and tell the person you work for,
-   who can continue its chat or say that it is given up.)
+   who can continue its chat or say that it is given up. One question
+   is enough: when somebody has asked since its last push, the list
+   says so, and you tell the person only.)
    **When the person tells you that an agent is retired and its task is
    yours**, three things, in this order. Say so in a comment on its pull
    request, your name first, with the number of your own. Take what it
@@ -1450,7 +1452,8 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   same minutes: the lot could not land, and #490, which was in it too,
   went round CI once more in another. #481 was waiting for the next
   lot. Every command of the loop writes the look now when the last is
-  five minutes old, and `watch.sh off` ends the watch.
+  a minute old (five until 29 November), and `watch.sh off` ends the
+  watch.
 - **A status that was not the landing session's.** On 28 November,
   with a watch on until 17:50, a session that was not the landing
   session ran `check_pr.py watch --beat` twice, at 17:06 and 17:12,
@@ -1467,6 +1470,14 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   refuses whoever is not the landing session's tool, and an hour
   that is not ahead; a status that was over when it was written is
   read as nobody's.
+  (That mend had a fault of its own for a night. Reading past such
+  a line, the landing session rewrote its own status where it stood,
+  above the line, and a checkout from before the mend reads the last
+  one: it would have said "no watch is on" until the watch ended.
+  The status is now written anew under a line that is not the
+  watch's own, and the look says so. Found on the 29th by asking
+  what the mend had changed for a reader without it; nobody had
+  written such a line in between.)
 - **A board that could not be read was "no watch".** Every agent that
   waits reads the whole board once a minute (some 450 comments on 28
   November). When one read failed, `landed N` said "Merge it
@@ -1478,6 +1489,12 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   board is asked three times, and a board that is there and was not
   read is "ask again in a minute": nothing is started and nothing is
   merged on it.
+  Since 29 November the tool reads the board's last hundred comments,
+  one answer of GitHub's (0.8 seconds, 46 KB; all 461 were 4.8
+  seconds and 332 KB, five answers, and more with every watch). It
+  reads the whole board, as before, when those hundred hold no
+  status, or begin after the pull request it is asked about was
+  opened: the answer is the same either way.
 - **A watch that stopped without saying so.** On 25 November the landing
   session's turn ended at 07:22 with a lot in test and the status line
   promising a watch until 08:15. #433 had been told at 07:22 that it would

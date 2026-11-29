@@ -29,6 +29,10 @@ VIEWPORTS = {
 SHAPES = {
     'rect': '<rect id="r--{id}" x="1" y="2" width="3" height="4"/>',
     'percent': '<rect id="r--{id}" x="10%" y="20%" width="30%" height="40%"/>',
+    'point-origin': '<path id="r--{id}" d="M0 0"/>',
+    'point-away': '<path id="r--{id}" d="M2 3"/>',
+    'line-zero': '<line id="r--{id}" x1="1" y1="2" x2="1" y2="2"/>',
+    'union': '<rect id="r--{id}" x="1" y="2" width="0" height="4"/><rect x="10" y="10" width="4" height="5"/>',
     'degenerate': '<rect id="r--{id}" x="1" y="2" width="0" height="4"/>',
     'transformed': '<rect id="r--{id}" x="1" y="2" width="3" height="4" transform="translate(5 6)"/>',
     'subsvg': '<svg x="20%" y="10%" width="50%" height="50%" viewBox="0 0 5 5" preserveAspectRatio="none"><rect id="r--{id}" x="1" y="2" width="3" height="2"/></svg>',

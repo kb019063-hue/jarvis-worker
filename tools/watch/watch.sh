@@ -7,7 +7,7 @@
 #   tools/watch/watch.sh start "YYYY-MM-DD HH:MM"   the hour the status comment names; the first look
 #   tools/watch/watch.sh look            the beat, and what changed since the look before. (The beat
 #                                        is also written by `cands`, `lot`, `full`, `land`, `taken`,
-#                                        `landed` and `sendback`, when the last is five minutes old.)
+#                                        `landed` and `sendback`, when the last is a minute old.)
 #   tools/watch/watch.sh st              a look, the lot, and the CI state of every open pull request
 #   tools/watch/watch.sh cands           the pull requests that can be taken now, one line of numbers
 #                                        (why not, and why without a green run of its own, on stderr)
@@ -288,7 +288,7 @@ wip_off_at() {  # wip_off_at N -> HH:MM:SS (UTC; with the day when it was not to
 # November; #533 that day gave its name in a sentence, and stood as "-").
 agent_of() { timeout 30 gh pr view "$1" --json body --jq '([.body | match("(?m)^Agent: *(\\w+)") | .captures[0].string] | first) // "no name given"' 2>/dev/null; }
 
-beat() {  # beat [due]: write the look into the status comment of the board; `due`: only when the last is five minutes old
+beat() {  # beat [due]: write the look into the status comment of the board; `due`: only when the last is a minute old
   # A watch counts as none 30 minutes after its last look (AGENTS.md,
   # "Working together"), so that a landing session whose login has ended
   # holds nobody up. Until 28 November 2026 only `look` wrote the look. That
@@ -300,7 +300,12 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   local end now last
   end="$(cat "$STATE/end" 2>/dev/null)"; [ -n "$end" ] || return 0   # no watch: `start` was not run, or `off` was
   now="$(date +%s)"; last="$(cat "$STATE/beat.at" 2>/dev/null)"
-  if [ "${1:-}" = "due" ] && [ -n "$last" ] && [ $((now - last)) -lt "${WATCH_BEAT_SECONDS:-300}" ]; then return 0; fi
+  # A minute, five until 29 November 2026: the look is where a status that
+  # is not the watch's own is found (`stray_status` in check_pr.py), and
+  # for as long as it stands an agent on an older checkout is told that no
+  # watch is on. The two of 28 November stood 91 seconds and three minutes
+  # and a half. A look costs one answer of GitHub's and one write.
+  if [ "${1:-}" = "due" ] && [ -n "$last" ] && [ $((now - last)) -lt "${WATCH_BEAT_SECONDS:-60}" ]; then return 0; fi
   if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" > "$STATE/beat.out" 2>&1; then echo "$now" > "$STATE/beat.at"
   else echo "the beat failed: $(tail -1 "$STATE/beat.out" | cut -c1-200)" >&2; fi
   # What the look found on the board that is not the watch's own (a status

@@ -1450,7 +1450,8 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   same minutes: the lot could not land, and #490, which was in it too,
   went round CI once more in another. #481 was waiting for the next
   lot. Every command of the loop writes the look now when the last is
-  five minutes old, and `watch.sh off` ends the watch.
+  a minute old (five until 29 November), and `watch.sh off` ends the
+  watch.
 - **A status that was not the landing session's.** On 28 November,
   with a watch on until 17:50, a session that was not the landing
   session ran `check_pr.py watch --beat` twice, at 17:06 and 17:12,

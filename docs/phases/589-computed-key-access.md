@@ -41,7 +41,10 @@ there) passed, as did `make check-numbers`, `make check-suites` and
 `python3 tools/ci/check_docs.py`. The three modes of `make deep`, run
 separately with `python3 tools/fuzz/deep_pages.py --binary build/litebird
 --quiet --random 300 --runs MODE --jobs 2`, passed: dumps 465/465, terminal
-465/465 and html5lib 402/402.
+465/465 and html5lib 402/402. `make fuzz` passed. An ASan/UBSan build
+(`make -j2 asan-build ASAN_BUILD_ALSO=build-asan/test_suite TEST_OPT='-O0 -g0'`)
+passed the new suite and its 129 following suites in a single stretch; full
+sanitizer and deep jobs remain required in CI.
 
 ## Still open
 

@@ -42,3 +42,8 @@ Litebird `[10,10,10,10]` for a parent group. CSS transform properties, clipping,
 external references and arbitrary SVG rendering remain outside this change.
 The pixel oracle uses axis-aligned rectangles and integer-aligned transforms;
 it is not an exhaustive claim of SVG conformance.
+
+Local `make test` passed **613/613** suites. The conformance, JS, DOM, URL,
+XML, WPT, tree and XML differential checks passed their recorded floors;
+`make render-conformance` passed, and `make deep` passed **1332/1332** runs
+across 465 pages. Sanitizer build and fuzz checks are in progress.

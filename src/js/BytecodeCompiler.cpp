@@ -4,6 +4,29 @@
 
 namespace litebird {
 
+// Script expression completion is not modelled separately for try and
+// finally. Admit a script-level finalizer jump only if the whole while body
+// cannot produce an expression completion; functions have no script result.
+// Unknown statements are deliberately rejected rather than assumed empty.
+static bool has_empty_script_completion(const Stmt* stmt) {
+    if (!stmt) return true;
+    js_check_stack();
+    if (auto block = dynamic_cast<const BlockStmt*>(stmt)) {
+        for (const auto& child : block->statements)
+            if (!has_empty_script_completion(child.get())) return false;
+        return true;
+    }
+    if (auto branch = dynamic_cast<const IfStmt*>(stmt))
+        return has_empty_script_completion(branch->then_branch.get()) &&
+               has_empty_script_completion(branch->else_branch.get());
+    if (auto attempt = dynamic_cast<const TryStmt*>(stmt))
+        return has_empty_script_completion(attempt->block.get()) &&
+               has_empty_script_completion(attempt->handler.get()) &&
+               has_empty_script_completion(attempt->finalizer.get());
+    return dynamic_cast<const EmptyStmt*>(stmt) || dynamic_cast<const BreakStmt*>(stmt) ||
+           dynamic_cast<const ContinueStmt*>(stmt) || dynamic_cast<const ThrowStmt*>(stmt);
+}
+
 BytecodeCompiler::BytecodeCompiler(std::shared_ptr<BytecodeFunction> function)
     : m_function(function ? function : std::make_shared<BytecodeFunction>("__main__", 0)) {
     // Slot 0 is reserved for function/closure receiver or stack alignment
@@ -510,7 +533,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         patch_jump(else_jump);
     } else if (auto while_stmt = dynamic_cast<const WhileStmt*>(stmt)) {
         size_t loop_start = m_function->chunk.code.size();
-        m_loops.push_back({loop_start, false, {}, {}});
+        m_loops.push_back({loop_start, false, {}, {}, false, false,
+                           m_locals.size(), true, m_protected_depth,
+                           m_is_function || has_empty_script_completion(while_stmt->body.get())});
         compile_expr(while_stmt->condition.get());
 
         size_t exit_jump = emit_jump(OpCode::OpJumpIfFalse);
@@ -526,10 +551,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         const std::vector<size_t> breaks = std::move(m_loops.back().breaks);
         m_loops.pop_back();
         emit_loop(loop_start);
-        for (size_t at : breaks) patch_jump(at);
-
         patch_jump(exit_jump);
-        emit_opcode(OpCode::OpPop);
+        emit_opcode(OpCode::OpPop); // only the false-test path has a condition
+        for (size_t at : breaks) patch_jump(at);
     } else if (auto do_stmt = dynamic_cast<const DoWhileStmt*>(stmt)) {
         // `do body while (test)` (ECMA-262 14.6.2): the body runs first, then
         // the test decides whether to go round again. Two jumps are patched
@@ -565,7 +589,16 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
     } else if (auto break_stmt = dynamic_cast<const BreakStmt*>(stmt)) {
-        if (m_protected_depth || m_catch_depth || m_finalizer_depth) throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
+        // A while entered under the same handlers can be left from a
+        // finalizer without removing a live handler or closing an iterator.
+        // Inlined finalizers need their outer-loop fixups propagated through
+        // the return compiler's saved loop contexts; refuse those for now.
+        const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
+            !m_inlined_finalizer_depth && !m_loops.empty() &&
+            m_loops.back().is_while && m_loops.back().script_completion_safe &&
+            m_loops.back().handler_depth == m_protected_depth;
+        if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
+            throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
         // ECMA-262 13.8. A labelled `break` is left to the tree-walker: labels
         // reach across statements, which this compiler has no table for, and
         // compiling an unlabelled jump for a labelled `break` would jump to
@@ -576,9 +609,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (m_loops.empty()) {
             throw std::runtime_error("`break` outside a loop or a switch is not supported by the bytecode compiler");
         }
-        // A jump out of a for-of body skips block epilogues; remove the
-        // locals those epilogues would have removed before closing the cursor.
-        if (m_loops.back().is_for_of) {
+        // A jump out of a while or for-of body skips block epilogues;
+        // remove the locals those epilogues would otherwise have removed.
+        if (m_loops.back().is_for_of || m_loops.back().is_while) {
             for (size_t i = m_loops.back().iteration_locals; i < m_locals.size(); ++i)
                 emit_opcode(OpCode::OpPop);
         }
@@ -586,7 +619,6 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // loop patches it when its body has been compiled.
         m_loops.back().breaks.push_back(emit_jump(OpCode::OpJump));
     } else if (auto continue_stmt = dynamic_cast<const ContinueStmt*>(stmt)) {
-        if (m_protected_depth || m_catch_depth || m_finalizer_depth) throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
         if (!continue_stmt->label.empty()) {
             throw std::runtime_error("A labelled continue is not supported by the bytecode compiler");
         }
@@ -601,7 +633,13 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (target == static_cast<size_t>(-1)) {
             throw std::runtime_error("`continue` outside a loop is not supported by the bytecode compiler");
         }
-        if (m_loops[target].is_for_of) {
+        const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
+            !m_inlined_finalizer_depth && m_loops[target].is_while &&
+            m_loops[target].script_completion_safe &&
+            m_loops[target].handler_depth == m_protected_depth;
+        if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
+            throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
+        if (m_loops[target].is_for_of || m_loops[target].is_while) {
             for (size_t i = m_loops[target].iteration_locals; i < m_locals.size(); ++i)
                 emit_opcode(OpCode::OpPop);
         }
@@ -668,7 +706,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     // finalizer executes; the next unwind sees it as an operand.
                     add_local("");
                     ++m_finalizer_depth;
+                    ++m_inlined_finalizer_depth;
                     compile_stmt(target.body);
+                    --m_inlined_finalizer_depth;
                     --m_finalizer_depth;
                     m_locals.resize(target.locals);
                 }

@@ -35,6 +35,18 @@ TEST(super_call_evaluates_arguments_before_constructor_check) {
         log = [];
         try { new Restore(); } catch (e) { log.push(Object.getPrototypeOf(e) === TypeError.prototype ? 'type' : 'wrong'); }
         same('invalid parent retained', log.join(','), 'restore,type');
+
+        class Collected extends Base { constructor() { super((Object.setPrototypeOf(Collected, null), gc(), log.push('gc'), 8)); } }
+        log = [];
+        new Collected();
+        same('parent survives collection', log.join(','), 'gc,base:8');
+
+        var poison = { [Symbol.iterator]() { throw marker; } };
+        class SpreadThrows extends Base { constructor() { super(...poison); } }
+        Object.setPrototypeOf(SpreadThrows, {});
+        log = [];
+        try { new SpreadThrows(); } catch (e) { log.push(e === marker ? 'marker' : 'wrong'); }
+        same('abrupt spread', log.join(','), 'marker');
         failures.join('|');
     )JS");
     assert(result.to_string() == "");

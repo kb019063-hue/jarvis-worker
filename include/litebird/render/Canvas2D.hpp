@@ -97,6 +97,21 @@ public:
     Color sample_filtered(float x, float y, bool smooth) const;
 };
 
+// What a filter's lengths and colours resolve against, taken from the canvas
+// element's computed style when the filter is set. §4.12.5.1.1: whenever the
+// CSS value `currentColor` is used as a colour in this API, it is the computed
+// `color` of the canvas element at the time the colour is specified, and where
+// that is undefined — an OffscreenCanvas, a context whose element has no
+// document — it is fully opaque black. Filter Effects resolves drop-shadow's
+// missing colour to exactly that `currentColor` (CSSWG resolved issue 2766),
+// and CSS lengths resolve `em`/`ex` against the element's font size and `rem`
+// against the root's. The fallbacks are the initial values: black, 16px.
+struct FilterEnvironment {
+    Color used_color{Color::black()};
+    float font_size{16.0f};
+    float root_font_size{16.0f};
+};
+
 class CanvasRenderingContext2D {
 public:
     CanvasRenderingContext2D(int width, int height);
@@ -393,6 +408,13 @@ private:
     /// own pixels: a filter is applied to the drawing **as a whole**, so it
     /// cannot be a per-pixel tint in `set_pixel_safe`.
     [[nodiscard]] bool filter_is_active() const { return !filter_list.empty(); }
+
+    /// What a `filter` value's lengths and colours resolve against: the owner
+    /// element's computed `color` and font sizes, taken through the element's
+    /// document's stylesheets at the moment the value is set (§4.12.5.1.1).
+    /// A context with no element, or one without a document, resolves to the
+    /// initial values — opaque black, 16px.
+    [[nodiscard]] FilterEnvironment filter_environment() const;
 
     /// A glyph run rasterised into a tight coverage buffer, in CSS pixels at
     /// the uncondensed size. `condense` is <= 1 when `max_width` requested it.

@@ -35,6 +35,15 @@ scope, iterator close ordering, GC, reentrant accessors and retained refusals.
 - An 88-case exploratory matrix agreed between the tree-walker and VM; Node
   22 independently agreed on 35 of the 39 permanent witnesses (four compare
   engine-specific error text).
+- HTML tree construction was 1973/1973, JS 1154/1158, DOM 678/678, URL
+  1188/1188 and XML 1718/1718. WPT was 9570/9824 with all 254 failures listed;
+  tree and XML differential gates passed. `make deep` passed 1332 runs at
+  depth 200000 and `make fuzz` passed.
+- The ASan/UBSan oracle passed (351/351 and 5/5), as did a 108-suite
+  sanitized stretch including this and earlier VM exception/iterator suites.
+  Full `make asan TEST_OPT=-O0` was terminated after 480 seconds in the
+  existing `deep_nesting_never_exhausts_the_native_stack` suite; it is not a
+  full pass.
 
 ## Still open
 

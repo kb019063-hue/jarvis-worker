@@ -32,7 +32,7 @@ scope, iterator close ordering, GC, reentrant accessors and retained refusals.
   Phase 578's 28 independent witnesses (351/351 before the merge).
   `python3 tools/conformance/verify_bytecode_agreement.py --self-test`
   passes its six readings.
-- `make -j2 all test` after merging main: **617 engine suites and 114
+- `make -j2 all test` after merging main: **618 engine suites and 114
   cross-origin checks pass** (612 engine suites before the first merge).
 - An 88-case exploratory matrix agreed between the tree-walker and VM; Node
   22 independently agreed on 35 of the 39 permanent witnesses (four compare
@@ -43,7 +43,7 @@ scope, iterator close ordering, GC, reentrant accessors and retained refusals.
   first merge, `make deep` passed 1332 runs at depth 200000 and `make fuzz`
   passed.
 - After merging main, the ASan/UBSan oracle passed (379/379 and 5/5), as did
-  a 113-suite sanitized stretch including this and earlier VM exception and
+  a 114-suite sanitized stretch including this and earlier VM exception and
   iterator suites. Before the first merge, full `make asan TEST_OPT=-O0` was
   terminated after 480 seconds in the existing
   `deep_nesting_never_exhausts_the_native_stack` suite; it is not a full pass.

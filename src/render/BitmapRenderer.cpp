@@ -226,6 +226,27 @@ void BitmapRenderer::set_pixel(int x, int y, Color color) {
     if (x < 0 || x >= m_width || y < 0 || y >= m_height) return;
     float coverage = 1.0f;
     if (!clip_coverage(x, y, coverage)) return;
+    // A border or outline band on a rounded box keeps its ink between the
+    // box's outer curve and the inner one, and a pixel on a curve keeps the
+    // part of it that is inside -- the same anti-aliased fraction the
+    // background fill of the same box uses (finding 156). Every band painter
+    // writes through here, so the shape is applied once instead of once per
+    // `border-style`.
+    if (m_ring_mask.active && color.a > 0) {
+        const float px = static_cast<float>(x) + 0.5f;
+        const float py = static_cast<float>(y) + 0.5f;
+        const float outer = rounded_box_sdf(px, py, m_ring_mask.x, m_ring_mask.y,
+                                           m_ring_mask.w, m_ring_mask.h, m_ring_mask.r_out);
+        if (outer >= 0.5f) return;
+        coverage = std::min(coverage, std::clamp(0.5f - outer, 0.0f, 1.0f));
+        if (m_ring_mask.r_in > 0.5f && m_ring_mask.iw > 0.0f && m_ring_mask.ih > 0.0f) {
+            const float inner = rounded_box_sdf(px, py, m_ring_mask.ix, m_ring_mask.iy,
+                                               m_ring_mask.iw, m_ring_mask.ih, m_ring_mask.r_in);
+            if (inner <= -0.5f) return;
+            coverage = std::min(coverage, std::clamp(inner + 0.5f, 0.0f, 1.0f));
+        }
+        if (coverage <= 0.0f) return;
+    }
     // A pixel on the curve of a rounded clip is clipped by the *part of it*
     // that is inside, so the ink keeps that fraction of its alpha rather than
     // all of it or none. This is what makes the child's edge land on the same
@@ -629,22 +650,101 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
             const BorderStyle right_style = arg.styles.right;
             const BorderStyle bottom_style = arg.styles.bottom;
             const BorderStyle left_style = arg.styles.left;
+            // A rounded corner is a curve through both the outer edge and the
+            // inner one: the band's corners are bounded by the box's curve
+            // outside and by the curve `border-radius - border-width` gives the
+            // inner box (CSS Backgrounds 3 §5.2), floored at zero where the
+            // edges meet. The four straight bands are rectangles, so a mask
+            // trims their ends where the curve cuts them, and four corner caps
+            // fill the piece of the band the rectangles never reached.
+            const RingMask saved_mask = m_ring_mask;
+            const Color top_color = arg.edge_colors ? arg.edge_colors->top : arg.color;
+            const Color right_color = arg.edge_colors ? arg.edge_colors->right : arg.color;
+            const Color bottom_color = arg.edge_colors ? arg.edge_colors->bottom : arg.color;
+            const Color left_color = arg.edge_colors ? arg.edge_colors->left : arg.color;
+            // Each band's rectangle, exactly as the four painters lay it down
+            // (the same integer rectangle they are given below), so the caps
+            // can tell what has been painted and leave it alone.
+            struct Band {
+                int x, y, w, h;
+                bool contains(float px, float py) const {
+                    return px >= static_cast<float>(x) && py >= static_cast<float>(y) &&
+                           px < static_cast<float>(x + w) && py < static_cast<float>(y + h);
+                }
+            };
+            const int top_t = static_cast<int>(arg.width.top);
+            const int right_t = static_cast<int>(arg.width.right);
+            const int bottom_t = static_cast<int>(arg.width.bottom);
+            const int left_t = static_cast<int>(arg.width.left);
+            Band bands[4]{
+                {x, y, w, top_t},
+                {x, y + h - bottom_t, w, bottom_t},
+                {x, y, left_t, h},
+                {x + w - right_t, y, right_t, h},
+            };
+            const float r_out = arg.border_radius > 0.5f
+                ? std::min({arg.border_radius, tr.width / 2.0f, tr.height / 2.0f})
+                : 0.0f;
+            if (r_out > 0.5f) {
+                RingMask mask;
+                mask.active = true;
+                mask.x = tr.x;
+                mask.y = tr.y;
+                mask.w = tr.width;
+                mask.h = tr.height;
+                mask.r_out = r_out;
+                mask.ix = tr.x + arg.width.left;
+                mask.iy = tr.y + arg.width.top;
+                mask.iw = tr.width - arg.width.left - arg.width.right;
+                mask.ih = tr.height - arg.width.top - arg.width.bottom;
+                mask.r_in = std::max(0.0f, r_out - std::min(arg.width.left, arg.width.top));
+                m_ring_mask = mask;
+            }
             // Top
-            paint_h(x, y, w, static_cast<int>(arg.width.top),
-                    arg.edge_colors ? arg.edge_colors->top : arg.color, top_style, /*outer_at_top=*/true,
+            paint_h(x, y, w, top_t, top_color, top_style, /*outer_at_top=*/true,
                     /*dark_side=*/true);
             // Bottom (outside is the larger y, so outer_at_top=false; dark_side=false)
-            paint_h(x, y + h - static_cast<int>(arg.width.bottom), w, static_cast<int>(arg.width.bottom),
-                    arg.edge_colors ? arg.edge_colors->bottom : arg.color, bottom_style, /*outer_at_top=*/false,
+            paint_h(x, y + h - bottom_t, w, bottom_t,
+                    bottom_color, bottom_style, /*outer_at_top=*/false,
                     /*dark_side=*/false);
             // Left
-            paint_v(x, y, h, static_cast<int>(arg.width.left),
-                    arg.edge_colors ? arg.edge_colors->left : arg.color, left_style, /*outer_at_left=*/true,
+            paint_v(x, y, h, left_t, left_color, left_style, /*outer_at_left=*/true,
                     /*dark_side=*/true);
             // Right
-            paint_v(x + w - static_cast<int>(arg.width.right), y, h, static_cast<int>(arg.width.right),
-                    arg.edge_colors ? arg.edge_colors->right : arg.color, right_style, /*outer_at_left=*/false,
+            paint_v(x + w - right_t, y, h, right_t,
+                    right_color, right_style, /*outer_at_left=*/false,
                     /*dark_side=*/false);
+            if (r_out > 0.5f) {
+                // One corner cap: the square the curve reaches into, less the
+                // part of it the two bands at that corner already painted,
+                // trimmed by the mask to the band. Only the residue is left
+                // for the cap, so a translucent border is not painted twice.
+                const auto cap = [&](float cx, float cy, float size, int skip_a, int skip_b,
+                                     Color base, BorderStyle style, bool dark_side) {
+                    if (size <= 0.0f || !border_style_draws(style)) return;
+                    const EdgePaint paint = edge_paint(dark_side, style, base);
+                    const int x0 = static_cast<int>(std::floor(cx));
+                    const int y0 = static_cast<int>(std::floor(cy));
+                    const int x1 = static_cast<int>(std::ceil(cx + size));
+                    const int y1 = static_cast<int>(std::ceil(cy + size));
+                    for (int py = y0; py < y1; ++py) {
+                        for (int px = x0; px < x1; ++px) {
+                            const float fx = static_cast<float>(px) + 0.5f;
+                            const float fy = static_cast<float>(py) + 0.5f;
+                            if (fx < cx || fy < cy || fx > cx + size || fy > cy + size) continue;
+                            if (bands[skip_a].contains(fx, fy) || bands[skip_b].contains(fx, fy)) continue;
+                            set_pixel(px, py, paint.full);
+                        }
+                    }
+                };
+                cap(tr.x, tr.y, r_out, 0, 2, top_color, top_style, /*dark_side=*/true);
+                cap(tr.x + tr.width - r_out, tr.y, r_out, 0, 3, top_color, top_style, /*dark_side=*/true);
+                cap(tr.x, tr.y + tr.height - r_out, r_out, 1, 2, bottom_color, bottom_style,
+                    /*dark_side=*/false);
+                cap(tr.x + tr.width - r_out, tr.y + tr.height - r_out, r_out, 1, 3, bottom_color,
+                    bottom_style, /*dark_side=*/false);
+            }
+            m_ring_mask = saved_mask;
 
         } else if constexpr (std::is_same_v<T, DrawTextCommand>) {
             Point tp = current_transform().map_point(arg.position);

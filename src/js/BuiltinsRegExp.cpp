@@ -2875,7 +2875,8 @@ JsValue regexp_symbol_match_all(const JsValue& rx, const JsString& subject_strin
 
     auto subject = std::make_shared<const Utf16View>(subject_string);
     auto done = std::make_shared<bool>(false);
-    return js_make_iterator([matcher, subject, done, global, full_unicode](JsValue& value) {
+    return js_make_iterator([subject, done, global, full_unicode](const std::vector<JsValue>& roots, JsValue& value) {
+        const JsValue& matcher = roots.front();
         if (*done) return false;
         JsValue match = regexp_exec_abstract(matcher, subject->string());
         if (match.type == JsType::Null) {

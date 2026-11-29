@@ -315,7 +315,7 @@ enum class IterKind { Keys, Values, Entries };
 JsValue make_collection_iterator(const JsValue& collection, const std::shared_ptr<CollectionData>& data,
                                  IterKind kind, JsObject* proto) {
     auto cursor = data->new_cursor();
-    return js_make_iterator([data, cursor, kind](JsValue& value) {
+    return js_make_iterator([data, cursor, kind](const std::vector<JsValue>&, JsValue& value) {
         while (cursor->position < data->entries.size()) {
             const auto& entry = data->entries[(cursor->position)++];
             if (entry.deleted) continue;

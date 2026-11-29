@@ -55,7 +55,7 @@ Task: `%GeneratorPrototype%` and `GeneratorFunction` constructor/descriptors (`A
 
 ## Open follow-ups
 
-- `%AsyncGeneratorPrototype%` (`built-ins/AsyncGeneratorPrototype`, currently 31/48) still lacks a shared prototype chain inheriting `%AsyncIteratorPrototype%` and shared prototype methods; `PropertyMap` symbol keys remain string-encoded; `TypedArray` iterators remain outside `%ArrayIteratorPrototype%`; `js_make_iterator` duplicate roots and `RegExp String Iterator.return` remain open as tracked in `AGENTS.md`.
+- `%AsyncGeneratorPrototype%` (`built-ins/AsyncGeneratorPrototype`, currently 31/48) still lacks a shared prototype chain inheriting `%AsyncIteratorPrototype%` and shared prototype methods; `PropertyMap` symbol keys remain string-encoded; `TypedArray` iterators remain outside `%ArrayIteratorPrototype%`; and `RegExp String Iterator.return` remains open as tracked in `AGENTS.md`. Phase 564 ([phase](564-iterator-roots-are-not-external.md), [finding](../findings/564-the-traced-root-had-an-opaque-twin.md)) closes the `js_make_iterator` duplicate-root defect.
 - Dynamic `GeneratorFunction` / `Function` body parsing wraps `(function* anonymous(...){...})` directly via `eval`; `$262.createRealm()` harness tests remain unsupported in `run_test262.py`.
 
 See [Finding 560](../findings/560-generator-prototype-lacked-methods-and-chain.md).

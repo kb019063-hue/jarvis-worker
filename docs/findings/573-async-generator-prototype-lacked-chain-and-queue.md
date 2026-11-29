@@ -19,8 +19,8 @@ Async generator objects previously shared a `null` prototype with per-instance `
 
 ## Verification
 
-- `make -j"$(nproc)" test` + `make check-suites`: **596 / 596** engine suites + **114 / 114** cross-origin checks pass.
+- `make -j"$(nproc)" test` + `make check-suites` (merged tree): **608 / 608** engine suites + **114 / 114** cross-origin checks pass (`596 / 596` before merging `3b49df4c`).
 - Two-binary `run_test262.py` (`build/litebird` vs `b1076fd` baseline): **37,467 -> 37,507 / 47,967** (`+40` gained, **0 lost** across `built-ins`, `annexB`, and `language`); `built-ins/AsyncGeneratorPrototype` **48/48 (100.0%, +17)**, `built-ins/AsyncGeneratorFunction` **21/23 (91.3%, +8)**, `built-ins/AsyncIteratorPrototype` **3/13 (+3)**, `built-ins/AsyncFunction` **17/18 (94.4%, +2)**, `language/expressions/async-generator` **622/623 (+1)**, `language/statements/async-generator` **301/301 (100.0%, +3)**; default 21 directories **15,370/15,686 (+2, 0 lost)**.
-- `tools/conformance/verify_async_generator.py` (`7/7`), `tools/conformance/verify_gc_residue.py` (`22/22` flat), `make js-conformance` (`1154/1158`), `make conformance` (`1973/1973`), `make dom-conformance` (`678/678`), `make url-conformance` (`1188/1188`), `make verify-promise-iterators` (`34/34`), `make verify-collection-iterators` (`33/34`), `make verify-bytecode` (`253/253` agree, `8/8` refused), `make verify-gc-stress`, `make gc-oracle`, and ASan+UBSan verification all pass with zero sanitizer findings.
+- `tools/conformance/verify_async_generator.py` (`7/7`), `tools/conformance/verify_gc_residue.py` (`22/22` flat), `make js-conformance` (`1154/1158`), `make conformance` (`1973/1973`), `make dom-conformance` (`678/678`), `make url-conformance` (`1188/1188`), `make verify-promise-iterators` (`34/34`), `make verify-collection-iterators` (`33/34`), `make verify-bytecode` (`275/275` agree, `8/8` refused), `make verify-gc-stress`, `make gc-oracle` (`583` alive, `+0`), and ASan+UBSan verification all pass with zero sanitizer findings.
 
 See [Phase 573](../phases/573-async-generator-prototype-and-queue.md).

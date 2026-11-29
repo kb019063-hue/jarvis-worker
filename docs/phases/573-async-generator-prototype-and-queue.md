@@ -20,8 +20,8 @@ Task: `%AsyncGeneratorPrototype%`, `%AsyncIteratorPrototype%`, and `AsyncGenerat
 
 ## Verification
 
-- `make -j"$(nproc)" test` + `make check-suites`: **596 / 596** engine test suites + **114 / 114** cross-origin checks pass (`async_generator_prototype_and_queue` included).
-- Two-binary `run_test262.py` against saved `b1076fd` baseline (**+40 pass, 0 lost** across **47,967** non-module tests):
+- `make -j"$(nproc)" test` + `make check-suites` (on merged tree): **608 / 608** engine test suites + **114 / 114** cross-origin checks pass (`async_generator_prototype_and_queue` included; `596 / 596` before merging `3b49df4c`).
+- Two-binary `run_test262.py` against saved `b1076fd` baseline (**+40 pass, 0 lost** across **47,967** non-module tests; `1,012 / 1,026` target re-verified on merged tree):
   - `built-ins` + `annexB`: `16,045 -> 16,077 / 24,952` (**+32 pass, 0 lost**)
   - `language/expressions`: `10,276 -> 10,280 / 11,087` (**+4 pass, 0 lost**)
   - remaining 27 `language/*` directories: `11,146 -> 11,150 / 11,928` (**+4 pass, 0 lost**)
@@ -33,7 +33,7 @@ Task: `%AsyncGeneratorPrototype%`, `%AsyncIteratorPrototype%`, and `AsyncGenerat
     - `built-ins/AsyncFunction`: `15 -> 17 / 18` (**94.4%, +2**; remaining 1 requires `$262.createRealm`)
     - `language/expressions/async-generator`: `621 -> 622 / 623` (**99.8%, +1**; remaining 1 requires `$262.createRealm`)
     - `language/statements/async-generator`: `298 -> 301 / 301` (**100.0%, +3**)
-- Conformance and verification gates:
+- Merged-tree conformance and verification gates:
   - `tools/conformance/verify_async_generator.py`: **7 / 7 match Node**
   - `tools/conformance/verify_gc_residue.py`: **flat: 22 of 22 cases** (`async-generator-dropped` and 6 sync generator shapes `0 / 0`, drift `0`)
   - `make js-conformance`: **1154 / 1158 (99.7%)**, everyday **90 / 90 (100.0%)** (`d(2000)` preserved)
@@ -42,9 +42,9 @@ Task: `%AsyncGeneratorPrototype%`, `%AsyncIteratorPrototype%`, and `AsyncGenerat
   - `make url-conformance`: **1188 / 1188 (100.0%)**
   - `make verify-promise-iterators`: **34 / 34 (100.0%)**
   - `make verify-collection-iterators`: **33 / 34 (97.1%)**
-  - `make verify-bytecode`: **253 / 253 agree**, **8 / 8 still refused**, `0` failures
+  - `make verify-bytecode`: **275 / 275 agree**, **8 / 8 still refused**, `0` failures
   - `make verify-gc-stress`: **28 / 28** JS (`84 / 84` runs, `1,259` collections) + **678 / 678** DOM (`1,356 / 1,356` runs, `11,830` collections), `0` differences
-  - `make gc-oracle`: **584 alive, +0 across 5 rounds, 13,812 collected**
+  - `make gc-oracle`: **583 alive, +0 across 5 rounds, 13,812 collected**
 - ASan + UBSan (`build-asan/litebird`, `ASAN_OPTIONS=detect_leaks=0`):
   - `verify_async_generator.py`: **7 / 7 match Node**; `verify_gc_residue.py`: **22 / 22 flat**; `run_js_conformance.py`: **1153 / 1158**, `0` crashes (`JS_ASAN_FLOOR=1122`); `verify_gc_stress.py --seeds 1,2`: **28 / 28** (`56 / 56` runs, `833` collections), `0` differed; `run_test262.py` (6 target dirs): **1,012 / 1,026 (98.6%)**, `0` crashes; standalone ASan driver for suites `363`, `366`, `531`, `560`, and `573`: **5 / 5 PASS** with zero sanitizer findings.
 

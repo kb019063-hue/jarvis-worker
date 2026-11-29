@@ -79,8 +79,13 @@ double make_time(double year, double month, double day, double hour, double minu
     year = std::trunc(year); month = std::trunc(month); day = std::trunc(day);
     hour = std::trunc(hour); minute = std::trunc(minute); second = std::trunc(second); ms = std::trunc(ms);
     double y = year + std::floor(month / 12.0);
-    int m = static_cast<int>(month - std::floor(month / 12.0) * 12.0);
-    if (std::fabs(y) > 400000) return kNaN;
+    if (!std::isfinite(y) || std::fabs(y) > 400000) return kNaN;
+    // The subtraction month - floor(month / 12) * 12 can overflow or
+    // catastrophically cancel for huge finite inputs. fmod keeps the
+    // remainder bounded before converting it to an integer.
+    double remainder = std::fmod(month, 12.0);
+    if (remainder < 0) remainder += 12.0;
+    int m = static_cast<int>(remainder);
     double days = days_from_civil(y, m + 1, 1) + day - 1;
     return days * kMsPerDay + hour * 3600000.0 + minute * 60000.0 + second * 1000.0 + ms;
 }

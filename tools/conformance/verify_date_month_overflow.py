@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Check Date month normalization boundaries against integer calendar arithmetic."""
 import argparse
-import math
 import subprocess
 import sys
 

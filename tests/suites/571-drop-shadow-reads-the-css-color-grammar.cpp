@@ -1,4 +1,4 @@
-// Phase 561, finding 561: the drop-shadow colour is read by the CSS grammar.
+// Phase 571, finding 571: the drop-shadow colour is read by the CSS grammar.
 //
 // The old parser recognised a colour only by a `#`/`rgb` prefix sniff, so
 // `rebeccapurple`, `hsl()`, `transparent` and `currentcolor` threw the whole

@@ -1,4 +1,4 @@
-// Phase 561, finding 561: the resolved colour is what save/restore carries.
+// Phase 571, finding 571: the resolved colour is what save/restore carries.
 //
 // The environment is taken when the colour is specified — the setter call —
 // so the filter's state slot holds the resolved `FilterFunction`, and the

@@ -1,4 +1,4 @@
-# Finding 561 — The shadow was black and the units were px-only
+# Finding 571 — The shadow was black and the units were px-only
 
 `parse_drop_shadow` hardcoded `Color(0, 0, 0, 255)` for the colour the CSS
 value does not state, recognised colours only by a `#`/`rgb` prefix sniff, and
@@ -11,7 +11,7 @@ resolves that keyword to the canvas element's computed `color` at the time the
 colour is specified, with fully opaque black when the element is not in a
 document.
 
-**Phase 561** takes the environment at the setter: the owner element's
+**Phase 571** takes the environment at the setter: the owner element's
 computed `color` and font sizes through its document's stylesheets, falling
 back to the initial black and 16px when the element is not connected or there
 is no element. The colour is read by `Color::try_parse` against the full CSS
@@ -22,7 +22,7 @@ to the element colour at set time and never again
 absolute units from the CSS-px constants; percentages and `url()` stay
 refused.
 
-`tests/suites/561-canvas-filter-drop-shadow-colour.cpp` pins the green shadow
+`tests/suites/571-canvas-filter-drop-shadow-colour.cpp` pins the green shadow
 of an unstated colour and of `currentcolor`, the colour fixed at the set (an
 element recoloured afterwards repaints the old colour), `em` = 20px, `rem` =
 24px and `9pt` = 12px from one 8×8 square, the grammar pixel-exactly

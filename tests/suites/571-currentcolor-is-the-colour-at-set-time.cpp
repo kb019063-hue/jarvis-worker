@@ -1,4 +1,4 @@
-// Phase 561, finding 561: `currentcolor` is the element colour, fixed when
+// Phase 571, finding 571: `currentcolor` is the element colour, fixed when
 // the setter runs.
 //
 // §4.12.5.1.1 resolves `currentColor` in this API to the computed `color` of
@@ -10,7 +10,7 @@
 namespace {
 
 /// The styled page the suite resolves against; the same page the other
-/// Phase 561 suites load, so a rule change in one cannot reach another.
+/// Phase 571 suites load, so a rule change in one cannot reach another.
 void styled_canvas_page(TestPage& page) {
     JsInterpreter& js = page.load("<!DOCTYPE html><html><head><style>"
             "html { font-size: 24px; }"

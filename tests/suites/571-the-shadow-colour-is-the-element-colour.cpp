@@ -1,4 +1,4 @@
-// Phase 561, finding 561: drop-shadow's unstated colour is the canvas
+// Phase 571, finding 571: drop-shadow's unstated colour is the canvas
 // element's colour.
 //
 // The Phase 406 row kept three clauses of `ctx.filter` open, and this is the

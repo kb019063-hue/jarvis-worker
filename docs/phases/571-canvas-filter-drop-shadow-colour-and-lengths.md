@@ -1,4 +1,4 @@
-# Phase 561 — Canvas filter colours and lengths resolve against the canvas element
+# Phase 571 — Canvas filter colours and lengths resolve against the canvas element
 
 The Phase 406 row kept three clauses of `ctx.filter` open: drop-shadow's
 unstated colour was hardcoded opaque black, the colour was recognised by a
@@ -41,7 +41,7 @@ resolve against, so it stays invalid — as does `url()`, whose SVG
 
 ## Oracle
 
-The six `tests/suites/561-*.cpp` files load a page whose `canvas` rule gives
+The six `tests/suites/571-*.cpp` files load a page whose `canvas` rule gives
 the element `color: rgb(0, 128, 0)` and `font-size: 20px`, whose `body` rule
 says 16px, and whose `html` rule says 24px — so `em` (20), `rem` (24) and
 `9pt` (12) land at three different offsets from the same 8×8 square, and a
@@ -59,7 +59,7 @@ two colours, bare non-zero numbers).
 
 - Red proof: stashing `src/render/Canvas2D.cpp` and
   `include/litebird/render/Canvas2D.hpp` and rebuilding, the run aborted in
-  the 561 suite — the old code neither recognised `currentcolor` nor took the
+  the 571 suite — the old code neither recognised `currentcolor` nor took the
   element colour for the unstated one, so no green shadow appeared anywhere
   the suite looks for it.
 - `make test`: all **600 engine test suites** passed; the cross-origin

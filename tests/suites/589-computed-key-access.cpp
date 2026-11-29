@@ -28,4 +28,9 @@ TEST(computed_reference_keys_are_converted_at_each_access) {
     tree("var s='',out=0;function key(){return {toString:function(){s+='t';gc();return 'x'}}}function base(){var o={};Object.defineProperty(o,'x',{get:function(){s+='g';gc();return 2},set:function(v){s+='s';gc();out=v}});return o}function rhs(){s+='r';gc();return 3}var v=(base()[key()]+=rhs());String(s+'/'+out+'/'+v)", "tgrts/5/5");
     tree("var s='',a=Symbol('a'),b=Symbol('b'),n=0,o={};o[a]=2;o[b]=7;var k={};k[Symbol.toPrimitive]=function(h){s+=h;n++;return n==1?a:b};var v=o[k]++;String(s+'/'+o[a]+'/'+o[b]+'/'+v)", "stringstring/2/3/2");
     tree("var s='',o={x:2},k={toString:function(){s+='t';return 'x'}};var v=o[k]--;var w=--o[k];String(s+'/'+o.x+'/'+v+'/'+w)", "tttt/0/2/0");
+    tree("var s='',o={x:2,y:30},k={toString:function(){s+='t';return 'x'}};function rhs(){s+='r';k.toString=function(){s+='u';return 'y'};return 3}var v=(o[k]+=rhs());String(s+'/'+o.x+'/'+o.y+'/'+v)", "tru/2/5/5");
+    tree("var s='',o={},k={toString:function(){s+='t';return 'x'}};Object.defineProperty(o,'x',{get:function(){s+='g';k.toString=function(){s+='u';return 'y'};return 2}});var v=o[k]++;String(s+'/'+o.y+'/'+v)", "tgu/3/2");
+    tree("var s='',o={},k={toString:function(){s+='t';return 'x'}};o.x={valueOf:function(){s+='v';k.toString=function(){s+='u';return 'y'};return 4}};var v=o[k]++;String(s+'/'+o.y+'/'+v)", "tvu/5/4");
+    tree("var s='',n=0,o={x:0},k={toString:function(){s+='t';if(++n==2)throw 'write';return 'x'}};function rhs(){s+='r';return 9}try{o[k]||=rhs()}catch(e){s+=e}String(s+'/'+o.x)", "trtwrite/0");
+    tree("var s='',k={toString:function(){s+='t';return 'x'}},out=0;class A{get x(){s+='g';return 2}set x(v){s+='s';out=this.marker+v}}class B extends A{f(){return super[k]+=3}}var b=new B;b.marker=10;var v=b.f();String(s+'/'+out+'/'+v)", "tgts/15/5");
 }

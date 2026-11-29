@@ -30,7 +30,11 @@ global, dotted and computed targets; strings, booleans, null, undefined,
 NaN, signed zero and infinity; `valueOf`, fallback `toString` and
 `Symbol.toPrimitive`; conversion errors, getters, setters, GC and finally.
 The oracle gains 28 cases: `make verify-bytecode` reports 340/340 agreements
-and 6/6 still refused after Phase 568.
+and 6/6 still refused after Phase 568. `make test` passed 612 suites and 114
+cross-origin checks. HTML conformance was 1973/1973, JS 1154/1158 and its
+everyday probe 90/90, DOM 678/678, URL 1188/1188, XML 1718/1718, and WPT
+9570/9824 with no unlisted failures. `diff-trees`, `diff-xml`,
+`check-numbers`, `check-suites` and `check_docs.py` passed.
 
 ## Still open
 

@@ -39,3 +39,8 @@ references, text/stroke/options, exact transformed curve extrema, CSS geometry
 properties, clipping, and layout-dependent outer SVG viewport resolution remain
 open. Paint and box behavior are not interchangeable, especially for zero-sized
 viewports. See the separate painting probes in Phase 585.
+
+Local `make test` passed **623/623** suites; conformance, JS, DOM, URL, XML,
+WPT, render and tree/XML differentials passed their recorded floors. `make deep`
+passed **1332/1332** runs across 465 pages. Sanitizer and fuzz checks are in
+progress.

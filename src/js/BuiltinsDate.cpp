@@ -246,6 +246,15 @@ bool parse_iso(const std::string& s, double& out) {
     return true;
 }
 
+// Legacy numeric fields can be arbitrarily long; never overflow while
+// accumulating one. Leading zeroes remain valid regardless of their count.
+bool append_legacy_digit(int& value, char c) {
+    int digit = c - '0';
+    if (value > (std::numeric_limits<int>::max() - digit) / 10) return false;
+    value = value * 10 + digit;
+    return true;
+}
+
 /// The legacy formats engines accept in practice: "Mar 5, 2024 10:00:00",
 /// "5 March 2024", "Tue Mar 05 2024 10:00:00 GMT+0100", "2024/03/05".
 bool parse_legacy(const std::string& s, double& out) {
@@ -290,13 +299,17 @@ bool parse_legacy(const std::string& s, double& out) {
                 ++i;
                 int mm = 0;
                 size_t digits_start = i;
-                while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) mm = mm * 10 + (s[i++] - '0');
+                while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                    if (!append_legacy_digit(mm, s[i++])) return false;
+                }
                 if (i == digits_start) return false;
                 minute = mm;
                 if (i < s.size() && s[i] == ':') {
                     ++i;
                     int ss = 0;
-                    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) ss = ss * 10 + (s[i++] - '0');
+                    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                        if (!append_legacy_digit(ss, s[i++])) return false;
+                    }
                     second = ss;
                     if (i < s.size() && s[i] == '.') {
                         ++i;
@@ -313,10 +326,13 @@ bool parse_legacy(const std::string& s, double& out) {
             // GMT+0100 / UTC-05:00
             int sign = c == '-' ? -1 : 1;
             ++i;
-            int digits = 0;
+            size_t digits = 0;
             int value = 0;
             while (i < s.size() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == ':')) {
-                if (s[i] != ':') { value = value * 10 + (s[i] - '0'); ++digits; }
+                if (s[i] != ':') {
+                    if (!append_legacy_digit(value, s[i])) return false;
+                    ++digits;
+                }
                 ++i;
             }
             int oh = digits <= 2 ? value : value / 100;

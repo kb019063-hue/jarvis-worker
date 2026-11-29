@@ -1,0 +1,26 @@
+# Finding 573: Async generators lacked `%AsyncGeneratorPrototype%`, `%AsyncIteratorPrototype%`, a request queue, and per-activation `return` awaiting
+
+## Summary
+
+Async generator objects previously shared a `null` prototype with per-instance `.next`/`.return`/`.throw`/`[Symbol.asyncIterator]` closures, `%AsyncIteratorPrototype%` did not exist, `AsyncGeneratorFunction` and `AsyncFunction` were unimplemented stub constructors (`%AsyncFunction.prototype%` also carried a stray `"Symbol.toStringTag"` string property and writable `constructor`), and async generator suspension bypassed the ECMA-262 FIFO `[[AsyncGeneratorQueue]]`, state machine, and non-blocking `await` protocol.
+
+## Root cause
+
+1. **Missing `%AsyncIteratorPrototype%`, `%AsyncGeneratorPrototype%`, and dynamic function constructors (`src/js/JsOps.cpp`, `src/js/JsValue.cpp`, `src/js/JsInterpreter.cpp`, `src/js/JsEval.cpp`)**: `JsIntrinsics` had no `async_iterator_proto` or `async_generator_function_proto`, `function_kind_prototype()` sent `async function*` to `function_proto`, `%AsyncGeneratorFunction.prototype%.prototype` was unpopulated, `make_function()` skipped `.prototype` creation for `node->is_generator && node->is_async`, and `make_generator()` left async generators with `cell->prototype == nullptr` and four per-instance closures.
+2. **Missing ECMA-262 async generator queue, state machine, and blocking `eval_await` (`include/litebird/js/Generator.hpp`, `src/js/JsEval.cpp`)**: `eval_await` only parked frames with `frame->is_coroutine`, so `await` inside an async generator blocked by spinning the event loop instead of parking the frame (`FramePauseKind::Await`), synchronous `.next`/`.return`/`.throw` wrappers wrapped a synchronous `advance()` instead of enqueueing into `[[AsyncGeneratorQueue]]`, `AsyncGeneratorYield` (`yield*`) could trigger a second await on `IteratorValue`, `yield*` with nullish `return` missed awaiting `received` twice (`§15.5.5` step 7.c.iii.1), and invalid receivers threw or rejected outside `AsyncGeneratorValidate` semantics.
+3. **Thread-local generator detection broke synchronous helpers called from an async generator (`src/js/JsEval.cpp`, `include/litebird/js/JsInterpreter.hpp`)**: Switching `NodeKind::Return` on `GeneratorContext::get_active()->is_async` caused ordinary synchronous helper functions (such as `assert.sameValue` and `with`-block `unscopables` tests) called inside `async function*` bodies to await their return value and park the worker thread prematurely, while adding a local `JsValue` / guard inside `exec()` or `invoke_function()` reduced native stack recursion depth enough to regress `functions.dat`'s `d(2000)` test.
+
+## Fix
+
+- Added GC-rooted `async_iterator_proto` (`[Symbol.asyncIterator]` returning `this`), `async_generator_function_proto`, and `m_async_generator_proto` (`constructor`, `next`, `return`, `throw`, `@@toStringTag: "AsyncGenerator"`), wired `function_kind_prototype()` and `make_function()` for `async function*`, unified `GeneratorFunction` / `AsyncGeneratorFunction` / `AsyncFunction` compilation via `make_dynamic_ctor`, and cleaned up `%AsyncFunction.prototype%`.
+- Replaced per-instance closures on async generators with `callee.prototype` (fallback `%AsyncGeneratorPrototype%`), `AsyncGenState` / `AsyncGenRequest` FIFO queuing (`async_generator_{next,return,throw,enqueue,resume_next}`), non-blocking `FramePauseKind::Await` / `FramePauseKind::Yield` stepping (`drive_async_generator_step`), `SuspendedStart` -> `AwaitingReturn` via `Promise::resolve_from`, and GC tracing/cleanup of `async_queue`.
+- Scoped `return expr` awaiting strictly to `Frame::is_async_generator_body` (bitfield-packed in `Frame`, propagated through `exec_try` finalizer scratch frames, and dispatched via a `[[gnu::noinline]]` `await_return_value(Frame&)` helper) so nested synchronous calls neither park on `return` nor grow `exec()`'s native stack frame.
+- Added `tests/suites/573-async-generator-prototype.cpp`.
+
+## Verification
+
+- `make -j"$(nproc)" test` + `make check-suites`: **596 / 596** engine suites + **114 / 114** cross-origin checks pass.
+- Two-binary `run_test262.py` (`build/litebird` vs `b1076fd` baseline): **37,467 -> 37,507 / 47,967** (`+40` gained, **0 lost** across `built-ins`, `annexB`, and `language`); `built-ins/AsyncGeneratorPrototype` **48/48 (100.0%, +17)**, `built-ins/AsyncGeneratorFunction` **21/23 (91.3%, +8)**, `built-ins/AsyncIteratorPrototype` **3/13 (+3)**, `built-ins/AsyncFunction` **17/18 (94.4%, +2)**, `language/expressions/async-generator` **622/623 (+1)**, `language/statements/async-generator` **301/301 (100.0%, +3)**; default 21 directories **15,370/15,686 (+2, 0 lost)**.
+- `tools/conformance/verify_async_generator.py` (`7/7`), `tools/conformance/verify_gc_residue.py` (`22/22` flat), `make js-conformance` (`1154/1158`), `make conformance` (`1973/1973`), `make dom-conformance` (`678/678`), `make url-conformance` (`1188/1188`), `make verify-promise-iterators` (`34/34`), `make verify-collection-iterators` (`33/34`), `make verify-bytecode` (`253/253` agree, `8/8` refused), `make verify-gc-stress`, `make gc-oracle`, and ASan+UBSan verification all pass with zero sanitizer findings.
+
+See [Phase 573](../phases/573-async-generator-prototype-and-queue.md).

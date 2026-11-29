@@ -1763,6 +1763,7 @@ JsIntrinsics::JsIntrinsics() {
     };
     async_function_proto = make_function_kind();
     generator_function_proto = make_function_kind();
+    async_generator_function_proto = make_function_kind();
     array_proto = make(object_proto);
     array_proto->is_array = true;
     array_proto->klass = ObjectClass::Array;
@@ -1771,6 +1772,7 @@ JsIntrinsics::JsIntrinsics() {
     boolean_proto = make(object_proto);
     symbol_proto = make(object_proto);
     iterator_proto = make(object_proto);
+    async_iterator_proto = make(object_proto);
     array_iterator_proto = make(iterator_proto);
     map_iterator_proto = make(iterator_proto);
     set_iterator_proto = make(iterator_proto);
@@ -1788,8 +1790,10 @@ JsIntrinsics::JsIntrinsics() {
     for (int i = 1; i < 7; ++i) error_protos[i] = make(error_protos[0]);
 
     for (JsObject* cell : {object_proto, function_proto, async_function_proto, generator_function_proto,
+                           async_generator_function_proto,
                            array_proto, string_proto, number_proto,
-                           boolean_proto, symbol_proto, iterator_proto, array_iterator_proto,
+                           boolean_proto, symbol_proto, iterator_proto, async_iterator_proto,
+                           array_iterator_proto,
                            map_iterator_proto, set_iterator_proto, string_iterator_proto,
                            regexp_string_iterator_proto, dom_iterator_proto, regexp_proto, date_proto,
                            map_proto, set_proto, weakmap_proto, weakset_proto, promise_proto}) {

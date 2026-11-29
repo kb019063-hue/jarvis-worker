@@ -37,14 +37,14 @@ TEST(the_bytecode_vm_retains_computed_assignment_references) {
     agree("var s='',it={};it[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='c';return {}}}};function key(){s+='k';return 'x'}function rhs(){s+='r';return 2}try{for(var x of it){null[key()]=rhs()}}catch(e){s+=e.name}String(s)", "krcTypeError");
     agree("var s='',o={x:2};function key(){s+='k';throw 'key'}try{o[key()]++}catch(e){s+=e}String(s+'/'+o.x)", "kkey/2");
     agree("var s='',o={};Object.defineProperty(o,'x',{get:function(){return {valueOf:function(){s+='v';return '4'}}},set:function(x){s+='s'+x}});function key(){s+='k';return 'x'}var v=o[key()]++;String(s+'/'+v+'/'+typeof v)", "kvs5/4/number");
-    // Node witnesses; the tree-walker has a separate object-key ordering defect.
-    vm_only("var s='',o={},k={toString:function(){s+='t';return 'x'}};function rhs(){s+='r';return 7}var v=(o[k]=rhs());String(s+'/'+o.x+'/'+v)", "rt/7/7");
-    vm_only("var s='',k={toString:function(){s+='t';return 'x'}};function base(){s+='b';return {}}function key(){s+='k';return k}function rhs(){s+='r';throw 'rhs'}try{base()[key()]=rhs()}catch(e){s+=e}String(s)", "bkrrhs");
+    agree("var s='',o={},k={toString:function(){s+='t';return 'x'}};function rhs(){s+='r';return 7}var v=(o[k]=rhs());String(s+'/'+o.x+'/'+v)", "rt/7/7");
+    agree("var s='',k={toString:function(){s+='t';return 'x'}};function base(){s+='b';return {}}function key(){s+='k';return k}function rhs(){s+='r';throw 'rhs'}try{base()[key()]=rhs()}catch(e){s+=e}String(s)", "bkrrhs");
+    agree("var s='',k={toString:function(){s+='t';return 'x'}},o={x:1};function rhs(){s+='r';return 4}var v=(o[k]=rhs());String(s+'/'+o.x+'/'+v)", "rt/4/4");
+    // Node witnesses: tree-walker compound/update key conversion differs.
     vm_only("var s='',o={x:2},k={toString:function(){s+='t';return 'x'}};function base(){s+='b';return o}function key(){s+='k';return k}function rhs(){s+='r';return 3}var v=(base()[key()]+=rhs());String(s+'/'+o.x+'/'+v)", "bktrt/5/5");
     vm_only("var s='',o={x:2},k={toString:function(){s+='t';return 'x'}};function key(){s+='k';return k}var v=o[key()]++;String(s+'/'+o.x+'/'+v)", "ktt/3/2");
     vm_only("var n=0,o={x:2,y:40},k={toString:function(){n++;return n==1?'x':'y'}};var v=(o[k]+=3);String(n+'/'+o.x+'/'+o.y+'/'+v)", "2/2/5/5");
     vm_only("var n=0,o={x:2,y:40},k={toString:function(){n++;return n==1?'x':'y'}};var v=o[k]++;String(n+'/'+o.x+'/'+o.y+'/'+v)", "2/2/3/2");
     vm_only("var s='',o={x:2},k={toString:function(){s+='t';if(s=='t')return 'x';throw 'store'}};function rhs(){s+='r';return 3}try{o[k]+=rhs()}catch(e){s+=e}String(s+'/'+o.x)", "trtstore/2");
-    vm_only("var s='',k={toString:function(){s+='t';return 'x'}},o={x:1};function rhs(){s+='r';return 4}var v=(o[k]=rhs());String(s+'/'+o.x+'/'+v)", "rt/4/4");
     vm_only("var s='',k={toString:function(){s+='t';gc();return 'x'}},o={x:2};function rhs(){s+='r';gc();return 3}var v=(o[k]+=rhs());String(s+'/'+o.x+'/'+v)", "trt/5/5");
 }

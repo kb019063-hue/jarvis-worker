@@ -590,6 +590,9 @@ AGREES: list[Case] = [
     Case("var s='',it={};it[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='c';return {}}}};function key(){s+='k';return 'x'}function rhs(){s+='r';return 2}try{for(var x of it){null[key()]=rhs()}}catch(e){s+=e.name}String(s)", "nullish store closes iterator"),
     Case("var s='',o={x:2};function key(){s+='k';throw 'key'}try{o[key()]++}catch(e){s+=e}String(s+'/'+o.x)", "computed update key throws"),
     Case("var s='',o={};Object.defineProperty(o,'x',{get:function(){return {valueOf:function(){s+='v';return '4'}}},set:function(x){s+='s'+x}});function key(){s+='k';return 'x'}var v=o[key()]++;String(s+'/'+v+'/'+typeof v)", "postfix numeric conversion before store"),
+    Case("var s='',o={},k={toString:function(){s+='t';return 'x'}};function rhs(){s+='r';return 7}var v=(o[k]=rhs());String(s+'/'+o.x+'/'+v)", "simple object-key conversion after RHS"),
+    Case("var s='',k={toString:function(){s+='t';return 'x'}};function base(){s+='b';return {}}function key(){s+='k';return k}function rhs(){s+='r';throw 'rhs'}try{base()[key()]=rhs()}catch(e){s+=e}String(s)", "RHS throw avoids key conversion"),
+    Case("var s='',k={toString:function(){s+='t';return 'x'}},o={x:1};function rhs(){s+='r';return 4}var v=(o[k]=rhs());String(s+'/'+o.x+'/'+v)", "simple object key store"),
 ]
 
 # The compiler refuses these. Kept here so the count of what is left has a

@@ -33,15 +33,16 @@ supported arithmetic compound forms, four update forms, effects and changing
 base/key selections, nullish checks, throwing bases/keys/RHS/getters/setters,
 accessor order, Symbol keys, numeric conversion, nested assignments, iterator
 and finalizer cleanup, and GC during getters, conversion, RHS and setters.
-Twenty-nine witnesses that also match the tree-walker extend `make
-verify-bytecode` to 408/408 agreements and 5/5 still refused after Phase 582.
-The other nine assert Node's answers against the VM alone: the tree-walker has
-a distinct non-nullish object-key conversion-order defect.
+Thirty-two witnesses that also match the tree-walker extend `make
+verify-bytecode` to 411/411 agreements and 5/5 still refused after Phase 582.
+The other six assert Node's answers against the VM alone: the tree-walker has
+a distinct compound/update object-key conversion defect.
 
 ## Still open
 
-The tree-walker converts non-nullish object keys before a simple assignment's
-RHS and only once for compound/update references, unlike Node. VM logical and
+Phase 586 fixed simple-assignment key conversion in the tree-walker, but it
+still converts object keys only once for compound/update references, unlike
+Node. VM logical and
 destructuring assignments remain refused; BigInt and general VM arithmetic
 coercion are separate work. Ordinary computed reads have their own rooting
 path and are not claimed fixed here. No external conformance improvement is

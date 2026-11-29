@@ -11,7 +11,7 @@ VM stack through the store; object keys remain raw so their conversions occur
 at the appropriate read and write. The store keeps its operands rooted during
 key conversion and setter callbacks. The new regression failed before the fix.
 
-The separate tree-walker non-nullish object-key conversion-order defect
-remains: simple assignment converts too early, and compound/update convert
-once rather than at each access. Those Node-checked witnesses are asserted
+The separate tree-walker compound/update object-key conversion defect remains:
+it converts the key once rather than at each access. Phase 586 had already
+fixed simple-assignment conversion ordering. Those Node-checked witnesses are asserted
 against the VM alone; they are not presented as tree-walker agreement.

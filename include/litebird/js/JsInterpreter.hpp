@@ -658,8 +658,8 @@ private:
         bool resolved_global{false};
         /// True when an identifier reference did not resolve in any scope.
         bool is_unresolvable{false};
-        /// True when a computed property key has been evaluated to `pending_key`
-        /// and awaits `ToPropertyKey` during `GetValue` / `PutValue`.
+        /// True when `pending_key` holds the raw computed key. Each GetValue
+        /// or PutValue converts it independently; the expression ran only once.
         bool has_pending_key{false};
         std::string name;
         JsValue base;

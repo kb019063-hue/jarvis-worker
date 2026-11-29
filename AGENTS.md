@@ -663,6 +663,12 @@ own now, "Working together", point 2.) So:
      two lines: an empty row, then the new row. The empty row that stood
      under your row then stands under the new one, between it and the
      next task;
+   - **a new row is for something that is open**: what your work found
+     and did not do. Work that leaves nothing open gets no row; its
+     phase and its finding are its record. On 29 November 14 of the 73
+     rows that were not struck through were titled "… since Phase N"
+     and said nowhere what was still open, and two such rows put under
+     the same row cost #566 a round of CI;
    - `python3 tools/ci/check_rows.py` has the picture, and
      `python3 tools/ci/check_docs.py` notes two rows that touch. **That
      note asks nothing of you.** The landing session puts in a missing

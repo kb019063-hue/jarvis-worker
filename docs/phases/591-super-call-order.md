@@ -42,7 +42,11 @@ MODE --jobs 2`, passed dumps 465/465, terminal 465/465 and html5lib 402/402.
 `make -j2 fuzz` passed. `make -j2 asan-build
 ASAN_BUILD_ALSO=build-asan/test_suite TEST_OPT='-O0 -g0'` built; an ASan/UBSan
 stretch containing the new suite passed 130/130. Full sanitizer unit tests
-remain for CI because the sandbox has 3.8 GB of memory.
+remain for CI because the sandbox has 3.8 GB of memory. Separate
+`asan-verify`, `asan-js`, `asan-dom`, `asan-xml`, `asan-wpt`,
+`asan-xml-generated`, and `asan-fuzz` targets passed; the Expat-only XML
+differential reported one known difference. `make asan-deep` passed 882 runs
+on 315 pages at depth 10,000.
 
 ## Still open
 

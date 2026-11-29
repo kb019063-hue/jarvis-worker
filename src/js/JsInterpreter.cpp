@@ -1396,12 +1396,23 @@ void JsInterpreter::init_language_builtins() {
                 if (!scope) return false;
                 auto* binding = scope->find_own(name);
                 if (!binding || binding->is_lexical) return false;
-                if (!binding->is_const && !binding->is_readonly) binding->value = value;
+                if (binding->is_const || binding->is_readonly) return false;
+                binding->value = value;
                 return true;
             });
 
     // At the top level of a script `this` is the global object.
     m_global_env->define("this", m_global_object);
+
+    // Mirror the permanent non-writable, non-configurable value properties
+    // (§18.1.1-§18.1.3) onto `m_global_object` now that it is guaranteed
+    // initialized, so both DOM and headless modes refuse strict/Reflect writes
+    // when `assign_hook` declines `is_readonly`.
+    if (m_global_object.is_object_like()) {
+        m_global_object.define_property("undefined", JsValue::make_undefined(), 0);
+        m_global_object.define_property("NaN", JsValue::make_number(std::numeric_limits<double>::quiet_NaN()), 0);
+        m_global_object.define_property("Infinity", JsValue::make_number(std::numeric_limits<double>::infinity()), 0);
+    }
 }
 
 } // namespace litebird

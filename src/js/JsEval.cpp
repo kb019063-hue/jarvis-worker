@@ -2166,8 +2166,10 @@ JsValue JsInterpreter::super_base(const EnvPtr& env) {
     }
     // One step up from where the method lives: the prototype of the class's
     // prototype object, or for a static method the parent class, a function.
+    // A null prototype returns null (ECMA-262 §9.1.1.3.5 GetSuperBase), which
+    // RequireObjectCoercible rejects with a TypeError in GetValue / PutValue.
     JsObject* proto = home->value.prototype_object();
-    if (!proto) return JsValue::make_undefined();
+    if (!proto) return JsValue::make_null();
     return JsValue::make_object(proto);
 }
 
@@ -2384,6 +2386,32 @@ bool with_object_has_binding(const JsValue& obj, const std::string& name) {
 
 } // namespace
 
+bool JsInterpreter::try_lookup_global_property(const std::string& name, JsValue& out_value) const {
+    if (JsObject* global = m_global_object.object_val) {
+        int guard = 0;
+        for (JsObject* obj = global; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+            auto it = obj->properties.find(name);
+            if (it == obj->properties.end()) continue;
+            if (it->flags & PropertyMap::Accessor) {
+                out_value = it->second.is_function() ? it->second.call_with_this(m_global_object, {})
+                                                     : JsValue::make_undefined();
+                return true;
+            }
+            out_value = it->second;
+            return true;
+        }
+        // What the global object computes: the elements of the page by id.
+        if (global->exotic) {
+            JsValue computed;
+            if (global->exotic->get(global, name, computed) || global->exotic->get_last(global, name, computed)) {
+                out_value = std::move(computed);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool JsInterpreter::try_lookup_identifier(const std::string& name, const EnvPtr& env, JsValue& out_value,
                                           JsValue* out_with_base) {
     if (env->has_with_ancestor()) {
@@ -2420,37 +2448,15 @@ bool JsInterpreter::try_lookup_identifier(const std::string& name, const EnvPtr&
 
     // Properties of the global object are global variables too: `window.x = 1`
     // makes `x` resolvable.
-    if (JsObject* global = m_global_object.object_val) {
-        int guard = 0;
-        for (JsObject* obj = global; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
-            auto it = obj->properties.find(name);
-            if (it == obj->properties.end()) continue;
-            if (it->flags & PropertyMap::Accessor) {
-                out_value = it->second.is_function() ? it->second.call_with_this(m_global_object, {})
-                                                     : JsValue::make_undefined();
-                return true;
-            }
-            out_value = it->second;
-            return true;
-        }
-        // What the global object computes: the elements of the page by id.
-        if (global->exotic) {
-            JsValue computed;
-            if (global->exotic->get(global, name, computed) || global->exotic->get_last(global, name, computed)) {
-                out_value = std::move(computed);
-                return true;
-            }
-        }
-    }
-    return false;
+    return try_lookup_global_property(name, out_value);
 }
 
 JsInterpreter::Reference JsInterpreter::resolve_identifier_reference(const std::string& name, const EnvPtr& env) {
     Reference ref;
     ref.name = name;
-    if (!env->has_with_ancestor()) return ref;
+    const bool check_with = env->has_with_ancestor();
     for (JsEnvironment* cur = env.get(); cur; cur = cur->parent_raw()) {
-        if (cur->is_with_scope()) {
+        if (check_with && cur->is_with_scope()) {
             if (with_object_has_binding(cur->with_object(), name)) {
                 ref.is_property = true;
                 ref.is_with = true;
@@ -2464,6 +2470,13 @@ JsInterpreter::Reference JsInterpreter::resolve_identifier_reference(const std::
             return ref;
         }
     }
+    if (JsObject* global = m_global_object.object_val) {
+        if (global->properties.find(name) != global->properties.end()) {
+            ref.resolved_global = true;
+            return ref;
+        }
+    }
+    ref.is_unresolvable = true;
     return ref;
 }
 
@@ -2591,9 +2604,7 @@ JsInterpreter::Reference JsInterpreter::resolve_reference(const Expr* target, co
     switch (target->kind) {
         case NodeKind::Identifier: {
             const std::string& name = static_cast<const IdentifierExpr*>(target)->name;
-            if (env->has_with_ancestor()) return resolve_identifier_reference(name, env);
-            ref.name = name;
-            return ref;
+            return resolve_identifier_reference(name, env);
         }
         case NodeKind::Member: {
             auto* member = static_cast<const MemberExpr*>(target);
@@ -2615,16 +2626,26 @@ JsInterpreter::Reference JsInterpreter::resolve_reference(const Expr* target, co
             auto* index = static_cast<const IndexExpr*>(target);
             ref.is_property = true;
             ref.base = evaluate(index->object.get(), env);
-            ref.name = computed_reference_key(ref.base, evaluate(index->index.get(), env));
+            // §13.3.2 & §6.2.5.6: evaluate the key expression now, but defer
+            // ToPropertyKey until GetValue / PutValue (after RHS or iterator step).
+            ref.pending_key = evaluate(index->index.get(), env);
+            ref.has_pending_key = true;
             break;
         }
         case NodeKind::SuperMember: {
             auto* super_member = static_cast<const SuperMemberExpr*>(target);
             ref.is_property = true;
-            ref.base = lookup_identifier("this", env);
-            ref.name = super_member->computed
-                ? js_to_property_key(evaluate(super_member->computed.get(), env))
-                : super_member->property;
+            ref.is_super = true;
+            // §13.3.7.1 + §13.3.7.3: GetThisBinding(), evaluate computed key
+            // expression, then GetSuperBase() — all prior to ToPropertyKey.
+            ref.this_value = lookup_identifier("this", env);
+            if (super_member->computed) {
+                ref.pending_key = evaluate(super_member->computed.get(), env);
+                ref.has_pending_key = true;
+            } else {
+                ref.name = super_member->property;
+            }
+            ref.base = super_base(env);
             break;
         }
         default:
@@ -2636,30 +2657,73 @@ JsInterpreter::Reference JsInterpreter::resolve_reference(const Expr* target, co
 
 void JsInterpreter::check_reference_base(const Reference& ref) {
     if (!ref.is_property || !ref.base.is_nullish()) return;
+    std::string label = ref.name;
+    if (ref.has_pending_key) {
+        label = ref.pending_key.is_object_like() ? "<computed>" : js_to_property_key(ref.pending_key);
+    }
     js_throw_type_error(std::string("Cannot set properties of ") +
                         (ref.base.type == JsType::Null ? "null" : "undefined") +
-                        " (setting '" + ref.name + "')");
+                        " (setting '" + label + "')");
 }
 
-JsValue JsInterpreter::read_reference(const Reference& ref, const EnvPtr& env) {
+void JsInterpreter::resolve_reference_key(Reference& ref) {
+    if (!ref.has_pending_key) return;
+    ref.name = js_to_property_key(ref.pending_key);
+    ref.has_pending_key = false;
+    ref.pending_key = JsValue();
+}
+
+JsValue JsInterpreter::read_reference(Reference& ref, const EnvPtr& env) {
     if (ref.is_private) return ref.base.get_private(ref.private_key, ref.name);
-    if (ref.is_property) return ref.base.get_property(ref.name);
+    if (ref.is_property) {
+        if (ref.base.is_nullish()) {
+            std::string label = ref.name;
+            if (ref.has_pending_key) {
+                label = ref.pending_key.is_object_like() ? "<computed>" : js_to_property_key(ref.pending_key);
+            }
+            js_throw_type_error(std::string("Cannot read properties of ") +
+                                (ref.base.type == JsType::Null ? "null" : "undefined") +
+                                " (reading '" + label + "')");
+        }
+        resolve_reference_key(ref);
+        if (ref.is_super) return get_with_receiver(ref.base.property_cell(), ref.name, ref.this_value);
+        return ref.base.get_property(ref.name);
+    }
     if (ref.resolved_env) {
         if (auto* b = ref.resolved_env->find_own(ref.name)) {
             if (!b->is_initialized) throw_tdz_error(ref.name);
             return b->value;
         }
+        if (ref.resolved_env == m_global_env.get()) {
+            JsValue global_val;
+            if (try_lookup_global_property(ref.name, global_val)) return global_val;
+        }
+        js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
+    }
+    if (ref.resolved_global || ref.is_unresolvable) {
+        JsValue global_val;
+        if (try_lookup_global_property(ref.name, global_val)) return global_val;
+        js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
     }
     return lookup_identifier(ref.name, env);
 }
 
-void JsInterpreter::write_reference(const Reference& ref, const JsValue& value, const EnvPtr& env) {
+void JsInterpreter::write_reference(Reference& ref, const JsValue& value, const EnvPtr& env) {
     if (ref.is_private) {
         JsValue target = ref.base;
         target.set_private(ref.private_key, value, ref.name);
         return;
     }
     if (ref.is_property) {
+        resolve_reference_key(ref);
+        if (ref.is_super) {
+            if (ref.base.is_nullish()) check_reference_base(ref);
+            if (!js_set_with_receiver(ref.base.property_cell(), ref.name, value, ref.this_value) &&
+                env->is_strict()) {
+                js_throw_type_error("Cannot set property '" + ref.name + "' of this object");
+            }
+            return;
+        }
         JsValue target = ref.base;
         // ECMA-262 §9.1.1.2.5 SetMutableBinding(N, V, S): if the property was
         // deleted from the `with` binding object between ResolveBinding and
@@ -2689,6 +2753,50 @@ void JsInterpreter::write_reference(const Reference& ref, const JsValue& value, 
             b->value = value;
             return;
         }
+        if (env->is_strict()) {
+            js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
+        }
+        m_global_env->define_script_global(ref.name, value);
+        return;
+    }
+    if (ref.resolved_global) {
+        if (JsObject* global = m_global_object.object_val) {
+            if (auto property = global->properties.find(ref.name); property != global->properties.end()) {
+                if (!global->frozen && !(property->flags & PropertyMap::Accessor) &&
+                    (property->flags & PropertyMap::Writable)) {
+                    property->second = value;
+                    return;
+                }
+                JsValue target = m_global_object;
+                if (!target.set_property(ref.name, value) && env->is_strict()) {
+                    js_throw_type_error("Cannot set property '" + ref.name + "' of this object");
+                }
+                return;
+            }
+        }
+        if (env->is_strict()) {
+            js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
+        }
+        m_global_env->define_script_global(ref.name, value);
+        return;
+    }
+    if (ref.is_unresolvable) {
+        if (env->is_strict()) {
+            js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
+        }
+        if (JsObject* global = m_global_object.object_val) {
+            if (global->properties.find(ref.name) != global->properties.end()) {
+                JsValue target = m_global_object;
+                target.set_property(ref.name, value);
+                return;
+            }
+        }
+        if (auto* b = m_global_env->find_own(ref.name)) {
+            if (!b->is_const && !b->is_readonly) b->value = value;
+            return;
+        }
+        m_global_env->define_script_global(ref.name, value);
+        return;
     }
     assign_identifier(ref.name, value, env);
 }
@@ -2767,10 +2875,15 @@ void JsInterpreter::bind_pattern(const Pattern& pattern, const JsValue& value, c
                         // and evaluate their own targets while binding it.
                         Reference target_ref;
                         const bool has_target_ref = mode == BindMode::Assign && element.target &&
-                                                    element.target->kind == Pattern::Kind::Target;
+                                                    (element.target->kind == Pattern::Kind::Target ||
+                                                     element.target->kind == Pattern::Kind::Identifier);
                         if (has_target_ref) {
-                            target_ref = resolve_reference(element.target->target.get(), env,
-                                                           /*throw_on_nullish=*/false);
+                            if (element.target->kind == Pattern::Kind::Target) {
+                                target_ref = resolve_reference(element.target->target.get(), env,
+                                                               /*throw_on_nullish=*/false);
+                            } else {
+                                target_ref = resolve_identifier_reference(element.target->name, env);
+                            }
                         }
                         std::vector<JsValue> rest;
                         while (true) {
@@ -2795,10 +2908,15 @@ void JsInterpreter::bind_pattern(const Pattern& pattern, const JsValue& value, c
                     // ready, just as plain `=` does.
                     Reference target_ref;
                     const bool has_target_ref = mode == BindMode::Assign && element.target &&
-                                                element.target->kind == Pattern::Kind::Target;
+                                                (element.target->kind == Pattern::Kind::Target ||
+                                                 element.target->kind == Pattern::Kind::Identifier);
                     if (has_target_ref) {
-                        target_ref = resolve_reference(element.target->target.get(), env,
-                                                       /*throw_on_nullish=*/false);
+                        if (element.target->kind == Pattern::Kind::Target) {
+                            target_ref = resolve_reference(element.target->target.get(), env,
+                                                           /*throw_on_nullish=*/false);
+                        } else {
+                            target_ref = resolve_identifier_reference(element.target->name, env);
+                        }
                     }
                     JsValue item = cursor.pull();
                     if (!element.target) continue;       // hole: `[a, , b]`
@@ -2841,24 +2959,62 @@ void JsInterpreter::bind_pattern(const Pattern& pattern, const JsValue& value, c
             std::vector<std::string> used;
             for (const auto& element : pattern.elements) {
                 if (element.rest) {
+                    Reference target_ref;
+                    const bool has_target_ref = mode == BindMode::Assign && element.target &&
+                                                (element.target->kind == Pattern::Kind::Target ||
+                                                 element.target->kind == Pattern::Kind::Identifier);
+                    if (has_target_ref) {
+                        if (element.target->kind == Pattern::Kind::Target) {
+                            target_ref = resolve_reference(element.target->target.get(), env,
+                                                           /*throw_on_nullish=*/false);
+                        } else {
+                            target_ref = resolve_identifier_reference(element.target->name, env);
+                        }
+                    }
                     // ECMA-262 §7.3.24 CopyDataProperties: everything own and
                     // enumerable (string and symbol keys) not already picked out.
                     JsValue rest = JsValue::make_object();
                     copy_data_properties(rest, value, &used);
-                    bind_pattern(*element.target, rest, env, mode);
+                    if (has_target_ref) {
+                        check_reference_base(target_ref);
+                        write_reference(target_ref, rest, env);
+                    } else {
+                        bind_pattern(*element.target, rest, env, mode);
+                    }
                     continue;
                 }
                 std::string key = element.computed_key
                     ? js_to_property_key(evaluate(element.computed_key.get(), env))
                     : element.key;
                 used.push_back(key);
+                // ECMA-262 §13.15.5.3 KeyedDestructuringAssignmentEvaluation:
+                // a simple target (not a nested object/array pattern) resolves
+                // its reference before GetV(value, key), deferring nullish
+                // checks and computed ToPropertyKey until PutValue.
+                Reference target_ref;
+                const bool has_target_ref = mode == BindMode::Assign && element.target &&
+                                            (element.target->kind == Pattern::Kind::Target ||
+                                             element.target->kind == Pattern::Kind::Identifier);
+                if (has_target_ref) {
+                    if (element.target->kind == Pattern::Kind::Target) {
+                        target_ref = resolve_reference(element.target->target.get(), env,
+                                                       /*throw_on_nullish=*/false);
+                    } else {
+                        target_ref = resolve_identifier_reference(element.target->name, env);
+                    }
+                }
                 JsValue item = value.get_property(key);
                 if (item.is_undefined() && element.default_value) {
                     item = element.target->kind == Pattern::Kind::Identifier
                         ? evaluate_named(element.default_value.get(), env, element.target->name)
                         : evaluate(element.default_value.get(), env);
                 }
-                bind_pattern(*element.target, item, env, mode);
+                if (has_target_ref) {
+                    check_reference_base(target_ref);
+                    write_reference(target_ref, item, env);
+                } else {
+                    bind_pattern(*element.target, item, env, mode);
+                }
             }
             return;
         }
@@ -3695,20 +3851,14 @@ JsValue JsInterpreter::eval_assign(const AssignExpr* expr, const EnvPtr& env) {
     if (expr->op == JsTokenType::Equal) {
         if (target->kind == NodeKind::Identifier) {
             const std::string& name = static_cast<const IdentifierExpr*>(target)->name;
-            if (env->has_with_ancestor()) {
-                // §13.15.2: ResolveBinding(name) runs before evaluating the RHS.
-                Reference ref = resolve_identifier_reference(name, env);
-                JsValue value = target->explicitly_grouped ? evaluate(expr->value.get(), env)
-                                                           : evaluate_named(expr->value.get(), env, name);
-                write_reference(ref, value, env);
-                return value;
-            }
+            // §13.15.2: ResolveBinding(name) runs before evaluating the RHS.
+            Reference ref = resolve_identifier_reference(name, env);
             // `(f) = function () {}` leaves the function anonymous: the target
             // is a parenthesised expression, not an IdentifierReference, so
             // this is not a named evaluation (see evaluate_named).
             JsValue value = target->explicitly_grouped ? evaluate(expr->value.get(), env)
                                                        : evaluate_named(expr->value.get(), env, name);
-            assign_identifier(name, value, env);
+            write_reference(ref, value, env);
             return value;
         }
             // The object and key are evaluated before the right-hand side, and
@@ -3733,7 +3883,10 @@ JsValue JsInterpreter::eval_assign(const AssignExpr* expr, const EnvPtr& env) {
                           : expr->op == JsTokenType::PipePipeEqual ? !current.is_truthy()
                           : current.is_nullish();
         if (!assign) return current;
-        JsValue value = evaluate(expr->value.get(), env);
+        const bool named = target->kind == NodeKind::Identifier && !target->explicitly_grouped;
+        JsValue value = named
+            ? evaluate_named(expr->value.get(), env, static_cast<const IdentifierExpr*>(target)->name)
+            : evaluate(expr->value.get(), env);
         write_reference(ref, value, env);
         return value;
     }
@@ -3787,10 +3940,20 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
         case NodeKind::SuperMember: {
             auto* super_member = static_cast<const SuperMemberExpr*>(callee);
             this_val = lookup_identifier("this", env);
-            computed_name = super_member->computed
-                ? js_to_property_key(evaluate(super_member->computed.get(), env))
-                : super_member->property;
+            JsValue key_val;
+            if (super_member->computed) key_val = evaluate(super_member->computed.get(), env);
             JsValue base = super_base(env);
+            if (base.is_nullish()) {
+                std::string message = std::string("Cannot read properties of ") +
+                    (base.type == JsType::Null ? "null" : "undefined");
+                if (super_member->computed) {
+                    if (!key_val.is_object_like()) message += " (reading '" + js_to_property_key(key_val) + "')";
+                } else {
+                    message += " (reading '" + super_member->property + "')";
+                }
+                js_throw_type_error(message);
+            }
+            computed_name = super_member->computed ? js_to_property_key(key_val) : super_member->property;
             fn = get_with_receiver(base.property_cell(), computed_name, this_val);
             callee_name = &computed_name;
             break;
@@ -4217,28 +4380,26 @@ JsValue JsInterpreter::eval_update(const UpdateExpr* update, const EnvPtr& env) 
     if (update->target->kind == NodeKind::Identifier && !env->has_with_ancestor()) {
         const std::string& name = static_cast<const IdentifierExpr*>(update->target.get())->name;
         if (JsEnvironment::Binding* binding = env->lookup(name)) {
-            if (!binding->is_initialized) throw_tdz_error(name);
-            if (binding->is_const) js_throw_type_error("Assignment to constant variable.");
-            if (binding->is_readonly) {
-                if (env->is_strict()) {
-                    js_throw_type_error("Cannot assign to read only property '" + name +
-                                        "' of object '#<Object>'");
+            if (binding->is_initialized && !binding->is_const && !binding->is_readonly) {
+                switch (binding->value.type) {
+                    case JsType::Undefined:
+                    case JsType::Null:
+                    case JsType::Boolean:
+                    case JsType::Number:
+                    case JsType::String: {
+                        const double before = js_to_number(binding->value);
+                        const double after = before + delta;
+                        binding->value = JsValue::make_number(after);
+                        return JsValue::make_number(update->prefix ? after : before);
+                    }
+                    case JsType::Object:
+                    case JsType::Function:
+                    case JsType::NativeFunction:
+                    case JsType::Symbol:
+                        break;
                 }
-                return JsValue::make_number(js_to_number(binding->value));
             }
-            const double before = js_to_number(binding->value);
-            const double after = before + delta;
-            binding->value = JsValue::make_number(after);
-            return JsValue::make_number(update->prefix ? after : before);
-        }
-        // A global `var` declared by a script is an own property of the
-        // global object, not a JsEnvironment binding. Keep its numeric update
-        // on the one-walk path too, but not when the global is frozen. Only
-        // primitive values are safe here: ToNumeric on an object can call user
-        // code that deletes, replaces or makes the property non-writable, so
-        // those targets take the general Reference path below. Accessors and
-        // read-only properties do too.
-        if (JsObject* global = m_global_object.object_val) {
+        } else if (JsObject* global = m_global_object.object_val) {
             if (auto property = global->properties.find(name); property != global->properties.end() &&
                 !global->frozen && !(property->flags & PropertyMap::Accessor) &&
                 (property->flags & PropertyMap::Writable)) {
@@ -4377,9 +4538,20 @@ JsValue JsInterpreter::eval_template_literal(const TemplateLiteralExpr* literal,
 
 JsValue JsInterpreter::eval_super_member(const SuperMemberExpr* super_member, const EnvPtr& env) {
     JsValue receiver = lookup_identifier("this", env);
-    std::string key = super_member->computed ? js_to_property_key(evaluate(super_member->computed.get(), env))
-                                             : super_member->property;
+    JsValue key_val;
+    if (super_member->computed) key_val = evaluate(super_member->computed.get(), env);
     JsValue base = super_base(env);
+    if (base.is_nullish()) {
+        std::string message = std::string("Cannot read properties of ") +
+            (base.type == JsType::Null ? "null" : "undefined");
+        if (super_member->computed) {
+            if (!key_val.is_object_like()) message += " (reading '" + js_to_property_key(key_val) + "')";
+        } else {
+            message += " (reading '" + super_member->property + "')";
+        }
+        js_throw_type_error(message);
+    }
+    std::string key = super_member->computed ? js_to_property_key(key_val) : super_member->property;
     return get_with_receiver(base.property_cell(), key, receiver);
 }
 

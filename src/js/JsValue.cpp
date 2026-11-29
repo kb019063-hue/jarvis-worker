@@ -1096,6 +1096,86 @@ static bool is_wrapped_string_index(const JsObject* cell, const std::string& nam
            index < wrapped->string_val.length();
 }
 
+bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValue& value, const JsValue& receiver) {
+    int guard = 0;
+    for (JsObject* obj = start; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+        auto it = obj->properties.find(name);
+        if (it != obj->properties.end()) {
+            if (it->flags & PropertyMap::Accessor) {
+                const std::shared_ptr<JsValue> setter = it->setter;
+                if (!setter || !setter->is_function()) return false;
+                setter->call_with_this(receiver, {value});
+                return true;
+            }
+            if (!(it->flags & PropertyMap::Writable)) return false;
+            break;
+        }
+        if (obj->exotic && obj->exotic->has(obj, name)) {
+            bool enumerable = true;
+            bool writable = false;
+            if (obj->exotic->computed_property(obj, name, enumerable, writable)) {
+                if (!writable) return false;
+                break;
+            }
+        }
+        if (obj->is_array) {
+            if (name == "length") {
+                if (obj->frozen) return false;
+                break;
+            }
+            size_t index = 0;
+            if (parse_array_index(name, index) && index < obj->array_elements.size() &&
+                !(obj->array_holes && obj->array_holes->empty_slot(index))) {
+                if (obj->frozen) return false;
+                break;
+            }
+        }
+        if (is_wrapped_string_index(obj, name)) return false;
+        if (obj->function_value() && (name == "name" || name == "length")) return false;
+    }
+
+    if (!receiver.is_object_like()) return false;
+    JsValue target = receiver;
+    JsObject* cell = target.property_cell(true);
+    if (!cell) return false;
+
+    if (auto existing = cell->properties.find(name); existing != cell->properties.end()) {
+        if (existing->flags & PropertyMap::Accessor) return false;
+        if (!(existing->flags & PropertyMap::Writable) || cell->frozen) return false;
+        existing->second = value;
+        return true;
+    }
+    if (cell->exotic) {
+        switch (cell->exotic->set(cell, name, value)) {
+            case JsExotic::SetResult::Handled: return true;
+            case JsExotic::SetResult::Refused: return false;
+            case JsExotic::SetResult::NotHandled: break;
+        }
+    }
+    if (cell->is_array) {
+        if (name == "length") return target.set_property(name, value);
+        size_t index = 0;
+        if (parse_array_index(name, index) && index < cell->array_elements.size() && !target.is_array_hole(index)) {
+            if (cell->frozen) return false;
+            cell->array_elements[index] = value;
+            return true;
+        }
+    }
+    if (is_wrapped_string_index(cell, name)) return false;
+    if (cell->function_value() && (name == "name" || name == "length")) return false;
+    if (name == "prototype" && target.is_function()) {
+        // Materialize an ordinary function's implicit `prototype` before updating it.
+        (void)target.get_property(name);
+        if (auto existing = cell->properties.find(name); existing != cell->properties.end()) {
+            if (existing->flags & PropertyMap::Accessor) return false;
+            if (!(existing->flags & PropertyMap::Writable) || cell->frozen) return false;
+            existing->second = value;
+            return true;
+        }
+    }
+    return target.create_data_property(name, value);
+}
+
 bool JsValue::has_own_property(const std::string& name) const {
     size_t index = 0;
     if (type == JsType::String) {

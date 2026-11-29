@@ -529,7 +529,18 @@ Agent: $NAME"
       carried="$carried$n,"
     done < "$STATE/carry"
   fi
-  except="$(echo "$carried$asis" | sed 's/,$//')"
+  # What holds no row any more: the pull requests this branch carried, whose
+  # changes reach main through this branch alone. Not the members that are
+  # merged as they are: until 29 November 2026 those were left out too, on
+  # the grounds that their rows are in this tree. They are, and they reach
+  # main by the member's own merge as well. At the end of that day's second
+  # watch the move had taken out a finished row that stood under the row #568
+  # had rewritten, #568 landed as it was, and GitHub would not merge the
+  # watch's own pull request: with main as it was before #568 for a base,
+  # main had changed a row and this branch had taken out the lines beside
+  # it. (`git merge-tree` here merged it, from both bases.) A change beside
+  # a member's row waits for the next watch, when the member is on main.
+  except="$(echo "$carried" | sed 's/,$//')"
   # The table is for what is open: the rows whose task is finished go to
   # docs/tasks-done.md (since 29 November 2026; 29 of the 101 rows that
   # day), but for those that an open pull request holds or stands beside.

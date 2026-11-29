@@ -46,8 +46,13 @@ that was there still stands between the new row and the next task.
     check_rows.py --write --except N[,N...]
                                    the same, but those pull requests hold
                                    nothing: the ones the landing session's
-                                   branch has merged already, whose rows are
-                                   in the tree it writes to
+                                   branch carries, whose changes reach main
+                                   through that branch alone. (Not the ones
+                                   that are merged as they are: their rows
+                                   are in the tree it writes to, and reach
+                                   main by their own merge as well, and a
+                                   change beside one was a conflict between
+                                   the two on 29 November 2026.)
     check_rows.py --write --keep-clear-of REF [REF ...]
                                    the same, with the REFs in place of the
                                    open pull requests

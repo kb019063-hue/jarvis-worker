@@ -873,6 +873,23 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             emit_byte(static_cast<uint8_t>(prop_idx));           // [value]
             return;
         }
+        // Preserve the raw computed reference: key conversion belongs to the
+        // read and/or store, not to evaluation of the key expression itself.
+        if (auto idx = dynamic_cast<const IndexExpr*>(assign->target.get())) {
+            compile_expr(idx->object.get());                      // [base]
+            compile_expr(idx->index.get());                       // [base, key]
+            if (assign->op != JsTokenType::Equal) {
+                emit_opcode(OpCode::OpDup2);                      // [base, key, base, key]
+                emit_opcode(OpCode::OpGetIndex);                  // [base, key, old]
+            }
+            compile_expr(assign->value.get());
+            if (assign->op != JsTokenType::Equal)
+                emit_opcode(compound_opcode(assign->op));         // [base, key, value]
+            emit_opcode(OpCode::OpRotate3);
+            emit_opcode(OpCode::OpRotate3);                       // [value, base, key]
+            emit_opcode(OpCode::OpSetIndex);                      // [value]
+            return;
+        }
         // For `x op= v`: load x, evaluate v, apply the operator, then store.
         // The Set* opcodes leave the stored value on the stack, so this yields
         // the value of the expression as required.
@@ -887,10 +904,6 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                     emit_opcode(OpCode::OpGetGlobalChecked);
                     emit_byte(static_cast<uint8_t>(name_idx));
                 }
-            } else if (auto idx_target = dynamic_cast<const IndexExpr*>(assign->target.get())) {
-                compile_expr(idx_target->object.get());
-                compile_expr(idx_target->index.get());
-                emit_opcode(OpCode::OpGetIndex);
             }
             compile_expr(assign->value.get());
             emit_opcode(compound_opcode(assign->op));
@@ -908,10 +921,6 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 emit_opcode(OpCode::OpSetGlobal);
                 emit_byte(static_cast<uint8_t>(name_idx));
             }
-        } else if (auto idx_target = dynamic_cast<const IndexExpr*>(assign->target.get())) {
-            compile_expr(idx_target->object.get());
-            compile_expr(idx_target->index.get());
-            emit_opcode(OpCode::OpSetIndex);
         }
     } else if (auto conditional = dynamic_cast<const ConditionalExpr*>(expr)) {
         // `test ? consequent : alternate` (ECMA-262 13.14). The value of the
@@ -947,8 +956,29 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             if (!update->prefix) emit_opcode(OpCode::OpPop);      // [old]
             return;
         }
+        // Read and write through the same computed reference. Conversion of
+        // an object key happens for each access, while the expression itself
+        // runs once; postfix retains its numeric old value below the store.
+        if (auto idx = dynamic_cast<const IndexExpr*>(update->target.get())) {
+            compile_expr(idx->object.get());                      // [base]
+            compile_expr(idx->index.get());                       // [base, key]
+            emit_opcode(OpCode::OpDup2);
+            emit_opcode(OpCode::OpGetIndex);                      // [base, key, old]
+            emit_opcode(OpCode::OpToNumber);
+            if (!update->prefix) emit_opcode(OpCode::OpDup);       // [base, key, old, old]
+            emit_constant(JsValue::make_number(1));
+            emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
+            if (update->prefix) {
+                emit_opcode(OpCode::OpRotate3);
+                emit_opcode(OpCode::OpRotate3);                   // [new, base, key]
+            } else {
+                emit_opcode(OpCode::OpRotate4);                   // [old, new, base, key]
+            }
+            emit_opcode(OpCode::OpSetIndex);                      // [new] or [old, new]
+            if (!update->prefix) emit_opcode(OpCode::OpPop);
+            return;
+        }
         // For identifier updates, a single load and store is sufficient.
-        // Computed updates still re-evaluate their target (a separate defect).
         auto load_target = [&]() {
             if (auto id = dynamic_cast<const IdentifierExpr*>(update->target.get())) {
                 int slot = resolve_local(id->name);
@@ -960,10 +990,6 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                     emit_opcode(OpCode::OpGetGlobalChecked);
                     emit_byte(static_cast<uint8_t>(name_idx));
                 }
-            } else if (auto idx = dynamic_cast<const IndexExpr*>(update->target.get())) {
-                compile_expr(idx->object.get());
-                compile_expr(idx->index.get());
-                emit_opcode(OpCode::OpGetIndex);
             }
         };
 
@@ -973,7 +999,6 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         emit_constant(JsValue::make_number(1));
         emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
 
-        // Computed targets are still evaluated again for the store.
         if (auto id = dynamic_cast<const IdentifierExpr*>(update->target.get())) {
             int slot = resolve_local(id->name);
             if (slot != -1) {
@@ -984,10 +1009,6 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 emit_opcode(OpCode::OpSetGlobal);
                 emit_byte(static_cast<uint8_t>(name_idx));
             }
-        } else if (auto idx = dynamic_cast<const IndexExpr*>(update->target.get())) {
-            compile_expr(idx->object.get());
-            compile_expr(idx->index.get());
-            emit_opcode(OpCode::OpSetIndex);
         }
         // Postfix must yield the pre-change value; discard the new one.
         if (!update->prefix) emit_opcode(OpCode::OpPop);

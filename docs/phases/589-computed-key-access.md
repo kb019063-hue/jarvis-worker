@@ -47,7 +47,8 @@ passed the new suite and its 129 following suites in a single stretch.
 `make asan-verify asan-js asan-dom asan-xml asan-wpt asan-xml-generated
 asan-fuzz` also passed when run separately; the Expat-only XML differential
 reported one known difference (that mode checks crashes and timeouts). Full
-sanitizer unit coverage remains required in CI.
+sanitizer unit coverage remains required in CI. `make asan-deep` passed
+882 runs over 315 pages at depth 10,000 on a 2 MB stack.
 
 ## Still open
 

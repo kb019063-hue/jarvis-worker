@@ -301,8 +301,11 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   end="$(cat "$STATE/end" 2>/dev/null)"; [ -n "$end" ] || return 0   # no watch: `start` was not run, or `off` was
   now="$(date +%s)"; last="$(cat "$STATE/beat.at" 2>/dev/null)"
   if [ "${1:-}" = "due" ] && [ -n "$last" ] && [ $((now - last)) -lt "${WATCH_BEAT_SECONDS:-300}" ]; then return 0; fi
-  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" > /dev/null 2>&1; then echo "$now" > "$STATE/beat.at"
-  else echo "the beat failed" >&2; fi
+  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" > "$STATE/beat.out" 2>&1; then echo "$now" > "$STATE/beat.at"
+  else echo "the beat failed: $(tail -1 "$STATE/beat.out" | cut -c1-200)" >&2; fi
+  # What the look found on the board that is not the watch's own (a status
+  # somebody else wrote under it): said every time, to be dealt with.
+  grep '^!!' "$STATE/beat.out" >&2
   # The hour the comment names is the watch's end as well: past it, a look
   # that is fresh still says "over".
   local ends; ends="$(date -u -d "$end" +%s 2>/dev/null)"

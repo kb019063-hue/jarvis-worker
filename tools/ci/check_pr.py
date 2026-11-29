@@ -1717,6 +1717,33 @@ def rewrites(last: Watch, until: datetime | None) -> bool:
     return until is None or last.until == until
 
 
+def stray_status(comments: list[dict], comment: dict | None) -> dict | None:
+    """The status that stands under `comment` on the board and is not it; None
+    when `comment` is the last line there that begins as a status does.
+
+    `watch_state` reads past a status that was over when it was written. A
+    checkout from before 28 November 2026, 17:47 UTC, does not: for it the
+    last such line decides, whoever wrote it. So the landing session's own
+    status has to be the last one, for every reader.
+
+    The mend of 28 November had this wrong for a night. Until then the
+    landing session's next look took the stray line for the last status,
+    saw another end than its own, and wrote a new status under it: that is
+    what ended the two stretches of that day, after 91 seconds and after
+    three minutes and a half. With the mend it read past the stray line,
+    found its own status above it, and rewrote that one where it stood. An
+    agent on an older checkout would have been told "no watch is on" until
+    the watch ended. Nobody wrote such a line in that time. It was found
+    the next morning by asking what the mend had changed for a reader that
+    did not have it.
+    """
+    for other in reversed(comments):
+        line = first_line(other)
+        if WATCH_OFF_RE.match(line) or WATCH_ON_RE.match(line):
+            return None if other is comment else other
+    return None
+
+
 def board_comments(number: int | None, pauses: tuple[int, ...] = (0, 3, 8)) -> list[dict] | None:
     """The comments of the board, oldest first; None when they cannot be read.
 
@@ -1818,7 +1845,15 @@ def write_status(first: str, rest: str, until: datetime | None) -> int:
         sys.exit("the board could not be read (an open pull request whose title begins with BOARD:)")
     body = first + ("\n\n" + rest if rest else "")
     last = watch_state(comments, now_utc())
-    if rewrites(last, until):
+    stray = stray_status(comments, last.comment) if rewrites(last, until) else None
+    if stray is not None:
+        # Written anew at the foot, where every reader looks (`stray_status`).
+        print(f"!! a status that is not this watch's stands under it on the board: \"{first_line(stray)[:90]}\" "
+              f"({(stray.get('url') or '').rsplit('issuecomment-', 1)[-1]}). An agent whose checkout is older than "
+              "28 November reads that one. This status was written anew under it; mark that comment as what it is "
+              "(PATCH its text so that it no longer begins as a status does), and ask on the board whose it was")
+        gh("pr", "comment", str(board), "--body", body)
+    elif rewrites(last, until):
         ident = (last.comment.get("url") or "").rsplit("issuecomment-", 1)[-1]
         if not ident.isdigit():
             sys.exit(f"the status comment has no number in its address: {last.comment.get('url')}")
@@ -2528,7 +2563,12 @@ def self_test() -> int:
                       at("2026-11-23 05:10")).state,
           watch_state([said("Lander: WATCH ON until 2026-11-23 05:00 UTC. Last look 2026-11-23 05:06 UTC.")],
                       at("2026-11-23 05:10")).state], ["on", "none"]),
-        ("...and nobody but the landing session's tool writes one, nor one whose end is not ahead",
+        ("...and the landing session's next status is then written under it, not over its own above it: an older checkout reads the last line",
+         [bool(stray_status(lines, watch_state(lines, at("2026-11-23 05:10")).comment))
+          for lines in (board + [said("Lander: WATCH ON until 2026-11-23 05:00 UTC. Last look 2026-11-23 05:06 UTC.")],
+                        board, board + [said("Heron: is a watch on?")], [said("Heron: hello")])],
+         [True, False, False, False]),
+        ("...nobody but the landing session's tool writes one, nor one whose end is not ahead",
          [(not_the_landing_session(environment, end, at("2026-11-23 05:10")) or "")[:22]
           for environment, end in (({}, at("2026-11-23 06:00")), ({"CHECK_PR_LANDING": "1"}, at("2026-11-23 05:00")),
                                    ({"CHECK_PR_LANDING": "1"}, at("2026-11-23 05:10")),

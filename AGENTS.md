@@ -1467,6 +1467,14 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   refuses whoever is not the landing session's tool, and an hour
   that is not ahead; a status that was over when it was written is
   read as nobody's.
+  (That mend had a fault of its own for a night. Reading past such
+  a line, the landing session rewrote its own status where it stood,
+  above the line, and a checkout from before the mend reads the last
+  one: it would have said "no watch is on" until the watch ended.
+  The status is now written anew under a line that is not the
+  watch's own, and the look says so. Found on the 29th by asking
+  what the mend had changed for a reader without it; nobody had
+  written such a line in between.)
 - **A board that could not be read was "no watch".** Every agent that
   waits reads the whole board once a minute (some 450 comments on 28
   November). When one read failed, `landed N` said "Merge it

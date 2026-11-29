@@ -935,6 +935,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             emit_opcode(OpCode::OpDup);                           // [base, base]
             emit_opcode(OpCode::OpGetProperty);
             emit_byte(static_cast<uint8_t>(prop_idx));            // [base, old]
+            emit_opcode(OpCode::OpToNumber);                      // [base, numeric old]
             if (!update->prefix) emit_opcode(OpCode::OpDup);      // [base, old, old]
             emit_constant(JsValue::make_number(1));
             emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
@@ -965,6 +966,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         };
 
         load_target();                                  // [old]
+        emit_opcode(OpCode::OpToNumber);                 // [numeric old]
         if (!update->prefix) emit_opcode(OpCode::OpDup); // [old, old]
         emit_constant(JsValue::make_number(1));
         emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);

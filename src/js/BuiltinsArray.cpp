@@ -844,11 +844,12 @@ JsValue iteration_result(const JsValue& value, bool done) {
 
 namespace {
 
-/// What an iterator keeps: the step, and whether it has finished. The step is a
-/// std::function the collector cannot see into, so the values it captured are
-/// held separately by trace_extra (see js_make_iterator).
+/// What an iterator keeps: the step, its collector-visible JavaScript roots,
+/// and whether it has finished. The step receives `roots` when it runs instead
+/// of hiding another JsValue copy inside its opaque std::function capture.
 struct IteratorState {
-    std::function<bool(JsValue& value)> step;
+    std::function<bool(const std::vector<JsValue>& roots, JsValue& value)> step;
+    std::vector<JsValue> roots;
     bool finished{false};
 };
 
@@ -870,17 +871,23 @@ IteratorState& iterator_state(const JsValue& me) {
 // was closing itself. Both callers of this function go through the one loop.
 } // namespace
 
-JsValue js_make_iterator(std::function<bool(JsValue& value)> step, std::vector<JsValue> roots, JsObject* proto) {
+JsValue js_make_iterator(
+    std::function<bool(const std::vector<JsValue>& roots, JsValue& value)> step,
+    std::vector<JsValue> roots, JsObject* proto) {
     JsObject* cell = Heap::default_heap().allocate_object();
     cell->prototype = proto ? proto : JsIntrinsics::get().iterator_proto;
     cell->klass = ObjectClass::Iterator;
-    cell->internal = std::make_shared<IteratorState>(IteratorState{std::move(step), false});
-    if (!roots.empty()) {
-        // `step` holds these inside a std::function, where the collector cannot see them.
-        auto kept = std::make_shared<std::vector<JsValue>>(std::move(roots));
-        cell->trace_extra = [kept](Heap& heap) {
-            if (!heap.first_visit(kept.get())) return;
-            for (const auto& value : *kept) heap.mark_value(value);
+    auto state = std::make_shared<IteratorState>(
+        IteratorState{std::move(step), std::move(roots), false});
+    cell->internal = state;
+    if (!state->roots.empty()) {
+        // The state owns each handle once. A weak capture lets the collector
+        // enumerate that store without adding another native owner of it.
+        std::weak_ptr<IteratorState> weak = state;
+        cell->trace_extra = [weak](Heap& heap) {
+            if (auto kept = weak.lock()) {
+                for (const auto& value : kept->roots) heap.mark_value(value);
+            }
         };
     }
     return JsValue::make_object(cell);
@@ -894,7 +901,7 @@ void js_install_iterator_prototype(JsObject* proto, const char* tag) {
     js_define_method(proto, "next", 0, [](Args) {
         IteratorState& state = iterator_state(self());
         JsValue value;
-        if (!state.finished && state.step(value)) return iteration_result(value, false);
+        if (!state.finished && state.step(state.roots, value)) return iteration_result(value, false);
         state.finished = true;
         return iteration_result(JsValue::make_undefined(), true);
     });
@@ -2309,14 +2316,15 @@ void install_array_builtins(JsIntrinsics& realm) {
                 js_throw_type_error(std::string("Array.prototype.") + (kind == Kind::Keys ? "keys" : kind == Kind::Values ? "values" : "entries") + " called on null or undefined");
             }
             auto index = std::make_shared<size_t>(0);
-            return js_make_iterator([me, index, kind](JsValue& value) {
-                if (*index >= iteration_length(me)) return false;
+            return js_make_iterator([index, kind](const std::vector<JsValue>& roots, JsValue& value) {
+                const JsValue& receiver = roots.front();
+                if (*index >= iteration_length(receiver)) return false;
                 size_t i = (*index)++;
                 switch (kind) {
                     case Kind::Keys: value = JsValue::make_number(static_cast<double>(i)); break;
-                    case Kind::Values: value = me.get_property(js_number_to_string(static_cast<double>(i))); break;
+                    case Kind::Values: value = receiver.get_property(js_number_to_string(static_cast<double>(i))); break;
                     case Kind::Entries:
-                        value = JsValue::make_array({JsValue::make_number(static_cast<double>(i)), me.get_property(js_number_to_string(static_cast<double>(i)))});
+                        value = JsValue::make_array({JsValue::make_number(static_cast<double>(i)), receiver.get_property(js_number_to_string(static_cast<double>(i)))});
                         break;
                 }
                 return true;

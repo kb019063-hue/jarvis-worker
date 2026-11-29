@@ -61,8 +61,9 @@ collection reclaim the source retained by the first.
 - standalone Phase 564 suite: passes after the repair;
 - bite proof with the old opaque capture: fails at `Array:20->200`;
 - implementation checkpoint: **595/595** engine suites pass;
-- final integrated normal and ASan/UBSan runs: **608/608** engine suites and
-  **114/114** cross-origin checks pass in each build;
+- integrated normal and ASan/UBSan runs: **608/608** engine suites and
+  **114/114** cross-origin checks pass in each build; after the Phase 573
+  refresh, the final normal tree passes **612/612** and **114/114**;
 - normal conformance: JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
   XML **1718/1718**, and WPT **9570/9824** with no unlisted failures;
 - generated differentials: 1,500 HTML trees in each of four modes and 4,000

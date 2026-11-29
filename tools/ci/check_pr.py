@@ -1744,14 +1744,77 @@ def stray_status(comments: list[dict], comment: dict | None) -> dict | None:
     return None
 
 
-def board_comments(number: int | None, pauses: tuple[int, ...] = (0, 3, 8)) -> list[dict] | None:
+BOARD_TAIL = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
+              "pullRequest(number:$number){comments(last:100){totalCount nodes{body url createdAt author{login}}}}}}")
+
+
+def board_tail(number: int) -> tuple[list[dict], bool] | None:
+    """The last hundred comments of the board, oldest first, and whether
+    they are all of it; None when the answer cannot be read.
+
+    One answer of GitHub's. `gh pr view --json comments` fetches a hundred
+    comments at a time from the top: with 461 on the board (29 November
+    2026) that was five answers, 4.8 seconds and 332 KB, where this is 0.8
+    seconds and 46 KB, and it grows with every watch. `landed N --wait`
+    reads the board once a minute for every agent that waits.
+    """
+    answer = gh("api", "graphql", "-f", f"query={BOARD_TAIL}", "-F", "owner={owner}", "-F", "name={repo}",
+                "-F", f"number={number}", check=False)
+    try:
+        found = json.loads(answer)["data"]["repository"]["pullRequest"]["comments"]
+        nodes, total = found["nodes"], found["totalCount"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(nodes, list) or not isinstance(total, int) or not all(isinstance(node, dict) for node in nodes):
+        return None
+    return nodes, total <= len(nodes)
+
+
+def tail_answers(tail: list[dict], whole: bool, back_to: str | None, now: datetime) -> bool:
+    """Whether the end of the board says what all of it would.
+
+    Two things are asked of the board. Whether a watch is on: the last
+    status decides, so an end of the board that holds a status holds the
+    one that decides. And what the landing session wrote of a pull request
+    (that it took it into a lot, that it sent it back): no such line is
+    older than the pull request, so an end that begins before the pull
+    request was opened (`back_to`, as GitHub writes a time) holds them all.
+    `back_to` is None when nothing is asked of any pull request.
+
+    When the end is not enough the whole board is read, as it always was.
+    """
+    if whole:
+        return True
+    if watch_state(tail, now).state == "none":
+        return False                                    # the last status is further up, or there is none
+    return back_to is None or (tail[0].get("createdAt") or "~") <= back_to
+
+
+def asked_back_to(prs: list[dict]) -> str | None:
+    """When the oldest pull request was opened of which the board is asked
+    anything (`why_not_taken` asks of none that is the board, a watch, under
+    `WIP:` or a draft); None when there is none. "" (the whole board) when
+    one of them does not say when it was opened."""
+    asked = [pr.get("createdAt") or "" for pr in prs
+             if not NOT_A_CLAIM_RE.match(pr["title"]) and not pr["title"].startswith("WIP") and not pr.get("isDraft")]
+    return min(asked) if asked else None
+
+
+def board_comments(number: int | None, pauses: tuple[int, ...] = (0, 3, 8), back_to: str | None = "") -> list[dict] | None:
     """The comments of the board, oldest first; None when they cannot be read.
+
+    The last hundred when they say what all of it would (`tail_answers`;
+    `back_to` "" asks for the whole board), and all of it otherwise.
 
     Asked three times before it gives up, a few seconds apart: one answer
     that fails is GitHub's moment, not the board's (`board_state`).
     """
     if number is None:
         return None
+    if back_to != "":
+        tail = board_tail(number)
+        if tail is not None and tail_answers(tail[0], tail[1], back_to, now_utc()):
+            return tail[0]
     for pause in pauses:
         time.sleep(pause)
         try:
@@ -1789,14 +1852,14 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
-WATCH_PRS = "number,title,body,headRefOid,files,isDraft,mergeable,mergeStateStatus,statusCheckRollup"
+WATCH_PRS = "number,title,body,headRefOid,files,isDraft,mergeable,mergeStateStatus,statusCheckRollup,createdAt"
 
 
 def show_watch() -> int:
     """Whether a watch is on, and what the landing session would take now."""
     prs = gh_json("pr", "list", "--state", "open", "--limit", "100", "--json", WATCH_PRS)
     board = board_number(prs)
-    comments = board_comments(board)
+    comments = board_comments(board, back_to=asked_back_to(prs))
     if comments is None:
         print("the board could not be read (an open pull request whose title begins with BOARD:)")
         return 2
@@ -1840,7 +1903,7 @@ def write_status(first: str, rest: str, until: datetime | None) -> int:
     """Write the status comment of the board: rewrite the one of this watch, or add one."""
     prs = gh_json("pr", "list", "--state", "open", "--limit", "100", "--json", "number,title")
     board = board_number(prs)
-    comments = board_comments(board)
+    comments = board_comments(board, back_to=None)      # the status only: nothing is asked of a pull request
     if comments is None:
         sys.exit("the board could not be read (an open pull request whose title begins with BOARD:)")
     body = first + ("\n\n" + rest if rest else "")
@@ -1936,7 +1999,7 @@ def check_landed(number: int, wait: int) -> int:
             return 1
         prs = gh_json("pr", "list", "--state", "open", "--limit", "100", "--json", "number,title")
         board = board_number(prs)
-        comments = board_comments(board)
+        comments = board_comments(board, back_to=pr.get("createdAt") or "")
         if board_state(board, comments) == "none":
             print("there is no board (an open pull request whose title begins with BOARD:), so no watch can be on. "
                   f"Merge it yourself: python3 tools/ci/check_pr.py merge {number}")
@@ -1972,7 +2035,7 @@ def check_merge(number: int, landing: bool = False) -> int:
     to merge during its own watch: the answer is then the one given when no
     watch is on."""
     pr = gh_json("pr", "view", str(number), "--json",
-                 "number,title,body,state,mergeable,mergeStateStatus,headRefOid,files,labels,isDraft")
+                 "number,title,body,state,mergeable,mergeStateStatus,headRefOid,files,labels,isDraft,createdAt")
     report = Report()
     if pr["state"] != "OPEN":
         sys.exit(f"#{number} is {pr['state'].lower()}")
@@ -1990,7 +2053,7 @@ def check_merge(number: int, landing: bool = False) -> int:
     # own pull request, nor when the landing session is the one asking.
     open_prs = open_pull_requests()
     board = board_number(open_prs)
-    comments = board_comments(board)
+    comments = board_comments(board, back_to=pr.get("createdAt") or "")
     unread = board_state(board, comments) == "unread" and not landing
     watch = watch_state(comments or [], now_utc())
     watch_on = watch.on and not landing and not NOT_A_CLAIM_RE.match(pr["title"])
@@ -2568,6 +2631,30 @@ def self_test() -> int:
           for lines in (board + [said("Lander: WATCH ON until 2026-11-23 05:00 UTC. Last look 2026-11-23 05:06 UTC.")],
                         board, board + [said("Heron: is a watch on?")], [said("Heron: hello")])],
          [True, False, False, False]),
+        ("the board's last hundred comments say what all of it would: when they are all of it; when they hold a status and "
+         "begin before the pull request asked about was opened, or none is asked about; not without a status, nor with only "
+         "one that nobody's watch wrote, nor when they begin after the pull request was opened",
+         [tail_answers(tail, whole, back_to, at("2026-11-23 05:10"))
+          for tail, whole, back_to in (
+              ([dict(said("Heron: hello"), createdAt="2026-11-23T04:00:00Z")], True, "2026-11-01T00:00:00Z"),
+              ([dict(on, createdAt="2026-11-23T04:00:00Z"), dict(back, createdAt="2026-11-23T04:30:00Z")], False, "2026-11-23T04:10:00Z"),
+              ([dict(on, createdAt="2026-11-23T04:00:00Z")], False, None),
+              ([dict(said("Heron: hello"), createdAt="2026-11-23T04:00:00Z")], False, None),
+              ([dict(said("Lander: WATCH ON until 2026-11-23 05:00 UTC. Last look 2026-11-23 05:06 UTC."),
+                     createdAt="2026-11-23T04:00:00Z")], False, None),
+              ([dict(on, createdAt="2026-11-23T04:00:00Z")], False, "2026-11-23T03:59:59Z"),
+              ([dict(on, createdAt="2026-11-23T04:00:00Z")], False, ""),
+              ([dict(on)], False, "2026-11-23T04:10:00Z"))],
+         [True, True, True, False, False, False, False, False]),
+        ("...and the board is asked back to the oldest pull request that is finished by its title and no draft: not to a claim, "
+         "the board or a watch; all of it when one does not say when it was opened; of no pull request when none is finished",
+         [asked_back_to(prs) for prs in (
+             [{"title": "WIP: a", "createdAt": "2026-11-01T00:00:00Z"}, {"title": "b", "createdAt": "2026-11-22T00:00:00Z"},
+              {"title": "c", "createdAt": "2026-11-21T00:00:00Z"}, {"title": "d", "isDraft": True, "createdAt": "2026-11-02T00:00:00Z"},
+              {"title": "BOARD: hand-overs", "createdAt": "2026-11-03T00:00:00Z"}, {"title": "WATCH: 23 November", "createdAt": "2026-11-04T00:00:00Z"}],
+             [{"title": "b", "createdAt": "2026-11-22T00:00:00Z"}, {"title": "c"}],
+             [{"title": "WIP: a", "createdAt": "2026-11-01T00:00:00Z"}, {"title": "BOARD: hand-overs"}])],
+         ["2026-11-21T00:00:00Z", "", None]),
         ("...nobody but the landing session's tool writes one, nor one whose end is not ahead",
          [(not_the_landing_session(environment, end, at("2026-11-23 05:10")) or "")[:22]
           for environment, end in (({}, at("2026-11-23 06:00")), ({"CHECK_PR_LANDING": "1"}, at("2026-11-23 05:00")),

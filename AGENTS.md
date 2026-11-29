@@ -1486,6 +1486,12 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   board is asked three times, and a board that is there and was not
   read is "ask again in a minute": nothing is started and nothing is
   merged on it.
+  Since 29 November the tool reads the board's last hundred comments,
+  one answer of GitHub's (0.8 seconds, 46 KB; all 461 were 4.8
+  seconds and 332 KB, five answers, and more with every watch). It
+  reads the whole board, as before, when those hundred hold no
+  status, or begin after the pull request it is asked about was
+  opened: the answer is the same either way.
 - **A watch that stopped without saying so.** On 25 November the landing
   session's turn ended at 07:22 with a lot in test and the status line
   promising a watch until 08:15. #433 had been told at 07:22 that it would

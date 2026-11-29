@@ -35,6 +35,13 @@
 #                                        run on main, and the tree to reach is $STATE/lot.asis.
 #                                        6, and nothing merged: GitHub refuses one of them (a rule
 #                                        the person set on main)
+#   tools/watch/watch.sh endcheck N      after the last landing, before #N (the watch's own pull request)
+#                                        is made ready and its text written: is it what its merge is
+#                                        to put on main? The branch on GitHub is the lot's head; main
+#                                        has the lot's pull requests and nothing else; main and the
+#                                        head merge to the head's tree; every job passed on the head;
+#                                        GitHub says it can merge #N; nothing is finished and waiting.
+#                                        0 yes; 1 no, with a line that begins NO for each
 #   tools/watch/watch.sh once N          #N is green with main in its head and no lot is in test:
 #                                        merge it at once
 #   tools/watch/watch.sh taken HH:MM     a "taken" note in each pull request of the lot, a board line
@@ -664,6 +671,41 @@ rehead)
   else
     echo "main and the heads as they are now give another tree than the lot's:$moved"; exit 7
   fi ;;
+
+endcheck)
+  # The checks of the end of a watch, in one place. Until 29 November 2026
+  # they were made by hand, and one was missing: whether GitHub will merge
+  # the watch's own pull request was asked of git here (`merge-tree`), not of
+  # GitHub. That afternoon git here said yes and GitHub said "dirty", after
+  # the text had been written (#577 tells it); it was put right by building
+  # the branch again on main, which took ten minutes.
+  n="${1:-}"; bad=0
+  [ -n "$n" ] || { echo "endcheck N: the number of the watch's own pull request"; exit 9; }
+  [ -s "$STATE/lot.head" ] && [ -s "$STATE/lot.asis" ] || { echo "endcheck: no lot was built"; exit 9; }
+  head="$(cat "$STATE/lot.head")"
+  timeout 60 git fetch -q origin main || { echo "endcheck: main could not be fetched: ask again"; exit 9; }
+  no() { echo "NO  $*"; bad=1; }
+  remote="$(timeout 30 git ls-remote origin "refs/heads/$BRANCH" | cut -c1-40)"
+  if [ "$remote" = "$head" ]; then echo "ok  the branch on GitHub is the lot's head, ${head:0:7}"
+  else no "the branch on GitHub is at ${remote:0:7}, and the lot's head is ${head:0:7}: \`push\`, and let its run pass"; fi
+  if [ "$(git rev-parse 'origin/main^{tree}')" = "$(git rev-parse "$(cat "$STATE/lot.asis")^{tree}")" ]; then
+    echo "ok  main ($(git rev-parse --short=7 origin/main)) has the tree of main with the lot's pull requests as they were"
+  else no "main ($(git rev-parse --short=7 origin/main)) has not the tree of main with the lot's pull requests: one of them is not merged, or something else was. \`full\` again on main as it is"; fi
+  tree="$(git merge-tree --write-tree origin/main "$head" 2>/dev/null | head -1)"
+  if [ -n "$tree" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then echo "ok  main and the head merge, here, to the head's tree"
+  else no "main and the head do not merge to the head's tree here"; fi
+  if whole "$head"; then echo "ok  every job passed on ${head:0:7}"; else no "not every job has passed on ${head:0:7}: $(runs_of "$head")"; fi
+  gs="$(github_says "$n")"
+  case "$gs" in
+    CLEAN|UNSTABLE) echo "ok  GitHub says it can merge #$n ($gs)" ;;
+    BLOCKED) echo "ok  GitHub finds no conflict in #$n (BLOCKED: what the rule on main wants has not passed on its head yet)" ;;
+    BEHIND) no "GitHub says #$n is BEHIND: a rule on main wants main in the branch (\`tools/watch/watch.sh rule\` says what is in force)" ;;
+    DIRTY) no "GitHub says #$n is in conflict with main, whatever git says here. Do not write its text yet: \`full\` with no number builds the branch again on main as it is, with one merge base where there were two, and its run has to pass" ;;
+    *) no "GitHub has not said whether it can merge #$n ('$gs'): ask again in a few seconds" ;;
+  esac
+  waiting="$(open_ones | awk -v own="$n" '$3 == "fin" && $1 != own { printf "#%s ", $1 }')"
+  if [ -z "$waiting" ]; then echo "ok  nothing is finished and waiting"; else no "finished and not taken: $waiting"; fi
+  exit $bad ;;
 
 wait)
   limit="${1:-240}"; start="$(date +%s)"; rc=4

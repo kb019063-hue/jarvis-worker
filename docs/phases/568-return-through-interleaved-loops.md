@@ -33,6 +33,12 @@ now cover finalizer returns, which remain unsupported.
 - `make -j2 all test`: **596 engine suites and 114 cross-origin checks pass**.
 - An additional 47-case matrix and a 16-case nested-interleaving throw matrix
   agree between the tree-walker and VM; the suite retains six nested cases.
+  Node 22 independently agrees on 34 of the 37 oracle witnesses (the other
+  three contain engine-specific TypeError text).
+- HTML tree construction was 1973/1973, JS 1154/1158, DOM 678/678, URL
+  1188/1188 and XML 1718/1718. WPT was 9570/9824 with all 254 failures listed;
+  tree and XML differential gates passed. `make deep` passed 1332 runs at
+  depth 200000.
 
 ## Still open
 

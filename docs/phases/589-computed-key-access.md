@@ -38,7 +38,10 @@ The six Phase 588 VM-only traces now pass on both engines and were added to
 1188/1188, XML 1718/1718, and WPT 9570/9824 with no unlisted failures.
 `make diff-trees` and `PYTHONPATH=/tmp/589-pylibs make diff-xml` (lxml installed
 there) passed, as did `make check-numbers`, `make check-suites` and
-`python3 tools/ci/check_docs.py`.
+`python3 tools/ci/check_docs.py`. The three modes of `make deep`, run
+separately with `python3 tools/fuzz/deep_pages.py --binary build/litebird
+--quiet --random 300 --runs MODE --jobs 2`, passed: dumps 465/465, terminal
+465/465 and html5lib 402/402.
 
 ## Still open
 

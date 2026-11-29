@@ -61,6 +61,17 @@ installed its console shim, and every async test in the suite failed with
 are the entry's, not its kind's: the check is `FromGlobalInterface` alone
 now.
 
+**The cross-origin table answers before the same-origin map does.** With
+`document` an own property of every window, `hasOwnProperty` on a
+*cross-origin* window said `true` — the raw property map answered before the
+cross-origin question was asked, and `WindowExotic::has` (which implements
+§7.2.3.5's exposed set exactly) ran after the wrong answer had already been
+found. `has_own_property` now asks the exotic first and refuses the map
+whenever `cross_origin_own_keys` says the object is cross-origin, so the
+own-property answer is the exposed table and nothing else. The
+`cross_origin_windows` suite caught it — locally green on every run because
+the check order was read, not run; CI ran it.
+
 ## 3. What the shape is
 
 The window owns its interface's members; `Window.prototype` answers

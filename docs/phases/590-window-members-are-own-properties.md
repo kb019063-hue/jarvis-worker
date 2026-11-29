@@ -58,7 +58,15 @@ Four files; the suite is
    `var` replaces a configurable own property whatever kind it is). Without
    this the interface's no-op `print` stub shadows the test262 harness's
    `var print` prelude and every async test goes silent — see the finding.
-5. **The document's script object is held by the interpreter**
+5. **The cross-origin own-property answer is the exposed table.**
+   `has_own_property` asked the raw property map before `WindowExotic::has`,
+   so a cross-origin window's own `document` — an own accessor the move
+   created — answered `hasOwnProperty(w, 'document')` with `true` where
+   §7.2.3.5 keeps the cross-origin own set to the exposed table. The exotic's
+   `has` runs first now, and the map is refused outright for a cross-origin
+   object; `tests/cross_origin_windows.cpp` (114 checks) holds the
+   assertion.
+6. **The document's script object is held by the interpreter**
    (`m_document_object`). The `document` binding was what rooted the
    document's wrapper cell; the collector's walk of that cell is what kept
    every element wrapper — and with one, every listener table — answerable.
@@ -75,6 +83,8 @@ Four files; the suite is
 - js-conformance **1153/1158**, dom-conformance **678/678**,
   url-conformance **1188/1188**, xml-conformance **1718/1718**,
   `make wpt` **9570/9824** — all as `origin/main` answers.
+- `tests/cross_origin_windows.cpp` → **114 checks, 0 failure(s)** — the
+  `hasOwnProperty(w, 'document')` assertion is the one the first cut failed.
 - diff-trees 1500/1500 (seed 20261110); check_numbers 0 failures.
 - The jsdom-oracle battery (descriptors, deletes, var collisions, the
   `globalThis` shape) was probed against jsdom 29 before it became the

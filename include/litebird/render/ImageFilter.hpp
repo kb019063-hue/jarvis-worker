@@ -32,6 +32,13 @@ struct FilterFunction {
     float dx{0.0f};
     float dy{0.0f};
     float blur_radius{0.0f};
+    /// True when the shadow's colour was spelled `currentcolor` in the value
+    /// the page set. `color` then holds the resolved colour, but a caller that
+    /// re-resolves against a new environment (a restored state, a moved node)
+    /// can tell the difference. A colour that merely *depends* on
+    /// `currentcolor` — `rgb(from currentcolor r g b)` — does not set this;
+    /// only the keyword itself does.
+    bool color_is_currentcolor{false};
 
     bool operator==(const FilterFunction&) const = default;
 };

@@ -174,6 +174,8 @@ bool parse_iso(const std::string& s, double& out) {
     int month = 1, day = 1, hour = 0, minute = 0, second = 0, ms = 0;
     bool has_time = false;
     bool has_offset = false;
+    bool invalid_offset = false;
+    bool nonzero_fraction = false;
     double offset_minutes = 0;
 
     if (i < s.size() && s[i] == '-') {
@@ -200,6 +202,7 @@ bool parse_iso(const std::string& s, double& out) {
                 int digits = 0;
                 int value = 0;
                 while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+                    nonzero_fraction = nonzero_fraction || s[i] != '0';
                     if (digits < 3) value = value * 10 + (s[i] - '0');
                     ++digits;
                     ++i;
@@ -219,16 +222,18 @@ bool parse_iso(const std::string& s, double& out) {
             if (!read_digits(s, i, 2, oh)) return false;
             if (i < s.size() && s[i] == ':') ++i;
             if (!read_digits(s, i, 2, om)) return false;
+            invalid_offset = oh > 23 || om > 59;
             offset_minutes = offset_sign * (oh * 60 + om);
             has_offset = true;
         }
     }
     if (i != s.size()) return false;
     if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 24 || minute > 59 || second > 59) return false;
-    if (hour == 24 && (minute || second || ms)) return false;
-    // A recognized ISO form with the forbidden expanded year -000000 is
-    // invalid, not a request to try the legacy parser after losing the sign.
-    if (sign < 0 && year == 0) {
+    // Recognized invalid forms must not fall through to legacy parsing.
+    // For 24:00, check every fractional digit, including those discarded
+    // when converting to millisecond precision.
+    if ((sign < 0 && year == 0) || invalid_offset ||
+        (hour == 24 && (minute || second || nonzero_fraction))) {
         out = kNaN;
         return true;
     }
@@ -662,13 +667,14 @@ void install_date_builtins(JsIntrinsics& realm) {
         if (std::isnan(t)) return JsValue::make_string("Invalid Date");
         return JsValue::make_string(time_part(t, civil_from_time(to_local(t))));
     });
-    auto utc_string = [](Args) {
+    JsValue utc_string = js_make_method("toUTCString", 0, [](Args) {
         double t = *time_slot(self(), "toUTCString");
         if (std::isnan(t)) return JsValue::make_string("Invalid Date");
         return JsValue::make_string(to_utc_string(t));
-    };
-    js_define_method(dp, "toUTCString", 0, utc_string);
-    js_define_method(dp, "toGMTString", 0, utc_string);
+    });
+    // Annex B aliases the function object, not merely its implementation.
+    js_define_hidden(dp, "toUTCString", utc_string);
+    js_define_hidden(dp, "toGMTString", utc_string);
 
     // No locale data: an en-US style rendering of local time.
     auto locale_date = [](double t) {

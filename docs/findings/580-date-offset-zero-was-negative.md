@@ -22,8 +22,8 @@ unchanged. This is not a parser fix or a timezone database change.
 
 [Phase 580](../phases/580-date-timezone-zero.md) has executable commands
 and pinned standard/test262 references. All **77 focused checks** pass
-in Node v22.22.3 and the fixed plain engine across UTC, London, New York
-and Kolkata. The saved base fails **41 in UTC and 16 in London**; it
+in Node v22.22.3, the fixed plain engine and the canonical ASan/UBSan
+engine across UTC, London, New York and Kolkata. The saved base fails **41 in UTC and 16 in London**; it
 already passes the nonzero-offset cases in New York and Kolkata.
 
 Combined Date/Annex B Date test262 improves **622 → 623/634 in UTC**, one

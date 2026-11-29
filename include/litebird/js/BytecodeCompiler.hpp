@@ -102,8 +102,7 @@ private:
     int m_catch_depth{0};
     int m_finalizer_depth{0};
     // Active runtime handlers, outermost first. A null body denotes catch.
-    // Loop depth distinguishes handlers inside all loops from interleaved
-    // handlers, whose completion ordering is not yet implemented.
+    // Loop depth orders the handlers and iterator closes on a return.
     struct ReturnHandler {
         const BlockStmt* body{nullptr};
         size_t locals{0};

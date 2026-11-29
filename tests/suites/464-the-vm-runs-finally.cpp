@@ -48,8 +48,8 @@ TEST(the_bytecode_vm_runs_finally) {
     }
 
     // Abrupt jumps require a general completion/unwind path, not implemented.
-    for (const char* source : {"function f(){try{}finally{return 2}}f()",
-                               "while(true){try{}finally{break}}",
+    agree("function f(){try{}finally{return 2}}f()", "2");
+    for (const char* source : {"while(true){try{}finally{break}}",
                                "try{}finally{let x=2;var f=function(){return x};f()}"}) {
         TestPage page;
         bool refused = false;

@@ -869,14 +869,16 @@ JsValue JsInterpreter::make_function(const std::shared_ptr<FunctionNode>& node, 
             proto_entry.second = proto;
             proto_entry.flags = PropertyMap::Writable;
         }
-        // §15.5.5 / §25.2.4: every sync generator function (including concise/class
-        // generator methods) owns a writable, non-enumerable, non-configurable
-        // `.prototype` object inheriting directly from %GeneratorPrototype%.
-        if (node->is_generator && !node->is_async) {
+        // §15.5.5 / §25.2.4 / §25.3.4: every sync or async generator function
+        // (including concise/class generator methods) owns a writable,
+        // non-enumerable, non-configurable `.prototype` object inheriting
+        // directly from %GeneratorPrototype% or %AsyncGeneratorPrototype%.
+        if (node->is_generator) {
             auto& proto_entry = cell->properties.entry("prototype");
             JsObject* proto_obj = Heap::default_heap().allocate_object();
-            proto_obj->prototype = m_generator_proto.is_object_like()
-                                       ? m_generator_proto.as_prototype()
+            const JsValue& kind_proto = node->is_async ? m_async_generator_proto : m_generator_proto;
+            proto_obj->prototype = kind_proto.is_object_like()
+                                       ? kind_proto.as_prototype()
                                        : (m_realm ? m_realm->object_proto : nullptr);
             proto_entry.second = JsValue::make_object(proto_obj);
             proto_entry.flags = PropertyMap::Writable;
@@ -1338,6 +1340,7 @@ JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>
 
 JsValue JsInterpreter::run_function_body(const FunctionNode& node, const EnvPtr& env) {
     Frame frame;
+    frame.is_async_generator_body = node.is_async && node.is_generator;
     Flow flow = exec_list(node.body->statements, env, frame);
     if (flow == Flow::Return) return std::move(frame.return_value);
     return JsValue::make_undefined();
@@ -1536,6 +1539,217 @@ JsValue JsInterpreter::generator_throw(const std::vector<JsValue>& args) {
     return advance_sync_generator(frame, JsValue::make_undefined());
 }
 
+JsValue JsInterpreter::async_generator_enqueue(const JsValue& receiver, AsyncGenReqKind kind,
+                                                 const JsValue& value, const char* method_name) {
+    auto cap_data = std::make_shared<PromiseData>();
+    JsValue cap_obj = Promise::create_promise_instance(cap_data);
+    if (!receiver.is_object_like() || !receiver.object_val ||
+        receiver.object_val->klass != ObjectClass::Generator || !receiver.object_val->internal) {
+        Promise::reject(cap_data,
+                        js_make_error(JsErrorKind::TypeError,
+                                      std::string("Method AsyncGenerator.prototype.") + method_name +
+                                          " called on incompatible receiver " + js_describe_thrown(receiver)));
+        return cap_obj;
+    }
+    auto frame = std::static_pointer_cast<GeneratorData>(receiver.object_val->internal);
+    if (!frame->is_async) {
+        Promise::reject(cap_data,
+                        js_make_error(JsErrorKind::TypeError,
+                                      std::string("Method AsyncGenerator.prototype.") + method_name +
+                                          " called on incompatible receiver " + js_describe_thrown(receiver)));
+        return cap_obj;
+    }
+    frame->async_queue.push_back(AsyncGenRequest{kind, value, cap_data, cap_obj});
+    if (frame->async_state != AsyncGenState::Executing) {
+        async_generator_resume_next(receiver, frame);
+    }
+    return cap_obj;
+}
+
+bool JsInterpreter::drive_async_generator_step(const JsValue& gen_obj,
+                                               const std::shared_ptr<GeneratorData>& frame, JsValue sent) {
+    for (;;) {
+        if (frame->cancelled) return false;
+        resume_frame(*frame, std::move(sent));
+        if (frame->cancelled) return false;
+
+        if (frame->is_done) {
+            frame->reap();
+            frame->async_state = AsyncGenState::Completed;
+            JsValue error;
+            if (frame->take_error(error)) {
+                frame->yielded_value = JsValue::make_undefined();
+                if (!frame->async_queue.empty()) {
+                    AsyncGenRequest done_req = std::move(frame->async_queue.front());
+                    frame->async_queue.pop_front();
+                    Promise::reject(done_req.promise, error);
+                }
+            } else {
+                JsValue returned = std::move(frame->yielded_value);
+                frame->yielded_value = JsValue::make_undefined();
+                if (!frame->async_queue.empty()) {
+                    AsyncGenRequest done_req = std::move(frame->async_queue.front());
+                    frame->async_queue.pop_front();
+                    Promise::resolve(done_req.promise, generator_result_object(returned, true));
+                }
+            }
+            return true;
+        }
+
+        if (frame->pause_kind == FramePauseKind::Yield) {
+            frame->pause_kind = FramePauseKind::None;
+            JsValue yielded = std::move(frame->yielded_value);
+            frame->yielded_value = JsValue::make_undefined();
+            frame->async_state = AsyncGenState::SuspendedYield;
+            if (!frame->async_queue.empty()) {
+                AsyncGenRequest done_req = std::move(frame->async_queue.front());
+                frame->async_queue.pop_front();
+                Promise::resolve(done_req.promise, generator_result_object(yielded, false));
+            }
+            return true;
+        }
+
+        frame->pause_kind = FramePauseKind::None;
+        JsValue awaited = std::move(frame->yielded_value);
+        frame->yielded_value = JsValue::make_undefined();
+
+        JsValue resolved;
+        JsValue resolve_thrown;
+        const JsValue* promise_ctor = m_realm ? m_realm->find_global("Promise") : nullptr;
+        const bool resolve_ok = js_capture_throw([&] {
+            resolved = promise_ctor ? Promise::resolve_from(*promise_ctor, awaited)
+                                    : Promise::create_promise_instance(Promise::to_promise(awaited));
+        }, resolve_thrown);
+        if (!resolve_ok) {
+            frame->inject_throw(resolve_thrown);
+            sent = JsValue::make_undefined();
+            continue;
+        }
+
+        auto awaited_data = Promise::state_of(resolved);
+        if (!awaited_data) awaited_data = Promise::to_promise(resolved);
+        awaited_data->handled = true;
+        std::shared_ptr<std::atomic<bool>> alive = m_alive;
+        Promise::subscribe(awaited_data,
+            [this, alive, gen_obj](bool rejected, const JsValue& value) {
+                if (!alive->load()) return;
+                if (!gen_obj.object_val || !gen_obj.object_val->internal) return;
+                auto f = std::static_pointer_cast<GeneratorData>(gen_obj.object_val->internal);
+                if (f->cancelled) return;
+                if (rejected) f->inject_throw(value);
+                if (drive_async_generator_step(gen_obj, f, rejected ? JsValue::make_undefined() : value)) {
+                    async_generator_resume_next(gen_obj, f);
+                }
+            },
+            js_roots({gen_obj}));
+        return false;
+    }
+}
+
+void JsInterpreter::async_generator_resume_next(const JsValue& gen_obj,
+                                                const std::shared_ptr<GeneratorData>& frame) {
+    for (;;) {
+        if (frame->cancelled) return;
+        if (frame->async_state == AsyncGenState::Executing ||
+            frame->async_state == AsyncGenState::AwaitingReturn) {
+            return;
+        }
+        if (frame->async_queue.empty()) return;
+
+        AsyncGenRequest& front = frame->async_queue.front();
+        if (frame->async_state == AsyncGenState::SuspendedStart ||
+            frame->async_state == AsyncGenState::Completed) {
+            if (front.kind == AsyncGenReqKind::Return) {
+                if (frame->async_state == AsyncGenState::SuspendedStart) {
+                    frame->terminate(false);
+                }
+                frame->async_state = AsyncGenState::AwaitingReturn;
+                JsValue ret_val = front.value;
+                JsValue resolved;
+                JsValue thrown;
+                const JsValue* promise_ctor = m_realm ? m_realm->find_global("Promise") : nullptr;
+                const bool resolve_ok = js_capture_throw([&] {
+                    resolved = promise_ctor ? Promise::resolve_from(*promise_ctor, ret_val)
+                                            : Promise::create_promise_instance(Promise::to_promise(ret_val));
+                }, thrown);
+                if (!resolve_ok) {
+                    frame->async_state = AsyncGenState::Completed;
+                    AsyncGenRequest done_req = std::move(frame->async_queue.front());
+                    frame->async_queue.pop_front();
+                    Promise::reject(done_req.promise, thrown);
+                    continue;
+                }
+                auto awaited_data = Promise::state_of(resolved);
+                if (!awaited_data) awaited_data = Promise::to_promise(resolved);
+                awaited_data->handled = true;
+                std::shared_ptr<std::atomic<bool>> alive = m_alive;
+                Promise::subscribe(awaited_data,
+                    [this, alive, gen_obj](bool rejected, const JsValue& settled) {
+                        if (!alive->load()) return;
+                        if (!gen_obj.object_val || !gen_obj.object_val->internal) return;
+                        auto f = std::static_pointer_cast<GeneratorData>(gen_obj.object_val->internal);
+                        if (f->cancelled || f->async_queue.empty()) return;
+                        f->async_state = AsyncGenState::Completed;
+                        AsyncGenRequest done_req = std::move(f->async_queue.front());
+                        f->async_queue.pop_front();
+                        if (rejected) {
+                            Promise::reject(done_req.promise, settled);
+                        } else {
+                            Promise::resolve(done_req.promise, generator_result_object(settled, true));
+                        }
+                        async_generator_resume_next(gen_obj, f);
+                    },
+                    js_roots({gen_obj}));
+                return;
+            }
+            if (frame->async_state == AsyncGenState::Completed) {
+                if (front.kind == AsyncGenReqKind::Throw) {
+                    JsValue err = front.value;
+                    AsyncGenRequest done_req = std::move(frame->async_queue.front());
+                    frame->async_queue.pop_front();
+                    Promise::reject(done_req.promise, err);
+                    continue;
+                }
+                AsyncGenRequest done_req = std::move(frame->async_queue.front());
+                frame->async_queue.pop_front();
+                Promise::resolve(done_req.promise, generator_result_object(JsValue::make_undefined(), true));
+                continue;
+            }
+            if (front.kind == AsyncGenReqKind::Throw) {
+                frame->async_state = AsyncGenState::Completed;
+                frame->terminate(false);
+                JsValue err = front.value;
+                AsyncGenRequest done_req = std::move(frame->async_queue.front());
+                frame->async_queue.pop_front();
+                Promise::reject(done_req.promise, err);
+                continue;
+            }
+        }
+
+        const AsyncGenReqKind kind = front.kind;
+        const JsValue req_val = front.value;
+        frame->async_state = AsyncGenState::Executing;
+        if (kind == AsyncGenReqKind::Throw) frame->inject_throw(req_val);
+        else if (kind == AsyncGenReqKind::Return) frame->inject_return(req_val);
+        const JsValue sent = (kind == AsyncGenReqKind::Next) ? req_val : JsValue::make_undefined();
+        if (!drive_async_generator_step(gen_obj, frame, sent)) {
+            return;
+        }
+    }
+}
+
+JsValue JsInterpreter::async_generator_next(const std::vector<JsValue>& args) {
+    return async_generator_enqueue(JsValue::current_this(), AsyncGenReqKind::Next, js_arg(args, 0), "next");
+}
+
+JsValue JsInterpreter::async_generator_return(const std::vector<JsValue>& args) {
+    return async_generator_enqueue(JsValue::current_this(), AsyncGenReqKind::Return, js_arg(args, 0), "return");
+}
+
+JsValue JsInterpreter::async_generator_throw(const std::vector<JsValue>& args) {
+    return async_generator_enqueue(JsValue::current_this(), AsyncGenReqKind::Throw, js_arg(args, 0), "throw");
+}
+
 JsValue JsInterpreter::run_async_body(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env) {
     auto promise = std::make_shared<PromiseData>();
 
@@ -1561,19 +1775,17 @@ JsValue JsInterpreter::run_async_body(const std::shared_ptr<const FunctionNode>&
 
 JsValue JsInterpreter::make_generator(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env,
                                       const JsValue& callee) {
-    JsObject* sync_proto = nullptr;
-    if (!node->is_async) {
-        JsValue proto = callee.is_object_like() ? callee.get_property("prototype") : JsValue::make_undefined();
-        sync_proto = proto.is_object_like()
-                         ? proto.as_prototype()
-                         : (m_generator_proto.is_object_like() ? m_generator_proto.as_prototype()
-                                                               : m_realm->object_proto);
-    }
+    const JsValue& default_proto = node->is_async ? m_async_generator_proto : m_generator_proto;
+    JsValue proto = callee.is_object_like() ? callee.get_property("prototype") : JsValue::make_undefined();
+    JsObject* inst_proto = proto.is_object_like()
+                               ? proto.as_prototype()
+                               : (default_proto.is_object_like() ? default_proto.as_prototype()
+                                                                 : m_realm->object_proto);
     auto gen = spawn_frame(node, env, /*is_coroutine=*/false);
     gen->is_async = node->is_async;    // an async generator: the result objects cross to the consumer
 
     JsObject* cell = Heap::default_heap().allocate_object();
-    cell->prototype = sync_proto;
+    cell->prototype = inst_proto;
     cell->klass = ObjectClass::Generator;
     cell->internal = gen;
     cell->trace_extra = [cell](Heap& heap) {
@@ -1599,6 +1811,10 @@ JsValue JsInterpreter::make_generator(const std::shared_ptr<const FunctionNode>&
             heap.mark_value(frame->error);
             heap.mark_value(frame->pending_throw);
             heap.mark_value(frame->pending_return);
+            for (auto& req : frame->async_queue) {
+                heap.mark_value(req.value);
+                heap.mark_value(req.promise_obj);
+            }
             return;
         }
         if (!heap.first_visit(frame)) return;
@@ -1614,148 +1830,12 @@ JsValue JsInterpreter::make_generator(const std::shared_ptr<const FunctionNode>&
         heap.mark_value(frame->error);
         heap.mark_value(frame->pending_throw);
         heap.mark_value(frame->pending_return);
-    };
-    JsValue object = JsValue::make_object(cell);
-    if (!node->is_async) return object;
-
-    auto result_object = [](const JsValue& value, bool done) {
-        return generator_result_object(value, done);
-    };
-
-    auto current_gen = []() -> std::shared_ptr<GeneratorData> {
-        const auto& cap = JsValue::current_captured();
-        if (cap.empty() || !cap[0].object_val) return nullptr;
-        return std::static_pointer_cast<GeneratorData>(cap[0].object_val->internal);
-    };
-
-    // Runs the body to its next yield and reports what happened.
-    auto advance = [result_object](const std::shared_ptr<GeneratorData>& frame, const JsValue& sent) -> JsValue {
-        if (!frame || frame->is_done) return result_object(JsValue::make_undefined(), true);
-        if (!resume_frame(*frame, sent)) js_throw_type_error("Generator is already running");
-        JsValue error;
-        if (frame->take_error(error)) {
-            frame->yielded_value = JsValue::make_undefined();
-            frame->reap();
-            js_throw(error);        // the body threw: it surfaces in the caller of next()
+        for (auto& req : frame->async_queue) {
+            heap.mark_value(req.value);
+            heap.mark_value(req.promise_obj);
         }
-        if (frame->is_done) {
-            // The return value is reported once; later calls see undefined.
-            JsValue returned = std::move(frame->yielded_value);
-            frame->yielded_value = JsValue::make_undefined();
-            frame->reap();
-            return result_object(returned, true);
-        }
-        if (frame->yielded_raw) {
-            // A sync generator's `yield*` passes the delegate's raw step
-            // object out; the consumer reads value/done off it lazily.
-            frame->yielded_raw = false;
-            JsValue raw = std::move(frame->yielded_value);
-            frame->yielded_value = JsValue::make_undefined();
-            return raw;
-        }
-        JsValue yielded = std::move(frame->yielded_value);
-        frame->yielded_value = JsValue::make_undefined();
-        return result_object(yielded, false);
     };
-
-    const bool is_async = node->is_async;
-    // An async generator's methods return promises, and a failure is a
-    // rejection rather than a thrown error. A `done` result object's value
-    // crosses to the consumer through a promise — a thenable it returns or
-    // is handed is awaited, as in an async function's `return`; a `yield`
-    // result is passed through untouched (its operand was awaited when the
-    // body yielded, and a hand-written iterator's value must not be).
-    auto deliver = [is_async](const std::function<JsValue()>& body) -> JsValue {
-        if (!is_async) return body();
-        JsValue result;
-        JsValue thrown;
-        if (!js_capture_throw([&] { result = body(); }, thrown)) return Promise::make_rejected(thrown);
-        if (result.is_object_like() && result.get_property("done").is_truthy()) {
-            JsValue value = result.get_property("value");
-            // A thenable value is adopted, as in an async function's return;
-            // anything else settles the consumer's promise right away.
-            JsValue then_fn, then_thrown;
-            const bool then_ok = js_capture_throw([&] { then_fn = value.get_property("then"); }, then_thrown);
-            if (!then_ok) return Promise::make_rejected(then_thrown);
-            if (!then_fn.is_function()) return Promise::make_resolved(result);
-            auto data = std::make_shared<PromiseData>();
-            Promise::subscribe(Promise::to_promise(value), [data](bool rejected, const JsValue& settled) {
-                if (rejected) {
-                    Promise::reject(data, settled);
-                    return;
-                }
-                Promise::resolve(data, iterator_result_pair(settled, /*done=*/true));
-            });
-            return Promise::create_promise_instance(data);
-        }
-        return Promise::make_resolved(result);
-    };
-
-    // Methods keep the generator object in Extra::captured rather than
-    // capturing `shared_ptr<GeneratorData>` inside their std::function, so the
-    // collector accounts for the object <-> method cycle and `cell->internal`
-    // remains the sole owner of the frame.
-    auto define_gen_method = [&](const char* name, int length, JsValue::NativeFn fn) {
-        JsValue method = js_make_method(name, length, std::move(fn));
-        method.set_payload_captured({object});
-        object.define_property(name, std::move(method), PropertyMap::Hidden);
-    };
-
-    define_gen_method("next", 1, [current_gen, advance, deliver](const std::vector<JsValue>& args) {
-        const JsValue sent = js_arg(args, 0);
-        return deliver([&] { return advance(current_gen(), sent); });
-    });
-
-    define_gen_method("return", 1, [current_gen, result_object, deliver, advance](const std::vector<JsValue>& args) {
-        const JsValue value = js_arg(args, 0);
-        return deliver([&] {
-            auto frame = current_gen();
-            if (!frame) return result_object(value, true);
-            if (frame->is_running()) js_throw_type_error("Generator is already running");
-            if (!frame->started || frame->is_done) {
-                // Nothing is suspended: the return is answered without
-                // resuming the body. A yield already performed inside a
-                // `finally` while closing cannot have happened yet, so this
-                // settles immediately.
-                frame->terminate(false);
-                return result_object(value, true);
-            }
-            // Resume suspended at the yield with a return completion. The
-            // body unwinds through its `finally` blocks with the value; a
-            // `yield*` in the way routes the completion into the delegate's
-            // `return` method first. Whatever the frame completes with is
-            // handed to the consumer as an iterator result.
-            frame->inject_return(value);
-            return advance(frame, JsValue::make_undefined());
-        });
-    });
-
-    define_gen_method("throw", 1, [current_gen, advance, deliver](const std::vector<JsValue>& args) {
-        const JsValue error = js_arg(args, 0);
-        return deliver([&]() -> JsValue {
-            auto frame = current_gen();
-            if (!frame) js_throw(error);
-            if (frame->is_running()) js_throw_type_error("Generator is already running");
-            if (!frame->started || frame->is_done) {
-                // Nothing is suspended to receive it: the generator just ends.
-                frame->terminate(false);
-                js_throw(error);
-            }
-            // Raised inside the body at the suspended `yield`, where the
-            // generator's own try/catch can handle it.
-            frame->inject_throw(error);
-            return advance(frame, JsValue::make_undefined());
-        });
-    });
-
-    auto self_fn = [](const std::vector<JsValue>&) {
-        const auto& cap = JsValue::current_captured();
-        if (cap.empty()) return JsValue::make_undefined();
-        return cap[0];
-    };
-    define_gen_method(is_async ? kAsyncIteratorKey : kIteratorKey, 0, self_fn);
-    if (!is_async) define_gen_method("Symbol.iterator", 0, self_fn);
-    return object;
+    return JsValue::make_object(cell);
 }
 
 JsValue JsInterpreter::call_legacy_function(const JsValue& fn, const std::vector<JsValue>& args,
@@ -2091,8 +2171,10 @@ JsValue JsInterpreter::super_base(const EnvPtr& env) {
     }
     // One step up from where the method lives: the prototype of the class's
     // prototype object, or for a static method the parent class, a function.
+    // A null prototype returns null (ECMA-262 §9.1.1.3.5 GetSuperBase), which
+    // RequireObjectCoercible rejects with a TypeError in GetValue / PutValue.
     JsObject* proto = home->value.prototype_object();
-    if (!proto) return JsValue::make_undefined();
+    if (!proto) return JsValue::make_null();
     return JsValue::make_object(proto);
 }
 
@@ -2309,6 +2391,32 @@ bool with_object_has_binding(const JsValue& obj, const std::string& name) {
 
 } // namespace
 
+bool JsInterpreter::try_lookup_global_property(const std::string& name, JsValue& out_value) const {
+    if (JsObject* global = m_global_object.object_val) {
+        int guard = 0;
+        for (JsObject* obj = global; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+            auto it = obj->properties.find(name);
+            if (it == obj->properties.end()) continue;
+            if (it->flags & PropertyMap::Accessor) {
+                out_value = it->second.is_function() ? it->second.call_with_this(m_global_object, {})
+                                                     : JsValue::make_undefined();
+                return true;
+            }
+            out_value = it->second;
+            return true;
+        }
+        // What the global object computes: the elements of the page by id.
+        if (global->exotic) {
+            JsValue computed;
+            if (global->exotic->get(global, name, computed) || global->exotic->get_last(global, name, computed)) {
+                out_value = std::move(computed);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool JsInterpreter::try_lookup_identifier(const std::string& name, const EnvPtr& env, JsValue& out_value,
                                           JsValue* out_with_base) {
     if (env->has_with_ancestor()) {
@@ -2345,37 +2453,15 @@ bool JsInterpreter::try_lookup_identifier(const std::string& name, const EnvPtr&
 
     // Properties of the global object are global variables too: `window.x = 1`
     // makes `x` resolvable.
-    if (JsObject* global = m_global_object.object_val) {
-        int guard = 0;
-        for (JsObject* obj = global; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
-            auto it = obj->properties.find(name);
-            if (it == obj->properties.end()) continue;
-            if (it->flags & PropertyMap::Accessor) {
-                out_value = it->second.is_function() ? it->second.call_with_this(m_global_object, {})
-                                                     : JsValue::make_undefined();
-                return true;
-            }
-            out_value = it->second;
-            return true;
-        }
-        // What the global object computes: the elements of the page by id.
-        if (global->exotic) {
-            JsValue computed;
-            if (global->exotic->get(global, name, computed) || global->exotic->get_last(global, name, computed)) {
-                out_value = std::move(computed);
-                return true;
-            }
-        }
-    }
-    return false;
+    return try_lookup_global_property(name, out_value);
 }
 
 JsInterpreter::Reference JsInterpreter::resolve_identifier_reference(const std::string& name, const EnvPtr& env) {
     Reference ref;
     ref.name = name;
-    if (!env->has_with_ancestor()) return ref;
+    const bool check_with = env->has_with_ancestor();
     for (JsEnvironment* cur = env.get(); cur; cur = cur->parent_raw()) {
-        if (cur->is_with_scope()) {
+        if (check_with && cur->is_with_scope()) {
             if (with_object_has_binding(cur->with_object(), name)) {
                 ref.is_property = true;
                 ref.is_with = true;
@@ -2389,6 +2475,13 @@ JsInterpreter::Reference JsInterpreter::resolve_identifier_reference(const std::
             return ref;
         }
     }
+    if (JsObject* global = m_global_object.object_val) {
+        if (global->properties.find(name) != global->properties.end()) {
+            ref.resolved_global = true;
+            return ref;
+        }
+    }
+    ref.is_unresolvable = true;
     return ref;
 }
 
@@ -2516,9 +2609,7 @@ JsInterpreter::Reference JsInterpreter::resolve_reference(const Expr* target, co
     switch (target->kind) {
         case NodeKind::Identifier: {
             const std::string& name = static_cast<const IdentifierExpr*>(target)->name;
-            if (env->has_with_ancestor()) return resolve_identifier_reference(name, env);
-            ref.name = name;
-            return ref;
+            return resolve_identifier_reference(name, env);
         }
         case NodeKind::Member: {
             auto* member = static_cast<const MemberExpr*>(target);
@@ -2540,16 +2631,26 @@ JsInterpreter::Reference JsInterpreter::resolve_reference(const Expr* target, co
             auto* index = static_cast<const IndexExpr*>(target);
             ref.is_property = true;
             ref.base = evaluate(index->object.get(), env);
-            ref.name = computed_reference_key(ref.base, evaluate(index->index.get(), env));
+            // §13.3.2 & §6.2.5.6: evaluate the key expression now, but defer
+            // ToPropertyKey until GetValue / PutValue (after RHS or iterator step).
+            ref.pending_key = evaluate(index->index.get(), env);
+            ref.has_pending_key = true;
             break;
         }
         case NodeKind::SuperMember: {
             auto* super_member = static_cast<const SuperMemberExpr*>(target);
             ref.is_property = true;
-            ref.base = lookup_identifier("this", env);
-            ref.name = super_member->computed
-                ? js_to_property_key(evaluate(super_member->computed.get(), env))
-                : super_member->property;
+            ref.is_super = true;
+            // §13.3.7.1 + §13.3.7.3: GetThisBinding(), evaluate computed key
+            // expression, then GetSuperBase() — all prior to ToPropertyKey.
+            ref.this_value = lookup_identifier("this", env);
+            if (super_member->computed) {
+                ref.pending_key = evaluate(super_member->computed.get(), env);
+                ref.has_pending_key = true;
+            } else {
+                ref.name = super_member->property;
+            }
+            ref.base = super_base(env);
             break;
         }
         default:
@@ -2561,30 +2662,73 @@ JsInterpreter::Reference JsInterpreter::resolve_reference(const Expr* target, co
 
 void JsInterpreter::check_reference_base(const Reference& ref) {
     if (!ref.is_property || !ref.base.is_nullish()) return;
+    std::string label = ref.name;
+    if (ref.has_pending_key) {
+        label = ref.pending_key.is_object_like() ? "<computed>" : js_to_property_key(ref.pending_key);
+    }
     js_throw_type_error(std::string("Cannot set properties of ") +
                         (ref.base.type == JsType::Null ? "null" : "undefined") +
-                        " (setting '" + ref.name + "')");
+                        " (setting '" + label + "')");
 }
 
-JsValue JsInterpreter::read_reference(const Reference& ref, const EnvPtr& env) {
+void JsInterpreter::resolve_reference_key(Reference& ref) {
+    if (!ref.has_pending_key) return;
+    ref.name = js_to_property_key(ref.pending_key);
+    ref.has_pending_key = false;
+    ref.pending_key = JsValue();
+}
+
+JsValue JsInterpreter::read_reference(Reference& ref, const EnvPtr& env) {
     if (ref.is_private) return ref.base.get_private(ref.private_key, ref.name);
-    if (ref.is_property) return ref.base.get_property(ref.name);
+    if (ref.is_property) {
+        if (ref.base.is_nullish()) {
+            std::string label = ref.name;
+            if (ref.has_pending_key) {
+                label = ref.pending_key.is_object_like() ? "<computed>" : js_to_property_key(ref.pending_key);
+            }
+            js_throw_type_error(std::string("Cannot read properties of ") +
+                                (ref.base.type == JsType::Null ? "null" : "undefined") +
+                                " (reading '" + label + "')");
+        }
+        resolve_reference_key(ref);
+        if (ref.is_super) return get_with_receiver(ref.base.property_cell(), ref.name, ref.this_value);
+        return ref.base.get_property(ref.name);
+    }
     if (ref.resolved_env) {
         if (auto* b = ref.resolved_env->find_own(ref.name)) {
             if (!b->is_initialized) throw_tdz_error(ref.name);
             return b->value;
         }
+        if (ref.resolved_env == m_global_env.get()) {
+            JsValue global_val;
+            if (try_lookup_global_property(ref.name, global_val)) return global_val;
+        }
+        js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
+    }
+    if (ref.resolved_global || ref.is_unresolvable) {
+        JsValue global_val;
+        if (try_lookup_global_property(ref.name, global_val)) return global_val;
+        js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
     }
     return lookup_identifier(ref.name, env);
 }
 
-void JsInterpreter::write_reference(const Reference& ref, const JsValue& value, const EnvPtr& env) {
+void JsInterpreter::write_reference(Reference& ref, const JsValue& value, const EnvPtr& env) {
     if (ref.is_private) {
         JsValue target = ref.base;
         target.set_private(ref.private_key, value, ref.name);
         return;
     }
     if (ref.is_property) {
+        resolve_reference_key(ref);
+        if (ref.is_super) {
+            if (ref.base.is_nullish()) check_reference_base(ref);
+            if (!js_set_with_receiver(ref.base.property_cell(), ref.name, value, ref.this_value) &&
+                env->is_strict()) {
+                js_throw_type_error("Cannot set property '" + ref.name + "' of this object");
+            }
+            return;
+        }
         JsValue target = ref.base;
         // ECMA-262 §9.1.1.2.5 SetMutableBinding(N, V, S): if the property was
         // deleted from the `with` binding object between ResolveBinding and
@@ -2614,6 +2758,50 @@ void JsInterpreter::write_reference(const Reference& ref, const JsValue& value, 
             b->value = value;
             return;
         }
+        if (env->is_strict()) {
+            js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
+        }
+        m_global_env->define_script_global(ref.name, value);
+        return;
+    }
+    if (ref.resolved_global) {
+        if (JsObject* global = m_global_object.object_val) {
+            if (auto property = global->properties.find(ref.name); property != global->properties.end()) {
+                if (!global->frozen && !(property->flags & PropertyMap::Accessor) &&
+                    (property->flags & PropertyMap::Writable)) {
+                    property->second = value;
+                    return;
+                }
+                JsValue target = m_global_object;
+                if (!target.set_property(ref.name, value) && env->is_strict()) {
+                    js_throw_type_error("Cannot set property '" + ref.name + "' of this object");
+                }
+                return;
+            }
+        }
+        if (env->is_strict()) {
+            js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
+        }
+        m_global_env->define_script_global(ref.name, value);
+        return;
+    }
+    if (ref.is_unresolvable) {
+        if (env->is_strict()) {
+            js_throw_error(JsErrorKind::ReferenceError, ref.name + " is not defined");
+        }
+        if (JsObject* global = m_global_object.object_val) {
+            if (global->properties.find(ref.name) != global->properties.end()) {
+                JsValue target = m_global_object;
+                target.set_property(ref.name, value);
+                return;
+            }
+        }
+        if (auto* b = m_global_env->find_own(ref.name)) {
+            if (!b->is_const && !b->is_readonly) b->value = value;
+            return;
+        }
+        m_global_env->define_script_global(ref.name, value);
+        return;
     }
     assign_identifier(ref.name, value, env);
 }
@@ -2692,10 +2880,15 @@ void JsInterpreter::bind_pattern(const Pattern& pattern, const JsValue& value, c
                         // and evaluate their own targets while binding it.
                         Reference target_ref;
                         const bool has_target_ref = mode == BindMode::Assign && element.target &&
-                                                    element.target->kind == Pattern::Kind::Target;
+                                                    (element.target->kind == Pattern::Kind::Target ||
+                                                     element.target->kind == Pattern::Kind::Identifier);
                         if (has_target_ref) {
-                            target_ref = resolve_reference(element.target->target.get(), env,
-                                                           /*throw_on_nullish=*/false);
+                            if (element.target->kind == Pattern::Kind::Target) {
+                                target_ref = resolve_reference(element.target->target.get(), env,
+                                                               /*throw_on_nullish=*/false);
+                            } else {
+                                target_ref = resolve_identifier_reference(element.target->name, env);
+                            }
                         }
                         std::vector<JsValue> rest;
                         while (true) {
@@ -2720,10 +2913,15 @@ void JsInterpreter::bind_pattern(const Pattern& pattern, const JsValue& value, c
                     // ready, just as plain `=` does.
                     Reference target_ref;
                     const bool has_target_ref = mode == BindMode::Assign && element.target &&
-                                                element.target->kind == Pattern::Kind::Target;
+                                                (element.target->kind == Pattern::Kind::Target ||
+                                                 element.target->kind == Pattern::Kind::Identifier);
                     if (has_target_ref) {
-                        target_ref = resolve_reference(element.target->target.get(), env,
-                                                       /*throw_on_nullish=*/false);
+                        if (element.target->kind == Pattern::Kind::Target) {
+                            target_ref = resolve_reference(element.target->target.get(), env,
+                                                           /*throw_on_nullish=*/false);
+                        } else {
+                            target_ref = resolve_identifier_reference(element.target->name, env);
+                        }
                     }
                     JsValue item = cursor.pull();
                     if (!element.target) continue;       // hole: `[a, , b]`
@@ -2766,24 +2964,62 @@ void JsInterpreter::bind_pattern(const Pattern& pattern, const JsValue& value, c
             std::vector<std::string> used;
             for (const auto& element : pattern.elements) {
                 if (element.rest) {
+                    Reference target_ref;
+                    const bool has_target_ref = mode == BindMode::Assign && element.target &&
+                                                (element.target->kind == Pattern::Kind::Target ||
+                                                 element.target->kind == Pattern::Kind::Identifier);
+                    if (has_target_ref) {
+                        if (element.target->kind == Pattern::Kind::Target) {
+                            target_ref = resolve_reference(element.target->target.get(), env,
+                                                           /*throw_on_nullish=*/false);
+                        } else {
+                            target_ref = resolve_identifier_reference(element.target->name, env);
+                        }
+                    }
                     // ECMA-262 §7.3.24 CopyDataProperties: everything own and
                     // enumerable (string and symbol keys) not already picked out.
                     JsValue rest = JsValue::make_object();
                     copy_data_properties(rest, value, &used);
-                    bind_pattern(*element.target, rest, env, mode);
+                    if (has_target_ref) {
+                        check_reference_base(target_ref);
+                        write_reference(target_ref, rest, env);
+                    } else {
+                        bind_pattern(*element.target, rest, env, mode);
+                    }
                     continue;
                 }
                 std::string key = element.computed_key
                     ? js_to_property_key(evaluate(element.computed_key.get(), env))
                     : element.key;
                 used.push_back(key);
+                // ECMA-262 §13.15.5.3 KeyedDestructuringAssignmentEvaluation:
+                // a simple target (not a nested object/array pattern) resolves
+                // its reference before GetV(value, key), deferring nullish
+                // checks and computed ToPropertyKey until PutValue.
+                Reference target_ref;
+                const bool has_target_ref = mode == BindMode::Assign && element.target &&
+                                            (element.target->kind == Pattern::Kind::Target ||
+                                             element.target->kind == Pattern::Kind::Identifier);
+                if (has_target_ref) {
+                    if (element.target->kind == Pattern::Kind::Target) {
+                        target_ref = resolve_reference(element.target->target.get(), env,
+                                                       /*throw_on_nullish=*/false);
+                    } else {
+                        target_ref = resolve_identifier_reference(element.target->name, env);
+                    }
+                }
                 JsValue item = value.get_property(key);
                 if (item.is_undefined() && element.default_value) {
                     item = element.target->kind == Pattern::Kind::Identifier
                         ? evaluate_named(element.default_value.get(), env, element.target->name)
                         : evaluate(element.default_value.get(), env);
                 }
-                bind_pattern(*element.target, item, env, mode);
+                if (has_target_ref) {
+                    check_reference_base(target_ref);
+                    write_reference(target_ref, item, env);
+                } else {
+                    bind_pattern(*element.target, item, env, mode);
+                }
             }
             return;
         }
@@ -2888,6 +3124,7 @@ JsInterpreter::Flow JsInterpreter::exec(const Stmt* stmt, const EnvPtr& env, Fra
         case NodeKind::Return: {
             auto* ret = static_cast<const ReturnStmt*>(stmt);
             frame.return_value = ret->value ? evaluate(ret->value.get(), env) : JsValue::make_undefined();
+            if (ret->value && frame.is_async_generator_body) [[unlikely]] await_return_value(frame);
             return Flow::Return;
         }
         case NodeKind::Break: {
@@ -3208,6 +3445,7 @@ JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& e
         // (iterator.return()), not when the engine is discarding the frame.
         if (stmt->finalizer && abort.run_finalizers) {
             Frame scratch;
+            scratch.is_async_generator_body = frame.is_async_generator_body;
             exec_block(stmt->finalizer.get(), env, scratch);
         }
         throw;
@@ -3218,6 +3456,7 @@ JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& e
         // pending generator return (ECMA-262 §14.15.3).
         if (stmt->finalizer) {
             Frame scratch;
+            scratch.is_async_generator_body = frame.is_async_generator_body;
             Flow final_flow = exec_block(stmt->finalizer.get(), env, scratch);
             if (final_flow != Flow::Normal) {
                 frame.return_value = std::move(scratch.return_value);
@@ -3617,20 +3856,14 @@ JsValue JsInterpreter::eval_assign(const AssignExpr* expr, const EnvPtr& env) {
     if (expr->op == JsTokenType::Equal) {
         if (target->kind == NodeKind::Identifier) {
             const std::string& name = static_cast<const IdentifierExpr*>(target)->name;
-            if (env->has_with_ancestor()) {
-                // §13.15.2: ResolveBinding(name) runs before evaluating the RHS.
-                Reference ref = resolve_identifier_reference(name, env);
-                JsValue value = target->explicitly_grouped ? evaluate(expr->value.get(), env)
-                                                           : evaluate_named(expr->value.get(), env, name);
-                write_reference(ref, value, env);
-                return value;
-            }
+            // §13.15.2: ResolveBinding(name) runs before evaluating the RHS.
+            Reference ref = resolve_identifier_reference(name, env);
             // `(f) = function () {}` leaves the function anonymous: the target
             // is a parenthesised expression, not an IdentifierReference, so
             // this is not a named evaluation (see evaluate_named).
             JsValue value = target->explicitly_grouped ? evaluate(expr->value.get(), env)
                                                        : evaluate_named(expr->value.get(), env, name);
-            assign_identifier(name, value, env);
+            write_reference(ref, value, env);
             return value;
         }
             // The object and key are evaluated before the right-hand side, and
@@ -3655,7 +3888,10 @@ JsValue JsInterpreter::eval_assign(const AssignExpr* expr, const EnvPtr& env) {
                           : expr->op == JsTokenType::PipePipeEqual ? !current.is_truthy()
                           : current.is_nullish();
         if (!assign) return current;
-        JsValue value = evaluate(expr->value.get(), env);
+        const bool named = target->kind == NodeKind::Identifier && !target->explicitly_grouped;
+        JsValue value = named
+            ? evaluate_named(expr->value.get(), env, static_cast<const IdentifierExpr*>(target)->name)
+            : evaluate(expr->value.get(), env);
         write_reference(ref, value, env);
         return value;
     }
@@ -3709,10 +3945,20 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
         case NodeKind::SuperMember: {
             auto* super_member = static_cast<const SuperMemberExpr*>(callee);
             this_val = lookup_identifier("this", env);
-            computed_name = super_member->computed
-                ? js_to_property_key(evaluate(super_member->computed.get(), env))
-                : super_member->property;
+            JsValue key_val;
+            if (super_member->computed) key_val = evaluate(super_member->computed.get(), env);
             JsValue base = super_base(env);
+            if (base.is_nullish()) {
+                std::string message = std::string("Cannot read properties of ") +
+                    (base.type == JsType::Null ? "null" : "undefined");
+                if (super_member->computed) {
+                    if (!key_val.is_object_like()) message += " (reading '" + js_to_property_key(key_val) + "')";
+                } else {
+                    message += " (reading '" + super_member->property + "')";
+                }
+                js_throw_type_error(message);
+            }
+            computed_name = super_member->computed ? js_to_property_key(key_val) : super_member->property;
             fn = get_with_receiver(base.property_cell(), computed_name, this_val);
             callee_name = &computed_name;
             break;
@@ -3996,8 +4242,9 @@ JsValue JsInterpreter::eval_yield(const YieldExpr* expr, const EnvPtr& env) {
                     JsValue received = async_gen ? eval_await(std::move(pending)) : std::move(pending);
                     JsValue return_method = iterator.get_property("return");
                     if (return_method.is_nullish()) {
-                        // ReturnCompletion(received): an absent `return`
-                        // completes the `yield*` with the received value.
+                        // ReturnCompletion(received): in an async generator,
+                        // §15.5.5 step 7.c.iii.1 awaits received.[[Value]].
+                        if (async_gen) received = eval_await(std::move(received));
                         throw GeneratorReturnException(std::move(received));
                     }
                     if (!return_method.is_function()) js_throw_type_error("Iterator return is not callable.");
@@ -4062,19 +4309,24 @@ JsValue JsInterpreter::eval_yield(const YieldExpr* expr, const EnvPtr& env) {
     return suspend(value);
 }
 
+void JsInterpreter::await_return_value(Frame& frame) {
+    frame.return_value = eval_await(frame.return_value);
+}
+
 JsValue JsInterpreter::eval_await(const JsValue& value) {
-    // Inside an async function: park this frame. drive_coroutine() resumes it,
-    // from a microtask, with whatever the awaited value settles to.
-    if (auto* frame = GeneratorContext::get_active(); frame && frame->is_coroutine) {
-        JsValue settled = frame->yield_to_main(value);
+    // Inside an async function or async generator: park this frame.
+    // drive_coroutine() / drive_async_generator_step() resumes it from a
+    // microtask with whatever the awaited value settles to.
+    if (auto* frame = GeneratorContext::get_active(); frame && (frame->is_coroutine || frame->is_async)) {
+        JsValue settled = frame->yield_to_main(value, /*raw=*/false, FramePauseKind::Await);
         JsValue error;
         if (frame->take_pending_throw(error)) js_throw(error);
         return settled;
     }
 
-    // Anywhere else (the top level of a script, an async generator body) there
-    // is no frame to park, so the wait is a blocking one: run the event loop
-    // here until the promise settles.
+    // Anywhere else (the top level of a script) there is no frame to park, so
+    // the wait is a blocking one: run the event loop here until the promise
+    // settles.
     auto promise = Promise::to_promise(value);
     promise->handled = true;
     auto& loop = EventLoop::default_loop();
@@ -4133,28 +4385,26 @@ JsValue JsInterpreter::eval_update(const UpdateExpr* update, const EnvPtr& env) 
     if (update->target->kind == NodeKind::Identifier && !env->has_with_ancestor()) {
         const std::string& name = static_cast<const IdentifierExpr*>(update->target.get())->name;
         if (JsEnvironment::Binding* binding = env->lookup(name)) {
-            if (!binding->is_initialized) throw_tdz_error(name);
-            if (binding->is_const) js_throw_type_error("Assignment to constant variable.");
-            if (binding->is_readonly) {
-                if (env->is_strict()) {
-                    js_throw_type_error("Cannot assign to read only property '" + name +
-                                        "' of object '#<Object>'");
+            if (binding->is_initialized && !binding->is_const && !binding->is_readonly) {
+                switch (binding->value.type) {
+                    case JsType::Undefined:
+                    case JsType::Null:
+                    case JsType::Boolean:
+                    case JsType::Number:
+                    case JsType::String: {
+                        const double before = js_to_number(binding->value);
+                        const double after = before + delta;
+                        binding->value = JsValue::make_number(after);
+                        return JsValue::make_number(update->prefix ? after : before);
+                    }
+                    case JsType::Object:
+                    case JsType::Function:
+                    case JsType::NativeFunction:
+                    case JsType::Symbol:
+                        break;
                 }
-                return JsValue::make_number(js_to_number(binding->value));
             }
-            const double before = js_to_number(binding->value);
-            const double after = before + delta;
-            binding->value = JsValue::make_number(after);
-            return JsValue::make_number(update->prefix ? after : before);
-        }
-        // A global `var` declared by a script is an own property of the
-        // global object, not a JsEnvironment binding. Keep its numeric update
-        // on the one-walk path too, but not when the global is frozen. Only
-        // primitive values are safe here: ToNumeric on an object can call user
-        // code that deletes, replaces or makes the property non-writable, so
-        // those targets take the general Reference path below. Accessors and
-        // read-only properties do too.
-        if (JsObject* global = m_global_object.object_val) {
+        } else if (JsObject* global = m_global_object.object_val) {
             if (auto property = global->properties.find(name); property != global->properties.end() &&
                 !global->frozen && !(property->flags & PropertyMap::Accessor) &&
                 (property->flags & PropertyMap::Writable)) {
@@ -4293,9 +4543,20 @@ JsValue JsInterpreter::eval_template_literal(const TemplateLiteralExpr* literal,
 
 JsValue JsInterpreter::eval_super_member(const SuperMemberExpr* super_member, const EnvPtr& env) {
     JsValue receiver = lookup_identifier("this", env);
-    std::string key = super_member->computed ? js_to_property_key(evaluate(super_member->computed.get(), env))
-                                             : super_member->property;
+    JsValue key_val;
+    if (super_member->computed) key_val = evaluate(super_member->computed.get(), env);
     JsValue base = super_base(env);
+    if (base.is_nullish()) {
+        std::string message = std::string("Cannot read properties of ") +
+            (base.type == JsType::Null ? "null" : "undefined");
+        if (super_member->computed) {
+            if (!key_val.is_object_like()) message += " (reading '" + js_to_property_key(key_val) + "')";
+        } else {
+            message += " (reading '" + super_member->property + "')";
+        }
+        js_throw_type_error(message);
+    }
+    std::string key = super_member->computed ? js_to_property_key(key_val) : super_member->property;
     return get_with_receiver(base.property_cell(), key, receiver);
 }
 

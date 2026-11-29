@@ -24,16 +24,6 @@ TEST(the_bytecode_vm_returns_through_finally) {
     agree("var s='';function f(){try{return 2}finally{let [a,b]=[3,4];s+=a+b}}String(f()+'/'+s)", "2/7");
     agree("var s='';function f(){try{return 2}finally{s+='f'}}var o={};Object.defineProperty(o,'x',{get:f});String(o.x+'/'+s)", "2/f");
 
-    // General completion unwinding is not implemented; refuse rather than
-    // miss an outer handler, cursor close or return from a finalizer.
-    for (const char* source : {"function f(){try{for(var x of [1]){try{return x}finally{}}}finally{}}f()",
-                               "function f(){try{}finally{return 2}}f()"}) {
-        TestPage page;
-        bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(refused);
-    }
+    // The former refusal is now an agreement.
+    agree("function f(){try{}finally{return 2}}f()", "2");
 }

@@ -26,6 +26,100 @@
   ],
   "tests": [
     {
+      "name": "svg_nested_viewport_transform_does_not_move_its_children",
+      "html": "<!doctype html><style>body{margin:0}</style><svg width=\"120\" height=\"60\"><defs><svg id=\"s\" x=\"3\" y=\"4\" width=\"20\" height=\"20\" transform=\"translate(10 10)\"><g transform=\"translate(6 7)\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></g></svg><rect id=\"r\" width=\"10\" height=\"10\" transform=\"translate(10 10)\" fill=\"#00ff00\"/></defs><use href=\"#s\" x=\"20\" y=\"10\"/><use href=\"#r\" x=\"60\"/><svg x=\"90\" y=\"10\" width=\"20\" height=\"20\" transform=\"translate(10 10)\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></svg></svg>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 29,
+          "y": 21,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "target SVG transform ignored, child transform retained"
+        },
+        {
+          "kind": "pixel",
+          "x": 39,
+          "y": 31,
+          "colour": "#ffffff",
+          "describe": "no second translation by the target SVG"
+        },
+        {
+          "kind": "rect",
+          "x": 70,
+          "y": 10,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "a referenced rectangle transform is retained"
+        },
+        {
+          "kind": "rect",
+          "x": 90,
+          "y": 10,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "ordinary nested SVG also ignores its own transform"
+        },
+        {
+          "kind": "pixel",
+          "x": 105,
+          "y": 25,
+          "colour": "#ffffff",
+          "describe": "ordinary nested SVG was not translated"
+        }
+      ]
+    },
+    {
+      "name": "svg_use_svg_viewport_respects_instance_size",
+      "html": "<!doctype html><style>body{margin:0}</style><svg width=\"120\" height=\"60\" viewBox=\"0 0 120 60\"><defs><svg id=\"s\" width=\"20\" height=\"10\" viewBox=\"0 0 10 10\" preserveAspectRatio=\"none\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></svg></defs><use href=\"#s\" width=\"40\" height=\"20\"/><use href=\"#s\" x=\"50\" width=\"10\" height=\"10\"/><use href=\"#s\" x=\"70\" width=\"0\" height=\"20\"/></svg>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#00ff00",
+          "describe": "the first instance fills its 40 by 20 viewport"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 10,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "the resized instance stops at its right edge"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "the second instance has independent dimensions"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "the second instance stops at ten pixels"
+        },
+        {
+          "kind": "pixel",
+          "x": 75,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "zero-width instance does not paint"
+        }
+      ]
+    },
+    {
       "name": "a_block_paints_its_background_exactly",
       "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .box { width: 50px; height: 50px; background: #ff0000 }\n</style></head><body><div class=\"box\"></div></body></html>",
       "assert": [
@@ -859,6 +953,61 @@
         }
       ]
     },
+    {
+          "name": "a_rounded_box_has_a_rounded_ring",
+          "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.b { position: absolute; left: 30px; top: 30px; width: 40px; height: 40px; border-radius: 12px; outline: 6px solid #ff0000 }\n</style></head><body><div class=\"b\"></div></body></html>",
+          "assert": [
+            {
+              "kind": "pixel",
+              "x": 30,
+              "y": 30,
+              "colour": "#ff0000",
+              "describe": "the ring's straight run along the top is painted (the box's own top edge, six pixels outside it)"
+            },
+            {
+              "kind": "pixel",
+              "x": 50,
+              "y": 27,
+              "colour": "#ff0000",
+              "describe": "and the middle of the band above it"
+            },
+            {
+              "kind": "not-colour",
+              "x": 25,
+              "y": 25,
+              "colour": "#ff0000",
+              "describe": "the ring's square corner is not: its outer curve is the box radius grown by the ring, so the corner pixel is outside it"
+            },
+            {
+              "kind": "not-colour",
+              "x": 26,
+              "y": 26,
+              "colour": "#ff0000",
+              "describe": "nor the next one in"
+            },
+            {
+              "kind": "pixel",
+              "x": 68,
+              "y": 68,
+              "colour": "#ff0000",
+              "describe": "the opposite diagonal of the band is painted"
+            },
+            {
+              "kind": "not-colour",
+              "x": 75,
+              "y": 75,
+              "colour": "#ff0000",
+              "describe": "and the far corner of the ring's rectangle is not"
+            },
+            {
+              "kind": "not-colour",
+              "x": 50,
+              "y": 50,
+              "colour": "#ff0000",
+              "describe": "the box's inside is not painted over: the ring takes no layout space"
+            }
+          ]
+      },
     {
       "name": "transform_translate_moves_the_ink_and_not_the_layout",
       "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.t { width: 40px; height: 40px; background: #ff0000; transform: translate(20px, 10px) }.n { width: 100px; height: 10px; background: #0000ff }\n</style></head><body><div class=\"t\"></div><div class=\"n\"></div></body></html>",

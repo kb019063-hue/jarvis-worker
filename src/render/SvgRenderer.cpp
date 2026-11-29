@@ -2016,7 +2016,8 @@ void render_element(
     float ref_w,
     float ref_h,
     int use_depth,
-    std::unordered_set<std::string>& active_use_ids
+    std::unordered_set<std::string>& active_use_ids,
+    const std::shared_ptr<Element>& viewport_override = nullptr
 ) {
     if (!el || stack_is_exhausted()) return;
 
@@ -2034,9 +2035,10 @@ void render_element(
 
     ctx.save();
 
-    // Apply element transform
+    // Chromium ignores the transform attribute on nested SVG viewports,
+    // including a referenced SVG instance, but applies it to their children.
     std::string tf_str;
-    if (get_attr_ci(el, "transform", tf_str)) {
+    if (tag != "svg" && get_attr_ci(el, "transform", tf_str)) {
         ctx.set_transform(ctx.current_transform().multiply(parse_svg_transform(tf_str)));
     }
 
@@ -2079,6 +2081,12 @@ void render_element(
         if (get_attr_ci(el, "y", s)) parse_float_value(s, ny, ref_h);
         if (get_attr_ci(el, "width", s)) parse_float_value(s, nw, ref_w);
         if (get_attr_ci(el, "height", s)) parse_float_value(s, nh, ref_h);
+        // A <use> instance replaces the referenced SVG viewport's dimensions,
+        // independently per axis; absent attributes leave the target's values.
+        if (viewport_override) {
+            if (get_attr_ci(viewport_override, "width", s)) parse_float_value(s, nw, ref_w);
+            if (get_attr_ci(viewport_override, "height", s)) parse_float_value(s, nh, ref_h);
+        }
         if (nw > 0.0f && nh > 0.0f) {
             ctx.translate(nx, ny);
             float sub_ref_w = nw, sub_ref_h = nh;
@@ -2144,7 +2152,8 @@ void render_element(
                         }
                     } else {
                         render_element(ctx, doc_ctx, target, style, ref_w, ref_h,
-                                       use_depth + 1, active_use_ids);
+                                       use_depth + 1, active_use_ids,
+                                       target_tag == "svg" ? el : nullptr);
                     }
                     active_use_ids.erase(target_id);
                 }

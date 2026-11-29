@@ -12,6 +12,7 @@
 #include "litebird/net/Fetch.hpp"
 #include "litebird/net/WebSocket.hpp"
 #include "litebird/js/Worker.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -593,6 +594,18 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpSwap:
                 std::swap(m_stack[m_stack.size() - 1], m_stack[m_stack.size() - 2]);
                 break;
+            case OpCode::OpRotate3:
+                std::rotate(m_stack.end() - 3, m_stack.end() - 2, m_stack.end());
+                break;
+            case OpCode::OpToNumber: {
+                // Conversion can call JavaScript and GC; keep the operand on
+                // the stack until it has completed, even if it throws.
+                JsValue value = peek(0);
+                double number = js_to_number(value);
+                pop();
+                push(JsValue::make_number(number));
+                break;
+            }
 
             case OpCode::OpGetLocal: {
                 uint8_t slot = read_byte();

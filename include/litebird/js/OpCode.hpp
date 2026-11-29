@@ -83,7 +83,11 @@ enum class OpCode : uint8_t {
 
     // Swap the top two values, e.g. [base, value] -> [value, base] for
     // OpSetProperty while keeping the base rooted across RHS evaluation.
-    OpSwap
+    OpSwap,
+    // [base, old, new] -> [old, new, base] for a postfix property store.
+    OpRotate3,
+    // ToNumber the top value, retaining it as a GC root during coercion.
+    OpToNumber
 };
 
 inline std::string_view opcode_name(OpCode op) {
@@ -140,6 +144,8 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpCall:         return "OP_CALL";
         case OpCode::OpReturn:       return "OP_RETURN";
         case OpCode::OpSwap:         return "OP_SWAP";
+        case OpCode::OpRotate3:      return "OP_ROTATE3";
+        case OpCode::OpToNumber:     return "OP_TO_NUMBER";
     }
     return "UNKNOWN_OPCODE";
 }

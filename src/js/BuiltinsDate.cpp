@@ -175,6 +175,7 @@ bool parse_iso(const std::string& s, double& out) {
     bool has_time = false;
     bool has_offset = false;
     bool invalid_offset = false;
+    bool nonzero_fraction = false;
     double offset_minutes = 0;
 
     if (i < s.size() && s[i] == '-') {
@@ -201,6 +202,7 @@ bool parse_iso(const std::string& s, double& out) {
                 int digits = 0;
                 int value = 0;
                 while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+                    nonzero_fraction = nonzero_fraction || s[i] != '0';
                     if (digits < 3) value = value * 10 + (s[i] - '0');
                     ++digits;
                     ++i;
@@ -227,10 +229,11 @@ bool parse_iso(const std::string& s, double& out) {
     }
     if (i != s.size()) return false;
     if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 24 || minute > 59 || second > 59) return false;
-    if (hour == 24 && (minute || second || ms)) return false;
-    // A recognized ISO-like form with a forbidden negative-zero year or
-    // an out-of-range UTC offset is invalid, not a request for legacy parsing.
-    if ((sign < 0 && year == 0) || invalid_offset) {
+    // Recognized invalid forms must not fall through to legacy parsing.
+    // For 24:00, check every fractional digit, including those discarded
+    // when converting to millisecond precision.
+    if ((sign < 0 && year == 0) || invalid_offset ||
+        (hour == 24 && (minute || second || nonzero_fraction))) {
         out = kNaN;
         return true;
     }
@@ -240,6 +243,15 @@ bool parse_iso(const std::string& s, double& out) {
     if (has_offset) t -= offset_minutes * 60000.0;
     else if (has_time) t = from_local(t);
     out = t;
+    return true;
+}
+
+// Legacy numeric fields can be arbitrarily long; never overflow while
+// accumulating one. Leading zeroes remain valid regardless of their count.
+bool append_legacy_digit(int& value, char c) {
+    int digit = c - '0';
+    if (value > (std::numeric_limits<int>::max() - digit) / 10) return false;
+    value = value * 10 + digit;
     return true;
 }
 
@@ -287,13 +299,17 @@ bool parse_legacy(const std::string& s, double& out) {
                 ++i;
                 int mm = 0;
                 size_t digits_start = i;
-                while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) mm = mm * 10 + (s[i++] - '0');
+                while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                    if (!append_legacy_digit(mm, s[i++])) return false;
+                }
                 if (i == digits_start) return false;
                 minute = mm;
                 if (i < s.size() && s[i] == ':') {
                     ++i;
                     int ss = 0;
-                    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) ss = ss * 10 + (s[i++] - '0');
+                    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                        if (!append_legacy_digit(ss, s[i++])) return false;
+                    }
                     second = ss;
                     if (i < s.size() && s[i] == '.') {
                         ++i;
@@ -310,10 +326,13 @@ bool parse_legacy(const std::string& s, double& out) {
             // GMT+0100 / UTC-05:00
             int sign = c == '-' ? -1 : 1;
             ++i;
-            int digits = 0;
+            size_t digits = 0;
             int value = 0;
             while (i < s.size() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == ':')) {
-                if (s[i] != ':') { value = value * 10 + (s[i] - '0'); ++digits; }
+                if (s[i] != ':') {
+                    if (!append_legacy_digit(value, s[i])) return false;
+                    ++digits;
+                }
                 ++i;
             }
             int oh = digits <= 2 ? value : value / 100;
@@ -603,12 +622,29 @@ void install_date_builtins(JsIntrinsics& realm) {
     js_define_method(dp, "getTimezoneOffset", 0, [](Args) {
         double t = *time_slot(self(), "getTimezoneOffset");
         if (std::isnan(t)) return JsValue::make_number(kNaN);
-        return JsValue::make_number(-local_offset_ms(t) / 60000.0);
+        // Subtract as specified: negating a zero offset would produce -0.
+        return JsValue::make_number((t - to_local(t)) / 60000.0);
     });
     js_define_method(dp, "getYear", 0, [](Args) {
         double t = *time_slot(self(), "getYear");
         if (std::isnan(t)) return JsValue::make_number(kNaN);
         return JsValue::make_number(civil_from_time(to_local(t)).year - 1900);
+    });
+
+    js_define_method(dp, "setYear", 1, [](Args args) {
+        auto slot = time_slot(self(), "setYear");
+        // Annex B snapshots/localizes DateValue before year conversion. NaN
+        // recovers at calendar +0, not at the local rendering of the epoch.
+        double t = *slot;
+        t = std::isnan(t) ? 0 : to_local(t);
+        double year = js_to_number(js_arg(args, 0));
+        if (std::isfinite(year)) {
+            double truncated = std::trunc(year);
+            if (truncated >= 0 && truncated <= 99) year = 1900 + truncated;
+        }
+        Civil c = civil_from_time(t);
+        *slot = time_clip(from_local(make_time(year, c.month, c.day, c.hour, c.minute, c.second, c.ms)));
+        return JsValue::make_number(*slot);
     });
 
     struct Accessor { const char* local; const char* utc; Field field; };
@@ -664,13 +700,14 @@ void install_date_builtins(JsIntrinsics& realm) {
         if (std::isnan(t)) return JsValue::make_string("Invalid Date");
         return JsValue::make_string(time_part(t, civil_from_time(to_local(t))));
     });
-    auto utc_string = [](Args) {
+    JsValue utc_string = js_make_method("toUTCString", 0, [](Args) {
         double t = *time_slot(self(), "toUTCString");
         if (std::isnan(t)) return JsValue::make_string("Invalid Date");
         return JsValue::make_string(to_utc_string(t));
-    };
-    js_define_method(dp, "toUTCString", 0, utc_string);
-    js_define_method(dp, "toGMTString", 0, utc_string);
+    });
+    // Annex B aliases the function object, not merely its implementation.
+    js_define_hidden(dp, "toUTCString", utc_string);
+    js_define_hidden(dp, "toGMTString", utc_string);
 
     // No locale data: an en-US style rendering of local time.
     auto locale_date = [](double t) {

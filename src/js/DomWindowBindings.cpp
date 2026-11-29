@@ -225,7 +225,8 @@ struct WindowExotic : JsExotic {
         if (!scope) return JsExotic::SetResult::NotHandled;
         auto* binding = scope->find_own(name);
         if (!binding || binding->is_lexical) return JsExotic::SetResult::NotHandled;
-        if (!binding->is_const && !binding->is_readonly) binding->value = value;
+        if (binding->is_const || binding->is_readonly) return JsExotic::SetResult::Refused;
+        binding->value = value;
         return JsExotic::SetResult::Handled;
     }
     // Asked when nothing else has the name: an interface, a named child frame, or an element.

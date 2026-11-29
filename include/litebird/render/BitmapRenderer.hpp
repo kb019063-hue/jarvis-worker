@@ -41,6 +41,29 @@ private:
         float radius = 0.0f;
     };
 
+    /// The band a `DrawBorderCommand` is painting, shaped by its corner
+    /// radius: inside the outer rounded box and outside the inner one, which
+    /// is the border box inset by the edge widths and rounded by the inner
+    /// curve. While it is active every pixel the band painters set is trimmed
+    /// to it, so `dotted`, `double` and the rest keep their own shape inside
+    /// the curve instead of each needing a curved version. `active` is false
+    /// for a square box, where the mask costs nothing.
+    struct RingMask {
+        bool active{false};
+        float x{0.0f};
+        float y{0.0f};
+        float w{0.0f};
+        float h{0.0f};
+        float r_out{0.0f};
+        /// The inner curve's box and radius: the border box inset by the edge
+        /// widths, `0` wide or `0` tall when the edges meet in the middle.
+        float ix{0.0f};
+        float iy{0.0f};
+        float iw{0.0f};
+        float ih{0.0f};
+        float r_in{0.0f};
+    };
+
     struct OpacityLayer {
         std::vector<Color> saved_pixels;
         float opacity{1.0f};
@@ -52,6 +75,7 @@ private:
     std::vector<Color> m_pixels;
     std::vector<TransformMatrix2D> m_transform_stack;
     std::vector<ClipRegion> m_clip_stack;
+    RingMask m_ring_mask;
     std::vector<OpacityLayer> m_opacity_stack;
     int m_skip_depth{0};
 };

@@ -2035,9 +2035,10 @@ void render_element(
 
     ctx.save();
 
-    // Apply element transform
+    // Chromium ignores the transform attribute on nested SVG viewports,
+    // including a referenced SVG instance, but applies it to their children.
     std::string tf_str;
-    if (get_attr_ci(el, "transform", tf_str)) {
+    if (tag != "svg" && get_attr_ci(el, "transform", tf_str)) {
         ctx.set_transform(ctx.current_transform().multiply(parse_svg_transform(tf_str)));
     }
 

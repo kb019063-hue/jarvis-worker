@@ -1976,8 +1976,11 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 if (const auto entry = obj->properties.find("length"); entry != obj->properties.end()) {
                     if (!(entry->flags & PropertyMap::Writable)) return false;
                 }
-                double requested = js_to_number(val);
-                if (!(requested >= 0) || requested != std::floor(requested) || requested > 4294967295.0) {
+                // ArraySetLength requires two conversions of the original
+                // value, even when the first numeric result is not a length.
+                const uint32_t uint_length = js_to_uint32(js_to_number(val));
+                const double requested = js_to_number(val);
+                if (requested != static_cast<double>(uint_length)) {
                     js_throw_range_error("Invalid array length");
                 }
                 // The length this array has now, which is the count in the
@@ -1987,7 +1990,15 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 if (const auto entry = obj->properties.find("length"); entry != obj->properties.end()) {
                     previous = std::max(previous, static_cast<size_t>(js_to_number(entry->second)));
                 }
-                size_t next = static_cast<size_t>(requested);
+                size_t next = static_cast<size_t>(uint_length);
+                // Conversion can make length read-only. ArraySetLength reads
+                // the current descriptor only after both conversions; a same-
+                // value definition still succeeds without discarding its bits.
+                bool length_writable = !obj->frozen;
+                if (const auto entry = obj->properties.find("length"); entry != obj->properties.end()) {
+                    if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
+                }
+                if (!length_writable) return next == previous;
                 // A sealed array's length may still be written, and only a
                 // grow is possible: every place it holds is non-configurable,
                 // so the deletion a shorter length asks for fails at

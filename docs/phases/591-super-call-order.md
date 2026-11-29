@@ -36,6 +36,13 @@ there is no claim that the test262 case is fixed. `make conformance` passed
 1973/1973; JS 1153/1158 and everyday 90/90; DOM 678/678; URL 1188/1188;
 XML 1718/1718; WPT 9570/9824 with no unlisted failures. `make diff-trees` and
 `PYTHONPATH=/tmp/591-pylibs make diff-xml` (with lxml installed there) passed.
+Deep pages at depth 200,000, run separately with `python3
+tools/fuzz/deep_pages.py --binary build/litebird --quiet --random 300 --runs
+MODE --jobs 2`, passed dumps 465/465, terminal 465/465 and html5lib 402/402.
+`make -j2 fuzz` passed. `make -j2 asan-build
+ASAN_BUILD_ALSO=build-asan/test_suite TEST_OPT='-O0 -g0'` built; an ASan/UBSan
+stretch containing the new suite passed 130/130. Full sanitizer unit tests
+remain for CI because the sandbox has 3.8 GB of memory.
 
 ## Still open
 

@@ -43,5 +43,11 @@ antialiasing, or arbitrary SVG pixels are conformant.
 
 Local checks: `make test` passed **596/596** suites; conformance, JS, DOM,
 URL, XML, WPT, tree and XML differentials passed their recorded floors.
-`make deep` passed **1332/1332** runs across 465 pages. The sanitizer engine
-build and fuzz checks are in progress; full sanitizer CI remains required.
+`make deep` passed **1332/1332** runs across 465 pages. `make fuzz` passed, including 2400 media and 2000 Brotli mutations. The ASan
+engine and reduced-optimization unit harness built; the new suite passed under
+ASan and the ASan engine matched **150/150** pixel tiles and **6/6** original
+probes. Disabling the override made the new unit suite fail at its first pixel
+assertion; restoring it passed. Full `make asan` was not run locally: as
+measured in Phase 525, its deep-nesting suite exceeds this sandbox's memory.
+At the user's direction the watch's larger-memory full CI run is the remaining
+sanitizer gate, and must pass before landing.

@@ -3,6 +3,7 @@
 #include "litebird/render/WebPDecoder.hpp"
 #include "litebird/render/Vp8Decoder.hpp"
 #include "litebird/render/AvifContainer.hpp"
+#include "litebird/render/Av1Decoder.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 #include "litebird/html/HtmlParser.hpp"
@@ -94,7 +95,12 @@ int main(int argc, char** argv) {
                     litebird::Vp8Decoder::to_argb(frame, nullptr, 0, pixels);
                 }
             } else if (kind == "avif") {
-                (void)litebird::AvifContainer::parse(b.data(), b.size());
+                const auto file = litebird::AvifContainer::parse(b.data(), b.size());
+                if (file.status == litebird::AvifContainer::Status::Ok) {
+                    litebird::Av1Decoder::Stream av1;
+                    std::string error;
+                    (void)litebird::Av1Decoder::inspect(file.primary, av1, error);
+                }
                 (void)litebird::ImageDecoder::decode_bytes(b.data(), b.size(), "image/avif");
             } else if (kind == "svg") {
                 std::string markup(reinterpret_cast<const char*>(b.data()), b.size());
@@ -300,6 +306,25 @@ int main(int argc, char** argv) {
                       << " " << p.colour.matrix
                       << " " << (p.colour.full_range ? 1 : 0) << "\n";
             std::cout << "payload_bytes=" << p.payload.size() << "\n";
+            litebird::Av1Decoder::Stream av1;
+            std::string av1_error;
+            const auto av1_status = litebird::Av1Decoder::inspect(p, av1, av1_error);
+            std::cout << "av1_status=" << litebird::Av1Decoder::status_string(av1_status) << "\n";
+            std::cout << "av1_obus=" << av1.obus.size() << "\n";
+            std::cout << "av1_coded_frame=" << (av1.has_coded_frame ? 1 : 0) << "\n";
+            std::cout << "av1_frame_obus=" << av1.frame_obu_count << "\n";
+            std::cout << "av1_seq_profile=" << static_cast<unsigned>(av1.sequence.seq_profile) << "\n";
+            std::cout << "av1_seq_level=" << static_cast<unsigned>(av1.sequence.seq_level_idx_0) << "\n";
+            std::cout << "av1_still_picture=" << (av1.sequence.still_picture ? 1 : 0) << "\n";
+            std::cout << "av1_reduced_still=" << (av1.sequence.reduced_still_picture_header ? 1 : 0) << "\n";
+            std::cout << "av1_max_frame=" << av1.sequence.max_frame_width << " "
+                      << av1.sequence.max_frame_height << "\n";
+            std::cout << "av1_bit_depth=" << static_cast<unsigned>(av1.sequence.bit_depth) << "\n";
+            std::cout << "av1_mono=" << (av1.sequence.monochrome ? 1 : 0) << "\n";
+            std::cout << "av1_subsampling=" << (av1.sequence.subsampling_x ? 1 : 0) << " "
+                      << (av1.sequence.subsampling_y ? 1 : 0) << "\n";
+            std::cout << "av1_csp=" << static_cast<unsigned>(av1.sequence.chroma_sample_position) << "\n";
+            std::cout << "av1_range=" << (av1.sequence.full_range ? 1 : 0) << "\n";
             if (argc >= 4) {
                 std::ofstream ofs(argv[3], std::ios::binary);
                 if (!ofs) {
@@ -326,11 +351,21 @@ int main(int argc, char** argv) {
                       << "): " << file.error << "\n";
             return 1;
         }
+        litebird::Av1Decoder::Stream av1;
+        std::string av1_error;
+        const auto av1_status = litebird::Av1Decoder::inspect(file.primary, av1, av1_error);
+        if (av1_status == litebird::Av1Decoder::Status::Malformed ||
+            av1_status == litebird::Av1Decoder::Status::TooLarge) {
+            std::cerr << "AVIF decode error (" << litebird::Av1Decoder::status_string(av1_status)
+                      << "): " << av1_error << "\n";
+            return 1;
+        }
         auto img = litebird::ImageDecoder::decode_bytes(bytes.data(), bytes.size(), "image/avif");
         if (!img || !img->is_valid()) {
             std::cerr << "AVIF decode error (no_av1_decoder): container Ok ("
                       << file.primary.width << "x" << file.primary.height
-                      << ", " << file.primary.payload.size() << " AV1 bytes) but ImageDecoder returned null\n";
+                      << ", " << file.primary.payload.size() << " AV1 bytes, OBU inspection="
+                      << litebird::Av1Decoder::status_string(av1_status) << ") but ImageDecoder returned null\n";
             return 3;
         }
         if (!write_ppm(argv[3], *img)) {
@@ -346,7 +381,12 @@ int main(int argc, char** argv) {
     }
 
     if (mode == "--fuzz-avif") {
-        (void)litebird::AvifContainer::parse(bytes.data(), bytes.size());
+        const auto file = litebird::AvifContainer::parse(bytes.data(), bytes.size());
+        if (file.status == litebird::AvifContainer::Status::Ok) {
+            litebird::Av1Decoder::Stream av1;
+            std::string error;
+            (void)litebird::Av1Decoder::inspect(file.primary, av1, error);
+        }
         (void)litebird::ImageDecoder::decode_bytes(bytes.data(), bytes.size(), "image/avif");
         return 0;
     }

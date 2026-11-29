@@ -38,7 +38,7 @@ Implemented the ES2025 Iterator Helpers specification (ECMA-262 §27.1) in `src/
 
 ## Known open follow-ups
 
-- `js_make_iterator` (`src/js/BuiltinsArray.cpp`) still retains duplicate `JsValue` handles for `Array`/`Map`/`Set`/`String`/`RegExp`/`FormData`/`URLSearchParams` iterators (preventing GC reclamation of unreferenced built-in iterators).
+- **Closed by Phase 564** ([phase](564-iterator-roots-are-not-external.md), [finding](../findings/564-the-traced-root-had-an-opaque-twin.md)): `js_make_iterator` now stores JavaScript roots once in `IteratorState` and lends that collector-visible vector to its opaque step, so discarded built-in iterators no longer retain their sources for an extra collection.
 - Generator instances (`src/js/JsEval.cpp`) still have `null` prototype instead of `%GeneratorPrototype%` inheriting `%IteratorPrototype%`, `JsEval.cpp` / `TypedArray.cpp` still create `{ value, done }` via `set_property()`, and `TypedArray` iterators (`src/js/TypedArray.cpp`) remain plain objects rather than inheriting `%ArrayIteratorPrototype%`.
 - `RegExp String Iterator` still lacks `.return()`, `BytecodeCompiler.cpp` still rejects `for (let/const ... of ...)`, and `PropertyMap` symbol keys remain string-encoded.
 

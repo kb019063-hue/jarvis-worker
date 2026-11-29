@@ -9,10 +9,43 @@
 #include <exception>
 #include <functional>
 #include <system_error>
+#include <deque>
 
 namespace litebird {
 
 class JsEnvironment;
+struct PromiseData;
+
+/// ECMA-262 §27.6.2 [[AsyncGeneratorState]].
+enum class AsyncGenState {
+    SuspendedStart,
+    SuspendedYield,
+    Executing,
+    AwaitingReturn,
+    Completed
+};
+
+/// ECMA-262 §27.6.3.1 AsyncGeneratorRequest completion kind.
+enum class AsyncGenReqKind {
+    Next,
+    Return,
+    Throw
+};
+
+/// Distinguishes a `yield` suspension from an `await` suspension on a frame.
+enum class FramePauseKind {
+    None,
+    Yield,
+    Await
+};
+
+/// One queued consumer call on an async generator (`[[AsyncGeneratorQueue]]`).
+struct AsyncGenRequest {
+    AsyncGenReqKind kind{AsyncGenReqKind::Next};
+    JsValue value{JsValue::make_undefined()};
+    std::shared_ptr<PromiseData> promise;
+    JsValue promise_obj{JsValue::make_undefined()};
+};
 
 /// Unwinds a suspended frame that will never be resumed. It is thrown on the
 /// frame's own thread, from the `yield` or `await` it was parked at.
@@ -86,6 +119,12 @@ struct GeneratorData {
     /// Set when the engine has discarded the frame; nothing may resume it or
     /// act on its result afterwards.
     bool cancelled{false};
+
+    /// Whether the most recent yield_to_main() was a `yield` or an `await`.
+    FramePauseKind pause_kind{FramePauseKind::None};
+    /// ECMA-262 §27.6.2 state and FIFO request queue for async generators.
+    AsyncGenState async_state{AsyncGenState::SuspendedStart};
+    std::deque<AsyncGenRequest> async_queue;
 
     JsValue send_value{JsValue::make_undefined()};
     JsValue yielded_value{JsValue::make_undefined()};
@@ -164,6 +203,7 @@ struct GeneratorData {
             error = JsValue::make_undefined();
             pending_throw = JsValue::make_undefined();
             pending_return = JsValue::make_undefined();
+            if (cancelled) async_queue.clear();
         }
     }
 
@@ -184,11 +224,12 @@ struct GeneratorData {
     /// Returns the value passed to the next resume(). With `raw`, the value
     /// is an iterator result object for the consumer to receive untouched
     /// (a sync generator's `yield*`).
-    JsValue yield_to_main(JsValue val, bool raw = false) {
+    JsValue yield_to_main(JsValue val, bool raw = false, FramePauseKind kind = FramePauseKind::Yield) {
         std::unique_lock<std::mutex> lock(mtx);
         if (should_terminate) throw GeneratorAbortException(abort_runs_finalizers);
         yielded_value = std::move(val);
         yielded_raw = raw;
+        pause_kind = kind;
         waiting = true;
         running = false;
         cv_main.notify_one();

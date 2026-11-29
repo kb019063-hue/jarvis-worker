@@ -21,8 +21,8 @@ exception cleanup. The return value remains rooted throughout.
 `make verify-bytecode` reports **290/290 agree and 6/6 still refused**.
 `tests/suites/568-return-through-interleaved-loops.cpp` starts with the original
 refusal and checks nested close order, exception precedence, catch boundaries,
-GC and reentrant callbacks. `make -j2 all test` passes 596 suites and 114
-cross-origin checks.
+GC and reentrant callbacks. After merging main, `make -j2 all test` passes
+605 suites and 114 cross-origin checks.
 
 ## Still open
 

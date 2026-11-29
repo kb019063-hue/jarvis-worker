@@ -30,20 +30,21 @@ now cover finalizer returns, which remain unsupported.
 - `make verify-bytecode`: **290/290 agree, 6/6 still refused**;
   `python3 tools/conformance/verify_bytecode_agreement.py --self-test`
   passes six readings.
-- `make -j2 all test`: **596 engine suites and 114 cross-origin checks pass**.
+- `make -j2 all test` after merging main: **605 engine suites and 114
+  cross-origin checks pass** (596 engine suites before the merge).
 - An additional 47-case matrix and a 16-case nested-interleaving throw matrix
   agree between the tree-walker and VM; the suite retains six nested cases.
   Node 22 independently agrees on 34 of the 37 oracle witnesses (the other
   three contain engine-specific TypeError text).
-- HTML tree construction was 1973/1973, JS 1154/1158, DOM 678/678, URL
-  1188/1188 and XML 1718/1718. WPT was 9570/9824 with all 254 failures listed;
-  tree and XML differential gates passed. `make deep` passed 1332 runs at
-  depth 200000, and `make fuzz` passed.
-- The ASan/UBSan build and oracle passed (290/290 and 6/6), as did a
-  92-suite sanitized stretch including this and earlier VM exception and
-  iterator suites. Full `make asan TEST_OPT=-O0` was terminated after 480
-  seconds in the existing `deep_nesting_never_exhausts_the_native_stack`
-  suite; it is not a full pass.
+- After merging main, HTML tree construction was 1973/1973, JS 1154/1158,
+  DOM 678/678, URL 1188/1188 and XML 1718/1718. WPT was 9570/9824 with all
+  254 failures listed; tree and XML differential gates passed. Before the
+  merge, `make deep` passed 1332 runs at depth 200000 and `make fuzz` passed.
+- After merging main, the ASan/UBSan oracle passed (290/290 and 6/6), as did
+  a 101-suite sanitized stretch including this and earlier VM exception and
+  iterator suites. Before the merge, full `make asan TEST_OPT=-O0` was
+  terminated after 480 seconds in the existing
+  `deep_nesting_never_exhausts_the_native_stack` suite; it is not a full pass.
 
 ## Still open
 

@@ -593,6 +593,14 @@ AGREES: list[Case] = [
     Case("var s='',o={},k={toString:function(){s+='t';return 'x'}};function rhs(){s+='r';return 7}var v=(o[k]=rhs());String(s+'/'+o.x+'/'+v)", "simple object-key conversion after RHS"),
     Case("var s='',k={toString:function(){s+='t';return 'x'}};function base(){s+='b';return {}}function key(){s+='k';return k}function rhs(){s+='r';throw 'rhs'}try{base()[key()]=rhs()}catch(e){s+=e}String(s)", "RHS throw avoids key conversion"),
     Case("var s='',k={toString:function(){s+='t';return 'x'}},o={x:1};function rhs(){s+='r';return 4}var v=(o[k]=rhs());String(s+'/'+o.x+'/'+v)", "simple object key store"),
+    # Phase 589: object keys are converted at both accesses in both engines.
+    Case("var s='',o={x:2},k={toString:function(){s+='t';return 'x'}};function base(){s+='b';return o}function key(){s+='k';return k}function rhs(){s+='r';return 3}var v=(base()[key()]+=rhs());String(s+'/'+o.x+'/'+v)", "computed object key access 1"),
+    Case("var s='',o={x:2},k={toString:function(){s+='t';return 'x'}};function key(){s+='k';return k}var v=o[key()]++;String(s+'/'+o.x+'/'+v)", "computed object key access 2"),
+    Case("var n=0,o={x:2,y:40},k={toString:function(){n++;return n==1?'x':'y'}};var v=(o[k]+=3);String(n+'/'+o.x+'/'+o.y+'/'+v)", "computed object key access 3"),
+    Case("var n=0,o={x:2,y:40},k={toString:function(){n++;return n==1?'x':'y'}};var v=o[k]++;String(n+'/'+o.x+'/'+o.y+'/'+v)", "computed object key access 4"),
+    Case("var s='',o={x:2},k={toString:function(){s+='t';if(s=='t')return 'x';throw 'store'}};function rhs(){s+='r';return 3}try{o[k]+=rhs()}catch(e){s+=e}String(s+'/'+o.x)", "computed object key access 5"),
+    Case("var s='',k={toString:function(){s+='t';gc();return 'x'}},o={x:2};function rhs(){s+='r';gc();return 3}var v=(o[k]+=rhs());String(s+'/'+o.x+'/'+v)", "computed object key access 6"),
+
 ]
 
 # The compiler refuses these. Kept here so the count of what is left has a

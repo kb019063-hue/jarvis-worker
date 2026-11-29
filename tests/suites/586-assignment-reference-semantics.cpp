@@ -42,15 +42,15 @@ TEST(assignment_and_super_reference_semantics) {
                 });
                 same('nullish computed assignment evaluates RHS first', nullishCount, 1);
 
-                // Compound and update evaluate ToPropertyKey exactly once (in GetValue).
+                // Compound and update convert the raw key for both read and write.
                 var once = 0;
                 var onceKey = { toString: function () { once += 1; return 'c'; } };
                 obj.c = 10;
                 obj[onceKey] += 5;
-                same('compound ToPropertyKey runs once', once, 1);
+                same('compound ToPropertyKey runs twice', once, 2);
                 same('compound result', obj.c, 15);
                 ++obj[onceKey];
-                same('update ToPropertyKey runs once', once, 2);
+                same('update ToPropertyKey runs twice', once, 4);
                 same('update result', obj.c, 16);
             })();
 

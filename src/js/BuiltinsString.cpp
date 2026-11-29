@@ -1873,7 +1873,7 @@ void install_string_builtins(JsIntrinsics& realm) {
     auto string_iterator = [](Args) {
         const JsString text = this_string("[Symbol.iterator]");
         auto offset = std::make_shared<size_t>(0);
-        return js_make_iterator([text, offset](JsValue& value) {
+        return js_make_iterator([text, offset](const std::vector<JsValue>&, JsValue& value) {
             const std::string_view s = text.view();
             size_t i = *offset;
             if (i >= s.size()) return false;

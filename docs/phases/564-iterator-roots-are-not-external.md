@@ -61,10 +61,19 @@ collection reclaim the source retained by the first.
 - standalone Phase 564 suite: passes after the repair;
 - bite proof with the old opaque capture: fails at `Array:20->200`;
 - implementation checkpoint: **595/595** engine suites pass;
+- final integrated normal and ASan/UBSan runs: **608/608** engine suites and
+  **114/114** cross-origin checks pass in each build;
+- normal conformance: JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718**, and WPT **9570/9824** with no unlisted failures;
+- generated differentials: 1,500 HTML trees in each of four modes and 4,000
+  XML documents produce no differential, and 3,000 XML trees round-trip;
+- sanitizer fuzzing: 400 parser mutations, 400 pipeline runs, 600 XML
+  mutations, 2,400 media mutations, 5,009 color inputs, and 2,000 Brotli
+  mutations complete without findings;
+- deep-page gates: 1,332 normal runs at depth 200,000 and 882 sanitizer runs at
+  depth 10,000 complete without failure;
 - `python3 tools/ci/check_suites.py` confirms a standalone suite and no new
-  `RUN_TEST` line.
-
-Final merged-tree normal and sanitizer results are recorded before landing.
+  `RUN_TEST` line; all final-tree repository checks and normal PR CI pass.
 
 ## Still open
 

@@ -32,7 +32,7 @@ accessors and their order, base/getter/RHS/setter throws, nullish reads,
 nesting, finalizer flow and garbage collection during callbacks. The
 bytecode oracle gains those 22 witnesses: `make verify-bytecode` gives
 275/275 agreements and 8/8 still refused. `make test` passed 595 suites and
-114 cross-origin checks; after merging main through Phase 571 it passed 604
+114 cross-origin checks; after merging main through Phase 566 it passed 605
 and 114. HTML conformance is 1973/1973, JS 1154/1158 and
 its everyday probe 90/90, DOM 678/678, URL 1188/1188, XML 1718/1718, and
 WPT 9570/9824 with no unlisted failures. `diff-trees`, `diff-xml`,

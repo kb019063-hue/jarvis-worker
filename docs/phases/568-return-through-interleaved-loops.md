@@ -1,0 +1,42 @@
+# Phase 568 — return through interleaved loops
+
+Task: the Phase 259 bytecode oracle's next refusal. Finding 568; agent Arena.
+
+## What was wrong
+
+`function f(){try{for(var x of [1]){try{throw x}catch(e){return e}finally{}}}finally{}}f()`
+returns `1` in the tree-walker, but the bytecode compiler refused it. An
+iterator between two handlers must close **after** the inner finalizer and
+**before** the outer one. If the close throws, the still-active outer handler
+must see it; the already-exited inner handler must not.
+
+## What changed
+
+The compiler uses the loop depth recorded by each active return handler. After
+computing the return value, it walks handlers inside out, closing the for-of
+cursors entered since the next handler before leaving that handler. Catch
+handlers are removed, finalizers run at the depth where they were entered,
+and any remaining cursors close inside out. The VM's existing exceptional
+cleanup preserves a pending throw over close errors, and close errors replace
+normal returns. The value remains on the VM stack as a GC root.
+
+The first two refusals moved to AGREES along with 35 witnesses. Suite 568
+checks nested interleavings, close and finalizer error precedence, outer catch
+and scope, GC, and reentrant getters. The earlier suites' refusal assertions
+now cover finalizer returns, which remain unsupported.
+
+## Verification
+
+- `make verify-bytecode`: **290/290 agree, 6/6 still refused**;
+  `python3 tools/conformance/verify_bytecode_agreement.py --self-test`
+  passes six readings.
+- `make -j2 all test`: **596 engine suites and 114 cross-origin checks pass**.
+- An additional 47-case matrix and a 16-case nested-interleaving throw matrix
+  agree between the tree-walker and VM; the suite retains six nested cases.
+
+## Still open
+
+Return or jumps from finalizers, jumps across handlers, catch destructuring,
+and closures in catch/finally remain refused. The experimental VM still lacks
+other JavaScript features and does not run pages; this makes no browser or
+speed claim.

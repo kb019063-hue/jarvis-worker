@@ -664,13 +664,14 @@ void install_date_builtins(JsIntrinsics& realm) {
         if (std::isnan(t)) return JsValue::make_string("Invalid Date");
         return JsValue::make_string(time_part(t, civil_from_time(to_local(t))));
     });
-    auto utc_string = [](Args) {
+    JsValue utc_string = js_make_method("toUTCString", 0, [](Args) {
         double t = *time_slot(self(), "toUTCString");
         if (std::isnan(t)) return JsValue::make_string("Invalid Date");
         return JsValue::make_string(to_utc_string(t));
-    };
-    js_define_method(dp, "toUTCString", 0, utc_string);
-    js_define_method(dp, "toGMTString", 0, utc_string);
+    });
+    // Annex B aliases the function object, not merely its implementation.
+    js_define_hidden(dp, "toUTCString", utc_string);
+    js_define_hidden(dp, "toGMTString", utc_string);
 
     // No locale data: an en-US style rendering of local time.
     auto locale_date = [](double t) {

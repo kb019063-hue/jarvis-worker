@@ -407,6 +407,10 @@ within the hour, and the first lot was started again four times.
      not only at the hour the status comment names: a watch that goes on
      with nothing to take keeps the person from the report, and the
      report is how they learn which chats wait for a word from them.
+     `tools/watch/watch.sh endcheck N` asks first whether its own
+     pull request is what its merge is to put on `main`, and asks
+     GitHub too: on 29 November GitHub refused one that git in the
+     sandbox had merged.
      `python3 tools/ci/check_pr.py watch --off "…"` says what
      landed and what went back, and then the landing session merges its
      own pull request, which holds what no other one does: the suite count

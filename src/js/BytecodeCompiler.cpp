@@ -621,10 +621,12 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // A catch body has already left its own handler. Active handlers and
         // loops both enclose the return: unwind them in lexical order, so a
         // close error can still reach an enclosing catch or finalizer.
+        // A finalizer's own handler has already been removed. Returning here
+        // replaces any pending completion and unwinds only the still-active
+        // enclosing handlers and loops, just like any other return.
         const bool through_handlers = !m_return_handlers.empty() &&
-            static_cast<size_t>(m_protected_depth) == m_return_handlers.size() &&
-            !m_finalizer_depth;
-        if ((m_protected_depth || m_finalizer_depth) && !through_handlers)
+            static_cast<size_t>(m_protected_depth) == m_return_handlers.size();
+        if (m_protected_depth && !through_handlers)
             throw std::runtime_error("This return from try or finally is not supported by the bytecode compiler");
         if (ret_stmt->value) {
             compile_expr(ret_stmt->value.get());

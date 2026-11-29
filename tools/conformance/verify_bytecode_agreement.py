@@ -66,6 +66,47 @@ class Case:
 # Both paths must answer these alike. Each was run on the engine and read
 # before it was written here; none of them is a guess.
 AGREES: list[Case] = [
+    # Phase 582: return from finally replaces its pending completion.
+    Case("function f(){try{}finally{return 2}}f()", "original finalizer return after normal completion"),
+    Case("function f(){try{throw 1}finally{return 2}}f()", "finalizer return replaces throw"),
+    Case("function f(){try{return 1}finally{return 2}}f()", "finalizer return replaces return"),
+    Case("var s=\"\";function f(){try{try{return 1}finally{return 2}}finally{s+=\"o\"}}String(f()+\"/\"+s)", "outer finalizer after replaced return"),
+    Case("var s=\"\";function f(){try{try{throw 1}finally{return 2}}finally{s+=\"o\"}}String(f()+\"/\"+s)", "outer finalizer after replaced throw"),
+    Case("var s=\"\";function f(){try{try{return 1}finally{try{return 2}finally{return 3}}}finally{s+=\"o\"}}String(f()+\"/\"+s)", "inner finalizer return replaces earlier returns"),
+    Case("var s=\"\";function f(){try{throw 1}catch(e){return e}finally{return 2}}f()", "finalizer return replaces catch return"),
+    Case("function f(){try{return 1}finally{try{return 2}finally{throw 3}}}try{f()}catch(e){String(e)}", "inner finalizer throw replaces return"),
+    Case("function f(){try{throw 1}finally{try{return 2}catch(e){return 4}}}f()", "nested catch cannot intercept a nonthrowing return"),
+    Case("function f(){try{throw 1}finally{try{return missing_name}catch(e){return e.name}}}f()", "nested catch intercepts return expression throw"),
+    Case("var s=\"\";function f(){try{throw 1}finally{let x=4;try{throw 2}catch(e){return x+e}}}String(f()+\"/\"+s)", "catch local and finalizer lexical local"),
+    Case("var s=\"\";function f(){try{throw 1}finally{try{return {v:2}}finally{gc()}}}String(f().v)", "replacement object rooted across nested finalizer GC"),
+    Case("var s=\"\";function f(){try{throw 1}finally{let [a,b]=[2,3];return a+b}}f()", "finalizer destructuring before return"),
+    Case("function f(){try{throw 1}finally{return {v:2}}}var o={};Object.defineProperty(o,\"x\",{get:f});String(o.x.v)", "reentrant getter returns replacement object"),
+    Case("function f(){try{throw 1}finally{try{throw 2}finally{return 3}}}f()", "nested finalizer return replaces throw"),
+    Case("var s=\"\";function f(){try{try{s+=\"t\"}finally{s+=\"f\";return 2}}finally{s+=\"o\"}}try{var r=f();s+=\"/\"+String(r)}catch(e){s+=\"/E\"+String(e)}String(s)", "normal try then finalizer return then outer finalizer"),
+    Case("var s=\"\";function f(){try{try{s+=\"t\"}finally{s+=\"f\";return 2}}finally{s+=\"o\";throw \"O\"}}try{var r=f();s+=\"/\"+String(r)}catch(e){s+=\"/E\"+String(e)}String(s)", "outer throw replaces finalizer return"),
+    Case("var s=\"\";function f(){try{try{s+=\"t\"}finally{s+=\"f\";return 2}}finally{s+=\"o\";return 3}}try{var r=f();s+=\"/\"+String(r)}catch(e){s+=\"/E\"+String(e)}String(s)", "outer finalizer return replaces inner return"),
+    Case("var s=\"\";function f(){try{try{s+=\"t\";return 1}finally{s+=\"f\";return 2}}finally{s+=\"o\"}}try{var r=f();s+=\"/\"+String(r)}catch(e){s+=\"/E\"+String(e)}String(s)", "original return replaced by finalizer return"),
+    Case("var s=\"\";function f(){try{try{s+=\"t\";throw \"T\"}finally{s+=\"f\";return 2}}finally{s+=\"o\"}}try{var r=f();s+=\"/\"+String(r)}catch(e){s+=\"/E\"+String(e)}String(s)", "pending throw replaced by finalizer return"),
+    Case("var s=\"\";function f(){try{try{s+=\"t\";throw \"T\"}finally{s+=\"f\";return 2}}finally{s+=\"o\";throw \"O\"}}try{var r=f();s+=\"/\"+String(r)}catch(e){s+=\"/E\"+String(e)}String(s)", "outer throw replaces finalizer return after pending throw"),
+    Case("var s=\"\";function f(){try{try{s+=\"t\";throw \"T\"}finally{s+=\"f\";return 2}}finally{s+=\"o\";return 3}}try{var r=f();s+=\"/\"+String(r)}catch(e){s+=\"/E\"+String(e)}String(s)", "outer return wins after pending throw"),
+    Case("var s='',a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='c';return {}}}};function f(){try{for(var x of a){try{return 1}finally{s+=\"f\";return 2}}}catch(e){s+='h'+String(e);return 7}finally{s+='o'}}try{var r=f();s+='/'+String(r)}catch(e){s+='/E'+String(e)}String(s)", "iterator close after finalizer return"),
+    Case("var s='',a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='c';return {}}}};function f(){try{for(var x of a){try{return 1}finally{s+=\"f\";return missing_name}}}catch(e){s+='h'+String(e);return 7}finally{s+='o'}}try{var r=f();s+='/'+String(r)}catch(e){s+='/E'+String(e)}String(s)", "expression throw wins over pending return and closes iterator"),
+    Case("var s='',a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='c';return {}}}};function f(){try{for(var x of a){try{throw \"T\"}finally{s+=\"f\";throw \"F\"}}}catch(e){s+='h'+String(e);return 7}finally{s+='o'}}try{var r=f();s+='/'+String(r)}catch(e){s+='/E'+String(e)}String(s)", "finalizer throw wins over pending throw and closes iterator"),
+    Case("var s='',a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='c';throw \"C\"}}};function f(){try{for(var x of a){try{return 1}finally{s+=\"f\";return 2}}}catch(e){s+='h'+String(e);return 7}finally{s+='o'}}try{var r=f();s+='/'+String(r)}catch(e){s+='/E'+String(e)}String(s)", "failing iterator close replaces finalizer return"),
+    Case("var s='',a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='c';throw \"C\"}}};function f(){try{for(var x of a){try{return 1}finally{s+=\"f\";return missing_name}}}catch(e){s+='h'+String(e);return 7}finally{s+='o'}}try{var r=f();s+='/'+String(r)}catch(e){s+='/E'+String(e)}String(s)", "expression throw wins over failing close"),
+    Case("var s='',a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='c';return 3}}};function f(){try{for(var x of a){try{return 1}finally{s+=\"f\";return 2}}}catch(e){s+='h'+String(e);return 7}finally{s+='o'}}try{var r=f();s+='/'+String(r)}catch(e){s+='/E'+String(e)}String(s)", "invalid close replaces finalizer return"),
+    Case("var s='',a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='c';return 3}}};function f(){try{for(var x of a){try{return 1}finally{s+=\"f\";return missing_name}}}catch(e){s+='h'+String(e);return 7}finally{s+='o'}}try{var r=f();s+='/'+String(r)}catch(e){s+='/E'+String(e)}String(s)", "expression throw wins over invalid close"),
+    Case("var s=\"\";function f(){let a=1;try{let a=2;try{return 3}finally{let b=4;return a+b}}finally{s+=a}}String(f()+\"/\"+s)", "scope, nested catch, iterator or GC witness 0"),
+    Case("var s=\"\";function f(){let a=1;try{let a=2;try{throw 3}finally{let b=4;return a+b}}finally{s+=a}}String(f()+\"/\"+s)", "scope, nested catch, iterator or GC witness 1"),
+    Case("var s=\"\";function f(){try{try{return 1}finally{try{return missing_name}catch(e){s+=e.name;return 2}}}finally{s+=\"o\"}}String(f()+\"/\"+s)", "scope, nested catch, iterator or GC witness 2"),
+    Case("var s=\"\";function f(){try{try{throw 1}finally{try{return 2}finally{s+=\"i\"}}}catch(e){s+=\"c\"}finally{s+=\"o\"}}String(f()+\"/\"+s)", "scope, nested catch, iterator or GC witness 3"),
+    Case("var s=\"\";var a={},b={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"a\";return {}}}};b[Symbol.iterator]=function(){return {next:function(){return {value:2,done:false}},return:function(){s+=\"b\";return {}}}};function f(){try{for(var x of a){try{for(var y of b){try{throw y}finally{s+=\"i\";return {v:y}}}}finally{s+=\"m\"}}}finally{s+=\"o\"}}String(f().v+\"/\"+s)", "scope, nested catch, iterator or GC witness 4"),
+    Case("var s=\"\";var a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"c\";throw \"C\"}}};function f(){try{for(var x of a){try{throw \"T\"}finally{return 2}}}catch(e){s+=e;return 7}finally{s+=\"o\"}}String(f()+\"/\"+s)", "scope, nested catch, iterator or GC witness 5"),
+    Case("var s=\"\";var a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"c\";throw \"C\"}}};function f(){try{for(var x of a){try{throw \"T\"}finally{throw \"F\"}}}catch(e){s+=e;return 7}finally{s+=\"o\"}}String(f()+\"/\"+s)", "scope, nested catch, iterator or GC witness 6"),
+    Case("var s=\"\";var a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"c\";gc();return {}}}};function f(){try{for(var x of a){try{throw {v:3}}finally{return {v:5}}}}finally{gc();s+=\"o\"}}String(f().v+\"/\"+s)", "scope, nested catch, iterator or GC witness 7"),
+    Case("var s=\"\";function f(){try{return 1}finally{try{throw 2}catch(e){s+=e;return 3}finally{s+=\"i\"}}}String(f()+\"/\"+s)", "scope, nested catch, iterator or GC witness 8"),
+    Case("var s=\"\";function f(){try{return 1}finally{try{return 2}catch(e){s+=\"c\"}finally{s+=\"i\"}}}String(f()+\"/\"+s)", "scope, nested catch, iterator or GC witness 9"),
+
     # Phase 568: interleaved finalizers and cursor closes run in lexical order.
     Case("var s='';var a={},b={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='a';return {}}}};b[Symbol.iterator]=function(){return {next:function(){return {value:2,done:false}},return:function(){s+='b';return {}}}};function f(){try{for(var x of a){try{for(var y of b){try{return {v:y}}finally{s+=\"i\"}}}finally{s+=\"m\"}}}catch(e){s+='c'+e;return {v:9}}finally{s+='o'}}String(f().v+'/'+s)", "nested close and finalizer failure combination 0"),
     Case("var s='';var a={},b={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='a';return {}}}};b[Symbol.iterator]=function(){return {next:function(){return {value:2,done:false}},return:function(){s+='b';return {}}}};function f(){try{for(var x of a){try{for(var y of b){try{return {v:y}}finally{s+=\"i\"}}}finally{s+=\"m\";throw \"M\"}}}catch(e){s+='c'+e;return {v:9}}finally{s+='o'}}String(f().v+'/'+s)", "nested close and finalizer failure combination 1"),
@@ -496,7 +537,6 @@ AGREES: list[Case] = [
 # number, and so the day one of them starts working shows up as a failure
 # rather than as silence.
 REFUSES: list[Case] = [
-    Case("function f(){try{}finally{return 2}}f()", "return from finalizer"),
     Case("while(true){try{}finally{break}}", "jump from finalizer"),
     Case("try{}finally{let x=2;var f=function(){return x};f()}", "closure inside finalizer"),
     Case("try { throw [1]; } catch ([e]) { e; }", "catch pattern"),

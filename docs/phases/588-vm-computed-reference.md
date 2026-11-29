@@ -36,7 +36,15 @@ and finalizer cleanup, and GC during getters, conversion, RHS and setters.
 Thirty-two witnesses that also match the tree-walker extend `make
 verify-bytecode` to 411/411 agreements and 5/5 still refused after Phase 582.
 The other six assert Node's answers against the VM alone: the tree-walker has
-a distinct compound/update object-key conversion defect.
+a distinct compound/update object-key conversion defect. `make test` passed
+620 suites and 114 cross-origin checks. HTML conformance was 1973/1973, JS
+1153/1158 and its everyday probe 90/90, DOM 678/678, URL 1188/1188, XML
+1718/1718, and WPT 9570/9824 with no unlisted failures. `diff-trees`,
+`diff-xml`, `check-numbers`, `check-suites` and `check_docs.py` passed.
+Locally `make asan TEST_OPT='-O0 -g0'` built the instrumented engine and the
+new suite passed under ASan/UBSan. The full local run was stopped in the
+unrelated deep-nesting suite at the sandbox's 3.8 GB memory limit, so it is
+not a full sanitizer pass; full sanitizer and deep jobs remain required in CI.
 
 ## Still open
 

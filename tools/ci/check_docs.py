@@ -85,7 +85,9 @@ LISTED_FINDING = re.compile(r"^- \*\*Finding \d+\*\* — \[")
 # What a pull request may take out of AGENTS.md before this fails. A pull
 # request rewrites its own row of "Open tasks" (one line out, one in) and now
 # and then a paragraph it is about; nobody takes a row out, a finished task's
-# row is struck through and stays.
+# row is struck through and stays. (Until the end of a watch: then the
+# landing session moves the struck rows to docs/tasks-done.md, since 29
+# November 2026, and a row that stands there has not been lost.)
 #
 # On 26 November 2026 #452 came back, after it had been sent back for 109
 # lines of the same, with a copy of the file from the afternoon before, cut
@@ -113,15 +115,20 @@ def rows_of(lines: list[str]) -> list[str]:
     return [line for line in lines[span[0]:span[1]] if not check_rows.is_empty_row(line)]
 
 
-def lost(base_text: str, here_text: str) -> list[str]:
+def lost(base_text: str, here_text: str, done_text: str = "") -> list[str]:
     """What an AGENTS.md has lost of the one on the base, as the lines to
     print under FAIL; none when it has kept it. A line counts as kept when it
-    stands anywhere in the file, so a passage that moved has lost nothing."""
+    stands anywhere in the file, so a passage that moved has lost nothing;
+    and so does a row of the table that stands in `done_text`, the file the
+    finished rows are moved to (docs/tasks-done.md)."""
     base, here = base_text.split("\n"), here_text.split("\n")
     problems: list[str] = []
     rows_base, rows_here = rows_of(base), rows_of(here)
-    if len(rows_here) < len(rows_base) - MAY_LOSE_ROWS:
-        titles = {check_rows.title_of(row) for row in rows_here}
+    titles = {check_rows.title_of(row) for row in rows_here}
+    moved = {check_rows.title_of(line) for line in done_text.split("\n") if line.startswith("|")} - {None}
+    moved_out = sum(1 for row in rows_base if check_rows.title_of(row) not in titles and check_rows.title_of(row) in moved)
+    if len(rows_here) + moved_out < len(rows_base) - MAY_LOSE_ROWS:
+        titles |= moved
         gone = [check_rows.title_of(row) or row[2:60] for row in rows_base if check_rows.title_of(row) not in titles]
         which = f': "{gone[0][:60]}"' + (f" and {len(gone) - 1} more" if len(gone) > 1 else "") if gone else ""
         problems.append(f"\"Open tasks\" has {len(rows_base)} rows on the base and {len(rows_here)} here{which}")
@@ -161,7 +168,12 @@ def check_kept(base: str | None, tree: str | None = None) -> int:
         print(f"  skip  {name}: it could not be read at {against if old.returncode != 0 else tree}")
         return 0
     here = new.stdout if new is not None else (ROOT / name).read_text(encoding="utf-8")
-    problems = lost(old.stdout, here)
+    if tree:
+        moved = _git("show", f"{tree}:{check_rows.ARCHIVE}")
+        done = moved.stdout if moved.returncode == 0 else ""
+    else:
+        done = (ROOT / check_rows.ARCHIVE).read_text(encoding="utf-8") if (ROOT / check_rows.ARCHIVE).exists() else ""
+    problems = lost(old.stdout, here, done)
     if not problems:
         print(f"  ok    {name}: it has the rows and the lines of {which}")
         return 0
@@ -191,6 +203,11 @@ def own_cases() -> int:
         ("a row rewritten, a row added, a paragraph added", lost(whole, document(31, 110).replace("**Task 7** is open", "**Task 7** is done")), []),
         ("a finished task's row is struck through and stays", lost(whole, struck), []),
         ("two rows gone: not asked about", len(lost(whole, document(28, 100))), 0),
+        ("eighteen rows moved to the file of finished rows: nothing is lost",
+         lost(whole, document(12, 100), "# Done\n\n" + "\n".join(f"| ~~**Task {n}**~~ is done | `a.cpp` | | |" for n in range(12, 30))), []),
+        ("...fifteen of them moved and three gone: said, and which",
+         lost(whole, document(12, 100), "\n".join(f"| ~~**Task {n}**~~ is done | `a.cpp` | | |" for n in range(15, 30))),
+         ['"Open tasks" has 30 rows on the base and 12 here: "Task 12" and 2 more']),
         ("the table cut off: asked about, and the first row that is gone is named",
          lost(whole, document(12, 100)), ['"Open tasks" has 30 rows on the base and 12 here: "Task 12" and 17 more']),
         ("forty lines of the rules gone: not asked about", len(lost(whole, document(30, 60))), 0),

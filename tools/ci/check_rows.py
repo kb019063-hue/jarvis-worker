@@ -46,11 +46,29 @@ that was there still stands between the new row and the next task.
     check_rows.py --write --except N[,N...]
                                    the same, but those pull requests hold
                                    nothing: the ones the landing session's
-                                   branch has merged already, whose rows are
-                                   in the tree it writes to
+                                   branch carries, whose changes reach main
+                                   through that branch alone. (Not the ones
+                                   that are merged as they are: their rows
+                                   are in the tree it writes to, and reach
+                                   main by their own merge as well, and a
+                                   change beside one was a conflict between
+                                   the two on 29 November 2026.)
     check_rows.py --write --keep-clear-of REF [REF ...]
                                    the same, with the REFs in place of the
                                    open pull requests
+    check_rows.py --move-done      move the rows whose task is finished (a
+                                   struck-through title) out of the table,
+                                   to docs/tasks-done.md, each as it stands;
+                                   `--except` and `--keep-clear-of` as above.
+                                   The table is for what is open: on 29
+                                   November 2026 29 of its 101 rows were
+                                   finished, 54 KB of AGENTS.md. A row goes
+                                   only when no open pull request holds it
+                                   or the row above or below it, since the
+                                   empty row that goes with it stood beside
+                                   one of those; the others wait for a later
+                                   watch. The landing session runs this at
+                                   the end of a watch, before `--write`.
     check_rows.py --self-test
 """
 
@@ -66,6 +84,21 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 DOCUMENT = "AGENTS.md"
 HEADING = "## Open tasks"
 EMPTY_ROW = "| | | | |"
+ARCHIVE = "docs/tasks-done.md"
+ARCHIVE_HEAD = """# Tasks that are done
+
+Rows of the table "Open tasks" of `AGENTS.md` whose task is finished,
+each as it stood in the table when it was moved here; the newest are at
+the end. The pull request that finishes a task strikes the title of its
+row through, and the landing session moves the row here at the end of a
+watch (`python3 tools/ci/check_rows.py --move-done`). Nobody edits this
+file by hand, and nobody needs to read it: `python3 tools/tasks.py
+--done` lists these rows, and `python3 tools/tasks.py WORD ...` finds
+one here as it does in the table.
+
+| Task | Files | Described in | Note |
+| :--- | :--- | :--- | :--- |
+"""
 
 _EMPTY = re.compile(r"^\|(\s*\|)+\s*$")
 _DELIMITER = re.compile(r"^\|(\s*:?-{3,}:?\s*\|)+\s*$")
@@ -162,6 +195,65 @@ def separated(lines: list[str], keep_clear: set[int] | None = None) -> tuple[lis
             out.append(EMPTY_ROW)
             added += 1
     return out, added, left
+
+
+def is_done_row(line: str) -> bool:
+    """A row whose task is finished: its title is struck through."""
+    return bool(re.match(r"^\|\s*~~", line))
+
+
+def retired(lines: list[str], held: set[int] | None = None) -> tuple[list[str], list[str], int]:
+    """The lines without the finished rows that can go, those rows in the
+    order they stood in, and how many finished rows stay because the row
+    itself, the row above it or the row below it is in `held`.
+
+    With a row goes one of the two empty rows it stood between (the one
+    under it; the one above it when it was the last row of the table), so
+    that one empty row is left between its neighbours. That empty row stood
+    beside a neighbour, and git takes a change beside a line for a change
+    that touches it: hence a row stays while a pull request holds either
+    neighbour. Where the row did not stand between two empty rows, none
+    goes: `--write` deals with rows that touch.
+    """
+    span = table_span(lines)
+    if span is None:
+        return lines, [], 0
+    first, end = span
+    held = held or set()
+    rows = [i for i in range(first, end) if not is_empty_row(lines[i])]
+    going: list[int] = []
+    left = 0
+    for place, i in enumerate(rows):
+        if not is_done_row(lines[i]):
+            continue
+        if {rows[j] for j in (place - 1, place, place + 1) if 0 <= j < len(rows)} & held:
+            left += 1
+        else:
+            going.append(i)
+    gone: set[int] = set()
+    for i in going:
+        gone.add(i)
+        above = next((j for j in range(i - 1, first - 1, -1) if j not in gone), None)
+        below = next((j for j in range(i + 1, end) if j not in gone), None)
+        empty_above = above is not None and is_empty_row(lines[above])
+        empty_below = below is not None and is_empty_row(lines[below])
+        if empty_below and (empty_above or above is None):
+            gone.add(below)
+        elif empty_above and below is None:
+            gone.add(above)
+    return [line for i, line in enumerate(lines) if i not in gone], [lines[i] for i in going], left
+
+
+def archived(text: str, rows: list[str]) -> tuple[str, int]:
+    """The text of the file of finished rows with `rows` at its end, and how
+    many of them were put there: a row that stands in it already, to the
+    letter, is not put there twice."""
+    text = text or ARCHIVE_HEAD
+    there = set(text.split("\n"))
+    new = [row for row in rows if row not in there]
+    if not new:
+        return text, 0
+    return text.rstrip("\n") + "\n" + "\n".join(new) + "\n", len(new)
 
 
 def title_of(row: str) -> str | None:
@@ -303,6 +395,7 @@ def self_test() -> int:
     a, b, c = "| **A long first task.** x | f | d | n |", "| ~~**The second task of three**~~ | f | d | n |", "| **c** | f | d | n |"
     table = head + [a, b, c]
     done = head + [a, EMPTY_ROW, b, EMPTY_ROW, c]
+    d2 = "| ~~**Another that is finished**~~ **Done in Phase 9** | f | d | n |"
     old = ["one", "two", "three", "four", "five"]
     checks: list[tuple[str, object, object]] = [
         ("an empty row is pipes and spaces", is_empty_row("| | | | |"), True),
@@ -349,6 +442,24 @@ def self_test() -> int:
         ("a changed line holds itself and its neighbours", lines_changed(old, "@@ -3 +3 @@\n-three\n+3"), {"two", "three", "four"}),
         ("an insertion holds the lines it stands between", lines_changed(old, "@@ -2,0 +3 @@\n+new"), {"two", "three"}),
         ("a removal of two holds four", lines_changed(old, "@@ -2,2 +1,0 @@\n-two\n-three"), {"one", "two", "three", "four"}),
+        ("a row whose title is struck through is finished", [is_done_row(row) for row in (a, b, c, EMPTY_ROW)], [False, True, False, False]),
+        ("a finished row goes, and the empty row under it with it", retired(done), (head + [a, EMPTY_ROW, c], [b], 0)),
+        ("...the one above it when it was the last row", retired(head + [a, EMPTY_ROW, b]), (head + [a], [b], 0)),
+        ("...the one under it when it was the first", retired(head + [b, EMPTY_ROW, c]), (head + [c], [b], 0)),
+        ("two finished rows one under the other leave one empty row between their neighbours",
+         retired(head + [a, EMPTY_ROW, b, EMPTY_ROW, d2, EMPTY_ROW, c]), (head + [a, EMPTY_ROW, c], [b, d2], 0)),
+        ("...and none when they were the last two", retired(head + [a, EMPTY_ROW, b, EMPTY_ROW, d2]), (head + [a], [b, d2], 0)),
+        ("a finished row that touched the row under it takes no empty row with it",
+         retired(head + [a, EMPTY_ROW, b, c]), (head + [a, EMPTY_ROW, c], [b], 0)),
+        ("it stays while a pull request holds it, the row above it or the row under it",
+         [retired(done, {held})[1:] for held in (8, 10, 12)], [([], 1), ([], 1), ([], 1)]),
+        ("...and goes when what is held is further off",
+         retired(head + [a, EMPTY_ROW, c, EMPTY_ROW, b, EMPTY_ROW, c], {8})[1:], ([b], 0)),
+        ("a table with no finished row is left as it is", retired(head + [a, EMPTY_ROW, c]), (head + [a, EMPTY_ROW, c], [], 0)),
+        ("the rows are put at the end of the file of finished rows, which is begun when it is not there",
+         archived("", [b]), (ARCHIVE_HEAD + b + "\n", 1)),
+        ("...and a row that stands there already is not put there twice",
+         archived(ARCHIVE_HEAD + b + "\n", [b, d2]), (ARCHIVE_HEAD + b + "\n" + d2 + "\n", 1)),
     ]
     failed = 0
     for what, got, want in checks:
@@ -370,7 +481,7 @@ def main(arguments: list[str]) -> int:
         print(report(lines) or f"  note  {DOCUMENT}: no empty row stands between the rows of \"Open tasks\": "
                                f"a tree from before 24 November 2026 (tools/ci/check_rows.py --write)")
         return 0
-    if arguments[0] != "--write":
+    if arguments[0] not in ("--write", "--move-done"):
         sys.exit(__doc__)
     rest = arguments[1:]
     lines, joined = mended(lines)
@@ -395,6 +506,17 @@ def main(arguments: list[str]) -> int:
             held |= rows_a_ref_holds(ref, lines)
     else:
         sys.exit(__doc__)
+    if arguments[0] == "--move-done":
+        out, rows, left = retired(lines, held)
+        store = ROOT / ARCHIVE
+        text, put = archived(store.read_text(encoding="utf-8") if store.exists() else "", rows)
+        if put:
+            store.write_text(text, encoding="utf-8")
+        if rows or joined:
+            path.write_text("\n".join(out), encoding="utf-8")
+        print(f"check_rows: {len(rows)} finished row(s) moved out of the table, {put} of them put into {ARCHIVE}; "
+              f"{left} left where they are, in or beside a row that an open pull request holds")
+        return 0
     out, added, left = separated(lines, held)
     if added or joined:
         path.write_text("\n".join(out), encoding="utf-8")

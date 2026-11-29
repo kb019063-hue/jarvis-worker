@@ -618,16 +618,12 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             emit_byte(0xFF);
         }
     } else if (auto ret_stmt = dynamic_cast<const ReturnStmt*>(stmt)) {
-        // A catch body has already left its own handler. If every active
-        // handler was entered inside all active loops/switches, their unwind
-        // is entirely before the loops' IteratorClose operations. Interleaved
-        // handlers and loops need a different completion order and are refused.
-        const bool handlers_inside_loops = std::all_of(
-            m_return_handlers.begin(), m_return_handlers.end(),
-            [this](const ReturnHandler& handler) { return handler.loop_depth == m_loops.size(); });
+        // A catch body has already left its own handler. Active handlers and
+        // loops both enclose the return: unwind them in lexical order, so a
+        // close error can still reach an enclosing catch or finalizer.
         const bool through_handlers = !m_return_handlers.empty() &&
             static_cast<size_t>(m_protected_depth) == m_return_handlers.size() &&
-            !m_finalizer_depth && handlers_inside_loops;
+            !m_finalizer_depth;
         if ((m_protected_depth || m_finalizer_depth) && !through_handlers)
             throw std::runtime_error("This return from try or finally is not supported by the bytecode compiler");
         if (ret_stmt->value) {
@@ -641,10 +637,18 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             // Inner throws still reach the remaining enclosing handlers.
             const auto targets = m_return_handlers;
             const auto saved_locals = m_locals;
+            const auto saved_loops = m_loops;
             const int saved_scope = m_scope_depth;
             const int saved_protected = m_protected_depth;
             for (size_t i = targets.size(); i-- > 0;) {
                 const ReturnHandler& target = targets[i];
+                // Loops entered after this handler are exited before it. A
+                // throwing close is still protected by this handler and any
+                // others outside it. Other loop/switch contexts have no close.
+                while (m_loops.size() > target.loop_depth) {
+                    if (m_loops.back().is_for_of) emit_opcode(OpCode::OpIteratorClose);
+                    m_loops.pop_back();
+                }
                 if (m_locals.size() > target.locals) {
                     emit_opcode(OpCode::OpSetLocal);
                     emit_byte(static_cast<uint8_t>(target.locals));
@@ -667,13 +671,13 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     m_locals.resize(target.locals);
                 }
             }
-            // All loops enclose the handlers just unwound. A return closes
-            // their for-of cursors inside out only after the finalizers run.
+            // The remaining loops enclose every handler just unwound.
             for (auto it = m_loops.rbegin(); it != m_loops.rend(); ++it) {
                 if (it->is_for_of) emit_opcode(OpCode::OpIteratorClose);
             }
             emit_opcode(OpCode::OpReturn);
             m_return_handlers = targets;
+            m_loops = saved_loops;
             m_protected_depth = saved_protected;
             m_locals = saved_locals;
             m_scope_depth = saved_scope;

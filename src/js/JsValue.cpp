@@ -560,6 +560,7 @@ namespace {
 JsObject* function_kind_prototype(const JsValue::FunctionData* fd) {
     const JsIntrinsics& realm = JsIntrinsics::get();
     if (fd == nullptr) return realm.function_proto;
+    if (fd->is_generator && fd->is_async) return realm.async_generator_function_proto;
     if (fd->is_generator) return realm.generator_function_proto;
     if (fd->is_async) return realm.async_function_proto;
     return realm.function_proto;

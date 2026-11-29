@@ -591,10 +591,12 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
     } else if (auto break_stmt = dynamic_cast<const BreakStmt*>(stmt)) {
         // A while entered under the same handlers can be left from a
         // finalizer without removing a live handler or closing an iterator.
-        // Inlined finalizers need their outer-loop fixups propagated through
-        // the return compiler's saved loop contexts; refuse those for now.
+        // A surrounding switch can have skipped case locals, while inlined
+        // finalizers need outer-loop fixups propagated; refuse both for now.
+        const bool no_switch = std::none_of(m_loops.begin(), m_loops.end(),
+                                            [](const Loop& loop) { return loop.is_switch; });
         const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
-            !m_inlined_finalizer_depth && !m_loops.empty() &&
+            !m_inlined_finalizer_depth && no_switch && !m_loops.empty() &&
             m_loops.back().is_while && m_loops.back().script_completion_safe &&
             m_loops.back().handler_depth == m_protected_depth;
         if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
@@ -633,13 +635,18 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (target == static_cast<size_t>(-1)) {
             throw std::runtime_error("`continue` outside a loop is not supported by the bytecode compiler");
         }
+        // Switch cases may skip declarations, so their compile-time local
+        // count need not match the runtime stack, even outside this while.
+        const bool no_switch = std::none_of(m_loops.begin(), m_loops.end(),
+                                            [](const Loop& loop) { return loop.is_switch; });
         const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
-            !m_inlined_finalizer_depth && m_loops[target].is_while &&
-            m_loops[target].script_completion_safe &&
+            !m_inlined_finalizer_depth && no_switch && target + 1 == m_loops.size() &&
+            m_loops[target].is_while && m_loops[target].script_completion_safe &&
             m_loops[target].handler_depth == m_protected_depth;
         if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
             throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
-        if (m_loops[target].is_for_of || m_loops[target].is_while) {
+        if (m_loops[target].is_for_of ||
+            (m_loops[target].is_while && target + 1 == m_loops.size())) {
             for (size_t i = m_loops[target].iteration_locals; i < m_locals.size(); ++i)
                 emit_opcode(OpCode::OpPop);
         }

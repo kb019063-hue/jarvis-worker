@@ -18,7 +18,6 @@ TEST(the_bytecode_vm_jumps_from_a_finalizer_to_while) {
     agree("function f(){var s=\"\",n=0;try{while(n<3){n++;try{throw n}finally{let x=n;s+=x;continue}}}finally{s+=\"o\"}return s}f()", "123o");
     agree("function f(){let a=4;while(true){try{throw 1}finally{let x=2;break}}return a}f()", "4");
     agree("function f(){let a={v:4};while(true){try{throw 1}finally{let x={v:2};gc();break}}gc();return a.v}f()", "4");
-    agree("function f(){var s=\"\",n=0;while(n<2){n++;try{throw 7}finally{switch(1){case 1:s+=n;continue}}}return s}f()", "12");
     agree("function f(){var s=\"\";try{try{throw 7}finally{while(true){try{throw 8}finally{s+=\"i\";break}}s+=\"o\"}}catch(e){s+=e}return s}f()", "io7");
     agree("var s=\"\",a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"r\";return {}}}};function f(){for(var x of a){while(true){try{throw 3}finally{s+=\"f\";break}}s+=\"a\";break}return s}f()", "far");
     agree("function f(){var s=\"\";while(true){try{throw 1}finally{while(true){try{throw 2}finally{s+=\"i\";break}}s+=\"o\";break}}return \"3/\"+s}f()", "3/io");
@@ -40,7 +39,9 @@ TEST(the_bytecode_vm_jumps_from_a_finalizer_to_while) {
                                "while(true){try{try{}finally{break}}finally{}}",
                                "for(var x of [1]){try{}finally{break}}",
                                "while(true){try{throw 1}catch(e){break}}",
-                               "while(true){try{1}finally{break}}"}) {
+                               "while(true){try{1}finally{break}}",
+                               "function f(){let a=9;switch(2){case 1:let x=3;case 2:while(true){try{throw 1}finally{break}}}let z=4;return a+z}f()",
+                               "function f(){let a=9,n=0;while(n++<2){try{throw 1}finally{switch(2){case 1:let x=3;case 2:continue}}}let z=4;return a+z}f()"}) {
         TestPage page;
         bool refused = false;
         try { page.js.eval_bytecode(source); }

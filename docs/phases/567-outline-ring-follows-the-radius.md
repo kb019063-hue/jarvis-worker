@@ -86,8 +86,9 @@ painted, its far corner not, and the box's inside not.
 ## Checks
 
 ```
-make test                596/596 suites
+make test                596/596 suites (612/612 with main merged in)
 make render-conformance  68/69 pages with the one recorded AVIF known failure
                          (69 of 69 accounted for); 41/41 body-origin pages
+                         (69/70 of 70 after main's own reftest landed)
 make check-docs          ok
 ```

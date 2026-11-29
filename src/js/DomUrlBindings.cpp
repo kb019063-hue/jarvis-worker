@@ -285,7 +285,7 @@ void setup_params(Iface& I) {
             const JsValue self = JsValue::current_this();
             std::shared_ptr<Shared> shared = this_state<ParamsState>("URLSearchParams").shared;
             auto index = std::make_shared<std::size_t>(0);
-            return js_make_iterator([shared, index, what](JsValue& value) {
+            return js_make_iterator([shared, index, what](const std::vector<JsValue>&, JsValue& value) {
                 if (*index >= shared->list.size()) return false;
                 const auto& entry = shared->list[(*index)++];
                 if (what == 1) value = str(entry.first);

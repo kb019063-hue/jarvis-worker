@@ -351,9 +351,9 @@ void setup_form_data(Iface& I) {
             this_form_data();
             auto index = std::make_shared<std::size_t>(0);
             Realm* realm = &r;
-            return js_make_iterator([realm, self, index, what](JsValue& value) {
+            return js_make_iterator([realm, index, what](const std::vector<JsValue>& roots, JsValue& value) {
                 JsValue pair;
-                if (!realm->alive || !form_data_entry_at(*realm, self, *index, pair)) return false;
+                if (!realm->alive || !form_data_entry_at(*realm, roots.front(), *index, pair)) return false;
                 ++*index;
                 if (what == 0) value = pair;
                 else value = pair.array_elements()[static_cast<std::size_t>(what - 1)];

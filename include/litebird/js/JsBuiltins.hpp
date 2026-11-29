@@ -40,12 +40,14 @@ double js_current_time_ms();
 
 /// Creates an iterator object of the kind `proto` stands for, whose state is
 /// `step`: it fills `value` and returns true, or returns false when the
-/// sequence is exhausted. `roots` lists the values `step` captured, so the
-/// collector keeps them alive. The object's own properties are none: `next` is
-/// on `proto`, where a script can replace it, and `proto` must have had
+/// sequence is exhausted. `roots` keeps the JavaScript values needed by the
+/// step alive. The step receives that store instead of capturing copies the
+/// collector cannot see. The object's own properties are none: `next` is on
+/// `proto`, where a script can replace it, and `proto` must have had
 /// js_install_iterator_prototype() called on it.
-JsValue js_make_iterator(std::function<bool(JsValue& value)> step, std::vector<JsValue> roots = {},
-                         JsObject* proto = nullptr);
+JsValue js_make_iterator(
+    std::function<bool(const std::vector<JsValue>& roots, JsValue& value)> step,
+    std::vector<JsValue> roots = {}, JsObject* proto = nullptr);
 
 /// Gives an iterator prototype its `next` — the one function every iterator of
 /// that kind uses, which reads the state from `this` — and, when `tag` is not

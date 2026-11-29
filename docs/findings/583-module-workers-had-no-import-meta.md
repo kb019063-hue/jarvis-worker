@@ -10,7 +10,7 @@ The module source transform rewrites `import.meta` to a collision-free generated
 
 ## Verification
 
-`module_worker_import_meta_is_per_module_and_stable` passes in `tests/suites/583-module-import-meta.cpp`. The suite checks the entry and dependency URLs, per-module identity, cross-module separation, the `url` property descriptor, null prototype, extensibility, and mutability. The shared object semantics match Node v22.22.3; its host-specific extra `import.meta` fields are deliberately not treated as required.
+`module_worker_import_meta_is_per_module_and_stable` passes in `tests/suites/583-module-import-meta.cpp`. The suite checks the entry and dependency URLs, per-module identity, cross-module separation, the `url` property descriptor, null prototype, extensibility, and mutability. `make test` passed all 613 engine suites and 114 cross-origin checks; `python3 tools/ci/check_docs.py` and `git diff --check` passed. A separate Node v22.22.3 check confirmed the shared object semantics; its host-specific extra `import.meta` fields are deliberately not treated as required.
 
 ## What remains open
 

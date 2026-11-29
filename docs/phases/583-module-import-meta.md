@@ -12,7 +12,7 @@ The regression compares entry and dependency URLs, stable identity within each m
 
 ## Verification
 
-`LITEBIRD_SUITE_SHARD=1/3 LITEBIRD_SUITE_CUTS=module_worker_import_meta_is_per_module_and_stable,color_parsing ./build/test_suite` passes: 1 of the engine suites.
+Validation passed: `make build/test_suite -j2`; the focused Phase 583 suite; `make test` (all 613 engine suites and 114 cross-origin checks); `python3 tools/ci/check_docs.py`; and `git diff --check`. A separate Node v22.22.3 check confirmed the shared object semantics and descriptor values; optional Node host fields are intentionally not required.
 
 ## What remains open
 

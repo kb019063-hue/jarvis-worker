@@ -40,3 +40,8 @@ this predates the size override. SVG viewport clipping, CSS geometry-property
 rules, external references and broader rendering conformance remain open. The
 matrix deliberately uses axis-aligned rectangles and does not claim text,
 antialiasing, or arbitrary SVG pixels are conformant.
+
+Local checks: `make test` passed **596/596** suites; conformance, JS, DOM,
+URL, XML, WPT, tree and XML differentials passed their recorded floors.
+`make deep` passed **1332/1332** runs across 465 pages. The sanitizer engine
+build and fuzz checks are in progress; full sanitizer CI remains required.

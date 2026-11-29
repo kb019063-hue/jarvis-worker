@@ -597,6 +597,15 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpRotate3:
                 std::rotate(m_stack.end() - 3, m_stack.end() - 2, m_stack.end());
                 break;
+            case OpCode::OpToNumber: {
+                // Conversion can call JavaScript and GC; keep the operand on
+                // the stack until it has completed, even if it throws.
+                JsValue value = peek(0);
+                double number = js_to_number(value);
+                pop();
+                push(JsValue::make_number(number));
+                break;
+            }
 
             case OpCode::OpGetLocal: {
                 uint8_t slot = read_byte();

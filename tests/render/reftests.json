@@ -26,6 +26,53 @@
   ],
   "tests": [
     {
+      "name": "svg_use_svg_viewport_respects_instance_size",
+      "html": "<!doctype html><style>body{margin:0}</style><svg width=\"120\" height=\"60\" viewBox=\"0 0 120 60\"><defs><svg id=\"s\" width=\"20\" height=\"10\" viewBox=\"0 0 10 10\" preserveAspectRatio=\"none\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></svg></defs><use href=\"#s\" width=\"40\" height=\"20\"/><use href=\"#s\" x=\"50\" width=\"10\" height=\"10\"/><use href=\"#s\" x=\"70\" width=\"0\" height=\"20\"/></svg>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#00ff00",
+          "describe": "the first instance fills its 40 by 20 viewport"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 10,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "the resized instance stops at its right edge"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "the second instance has independent dimensions"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "the second instance stops at ten pixels"
+        },
+        {
+          "kind": "pixel",
+          "x": 75,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "zero-width instance does not paint"
+        }
+      ]
+    },
+    {
       "name": "a_block_paints_its_background_exactly",
       "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .box { width: 50px; height: 50px; background: #ff0000 }\n</style></head><body><div class=\"box\"></div></body></html>",
       "assert": [

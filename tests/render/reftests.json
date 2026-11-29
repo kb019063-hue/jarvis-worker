@@ -860,6 +860,61 @@
       ]
     },
     {
+          "name": "a_rounded_box_has_a_rounded_ring",
+          "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.b { position: absolute; left: 30px; top: 30px; width: 40px; height: 40px; border-radius: 12px; outline: 6px solid #ff0000 }\n</style></head><body><div class=\"b\"></div></body></html>",
+          "assert": [
+            {
+              "kind": "pixel",
+              "x": 30,
+              "y": 30,
+              "colour": "#ff0000",
+              "describe": "the ring's straight run along the top is painted (the box's own top edge, six pixels outside it)"
+            },
+            {
+              "kind": "pixel",
+              "x": 50,
+              "y": 27,
+              "colour": "#ff0000",
+              "describe": "and the middle of the band above it"
+            },
+            {
+              "kind": "not-colour",
+              "x": 25,
+              "y": 25,
+              "colour": "#ff0000",
+              "describe": "the ring's square corner is not: its outer curve is the box radius grown by the ring, so the corner pixel is outside it"
+            },
+            {
+              "kind": "not-colour",
+              "x": 26,
+              "y": 26,
+              "colour": "#ff0000",
+              "describe": "nor the next one in"
+            },
+            {
+              "kind": "pixel",
+              "x": 68,
+              "y": 68,
+              "colour": "#ff0000",
+              "describe": "the opposite diagonal of the band is painted"
+            },
+            {
+              "kind": "not-colour",
+              "x": 75,
+              "y": 75,
+              "colour": "#ff0000",
+              "describe": "and the far corner of the ring's rectangle is not"
+            },
+            {
+              "kind": "not-colour",
+              "x": 50,
+              "y": 50,
+              "colour": "#ff0000",
+              "describe": "the box's inside is not painted over: the ring takes no layout space"
+            }
+          ]
+      },
+    {
       "name": "transform_translate_moves_the_ink_and_not_the_layout",
       "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.t { width: 40px; height: 40px; background: #ff0000; transform: translate(20px, 10px) }.n { width: 100px; height: 10px; background: #0000ff }\n</style></head><body><div class=\"t\"></div><div class=\"n\"></div></body></html>",
       "assert": [

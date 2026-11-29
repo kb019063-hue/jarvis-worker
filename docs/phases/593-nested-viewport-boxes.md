@@ -53,3 +53,5 @@ Full local `make asan` was not run: Phase 525 measured the existing deep-nesting
 suite exceeding this sandbox's memory. At the user's direction the full
 larger-memory CI run is the remaining sanitizer gate; focused checks are not
 a full sanitizer pass.
+After merging main locally, **624/624** unit suites, conformance, render and
+both **535/535** and **1254/1254** Chromium box differentials passed again.

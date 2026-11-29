@@ -825,8 +825,16 @@ landed)
   # The lot's row in the table the watch's own pull request ends with. It was
   # written by hand at the end of every watch, from run numbers and times
   # looked up again one by one.
-  IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 tools/ci/run_report.py --row "$(cat "$STATE/lot.head" 2>/dev/null)" 2>/dev/null)"
-  printf '| %s | %s | %s | %s | %s |\n' "${began:-?}" "${ended:-?}" "${merged:-?}" "$(echo "$names" | sed -E 's/, $//; s/ \(([^)]*)\)/ \1/g')" "${run:-?}" >> "$STATE/lots.md" ;;
+  # Of a pull request that was merged at once (`once N`) the run is its own,
+  # on its own head: it was in no lot. On 29 November the row of #572 came
+  # out as "? | ? | 13:06 | #572 Dunlin | ?" and was filled in by hand; after
+  # a lot it would have been given that lot's run.
+  rowsha="$(cat "$STATE/lot.head" 2>/dev/null)"; atonce=""
+  if ! grep -q "^$1 " "$STATE/lot.heads" 2>/dev/null; then
+    rowsha="$(timeout 30 gh pr view "$1" --json headRefOid --jq .headRefOid 2>/dev/null)"; atonce=" (at once: its own run, on its own head)"
+  fi
+  IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 tools/ci/run_report.py --row "$rowsha" 2>/dev/null)"
+  printf '| %s | %s | %s | %s%s | %s |\n' "${began:-?}" "${ended:-?}" "${merged:-?}" "$(echo "$names" | sed -E 's/, $//; s/ \(([^)]*)\)/ \1/g')" "$atonce" "${run:-?}" >> "$STATE/lots.md" ;;
 
 table)
   printf '| run began | run passed | merged | pull requests | run |\n| :--- | :--- | :--- | :--- | :--- |\n'

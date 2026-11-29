@@ -21,8 +21,8 @@ not. Neither the UTC callback nor any formatter changes.
 
 [Phase 566](../phases/566-date-gmt-alias.md) contains commands and pinned
 standard/test262 references. The standalone suite has **59 checks**, all
-passing in Node v22.22.3 and the fixed plain engine in UTC, New York and
-Kolkata. The saved base engine fails **seven** in each zone. Combined Date
+passing in Node v22.22.3, the fixed plain engine and the canonical
+ASan/UBSan engine in UTC, New York and Kolkata. The saved base engine fails **seven** in each zone. Combined Date
 and Annex B Date test262 improves **607 → 608 / 634**, one gained and zero
 lost; the three GMT cases now all pass. Ordinary Date remains **598/610**.
 Sanitizer and broader-gate evidence is recorded in the phase write-up.

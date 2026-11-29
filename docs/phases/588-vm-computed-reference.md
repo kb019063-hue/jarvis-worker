@@ -44,7 +44,9 @@ a distinct compound/update object-key conversion defect. `make test` passed
 passed. Locally `make asan TEST_OPT='-O0 -g0'` built the instrumented engine and the
 new suite passed under ASan/UBSan. The full local run was stopped in the
 unrelated deep-nesting suite at the sandbox's 3.8 GB memory limit, so it is
-not a full sanitizer pass; full sanitizer and deep jobs remain required in CI.
+not a full sanitizer pass. Deep-page modes run separately at two jobs passed:
+dumps 465/465, terminal 465/465 and html5lib 402/402. Full sanitizer and deep
+jobs remain required in CI.
 
 ## Still open
 

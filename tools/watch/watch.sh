@@ -577,6 +577,9 @@ lot)
   while read -r n sha; do
     [ -n "$n" ] || continue
     read -r is at word <<< "$(member_now "$n")"; st="$is ${at:0:7} $word"
+    # No answer is not an answer: on 29 November, with GitHub giving 504s, this
+    # said "#574 is '  '" of a member that had not changed, and 3 for it.
+    [ -n "$is" ] || { echo "lot: #$n could not be read (no answer from GitHub): ask again"; exit 4; }
     if [ "$st" != "OPEN $sha finished" ]; then echo "lot: #$n is '$st', the lot holds it finished at $sha"; exit 3; fi
   done < "$STATE/lot.heads"
   while read -r n sha; do   # a member that was taken while its own run was going: has that run failed?

@@ -38,7 +38,12 @@ now cover finalizer returns, which remain unsupported.
 - HTML tree construction was 1973/1973, JS 1154/1158, DOM 678/678, URL
   1188/1188 and XML 1718/1718. WPT was 9570/9824 with all 254 failures listed;
   tree and XML differential gates passed. `make deep` passed 1332 runs at
-  depth 200000.
+  depth 200000, and `make fuzz` passed.
+- The ASan/UBSan build and oracle passed (290/290 and 6/6), as did a
+  92-suite sanitized stretch including this and earlier VM exception and
+  iterator suites. Full `make asan TEST_OPT=-O0` was terminated after 480
+  seconds in the existing `deep_nesting_never_exhausts_the_native_stack`
+  suite; it is not a full pass.
 
 ## Still open
 

@@ -23,8 +23,8 @@ semantics are changed.
 
 See [Phase 561](../phases/561-date-display-years.md) for executable commands
 and the pinned standard/test262 references. The standalone suite contains
-236 checks, all passing in the fixed plain engine and Node v22.22.3 in
-UTC, America/New_York and Asia/Kolkata. On the saved base engine the same
+236 checks, all passing in the fixed plain engine, canonical ASan/UBSan
+engine and Node v22.22.3 in UTC, America/New_York and Asia/Kolkata. On the saved base engine the same
 probe fails 57, 59 and 55 checks respectively. Date test262 improves from
 595 to 598 of 610, gaining the three negative-year display tests and losing
 none. Plain engine suites pass 595/595 and cross-origin checks 114/114.

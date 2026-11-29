@@ -84,6 +84,31 @@ This is a focused Date comparison, not an overall engine score. Remaining
 failures include signed-zero timezone handling, realm harness support and
 method metadata; they are not waived by this formatting fix.
 
+### Canonical sanitizer engine
+
+```sh
+make -j2 asan-build
+for zone in UTC America/New_York Asia/Kolkata; do
+  TZ="$zone" ASAN_OPTIONS=detect_leaks=0 build-asan/litebird \
+    --run-js "$(cat build/561-probe.js)"
+done
+ASAN_OPTIONS=detect_leaks=0 python3 tools/conformance/run_test262.py \
+  built-ins/Date --binary asan=build-asan/litebird --min-pass 598 \
+  --json build/561-asan-date.json
+```
+
+The full engine uses the canonical **-O1 -g ASan/UBSan** flags. It returns
+**`ok 236` in all three zones** and passes **598/610** Date test262 cases,
+with exactly the same pass/fail statuses as the plain engine. Its complete
+result JSON contains no sanitizer diagnostics. Leak detection is disabled
+as in the repository's sanitizer targets.
+
+The plain full-suite run overlapped the sanitizer build at first; the
+build was paused when combined memory approached the 4 GB sandbox limit,
+then resumed after the suites finished successfully. The first Date
+sanitizer runner exceeded the shell tool's 60-second wait but continued
+to completion and wrote the complete 610-case JSON; it was not duplicated.
+
 ### Broader plain-build checks
 
 | Command | Result |
@@ -97,12 +122,25 @@ method metadata; they are not waived by this formatting fix.
 | `make wpt` | **9,570/9,824**, only the 254 listed failures |
 | `make diff-trees` | **6,000/6,000** match corrected parse5 |
 | `make diff-xml` | **4,000** documents, zero discrepancies where both references agree; **3,000/3,000** round trips |
-| `make render-conformance` | exits successfully; detailed counts in its log |
+| `make render-conformance` | **67/68** original pages (recorded AVIF decoder gap), **41/41** body-origin pages, **45,016/45,016** canvas checks |
+| `make fuzz` | **400** parser mutations, **400** pipeline runs, **600** XML mutations and **1,927** original documents, **2,400** media mutations, **5,009** color inputs, Brotli **53 valid / 49 bomb-cap / 6 invalid / 2,000 mutations**; all clean |
 
 `diff-xml` uses lxml installed only under ignored `build/561-python-deps`
-and added to PYTHONPATH. The sanitizer engine build and its dependent fuzz
-gates are still being completed. No existing corpus expectation, metrics
-ledger, shared suite count or CI floor changed.
+and added to PYTHONPATH. The first `make fuzz` attempt correctly refused
+to run because its default sanitizer binary had not been linked yet; the
+complete rerun after `asan-build` exits successfully with zero findings.
+Documentation, suite-shape, metrics and whitespace checks pass. No existing
+corpus expectation, metrics ledger, shared suite count or CI floor changed.
+
+### Local validation limits
+
+The full local `make deep` and `make asan` aggregates were not run. In
+particular, this task does not retry the monolithic sanitizer units that
+exhausted the 4 GB sandbox in Phase 538 (that phase records the actual
+failure/recovery evidence). Focused canonical-engine sanitizer results
+above are not a passing full sanitizer-unit gate. Complete default full
+CI, including all sanitizer and deep-page jobs, must pass in the landing
+watch (or on this PR if no watch is active) before merge.
 
 ## What is still open
 

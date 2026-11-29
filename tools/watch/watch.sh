@@ -530,14 +530,22 @@ Agent: $NAME"
     done < "$STATE/carry"
   fi
   except="$(echo "$carried$asis" | sed 's/,$//')"
+  # The table is for what is open: the rows whose task is finished go to
+  # docs/tasks-done.md (since 29 November 2026; 29 of the 101 rows that
+  # day), but for those that an open pull request holds or stands beside.
+  # shellcheck disable=SC2086
+  python3 tools/ci/check_rows.py --move-done ${except:+--except "$except"} > "$STATE/land/done.log" 2>&1 \
+    || { echo "full: check_rows.py --move-done failed"; tail -3 "$STATE/land/done.log"; exit 9; }
+  tail -1 "$STATE/land/done.log"
   # shellcheck disable=SC2086
   python3 tools/ci/check_rows.py --write ${except:+--except "$except"} > "$STATE/land/rows.log" 2>&1; tail -1 "$STATE/land/rows.log"
   make metrics-suites > "$STATE/land/metrics.log" 2>&1 || { echo "full: make metrics-suites failed"; tail -3 "$STATE/land/metrics.log"; exit 9; }
-  if ! git diff --quiet; then
+  if [ -n "$(git status --porcelain)" ]; then
     git add -A
     git commit -q -m "Empty rows in \"Open tasks\" where no open pull request holds a row; README's count of suites
 
-$(tail -1 "$STATE/land/rows.log" | cut -c1-76)
+$(tail -1 "$STATE/land/done.log" | fold -s -w 76)
+$(tail -1 "$STATE/land/rows.log" | fold -s -w 76)
 README's count of suites is the one make metrics-suites writes: $(ls tests/suites/*.cpp | wc -l) files
 in tests/suites and the suites of tests/test_suite.cpp.
 

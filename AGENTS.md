@@ -670,7 +670,12 @@ own now, "Working together", point 2.) So:
      stays clear of the rows that open pull requests hold). One put in by
      hand beside another task's row is a change that touches that row: on
      24 November #317 put in eleven, and was in conflict with three
-     other pull requests for it.
+     other pull requests for it;
+   - a row whose task is finished stays where it is, struck through,
+     until the end of a watch. The landing session moves it then
+     (`check_rows.py --move-done`), with the empty row under it, unless
+     an open pull request holds it or the row above or below it: that
+     one waits for a later watch. Do not take one out yourself.
 
 ### The numbers are generated, not copied
 
@@ -781,8 +786,11 @@ asan`.
   verified (a command anyone can run, and the number it prints), and what is
   still open. AUDIT.md says what is not fixed as plainly as what is.
   (`docs/README.md` says where a write-up goes now, and what one says.)
-- The pull request takes its row out of the table below, or rewrites the row
-  to what is left.
+- The pull request rewrites its row of the table below to what is left.
+  When nothing is left it strikes the row's title through
+  (`~~**The title**~~ **Done in Phase N**`) and takes nothing out: the
+  landing session moves a struck row to `docs/tasks-done.md` at the
+  end of a watch, and `python3 tools/tasks.py --done` lists those.
 - The `WIP:` comes off the title, and CI is green on the head commit
   (a push's run is the short one: "Working together", point 4). Then
   `python3 tools/ci/check_pr.py merge N` says who merges ("Working
@@ -1733,6 +1741,11 @@ Rows that share files should not be in work at the same time.
 An empty row stands between every two rows, and stays there: it is what
 lets two pull requests change neighbouring rows without a conflict ("The
 files every pull request changes", point 4).
+
+This table is for what is open. A row whose task is finished (its
+title struck through) leaves it at the end of a watch, since 29
+November, for `docs/tasks-done.md`: `python3 tools/tasks.py --done`
+lists those rows, and nobody needs to read that file.
 
 | Task | Files | Described in | Note |
 | :--- | :--- | :--- | :--- |

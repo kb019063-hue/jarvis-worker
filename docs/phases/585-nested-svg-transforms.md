@@ -46,4 +46,15 @@ it is not an exhaustive claim of SVG conformance.
 Local `make test` passed **613/613** suites. The conformance, JS, DOM, URL,
 XML, WPT, tree and XML differential checks passed their recorded floors;
 `make render-conformance` passed, and `make deep` passed **1332/1332** runs
-across 465 pages. Sanitizer build and fuzz checks are in progress.
+across 465 pages. `make fuzz` passed, including 2400 media and 2000 Brotli
+mutations. The ASan engine and reduced-optimization unit harness built; the
+new suite passed under ASan, as did the **19/19** and **150/150** browser
+pixel probes. Restoring the original viewport-transform handling caused the
+unit suite to fail; suppressing group transforms also failed its child control.
+Both mutations were restored. After merging main, **617/617** unit suites,
+the conformance checks, render checks and both pixel probes passed again.
+
+Full local `make asan` was not run: as measured in Phase 525 its existing
+deep-nesting suite exceeds this sandbox's memory. The full larger-memory CI
+run remains the sanitizer gate, as requested by the user; a focused pass is
+not a full sanitizer pass.

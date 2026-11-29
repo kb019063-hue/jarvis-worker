@@ -542,9 +542,9 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
     // mapping. The question is the pure one — `owns_place` has no
     // consequences, while applying a descriptor can unmap the place, and it
     // was being applied twice: once here as a question and once below.
-    // ArraySetLength (§10.4.2.4). A `length` given as a value must be a valid
-    // array length, and a negative one is a RangeError before any attribute is
-    // looked at (finding 253).
+    // ArraySetLength (§10.4.2.4). ToUint32(value) must equal a fresh
+    // ToNumber(value), or a RangeError precedes the current attribute check
+    // (findings 253 and 587).
     if (array_length && value.present) {
         // ArraySetLength deliberately converts the original value twice:
         // ToUint32 first, then a separate ToNumber (observable for objects).

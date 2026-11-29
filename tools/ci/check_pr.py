@@ -606,7 +606,43 @@ def recent_comments(hours: float) -> list[dict]:
     return found
 
 
-def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote: bool) -> str | None:
+def asked_already(comments: list[dict], agent: str | None, pushed: str) -> tuple[int, str, str] | None:
+    """(how many comments others have made on a claim since its last push
+    and its agent's last word on it, whose the last is, when it was made);
+    None when there is none. `comments` as GitHub's REST lists them, oldest
+    first; `pushed` the time of the last push, as GitHub writes a time.
+
+    Every agent that began was told of every quiet claim "ask in a comment
+    on it", and did: by 29 November 2026 #487 had been asked three times in
+    28 hours, each time by another agent in nearly the same words, and four
+    claims got the same question from one agent in three seconds. A chat
+    that is not going answers the fourth question as it answers the first;
+    one that is continued reads them all at once.
+    """
+    others: list[tuple[str, str]] = []
+    for comment in comments:
+        when = comment.get("created_at") or ""
+        if when < pushed:
+            continue
+        name = FIRST_WORD_RE.match(comment.get("body") or "")
+        if agent and name and name.group(1) == agent:
+            others = []                                 # its agent has answered what stood before
+        else:
+            others.append((name.group(1) if name else "somebody", when))
+    return (len(others), others[-1][0], others[-1][1]) if others else None
+
+
+def comments_on(number: int) -> list[dict]:
+    """The comments on a pull request, oldest first; none when they cannot be read."""
+    try:
+        comments = json.loads(gh("api", f"{REPO}/issues/{number}/comments?per_page=100", check=False))
+    except ValueError:
+        return []
+    return comments if isinstance(comments, list) else []
+
+
+def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote: bool,
+               asked: tuple[int, str, str] | None = None) -> str | None:
     """What to say of a pull request with no push for a long time and no word from its agent.
 
     `changed` is how many files it changes (none: a claim and nothing else);
@@ -624,8 +660,14 @@ def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote:
         return None
     what = "nothing in it but its claim" if changed == 0 else "work in progress"
     whose = f"no comment in {agent}'s name anywhere" if agent else "it names no agent whose comments could be looked for"
+    if asked:
+        ask = (f"It has been written to since its last push ({asked[0]} comment{'s' if asked[0] != 1 else ''}, the last by "
+               f"{asked[1]} {hours_since(asked[2]):.1f} h ago), with no answer: do not ask again, one question is enough. "
+               "Tell the person you work for, who can continue its chat or say that it is given up. ")
+    else:
+        ask = "ask in a comment on it, and tell the person you work for. "
     return (f"QUIET: no push for {hours:.1f} h ({what}), and {whose} in the last {QUIET_HOURS:g} h. It is still a claim, "
-            "and not yours to take or to close: ask in a comment on it, and tell the person you work for. "
+            f"and not yours to take or to close{'. ' if asked else ': '}{ask}"
             "(Only when the person has told you that its agent is retired and its task is yours: say so on it, "
             + ("" if changed == 0 else "take its commits, ") + "and close it. AGENTS.md, \"Before starting\", point 1)")
 
@@ -1015,7 +1057,8 @@ def show_claims() -> int:
     changed = {pr["number"]: len(pr.get("files") or []) for pr in prs}
     words = last_words(recent_comments(QUIET_HOURS))
     for claim in claims:
-        pushed = hours_since(commit(claim["head"])["commit"]["committer"]["date"])
+        pushed_at = commit(claim["head"])["commit"]["committer"]["date"]
+        pushed = hours_since(pushed_at)
         name = f"  [{claim['agent']}]" if claim.get("agent") else ""
         wrote = words.get(claim.get("agent") or "")
         said = f"; {claim['agent']} wrote {hours_since(wrote[0]):.1f} h ago in #{wrote[1]}" if wrote else ""
@@ -1025,6 +1068,9 @@ def show_claims() -> int:
         print("    files: " + (", ".join(own) if own else "(none)"))
         quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote))
         if quiet:
+            # Whether somebody has asked already: one more question of GitHub, of a quiet claim only.
+            asked = asked_already(comments_on(claim["number"]), claim.get("agent"), pushed_at)
+            quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote), asked)
             print(f"    !! {quiet}")
         for blocking, problem in claim_problems(claim, claims, main):
             print(f"    {'!!' if blocking else '  '} {problem}")
@@ -1717,14 +1763,104 @@ def rewrites(last: Watch, until: datetime | None) -> bool:
     return until is None or last.until == until
 
 
-def board_comments(number: int | None, pauses: tuple[int, ...] = (0, 3, 8)) -> list[dict] | None:
+def stray_status(comments: list[dict], comment: dict | None) -> dict | None:
+    """The status that stands under `comment` on the board and is not it; None
+    when `comment` is the last line there that begins as a status does.
+
+    `watch_state` reads past a status that was over when it was written. A
+    checkout from before 28 November 2026, 17:47 UTC, does not: for it the
+    last such line decides, whoever wrote it. So the landing session's own
+    status has to be the last one, for every reader.
+
+    The mend of 28 November had this wrong for a night. Until then the
+    landing session's next look took the stray line for the last status,
+    saw another end than its own, and wrote a new status under it: that is
+    what ended the two stretches of that day, after 91 seconds and after
+    three minutes and a half. With the mend it read past the stray line,
+    found its own status above it, and rewrote that one where it stood. An
+    agent on an older checkout would have been told "no watch is on" until
+    the watch ended. Nobody wrote such a line in that time. It was found
+    the next morning by asking what the mend had changed for a reader that
+    did not have it.
+    """
+    for other in reversed(comments):
+        line = first_line(other)
+        if WATCH_OFF_RE.match(line) or WATCH_ON_RE.match(line):
+            return None if other is comment else other
+    return None
+
+
+BOARD_TAIL = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
+              "pullRequest(number:$number){comments(last:100){totalCount nodes{body url createdAt author{login}}}}}}")
+
+
+def board_tail(number: int) -> tuple[list[dict], bool] | None:
+    """The last hundred comments of the board, oldest first, and whether
+    they are all of it; None when the answer cannot be read.
+
+    One answer of GitHub's. `gh pr view --json comments` fetches a hundred
+    comments at a time from the top: with 461 on the board (29 November
+    2026) that was five answers, 4.8 seconds and 332 KB, where this is 0.8
+    seconds and 46 KB, and it grows with every watch. `landed N --wait`
+    reads the board once a minute for every agent that waits.
+    """
+    answer = gh("api", "graphql", "-f", f"query={BOARD_TAIL}", "-F", "owner={owner}", "-F", "name={repo}",
+                "-F", f"number={number}", check=False)
+    try:
+        found = json.loads(answer)["data"]["repository"]["pullRequest"]["comments"]
+        nodes, total = found["nodes"], found["totalCount"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(nodes, list) or not isinstance(total, int) or not all(isinstance(node, dict) for node in nodes):
+        return None
+    return nodes, total <= len(nodes)
+
+
+def tail_answers(tail: list[dict], whole: bool, back_to: str | None, now: datetime) -> bool:
+    """Whether the end of the board says what all of it would.
+
+    Two things are asked of the board. Whether a watch is on: the last
+    status decides, so an end of the board that holds a status holds the
+    one that decides. And what the landing session wrote of a pull request
+    (that it took it into a lot, that it sent it back): no such line is
+    older than the pull request, so an end that begins before the pull
+    request was opened (`back_to`, as GitHub writes a time) holds them all.
+    `back_to` is None when nothing is asked of any pull request.
+
+    When the end is not enough the whole board is read, as it always was.
+    """
+    if whole:
+        return True
+    if watch_state(tail, now).state == "none":
+        return False                                    # the last status is further up, or there is none
+    return back_to is None or (tail[0].get("createdAt") or "~") <= back_to
+
+
+def asked_back_to(prs: list[dict]) -> str | None:
+    """When the oldest pull request was opened of which the board is asked
+    anything (`why_not_taken` asks of none that is the board, a watch, under
+    `WIP:` or a draft); None when there is none. "" (the whole board) when
+    one of them does not say when it was opened."""
+    asked = [pr.get("createdAt") or "" for pr in prs
+             if not NOT_A_CLAIM_RE.match(pr["title"]) and not pr["title"].startswith("WIP") and not pr.get("isDraft")]
+    return min(asked) if asked else None
+
+
+def board_comments(number: int | None, pauses: tuple[int, ...] = (0, 3, 8), back_to: str | None = "") -> list[dict] | None:
     """The comments of the board, oldest first; None when they cannot be read.
+
+    The last hundred when they say what all of it would (`tail_answers`;
+    `back_to` "" asks for the whole board), and all of it otherwise.
 
     Asked three times before it gives up, a few seconds apart: one answer
     that fails is GitHub's moment, not the board's (`board_state`).
     """
     if number is None:
         return None
+    if back_to != "":
+        tail = board_tail(number)
+        if tail is not None and tail_answers(tail[0], tail[1], back_to, now_utc()):
+            return tail[0]
     for pause in pauses:
         time.sleep(pause)
         try:
@@ -1762,14 +1898,14 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
-WATCH_PRS = "number,title,body,headRefOid,files,isDraft,mergeable,mergeStateStatus,statusCheckRollup"
+WATCH_PRS = "number,title,body,headRefOid,files,isDraft,mergeable,mergeStateStatus,statusCheckRollup,createdAt"
 
 
 def show_watch() -> int:
     """Whether a watch is on, and what the landing session would take now."""
     prs = gh_json("pr", "list", "--state", "open", "--limit", "100", "--json", WATCH_PRS)
     board = board_number(prs)
-    comments = board_comments(board)
+    comments = board_comments(board, back_to=asked_back_to(prs))
     if comments is None:
         print("the board could not be read (an open pull request whose title begins with BOARD:)")
         return 2
@@ -1813,12 +1949,20 @@ def write_status(first: str, rest: str, until: datetime | None) -> int:
     """Write the status comment of the board: rewrite the one of this watch, or add one."""
     prs = gh_json("pr", "list", "--state", "open", "--limit", "100", "--json", "number,title")
     board = board_number(prs)
-    comments = board_comments(board)
+    comments = board_comments(board, back_to=None)      # the status only: nothing is asked of a pull request
     if comments is None:
         sys.exit("the board could not be read (an open pull request whose title begins with BOARD:)")
     body = first + ("\n\n" + rest if rest else "")
     last = watch_state(comments, now_utc())
-    if rewrites(last, until):
+    stray = stray_status(comments, last.comment) if rewrites(last, until) else None
+    if stray is not None:
+        # Written anew at the foot, where every reader looks (`stray_status`).
+        print(f"!! a status that is not this watch's stands under it on the board: \"{first_line(stray)[:90]}\" "
+              f"({(stray.get('url') or '').rsplit('issuecomment-', 1)[-1]}). An agent whose checkout is older than "
+              "28 November reads that one. This status was written anew under it; mark that comment as what it is "
+              "(PATCH its text so that it no longer begins as a status does), and ask on the board whose it was")
+        gh("pr", "comment", str(board), "--body", body)
+    elif rewrites(last, until):
         ident = (last.comment.get("url") or "").rsplit("issuecomment-", 1)[-1]
         if not ident.isdigit():
             sys.exit(f"the status comment has no number in its address: {last.comment.get('url')}")
@@ -1901,7 +2045,7 @@ def check_landed(number: int, wait: int) -> int:
             return 1
         prs = gh_json("pr", "list", "--state", "open", "--limit", "100", "--json", "number,title")
         board = board_number(prs)
-        comments = board_comments(board)
+        comments = board_comments(board, back_to=pr.get("createdAt") or "")
         if board_state(board, comments) == "none":
             print("there is no board (an open pull request whose title begins with BOARD:), so no watch can be on. "
                   f"Merge it yourself: python3 tools/ci/check_pr.py merge {number}")
@@ -1937,7 +2081,7 @@ def check_merge(number: int, landing: bool = False) -> int:
     to merge during its own watch: the answer is then the one given when no
     watch is on."""
     pr = gh_json("pr", "view", str(number), "--json",
-                 "number,title,body,state,mergeable,mergeStateStatus,headRefOid,files,labels,isDraft")
+                 "number,title,body,state,mergeable,mergeStateStatus,headRefOid,files,labels,isDraft,createdAt")
     report = Report()
     if pr["state"] != "OPEN":
         sys.exit(f"#{number} is {pr['state'].lower()}")
@@ -1955,7 +2099,7 @@ def check_merge(number: int, landing: bool = False) -> int:
     # own pull request, nor when the landing session is the one asking.
     open_prs = open_pull_requests()
     board = board_number(open_prs)
-    comments = board_comments(board)
+    comments = board_comments(board, back_to=pr.get("createdAt") or "")
     unread = board_state(board, comments) == "unread" and not landing
     watch = watch_state(comments or [], now_utc())
     watch_on = watch.on and not landing and not NOT_A_CLAIM_RE.match(pr["title"])
@@ -2291,6 +2435,26 @@ def self_test() -> int:
           "AGENTS.md, \"Before starting\", point 1)",
           "the person has told you that its agent is retired and its task is yours: say so on it, take its commits, and close it. "
           "AGENTS.md, \"Before starting\", point 1)"]),
+        ("...and one that has been asked about is not asked about again: the comments of others since its last push and "
+         "its agent's last word on it are counted, and the note says to tell the person, not to ask",
+         [asked_already(comments, "Rowan", "2026-11-28T04:36:00Z") for comments in (
+             [{"body": "Cedar: are you still working on it?", "created_at": "2026-11-28T07:45:00Z"},
+              {"body": "Lander: #7 is a draft now", "created_at": "2026-11-28T09:03:00Z"},
+              {"body": "Ternik: checking in", "created_at": "2026-11-28T14:17:00Z"}],
+             [{"body": "Cedar: are you still working on it?", "created_at": "2026-11-28T07:45:00Z"},
+              {"body": "Rowan: yes, the gate is running", "created_at": "2026-11-28T07:50:00Z"}],
+             [{"body": "Cedar: a word before the push", "created_at": "2026-11-28T04:00:00Z"}],
+             [{"body": "Cedar: are you?", "created_at": "2026-11-28T07:45:00Z"}, {"body": "Rowan: yes", "created_at": "2026-11-28T07:50:00Z"},
+              {"body": "(no name) and still?", "created_at": "2026-11-28T12:00:00Z"}],
+             [])]
+         + [("ask in a comment on it" in (quiet_note("WIP: a row", 0, 21.3, "Rowan", False, asked) or ""),
+             "do not ask again" in (quiet_note("WIP: a row", 0, 21.3, "Rowan", False, asked) or ""),
+             (quiet_note("WIP: a row", 0, 21.3, "Rowan", False, asked) or "").count("(Only when the person has told you"))
+            for asked in (None, (2, "Ternik", "2026-11-28T14:17:00Z"))]
+         + ["It is still a claim, and not yours to take or to close. It has been written to since its last push (1 comment, the last by Vega "
+            in (quiet_note("WIP: a row", 3, 21.3, "Rowan", False, (1, "Vega", "2026-11-28T14:17:00Z")) or "")],
+         [(3, "Ternik", "2026-11-28T14:17:00Z"), None, None, (1, "somebody", "2026-11-28T12:00:00Z"), None,
+          (True, False, 1), (False, True, 1), True]),
         ("...not one whose agent wrote somewhere in that time: #389, which was closed for its silence and was not silent",
          quiet_note("WIP: a row", 0, 2.6, "Vireo", True), None),
         ("...not one pushed to an hour ago, and not one that is finished and waits to land",
@@ -2528,7 +2692,36 @@ def self_test() -> int:
                       at("2026-11-23 05:10")).state,
           watch_state([said("Lander: WATCH ON until 2026-11-23 05:00 UTC. Last look 2026-11-23 05:06 UTC.")],
                       at("2026-11-23 05:10")).state], ["on", "none"]),
-        ("...and nobody but the landing session's tool writes one, nor one whose end is not ahead",
+        ("...and the landing session's next status is then written under it, not over its own above it: an older checkout reads the last line",
+         [bool(stray_status(lines, watch_state(lines, at("2026-11-23 05:10")).comment))
+          for lines in (board + [said("Lander: WATCH ON until 2026-11-23 05:00 UTC. Last look 2026-11-23 05:06 UTC.")],
+                        board, board + [said("Heron: is a watch on?")], [said("Heron: hello")])],
+         [True, False, False, False]),
+        ("the board's last hundred comments say what all of it would: when they are all of it; when they hold a status and "
+         "begin before the pull request asked about was opened, or none is asked about; not without a status, nor with only "
+         "one that nobody's watch wrote, nor when they begin after the pull request was opened",
+         [tail_answers(tail, whole, back_to, at("2026-11-23 05:10"))
+          for tail, whole, back_to in (
+              ([dict(said("Heron: hello"), createdAt="2026-11-23T04:00:00Z")], True, "2026-11-01T00:00:00Z"),
+              ([dict(on, createdAt="2026-11-23T04:00:00Z"), dict(back, createdAt="2026-11-23T04:30:00Z")], False, "2026-11-23T04:10:00Z"),
+              ([dict(on, createdAt="2026-11-23T04:00:00Z")], False, None),
+              ([dict(said("Heron: hello"), createdAt="2026-11-23T04:00:00Z")], False, None),
+              ([dict(said("Lander: WATCH ON until 2026-11-23 05:00 UTC. Last look 2026-11-23 05:06 UTC."),
+                     createdAt="2026-11-23T04:00:00Z")], False, None),
+              ([dict(on, createdAt="2026-11-23T04:00:00Z")], False, "2026-11-23T03:59:59Z"),
+              ([dict(on, createdAt="2026-11-23T04:00:00Z")], False, ""),
+              ([dict(on)], False, "2026-11-23T04:10:00Z"))],
+         [True, True, True, False, False, False, False, False]),
+        ("...and the board is asked back to the oldest pull request that is finished by its title and no draft: not to a claim, "
+         "the board or a watch; all of it when one does not say when it was opened; of no pull request when none is finished",
+         [asked_back_to(prs) for prs in (
+             [{"title": "WIP: a", "createdAt": "2026-11-01T00:00:00Z"}, {"title": "b", "createdAt": "2026-11-22T00:00:00Z"},
+              {"title": "c", "createdAt": "2026-11-21T00:00:00Z"}, {"title": "d", "isDraft": True, "createdAt": "2026-11-02T00:00:00Z"},
+              {"title": "BOARD: hand-overs", "createdAt": "2026-11-03T00:00:00Z"}, {"title": "WATCH: 23 November", "createdAt": "2026-11-04T00:00:00Z"}],
+             [{"title": "b", "createdAt": "2026-11-22T00:00:00Z"}, {"title": "c"}],
+             [{"title": "WIP: a", "createdAt": "2026-11-01T00:00:00Z"}, {"title": "BOARD: hand-overs"}])],
+         ["2026-11-21T00:00:00Z", "", None]),
+        ("...nobody but the landing session's tool writes one, nor one whose end is not ahead",
          [(not_the_landing_session(environment, end, at("2026-11-23 05:10")) or "")[:22]
           for environment, end in (({}, at("2026-11-23 06:00")), ({"CHECK_PR_LANDING": "1"}, at("2026-11-23 05:00")),
                                    ({"CHECK_PR_LANDING": "1"}, at("2026-11-23 05:10")),

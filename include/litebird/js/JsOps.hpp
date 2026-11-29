@@ -396,12 +396,14 @@ struct JsIntrinsics {
     /// apart.
     JsObject* async_function_proto{nullptr};
     JsObject* generator_function_proto{nullptr};
+    JsObject* async_generator_function_proto{nullptr};
     JsObject* array_proto{nullptr};
     JsObject* string_proto{nullptr};
     JsObject* number_proto{nullptr};
     JsObject* boolean_proto{nullptr};
     JsObject* symbol_proto{nullptr};
     JsObject* iterator_proto{nullptr};
+    JsObject* async_iterator_proto{nullptr};
     /// One prototype for each kind of iterator object, between the iterator
     /// and %IteratorPrototype%. `next` is a property of these, so a script can
     /// replace it and every iterator of that kind takes the replacement; an

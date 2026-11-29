@@ -7,7 +7,7 @@
 #   tools/watch/watch.sh start "YYYY-MM-DD HH:MM"   the hour the status comment names; the first look
 #   tools/watch/watch.sh look            the beat, and what changed since the look before. (The beat
 #                                        is also written by `cands`, `lot`, `full`, `land`, `taken`,
-#                                        `landed` and `sendback`, when the last is five minutes old.)
+#                                        `landed` and `sendback`, when the last is a minute old.)
 #   tools/watch/watch.sh st              a look, the lot, and the CI state of every open pull request
 #   tools/watch/watch.sh cands           the pull requests that can be taken now, one line of numbers
 #                                        (why not, and why without a green run of its own, on stderr)
@@ -288,7 +288,7 @@ wip_off_at() {  # wip_off_at N -> HH:MM:SS (UTC; with the day when it was not to
 # November; #533 that day gave its name in a sentence, and stood as "-").
 agent_of() { timeout 30 gh pr view "$1" --json body --jq '([.body | match("(?m)^Agent: *(\\w+)") | .captures[0].string] | first) // "no name given"' 2>/dev/null; }
 
-beat() {  # beat [due]: write the look into the status comment of the board; `due`: only when the last is five minutes old
+beat() {  # beat [due]: write the look into the status comment of the board; `due`: only when the last is a minute old
   # A watch counts as none 30 minutes after its last look (AGENTS.md,
   # "Working together"), so that a landing session whose login has ended
   # holds nobody up. Until 28 November 2026 only `look` wrote the look. That
@@ -300,9 +300,17 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   local end now last
   end="$(cat "$STATE/end" 2>/dev/null)"; [ -n "$end" ] || return 0   # no watch: `start` was not run, or `off` was
   now="$(date +%s)"; last="$(cat "$STATE/beat.at" 2>/dev/null)"
-  if [ "${1:-}" = "due" ] && [ -n "$last" ] && [ $((now - last)) -lt "${WATCH_BEAT_SECONDS:-300}" ]; then return 0; fi
-  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" > /dev/null 2>&1; then echo "$now" > "$STATE/beat.at"
-  else echo "the beat failed" >&2; fi
+  # A minute, five until 29 November 2026: the look is where a status that
+  # is not the watch's own is found (`stray_status` in check_pr.py), and
+  # for as long as it stands an agent on an older checkout is told that no
+  # watch is on. The two of 28 November stood 91 seconds and three minutes
+  # and a half. A look costs one answer of GitHub's and one write.
+  if [ "${1:-}" = "due" ] && [ -n "$last" ] && [ $((now - last)) -lt "${WATCH_BEAT_SECONDS:-60}" ]; then return 0; fi
+  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" > "$STATE/beat.out" 2>&1; then echo "$now" > "$STATE/beat.at"
+  else echo "the beat failed: $(tail -1 "$STATE/beat.out" | cut -c1-200)" >&2; fi
+  # What the look found on the board that is not the watch's own (a status
+  # somebody else wrote under it): said every time, to be dealt with.
+  grep '^!!' "$STATE/beat.out" >&2
   # The hour the comment names is the watch's end as well: past it, a look
   # that is fresh still says "over".
   local ends; ends="$(date -u -d "$end" +%s 2>/dev/null)"
@@ -521,15 +529,34 @@ Agent: $NAME"
       carried="$carried$n,"
     done < "$STATE/carry"
   fi
-  except="$(echo "$carried$asis" | sed 's/,$//')"
+  # What holds no row any more: the pull requests this branch carried, whose
+  # changes reach main through this branch alone. Not the members that are
+  # merged as they are: until 29 November 2026 those were left out too, on
+  # the grounds that their rows are in this tree. They are, and they reach
+  # main by the member's own merge as well. At the end of that day's second
+  # watch the move had taken out a finished row that stood under the row #568
+  # had rewritten, #568 landed as it was, and GitHub would not merge the
+  # watch's own pull request: with main as it was before #568 for a base,
+  # main had changed a row and this branch had taken out the lines beside
+  # it. (`git merge-tree` here merged it, from both bases.) A change beside
+  # a member's row waits for the next watch, when the member is on main.
+  except="$(echo "$carried" | sed 's/,$//')"
+  # The table is for what is open: the rows whose task is finished go to
+  # docs/tasks-done.md (since 29 November 2026; 29 of the 101 rows that
+  # day), but for those that an open pull request holds or stands beside.
+  # shellcheck disable=SC2086
+  python3 tools/ci/check_rows.py --move-done ${except:+--except "$except"} > "$STATE/land/done.log" 2>&1 \
+    || { echo "full: check_rows.py --move-done failed"; tail -3 "$STATE/land/done.log"; exit 9; }
+  tail -1 "$STATE/land/done.log"
   # shellcheck disable=SC2086
   python3 tools/ci/check_rows.py --write ${except:+--except "$except"} > "$STATE/land/rows.log" 2>&1; tail -1 "$STATE/land/rows.log"
   make metrics-suites > "$STATE/land/metrics.log" 2>&1 || { echo "full: make metrics-suites failed"; tail -3 "$STATE/land/metrics.log"; exit 9; }
-  if ! git diff --quiet; then
+  if [ -n "$(git status --porcelain)" ]; then
     git add -A
     git commit -q -m "Empty rows in \"Open tasks\" where no open pull request holds a row; README's count of suites
 
-$(tail -1 "$STATE/land/rows.log" | cut -c1-76)
+$(tail -1 "$STATE/land/done.log" | fold -s -w 76)
+$(tail -1 "$STATE/land/rows.log" | fold -s -w 76)
 README's count of suites is the one make metrics-suites writes: $(ls tests/suites/*.cpp | wc -l) files
 in tests/suites and the suites of tests/test_suite.cpp.
 
@@ -569,6 +596,9 @@ lot)
   while read -r n sha; do
     [ -n "$n" ] || continue
     read -r is at word <<< "$(member_now "$n")"; st="$is ${at:0:7} $word"
+    # No answer is not an answer: on 29 November, with GitHub giving 504s, this
+    # said "#574 is '  '" of a member that had not changed, and 3 for it.
+    [ -n "$is" ] || { echo "lot: #$n could not be read (no answer from GitHub): ask again"; exit 4; }
     if [ "$st" != "OPEN $sha finished" ]; then echo "lot: #$n is '$st', the lot holds it finished at $sha"; exit 3; fi
   done < "$STATE/lot.heads"
   while read -r n sha; do   # a member that was taken while its own run was going: has that run failed?

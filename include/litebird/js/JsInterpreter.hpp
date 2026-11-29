@@ -19,6 +19,9 @@ namespace dom {
 struct Realm;
 }
 
+enum class AsyncGenReqKind;
+struct GeneratorData;
+
 /// One lexical scope: a function activation, a block, or the global scope.
 ///
 /// Bindings live in a small vector because most scopes hold a handful of
@@ -563,6 +566,10 @@ public:
     /// and prototype of every sync generator function's `.prototype`.
     JsValue m_generator_proto;
 
+    /// %AsyncGeneratorPrototype%: shared prototype of all async generator
+    /// objects and prototype of every async generator function's `.prototype`.
+    JsValue m_async_generator_proto;
+
     /// Evaluates `source` as `eval` was called: inline when the innermost
     /// frame says the call was direct and its environment is the one the
     /// running function's code sees, global code otherwise.
@@ -635,7 +642,8 @@ private:
         JsValue return_value;
         const std::string* label{nullptr};   // target of a labelled break/continue in flight
         JsValue completion;                  // value of the last expression statement
-        bool track_completion{false};
+        bool track_completion : 1{false};
+        bool is_async_generator_body : 1{false};
     };
 
     /// An evaluated assignment target: a variable or `base[key]`.
@@ -716,6 +724,14 @@ private:
     static JsValue generator_next(const std::vector<JsValue>& args);
     static JsValue generator_return(const std::vector<JsValue>& args);
     static JsValue generator_throw(const std::vector<JsValue>& args);
+    JsValue async_generator_next(const std::vector<JsValue>& args);
+    JsValue async_generator_return(const std::vector<JsValue>& args);
+    JsValue async_generator_throw(const std::vector<JsValue>& args);
+    JsValue async_generator_enqueue(const JsValue& receiver, AsyncGenReqKind kind, const JsValue& value,
+                                    const char* method_name);
+    void async_generator_resume_next(const JsValue& gen_obj, const std::shared_ptr<GeneratorData>& frame);
+    bool drive_async_generator_step(const JsValue& gen_obj, const std::shared_ptr<GeneratorData>& frame,
+                                    JsValue sent);
     std::shared_ptr<struct GeneratorData> spawn_frame(const std::shared_ptr<const FunctionNode>& node,
                                                       const EnvPtr& env, bool is_coroutine);
     void bind_parameters(const FunctionNode& node, const EnvPtr& env, const std::vector<JsValue>& args);
@@ -793,6 +809,7 @@ private:
     JsValue eval_super_call(const SuperCallExpr* expr, const EnvPtr& env);
     JsValue eval_yield(const YieldExpr* expr, const EnvPtr& env);
     JsValue eval_await(const JsValue& value);
+    [[gnu::noinline]] void await_return_value(Frame& frame);
     JsValue eval_tagged_template(const TaggedTemplateExpr* expr, const EnvPtr& env);
     std::vector<JsValue> eval_arguments(const std::vector<std::unique_ptr<Expr>>& args, const EnvPtr& env);
 

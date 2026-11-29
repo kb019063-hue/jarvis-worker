@@ -42,5 +42,14 @@ viewports. See the separate painting probes in Phase 585.
 
 Local `make test` passed **623/623** suites; conformance, JS, DOM, URL, XML,
 WPT, render and tree/XML differentials passed their recorded floors. `make deep`
-passed **1332/1332** runs across 465 pages. Sanitizer and fuzz checks are in
-progress.
+passed **1332/1332** runs across 465 pages. `make fuzz` passed, including
+2400 media and 2000 Brotli mutations. The ASan engine and reduced-optimization
+unit harness built; the new suite passed, as did the **535/535** nested and
+**1254/1254** use-viewport browser probes under ASan. Disabling viewport
+mapping, breaking the percentage basis, and including zero-sized rectangles
+were three separate mutations; each made the new suite fail and was restored.
+
+Full local `make asan` was not run: Phase 525 measured the existing deep-nesting
+suite exceeding this sandbox's memory. At the user's direction the full
+larger-memory CI run is the remaining sanitizer gate; focused checks are not
+a full sanitizer pass.

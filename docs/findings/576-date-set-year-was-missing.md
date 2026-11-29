@@ -20,8 +20,8 @@ parsing and timezone algorithms are unchanged.
 
 [Phase 576](../phases/576-date-set-year.md) has executable reproduction
 commands and pinned standard/test262 references. All **171 focused checks**
-pass in the fixed plain engine in UTC, New York and Kolkata; the saved
-base fails **160 per zone**. Combined Date/Annex B Date test262 improves
+pass in the fixed plain engine and canonical ASan/UBSan engine in UTC,
+New York and Kolkata; the saved base fails **160 per zone**. Combined Date/Annex B Date test262 improves
 **608 → 622/634**, 14 gained and zero lost. All **14/14** setYear cases and
 **24/24** Annex B Date cases now pass; ordinary Date stays **598/610**.
 

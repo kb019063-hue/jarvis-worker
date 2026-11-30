@@ -35,6 +35,7 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/render/Av1Decoder.hpp"
 #include "litebird/render/Av1EntropyDecoder.hpp"
 #include "litebird/render/Av1CdfTables.hpp"
+#include "litebird/render/Av1TileEntropyDecoder.hpp"
 #include "litebird/net/Brotli.hpp"
 #include "litebird/net/Deflate.hpp"
 #include "litebird/shell/WebBrowserServer.hpp"

@@ -642,6 +642,7 @@ Av1Decoder::Status parse_reduced_frame_header(const uint8_t* data, size_t size,
     out.header = Av1Decoder::FrameHeader{};
 
     if (!read_frame_field(bits, 1, value, "disable_cdf_update", error)) return Av1Decoder::Status::Malformed;
+    out.header.disable_cdf_update = value != 0;
     if (!read_frame_field(bits, 1, value, "allow_screen_content_tools", error)) return Av1Decoder::Status::Malformed;
     out.header.allow_screen_content_tools = value != 0;
     if (out.header.allow_screen_content_tools &&
@@ -727,6 +728,7 @@ Av1Decoder::Status parse_reduced_frame_header(const uint8_t* data, size_t size,
     std::array<int32_t, 8> alt_q{};
     if (!read_frame_field(bits, 1, value, "segmentation_enabled", error)) return Av1Decoder::Status::Malformed;
     segmentation_enabled = value != 0;
+    out.header.segmentation_enabled = segmentation_enabled;
     if (segmentation_enabled) {
         // A reduced still-picture header has PRIMARY_REF_NONE. The sequence
         // syntax therefore implies a fresh map and updated segmentation data.

@@ -118,6 +118,8 @@ TEST(av1_reduced_frame_header_and_tile_group_bounds_are_inspected) {
     assert(litebird::Av1Decoder::inspect(item, combined, error) == litebird::Av1Decoder::Status::Ok);
     assert(error.empty());
     assert(combined.frame.parsed);
+    assert(!combined.frame.disable_cdf_update);
+    assert(!combined.frame.segmentation_enabled);
     assert(combined.frame.upscaled_width == 4 && combined.frame.frame_height == 4);
     assert(combined.frame.frame_width == 4);
     assert(combined.frame.render_width == 4 && combined.frame.render_height == 4);
@@ -128,6 +130,69 @@ TEST(av1_reduced_frame_header_and_tile_group_bounds_are_inspected) {
     assert(combined.tiles[0].index == 0 && combined.tiles[0].payload_size > 0);
     assert(combined.tiles[0].payload_offset + combined.tiles[0].payload_size <= item.payload.size());
     assert(combined.frame.tile_data_bytes == combined.tiles[0].payload_size);
+
+    // The inspected tile span can initialize tile-local entropy/CDF state.
+    // For this tightly gated 4x4 lossless frame, consume the first block's
+    // skip and keyframe luma-mode symbols, optional filter-intra syntax, and
+    // first luma txb_skip flag. Coefficient levels, later tile syntax, and
+    // pixels remain undecoded.
+    litebird::Av1TileEntropyDecoder tile_entropy;
+    assert(tile_entropy.reset_from_tile(item, combined.frame, combined.tiles[0]));
+    assert(tile_entropy.valid());
+    auto unsupported_prefix_frame = combined.frame;
+    unsupported_prefix_frame.segmentation_enabled = true;
+    litebird::Av1TileEntropyDecoder::Intra4x4BlockPrefix block_prefix;
+    block_prefix.skip = 99;
+    block_prefix.y_mode = 99;
+    assert(tile_entropy.decode_4x4_intra_block_prefix(
+               combined.sequence, unsupported_prefix_frame, block_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::Unsupported);
+    assert(tile_entropy.valid()); // unsupported syntax did not consume the tile
+    unsupported_prefix_frame = combined.frame;
+    unsupported_prefix_frame.all_lossless = false;
+    assert(tile_entropy.decode_4x4_intra_block_prefix(
+               combined.sequence, unsupported_prefix_frame, block_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::Unsupported);
+    assert(tile_entropy.valid());
+    assert(block_prefix.skip == 99 && block_prefix.y_mode == 99);
+    assert(tile_entropy.decode_4x4_intra_block_prefix(
+               combined.sequence, combined.frame, block_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::Decoded);
+    assert(block_prefix.skip == 0);
+    assert(block_prefix.y_mode == 0); // DC_PRED
+    assert(block_prefix.use_filter_intra == 0);
+    assert(block_prefix.filter_intra_mode == 0);
+    assert(block_prefix.txb_skip_present);
+    assert(block_prefix.txb_all_zero == 0); // coded coefficients follow
+    assert(tile_entropy.decode_4x4_intra_block_prefix(
+               combined.sequence, combined.frame, block_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::InvalidState);
+    assert(tile_entropy.valid());
+
+    auto cdf_updates_disabled_item = item;
+    const auto& combined_frame_obu = combined.obus.back();
+    assert(combined_frame_obu.type == 6 && combined_frame_obu.payload_size > 0);
+    cdf_updates_disabled_item.payload[combined_frame_obu.payload_offset] |= 0x80u;
+    litebird::Av1Decoder::Stream cdf_updates_disabled_stream;
+    assert(litebird::Av1Decoder::inspect(cdf_updates_disabled_item,
+                                        cdf_updates_disabled_stream, error) ==
+           litebird::Av1Decoder::Status::Ok);
+    assert(cdf_updates_disabled_stream.frame.disable_cdf_update);
+    litebird::Av1TileEntropyDecoder cdf_updates_disabled_tile;
+    assert(cdf_updates_disabled_tile.reset_from_tile(
+        cdf_updates_disabled_item, cdf_updates_disabled_stream.frame,
+        cdf_updates_disabled_stream.tiles[0]));
+    litebird::Av1TileEntropyDecoder::Intra4x4BlockPrefix disabled_prefix;
+    assert(cdf_updates_disabled_tile.decode_4x4_intra_block_prefix(
+               cdf_updates_disabled_stream.sequence,
+               cdf_updates_disabled_stream.frame, disabled_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::Decoded);
+    assert(disabled_prefix.skip == block_prefix.skip &&
+           disabled_prefix.y_mode == block_prefix.y_mode &&
+           disabled_prefix.use_filter_intra == block_prefix.use_filter_intra &&
+           disabled_prefix.filter_intra_mode == block_prefix.filter_intra_mode &&
+           disabled_prefix.txb_skip_present == block_prefix.txb_skip_present &&
+           disabled_prefix.txb_all_zero == block_prefix.txb_all_zero);
 
     const auto split = av1_split_frame_obu(item, combined);
     auto split_item = item;

@@ -66,11 +66,12 @@ public:
     struct Tile {
         uint16_t index = 0;            ///< Raster-order tile number in the frame.
         size_t payload_offset = 0;     ///< Offset into `AvifContainer::Item::payload`.
-        size_t payload_size = 0;       ///< Entropy-coded bytes (not decoded here).
+        size_t payload_size = 0;       ///< Raw tile_data bytes; inspect() only bounds-checks them.
     };
 
     struct FrameHeader {
         bool parsed = false;
+        bool disable_cdf_update = false; ///< Frame flag consumed by tile symbol decoding.
         uint32_t frame_width = 0;      ///< Coded width after the super-resolution step.
         uint32_t frame_height = 0;
         uint32_t upscaled_width = 0;   ///< Frame width before super-resolution.
@@ -80,6 +81,7 @@ public:
         bool use_superres = false;
         bool allow_screen_content_tools = false;
         bool allow_intrabc = false;
+        bool segmentation_enabled = false; ///< Parsed for block-syntax gating.
         bool coded_lossless = false;
         bool all_lossless = false;
         uint16_t tile_cols = 0;

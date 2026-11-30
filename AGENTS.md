@@ -625,7 +625,9 @@ was when the last watch ended.
 | | | | |
 | ~~**Same-agent structuredClone arrays lose length and own properties**~~ **Done in Phase 639** ([phase](docs/phases/639-structured-clone-array-properties.md), [finding](docs/findings/639-array-clones-copied-storage-instead-of-properties.md)) ([task](docs/tasks/635-structured-clone-arrays-lose-length-and-properties.md)) | | | |
 | | | | |
-| **Same-agent structuredClone detaches transfers before serialization** ([task](docs/tasks/639-structured-clone-transfer-detaches-before-serialization.md)) | | | |
+| ~~**Same-agent structuredClone detaches transfers before serialization**~~ **Done in Phase 642** ([phase](docs/phases/642-structured-clone-delayed-transfers.md), [finding](docs/findings/642-transfers-detached-before-the-graph-was-safe.md)) ([task](docs/tasks/639-structured-clone-transfer-detaches-before-serialization.md)) | | | |
+| | | | |
+| **Non-transferred structuredClone buffers lose resizability** ([task](docs/tasks/642-non-transferred-clone-buffers-lose-resizability.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |

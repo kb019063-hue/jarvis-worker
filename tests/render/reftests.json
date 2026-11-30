@@ -2861,6 +2861,39 @@
           "describe": "nothing is painted outside the shapes"
         }
       ]
+    },
+{
+      "name": "collapsed_table_cell_border_precedes_equal_row_border",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}tr:first-child{border-bottom:4px solid #00ff00}td{width:40px;height:20px;padding:0}tr:first-child td{border-bottom:4px solid #ff0000}</style></head><body><table><tr><td></td></tr><tr><td></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "first row content before the collapsed edge"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 40,
+          "height": 4,
+          "colour": "#ff0000",
+          "describe": "equal-width, equal-style conflict uses the higher-priority cell origin"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 24,
+          "colour": "#ffffff",
+          "describe": "the losing row border is not painted as a second band"
+        }
+      ],
+      "known_failure": "CSS 2.1 17.6.2.1 requires the cell border to win over an equal-width, equal-style row border; Litebird currently paints the row border as a second green band after the cell border.",
+      "note": "The cell origin outranks the row origin after width and style tie; the assertion checks that the loser does not create a second collapsed-edge band."
     }
   ]
 }

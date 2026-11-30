@@ -382,8 +382,8 @@ within the hour, and the first lot was started again four times.
      merge: in the lot while a watch is on, and with no watch because
      `merge N` starts them on your head. A sanitizer job you want to see
      on work in progress: `make asan-build` and the part here (`make
-     help` lists them; never `make asan`, nor `asan-unit` whole: "What
-     done means");
+     help` lists them; never `make asan`, nor `asan-unit`: "What done
+     means");
    - **when a lot's run fails, every member that could be at fault stays
      out of the next lot until it is known which one it was.** The run
      names the job, not the pull request. On 24 November the lot of 08:38
@@ -664,6 +664,16 @@ own now, "Working together", point 2.) So:
      lines for a pull request that is right, and `python3
      tools/ci/check_docs.py` fails one whose AGENTS.md has more than two
      rows of the table, or more than 40 other lines, fewer than `main`'s;
+   - **never replace a number through the whole file.** A pull request
+     that gets another number than its files were written for renames
+     them with `git mv` and changes the number where it names that pull
+     request, place by place. On 30 November #609 changed every `608`
+     to `609`, and two test262 counts in other tasks' rows with them;
+     #590 had done the same to a coordinate that day (`y 498/539/589`),
+     and it went onto `main` that way, where the landing session put it
+     back. Nothing had looked inside a row. `check_pr.py claim N` and
+     `merge N` now refuse a pull request that changes a row which does
+     not name its phase, and say where the row differs;
    - a new row goes directly under the row of the task it came from, as
      two lines: an empty row, then the new row. The empty row that stood
      under your row then stands under the new one, between it and the
@@ -738,9 +748,18 @@ asan`.
   two sandboxes have been lost with the work in them; "The sandbox",
   under "What has gone wrong"). CI runs both before every merge: in
   the lot while a watch is on, and on your head when `merge N` starts
-  every job. A unit suite that passes in the normal build can fail in
-  the sanitizer build, so run your own suite there, alone, after
-  `make asan-build`; and push before you do.
+  every job. On a machine with less than 8 GB both say so and run
+  nothing, and so does `make asan-unit` (`tools/ci/enough_memory.sh`).
+  A unit suite that passes in the normal build can fail in the
+  sanitizer build, so run your own suite there, alone, with **`make
+  -j2 asan-suite SUITE=tests/suites/N-yours.cpp`** (or `SUITE=` the
+  word in `TEST(...)`), **and in no other way**: it builds the
+  engine of the sanitizer build, compiles the suites with `-O0 -g0`,
+  which a sandbox has the memory for (1.8 GB; with CI's flags the
+  same compiler held 2.8 GB of the 3.9 and was not done, and `make`
+  does not start it on a small machine: "The sandbox"), and runs
+  that suite and nothing after it. `make suite SUITE=...` is the
+  same in the normal build. Push before you do.
   When a job of CI fails, **its last step says
   what failed in the job's annotations**, which the API itself serves,
   and **`python3 tools/ci/run_report.py N` reads them for you**: which
@@ -755,8 +774,11 @@ asan`.
   session, which had built the pull request again to find out. In a
   sanitizer job the name of the step that failed is a
   part of `make asan-core`, and `make asan-build` and then that part
-  (`make asan-unit`, say; `make help` lists the nine) runs it here without
-  the rest.
+  (`make asan-js`, say; `make help` lists the nine) runs it here without
+  the rest. Not `asan-unit`, which a sandbox has not the memory for:
+  when a suite fails there, read what the job said, and `make
+  asan-suite SUITE=NAME` runs that suite alone in the sanitizer build
+  (`make suite SUITE=NAME` in the normal one).
 - **A suite that never returns ends, in CI: a step after 30 minutes, a
   job after 45** (since 28 November; until then only GitHub's six hours
   ended a job; of the last 437 runs none took more than 27.5 minutes).
@@ -1687,11 +1709,27 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `make asan` came back with two deep pages "timed out" after 6,703
   seconds. Do not leave a long check running across the end of a turn, and
   run again any check that was.
-- **It is small: 2 cores, 3.9 GB, and a check that wants more can end
-  it.** `make asan` and `make deep` are not run here (since 30
-  November). The unit suites in the sanitizer build held 5 GB in one
-  stretch on CI's machine (the Makefile says so at `asan-unit`), and
-  `make deep` with its two jobs runs out of memory on one page. On 29
+- **It is small: 2 cores, 3.9 GB, no swap, and a check that wants more
+  can end it.** `make asan` and `make deep` are not run here (since 30
+  November), and `make` itself refuses them on a machine this small
+  (`tools/ci/enough_memory.sh`, from that day's second watch): the rule
+  alone does not reach a chat that is at work, which read the old words
+  when its task began. The rule changed at 01:41 UTC; at 01:54 #601's
+  agent wrote that its run had been stopped at 3.8 GB, and at 01:58
+  #602's that thirty minutes of `make -j1 asan` had not got through
+  compiling. **Compiling the unit suites for the sanitizer build with
+  CI's flags is itself too much**: it is one compiler for every suite
+  there is, and the landing session ran it alone in its sandbox at
+  02:20, under a limit of 3 GB: it held 2.8 GB after 116 seconds when
+  it reached the limit, and was not done. With `-O0 -g0` for that one
+  file, which #606's agent had found that night, it was done in 71
+  seconds and had held 1.8 GB: that is what `make asan-suite` does
+  (the Makefile, at `TEST_OBJ`). The rule of 01:41 had said "your own
+  suite, alone" and not how, and had measured neither.
+  To run, one stretch of those suites alone held 5 GB (the Makefile
+  says so at `asan-unit`), and `make deep` runs two pages at a time
+  here and ends one only when it holds 2 GB
+  (`tools/fuzz/deep_pages.py`, `--jobs` and `--memory-mb`). On 29
   November Vega wrote twice that its sanitizer run had been stopped at
   the sandbox's memory limit in the deep-nesting suite (#563, #578).
   Two sandboxes have stopped answering for good ("Failed to reconnect
@@ -1807,10 +1845,6 @@ lists those rows, and nobody needs to read that file.
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** Phase 159 (`docs/phases/159-a-definition-names-the-function-it-makes.md`, finding 164) gave §15.4.4/§15.4.5 SetFunctionName its three forms: a symbol key contributes `[` + its description + `]` (and nothing when there is none), an accessor contributes `get `/`set `, and a grouped assignment target (`(f) = function () {}`) is *not* a named evaluation while the initialiser of a pattern/parameter is. **Still open in this family:** an anonymous callable in a *default export* — `export default function () {}` is named `default` by §16.2.3.6, and modules are not parsed here; ~~and `Symbol.prototype.description` on an undescribed symbol (`Symbol()` answers `""` here, the language `undefined` — one line in `BuiltinsObject.cpp`, and test262's `Symbol/prototype/description/*` is the oracle)~~ **Done in Phase 399** ([`docs/phases/399-symbol-description.md`](docs/phases/399-symbol-description.md), [finding 399](docs/findings/399-the-description-was-an-own-property.md)). It was **not** one line: the description was stored in the symbol's *property table*, which made it an own property (`hasOwnProperty(Symbol('x'), 'description')` was `true`, and `getOwnPropertyNames` listed it — test262's `is-not-own-property.js` asks exactly this), and a table of `std::string` had no way to spell "no description" distinct from `Symbol("")`. It rides in the value's `Extra` block now — `symbol_description` and a `symbol_has_no_description` flag, set only for `Symbol()` and `Symbol(undefined)` — with `symbol_description_text()` as the one place printing and property-key hints read it. My first attempt put the flag in the property table under its own key, which made `hasOwnProperty(Symbol(), '@@noDescription')` true: an observable key added to fix an observable key, caught by a probe written for it. test262 15,168 → **15,177 (+9, 0 broken)**, `built-ins/Symbol` 65 → 66 of 98 (seven description cases, including `is-not-own-property`), `language` unmoved, `make test` 454/454. Still open in `built-ins/Symbol`: `this-val-non-symbol.js` needs `Proxy`, which this engine has not | `src/js/JsEval.cpp` (`defined_name`, `name_function`), `src/js/JsParser.cpp` (`explicitly_grouped`), `src/js/BuiltinsObject.cpp` (the symbol description getter) | Phase 159 / finding 164; `language/expressions/object/fn-name-*`, `language/statements/class/definition/fn-name-*` | `defined_name` is the one place the rule lives now; a new definition site calls `name_function` rather than passing a hint to `make_function`, because the parser pre-names every method and a hint only reaches a function with no name. Check the two `evaluate_named` callers in `JsEval.cpp` (`eval_assign` and the default-value paths) before touching it: the assignment half is gated on `explicitly_grouped`, and the parameter/pattern half deliberately is not |
 | | | | |
-| ~~**`super(...)` checks `IsConstructor` before evaluating its argument list**~~ **Done in Phase 591:** the selected parent is retained across argument evaluation; constructibility is checked afterwards. Abrupt arguments and spread take precedence. The original test262 witness still fails for a separate native-function constructibility defect in the next row. | `src/js/JsEval.cpp` | [Phase 591](docs/phases/591-super-call-order.md), [finding 591](docs/findings/591-super-call-order.md) | Parent lookup remains before arguments, per ECMA-262 §13.3.7.1. |
-| | | | |
-| ~~**Non-constructor native functions are treated as constructors**~~ **Done in Phase 599 (finding 599):** the construction paths already asked `js_is_constructor`; what was missing was the mark. The four global numeric functions — `parseInt`, `parseFloat`, `isNaN`, `isFinite`, and `Number.parseInt`/`Number.parseFloat` (the same function objects) — now carry it on their payload, so `new parseInt()`, `Reflect.construct(parseInt, [])` and `class X extends parseInt {}` throw `TypeError` from the construction path, and test262 `language/expressions/super/call-proto-not-ctor.js` passes. Accessor functions made by `js_define_getter` are marked as well: a getter refuses `new` with the construction error instead of its own receiver error. Genuinely constructible built-ins are untouched, and the mark is on the payload, so it holds for a function from another realm and allocates nothing. The audit of the rest of the native functions is the row below. See [`docs/phases/599-non-constructor-native-functions.md`](docs/phases/599-non-constructor-native-functions.md), [`docs/findings/599-non-constructor-native-functions.md`](docs/findings/599-non-constructor-native-functions.md), [`tests/suites/599-non-constructor-native-functions.cpp`](tests/suites/599-non-constructor-native-functions.cpp) | `src/js/JsOps.cpp` (`js_define_getter`), `src/js/BuiltinsNumber.cpp` (the four globals); `src/js/JsValue.cpp` audited, no change | [Phase 591](docs/phases/591-super-call-order.md); [Phase 599](docs/phases/599-non-constructor-native-functions.md); `language/expressions/super/call-proto-not-ctor.js` | Distinct from the argument-order fix; preserve genuinely constructible built-ins and cross-realm behavior. |
-| | | | |
 | **The rest of the native functions the standard gives no `[[Construct]]` are still treated as constructors** (found by the Phase 599 audit): `decodeURI`, `decodeURIComponent`, `encodeURI`, `encodeURIComponent`, `escape`, `unescape` (`src/js/BuiltinsString.cpp`), `eval` and the timer globals (`src/js/JsInterpreter.cpp`, `src/js/VM.cpp`) and `structuredClone` (`src/js/BuiltinsObject.cpp`) answer `ok` to `new f()` and to `Reflect.construct(f, [])` where Node v22.22.3 throws `TypeError`, measured on the Phase 599 head against Node for every global function the two share. Same mechanism as Phase 599: the mark on the payload, set where each is installed. | `src/js/BuiltinsString.cpp`, `src/js/JsInterpreter.cpp`, `src/js/VM.cpp`, `src/js/BuiltinsObject.cpp` | [Phase 599](docs/phases/599-non-constructor-native-functions.md), finding 599 | Measured, not assumed: the Phase 599 audit diff of every shared global\u2019s `new`/`Reflect.construct` answer against Node v22.22.3 names these ten. `Symbol` answers correctly already and is not part of this row. |
 | | | | |
 | **`MappedArguments` retains its enclosing `JsEnvironment` via a strong `shared_ptr` (`m_env`), leaking sloppy direct-`eval` scopes** (found in Phase 586): `JsParser.cpp` sets `uses_arguments = true` on any non-method sloppy function containing a syntactic `eval(...)` call; creating `MappedArguments` captures `m_env` via `std::shared_ptr<JsEnvironment>`, forming an uncollectable `JsEnvironment -> arguments JsObject -> MappedArguments -> m_env` cycle (+523 cells per call observed in `tests/test_suite.cpp` `automatic_gc_reclaims_churn_without_calling_gc`). | `src/js/JsEval.cpp` (`MappedArguments`), `src/js/JsParser.cpp` (`uses_arguments`), `src/js/Heap.cpp` | [Phase 586](docs/phases/586-assignment-reference-semantics.md), [finding 586](docs/findings/586-assignment-reference-semantics.md) | `tests/suites/586-assignment-reference-semantics.cpp` wraps direct-`eval` test helpers in concise object methods (`is_method`) so `automatic_gc` stays flat until `MappedArguments` participates in GC tracing or avoids strong `m_env` cycles |
@@ -1919,7 +1953,7 @@ lists those rows, and nobody needs to read that file.
 | | | | |
 | **`::before` and `::after` generate since Phase 215** (`docs/phases/215-the-icon-that-had-no-box.md`, finding 219): a string-valued `content` makes an inline run — an ordinary `TextBox` with no node, so `textContent` is untouched — appended before the children (`::before`) or after them (`::after`). Measured on the row's own oracle: the Rust Book's icon-only anchor was `800x0` with an empty inline box and is now `800x20` with a line and a text box, and `#a::before{content:"XXX"}` grows the line 30.2 → 63.1. **Phase 364** (`docs/phases/364-generated-content-keeps-a-list-and-reads-the-attribute.md`, finding 364) made `content` a list (`"a" "b"` → `"ab"`), added `attr(name [,fallback])` (with `var()`), `open-quote`/`close-quote`, and made unknown functions a skipped item rather than a poison pill. **Phase 385** (`docs/phases/385-counters-in-generated-content.md`, finding 385) added `counter()`/`counters()` with `counter-reset`/`counter-increment`/`counter-set` and named counter styles (`decimal`, `lower-roman`, `upper-alpha`, etc.) scoped per CSS Lists 3. **Still open:** `url()` in `content` still generates nothing (no replaced element); `::first-line`, `::first-letter`, `::marker`, `::placeholder` and `::selection` match no box; the glyph itself is not drawn when the fallback font has no such codepoint (U+F105 measures the 9.6px the font can draw), which is why the box existing is the claim and not the picture; `list-style-type` outside `content` and implicit HTML `<ol>` numbering remain separate | `src/css/CssParser.cpp`, `src/css/StyleResolver.cpp`, plus layout and paint for the generated box (`src/layout/`, `src/render/`) | holdout-01 re-run 2026-11-23 (`tools/real_pages/holdout-01/README.md`) | The row that un-blocks icon-font-only controls — a large fraction of real-world buttons, links and menu items. Glyph-level correctness (the actual glyph) matters less than the box existing and being hit-testable |
 | | | | |
-| **The geometry a script reads disagrees with the painted layout.** ~~For the APG automatic-tabs biography panel, the after frame paints the paragraph at y≈560 while `getBoundingClientRect().top` reads **2061.4** … likely a stale-layout or origin-kind mismatch.~~ **CLOSED — Phase 243, finding 247.** The premise was wrong and the rect was innocent: on the pinned page the rect and the painted layout box agree to the decimal on every element (Δy = 0 for `#tab-1`, `#tab-2`, `#tablist-1`, `#tabpanel-2`). The real defect was that `getComputedStyle` read a second cascade (`DomStyleBindings.cpp::style_elements_of`) that collected `<style>` only — a `<link rel=stylesheet>` has no `text_content()`, so a page's linked CSS was painted but invisible to script, and `matches()` said `true` for a rule the resolver had never seen. Fixed by loading linked sheets through `DocumentStyles::load_linked_stylesheet`, the layout's own loader. **The holdout gate still fails**, for a new and honest reason: `#tabpanel-2 p` reads `top` 680.5 in a 600px viewport because the tabs lay out vertically (y 498/539/590) and `#tablist-1` reports `784 × 22.5` while its children stack to 181px — two separable `inline-block`/flex sizing defects now unmasked, and better claims than this row was. Oracle: `tests/suites/243-a-linked-stylesheet-reaches-the-script.cpp` (a linked and an inline sheet must answer the same, and agree with the layout; reverting the fix fails it on `linked.display == "none"`) | `src/css/DocumentStyles.cpp` (`load_linked_stylesheet`, `is_stylesheet_rel`), `src/js/DomStyleBindings.cpp` (`style_elements_of`, `sheet_of`, `sheet_text_of`) | holdout-01 re-run 2026-11-23 (`tools/real_pages/holdout-01/README.md`); measurement re-taken 2026-11-15 | Do not remove the assertion: it still catches a real defect, just the layout's rather than the rect's. The `inline-block` layout half of this row is **Phase 274** (below), which fixes the reason a tab row with text beside it split into three lines; the vertical-tab stacking unmasked here is a *separate* flex/`inline-block` sizing defect and is **still open** — the tabs in this row were all-inline-block children, which the fix deliberately leaves on the existing path |
+| **The geometry a script reads disagrees with the painted layout.** ~~For the APG automatic-tabs biography panel, the after frame paints the paragraph at y≈560 while `getBoundingClientRect().top` reads **2061.4** … likely a stale-layout or origin-kind mismatch.~~ **CLOSED — Phase 243, finding 247.** The premise was wrong and the rect was innocent: on the pinned page the rect and the painted layout box agree to the decimal on every element (Δy = 0 for `#tab-1`, `#tab-2`, `#tablist-1`, `#tabpanel-2`). The real defect was that `getComputedStyle` read a second cascade (`DomStyleBindings.cpp::style_elements_of`) that collected `<style>` only — a `<link rel=stylesheet>` has no `text_content()`, so a page's linked CSS was painted but invisible to script, and `matches()` said `true` for a rule the resolver had never seen. Fixed by loading linked sheets through `DocumentStyles::load_linked_stylesheet`, the layout's own loader. **The holdout gate still fails**, for a new and honest reason: `#tabpanel-2 p` reads `top` 680.5 in a 600px viewport because the tabs lay out vertically (y 498/539/589) and `#tablist-1` reports `784 × 22.5` while its children stack to 181px — two separable `inline-block`/flex sizing defects now unmasked, and better claims than this row was. Oracle: `tests/suites/243-a-linked-stylesheet-reaches-the-script.cpp` (a linked and an inline sheet must answer the same, and agree with the layout; reverting the fix fails it on `linked.display == "none"`) | `src/css/DocumentStyles.cpp` (`load_linked_stylesheet`, `is_stylesheet_rel`), `src/js/DomStyleBindings.cpp` (`style_elements_of`, `sheet_of`, `sheet_text_of`) | holdout-01 re-run 2026-11-23 (`tools/real_pages/holdout-01/README.md`); measurement re-taken 2026-11-15 | Do not remove the assertion: it still catches a real defect, just the layout's rather than the rect's. The `inline-block` layout half of this row is **Phase 274** (below), which fixes the reason a tab row with text beside it split into three lines; the vertical-tab stacking unmasked here is a *separate* flex/`inline-block` sizing defect and is **still open** — the tabs in this row were all-inline-block children, which the fix deliberately leaves on the existing path |
 | | | | |
 | ~~**`import(...)` does not parse.**~~ **Done in Phase 224 ([`docs/phases/224-import-is-a-call-where-a-paren-follows.md`](docs/phases/224-import-is-a-call-where-a-paren-follows.md), finding 228).** `await import('./specLinks.mjs')` in APG `shared/js/app.js` (line 52) throws `SyntaxError: Unexpected token 'import'` (the token is reached in expression position and `fail_unexpected` throws at `JsParser.cpp`), so the spec-link enhancement in app.js dies; the tabs widget survives (`tabs-automatic.js` is a classic script). ECMA-262 §13.3.12 makes `import(specifier)` an expression: the statement path now lets `import` through when `(` follows it (`import.meta` and `import x from` are still refused, with their own messages), `parse_primary` parses the argument into an `ImportCallExpr`, and `parse_new` refuses `new import(x)` while `new (import(x))` parses and is a run-time `TypeError`, as in Node v22.22.3. Evaluating it runs ToString on the specifier at the call site — a `Symbol` throws rather than rejecting — and answers a rejected promise whose `TypeError` names the specifier, because no module loader exists. **What is still open:** the evaluation half, in the sense this row meant it — nothing is loaded, so an imported binding is never there and `import()` always rejects; a second argument is a `SyntaxError` here where Node rejects with *The second argument to import() must be an object*; and `import.meta` stays refused | `src/js/JsParser.cpp`, `include/litebird/js/JsParser.hpp` (`ImportCallExpr`), `src/js/JsEval.cpp` (`NodeKind::ImportCall`) | ROADMAP tier 2 row on ES-module semantics; holdout-01 re-run 2026-11-23 (`tools/real_pages/holdout-01/README.md`) · Phase 224 | The parse half, as this row asked: the acceptance is that `import('./x.mjs')` parses and answers a rejected promise, and the ES-module row owns the loader. Strictly additive over the classic-script path: `import.meta`, `import x from` and a bare `typeof import` are refused exactly as before
 | | | | |

@@ -688,8 +688,9 @@ def next_pair() -> str:
 # sandbox had stopped answering for good after its agent had run the deep
 # checks in it, with the work of #554 inside ("The sandbox", in AGENTS.md).
 NOT_IN_A_SANDBOX = ("`make asan` and `make deep` are CI's, and are not run in a sandbox: it has not the memory for them, and two "
-                    "sandboxes have been lost with the work in them. Run your own suite in the sanitizer build, alone, and push "
-                    "before you do (AGENTS.md, \"What done means\")")
+                    "sandboxes have been lost with the work in them. Of the sanitizer build's unit suites, your own suite "
+                    "alone, after a push, and in this way only: `make -j2 asan-suite SUITE=tests/suites/N-yours.cpp` "
+                    "(AGENTS.md, \"What done means\")")
 
 
 def old_next_pair() -> str:
@@ -1163,6 +1164,84 @@ def staleness_problems(claim: dict, main_sha: str) -> list[tuple[bool, str]]:
     return [(False, f"{behind} commit(s) behind main, and it still merges")]
 
 
+def rows_of_others(base_text: str, head_text: str, number: int) -> list[str]:
+    """The rows of "Open tasks" that a pull request changes and that are not
+    its own: for each, what to tell its agent, with the place where the row
+    differs. `base_text` is AGENTS.md where the branch left `main`, and
+    `head_text` the one of its head.
+
+    A pull request changes its own row and takes nothing out (AGENTS.md,
+    "Working together"), and until 30 November 2026 nothing looked inside a
+    row: check_docs.py counts the rows and the lines outside the table. #609
+    had named its three files by 608, was told to rename them, and changed
+    every `608` of AGENTS.md to `609`: the row of Phase 566 then said that
+    test262 had gone from 607 to 609 of 634 where it had said 608, and the
+    row of Phase 576 that it had started from 609. Both tools said ok. The
+    landing session saw it in the diff, which it reads and no tool does.
+
+    A row is the pull request's own when it names its number after the
+    change: `Phase N` (or `Phases M and N`), `finding N`, `#N`, or a file
+    `N-...` of docs/phases/ or docs/findings/. So a row that an agent updates
+    for its task passes as soon as it carries the link to what was written,
+    which the rules ask for anyway; the bare number does not do, since
+    `609/634` was the fault. A row is known by its title in bold; one whose
+    title is gone or new is not this check's (the count of rows is
+    check_docs.py's).
+
+    Tried on the 124 pull requests merged before it was written: #590 had done
+    the same on 30 November (`y 498/539/589` became `590` in the row of the
+    geometry a script reads, and went onto `main` that way); two had changed
+    a row without naming their phase in it (#475, #548); two were the landing
+    session's own, which carry the rows of their lots and are not asked
+    (#516, #550); the other 119 passed.
+    """
+    import check_rows
+
+    def rows(text: str) -> dict[str, str]:
+        lines, _ = check_rows.mended(text.split("\n"))
+        span = check_rows.table_span(lines)
+        found: dict[str, str] = {}
+        for line in (lines[span[0]:span[1]] if span else []):
+            title = check_rows.title_of(line)
+            if title and not check_rows.is_empty_row(line):
+                found.setdefault(title, line)
+        return found
+
+    own = re.compile(rf"(?:[Pp]hases?|[Ff]indings?)\s+(?:\d+(?:\s*,\s*|\s+and\s+|\s*/\s*))*{number}\b"
+                     rf"|#{number}\b|docs/(?:phases|findings)/{number}-")
+    head = rows(head_text)
+    problems = []
+    for title, before in rows(base_text).items():
+        after = head.get(title)
+        if after is None or after == before or own.search(after):
+            continue
+        first = next((i for i, (a, b) in enumerate(zip(before, after)) if a != b), min(len(before), len(after)))
+        last = next((i for i, (a, b) in enumerate(zip(reversed(before), reversed(after))) if a != b),
+                    min(len(before), len(after)))
+        last = min(last, len(before) - first, len(after) - first)
+        start = max(0, first - 30)
+        was, now = before[start:len(before) - last + 12], after[start:len(after) - last + 12]
+        problems.append(f"the row \"{title[:60]}\" of \"Open tasks\" is changed and does not name Phase {number}: where "
+                        f"main has \"…{was[:90]}…\" it has \"…{now[:90]}…\". A pull request changes its own row: if this is "
+                        f"another task's, put it back (a number replaced through the whole file does this); if it is this "
+                        f"task's, name Phase {number} in it with the link to what was written "
+                        "(`git diff origin/main... -- AGENTS.md` shows every row it changes)")
+    return problems
+
+
+def others_rows(number: int, head: str, main_sha: str) -> list[str]:
+    """`rows_of_others` for a pull request's head, asked of git: nothing when
+    either AGENTS.md cannot be read (the head is fetched by the callers)."""
+    if not head or not main_sha:
+        return []
+    fork = git("merge-base", head, main_sha).stdout.strip()
+    before = git("show", f"{fork}:AGENTS.md") if fork else None
+    after = git("show", f"{head}:AGENTS.md")
+    if before is None or before.returncode != 0 or after.returncode != 0:
+        return []
+    return rows_of_others(before.stdout, after.stdout, number)
+
+
 def check_claim(number: int) -> int:
     prs = open_pull_requests()
     claims = open_claims(prs)
@@ -1178,6 +1257,8 @@ def check_claim(number: int) -> int:
         (report.no if blocking else report.note)(problem)
     for blocking, problem in staleness_problems(mine, main_commit()):
         (report.no if blocking else report.ok)(problem)
+    for problem in others_rows(number, mine.get("head") or "", main_commit()):
+        report.no(problem)
     its = next(pr for pr in prs if pr["number"] == number)
     not_a_draft = draft_note(number, its["title"], bool(its.get("isDraft")))
     for kind, text in claim_end(number, numbers_of(mine), report.failed, not_a_draft, next_pair):
@@ -2226,6 +2307,8 @@ def check_merge(number: int, landing: bool = False) -> int:
     if not claim["has_claim_lines"]:
         report.no("the text does not begin with the Task: and Files: lines and the line of its numbers "
                   "(`Phase and finding: this pull request's number`)")
+    for problem in others_rows(number, head, main_sha):
+        report.no(problem)
     for kind, mine in (("Phase", claim["phase"]), ("finding", claim["finding"])):
         if mine is None:
             continue
@@ -3038,6 +3121,34 @@ def self_test() -> int:
         finally:
             globals()["staleness"] = real
         cases.append((name, got, wanted))
+
+    table = ("# Rules\n\n## Open tasks\n\n| What is missing | Where | Spec and tests | How to start |\n|---|---|---|---|\n"
+             "| **Dates have two names** since Phase 566: test262 607 → 608/634, one gained. | `src/a.cpp` | §1 | Go on. |\n"
+             "| **Slots are properties**: names that begin with `%`. | `src/b.cpp` | §2 | Move them. |\n"
+             "| **Radii are kept** since Phases 412 and 475. **Still open:** ellipses. | `src/c.cpp` | §3 | Go on. |\n\n## After\n")
+    renamed = table.replace("608", "609")
+    finished = table.replace("| **Slots are properties**: names that begin with `%`.",
+                             "| ~~**Slots are properties**: names that begin with `%`.~~ **Done in Phase 609** "
+                             "([phase](docs/phases/609-slots.md)).")
+    cases += [
+        ("a pull request that changes no row changes none of the others'", rows_of_others(table, table, 609), []),
+        ("its own row, struck through and with its phase, is its own", rows_of_others(table, finished, 609), []),
+        ("a number replaced through the whole file changes another task's row",
+         [text.split(": where")[0] for text in rows_of_others(table, finished.replace("608", "609"), 609)],
+         ['the row "Dates have two names" of "Open tasks" is changed and does not name Phase 609']),
+        ("and what it says shows the place", ["607 → 608/634" in text and "607 → 609/634" in text
+                                              for text in rows_of_others(table, renamed, 609)], [True]),
+        ("the bare number in a count does not make the row its own", len(rows_of_others(table, renamed, 609)), 1),
+        ("a row that names the phase among others is its own",
+         rows_of_others(table, table.replace("**Still open:** ellipses.", "Ellipses since Phases 412, 475 and 609."), 609), []),
+        ("its own row without its phase is asked for the phase",
+         ["name Phase 609 in it" in text
+          for text in rows_of_others(table, table.replace("**Still open:** ellipses.", "Ellipses are done."), 609)], [True]),
+        ("a link to its write-up makes the row its own",
+         rows_of_others(table, table.replace("Go on. |\n\n## After", "See [the finding](docs/findings/609-x.md). |\n\n## After"), 609), []),
+        ("a row that is gone is not this check's", rows_of_others(table, table.replace(table.split("\n")[7] + "\n", ""), 609), []),
+        ("a file with no table has no rows to change", rows_of_others("# Rules\n", "# Other rules\n", 609), []),
+    ]
 
     failed = 0
     for name, got, wanted in cases:

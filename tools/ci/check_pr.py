@@ -266,6 +266,7 @@ LOT_RE = re.compile(r"^\w+: (?:\*\*)?(?:the last )?lot of ")
 # pair of `tools/next_ids.py` let them do: in one hour of that morning four
 # pull requests of twelve had to be renumbered after they were finished.
 OWN_NUMBER_RE = re.compile(r"^Phase and finding:\s*(?:this|the) pull request'?s?(?: own)? number\b", re.IGNORECASE)
+OWN_NUMBER_WRITTEN_RE = re.compile(r"^Phase and finding:\s*#?(\d+)\b", re.IGNORECASE)
 # The label that starts every job of CI on a pull request when it is taken
 # off (.github/workflows/ci.yml). Until 25 November 2026 it was also what
 # made a pull request's runs short while it was on; every run a push starts
@@ -350,6 +351,15 @@ def claim_of(pr: dict) -> dict:
     phase = int(numbers.group(1)) if numbers else None
     finding = int(numbers.group(2)) if numbers else None
     own_number = numbers is None and any(OWN_NUMBER_RE.match(line) for line in head)
+    if numbers is None and not own_number:
+        # "Phase and finding: 633 (this pull request's number)", in #633: the
+        # line with the number written out. It is the same claim when the
+        # number is the pull request's own, and on 30 November 2026 it was
+        # called no claim at all: #633 was finished, and was told that its
+        # text does not begin with the three lines. Another number there is
+        # still no claim line: the rule is the pull request's own number.
+        written = next((m for m in (OWN_NUMBER_WRITTEN_RE.match(line) for line in head) if m), None)
+        own_number = written is not None and int(written.group(1)) == pr.get("number")
     if own_number:
         phase = finding = pr["number"]
     elif numbers is None:
@@ -368,7 +378,7 @@ def claim_of(pr: dict) -> dict:
             has_files_line = collecting = True
             line = line[len("Files:"):]
         elif collecting and (not line.strip() or line.startswith("Task:") or re.match(r"Phase \d+", line)
-                             or OWN_NUMBER_RE.match(line) or NO_NUMBERS_RE.search(line)):
+                             or OWN_NUMBER_RE.match(line) or OWN_NUMBER_WRITTEN_RE.match(line) or NO_NUMBERS_RE.search(line)):
             # The third line of a claim ends the list whichever of its two forms
             # it has. `No phase, no finding: ...` used to be read on as more
             # files, so two pull requests without numbers shared one called
@@ -2707,6 +2717,14 @@ def self_test() -> int:
         ("...and what `claim N` says about it is a note, which stops nothing",
          claim_problems(plain, [plain], Main({1}, {1}, {1}, {1}, 1, 1)),
          [(False, 'no `Agent:` line: give yourself a name and put it under the three lines (AGENTS.md, "Working together")')]),
+        ("the third line with the number written out is the claim line when the number is the pull request's own",
+         [(c["has_claim_lines"], c["phase"], c["finding"], sorted(c["files"])) for c in (
+             claim_of({"number": 633, "title": "WIP: a change", "files": [],
+                       "body": "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 633 (this pull request's number)\nAgent: Tern\n"}),)],
+         [(True, 633, 633, ["src/a.cpp"])]),
+        ("...and no claim line when it is another number",
+         claim_of({"number": 632, "title": "WIP: a change", "files": [],
+                   "body": "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 628\nAgent: Heron\n"})["has_claim_lines"], False),
         ("the board and a watch are not claims",
          [bool(NOT_A_CLAIM_RE.match(t)) for t in ("BOARD: hand-overs", "WATCH: 22 November", "WIP: a board", "Board games")],
          [True, True, False, False]),

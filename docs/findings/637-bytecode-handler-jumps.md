@@ -30,7 +30,7 @@ handler metadata restoration and pre-pop loop fixup preservation.
 live-handler/nested-inlined refusals plus 22 witnesses agree with the
 tree-walker and Node 22; 2 new boundary guards preserve script expression
 completions and switch case lexicals); `make -j"$(nproc)" all test` passes
-**656 engine suites and 114 cross-origin checks**; `make -j2 asan-suite
+**657 engine suites and 114 cross-origin checks**; `make -j2 asan-suite
 SUITE=tests/suites/637-bytecode-handler-jumps.cpp` passes under ASan/UBSan.
 
 ## Still open

@@ -504,7 +504,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // Assignment to a simple name and a var declaration both update the
         // existing local when there is one, otherwise the VM global.
         compile_binding(each->target->name, JsDeclKind::Var);
-        m_loops.push_back({loop_start, false, {}, {}, false, true, m_locals.size()});
+        m_loops.push_back({loop_start, false, {}, {}, false, true, m_locals.size(), false,
+                           m_protected_depth,
+                           m_is_function || has_empty_script_completion(each->body.get()),
+                           m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth, false});
         compile_stmt(each->body.get());
         for (size_t at : m_loops.back().continues) patch_back_jump(at, loop_start);
         auto breaks = std::move(m_loops.back().breaks);
@@ -524,7 +527,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         begin_scope();
         if (for_stmt->init) compile_stmt(for_stmt->init.get());
         size_t loop_start = m_function->chunk.code.size();
-        m_loops.push_back({loop_start, true, {}, {}});
+        m_loops.push_back({loop_start, true, {}, {}, false, false, m_locals.size(), false,
+                           m_protected_depth,
+                           m_is_function || has_empty_script_completion(for_stmt->body.get()),
+                           m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth, false});
         if (for_stmt->test) compile_expr(for_stmt->test.get());
         else emit_opcode(OpCode::OpTrue);
         size_t exit_jump = emit_jump(OpCode::OpJumpIfFalse);
@@ -547,14 +553,14 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // now: `continue` runs the update before the next test.
         for (size_t at : continues) patch_forward_jump(at, update_start);
         end_scope();
-        // The same order as in `while`: `break` must jump past the back edge,
-        // not to it.
+        // The same order as in `while`: `break` must jump past the exit's
+        // false-condition pop, not into it.
         const std::vector<size_t> breaks = std::move(m_loops.back().breaks);
         m_loops.pop_back();
         emit_loop(loop_start);
-        for (size_t at : breaks) patch_jump(at);
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
+        for (size_t at : breaks) patch_jump(at);
         end_scope();
     } else if (auto switch_stmt = dynamic_cast<const SwitchStmt*>(stmt)) {
         compile_switch(switch_stmt);
@@ -583,7 +589,8 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         size_t loop_start = m_function->chunk.code.size();
         m_loops.push_back({loop_start, false, {}, {}, false, false,
                            m_locals.size(), true, m_protected_depth,
-                           m_is_function || has_empty_script_completion(while_stmt->body.get())});
+                           m_is_function || has_empty_script_completion(while_stmt->body.get()),
+                           m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth, false});
         compile_expr(while_stmt->condition.get());
 
         size_t exit_jump = emit_jump(OpCode::OpJumpIfFalse);
@@ -615,7 +622,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // false. `OpJumpIfFalse` leaves it on the stack, so the exit path has
         // to discard it.
         size_t loop_start = m_function->chunk.code.size();
-        m_loops.push_back({loop_start, true, {}, {}});
+        m_loops.push_back({loop_start, true, {}, {}, false, false, m_locals.size(), false,
+                           m_protected_depth,
+                           m_is_function || has_empty_script_completion(do_stmt->body.get()),
+                           m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth, false});
         compile_stmt(do_stmt->body.get());
         // `continue` in a `do`/`while` goes to the test, which follows.
         const std::vector<size_t> do_continues = m_loops.back().continues;
@@ -633,23 +643,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         emit_byte(static_cast<uint8_t>(back & 0xFF));
         const std::vector<size_t> do_breaks = std::move(m_loops.back().breaks);
         m_loops.pop_back();
-        for (size_t at : do_breaks) patch_jump(at);
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
+        for (size_t at : do_breaks) patch_jump(at);
     } else if (auto break_stmt = dynamic_cast<const BreakStmt*>(stmt)) {
-        // A while entered under the same handlers can be left from a
-        // finalizer without removing a live handler or closing an iterator.
-        // A switch can have skipped case locals, including a switch removed
-        // from the current context while inlining a return's finalizer.
-        const bool no_switch = !m_inlined_switch_depth &&
-            std::none_of(m_loops.begin(), m_loops.end(),
-                         [](const Loop& loop) { return loop.is_switch; });
-        const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
-            m_inlined_finalizer_depth <= 1 && no_switch && !m_loops.empty() &&
-            m_loops.back().is_while && m_loops.back().script_completion_safe &&
-            m_loops.back().handler_depth == m_protected_depth;
-        if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
-            throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
         // ECMA-262 13.8. A labelled `break` is left to the tree-walker: labels
         // reach across statements, which this compiler has no table for, and
         // compiling an unlabelled jump for a labelled `break` would jump to
@@ -660,9 +657,12 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (m_loops.empty()) {
             throw std::runtime_error("`break` outside a loop or a switch is not supported by the bytecode compiler");
         }
-        // A jump out of a while or for-of body skips block epilogues;
+        if (!can_jump_to_loop(m_loops.size() - 1, true)) {
+            throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
+        }
+        // A jump out of a loop or block-clean switch skips block epilogues;
         // remove the locals those epilogues would otherwise have removed.
-        if (m_loops.back().is_for_of || m_loops.back().is_while) {
+        if (!m_loops.back().is_switch || !m_loops.back().has_case_lexicals) {
             for (size_t i = m_loops.back().iteration_locals; i < m_locals.size(); ++i)
                 emit_opcode(OpCode::OpPop);
         }
@@ -684,19 +684,17 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (target == static_cast<size_t>(-1)) {
             throw std::runtime_error("`continue` outside a loop is not supported by the bytecode compiler");
         }
-        // Switch cases may skip declarations, so their compile-time local
-        // count need not match the runtime stack, even outside this while.
-        const bool no_switch = !m_inlined_switch_depth &&
-            std::none_of(m_loops.begin(), m_loops.end(),
-                         [](const Loop& loop) { return loop.is_switch; });
-        const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
-            m_inlined_finalizer_depth <= 1 && no_switch && target + 1 == m_loops.size() &&
-            m_loops[target].is_while && m_loops[target].script_completion_safe &&
-            m_loops[target].handler_depth == m_protected_depth;
-        if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
+        if (!can_jump_to_loop(target, false)) {
             throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
-        if (m_loops[target].is_for_of ||
-            (m_loops[target].is_while && target + 1 == m_loops.size())) {
+        }
+        bool has_skipped_switch_locals = false;
+        for (size_t i = target; i < m_loops.size(); ++i) {
+            if (m_loops[i].is_switch && m_loops[i].has_case_lexicals) {
+                has_skipped_switch_locals = true;
+                break;
+            }
+        }
+        if (!has_skipped_switch_locals) {
             for (size_t i = m_loops[target].iteration_locals; i < m_locals.size(); ++i)
                 emit_opcode(OpCode::OpPop);
         }
@@ -898,7 +896,24 @@ void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
     // A switch is not a loop: a plain `break` ends it, and an unlabelled
     // `continue` inside it targets the enclosing loop (ECMA-262 14.13.4.1),
     // so `continue` skips this context.
-    m_loops.push_back({0, false, {}, {}, true});
+    const bool has_case_lexicals = !stmt->lexical_decls.empty() || !stmt->functions.empty();
+    bool switch_completion_safe = m_is_function;
+    if (!switch_completion_safe) {
+        switch_completion_safe = true;
+        for (const auto& clause : stmt->cases) {
+            for (const auto& s : clause.statements) {
+                if (!has_empty_script_completion(s.get())) {
+                    switch_completion_safe = false;
+                    break;
+                }
+            }
+            if (!switch_completion_safe) break;
+        }
+    }
+    m_loops.push_back({0, false, {}, {}, true, false, m_locals.size(), false,
+                       m_protected_depth, switch_completion_safe,
+                       m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth,
+                       has_case_lexicals});
     for (std::size_t i = 0; i < clause_count; ++i) {
         if (entry_jumps[i] != static_cast<size_t>(-1)) patch_jump(entry_jumps[i]);
         for (const auto& s : stmt->cases[i].statements) compile_stmt(s.get());
@@ -908,6 +923,31 @@ void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
     for (size_t at : breaks) patch_jump(at);
     if (no_clause_exit != static_cast<size_t>(-1)) patch_jump(no_clause_exit);
     end_scope();
+}
+
+bool BytecodeCompiler::can_jump_to_loop(size_t target, bool is_break) const {
+    const Loop& loop = m_loops[target];
+    if (m_protected_depth != loop.handler_depth) return false;
+    if (m_finalizer_depth > loop.finalizer_depth) {
+        // Exiting a finalizer requires an enclosing while entered under the
+        // same handlers, with at most one inlined finalizer and no switch in scope.
+        const bool no_switch = !m_inlined_switch_depth &&
+            std::none_of(m_loops.begin(), m_loops.end(),
+                         [](const Loop& item) { return item.is_switch; });
+        return m_inlined_finalizer_depth <= 1 && no_switch && loop.is_while &&
+               (is_break || target + 1 == m_loops.size()) &&
+               loop.script_completion_safe;
+    }
+    if (!m_catch_depth) return true;
+    const bool exits_catch = m_catch_depth > loop.catch_depth;
+    if (exits_catch && !loop.script_completion_safe) return false;
+    // Switch case lexicals may skip declarations, so compile-time local counts
+    // need not match the runtime stack while inside or exiting a catch block.
+    if (m_inlined_switch_depth > 0) return false;
+    for (const Loop& item : m_loops) {
+        if (item.is_switch && item.has_case_lexicals) return false;
+    }
+    return true;
 }
 
 // The VM has no closures, default values, `this` or `arguments`; refuse anything

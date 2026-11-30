@@ -680,7 +680,27 @@ AGREES: list[Case] = [
     Case("var n=0,o={x:2,y:40},k={toString:function(){n++;return n==1?'x':'y'}};var v=o[k]++;String(n+'/'+o.x+'/'+o.y+'/'+v)", "computed object key access 4"),
     Case("var s='',o={x:2},k={toString:function(){s+='t';if(s=='t')return 'x';throw 'store'}};function rhs(){s+='r';return 3}try{o[k]+=rhs()}catch(e){s+=e}String(s+'/'+o.x)", "computed object key access 5"),
     Case("var s='',k={toString:function(){s+='t';gc();return 'x'}},o={x:2};function rhs(){s+='r';gc();return 3}var v=(o[k]+=rhs());String(s+'/'+o.x+'/'+v)", "computed object key access 6"),
-
+    # Phase 623: break and continue from catch without crossing live handlers or case lexicals.
+    Case("while(true){try{throw 1}catch(e){break}}", "original jump from catch"),
+    Case("for(var i=0;i<3;i++){try{if(i===1)throw 1}catch(e){break}}", "for break from catch"),
+    Case("var n=0;do{try{throw 1}catch(e){break}}while(n++<3);", "do-while break from catch"),
+    Case("for(var x of [1,2]){try{throw 1}catch(e){break}}", "for-of break from catch"),
+    Case("switch(1){case 1:try{throw 1}catch(e){break}}", "switch break from catch"),
+    Case("function f(){var i=0,s='';while(i<4){i++;try{if(i===2)throw 'c';if(i===3)throw 'b'}catch(e){if(e==='c')continue;break}s+=i}return s}String(f())", "while continue and break from catch"),
+    Case("function f(){var s='';for(var i=0;i<5;i++){try{if(i%2===1)throw 'c';if(i===4)throw 'b'}catch(e){if(e==='c')continue;break}s+=i}return s}String(f())", "for continue and break from catch"),
+    Case("function f(){var i=0,s='';do{i++;try{if(i===2)throw 'c';if(i===4)throw 'b'}catch(e){if(e==='c')continue;break}s+=i}while(i<5);return s}String(f())", "do-while continue and break from catch"),
+    Case("function f(){var s='';for(var x of [1,2,3,4]){try{if(x===2)throw 'c';if(x===3)throw 'b'}catch(e){if(e==='c')continue;break}s+=x}return s}String(f())", "for-of continue and break from catch"),
+    Case("function f(){let a=9;for(var i=0;i<3;i++){try{throw 1}catch(e){let x=4;break}}let b=2;return a+b}String(f())", "for break keeps outer locals balanced"),
+    Case("function f(){let a=9,i=0;do{try{throw 1}catch(e){let x=5;break}}while(i++<3);let b=2;return a+b}String(f())", "do-while break keeps outer locals balanced"),
+    Case("function f(){let a=9;switch(1){case 1:try{throw 1}catch(e){let x=5;break}}let b=2;return a+b}String(f())", "switch break keeps outer locals balanced"),
+    Case("function f(){let a=9,s=0;for(var i=0;i<3;i++){try{throw i}catch(e){let x=10;s+=e+x;continue}}let b=2;return a+b+s}String(f())", "for continue pops catch and block locals"),
+    Case("function f(){let a=9,s='';for(var i=0;i<4;i++){try{throw i}catch(e){switch(e){case 1:{let y=5;continue}case 3:break}s+=e}}let b=2;return s+':'+(a+b)}String(f())", "continue skips lexical-free switch from catch"),
+    Case("function f(){let a=9,s=0;for(let i=0;i<5;i++){try{if(i===1||i===3)throw i}catch(e){s+=e;continue}if(i===4)break;s+=10}let b=2;return a+b+s}String(f())", "for let init survives continue and drops on break"),
+    Case("function f(){let a=9;while(true){try{throw [1,[2,3]]}catch([x,[y,z]]){let t=x+y+z;if(t===6)break}}let b=2;return a+b}String(f())", "array catch destructuring break cleanup"),
+    Case("var n=0,s='';var it={};it[Symbol.iterator]=function(){return {next:function(){n++;return {value:n,done:n>3}},return:function(){s+='R';return {done:true}}}};function f(){for(var x of it){try{if(x===1)throw 'c';if(x===2)throw 'b'}catch(e){s+=e;if(e==='c')continue;break}}return s}String(f())", "for-of continue skips close and break closes"),
+    Case("var n=0,s='';var it={};it[Symbol.iterator]=function(){return {next:function(){n++;return {value:n,done:false}},return:function(){s+='R';throw 'ret'}}};function f(){try{for(var x of it){try{throw x}catch(e){s+=e;break}}}catch(o){s+=':'+o}return s}String(f())", "for-of close error from catch break reaches outer catch"),
+    Case("function f(){let a=9,s='';while(true){try{try{throw 1}catch(e){s+='c';return 2}}finally{try{throw 3}catch(e2){s+='f'+e2;break}}}let b=2;return s+':'+(a+b)}String(f())", "catch inside inlined finalizer breaks outer while"),
+    Case("function f(){let a=9,s='';while(true){try{s+='t';throw 1}finally{try{throw 2}catch(e){s+='c'+e;break}}}let b=2;return s+':'+(a+b)}String(f())", "catch inside throw finalizer breaks outer while"),
 ]
 
 # The compiler refuses these. Kept here so the count of what is left has a
@@ -702,8 +722,12 @@ REFUSES: list[Case] = [
     Case("function f(){let a=9;switch(2){case 1:let x=3;case 2:while(true){try{throw 1}finally{break}}}let z=4;return a+z}f()", "finalizer while jump inside switch with skipped local"),
     Case("function f(){let a=9,n=0;while(n++<2){try{throw 1}finally{switch(2){case 1:let x=3;case 2:continue}}}let z=4;return a+z}f()", "continue from finalizer past switch with skipped local"),
     Case("try{}finally{let x=2;var f=function(){return x};f()}", "closure inside finalizer"),
-    Case("while(true){try{throw 1}catch(e){break}}", "jump from catch"),
     Case("try{throw 3}catch(e){function f(){return e}f()}", "function in catch would capture its binding"),
+    Case("function f(){while(true){try{try{throw 1}catch(e){break}}catch(o){}}}f()", "jump from catch through live outer catch"),
+    Case("function f(){while(true){try{try{throw 1}catch(e){break}}finally{}}}f()", "jump from catch through live outer finalizer"),
+    Case("function f(){switch(2){case 1:let x=3;case 2:try{throw 1}catch(e){break}}}f()", "switch break from catch with skipped case local"),
+    Case("function f(){for(var i=0;i<2;i++){try{throw 1}catch(e){switch(2){case 1:let x=3;case 2:continue}}}}f()", "continue from catch past switch with skipped case local"),
+    Case("while(true){try{1;throw 2}catch(e){break}}", "script catch jump with expression completion"),
 ]
 
 

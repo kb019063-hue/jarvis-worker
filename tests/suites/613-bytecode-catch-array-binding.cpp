@@ -61,7 +61,7 @@ TEST(the_bytecode_vm_binds_a_catch_array) {
     agree("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:null,done:false}},return:function(){s+=\"r\";throw \"C\"}}};try{try{throw it}catch([[a]]){s+=\"b\"}}catch(e){s+=e.name}String(s)", "nrTypeError");
     // inner next failure closes only outer cursor.
     agree("var s=\"\",i={};i[Symbol.iterator]=function(){return {next:function(){s+=\"n\";throw \"E\"},return:function(){s+=\"i\";return {}}}};var o={};o[Symbol.iterator]=function(){return {next:function(){s+=\"N\";return {value:i,done:false}},return:function(){s+=\"o\";return {}}}};try{try{throw o}catch([[x]]){s+=\"b\"}}catch(e){s+=e}String(s)", "NnoE");
-    // Defaults, object patterns, closures and catch jumps remain refused.
+    // Defaults, object patterns and closures remain refused.
     for (const char* source : {
         "var x=1;try{throw [2]}catch([x]){eval(\"x\")}",
         "try{throw [1,2]}catch([a,a]){a}",
@@ -72,7 +72,6 @@ TEST(the_bytecode_vm_binds_a_catch_array) {
         "try{throw [[]]}catch([[a=1]]){a}",
         "try{throw {a:1}}catch({a}){a}",
         "try{throw [1]}catch([a]){function f(){return a}f()}",
-        "while(true){try{throw [1]}catch([a]){break}}",
     }) {
         TestPage page;
         bool refused = false;

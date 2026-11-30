@@ -68,6 +68,10 @@ private:
     /// which may be earlier than the code written since.
     void patch_forward_jump(size_t at, size_t target);
 
+    /// True when jumping to `m_loops[target]` from the current handler,
+    /// catch, finalizer, or switch context preserves locals and handlers.
+    bool can_jump_to_loop(size_t target, bool is_break) const;
+
     /// One enclosing loop, for `break` and `continue`.
     ///
     /// A loop's exit jump is only known once its body is written, and a
@@ -95,6 +99,10 @@ private:
         bool is_while{false};
         int handler_depth{0};        ///< active handlers when the loop was entered
         bool script_completion_safe{false}; ///< no expression completion in script body
+        int finalizer_depth{0};      ///< active finalizers when the loop was entered
+        int inlined_finalizer_depth{0};
+        int catch_depth{0};          ///< active catch handlers when the loop was entered
+        bool has_case_lexicals{false}; ///< switch has case-body lexical/fn declarations
     };
 
     std::shared_ptr<BytecodeFunction> m_function;

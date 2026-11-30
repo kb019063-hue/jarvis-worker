@@ -756,11 +756,38 @@ def file_on_main(path: str) -> bool:
     return git("cat-file", "-e", f"origin/main:{path.rstrip('/')}").returncode == 0
 
 
-def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=None) -> list[tuple[bool, str]]:
+def same_task(mine: str | None, theirs: str | None, table: list[str]) -> list[str]:
+    """The titles of the rows of "Open tasks" that two `Task:` lines both
+    name (check_rows.rows_named: the row's title stands in the line).
+
+    On 30 November 2026 #632 was opened for the task #629 had claimed ten
+    minutes before, its `Task:` line the same row's title, and `claim 632`
+    said of #629 only that it changes src/js/BuiltinsObject.cpp too: "Go
+    on". It compared files and numbers. A row is often several pieces of
+    work, and two pull requests on two pieces of one row are in order, so
+    this is a remark and not a refusal: it gives the other claim's line to
+    read."""
+    if not mine or not theirs or not table:
+        return []
+    import check_rows
+    both = check_rows.rows_named([mine], table) & check_rows.rows_named([theirs], table)
+    return [check_rows.title_of(table[at]) or "" for at in sorted(both)]
+
+
+def main_table() -> list[str]:
+    """AGENTS.md of `main`, as the clone has it from origin: its lines, or
+    none when it cannot be read (then no two claims are compared by task)."""
+    shown = git("show", "origin/main:AGENTS.md")
+    return shown.stdout.split("\n") if shown.returncode == 0 else []
+
+
+def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=None,
+                   table: list[str] | None = None) -> list[tuple[bool, str]]:
     """What is wrong with a claim: (does this pull request have to change, what).
 
     `on_main_file(path)` says whether a file is on `main`; the clone is asked
-    when it is not given.
+    when it is not given. `table` is `main`'s AGENTS.md in lines, for what two
+    claims say of their task; without it that is not compared.
     """
     on_main_file = on_main_file or file_on_main
     problems: list[tuple[bool, str]] = []
@@ -818,6 +845,19 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
                 problems.append((False, f"{kind} {number}: #{other['number']} says it too. #{other['number']} is the later one, and moves"))
             else:
                 problems.append((True, f"{kind} {number}: #{other['number']} had it first. This one moves"))
+    for other in others:
+        for title in same_task(claim.get("task"), other.get("task"), table or []):
+            who = f" ({other['agent']})" if other.get("agent") else ""
+            if other["number"] > claim["number"]:
+                problems.append((False, f"#{other['number']}{who}, opened later, names the same task, \"{title[:70]}\": if it is "
+                                        f"the same piece of work, that one gives way"))
+            else:
+                problems.append((False, f"#{other['number']}{who}, opened FIRST, names the same task, \"{title[:70]}\". Read its "
+                                        f"`Task:` line and what it has pushed (`gh pr view {other['number']}`) before you do "
+                                        f"anything: \"{' '.join((other.get('task') or '').split())[:160]}\". If yours is "
+                                        f"another piece of that task, say which in your `Task:` line. If it is the same work, "
+                                        f"#{other['number']} has it: take another task (`python3 tools/tasks.py`) and use this "
+                                        f"pull request for it, with a new title and `Task:` line"))
     for other in others:
         both = same_files(claim["files"], other["files"])
         if not both:
@@ -1087,6 +1127,7 @@ def show_claims() -> int:
     print(f"main: phases up to {max(main.phases)}, findings up to {max(main.findings)}")
     changed = {pr["number"]: len(pr.get("files") or []) for pr in prs}
     words = last_words(recent_comments(QUIET_HOURS))
+    table = main_table()
     for claim in claims:
         pushed_at = commit(claim["head"])["commit"]["committer"]["date"]
         pushed = hours_since(pushed_at)
@@ -1103,7 +1144,7 @@ def show_claims() -> int:
             asked = asked_already(comments_on(claim["number"]), claim.get("agent"), pushed_at)
             quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote), asked)
             print(f"    !! {quiet}")
-        for blocking, problem in claim_problems(claim, claims, main):
+        for blocking, problem in claim_problems(claim, claims, main, table=table):
             print(f"    {'!!' if blocking else '  '} {problem}")
     for pr in sorted(prs, key=lambda pr: pr["number"]):
         if NOT_A_CLAIM_RE.match(pr["title"]):
@@ -1303,7 +1344,7 @@ def check_claim(number: int) -> int:
         sys.exit(f"#{number} is not an open pull request")
     main = on_main()
     report = Report()
-    for blocking, problem in claim_problems(mine, claims, main):
+    for blocking, problem in claim_problems(mine, claims, main, table=main_table()):
         (report.no if blocking else report.note)(problem)
     for blocking, problem in staleness_problems(mine, main_commit()):
         (report.no if blocking else report.ok)(problem)
@@ -3187,6 +3228,11 @@ def self_test() -> int:
              "| **Slots are properties**: names that begin with `%`. | `src/b.cpp` | §2 | Move them. |\n"
              "| **Radii are kept** since Phases 412 and 475. **Still open:** ellipses. | `src/c.cpp` | §3 | Go on. |\n\n## After\n")
     renamed = table.replace("608", "609")
+    rows_table = table.split("\n")
+    first = dict(claim("Task: Slots are properties: all of it\nFiles: `src/z.cpp`\nPhase and finding: this pull request's number\nAgent: Virel\n"),
+                 number=629)
+    later = dict(claim("Task: \"Slots are properties\": the shortcut\nFiles: `src/b.cpp`\nPhase and finding: this pull request's number\nAgent: Heron\n"),
+                 number=632)
     twice = table.replace("\n\n## After\n", "\n| **Dates have two names** since Phase 566: the older text. | `src/a.cpp` | §1 | Go on. |\n\n## After\n")
     finished = table.replace("| **Slots are properties**: names that begin with `%`.",
                              "| ~~**Slots are properties**: names that begin with `%`.~~ **Done in Phase 609** "
@@ -3209,6 +3255,22 @@ def self_test() -> int:
          rows_of_others(table, table.replace("Go on. |\n\n## After", "See [the finding](docs/findings/609-x.md). |\n\n## After"), 609), []),
         ("a row that is gone is not this check's", rows_of_others(table, table.replace(table.split("\n")[7] + "\n", ""), 609), []),
         ("a file with no table has no rows to change", rows_of_others("# Rules\n", "# Other rules\n", 609), []),
+        ("two `Task:` lines that name one row name the same task, however each quotes it",
+         same_task("Slots are properties: names that begin with a percent sign (docs/tasks/slots.md): all of it",
+                   "AGENTS.md row 21 — \"Slots are properties\" (found in Phase 617): the shortcut", rows_table), ["Slots are properties"]),
+        ("...and two that name two rows do not",
+         same_task("Slots are properties: all of it", "Dates have two names: the other one", rows_table), []),
+        ("a line that names no row is the same task as nothing", same_task("a row", "a row", rows_table), []),
+        ("the later of two claims of one task is told to read the first, and it is a remark",
+         [(blocking, text[:62]) for blocking, text in claim_problems(later, [first], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: True, rows_table)
+          if "same task" in text],
+         [(False, '#629 (Virel), opened FIRST, names the same task, "Slots are pr')]),
+        ("...the first of the two is told that the other gives way",
+         [text[:46] for blocking, text in claim_problems(first, [later], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: True, rows_table)
+          if "same task" in text],
+         ["#632 (Heron), opened later, names the same tas"]),
+        ("...and without the table nothing is said of tasks",
+         [text for blocking, text in claim_problems(later, [first], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: True) if "same task" in text], []),
         ("the second of two rows with one title is looked at too",
          [text.split(": where")[0] for text in rows_of_others(twice, twice.replace("the older text", "the older text, cut"), 609)],
          ['the row "Dates have two names" of "Open tasks" is changed and does not name Phase 609']),

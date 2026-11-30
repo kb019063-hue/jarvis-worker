@@ -118,3 +118,20 @@ says how a new entry is added.
    carries the diff if it is small: the reply is the one thing that
    outlives the sandbox for certain, and the next turn can read it
    ("What has gone wrong", the sandbox: #419).
+
+## Since 30 November 2026
+
+- **30 November 2026: one task, claimed twice ten minutes apart.** #629
+  (Virel) claimed "Array reflection still defines a plain index through
+  Set" at 13:05 and had pushed four commits of the work by 13:18. #632 was
+  opened at 13:15 for the same task, whole, by a chat that had not looked
+  at the list of claims; its `Files:` line named `628-...`, a number it
+  had expected and Goshawk's pull request had. `claim 632` compared files
+  and numbers: it said to rename the three, and of #629 that it "changes
+  src/js/BuiltinsObject.cpp too. Go on". The landing session saw the two
+  titles side by side at its next look and wrote to #632, which had
+  nothing but its claim pushed. `claim N` now says when an earlier claim's
+  `Task:` line names the same row, and gives that line to read. It is a
+  remark and not a refusal: a row is often several pieces of work, and
+  two pull requests on two pieces of one row are in order (#622 and #623
+  that morning, both on the row of the bytecode VM's oracle).

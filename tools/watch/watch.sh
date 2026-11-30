@@ -224,12 +224,24 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
   # cleanly. Its own run asks the same since that day, but a pull request
   # that was green before, or one taken while its run is going, has not been
   # asked. $CHECK_DOCS is for a copy of this script outside the clone.
-  local tree lost
-  tree="$(git merge-tree --write-tree origin/main "$2" 2>/dev/null | head -1)"
-  if [ -n "$tree" ]; then
+  # Only of a merge that is clean: a merge in conflict gives a tree too, with
+  # the marks of the conflict in its files, and on 30 November 2026 the rows
+  # of such an AGENTS.md were counted: #583, in conflict with main in one row
+  # since #605 had landed, was said to take 79 rows of 83 out. What is done
+  # with a conflict is `plan`'s to say.
+  local merged tree lost
+  merged="$(git merge-tree --write-tree --name-only origin/main "$2" 2>/dev/null)"
+  if [ $? -eq 0 ] && tree="$(echo "$merged" | head -1)" && [ -n "$tree" ]; then
     lost="$(python3 "${CHECK_DOCS:-tools/ci/check_docs.py}" --base origin/main --kept "$tree" 2>&1 | sed -n 's/^ *FAIL *AGENTS.md: //p' | head -1)"
     [ -z "$lost" ] || { WHY="its merge takes out of AGENTS.md what main has: ${lost:0:170}"; return 1; }
   fi
+  # It changes no row of "Open tasks" but its own (check_pr.py,
+  # rows_of_others). #609 came back on 30 November with a run that had
+  # passed and two numbers changed in two other tasks' rows: `claim 609`
+  # said NO twice, to whoever read it, and this had it down as one to take.
+  local others
+  others="$(python3 "${CHECK_PR:-tools/ci/check_pr.py}" rows "$1" "$2" 2>/dev/null | head -1)"
+  [ -z "$others" ] || { WHY="${others:0:420}"; return 1; }
   WHY="green"; green "$2" && return 0
   # Its own run failed, the landing session has read why (`run_report.py N`),
   # and what failed was not its change: `main` was broken under it, or a

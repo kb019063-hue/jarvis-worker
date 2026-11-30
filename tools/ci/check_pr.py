@@ -3181,6 +3181,14 @@ def main() -> int:
                 return 2
             wait = int(arguments[3])
         return check_landed(int(arguments[1].lstrip("#")), wait)
+    if len(arguments) == 3 and arguments[0] == "rows" and arguments[1].lstrip("#").isdigit():
+        # For the landing session's tools (`takeable` in tools/watch/watch.sh):
+        # what #N at HEAD changes of other tasks' rows, one to a line. No
+        # question is asked of GitHub: HEAD and origin/main are in the clone.
+        problems = others_rows(int(arguments[1].lstrip("#")), arguments[2],
+                               git("rev-parse", "--verify", "--quiet", "origin/main").stdout.strip())
+        print("\n".join(problems), end="\n" if problems else "")
+        return 1 if problems else 0
     if arguments == ["watch"]:
         return show_watch()
     if arguments == ["numbers"]:

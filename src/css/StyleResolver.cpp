@@ -713,9 +713,9 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             font-size: 13.3333px;
             color: #000000;
             background-color: #efefef;
-            border: 1px solid #767676;
+            border: 2px solid #767676;
             border-radius: 2px;
-            padding: 1px 7px;
+            padding: 1px 6px;
         }
         button + button {
             margin-left: 5px;

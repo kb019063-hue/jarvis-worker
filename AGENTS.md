@@ -382,8 +382,8 @@ within the hour, and the first lot was started again four times.
      merge: in the lot while a watch is on, and with no watch because
      `merge N` starts them on your head. A sanitizer job you want to see
      on work in progress: `make asan-build` and the part here (`make
-     help` lists them; never `make asan`, nor `asan-unit` whole: "What
-     done means");
+     help` lists them; never `make asan`, nor `asan-unit`: "What done
+     means");
    - **when a lot's run fails, every member that could be at fault stays
      out of the next lot until it is known which one it was.** The run
      names the job, not the pull request. On 24 November the lot of 08:38
@@ -738,9 +738,18 @@ asan`.
   two sandboxes have been lost with the work in them; "The sandbox",
   under "What has gone wrong"). CI runs both before every merge: in
   the lot while a watch is on, and on your head when `merge N` starts
-  every job. A unit suite that passes in the normal build can fail in
-  the sanitizer build, so run your own suite there, alone, after
-  `make asan-build`; and push before you do.
+  every job. On a machine with less than 8 GB both say so and run
+  nothing, and so does `make asan-unit` (`tools/ci/enough_memory.sh`).
+  A unit suite that passes in the normal build can fail in the
+  sanitizer build, so run your own suite there, alone, with **`make
+  -j2 asan-suite SUITE=tests/suites/N-yours.cpp`** (or `SUITE=` the
+  word in `TEST(...)`), **and in no other way**: it builds the
+  engine of the sanitizer build, compiles the suites with `-O0 -g0`,
+  which a sandbox has the memory for (1.8 GB; with CI's flags the
+  same compiler held 2.8 GB of the 3.9 and was not done, and `make`
+  does not start it on a small machine: "The sandbox"), and runs
+  that suite and nothing after it. `make suite SUITE=...` is the
+  same in the normal build. Push before you do.
   When a job of CI fails, **its last step says
   what failed in the job's annotations**, which the API itself serves,
   and **`python3 tools/ci/run_report.py N` reads them for you**: which
@@ -755,8 +764,11 @@ asan`.
   session, which had built the pull request again to find out. In a
   sanitizer job the name of the step that failed is a
   part of `make asan-core`, and `make asan-build` and then that part
-  (`make asan-unit`, say; `make help` lists the nine) runs it here without
-  the rest.
+  (`make asan-js`, say; `make help` lists the nine) runs it here without
+  the rest. Not `asan-unit`, which a sandbox has not the memory for:
+  when a suite fails there, read what the job said, and `make
+  asan-suite SUITE=NAME` runs that suite alone in the sanitizer build
+  (`make suite SUITE=NAME` in the normal one).
 - **A suite that never returns ends, in CI: a step after 30 minutes, a
   job after 45** (since 28 November; until then only GitHub's six hours
   ended a job; of the last 437 runs none took more than 27.5 minutes).
@@ -1687,11 +1699,27 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `make asan` came back with two deep pages "timed out" after 6,703
   seconds. Do not leave a long check running across the end of a turn, and
   run again any check that was.
-- **It is small: 2 cores, 3.9 GB, and a check that wants more can end
-  it.** `make asan` and `make deep` are not run here (since 30
-  November). The unit suites in the sanitizer build held 5 GB in one
-  stretch on CI's machine (the Makefile says so at `asan-unit`), and
-  `make deep` with its two jobs runs out of memory on one page. On 29
+- **It is small: 2 cores, 3.9 GB, no swap, and a check that wants more
+  can end it.** `make asan` and `make deep` are not run here (since 30
+  November), and `make` itself refuses them on a machine this small
+  (`tools/ci/enough_memory.sh`, from that day's second watch): the rule
+  alone does not reach a chat that is at work, which read the old words
+  when its task began. The rule changed at 01:41 UTC; at 01:54 #601's
+  agent wrote that its run had been stopped at 3.8 GB, and at 01:58
+  #602's that thirty minutes of `make -j1 asan` had not got through
+  compiling. **Compiling the unit suites for the sanitizer build with
+  CI's flags is itself too much**: it is one compiler for every suite
+  there is, and the landing session ran it alone in its sandbox at
+  02:20, under a limit of 3 GB: it held 2.8 GB after 116 seconds when
+  it reached the limit, and was not done. With `-O0 -g0` for that one
+  file, which #606's agent had found that night, it was done in 71
+  seconds and had held 1.8 GB: that is what `make asan-suite` does
+  (the Makefile, at `TEST_OBJ`). The rule of 01:41 had said "your own
+  suite, alone" and not how, and had measured neither.
+  To run, one stretch of those suites alone held 5 GB (the Makefile
+  says so at `asan-unit`), and `make deep` runs two pages at a time
+  here and ends one only when it holds 2 GB
+  (`tools/fuzz/deep_pages.py`, `--jobs` and `--memory-mb`). On 29
   November Vega wrote twice that its sanitizer run had been stopped at
   the sandbox's memory limit in the deep-nesting suite (#563, #578).
   Two sandboxes have stopped answering for good ("Failed to reconnect

@@ -688,8 +688,9 @@ def next_pair() -> str:
 # sandbox had stopped answering for good after its agent had run the deep
 # checks in it, with the work of #554 inside ("The sandbox", in AGENTS.md).
 NOT_IN_A_SANDBOX = ("`make asan` and `make deep` are CI's, and are not run in a sandbox: it has not the memory for them, and two "
-                    "sandboxes have been lost with the work in them. Run your own suite in the sanitizer build, alone, and push "
-                    "before you do (AGENTS.md, \"What done means\")")
+                    "sandboxes have been lost with the work in them. Of the sanitizer build's unit suites, your own suite "
+                    "alone, after a push, and in this way only: `make -j2 asan-suite SUITE=tests/suites/N-yours.cpp` "
+                    "(AGENTS.md, \"What done means\")")
 
 
 def old_next_pair() -> str:

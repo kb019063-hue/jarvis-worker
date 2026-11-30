@@ -104,7 +104,7 @@ every caller at once rather than adding a special case to each.
   built-ins/JSON built-ins/Symbol` — the suites that read the class of an
   object and that a mis-set `klass` would damage — measured both ways:
   **8,921/9,247 → 8,922/9,247**, one gained and none lost.
-- `make -j2 test`: **655/655** engine suites and **114/114** cross-origin
+- `make -j2 test`: **656/656** engine suites and **114/114** cross-origin
   checks.
 - `make js-conformance`: **1,153/1,158** and **90/90** everyday probes,
   unchanged; `make dom-conformance`: **678/678**, unchanged. `check_docs.py`,

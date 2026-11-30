@@ -42,6 +42,24 @@ static bool supported_catch_pattern(const Pattern& pattern) {
     return true;
 }
 
+// This narrow nested-shadow slice has no expressions in the binding pattern
+// and no identifier references in its source. It therefore cannot read the
+// shadow before initialization; iterator callbacks still run and close as for
+// every other array binding. Holes, rest and defaults are not admitted here.
+static bool safe_single_array_shadow(const Pattern& pattern, const Expr* init) {
+    if (pattern.kind != Pattern::Kind::Array || pattern.elements.size() != 1)
+        return false;
+    const auto& element = pattern.elements.front();
+    if (!element.target || element.target->kind != Pattern::Kind::Identifier ||
+        element.rest || element.default_value)
+        return false;
+    const auto* array = dynamic_cast<const ArrayLiteralExpr*>(init);
+    // OpNewArray's element-count operand is one byte.
+    if (!array || array->elements.size() > 255) return false;
+    return std::all_of(array->elements.begin(), array->elements.end(),
+                       [](const auto& item) { return dynamic_cast<const LiteralExpr*>(item.get()) != nullptr; });
+}
+
 BytecodeCompiler::BytecodeCompiler(std::shared_ptr<BytecodeFunction> function)
     : m_function(function ? function : std::make_shared<BytecodeFunction>("__main__", 0)) {
     // Slot 0 is reserved for function/closure receiver or stack alignment
@@ -389,18 +407,19 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     for (size_t i = 0; i < m_array_catch_names.size(); ++i) {
                         if (name != m_array_catch_names[i]) continue;
                         // The VM has no TDZ. Admit only a single `let` name
-                        // declared as the first statement of a nested block,
-                        // with no initializer or a side-effect-free literal.
-                        // A same-level lexical declaration or any `var`
-                        // remains refused, as do more complex initializers.
+                        // declared first in a nested block: either an ordinary
+                        // binding with a literal or no initializer, or a
+                        // one-name array pattern fed a literal-only array.
+                        // Same-level, var and more complex forms stay refused.
                         const bool no_switch = !m_inlined_switch_depth &&
                             std::none_of(m_loops.begin(), m_loops.end(),
                                          [](const Loop& loop) { return loop.is_switch; });
                         const bool safe_shadow = var_decl->kind == JsDeclKind::Let && no_switch &&
                             m_scope_depth > m_array_catch_body_depths[i] &&
                             m_first_block_declaration == var_decl && var_decl->decls.size() == 1 &&
-                            declarator.target->kind == Pattern::Kind::Identifier &&
-                            (!declarator.init || dynamic_cast<const LiteralExpr*>(declarator.init.get()));
+                            ((declarator.target->kind == Pattern::Kind::Identifier &&
+                              (!declarator.init || dynamic_cast<const LiteralExpr*>(declarator.init.get()))) ||
+                             safe_single_array_shadow(*declarator.target, declarator.init.get()));
                         if (!safe_shadow)
                             throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");
                     }

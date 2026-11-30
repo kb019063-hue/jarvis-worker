@@ -57,4 +57,9 @@ TEST(web_idl_iterators_have_distinct_prototypes_and_brands) {
     JsValue local_next = local.get_property("next"), foreign_next = foreign.get_property("next");
     assert(js_call(local_next, foreign, {}).get_property("value").get_property("0").to_string() == "b");
     assert(js_call(foreign_next, local, {}).get_property("value").get_property("0").to_string() == "a");
+    JsValue local_form = page.js.eval("var x=new FormData(); x.append('c','3'); x.entries()");
+    JsValue foreign_form = other_page.js.eval("var x=new FormData(); x.append('d','4'); x.entries()");
+    assert(local_form.prototype_object() != foreign_form.prototype_object());
+    assert(js_call(local_form.get_property("next"), foreign_form, {}).get_property("value").get_property("0").to_string() == "d");
+    assert(js_call(foreign_form.get_property("next"), local_form, {}).get_property("value").get_property("0").to_string() == "c");
 }

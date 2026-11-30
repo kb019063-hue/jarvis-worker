@@ -33,18 +33,21 @@ The cause of every row is the one missing slot. `js_wrapped_primitive`
 (`src/js/JsOps.cpp:446`) is the single place a wrapper's internal value is
 read, and it finds it by class:
 
-    switch (cell->klass) {
-        case ObjectClass::String:  return *static_cast<JsValue*>(cell->internal.get());
-        case ObjectClass::Number:  …
-        case ObjectClass::Boolean: …
-        default:                   // no slot: TypeError
+    switch (value.object_val->klass) {
+        case ObjectClass::String:
+        case ObjectClass::Number:
+        case ObjectClass::Boolean:
+        case ObjectClass::Symbol:
+            return static_cast<const JsValue*>(value.object_val->internal.get());
+        default:
+            return nullptr;         // and the caller throws a TypeError
     }
 
-A prototype with `klass == Plain` and `internal == nullptr` therefore threw in
-`this_number` (BuiltinsNumber.cpp), in `this_string_value`
-(BuiltinsString.cpp) and in the Boolean accessors — that is four of the
-twelve rows — and answered `[object Object]` for the brand, which is read from
-`cell->klass` in the `Object.prototype.toString` implementation.
+A prototype with `klass == Plain` and `internal == nullptr` therefore made
+every caller throw: `this_number` (`BuiltinsNumber.cpp:20`), `this_string_value`
+(`BuiltinsString.cpp:1528`) and the Boolean accessors — four of the twelve rows
+— and the brand table answered `[object Object]`, because it switches on
+`cell->klass` too (`BuiltinsObject.cpp:1067`).
 
 ## What changed
 

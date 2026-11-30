@@ -927,6 +927,22 @@ JsValue iteration_result(const JsValue& value, bool done) {
 
 namespace {
 
+// An intrinsic brand is independent of an iterator's realm and mutable
+// prototype. Array and typed-array iterators share one brand. The engine's
+// Web IDL iterators currently share a single prototype and brand.
+enum class IteratorBrand { Array, Map, Set, String, RegExpString, Dom, Other };
+
+IteratorBrand iterator_brand(const JsObject* proto) {
+    const auto& realm = JsIntrinsics::get();
+    if (proto == realm.array_iterator_proto) return IteratorBrand::Array;
+    if (proto == realm.map_iterator_proto) return IteratorBrand::Map;
+    if (proto == realm.set_iterator_proto) return IteratorBrand::Set;
+    if (proto == realm.string_iterator_proto) return IteratorBrand::String;
+    if (proto == realm.regexp_string_iterator_proto) return IteratorBrand::RegExpString;
+    if (proto == realm.dom_iterator_proto) return IteratorBrand::Dom;
+    return IteratorBrand::Other;
+}
+
 /// What an iterator keeps: the step, its collector-visible JavaScript roots,
 /// and whether it has finished. The step receives `roots` when it runs instead
 /// of hiding another JsValue copy inside its opaque std::function capture.
@@ -934,7 +950,7 @@ struct IteratorState {
     std::function<bool(const std::vector<JsValue>& roots, JsValue& value)> step;
     std::vector<JsValue> roots;
     bool finished{false};
-    bool array_iterator{false};
+    IteratorBrand brand{IteratorBrand::Other};
 };
 
 /// The state behind `this`, for the `next` on an iterator's prototype. A
@@ -963,7 +979,7 @@ JsValue js_make_iterator(
     cell->klass = ObjectClass::Iterator;
     auto state = std::make_shared<IteratorState>(
         IteratorState{std::move(step), std::move(roots), false,
-                      proto == JsIntrinsics::get().array_iterator_proto});
+                      iterator_brand(cell->prototype)});
     cell->internal = state;
     if (!state->roots.empty()) {
         // The state owns each handle once. A weak capture lets the collector
@@ -983,11 +999,11 @@ void js_install_iterator_prototype(JsObject* proto, const char* tag) {
     // function is the prototype's, and replacing the property here changes
     // what every loop over one of these iterators does -- which is why the
     // iteration fast paths ask whether it is still this function.
-    const bool array_next = tag && std::string_view(tag) == "Array Iterator";
-    js_define_method(proto, "next", 0, [array_next](Args) {
+    const IteratorBrand brand = iterator_brand(proto);
+    js_define_method(proto, "next", 0, [brand](Args) {
         IteratorState& state = iterator_state(self());
-        if (array_next && !state.array_iterator)
-            js_throw_type_error("Array Iterator.prototype.next called on incompatible receiver");
+        if (state.brand != brand)
+            js_throw_type_error("Iterator.prototype.next called on incompatible receiver");
         JsValue value;
         if (!state.finished && state.step(state.roots, value)) return iteration_result(value, false);
         state.finished = true;

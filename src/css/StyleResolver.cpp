@@ -151,6 +151,39 @@ bool parse_text_decoration(std::string_view val_lower, TextDecoration& out) {
     return true;
 }
 
+// `text-decoration-style` keyword (CSS Text Decoration 3 §2.2).
+bool parse_text_decoration_style(std::string_view val_lower, TextDecorationStyle& out) {
+    std::string_view t = css_trim_view(val_lower);
+    if (ascii_iequals(t, "solid")) out = TextDecorationStyle::Solid;
+    else if (ascii_iequals(t, "double")) out = TextDecorationStyle::Double;
+    else if (ascii_iequals(t, "dotted")) out = TextDecorationStyle::Dotted;
+    else if (ascii_iequals(t, "dashed")) out = TextDecorationStyle::Dashed;
+    else if (ascii_iequals(t, "wavy")) out = TextDecorationStyle::Wavy;
+    else return false;
+    return true;
+}
+
+// The words of a declaration value: split at white space outside parentheses,
+// so `rgb(0 0 0)` and `color-mix(...)` stay one word.
+std::vector<std::string_view> split_decoration_words(std::string_view text) {
+    std::vector<std::string_view> words;
+    int depth = 0;
+    std::size_t start = std::string_view::npos;
+    for (std::size_t i = 0; i <= text.size(); ++i) {
+        const bool end = i == text.size();
+        const char c = end ? ' ' : text[i];
+        if (!end && c == '(') ++depth;
+        if (!end && c == ')' && depth > 0) --depth;
+        if (end || (depth == 0 && std::isspace(static_cast<unsigned char>(c)))) {
+            if (start != std::string_view::npos) words.push_back(text.substr(start, i - start));
+            start = std::string_view::npos;
+        } else if (start == std::string_view::npos) {
+            start = i;
+        }
+    }
+    return words;
+}
+
 bool parse_visibility(std::string_view val_lower, Visibility& out) {
     if (ascii_iequals(val_lower, "visible")) { out = Visibility::Visible; return true; }
     if (ascii_iequals(val_lower, "hidden")) { out = Visibility::Hidden; return true; }
@@ -405,6 +438,11 @@ std::size_t ComputedStyle::hash() const {
         (static_cast<uint32_t>(direction) << 25) |
         (static_cast<uint32_t>(unicode_bidi) << 26);
     hash_combine(h, flags);
+    hash_combine(h, (static_cast<std::size_t>(text_decoration_style) << 8) |
+                    (static_cast<std::size_t>(text_decoration_thickness_kind) << 1) |
+                    (text_decoration_color_set ? 1u : 0u));
+    hash_color(h, text_decoration_color);
+    hash_combine(h, hash_float(text_decoration_thickness));
     hash_combine(h, (static_cast<std::size_t>(white_space) << 8) |
                     (static_cast<std::size_t>(vertical_align) << 4) |
                     static_cast<std::size_t>(visibility));
@@ -633,7 +671,7 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.line_height = key->line_height;
     s.line_height_number = key->line_height_number;
     s.text_align = key->text_align;
-    s.text_decoration = key->text_decoration;
+    s.copy_text_decoration_from(*key);
     // The text box's bidirectional context is the element that holds the
     // text: `direction` inherits by CSS, and `unicode-bidi` travels with it
     // here because the wrap the line pass puts around this text is chosen
@@ -2720,6 +2758,114 @@ void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& p
     apply_longhand(style, prop, resolved_val);
 }
 
+bool StyleResolver::parse_decoration_thickness(std::string_view val, TextDecorationThickness& kind,
+                                              float& value) const {
+    const std::string_view t = css_trim_view(val);
+    std::string low(t);
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (low == "auto") { kind = TextDecorationThickness::Auto; value = 0.0f; return true; }
+    if (low == "from-font") { kind = TextDecorationThickness::FromFont; value = 0.0f; return true; }
+
+    // `50%` is half the font size, `0.1em` a tenth of it: both are kept as a
+    // factor and multiplied by the element's font size when it is painted.
+    const bool percent = !low.empty() && low.back() == '%';
+    const bool em = low.size() > 2 && low.ends_with("em") && !low.ends_with("rem");
+    if (percent || em) {
+        const std::string number = low.substr(0, low.size() - (percent ? 1 : 2));
+        try {
+            std::size_t consumed = 0;
+            const float parsed = std::stof(number, &consumed);
+            if (consumed != number.size() || !std::isfinite(parsed) || parsed < 0.0f) return false;
+            kind = TextDecorationThickness::FontRelative;
+            value = percent ? parsed / 100.0f : parsed;
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    const float px = parse_length(t, -1.0f);
+    if (!(px >= 0.0f)) return false;   // also rejects NaN; -1 is the "not a length" default
+    kind = TextDecorationThickness::Length;
+    value = px;
+    return true;
+}
+
+bool StyleResolver::apply_text_decoration_shorthand(ComputedStyle& style, std::string_view val) const {
+    const std::vector<std::string_view> words = split_decoration_words(css_trim_view(val));
+    if (words.empty()) return false;
+
+    TextDecoration lines = TextDecoration::None;
+    bool any_line = false;
+    std::optional<TextDecorationStyle> line_style;
+    bool color_seen = false;   // a colour part, `currentcolor` included
+    bool color_set = false;    // a colour other than `currentcolor`
+    Color color{};
+    std::optional<std::pair<TextDecorationThickness, float>> thickness;
+
+    for (const std::string_view word : words) {
+        std::string low(word);
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        TextDecoration bit = TextDecoration::None;
+        if (low == "underline") bit = TextDecoration::Underline;
+        else if (low == "overline") bit = TextDecoration::Overline;
+        else if (low == "line-through") bit = TextDecoration::LineThrough;
+        else if (low == "none") {
+            // `none` is the whole line and goes with nothing else.
+            if (words.size() != 1) return false;
+            any_line = true;
+            continue;
+        } else if (low == "blink") {
+            // Deprecated and drawn by no browser: accepted, and no line.
+            any_line = true;
+            continue;
+        }
+        if (bit != TextDecoration::None) {
+            if ((static_cast<uint8_t>(lines) & static_cast<uint8_t>(bit)) != 0) return false;
+            lines |= bit;
+            any_line = true;
+            continue;
+        }
+
+        TextDecorationStyle decoration_style;
+        if (parse_text_decoration_style(low, decoration_style)) {
+            if (line_style) return false;
+            line_style = decoration_style;
+            continue;
+        }
+
+        TextDecorationThickness kind;
+        float value = 0.0f;
+        if (parse_decoration_thickness(low, kind, value)) {
+            if (thickness) return false;
+            thickness = std::make_pair(kind, value);
+            continue;
+        }
+
+        if (color_seen) return false;
+        color_seen = true;
+        if (low == "currentcolor") continue;
+        Color parsed;
+        if (!Color::try_parse(word, parsed, style.color, style.dark_color_scheme)) return false;
+        color = parsed;
+        color_set = true;
+    }
+
+    // Every part the value did not give is reset to its initial value.
+    style.text_decoration = any_line ? lines : TextDecoration::None;
+    style.text_decoration_style = line_style.value_or(TextDecorationStyle::Solid);
+    style.text_decoration_color_set = color_set;
+    style.text_decoration_color = color_set ? color : Color{};
+    if (thickness) {
+        style.text_decoration_thickness_kind = thickness->first;
+        style.text_decoration_thickness = thickness->second;
+    } else {
+        style.text_decoration_thickness_kind = TextDecorationThickness::Auto;
+        style.text_decoration_thickness = 0.0f;
+    }
+    return true;
+}
+
 void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& raw_val) const {
     if (prop.starts_with("--")) {
         style.custom_properties[prop] = raw_val;
@@ -3443,7 +3589,55 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             parse_unicode_bidi(val_lower, style.unicode_bidi);
         }
     } else if (prop == "text-decoration") {
-        parse_text_decoration(val_lower, style.text_decoration);
+        // The shorthand resets every longhand it does not give, so `initial`
+        // and `unset` reset them all; `inherit` is not taken from the parent
+        // here (the decoration longhands are not inherited, and this cascade
+        // has no parent to read: see the decoration row of AGENTS.md).
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.text_decoration = TextDecoration::None;
+            style.text_decoration_style = TextDecorationStyle::Solid;
+            style.text_decoration_color_set = false;
+            style.text_decoration_color = Color{};
+            style.text_decoration_thickness_kind = TextDecorationThickness::Auto;
+            style.text_decoration_thickness = 0.0f;
+        } else if (val_lower != "inherit") {
+            apply_text_decoration_shorthand(style, val);
+        }
+    } else if (prop == "text-decoration-line") {
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.text_decoration = TextDecoration::None;
+        } else if (val_lower != "inherit") {
+            parse_text_decoration(val_lower, style.text_decoration);
+        }
+    } else if (prop == "text-decoration-style") {
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.text_decoration_style = TextDecorationStyle::Solid;
+        } else if (val_lower != "inherit") {
+            parse_text_decoration_style(val_lower, style.text_decoration_style);
+        }
+    } else if (prop == "text-decoration-color") {
+        if (val_lower == "initial" || val_lower == "unset" || val_lower == "currentcolor") {
+            style.text_decoration_color_set = false;
+            style.text_decoration_color = Color{};
+        } else if (val_lower != "inherit") {
+            Color parsed;
+            if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
+                style.text_decoration_color_set = true;
+                style.text_decoration_color = parsed;
+            }
+        }
+    } else if (prop == "text-decoration-thickness") {
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.text_decoration_thickness_kind = TextDecorationThickness::Auto;
+            style.text_decoration_thickness = 0.0f;
+        } else if (val_lower != "inherit") {
+            TextDecorationThickness kind;
+            float value = 0.0f;
+            if (parse_decoration_thickness(val, kind, value)) {
+                style.text_decoration_thickness_kind = kind;
+                style.text_decoration_thickness = value;
+            }
+        }
     } else if (prop == "white-space") {
         if (val_lower == "initial") {
             style.white_space = WhiteSpace::Normal;

@@ -13,8 +13,8 @@ The standalone regression `html_meta_charset_prescan_ignores_attributes_cut_off_
 ## Verification
 
 - `make suite SUITE=tests/suites/636-html-meta-charset-prescan.cpp` — 1 focused suite passed.
-- `make test` — all 656 engine suites passed; cross-origin suite: 114 checks, 0 failures.
-- `make dom-conformance` — 678/678; `make wpt` — 9,570/9,824 (254 pre-existing listed failures, 0 unlisted).
+- `make test` — all 657 engine suites passed; cross-origin suite: 114 checks, 0 failures.
+- `make dom-conformance` — 678/678; `make wpt` — 9,570/9,824 (254 listed failures, 0 unlisted).
 - `make -j2 asan-suite SUITE=tests/suites/636-html-meta-charset-prescan.cpp` — the focused suite passed under ASan/UBSan.
 - jsdom's HTML encoding sniffer reports `windows-1252` for both truncated-at-1,024-byte fixtures. The C++ regression verifies that the prescanner returns no label and that `decode_bytes` uses its explicitly supplied `UTF-8` fallback.
 

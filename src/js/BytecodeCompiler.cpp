@@ -27,6 +27,21 @@ static bool has_empty_script_completion(const Stmt* stmt) {
            dynamic_cast<const ContinueStmt*>(stmt) || dynamic_cast<const ThrowStmt*>(stmt);
 }
 
+// Catch bindings are lexical. Defaults can observe uninitialised bindings,
+// which the VM does not yet model, so admit only arrays without defaults.
+// Object patterns and assignment targets remain outside this compiler's slice.
+static bool supported_catch_pattern(const Pattern& pattern) {
+    js_check_stack();
+    if (pattern.kind == Pattern::Kind::Identifier) return true;
+    if (pattern.kind != Pattern::Kind::Array) return false;
+    for (const auto& element : pattern.elements) {
+        if (element.default_value ||
+            (element.target && !supported_catch_pattern(*element.target)))
+            return false;
+    }
+    return true;
+}
+
 BytecodeCompiler::BytecodeCompiler(std::shared_ptr<BytecodeFunction> function)
     : m_function(function ? function : std::make_shared<BytecodeFunction>("__main__", 0)) {
     // Slot 0 is reserved for function/closure receiver or stack alignment
@@ -382,7 +397,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         emit_opcode(OpCode::OpThrow);
     } else if (auto statement = dynamic_cast<const TryStmt*>(stmt)) {
         if ((!statement->has_handler && !statement->finalizer) ||
-            (statement->param && statement->param->kind != Pattern::Kind::Identifier)) {
+            (statement->param && !supported_catch_pattern(*statement->param))) {
             throw std::runtime_error("This try form is not supported by the bytecode compiler");
         }
         // A finalizer wraps the entire try/catch, including exceptions thrown
@@ -405,9 +420,11 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             const size_t end_catch = emit_jump(OpCode::OpJump);
             patch_jump(catch_jump);
             begin_scope();
-            if (statement->param) add_local(statement->param->name);
-            else emit_opcode(OpCode::OpPop);
             ++m_catch_depth;
+            // The thrown value is on the stack. Identifiers keep that slot;
+            // array patterns consume it and leave one slot per bound name.
+            if (statement->param) compile_pattern(*statement->param, JsDeclKind::Let);
+            else emit_opcode(OpCode::OpPop);
             compile_stmt(statement->handler.get());
             --m_catch_depth;
             end_scope();

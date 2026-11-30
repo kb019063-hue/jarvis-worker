@@ -39,3 +39,6 @@ render reftests 71/72 plus one known failure and 41/41, and Canvas data URL
 45016/45016. One earlier full unit run, concurrent with the sanitizer build,
 failed the unrelated `websocket_permessage_deflate_rfc7692` network assertion;
 it passed alone and the complete suite passed on immediate rerun.
+Four isolated mutations, reverting respectively source-alpha shadowing, unit
+global alpha on replay, zero-offset suppression, and filter input alpha, each
+made the new suite fail; the restored implementation passes again.

@@ -235,12 +235,14 @@ At length: `docs/rules/before-starting.md`.
    the other open pull requests (a pull request holds the files it has
    changed as well as the ones it names). Of two that would **make** the
    same file, the one opened later takes another name. A file `main` has can
-   be changed by both. **When it says that an earlier claim names the same
-   task, read that claim before anything else**: a piece of work is done
-   once, and the later claim takes another piece of the task, or another
-   task, under the number it has. The landing session does not take the
-   later of two pull requests for one piece of work while the earlier one is
-   at work.
+   be changed by both, **and of each earlier pull request that changes one
+   of yours it gives the task, in that claim's words: read it**, for two
+   `Task:` lines can word one piece of work differently. **When an earlier
+   claim has the same task, read that claim before anything else**: a piece
+   of work is done once, and the later claim takes another piece of the
+   task, or another task, under the number it has. The landing session does
+   not take the later of two pull requests for one piece of work while the
+   earlier one is at work.
 5. **Push the work as you go.** Commit and push what you have every time it
    builds and its suite passes here, and at least every twenty minutes, with
    `[skip ci]` in the message: a sandbox can end without warning, and what

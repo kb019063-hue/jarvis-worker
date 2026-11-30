@@ -855,8 +855,10 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
                 problems.append((False, f"{kind} {number}: #{other['number']} says it too. #{other['number']} is the later one, and moves"))
             else:
                 problems.append((True, f"{kind} {number}: #{other['number']} had it first. This one moves"))
+    told = set()
     for other in others:
         for title in same_task(claim.get("task"), other.get("task"), table or []):
+            told.add(other["number"])
             who = f" ({other['agent']})" if other.get("agent") else ""
             if other["number"] > claim["number"]:
                 problems.append((False, f"#{other['number']}{who}, opened later, names the same task, \"{title[:70]}\": if it is "
@@ -892,7 +894,24 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
                                    f"two pull requests cannot both make {'it' if len(made) == 1 else 'them'}. "
                                    "Take another name, or tell the person you work for"))
         if shared:
-            problems.append((False, f"#{other['number']}, opened first, changes {', '.join(shared)} too. Go on, and change "
+            # With the task of the earlier one, in its own words, when nothing
+            # above has given it. Two `Task:` lines can word one piece of work
+            # so that `same_task` finds no row in both: on 30 November 2026
+            # #642's was the title of the task's file ("Same-agent
+            # structuredClone detaches transfers before serialization") and
+            # #643's, nine minutes later, "AGENTS.md row 14's recorded twin
+            # (finding 640, ...): a failed `structuredClone` detaches its
+            # transfer sources before its value is read". `claim 643` said of
+            # #642 that it changes src/js/BuiltinsObject.cpp too, and "Go on":
+            # the second time that day, #629 and #632 being the first.
+            theirs = " ".join((other.get("task") or "").split())
+            go_on = "Go on"
+            if theirs and other["number"] not in told:
+                who = f" ({other['agent']})" if other.get("agent") else ""
+                go_on = (f"Its task{who}: \"{theirs[:200]}\". If that is the piece of work you mean, #{other['number']} "
+                         f"has it: take another (`python3 tools/tasks.py`), under this pull request's number, with a new "
+                         f"title and `Task:` line. If yours is another, go on")
+            problems.append((False, f"#{other['number']}, opened first, changes {', '.join(shared)} too. {go_on}, and change "
                                     f"no more of {'it' if len(shared) == 1 else 'them'} than the task needs: if "
                                     f"#{other['number']} lands first and the two no longer merge, merge `main` into this one"))
     return problems
@@ -2678,7 +2697,7 @@ def self_test() -> int:
              [dict(claim("Task: another\nFiles: `src/js/JsInterpreter.cpp`, `tools/new.py`\nPhase and finding: this pull request's number\nAgent: Cedar\n"), number=387, phase=387, finding=387)],
              Main({1}, {1}, {1}, {1}, 1, 1), on_main_file=lambda name: name.startswith("src/"))],
          [(True, "#387 had tools/new.py first, and `main` has no such file: tw"),
-          (False, "#387, opened first, changes src/js/JsInterpreter.cpp too. Go")]),
+          (False, "#387, opened first, changes src/js/JsInterpreter.cpp too. It")]),
         ("...nor do two pull requests that both name it bare share it",
          same_files({"docs/phases/", "docs/findings/"}, {"docs/phases/", "docs/findings/"}), []),
         ("...a file in it that two name is still shared",
@@ -3251,6 +3270,11 @@ def self_test() -> int:
                  number=629)
     later = dict(claim("Task: \"Slots are properties\": the shortcut\nFiles: `src/b.cpp`\nPhase and finding: this pull request's number\nAgent: Heron\n"),
                  number=632)
+    clone = dict(claim("Task: Same-agent structuredClone detaches transfers before serialization\nFiles: src/js/BuiltinsObject.cpp, "
+                       "src/js/TypedArray.cpp\nPhase and finding: this pull request's number\nAgent: Virel\n"), number=642)
+    twin = dict(claim("Task: AGENTS.md row 14's recorded twin (finding 640): a failed `structuredClone` detaches its transfer sources "
+                      "before its value is read\nFiles: `src/js/BuiltinsObject.cpp`\nPhase and finding: this pull request's number\n"
+                      "Agent: Dotterel\n"), number=643)
     twice = table.replace("\n\n## After\n", "\n| **Dates have two names** since Phase 566: the older text. | `src/a.cpp` | §1 | Go on. |\n\n## After\n")
     finished = table.replace("| **Slots are properties**: names that begin with `%`.",
                              "| ~~**Slots are properties**: names that begin with `%`.~~ **Done in Phase 609** "
@@ -3287,6 +3311,26 @@ def self_test() -> int:
          [text[:46] for blocking, text in claim_problems(first, [later], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: True, rows_table)
           if "same task" in text],
          ["#632 (Heron), opened later, names the same tas"]),
+        ("an earlier pull request that changes a file of this one's is named with its task, in its own words",
+         [text for blocking, text in claim_problems(twin, [clone], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: True, rows_table)
+          if "opened" in text],
+         ['#642, opened first, changes src/js/BuiltinsObject.cpp too. Its task (Virel): "Same-agent structuredClone detaches '
+          'transfers before serialization". If that is the piece of work you mean, #642 has it: take another '
+          "(`python3 tools/tasks.py`), under this pull request's number, with a new title and `Task:` line. If yours is another, "
+          "go on, and change no more of it than the task needs: if #642 lands first and the two no longer merge, merge `main` "
+          "into this one"]),
+        ("...which the earlier one is not asked to read: the later one gives way",
+         [text for blocking, text in claim_problems(clone, [twin], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: True, rows_table)
+          if "opened" in text],
+         ["#643, opened later, names or changes src/js/BuiltinsObject.cpp too: it is the one that gives way"]),
+        ("...its task is not said twice where the two name one row",
+         [text[:44] for blocking, text in claim_problems(later, [dict(first, files=later["files"])], Main({1}, {1}, {1}, {1}, 1, 1),
+                                                         lambda name: True, rows_table) if "opened" in text],
+         ["#629 (Virel), opened FIRST, names the same t", "#629, opened first, changes src/b.cpp too. G"]),
+        ("...and one whose text has no `Task:` line is named as before",
+         [text[:66] for blocking, text in claim_problems(twin, [dict(clone, task=None)], Main({1}, {1}, {1}, {1}, 1, 1),
+                                                         lambda name: True, rows_table) if "opened" in text],
+         ["#642, opened first, changes src/js/BuiltinsObject.cpp too. Go on, "]),
         ("...and without the table nothing is said of tasks",
          [text for blocking, text in claim_problems(later, [first], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: True) if "same task" in text], []),
         ("the second of two rows with one title is looked at too",

@@ -1380,6 +1380,57 @@ bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std
     return true;
 }
 
+bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>& transfer,
+                               JsStructuredClone& out, std::string& error) {
+    out.nodes.clear();
+    out.root = 0;
+    error.clear();
+    // The list is validated before the value is read (§2.7.5's order: Node
+    // v22.22.3 answers `postMessage(Symbol(), [{}])` with the transfer-list
+    // error, not the Symbol error). The wording is structuredClone's, whose
+    // message-wording clause stays its own open item.
+    std::vector<const void*> listed;
+    std::vector<JsValue> sources;
+    for (const JsValue& item : transfer) {
+        // The kind question first, liveness second: `buffer_view_info` says
+        // nothing about a detached buffer, so the kind comes from the
+        // buffer-holder test and a detached buffer's refusal says
+        // "a detached ArrayBuffer" instead of "not an ArrayBuffer".
+        if (!value_is_array_buffer(item)) {
+            error = "a transferable that is not an ArrayBuffer";
+            return false;
+        }
+        if (std::find(listed.begin(), listed.end(), item.identity()) != listed.end()) {
+            error = "a transferable that is listed twice";
+            return false;
+        }
+        listed.push_back(item.identity());
+        if (!array_buffer_is_transferable(item)) {
+            error = "a detached ArrayBuffer";
+            return false;
+        }
+        sources.push_back(item);
+    }
+    StructuredCloneWriter writer(out, error);
+    if (!writer.write(value, out.root)) {
+        // The value refused: nothing has detached, and the sources stay
+        // whole (Node answers a failed `postMessage` with `ab.byteLength`
+        // still 4). The transfer list is simply not honoured.
+        out.nodes.clear();
+        out.root = 0;
+        return false;
+    }
+    // The packet is whole; the sources leave detached (§2.7.5's last step).
+    // Their bytes are already in the packet — the writer read them from the
+    // live buffers — and a view over a transferred buffer points at the one
+    // buffer node, so the receiver's view and buffer stay together.
+    for (const JsValue& source : sources) {
+        JsValue moved;
+        (void)array_buffer_transfer(source, moved);
+    }
+    return true;
+}
+
 JsValue js_read_structured_clone(const JsStructuredClone& clone) {
     if (clone.nodes.empty() || !clone_index_valid(clone, clone.root)) return JsValue::make_undefined();
 

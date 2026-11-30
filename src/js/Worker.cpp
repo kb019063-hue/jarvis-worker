@@ -1115,23 +1115,21 @@ WorkerOptions parse_worker_options(const std::vector<JsValue>& args) {
     std::abort(); // throw_dom always throws; keeps the noreturn contract explicit.
 }
 
-void reject_nonempty_transfer_list(const std::vector<JsValue>& args, std::size_t index,
-                                   std::string_view receiver) {
-    if (args.size() <= index || args[index].is_undefined()) return;
-    // The Web IDL argument is a sequence. Asking the iteration protocol also
-    // makes a non-iterable value fail as TypeError rather than being silently
-    // accepted. No transferable type exists in this engine yet, but an empty
-    // list remains a valid no-op for compatible callers.
-    if (!js_iterable_to_vector(args[index]).empty()) {
-        throw_data_clone_error(receiver, "transfer lists are not supported.");
-    }
+/// The transfer argument as a sequence (HTML §2.7.5): undefined is an empty
+/// list, and a non-iterable value fails as TypeError, the way a Web IDL
+/// sequence is read. The entries are validated by the writer, and the
+/// sources detach only once the packet is whole.
+std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
+    if (transfer.is_undefined()) return {};
+    return js_iterable_to_vector(transfer);
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(const JsValue& value,
+                                                           const std::vector<JsValue>& transfer,
                                                            std::string_view receiver) {
     auto packet = std::make_shared<JsStructuredClone>();
     std::string error;
-    if (!js_write_structured_clone(value, *packet, error)) {
+    if (!js_write_structured_clone(value, transfer, *packet, error)) {
         throw_data_clone_error(receiver, error.empty() ? "The value could not be cloned." : error);
     }
     return packet;
@@ -1887,8 +1885,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
         if (args.empty() || m_terminated.load(std::memory_order_acquire)) {
             return JsValue::make_undefined();
         }
-        reject_nonempty_transfer_list(args, 1, "WorkerGlobalScope");
-        auto message = clone_message_or_throw(args[0], "WorkerGlobalScope");
+        auto message = clone_message_or_throw(args[0], args.size() > 1 ? message_transfer_list(args[1]) : std::vector<JsValue>{}, "WorkerGlobalScope");
 
         post_to_owner([weak_self = weak_from_this(), message = std::move(message)]() {
             auto worker = weak_self.lock();
@@ -2052,8 +2049,7 @@ JsValue WorkerObject::attach_js_instance(const std::shared_ptr<WorkerObject>& wo
 
     inst.set_property("postMessage", JsValue::make_native_function([worker](const std::vector<JsValue>& msg_args) {
         if (msg_args.empty()) return JsValue::make_undefined();
-        reject_nonempty_transfer_list(msg_args, 1, "Worker");
-        worker->post_message(clone_message_or_throw(msg_args[0], "Worker"));
+        worker->post_message(clone_message_or_throw(msg_args[0], msg_args.size() > 1 ? message_transfer_list(msg_args[1]) : std::vector<JsValue>{}, "Worker"));
         return JsValue::make_undefined();
     }));
 

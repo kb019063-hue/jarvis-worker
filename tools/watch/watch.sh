@@ -214,8 +214,9 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
   # own number. #393 was taken on 25 November with a phase, a finding and a
   # suite called 387-..., which is #387's number; its agent renamed them two
   # minutes later, and the lot was built again, with #388 waiting in it.
-  wrong="$(git diff --name-only --diff-filter=A "origin/main...$2" -- docs/phases docs/findings tests/suites 2>/dev/null \
-           | grep -Ev "^(docs/phases|docs/findings|tests/suites)/$1-" | head -2 | tr '\n' ' ')"
+  # (docs/tasks/ since 30 November 2026: the file of a task it found and left open.)
+  wrong="$(git diff --name-only --diff-filter=A "origin/main...$2" -- docs/phases docs/findings tests/suites docs/tasks 2>/dev/null \
+           | grep -Ev "^(docs/phases|docs/findings|tests/suites|docs/tasks)/$1-" | head -2 | tr '\n' ' ')"
   [ -z "$wrong" ] || { WHY="it adds ${wrong}and a file added there is called by its own number ($1-...)"; return 1; }
   # What its merge with main would take out of AGENTS.md (check_docs.py,
   # MAY_LOSE_ROWS). #452 came back on 26 November with a copy of the file
@@ -224,12 +225,24 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
   # cleanly. Its own run asks the same since that day, but a pull request
   # that was green before, or one taken while its run is going, has not been
   # asked. $CHECK_DOCS is for a copy of this script outside the clone.
-  local tree lost
-  tree="$(git merge-tree --write-tree origin/main "$2" 2>/dev/null | head -1)"
-  if [ -n "$tree" ]; then
+  # Only of a merge that is clean: a merge in conflict gives a tree too, with
+  # the marks of the conflict in its files, and on 30 November 2026 the rows
+  # of such an AGENTS.md were counted: #583, in conflict with main in one row
+  # since #605 had landed, was said to take 79 rows of 83 out. What is done
+  # with a conflict is `plan`'s to say.
+  local merged tree lost
+  merged="$(git merge-tree --write-tree --name-only origin/main "$2" 2>/dev/null)"
+  if [ $? -eq 0 ] && tree="$(echo "$merged" | head -1)" && [ -n "$tree" ]; then
     lost="$(python3 "${CHECK_DOCS:-tools/ci/check_docs.py}" --base origin/main --kept "$tree" 2>&1 | sed -n 's/^ *FAIL *AGENTS.md: //p' | head -1)"
     [ -z "$lost" ] || { WHY="its merge takes out of AGENTS.md what main has: ${lost:0:170}"; return 1; }
   fi
+  # It changes no row of "Open tasks" but its own (check_pr.py,
+  # rows_of_others). #609 came back on 30 November with a run that had
+  # passed and two numbers changed in two other tasks' rows: `claim 609`
+  # said NO twice, to whoever read it, and this had it down as one to take.
+  local others
+  others="$(python3 "${CHECK_PR:-tools/ci/check_pr.py}" rows "$1" "$2" 2>/dev/null | head -1)"
+  [ -z "$others" ] || { WHY="${others:0:420}"; return 1; }
   WHY="green"; green "$2" && return 0
   # Its own run failed, the landing session has read why (`run_report.py N`),
   # and what failed was not its change: `main` was broken under it, or a
@@ -544,7 +557,7 @@ Agent: $NAME" || echo "full: #$n: nothing to commit"
         if ! python3 tools/watch/carry_rows.py "origin/pr$n" > "$STATE/land/carry$n.txt" 2>&1; then
           echo "full: #$n: carry_rows refused: $(tail -1 "$STATE/land/carry$n.txt")"; git merge --abort; continue
         fi
-        git add AGENTS.md
+        git add AGENTS.md docs/tasks
         git commit -q -m "Carry #$n (head $h) with its rows of \"Open tasks\" put into the table as it is now
 
 #$n does not merge with main: the conflict is in AGENTS.md alone, in the
@@ -579,6 +592,15 @@ Agent: $NAME"
   python3 tools/ci/check_rows.py --move-done ${except:+--except "$except"} > "$STATE/land/done.log" 2>&1 \
     || { echo "full: check_rows.py --move-done failed"; tail -3 "$STATE/land/done.log"; exit 9; }
   tail -1 "$STATE/land/done.log"
+  # A row is its title and a link, and its text a file of docs/tasks/ (since
+  # 30 November 2026: 270 of the 389 KB of AGENTS.md were the rows). A row
+  # that an open pull request holds is a line that pull request is
+  # rewriting, and stays whole until it has landed: so this is done again
+  # with every lot, on main as it is then, and not once in a commit.
+  # shellcheck disable=SC2086
+  python3 tools/ci/check_rows.py --split ${except:+--except "$except"} > "$STATE/land/split.log" 2>&1 \
+    || { echo "full: check_rows.py --split failed"; tail -3 "$STATE/land/split.log"; exit 9; }
+  grep "not four cells" "$STATE/land/split.log" | head -5; tail -1 "$STATE/land/split.log"
   # shellcheck disable=SC2086
   python3 tools/ci/check_rows.py --write ${except:+--except "$except"} > "$STATE/land/rows.log" 2>&1; tail -1 "$STATE/land/rows.log"
   make metrics-suites > "$STATE/land/metrics.log" 2>&1 || { echo "full: make metrics-suites failed"; tail -3 "$STATE/land/metrics.log"; exit 9; }
@@ -587,6 +609,7 @@ Agent: $NAME"
     git commit -q -m "Empty rows in \"Open tasks\" where no open pull request holds a row; README's count of suites
 
 $(tail -1 "$STATE/land/done.log" | fold -s -w 76)
+$(tail -1 "$STATE/land/split.log" | fold -s -w 76)
 $(tail -1 "$STATE/land/rows.log" | fold -s -w 76)
 README's count of suites is the one make metrics-suites writes: $(ls tests/suites/*.cpp | wc -l) files
 in tests/suites and the suites of tests/test_suite.cpp.
@@ -725,6 +748,22 @@ between)
   done
   exit $bad ;;
 
+squash)
+  # A pull request whose history must not reach main lands as one commit:
+  # `gh pr merge --squash` gives main the tree a merge would have given, and
+  # none of the pull request's own commits. On 30 November 2026 #621 had
+  # committed 1,480 files of node_modules/ and taken them out again in a
+  # second commit, as it was told: its tree was right, and a merge would
+  # have put 1,601 objects, 17.9 MB of them, into the history of main for
+  # good (2.8 MB packed, where the whole repository was 31).
+  # The lot's branch has merged its head, so that branch must not be what
+  # the watch's own pull request ends with: `endcheck` says no until `full`
+  # with no number has built the branch again.
+  n="${1:?squash N why}"; why="${2:?squash N why}"
+  grep -qx "$n" "$STATE/squash" 2>/dev/null || echo "$n" >> "$STATE/squash"
+  echo "$n $why" >> "$STATE/squash.why"
+  echo "squash: #$n lands as one commit ($why). After it has landed: \`full\` with no number, so that this branch has none of its commits" ;;
+
 endcheck)
   # The checks of the end of a watch, in one place. Until 29 November 2026
   # they were made by hand, and one was missing: whether GitHub will merge
@@ -758,6 +797,12 @@ endcheck)
   esac
   waiting="$(open_ones | awk -v own="$n" '$3 == "fin" && $1 != own { printf "#%s ", $1 }')"
   if [ -z "$waiting" ]; then echo "ok  nothing is finished and waiting"; else no "finished and not taken: $waiting"; fi
+  while read -r m; do
+    [ -n "$m" ] || continue
+    if git merge-base --is-ancestor "origin/pr$m" "$head" 2>/dev/null; then
+      no "the branch has the commits of #$m, which landed as one commit so that they do not reach main: \`full\` with no number builds it again without them"
+    else echo "ok  the branch has none of the commits of #$m, which landed as one commit"; fi
+  done < <(cat "$STATE/squash" 2>/dev/null)
   exit $bad ;;
 
 wait)
@@ -811,8 +856,11 @@ land)
       t="$(git merge-tree --write-tree origin/main "$full" | head -1)"
       [ "$t" = "$want" ] || { echo "STOP before #$n: main with it gives ${t:0:12}, the lot's tree is ${want:0:12}"; exit 7; }
     fi
-    if timeout 60 gh pr merge "$n" --merge --match-head-commit "$full" --body-file "$STATE/land/body$n.txt" > "$STATE/land/merge$n.out" 2>&1; then
-      echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')"
+    # One that `squash N` named lands as one commit, with the tree a merge
+    # would have given and without its own commits (see there).
+    how="--merge"; grep -qx "$n" "$STATE/squash" 2>/dev/null && how="--squash"
+    if timeout 60 gh pr merge "$n" "$how" --match-head-commit "$full" --body-file "$STATE/land/body$n.txt" > "$STATE/land/merge$n.out" 2>&1; then
+      echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')$([ "$how" = "--squash" ] && echo " as one commit")"
     else
       echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/merge$n.out" | tr '\n' ' ')"; exit 4
     fi
@@ -871,7 +919,8 @@ landed)
     read -r st at sha <<< "$(timeout 30 gh pr view "$n" --json state,mergedAt,headRefOid --jq '"\(.state) \(.mergedAt) \(.headRefOid[0:7])"')"
     [ "$st" = "MERGED" ] || { echo "#$n is $st: no note"; continue; }
     merged="$(echo "$at" | sed -E 's/.*T([0-9]+:[0-9]+):.*/\1/')"
-    printf '%s: #%s has landed: merged as it was at `%s`, %s UTC (%s). Your next task begins with the person'"'"'s Continue.\n' "$NAME" "$n" "$sha" "$(echo "$at" | sed -E 's/.*T([0-9]+:[0-9]+):.*/\1/')" "$how" > "$STATE/land/landed$n.md"
+    as="merged as it was at"; grep -qx "$n" "$STATE/squash" 2>/dev/null && as="as one commit (squashed, so that the commits before its last do not reach main), with the tree it had at"
+    printf '%s: #%s has landed: %s `%s`, %s UTC (%s). Your next task begins with the person'"'"'s Continue.\n' "$NAME" "$n" "$as" "$sha" "$(echo "$at" | sed -E 's/.*T([0-9]+:[0-9]+):.*/\1/')" "$how" > "$STATE/land/landed$n.md"
     note "$n" "$STATE/land/landed$n.md"
     names="$names#$n ($(agent_of "$n")), "
   done

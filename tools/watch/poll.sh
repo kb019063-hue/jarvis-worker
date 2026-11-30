@@ -41,7 +41,10 @@ timeout 30 gh api "repos/$R/issues/comments?since=$since&per_page=100&sort=creat
 echo "-- pushes to other branches:"
 timeout 30 gh api "repos/$R/activity?per_page=60" \
   --jq ".[] | select(.timestamp > \"$since\") | select(.ref != \"$mine\") | \"\(.timestamp[11:19]) \(.activity_type) \(.ref | sub(\"refs/heads/\"; \"\")) \(.before[0:7])..\(.after[0:7])\""
+# The closed ones by when they last changed, not by their numbers: `gh pr
+# list --state closed` gives the newest numbers, and #487, opened on 28
+# November and closed on 30 November at 13:03, was not among its forty.
 echo "-- merged or closed since:"
-timeout 20 gh pr list --state closed --limit 40 --json number,title,state,closedAt \
-  --jq ".[] | select((.closedAt // \"\") > \"$since\") | \"#\(.number) \(.state) \(.closedAt[11:19]) \(.title[0:60])\""
+timeout 20 gh api "repos/$R/pulls?state=closed&sort=updated&direction=desc&per_page=40" \
+  --jq ".[] | select((.closed_at // \"\") > \"$since\") | \"#\(.number) \(if .merged_at then \"MERGED\" else \"CLOSED\" end) \(.closed_at[11:19]) \(.title[0:60])\""
 echo "-- rule: $(timeout 40 python3 tools/watch/rule.py 2>&1 | tail -1)"

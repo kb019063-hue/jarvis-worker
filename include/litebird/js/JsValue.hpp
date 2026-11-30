@@ -212,6 +212,12 @@ public:
         /// functions never have one, and a cell is only reclaimed by the
         /// collector.
         CellRef cell;
+        /// A built-in function that `new` refuses (js_is_constructor): the
+        /// number globals and accessor functions have no [[Construct]]. The
+        /// mark sits on the payload rather than on a cell: a native function
+        /// has no cell until something needs one, and asking for one to set
+        /// the flag would allocate it (see JsValue::function_cell).
+        bool not_constructor{false};
         /// A native function that, constructed, constructs another function
         /// in its place and hands new.target on to it: a bound function. What
         /// comes back is finished, whichever object it is: js_construct() and
@@ -262,6 +268,11 @@ public:
     /// before the value is copied.
     bool forwards_construct() const { return m_extra && m_extra->forwards_construct; }
     void set_forwards_construct() { mutable_extra().forwards_construct = true; }
+    /// See Extra::not_constructor: a built-in function that `new` refuses.
+    /// Set it while building the function, before the value is copied, like
+    /// the rest of the payload.
+    bool is_non_constructor() const { return m_extra && m_extra->not_constructor; }
+    void mark_not_constructor() { mutable_extra().not_constructor = true; }
     /// §20.4.1.1: `Symbol()` with no description makes a symbol whose
     /// `description` is `undefined`, which is not the same thing as
     /// `Symbol("")` — that one's description is the empty string, and both

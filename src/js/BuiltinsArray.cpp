@@ -17,32 +17,6 @@ using Args = const std::vector<JsValue>&;
 
 JsValue self() { return JsValue::current_this(); }
 
-/// The array a method operates on.
-///
-/// This used to *become* the receiver: an array-like was copied into a real
-/// array by reading index 0 up to its `length`, before the method read a
-/// single argument. That made `{ 0: 9, length: Infinity }` four billion
-/// property reads pushing four billion values — `std::bad_alloc` if the
-/// machine had the patience, the out-of-memory killer if it did not — and it
-/// made `{ length: 2**32 }` an allocation rather than the RangeError the
-/// standard asks for. Phase 129 removed the copy; the methods that need the
-/// places now take the receiver whole and ask `present_indices` which ones are
-/// there, or ask `HasProperty` one index at a time for a length small enough
-/// to be worth it.
-///
-/// What remains is what the old form was right about: the receiver has to
-/// exist, and a method that would write it has to have something writable.
-JsValue receiver(const char* method, bool mutates = false) {
-    JsValue me = self();
-    if (me.is_nullish()) {
-        js_throw_type_error(std::string("Array.prototype.") + method + " called on null or undefined");
-    }
-    if (mutates) {
-        js_throw_type_error(std::string("Array.prototype.") + method + " requires an array");
-    }
-    return me;
-}
-
 std::deque<JsValue>& elements_of(const JsValue& array) {
     return array.object_val->array_elements;
 }
@@ -410,18 +384,64 @@ static bool walk_present_indices(const JsValue& object, size_t limit, bool chain
     size_t index = 0;
     while (index < limit) {
         // A real array with no accessor and no prototype index: the hole bit
-        // is the answer, and the first index past the elements is not there.
-        for (const auto& elements = object.object_val->array_elements; index < limit; ++index) {
-            // The length is read again each step: a callback can shorten the
-            // array (`arr.length = 3` inside a forEach stops the loop there),
-            // and templating the size once ran the old one to the end.
-            if (index >= elements.size()) return true;
-            if (object.is_array_hole(index)) continue;
+        // is the answer, and past the elements only sparse integer keys stored
+        // in the property map can be present.
+        for (; index < limit; ++index) {
+            const auto& elements = object.object_val->array_elements;
+            if (index >= elements.size()) break;
+            if (object.is_array_hole(index)) {
+                if (object.object_val->properties.empty() ||
+                    object.object_val->properties.find(std::to_string(index)) ==
+                        object.object_val->properties.end()) {
+                    continue;
+                }
+            }
             if (!visit(index)) return false;
+            if (object.object_val->has_accessors) {
+                ++index;
+                for (; index < limit; ++index) {
+                    if (!has_index_property(object, index)) continue;
+                    if (!visit(index)) return false;
+                }
+                return true;
+            }
         }
-        return true;   // nothing past the elements can be there
+        if (index >= limit) return true;
+        // Visit any sparse integer keys stored in `properties` past `elements.size()`.
+        const auto& props = object.object_val->properties;
+        if (props.size() <= 32) {
+            size_t next_sparse = limit;
+            for (const auto& entry : props) {
+                if (hidden_key(entry.first)) continue;
+                size_t k = 0;
+                if (as_array_index(entry.first, k) && k >= index && k < next_sparse) {
+                    next_sparse = k;
+                }
+            }
+            if (next_sparse >= limit) return true;
+            if (!visit(next_sparse)) return false;
+            index = next_sparse + 1;
+        } else {
+            std::vector<size_t> sparse_keys;
+            sparse_keys.reserve(props.size());
+            for (const auto& entry : props) {
+                if (hidden_key(entry.first)) continue;
+                size_t k = 0;
+                if (as_array_index(entry.first, k) && k >= index && k < limit) {
+                    sparse_keys.push_back(k);
+                }
+            }
+            if (sparse_keys.empty()) return true;
+            std::sort(sparse_keys.begin(), sparse_keys.end());
+            sparse_keys.erase(std::unique(sparse_keys.begin(), sparse_keys.end()),
+                              sparse_keys.end());
+            for (size_t k : sparse_keys) {
+                if (!has_index_property(object, k)) continue;
+                if (!visit(k)) return false;
+            }
+            return true;
+        }
     }
-    if (index >= limit) return true;
     return true;
 }
 
@@ -440,27 +460,56 @@ void create_data_property_or_throw(JsValue object, size_t index, const JsValue& 
     const std::string key = std::to_string(index);
     JsObject* cell = object.object_val.get();
     if (cell && cell->is_array) {
-        // A place that exists as an element is replaced outright — its value
-        // and its three attributes, which is what a definition does — unless
-        // it was made non-configurable, the one thing a definition may not
-        // touch. Nothing is written to the property map: the map is what a
-        // *hole* reads through, and this place is not one afterwards.
+        // Any existing property in `properties` (accessor or data) that is
+        // non-configurable refuses replacement, even if it sits over a hole.
         const auto entry = cell->properties.find(key);
-        if (entry != cell->properties.end() && !(entry->flags & PropertyMap::Configurable) &&
-            !object.is_array_hole(index)) {
+        if (entry != cell->properties.end() && !(entry->flags & PropertyMap::Configurable)) {
             js_throw_type_error("Cannot redefine property: " + key);
         }
-        // A place past the end is a new property, and an object that takes no
-        // new properties refuses it — `target-array-non-extensible` in each of
-        // the six methods that build their result this way.
-        const bool is_new_place = index >= cell->array_elements.size();
-        if (is_new_place && !cell->extensible) {
+        const bool in_dense = index < cell->array_elements.size() && !object.is_array_hole(index);
+        const bool exists = in_dense || entry != cell->properties.end();
+        if (exists && cell->sealed) {
+            js_throw_type_error("Cannot redefine property: " + key);
+        }
+        if (!exists && (!cell->extensible || cell->frozen || cell->sealed)) {
             js_throw_type_error("Cannot define property " + key + ", object is not extensible");
         }
+        if (in_dense && cell->frozen) {
+            js_throw_type_error("Cannot redefine property: " + key);
+        }
+        // Check array length writability before growing past current length (§10.4.2.4).
+        size_t length_now = cell->array_elements.size();
+        bool length_writable = !cell->frozen;
+        const auto length_entry = cell->properties.find("length");
+        if (length_entry != cell->properties.end()) {
+            length_now = std::max(length_now, static_cast<size_t>(js_to_number(length_entry->second)));
+            if (!(length_entry->flags & PropertyMap::Writable)) length_writable = false;
+        }
+        if (index < 4294967295ull && index >= length_now && !length_writable) {
+            js_throw_type_error("Cannot define property " + key + ", array length is not writable");
+        }
+        // An index >= 2^32 - 1 is an ordinary non-index property on an Array,
+        // and a very sparse index past kMaxDenseGap lives in `properties`.
+        if (index >= 4294967295ull || index > cell->array_elements.size() + 65536) {
+            if (index < 4294967295ull) {
+                const double wanted = static_cast<double>(index + 1);
+                if (length_entry == cell->properties.end()) {
+                    PropertyMap::Entry& len_e = cell->properties.entry("length");
+                    len_e.second = JsValue::make_number(
+                        std::max(wanted, static_cast<double>(cell->array_elements.size())));
+                    len_e.flags = PropertyMap::Writable;
+                } else if (js_to_number(length_entry->second) < wanted) {
+                    cell->properties.entry("length").second = JsValue::make_number(wanted);
+                }
+            }
+            object.define_property(key, value, PropertyMap::Default);
+            return;
+        }
+        if (entry != cell->properties.end()) {
+            cell->properties.erase(key);
+        }
+        const bool is_new_place = index >= cell->array_elements.size();
         if (is_new_place) {
-            // The places between the old end and this one are not properties:
-            // they are holes, and they must be marked as such or a later
-            // `hasOwnProperty` finds places no write ever made (finding 253).
             const size_t previous = cell->array_elements.size();
             cell->array_elements.resize(index + 1, JsValue::make_undefined());
             if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
@@ -470,11 +519,23 @@ void create_data_property_or_throw(JsValue object, size_t index, const JsValue& 
         object.clear_array_hole(index);
         return;
     }
-    // Not an array: the place is a property like any other, and defining a new
-    // one is what an object that takes no new properties refuses.
-    const bool exists = object.has_own_property(key);
-    if (!exists && cell && !cell->extensible) {
-        js_throw_type_error("Cannot define property " + key + ", object is not extensible");
+    // Not an array: check non-configurable own properties, sealed/frozen/extensible,
+    // and String wrapper own indices before defining the property.
+    if (cell) {
+        const auto entry = cell->properties.find(key);
+        if (entry != cell->properties.end() && !(entry->flags & PropertyMap::Configurable)) {
+            js_throw_type_error("Cannot redefine property: " + key);
+        }
+        const bool exists = object.has_own_property(key);
+        if (exists && (cell->sealed || cell->frozen)) {
+            js_throw_type_error("Cannot redefine property: " + key);
+        }
+        if (!exists && (!cell->extensible || cell->frozen || cell->sealed)) {
+            js_throw_type_error("Cannot define property " + key + ", object is not extensible");
+        }
+        if (cell->klass == ObjectClass::String && exists && entry == cell->properties.end()) {
+            js_throw_type_error("Cannot redefine property: " + key);
+        }
     }
     object.define_property(key, value,
                            static_cast<uint8_t>(PropertyMap::Enumerable | PropertyMap::Writable |
@@ -624,7 +685,8 @@ JsValue array_species_create(const JsValue& original, size_t length, const char*
     // limit of 2^32 - 1 places, and the RangeError comes before any
     // allocation. A species constructor of the script's is asked for a length
     // and may answer however it likes, so the limit is not applied to it.
-    if (!original.is_array()) {
+    if (!original.is_array() ||
+        (original.object_val && original.object_val->klass == ObjectClass::Arguments)) {
         array_result_length(length, method);
         return make_holey_array(length);
     }
@@ -642,17 +704,17 @@ JsValue array_species_create(const JsValue& original, size_t length, const char*
 }
 
 /// Fills an array a species constructor made: CreateDataPropertyOrThrow at
-/// every place that has a value, a hole left alone, then the length
-/// (§23.1.3.2 steps f–h and the same three steps in its relatives). A species
+/// every place that has a value, a hole left alone, then optionally the length
+/// (§23.1.3.2 steps f–h; `flat` and `flatMap` do not set `length`). A species
 /// constructor can hand back anything an object can be — a frozen array, an
 /// object with setters — and its refusals reach the script as type errors.
 JsValue fill_species_result(JsValue target, const std::vector<JsValue>& values,
-                            const std::vector<bool>& holes) {
+                            const std::vector<bool>& holes, bool set_length = true) {
     for (size_t i = 0; i < values.size(); ++i) {
         if (holes[i]) continue;
         create_data_property_or_throw(target, i, values[i]);
     }
-    set_length_or_throw(target, values.size());
+    if (set_length) set_length_or_throw(target, values.size());
     return target;
 }
 
@@ -686,7 +748,7 @@ JsValue require_callback(const JsValue& fn, const char* method) {
 
 thread_local std::vector<const JsObject*> t_joining;
 
-std::string join_array(const JsValue& array, const std::string& separator) {
+std::string join_array(const JsValue& array, size_t length, const std::string& separator) {
     const JsObject* cell = array.object_val;
     // An array that contains itself joins as an empty string instead of
     // recursing forever.
@@ -705,7 +767,6 @@ std::string join_array(const JsValue& array, const std::string& separator) {
         }
     } pop{cell};
 
-    const size_t length = length_of(array);
     // The places that are there, and nothing about the places that are not: a
     // hole joins as `undefined` does, which is empty, and there can be 2^53-1
     // of them. `{ length: 2**31 }` used to be a copy of every place first.
@@ -739,9 +800,7 @@ std::string join_array(const JsValue& array, const std::string& separator) {
         // already written, and the rest owe one each.
         size_t owed = length - place;
         if (place == 0) --owed;              // the leading place owes none
-        if (separator.empty()) {
-            out.append(owed, ',');
-        } else {
+        if (!separator.empty()) {
             for (size_t k = 0; k < owed; ++k) out += separator;
         }
     }
@@ -813,9 +872,11 @@ void sort_values(std::vector<JsValue>& items, std::vector<bool>& holes, const Js
 /// being flattened is skipped (it has no element to move); a hole of an inner
 /// array is a place of the result that is itself a hole — `flat` copies from
 /// the inner array, and copying a hole leaves one.
-void flatten_into(std::vector<JsValue>& out, std::vector<bool>& holes, const JsValue& array, double depth) {
+void flatten_into(std::vector<JsValue>& out, std::vector<bool>& holes, const JsValue& array,
+                  double depth, size_t known_length = std::numeric_limits<size_t>::max()) {
     js_check_stack();       // [[[[...]]]].flat(Infinity) recurses once per level
-    const size_t length = length_of(array);
+    const size_t length =
+        known_length == std::numeric_limits<size_t>::max() ? length_of(array) : known_length;
     // `flat` asks HasProperty: a place that is not there is neither flattened
     // nor an element, so a receiver with a huge `length` and no places costs
     // nothing (there used to be a copy of every place first).
@@ -823,8 +884,13 @@ void flatten_into(std::vector<JsValue>& out, std::vector<bool>& holes, const JsV
     for (size_t i : walk.indices) {
         if (!has_index_property(array, i)) continue;
         JsValue item = get_index(array, i);
-        if (depth >= 1 && item.is_array()) flatten_into(out, holes, item, depth - 1);
-        else { out.push_back(std::move(item)); holes.push_back(false); }
+        if (depth >= 1 && item.is_array() && item.object_val &&
+            item.object_val->klass != ObjectClass::Arguments) {
+            flatten_into(out, holes, item, depth - 1);
+        } else {
+            out.push_back(std::move(item));
+            holes.push_back(false);
+        }
     }
 }
 
@@ -914,6 +980,25 @@ void js_install_iterator_prototype(JsObject* proto, const char* tag) {
 
 void install_array_builtins(JsIntrinsics& realm) {
     JsObject* ap = realm.array_proto;
+
+    // Install Symbol.isConcatSpreadable on global Symbol object.
+    for (auto& [gname, gval] : realm.globals) {
+        if (gname == "Symbol") {
+            gval.define_property(
+                "isConcatSpreadable",
+                js_symbol_for_key(kSymbolIsConcatSpreadableKey, "Symbol.isConcatSpreadable"), 0);
+            break;
+        }
+    }
+    // Capture the intrinsic %Object.prototype.toString% in a GC-traced internal
+    // slot on Array.prototype so Array.prototype.toString works even if script
+    // deletes Object.prototype.toString.
+    if (realm.object_proto) {
+        if (auto it = realm.object_proto->properties.find("toString");
+            it != realm.object_proto->properties.end()) {
+            ap->properties.entry("%ObjProto_toString%").second = it->second;
+        }
+    }
 
     // %IteratorPrototype% carries @@iterator, constructor, @@toStringTag, and
     // the ES2025 iterator helpers; each kind's prototype sits between it and
@@ -1391,7 +1476,7 @@ void install_array_builtins(JsIntrinsics& realm) {
 
     // ---- Copying and slicing ----------------------------------------------
     js_define_method(ap, "slice", 2, [](Args args) {
-        JsValue source = receiver("slice");
+        JsValue source = this_object("slice");
         const size_t length = array_like_length(source, "slice");
         const size_t begin = relative_index(js_arg(args, 0), length, 0);
         const size_t end = relative_index(js_arg(args, 1), length, length);
@@ -1550,54 +1635,77 @@ void install_array_builtins(JsIntrinsics& realm) {
         return JsValue::make_array(copy);
     });
     js_define_method(ap, "concat", 1, [](Args args) {
-        JsValue source = receiver("concat");
-        std::vector<JsValue> values;
-        std::vector<bool> holes;
-        auto append_places = [&](const JsValue& from) {
-            const size_t length = array_like_length(from, "concat");
-            const IndexWalk walk = present_indices(from, length);
-            size_t next = 0;
-            for (size_t index : walk.indices) {
-                for (; next < index; ++next) { values.push_back(JsValue::make_undefined()); holes.push_back(true); }
-                values.push_back(get_index(from, index));
-                holes.push_back(false);
-                ++next;
-            }
-            // The places after the last one there is are holes too, and the
-            // result has them: `[0].length = 3` concatenates to a length of 3
-            // whose last two places are the holes they were (§23.1.3.2 step
-            // 5.b.iii — no definition, so no own property).
-            for (; next < length; ++next) { values.push_back(JsValue::make_undefined()); holes.push_back(true); }
-        };
-        append_places(source);
-        for (const auto& given : args) {
-            if (given.is_array()) append_places(given);
-            else { values.push_back(given); holes.push_back(false); }
-        }
-        // ArraySpeciesCreate(O, 0), and each element written into the result
-        // the species constructor made (§23.1.3.2 steps 5–9).
+        // §23.1.3.2 Array.prototype.concat ( ...items )
+        JsValue source = this_object("concat");
+        // Step 2: ArraySpeciesCreate(O, 0) runs before reading @@isConcatSpreadable.
         JsValue joined = array_species_create(source, 0, "concat");
-        return fill_species_result(joined, values, holes);
+        double n = 0;
+
+        auto is_concat_spreadable = [](const JsValue& value) -> bool {
+            if (!value.is_object_like()) return false;
+            JsValue spreadable = value.get_property(kSymbolIsConcatSpreadableKey);
+            if (!spreadable.is_undefined()) return spreadable.is_truthy();
+            return value.is_array() && value.object_val &&
+                   value.object_val->klass != ObjectClass::Arguments;
+        };
+
+        auto append_item = [&](const JsValue& item) {
+            if (!is_concat_spreadable(item)) {
+                if (n >= 9007199254740991.0) {
+                    js_throw_type_error("Array.prototype.concat: length exceeds 2^53 - 1");
+                }
+                create_data_property_or_throw(joined, static_cast<size_t>(n), item);
+                n += 1.0;
+                return;
+            }
+            const size_t len = length_of(item);
+            if (n + static_cast<double>(len) > 9007199254740991.0) {
+                js_throw_type_error("Array.prototype.concat: length exceeds 2^53 - 1");
+            }
+            const size_t base = static_cast<size_t>(n);
+            const bool fast_sparse =
+                len > 4096 &&
+                (!item.is_object_like() ||
+                 (!item.object_val->has_accessors && !prototype_holds_an_index(item)));
+            if (len > kMaxWalkedIndices || fast_sparse) {
+                const IndexWalk walk = present_indices(item, len);
+                for (size_t k : walk.indices) {
+                    if (!has_index_property(item, k)) continue;
+                    create_data_property_or_throw(joined, base + k, get_index(item, k));
+                }
+            } else {
+                for (size_t k = 0; k < len; ++k) {
+                    if (!has_index_property(item, k)) continue;
+                    create_data_property_or_throw(joined, base + k, get_index(item, k));
+                }
+            }
+            n += static_cast<double>(len);
+        };
+
+        append_item(source);
+        for (const auto& given : args) append_item(given);
+        set_length_or_throw(joined, static_cast<size_t>(n));
+        return joined;
     });
     js_define_method(ap, "join", 1, [](Args args) {
-        JsValue array = receiver("join");
+        JsValue array = this_object("join");
+        // §23.1.3.15 steps 2-3: LengthOfArrayLike(O) before ToString(separator).
+        const size_t length = length_of(array);
         std::string separator = js_arg(args, 0).is_undefined() ? "," : js_to_string(js_arg(args, 0));
-        return JsValue::make_string(join_array(array, separator));
+        return JsValue::make_string(join_array(array, length, separator));
     });
     // Array.prototype.toString is the standard's generic form: `join`, looked
-    // up **on this** by name, not this engine's join called directly. Without
-    // it an array fell through to Object.prototype.toString and
-    // `[1,2].toString()` was "[object Array]", which is why joining an array
-    // into itself was not the text the test262 cases expect.
+    // up **on this** by name, not this engine's join called directly.
     js_define_method(ap, "toString", 0, [](Args) {
-        JsValue array = self();
-        if (array.is_nullish()) {
-            js_throw_type_error("Array.prototype.toString called on null or undefined");
-        }
+        JsValue array = this_object("toString");
         JsValue join = array.get_property("join");
         if (!join.is_function()) {
-            // Object.prototype.toString's answer for this receiver, which is
-            // what the standard's fallback produces.
+            if (JsObject* ap_cell = JsIntrinsics::get().array_proto) {
+                if (auto it = ap_cell->properties.find("%ObjProto_toString%");
+                    it != ap_cell->properties.end() && it->second.is_function()) {
+                    return it->second.call_with_this(array, {});
+                }
+            }
             return JsValue::make_string(array.is_array() ? "[object Array]" : "[object Object]");
         }
         return join.call_with_this(array, {});
@@ -1612,7 +1720,7 @@ void install_array_builtins(JsIntrinsics& realm) {
     // `Number.prototype.toLocaleString = () => "X"` left `[1,2]` as "1,2"
     // and `[1,,3]` as "1,,3" (finding 196).
     js_define_method(ap, "toLocaleString", 0, [](Args) {
-        JsValue array = receiver("toLocaleString");
+        JsValue array = this_object("toLocaleString");
         const JsValue* primitive = js_wrapped_primitive(array);
         const JsValue object = (primitive && (primitive->type == JsType::String ||
                                               primitive->type == JsType::Number ||
@@ -1945,62 +2053,18 @@ void install_array_builtins(JsIntrinsics& realm) {
         for (size_t i = begin; i < end; ++i) set_place_or_throw(array, i, js_arg(args, 0));
         return array;
     });
-    js_define_method(ap, "copyWithin", 2, [](Args args) {
-        JsValue array = this_object("copyWithin");
-        if (!dense_readable(array)) {
-            // The standard's form, which reads every place it copies through
-            // Get and writes it through Set: the direction matters when the
-            // ranges overlap, and a place the object does not have is deleted
-            // at the target rather than written as `undefined`.
-            const size_t length = length_of(array);
-            size_t to = relative_index(js_arg(args, 0), length, 0);
-            size_t from = relative_index(js_arg(args, 1), length, 0);
-            const size_t final = args.size() > 2 ? relative_index(js_arg(args, 2), length, length)
-                                                 : length;
-            size_t count = std::min(final > from ? final - from : 0, length > to ? length - to : 0);
-            int direction = 1;
-            if (from < to && to < from + count) {
-                direction = -1;
-                from += count - 1;
-                to += count - 1;
-            }
-            while (count > 0) {
-                if (has_place(array, from)) set_place_or_throw(array, to, get_place(array, from));
-                else delete_place_or_throw(array, to);
-                if (direction > 0) { ++from; ++to; } else { --from; --to; }
-                --count;
-            }
-            return array;
-        }
-        auto& elements = elements_of(array);
-        size_t target = relative_index(js_arg(args, 0), elements.size(), 0);
-        size_t begin = relative_index(js_arg(args, 1), elements.size(), 0);
-        size_t end = relative_index(js_arg(args, 2), elements.size(), elements.size());
-        if (begin >= end || target >= elements.size()) return array;
-        std::vector<JsValue> chunk(elements.begin() + static_cast<std::ptrdiff_t>(begin),
-                                   elements.begin() + static_cast<std::ptrdiff_t>(end));
-        std::vector<bool> chunk_holes;
-        for (size_t i = begin; i < end; ++i) chunk_holes.push_back(array.is_array_hole(i));
-        for (size_t i = 0; i < chunk.size() && target + i < elements.size(); ++i) {
-            elements[target + i] = chunk[i];
-            // Copying a hole leaves a hole at the target (the standard calls
-            // DeletePropertyOrThrow for it).
-            if (chunk_holes[i]) array.set_array_hole(target + i);
-            else array.clear_array_hole(target + i);
-        }
-        return array;
-    });
     js_define_method(ap, "flat", 0, [](Args args) {
+        JsValue array = this_object("flat");
+        const size_t source_len = length_of(array);
         double depth = js_arg(args, 0).is_undefined() ? 1 : js_to_integer(js_to_number(js_arg(args, 0)));
-        JsValue array = receiver("flat");
         std::vector<JsValue> result;
         std::vector<bool> holes;
-        flatten_into(result, holes, array, depth);
-        // ArraySpeciesCreate(O, 0), one place per flattened element (§23.1.3.13).
-        return fill_species_result(array_species_create(array, 0, "flat"), result, holes);
+        flatten_into(result, holes, array, depth, source_len);
+        // ArraySpeciesCreate(O, 0), one place per flattened element (§23.1.3.12).
+        return fill_species_result(array_species_create(array, 0, "flat"), result, holes, false);
     });
     js_define_method(ap, "at", 1, [](Args args) {
-        JsValue array = receiver("at");
+        JsValue array = this_object("at");
         const size_t length = array_like_length(array, "at");
         // One index, counted from either end: the length is all that is needed,
         // so `{ length: 2**53 }` answers without a walk.
@@ -2011,10 +2075,11 @@ void install_array_builtins(JsIntrinsics& realm) {
     });
     // ---- Searching --------------------------------------------------------
     js_define_method(ap, "indexOf", 1, [](Args args) {
-        JsValue array = receiver("indexOf");
+        JsValue array = this_object("indexOf");
         const size_t length = array_like_length(array, "indexOf");
+        if (length == 0) return JsValue::make_number(-1);
         // indexOf asks HasProperty before it reads, so a hole is skipped. It
-        // starts from `fromIndex`, taken before the first question is asked.
+        // starts from `fromIndex`, taken after length == 0 check (§23.1.3.16).
         const size_t start = relative_index(js_arg(args, 1), length, 0);
         if (start >= length) return JsValue::make_number(-1);
         size_t found = length;
@@ -2027,7 +2092,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         return JsValue::make_number(found == length ? -1 : static_cast<double>(found));
     });
     js_define_method(ap, "lastIndexOf", 1, [](Args args) {
-        JsValue array = receiver("lastIndexOf");
+        JsValue array = this_object("lastIndexOf");
         const size_t length = array_like_length(array, "lastIndexOf");
         if (length == 0) return JsValue::make_number(-1);
         const double len = static_cast<double>(length);
@@ -2056,22 +2121,39 @@ void install_array_builtins(JsIntrinsics& realm) {
         // as `a[i]` does, so a hole is `undefined` to it. A place that is not
         // there and that nothing on the chain answers for is still `undefined`,
         // which one comparison covers for the whole run.
-        JsValue array = receiver("includes");
+        JsValue array = this_object("includes");
         const size_t length = array_like_length(array, "includes");
+        if (length == 0) return JsValue::make_boolean(false);
         const size_t start = relative_index(js_arg(args, 1), length, 0);
         if (start >= length) return JsValue::make_boolean(false);
         const bool sparse = array.is_array() && !array.object_val->has_accessors &&
                             !prototype_holds_an_index(array);
         for (size_t i = start; i < length; ++i) {
             if (sparse) {
-                // A real array with no accessor and no prototype index: a hole
-                // reads `undefined`, and past the elements so does every index.
                 const auto& elements = array.object_val->array_elements;
-                const JsValue item = i < elements.size() && !array.is_array_hole(i)
-                                         ? elements[i] : JsValue::make_undefined();
-                if (js_same_value_zero(item, js_arg(args, 0))) return JsValue::make_boolean(true);
-                if (i >= elements.size()) break;   // nothing more to read
-                continue;
+                if (i < elements.size()) {
+                    const bool has_prop_override =
+                        array.is_array_hole(i) && !array.object_val->properties.empty() &&
+                        array.object_val->properties.find(std::to_string(i)) !=
+                            array.object_val->properties.end();
+                    const JsValue item = has_prop_override
+                                             ? get_index(array, i)
+                                             : (!array.is_array_hole(i) ? elements[i]
+                                                                        : JsValue::make_undefined());
+                    if (js_same_value_zero(item, js_arg(args, 0))) return JsValue::make_boolean(true);
+                    continue;
+                }
+                // Past `elements.size()`: all missing places read `undefined`,
+                // while sparse indices in `properties` may hold other values.
+                if (js_arg(args, 0).is_undefined()) return JsValue::make_boolean(true);
+                const IndexWalk walk = present_indices(array, length);
+                for (size_t idx : walk.indices) {
+                    if (idx < i) continue;
+                    if (js_same_value_zero(get_index(array, idx), js_arg(args, 0))) {
+                        return JsValue::make_boolean(true);
+                    }
+                }
+                break;
             }
             // Read the place as `a[i]` does, one at a time: an index can be a
             // getter that throws, and `includes` must let it.
@@ -2086,7 +2168,7 @@ void install_array_builtins(JsIntrinsics& realm) {
     enum class Find { Value, Index };
     auto make_find = [](const char* name, bool from_end, Find what) {
         return [name, from_end, what](Args args) {
-            JsValue array = receiver(name);
+            JsValue array = this_object(name);
             const size_t length = array_like_length(array, name);
             JsValue callback = require_callback(js_arg(args, 0), name);
             const JsValue this_arg = js_arg(args, 1);
@@ -2120,7 +2202,7 @@ void install_array_builtins(JsIntrinsics& realm) {
             return what == Find::Value ? JsValue::make_undefined() : JsValue::make_number(-1);
         };
     };
-    js_define_method(ap, "find", 1, make_find("find", false, Find::Value));    js_define_method(ap, "find", 1, make_find("find", false, Find::Value));
+    js_define_method(ap, "find", 1, make_find("find", false, Find::Value));
     js_define_method(ap, "findIndex", 1, make_find("findIndex", false, Find::Index));
     js_define_method(ap, "findLast", 1, make_find("findLast", true, Find::Value));
     js_define_method(ap, "findLastIndex", 1, make_find("findLastIndex", true, Find::Index));
@@ -2130,7 +2212,7 @@ void install_array_builtins(JsIntrinsics& realm) {
     // plain property access, so it works on array-likes (strings, NodeLists,
     // arguments) and reports the receiver rather than a snapshot.
     js_define_method(ap, "forEach", 1, [](Args args) {
-        JsValue me = self();
+        JsValue me = this_object("forEach");
         const size_t length = array_like_length(me, "forEach");  // LengthOfArrayLike precedes IsCallable.
         JsValue callback = require_callback(js_arg(args, 0), "forEach");
         const JsValue this_arg = js_arg(args, 1);
@@ -2141,7 +2223,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         return JsValue::make_undefined();
     });
     js_define_method(ap, "map", 1, [](Args args) {
-        JsValue array = receiver("map");
+        JsValue array = this_object("map");
         const size_t length = array_like_length(array, "map");
         JsValue callback = require_callback(js_arg(args, 0), "map");
         const JsValue this_arg = js_arg(args, 1);
@@ -2161,7 +2243,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         return mapped;
     });
     js_define_method(ap, "filter", 1, [](Args args) {
-        JsValue array = receiver("filter");
+        JsValue array = this_object("filter");
         const size_t length = array_like_length(array, "filter");
         JsValue callback = require_callback(js_arg(args, 0), "filter");
         const JsValue this_arg = js_arg(args, 1);
@@ -2180,7 +2262,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         return kept;
     });
     js_define_method(ap, "flatMap", 1, [](Args args) {
-        JsValue array = receiver("flatMap");
+        JsValue array = this_object("flatMap");
         const size_t length = array_like_length(array, "flatMap");
         JsValue callback = require_callback(js_arg(args, 0), "flatMap");
         const JsValue this_arg = js_arg(args, 1);
@@ -2188,7 +2270,8 @@ void install_array_builtins(JsIntrinsics& realm) {
         std::vector<bool> holes;
         walk_present_indices(array, length, prototype_holds_an_index(array), [&](size_t i) {
             JsValue mapped = callback.call_with_this(this_arg, {get_index(array, i), JsValue::make_number(static_cast<double>(i)), array});
-            if (mapped.is_array()) {
+            if (mapped.is_array() && mapped.object_val &&
+                mapped.object_val->klass != ObjectClass::Arguments) {
                 const auto& inner = elements_of(mapped);
                 result.insert(result.end(), inner.begin(), inner.end());
                 for (size_t k = 0; k < inner.size(); ++k) holes.push_back(mapped.is_array_hole(k));
@@ -2200,10 +2283,10 @@ void install_array_builtins(JsIntrinsics& realm) {
         });
         // flatMap is a map that flattens one level, and its result is made the
         // same way: by the species constructor (§23.1.3.11 step 7).
-        return fill_species_result(array_species_create(array, 0, "flatMap"), result, holes);
+        return fill_species_result(array_species_create(array, 0, "flatMap"), result, holes, false);
     });
     js_define_method(ap, "some", 1, [](Args args) {
-        JsValue array = receiver("some");
+        JsValue array = this_object("some");
         const size_t length = array_like_length(array, "some");  // LengthOfArrayLike precedes IsCallable.
         JsValue callback = require_callback(js_arg(args, 0), "some");
         const JsValue this_arg = js_arg(args, 1);
@@ -2218,7 +2301,7 @@ void install_array_builtins(JsIntrinsics& realm) {
         return JsValue::make_boolean(answered);
     });
     js_define_method(ap, "every", 1, [](Args args) {
-        JsValue array = receiver("every");
+        JsValue array = this_object("every");
         const size_t length = array_like_length(array, "every");
         JsValue callback = require_callback(js_arg(args, 0), "every");
         const JsValue this_arg = js_arg(args, 1);
@@ -2234,7 +2317,7 @@ void install_array_builtins(JsIntrinsics& realm) {
     });
     auto make_reduce = [](const char* name, bool from_end) {
         return [name, from_end](Args args) {
-            JsValue array = receiver(name);
+            JsValue array = this_object(name);
             const size_t length = array_like_length(array, name);
             JsValue callback = require_callback(js_arg(args, 0), name);
             // reduce visits the places that are there, in order, and never
@@ -2311,10 +2394,9 @@ void install_array_builtins(JsIntrinsics& realm) {
     // shrinking array-like shortens the iteration — as the spec has it.
     auto make_array_iterator = [](Kind kind) {
         return [kind](Args) {
-            JsValue me = self();
-            if (me.is_nullish()) {
-                js_throw_type_error(std::string("Array.prototype.") + (kind == Kind::Keys ? "keys" : kind == Kind::Values ? "values" : "entries") + " called on null or undefined");
-            }
+            JsValue me = this_object(kind == Kind::Keys ? "keys"
+                                     : kind == Kind::Values ? "values"
+                                                            : "entries");
             auto index = std::make_shared<size_t>(0);
             return js_make_iterator([index, kind](const std::vector<JsValue>& roots, JsValue& value) {
                 const JsValue& receiver = roots.front();

@@ -111,11 +111,24 @@ ordinary-object clone or realm overhaul is attempted.
   and, after pushing,
   `make -j2 asan-suite SUITE=tests/suites/642-structured-clone-delayed-transfers.cpp`.
 
-Broader and canonical sanitizer measurements are recorded after completion.
-All generated probes, dependency installs, pinned source excerpts and logs
-remain in ignored `build/` paths. No shared expected answers, metrics, floors
-or suite counts are changed. Full local `make asan`, `make deep` and
-`make asan-unit` are not run; those full gates belong to CI.
+Measurements on implementation `465a8a1`:
+
+- `make -j1 test`: **666/666 engine suites**, **114/114 cross-origin checks**;
+  the focused plain suite also passes alone.
+- HTML tree construction **1,973/1,973**; JavaScript **1,153/1,158** with
+  everyday **90/90**; DOM **678/678**, everyday **68/68**. No crashes/timeouts.
+- URL **1,188/1,188**; XML **1,718/1,718** with 261 canonical forms.
+- WPT **9,570/9,824**, **zero unlisted failures**.
+- Corrected parse5 differential **6,000/6,000**; XML differential **4,000**
+  documents, **zero unexpected differences**, plus **3,000/3,000** round trips.
+- Render conformance, including canvas **45,016/45,016** checks.
+- Documentation/suite/number shape and whitespace checks pass.
+
+Canonical sanitizer, paired test262, isolated fuzz and cost measurements are
+recorded after completion. All generated probes, dependency installs, pinned
+source excerpts and logs remain in ignored `build/` paths. No shared expected
+answers, metrics, floors or suite counts are changed. Full local `make asan`,
+`make deep` and `make asan-unit` are not run; those full gates belong to CI.
 
 ## Still open
 

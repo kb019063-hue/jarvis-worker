@@ -1917,6 +1917,8 @@ was when the last watch ended.
 | | | | |
 | **`structuredClone` keeps the type of what it copies since Phase 252** ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
 | | | | |
+| **Same-agent structuredClone arrays lose length and own properties** ([task](docs/tasks/635-structured-clone-arrays-lose-length-and-properties.md)) | | | |
+| | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A built-in global is an own property of the global object since Phase 404** ([task](docs/tasks/a-built-in-global-is-an-own-property-of-the-global-object.md)) | | | |

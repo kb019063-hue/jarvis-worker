@@ -11,6 +11,8 @@ namespace litebird {
 struct Local {
     std::string name;
     int depth{-1};
+    bool is_predeclared{false};
+    bool is_const{false};
 };
 
 class BytecodeCompiler {
@@ -36,6 +38,11 @@ private:
     void end_scope();
 
     void add_local(const std::string& name);
+    /// Pre-allocates a switch lexical binding in TDZ at `m_scope_depth`.
+    void add_predeclared_local(const std::string& name, bool is_const);
+    void emit_local_get(int slot, const std::string& name);
+    void emit_local_set(int slot, const std::string& name);
+    void emit_function_value(const FunctionNode& node, const std::string* name_hint = nullptr);
     /// The BindingIdentifier case of a declarator: `var a = v`, including
     /// where the binding lives (a function's local slot, or the global
     /// object's property at the script level). Consumes the value on top of
@@ -105,7 +112,6 @@ private:
         int finalizer_depth{0};      ///< active finalizers when the loop was entered
         int inlined_finalizer_depth{0};
         int catch_depth{0};          ///< active catch handlers when the loop was entered
-        bool has_case_lexicals{false}; ///< switch has case-body lexical/fn declarations
     };
 
     std::shared_ptr<BytecodeFunction> m_function;
@@ -124,11 +130,12 @@ private:
     const VarDeclStmt* m_first_block_declaration{nullptr};
     int m_finalizer_depth{0};
     // Inlined return finalizers run with a pending return value on the stack.
-    // Keep track of switch contexts removed while unwinding: their skipped
-    // case locals make the compile-time stack size unreliable.
+    // Keep track of switch contexts removed while unwinding so nested
+    // array-catch shadow guards stay conservative inside switches.
     int m_inlined_finalizer_depth{0};
     int m_inlined_switch_depth{0};
-    int m_inlined_lexical_switch_depth{0};
+    // Switch case functions already hoisted on switch entry.
+    std::vector<const FunctionDeclStmt*> m_hoisted_switch_functions;
     // Active runtime handlers, outermost first. A null body denotes catch.
     // Loop depth orders the handlers and iterator closes on a return.
     struct ReturnHandler {

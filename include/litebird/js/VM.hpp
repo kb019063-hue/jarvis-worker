@@ -16,6 +16,25 @@ struct CallFrame {
     const BytecodeFunction* function{nullptr};
     const uint8_t* ip{nullptr};
     size_t slots_offset{0};
+    uint64_t tdz_bits[4]{};
+    uint64_t const_bits[4]{};
+
+    bool is_tdz(uint8_t slot) const {
+        return (tdz_bits[slot >> 6] & (uint64_t{1} << (slot & 63))) != 0;
+    }
+    bool is_const(uint8_t slot) const {
+        return (const_bits[slot >> 6] & (uint64_t{1} << (slot & 63))) != 0;
+    }
+    void set_tdz(uint8_t slot, bool value) {
+        const uint64_t mask = uint64_t{1} << (slot & 63);
+        if (value) tdz_bits[slot >> 6] |= mask;
+        else tdz_bits[slot >> 6] &= ~mask;
+    }
+    void set_const(uint8_t slot, bool value) {
+        const uint64_t mask = uint64_t{1} << (slot & 63);
+        if (value) const_bits[slot >> 6] |= mask;
+        else const_bits[slot >> 6] &= ~mask;
+    }
 };
 
 class VM {

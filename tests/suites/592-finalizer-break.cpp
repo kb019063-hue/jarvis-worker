@@ -33,13 +33,13 @@ TEST(the_bytecode_vm_jumps_from_a_finalizer_to_while) {
     agree("function f(){let a=1;while(true){{let x=2;let z=9;break}}let y=3;return a+y}f()", "4");
     agree("function f(){let n=0;while(n<3){let x=8;n++;continue}let y=4;return n+y}f()", "7");
     agree("function f(){let a=1;while(true){let x=2;try{throw 9}finally{break}}let y=3;return a+y}f()", "4");
-    // Live outer finalizer and non-while finalizer exits now agree;
-    // switch case lexicals and script expression completion remain refused.
+    // Live outer finalizer, non-while finalizer exits, and switch case lexicals
+    // now agree; script expression completion remains refused.
     agree("while(true){try{try{}finally{break}}finally{}}", "undefined");
     agree("for(var x of [1]){try{}finally{break}}", "undefined");
-    for (const char* source : {"while(true){try{1}finally{break}}",
-                               "function f(){let a=9;switch(2){case 1:let x=3;case 2:while(true){try{throw 1}finally{break}}}let z=4;return a+z}f()",
-                               "function f(){let a=9,n=0;while(n++<2){try{throw 1}finally{switch(2){case 1:let x=3;case 2:continue}}}let z=4;return a+z}f()"}) {
+    agree("function f(){let a=9;switch(2){case 1:let x=3;case 2:while(true){try{throw 1}finally{break}}}let z=4;return a+z}f()", "13");
+    agree("function f(){let a=9,n=0;while(n++<2){try{throw 1}finally{switch(2){case 1:let x=3;case 2:continue}}}let z=4;return a+z}f()", "13");
+    for (const char* source : {"while(true){try{1}finally{break}}"}) {
         TestPage page;
         bool refused = false;
         try { page.js.eval_bytecode(source); }

@@ -64,10 +64,22 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
             return offset + 2;
         }
         case OpCode::OpGetLocal:
-        case OpCode::OpSetLocal: {
+        case OpCode::OpSetLocal:
+        case OpCode::OpMarkTDZ:
+        case OpCode::OpInitLocal:
+        case OpCode::OpInitConstLocal: {
             uint8_t slot = code[offset + 1];
             os << " slot=" << (int)slot << "\n";
             return offset + 2;
+        }
+        case OpCode::OpGetLocalChecked:
+        case OpCode::OpSetLocalChecked: {
+            uint8_t slot = code[offset + 1];
+            uint8_t const_idx = code[offset + 2];
+            os << " slot=" << (int)slot << " '"
+               << terminal_safe(js_output_text(constants[const_idx].to_string()))
+               << "' (idx=" << (int)const_idx << ")\n";
+            return offset + 3;
         }
         case OpCode::OpJump:
         case OpCode::OpTry:

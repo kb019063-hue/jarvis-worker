@@ -624,6 +624,47 @@ JsValue VM::run(size_t stop_depth) {
                 m_stack[frame->slots_offset + slot] = peek(0);
                 break;
             }
+            case OpCode::OpGetLocalChecked: {
+                uint8_t slot = read_byte();
+                const std::string name = read_constant().string_val.str();
+                if (frame->is_tdz(slot)) {
+                    js_throw_error(JsErrorKind::ReferenceError,
+                                   "Cannot access '" + name + "' before initialization");
+                }
+                push(m_stack[frame->slots_offset + slot]);
+                break;
+            }
+            case OpCode::OpSetLocalChecked: {
+                uint8_t slot = read_byte();
+                const std::string name = read_constant().string_val.str();
+                if (frame->is_tdz(slot)) {
+                    js_throw_error(JsErrorKind::ReferenceError,
+                                   "Cannot access '" + name + "' before initialization");
+                }
+                if (frame->is_const(slot)) {
+                    js_throw_type_error("Assignment to constant variable.");
+                }
+                m_stack[frame->slots_offset + slot] = peek(0);
+                break;
+            }
+            case OpCode::OpMarkTDZ: {
+                uint8_t slot = read_byte();
+                frame->set_tdz(slot, true);
+                frame->set_const(slot, false);
+                break;
+            }
+            case OpCode::OpInitLocal: {
+                uint8_t slot = read_byte();
+                frame->set_tdz(slot, false);
+                frame->set_const(slot, false);
+                break;
+            }
+            case OpCode::OpInitConstLocal: {
+                uint8_t slot = read_byte();
+                frame->set_tdz(slot, false);
+                frame->set_const(slot, true);
+                break;
+            }
             case OpCode::OpGetGlobal: {
                 const std::string name = read_constant().string_val.str();
                 auto it = m_globals.find(name);

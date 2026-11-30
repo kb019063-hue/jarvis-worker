@@ -35,6 +35,15 @@
 #                                        run on main, and the tree to reach is $STATE/lot.asis.
 #                                        6, and nothing merged: GitHub refuses one of them (a rule
 #                                        the person set on main)
+#   tools/watch/watch.sh between COMMIT [TO]   what was merged into main since COMMIT (the merge that
+#                                        ended the last watch) and up to TO (main as it is), by
+#                                        whoever merged it. Asked when a watch begins, before its
+#                                        first landing: for each merge, was main in the head, is the
+#                                        merge's tree the head's, did every job pass on the head. A
+#                                        line that begins !! for each that was not so, with what
+#                                        main's own run said of it. 1 when there is one. (A lot's
+#                                        members are such merges by design: main has the lot's tree
+#                                        after the last of them, not after each.)
 #   tools/watch/watch.sh endcheck N      after the last landing, before #N (the watch's own pull request)
 #                                        is made ready and its text written: is it what its merge is
 #                                        to put on main? The branch on GitHub is the lot's head; main
@@ -686,6 +695,35 @@ rehead)
   else
     echo "main and the heads as they are now give another tree than the lot's:$moved"; exit 7
   fi ;;
+
+between)
+  # With no watch on, each agent merges its own pull request when
+  # `check_pr.py merge N` says "ready": main in the head, every job passed on
+  # that commit. Nothing but that command asks, and GitHub's rule wants the
+  # two checks on the head and no more (it cannot want main in the branch: a
+  # lot of several pull requests could not land). So the landing session
+  # reads, at the start of a watch, what was merged since the last one. It
+  # did so with a line of shell that it wrote anew each time. On 30 November
+  # 2026 that line showed #590, merged 31 commits behind main on a run three
+  # hours old: a tree no run had passed on, which main's own run then passed.
+  since="${1:-}"; [ -n "$since" ] || { echo "between COMMIT [TO]: the merge on main that ended the last watch"; exit 9; }
+  timeout 60 git fetch -q origin main || { echo "between: main could not be fetched"; exit 9; }
+  bad=0
+  for m in $(git log --first-parent --reverse --format=%H "$since..${2:-origin/main}"); do
+    p1="$(git rev-parse "$m^1")"; p2="$(git rev-parse -q --verify "$m^2")"
+    what="$(git log -1 --format=%s "$m" | grep -o '#[0-9]*' | head -1) $(git log -1 --format=%cd --date=format:'%d %H:%M' "$m")"
+    [ -n "$p2" ] || { echo "!! ${m:0:7} $what: a commit straight on main, no merge: $(git log -1 --format=%s "$m" | cut -c1-70)"; bad=1; continue; }
+    runs="$(runs_of "$p2")"; why=""
+    git merge-base --is-ancestor "$p1" "$p2" || why="main was not in the head ($(git rev-list --count "$p2..$p1") commits behind)"
+    [ "$(git rev-parse "$m^{tree}")" = "$(git rev-parse "$p2^{tree}")" ] || why="${why:+$why; }the merge's tree is not the head's"
+    case "$runs" in *failure*|*timed_out*|*cancelled*|*in_progress*|*queued*|"") why="${why:+$why; }on the head: ${runs:-no check runs}" ;; esac
+    if [ -n "$why" ]; then
+      echo "!! $what ${p2:0:7}: $why. main's own run on ${m:0:7}: $(runs_of "$m")"; bad=1
+    else
+      echo "ok $what ${p2:0:7}: main in the head, the merge's tree is the head's; $runs"
+    fi
+  done
+  exit $bad ;;
 
 endcheck)
   # The checks of the end of a watch, in one place. Until 29 November 2026

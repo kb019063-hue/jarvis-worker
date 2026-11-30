@@ -680,6 +680,18 @@ def next_pair() -> str:
             "(AGENTS.md, \"Before starting\", point 2)")
 
 
+# Said to every agent where its work begins: by the list of claims, and by
+# `claim N`. AGENTS.md told agents to run every check in the sandbox before a
+# push, `make asan` and `make deep` among them, and a chat that has read that
+# goes on doing it; these two commands are what it runs at the start of each
+# task, from a checkout of main as it is then. By 30 November 2026 a second
+# sandbox had stopped answering for good after its agent had run the deep
+# checks in it, with the work of #554 inside ("The sandbox", in AGENTS.md).
+NOT_IN_A_SANDBOX = ("`make asan` and `make deep` are CI's, and are not run in a sandbox: it has not the memory for them, and two "
+                    "sandboxes have been lost with the work in them. Run your own suite in the sanitizer build, alone, and push "
+                    "before you do (AGENTS.md, \"What done means\")")
+
+
 def old_next_pair() -> str:
     """'Phase P, finding F': the next free pair, as the allocator gives it.
 
@@ -1078,6 +1090,7 @@ def show_claims() -> int:
         if NOT_A_CLAIM_RE.match(pr["title"]):
             print(f"\n#{pr['number']}  not a claim: {pr['title'][:100]}")
     print(f"\nnumbers: {next_pair()}")
+    print(f"checks: {NOT_IN_A_SANDBOX}")
     broken = main_run_note()
     if broken:
         print(f"\n!! {broken}")
@@ -1169,6 +1182,7 @@ def check_claim(number: int) -> int:
     not_a_draft = draft_note(number, its["title"], bool(its.get("isDraft")))
     for kind, text in claim_end(number, numbers_of(mine), report.failed, not_a_draft, next_pair):
         getattr(report, kind)(text)
+    report.note(NOT_IN_A_SANDBOX)
     broken = main_run_note()
     if broken:
         report.note(f"!! {broken}")

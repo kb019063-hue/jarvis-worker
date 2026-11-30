@@ -74,7 +74,42 @@ python3 tools/conformance/run_test262.py built-ins/JSON \
 
 ## Broader verification and scope
 
-Results are recorded here once complete. Source-map allocation costs and
-unrelated reviver traversal/property descriptor limitations remain outside
-this one-comparison change. No floors, expected answers, shared suite counts
-or metrics are edited.
+- `make test`: **628/628 engine suites**, **114/114 cross-origin checks**.
+- HTML tree construction **1,973/1,973**; JavaScript **1,153/1,158**, everyday
+  **90/90**, with zero crashes/timeouts; DOM **678/678**, everyday **68/68**.
+- URL **1,188/1,188**; XML **1,718/1,718**, including 261 canonical forms.
+- WPT **9,570/9,824**, zero unlisted failures.
+- Tree differential **4,500/4,500** corrected parse5 comparisons agree;
+  XML differential 4,000 documents, zero unexpected differences, and
+  round-trip **3,000/3,000** trees.
+- Render conformance including canvas **45,016/45,016** checks.
+- Media mutation fuzz **2,400** cases, colour **5,009** inputs, Brotli
+  **53 valid / 49 bomb-cap / six invalid / 2,000 mutations**, all clean.
+- Documentation/suite shape, `make check-numbers` and `git diff --check` pass.
+
+Source-map allocation costs and unrelated reviver traversal/property
+creation behavior remain outside this one-comparison change. No floors,
+expected answers, shared suite counts or metrics are edited.
+
+- Canonical `make asan-build` (`-O1 -g`, ASan/UBSan): focused probe
+  **62/62**; JSON test262 **140/166**, every status identical to the fixed
+  plain binary, with no sanitizer diagnostics. Leak detection is disabled
+  by the repository convention (`ASAN_OPTIONS=detect_leaks=0`).
+- Parser mutation fuzz **400**, pipeline **400** runs, XML **1,927** original
+  documents plus **600** mutations: zero findings. These three scripts were
+  explicitly run with `--binary build/litebird` while the canonical sanitizer
+  engine was building; this is **plain-build coverage**, not a claim that
+  the default sanitizer-backed `make fuzz` aggregate was run locally.
+
+The sandbox has 4 GB RAM. Full local `make asan` / `make deep` aggregates
+are **not claimed**: earlier sessions exhausted memory on the sanitizer
+deep unit suite. Full sanitizer/deep/fuzz CI must pass before landing.
+Sanitizer compilation was paused during the plain unit build, then resumed
+with two compilers after all unit suites passed. No check failure was hidden
+by the pause.
+
+Reproduce the sanitizer probe with `make -j1 asan-build`, then
+`ASAN_OPTIONS=detect_leaks=0 build-asan/litebird --run-js "$(cat build/600-probe.js)"`;
+run the JSON test262 command with `--binary asan=build-asan/litebird` under
+the same environment setting. Generated binaries, inputs and logs remain
+under ignored build directories.

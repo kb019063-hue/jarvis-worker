@@ -69,6 +69,27 @@ that was there still stands between the new row and the next task.
                                    one of those; the others wait for a later
                                    watch. The landing session runs this at
                                    the end of a watch, before `--write`.
+    check_rows.py --split          move the text of each row into a file of
+                                   its own, docs/tasks/NAME.md, and leave the
+                                   row as its title and a link to that file;
+                                   `--except` and `--keep-clear-of` as above.
+                                   On 30 November 2026 AGENTS.md was 389 KB
+                                   and 270 of them were these rows, 82 of
+                                   them, the longest 18 KB: more than the
+                                   256 KB a reader of files gives back whole,
+                                   so an agent that read the file had its
+                                   head and its tail and not its middle. A
+                                   row is one line of a table, and a task's
+                                   text is paragraphs: in a file two pull
+                                   requests can change two of them. A row
+                                   stays as it is while an open pull request
+                                   holds it or a row that touches it: that
+                                   pull request is rewriting the line. The
+                                   landing session runs this at the end of a
+                                   watch, after `--move-done`.
+    check_rows.py --unsplit NAME   print the row a file of docs/tasks/ was
+                                   made from, to the letter: what `--split`
+                                   did can be read back
     check_rows.py --self-test
 """
 
@@ -99,6 +120,13 @@ one here as it does in the table.
 | Task | Files | Described in | Note |
 | :--- | :--- | :--- | :--- |
 """
+
+TASKS = "docs/tasks"
+#: What a row may weigh once its text is in a file: its title, the link, and
+#: the words that say it is done, with their two links.
+ROW_LIMIT = 700
+CELLS = ("Task", "Files", "Described in", "Note")
+_FILE = re.compile(r"\(\[task\]\((" + TASKS + r"/[A-Za-z0-9._-]+\.md)\)\)")
 
 _EMPTY = re.compile(r"^\|(\s*\|)+\s*$")
 _DELIMITER = re.compile(r"^\|(\s*:?-{3,}:?\s*\|)+\s*$")
@@ -261,6 +289,142 @@ def title_of(row: str) -> str | None:
     return found.group(1).strip() if found else None
 
 
+def cells_of(line: str) -> list[str]:
+    """The cells of one row. A `|` inside a code span, or after a backslash,
+    is text. (tools/tasks.py reads a row the same way.)"""
+    out, cell, in_code, i = [], [], False, 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "\\" and i + 1 < len(line) and line[i + 1] == "|":
+            cell.append("\\|")
+            i += 2
+            continue
+        if ch == "`":
+            in_code = not in_code
+        if ch == "|" and not in_code:
+            out.append("".join(cell).strip())
+            cell = []
+        else:
+            cell.append(ch)
+        i += 1
+    out.append("".join(cell).strip())
+    return out[1:-1] if len(out) >= 2 else out
+
+
+def task_file(row: str) -> str | None:
+    """The file a row's text is in, when it has been moved to one: the row
+    says `([task](docs/tasks/NAME.md))`."""
+    found = _FILE.search(row)
+    return found.group(1) if found else None
+
+
+def name_for(title: str, taken: set[str]) -> str:
+    """A file name for a task: the words of its title, small, with dashes,
+    60 letters at most, and a number at the end when the name is taken."""
+    words = re.sub(r"[^a-z0-9]+", "-", plain(title)).strip("-") or "task"
+    if len(words) > 60:
+        words = words[:60].rsplit("-", 1)[0]
+    name, n = words, 1
+    while f"{name}.md" in taken:
+        n += 1
+        name = f"{words}-{n}"
+    return f"{name}.md"
+
+
+def paragraphs(cell: str) -> list[str]:
+    """A cell as paragraphs: cut where a sentence has ended and the next one
+    begins in bold (`... landed. **Still open:** ...`), outside a code span.
+    The space at the cut is all that goes: the paragraphs joined by one space
+    are the cell again."""
+    out, start, in_code = [], 0, False
+    for i, ch in enumerate(cell):
+        if ch == "`":
+            in_code = not in_code
+        elif (ch == " " and not in_code and i >= 1 and cell[i - 1] == "." and cell.startswith("**", i + 1)
+              and i + 3 < len(cell) and not cell[i + 3].isspace() and i > start):
+            out.append(cell[start:i])
+            start = i + 1
+    out.append(cell[start:])
+    return out
+
+
+def as_file(row: str) -> str | None:
+    """The text of the file for a row: its title as a heading, the first cell
+    as paragraphs, and each other cell under its name. None for a row that
+    is not four cells with a title in bold: such a row is left as it is."""
+    title, parts = title_of(row), cells_of(row)
+    if title is None or len(parts) != 4 or any(part.startswith("## ") for part in parts):
+        return None
+    out = [f"# {title}", ""]
+    for paragraph in paragraphs(parts[0]):
+        out += [paragraph, ""]
+    for name, part in zip(CELLS[1:], parts[1:]):
+        if part:
+            out += [f"## {name}", "", part, ""]
+    return "\n".join(out)
+
+
+def as_row(text: str) -> str | None:
+    """The row a file was made from: `as_file` read back. It is the row to
+    the letter, written `| a | b | c | d |`: one space on each side of a
+    bar, which is all a row written `a.| b` or `| |` loses."""
+    lines = text.split("\n")
+    if not lines or not lines[0].startswith("# "):
+        return None
+    parts: dict[str, list[str]] = {name: [] for name in CELLS}
+    name = CELLS[0]
+    for line in lines[1:]:
+        if line.startswith("## ") and line[3:] in CELLS[1:]:
+            name = line[3:]
+        elif line.strip():
+            parts[name].append(line)
+    return "| " + " | ".join(" ".join(parts[name]) for name in CELLS) + " |"
+
+
+def short_row(row: str, path: str) -> str:
+    """The row that stays in the table: its title, struck through when the
+    row's is, and where its text is."""
+    mark = "~~" if is_done_row(row) else ""
+    return f"| {mark}**{title_of(row)}**{mark} ([task]({path})) | | | |"
+
+
+def split(lines: list[str], held: set[int] | None = None,
+          taken: set[str] | None = None) -> tuple[list[str], dict[str, str], int, list[int]]:
+    """The lines with each row's text moved out, the files to write (path:
+    text), how many rows stay because a pull request holds them or a row
+    that touches them, and the rows that stay because they could not be read
+    as four cells (a bar in their text that is not in a code span and has no
+    backslash before it: the landing session mends such a row by hand when
+    no pull request holds it).
+
+    A row that has its file already, a finished row (`--move-done` takes
+    those, whole) and an empty row are not looked at.
+    """
+    span = table_span(lines)
+    if span is None:
+        return lines, {}, 0, []
+    first, end = span
+    held, taken = held or set(), set(taken or ())
+    out, files, left, odd = list(lines), {}, 0, []
+    for i in range(first, end):
+        row = lines[i]
+        if is_empty_row(row) or is_done_row(row) or task_file(row):
+            continue
+        beside = {j for j in (i - 1, i + 1) if first <= j < end and not is_empty_row(lines[j])}
+        if i in held or beside & held:
+            left += 1
+            continue
+        text = as_file(row)
+        if text is None or as_row(text) != "| " + " | ".join(cells_of(row)) + " |":
+            odd.append(i)
+            continue
+        name = name_for(title_of(row) or "", taken)
+        taken.add(name)
+        files[f"{TASKS}/{name}"] = text
+        out[i] = short_row(row, f"{TASKS}/{name}")
+    return out, files, left, odd
+
+
 def plain(text: str) -> str:
     """Words only: no backticks, quotes, asterisks or tildes, one space
     between words, small letters."""
@@ -288,6 +452,14 @@ def rows_named(tasks: list[str], lines: list[str]) -> set[int]:
     return held
 
 
+def text_of(row: str) -> str:
+    """The text of a row's file, when the row has one and the file is here."""
+    path = task_file(row)
+    if path is None or not (ROOT / path).is_file():
+        return ""
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
 def rows_like(tasks: list[str], lines: list[str]) -> set[int]:
     """Indexes of the rows a `Task:` line is most probably about when it
     names none: for each line, the three rows that share the most of its
@@ -306,7 +478,7 @@ def rows_like(tasks: list[str], lines: list[str]) -> set[int]:
     def words(text: str) -> set[str]:
         return set(re.findall(r"[a-z0-9][a-z0-9-]{4,}", plain(text)))
 
-    rows = {i: words(lines[i]) for i in range(*span) if not is_empty_row(lines[i])}
+    rows = {i: words(lines[i] + " " + text_of(lines[i])) for i in range(*span) if not is_empty_row(lines[i])}
     seen: dict[str, int] = {}
     for mine in rows.values():
         for word in mine:
@@ -351,8 +523,11 @@ def rows_a_ref_holds(ref: str, lines: list[str]) -> set[int]:
     base = _git("merge-base", "HEAD", ref).strip()
     old = _git("show", f"{base}:{DOCUMENT}").split("\n")
     wanted = lines_changed(old, _git("diff", "--unified=0", base, ref, "--", DOCUMENT))
+    # A row whose text is in a file is held by the pull request that changes
+    # the file: it is at work on that task, and strikes the row when it is done.
+    files = set(_git("diff", "--name-only", base, ref, "--", TASKS).split())
     return {i for i, line in enumerate(lines)
-            if line in wanted and line.startswith("|") and not is_empty_row(line)}
+            if line.startswith("|") and not is_empty_row(line) and (line in wanted or task_file(line) in files)}
 
 
 def open_pull_requests() -> list[dict]:
@@ -397,6 +572,9 @@ def self_test() -> int:
     done = head + [a, EMPTY_ROW, b, EMPTY_ROW, c]
     d2 = "| ~~**Another that is finished**~~ **Done in Phase 9** | f | d | n |"
     old = ["one", "two", "three", "four", "five"]
+    long_cell = "**A long first task.** It did this. **Still open:** the `x | y` rest."
+    long_row = f"| {long_cell} | `src/a.cpp` |  | a note |"
+    c_row = "| **The third of the tasks** words | f | d | n |"
     checks: list[tuple[str, object, object]] = [
         ("an empty row is pipes and spaces", is_empty_row("| | | | |"), True),
         ("and may be written tight", is_empty_row("||||"), True),
@@ -460,6 +638,50 @@ def self_test() -> int:
          archived("", [b]), (ARCHIVE_HEAD + b + "\n", 1)),
         ("...and a row that stands there already is not put there twice",
          archived(ARCHIVE_HEAD + b + "\n", [b, d2]), (ARCHIVE_HEAD + b + "\n" + d2 + "\n", 1)),
+        ("a row's cells are read with a bar in a code span, or after a backslash, as text",
+         cells_of("| **A** `x | y` and \\| | `f` | | n |"), ["**A** `x | y` and \\|", "`f`", "", "n"]),
+        ("a cell is cut into paragraphs where a sentence ends and the next begins in bold",
+         paragraphs("**A task.** It did this. **Phase 7** did that (`a. **b**` is code). **Still open:** the rest."),
+         ["**A task.** It did this.", "**Phase 7** did that (`a. **b**` is code).", "**Still open:** the rest."]),
+        ("...and nowhere else: not after a colon, not before words that are not bold",
+         paragraphs("**A task**: two things: **one** and two. Then three."), ["**A task**: two things: **one** and two. Then three."]),
+        ("the paragraphs joined by a space are the cell", " ".join(paragraphs(long_cell)), long_cell),
+        ("a row becomes a file: the title, the paragraphs, the other cells under their names", as_file(long_row),
+         "# A long first task.\n\n**A long first task.** It did this.\n\n**Still open:** the `x | y` rest.\n\n"
+         "## Files\n\n`src/a.cpp`\n\n## Note\n\na note\n"),
+        ("...and the file read back is the row, to the letter", as_row(as_file(long_row) or ""), long_row),
+        ("a row written tight is read back with a space on each side of its bars",
+         as_row(as_file("| **A long first task.** x.|f| | n |") or ""), "| **A long first task.** x. | f |  | n |"),
+        ("a row without a title in bold is not made a file, nor one of three cells",
+         [as_file("| A long first task | f | d | n |"), as_file("| **A long first task.** | f | d |")], [None, None]),
+        ("a file that is not such a file is no row", as_row("Words.\n"), None),
+        ("a name is the title's words, small, with dashes", name_for("**`with`** statements are a parse error.", set()),
+         "with-statements-are-a-parse-error.md"),
+        ("...cut at a word when it is long", name_for("a " + "word " * 30, set()), "a-" + "-".join(["word"] * 11) + ".md"),
+        ("...and numbered when it is taken", name_for("A task", {"a-task.md", "a-task-2.md"}), "a-task-3.md"),
+        ("the row that stays is its title and the link", short_row(long_row, "docs/tasks/a-long-first-task.md"),
+         "| **A long first task.** ([task](docs/tasks/a-long-first-task.md)) | | | |"),
+        ("...struck through when the row is",
+         short_row("| ~~**A long first task.**~~ **Done in Phase 9**: all of it. | f | d | n |", "docs/tasks/a-long-first-task.md"),
+         "| ~~**A long first task.**~~ ([task](docs/tasks/a-long-first-task.md)) | | | |"),
+        ("a file with no table has nothing to move", split(["# Rules", "", "words"]), (["# Rules", "", "words"], {}, 0, [])),
+        ("...which is where its file is read from", task_file(short_row(long_row, "docs/tasks/a-long-first-task.md")),
+         "docs/tasks/a-long-first-task.md"),
+        ("a row with no such link has no file", task_file(long_row), None),
+        ("splitting moves each row's text out and leaves the finished and the empty rows",
+         split(head + [long_row, EMPTY_ROW, b, EMPTY_ROW, c_row])[:1] + tuple(split(head + [long_row, EMPTY_ROW, b, EMPTY_ROW, c_row])[2:]),
+         (head + ["| **A long first task.** ([task](docs/tasks/a-long-first-task.md)) | | | |", EMPTY_ROW, b, EMPTY_ROW,
+                  "| **The third of the tasks** ([task](docs/tasks/the-third-of-the-tasks.md)) | | | |"], 0, [])),
+        ("...into files named by the titles", sorted(split(head + [long_row, EMPTY_ROW, c_row])[1]),
+         ["docs/tasks/a-long-first-task.md", "docs/tasks/the-third-of-the-tasks.md"]),
+        ("a row that a pull request holds stays as it is", split(head + [long_row, EMPTY_ROW, c_row], {8})[0::2],
+         (head + [long_row, EMPTY_ROW, "| **The third of the tasks** ([task](docs/tasks/the-third-of-the-tasks.md)) | | | |"], 1)),
+        ("...and so does a row that touches a held one", split(head + [long_row, c_row], {8})[0::2], (head + [long_row, c_row], 2)),
+        ("a row that has its file is not split again",
+         split(split(head + [long_row, EMPTY_ROW, c_row])[0]), (split(head + [long_row, EMPTY_ROW, c_row])[0], {}, 0, [])),
+        ("a name that a file has already is not given twice",
+         sorted(split(head + [long_row], taken={"a-long-first-task.md"})[1]), ["docs/tasks/a-long-first-task-2.md"]),
+        ("a row that cannot be read as four cells is named and left", split(head + ["| **A long first task.** | f | d |"])[2:], (0, [8])),
     ]
     failed = 0
     for what, got, want in checks:
@@ -481,7 +703,15 @@ def main(arguments: list[str]) -> int:
         print(report(lines) or f"  note  {DOCUMENT}: no empty row stands between the rows of \"Open tasks\": "
                                f"a tree from before 24 November 2026 (tools/ci/check_rows.py --write)")
         return 0
-    if arguments[0] not in ("--write", "--move-done"):
+    if arguments[0] == "--unsplit" and len(arguments) == 2:
+        name = arguments[1] if arguments[1].endswith(".md") else arguments[1] + ".md"
+        target = ROOT / (name if "/" in name else f"{TASKS}/{name}")
+        row = as_row(target.read_text(encoding="utf-8")) if target.is_file() else None
+        if row is None:
+            sys.exit(f"{arguments[1]} is not a file that --split made")
+        print(row)
+        return 0
+    if arguments[0] not in ("--write", "--move-done", "--split"):
         sys.exit(__doc__)
     rest = arguments[1:]
     lines, joined = mended(lines)
@@ -516,6 +746,21 @@ def main(arguments: list[str]) -> int:
             path.write_text("\n".join(out), encoding="utf-8")
         print(f"check_rows: {len(rows)} finished row(s) moved out of the table, {put} of them put into {ARCHIVE}; "
               f"{left} left where they are, in or beside a row that an open pull request holds")
+        return 0
+    if arguments[0] == "--split":
+        folder = ROOT / TASKS
+        taken = {entry.name for entry in folder.iterdir()} if folder.is_dir() else set()
+        out, files, left, odd = split(lines, held, taken)
+        for name, text in files.items():
+            (ROOT / name).parent.mkdir(parents=True, exist_ok=True)
+            (ROOT / name).write_text(text, encoding="utf-8")
+        if files or joined:
+            path.write_text("\n".join(out), encoding="utf-8")
+        for i in odd:
+            print(f"  not four cells: line {i + 1}, {len(cells_of(lines[i]))} cells: {(title_of(lines[i]) or lines[i][2:40])[:60]}")
+        print(f"check_rows: the text of {len(files)} row(s) moved to files of {TASKS}/; {left} left as they are, "
+              f"in or beside a row that an open pull request holds" + (f"; {len(odd)} that could not be read as a row "
+                                                                         f"of four cells left as they are" if odd else ""))
         return 0
     out, added, left = separated(lines, held)
     if added or joined:

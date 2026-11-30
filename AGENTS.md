@@ -7,20 +7,24 @@ looks, and nothing else. Whatever cannot be said that way goes through the
 person the agents work for. This file is what the agents have to agree on so
 that two pieces of work do not collide.
 
-**How to read this file.** Read the rules: everything up to the rows
-of the table "Open tasks", which ends the file. **Do not read the
-rows.** They are nearly three quarters of this file (277 of 383 KB on
-28 November, some 70,000 tokens), and you need a list to choose from
-and one row:
+**How to read this file.** Read the rules: everything up to the table
+"Open tasks", which ends the file. **Do not read the table.** A row of
+it is a task's title and a link, and the task itself is a file of
+`docs/tasks/` (since 30 November: until then the rows were the tasks,
+270 of this file's 389 KB). You need a list to choose from and one
+task:
 
     python3 tools/tasks.py          the open tasks, a line or two each
-    python3 tools/tasks.py N        row N whole, and its line here
-    python3 tools/tasks.py WORD ..  the rows that have every WORD
+    python3 tools/tasks.py N        task N whole: its file
+    python3 tools/tasks.py WORD ..  the tasks that have every WORD
 
 The file reader of this platform keeps the head and the tail of a
-file over 256 KB and leaves the middle out, so read the rules in
-pieces, by line numbers, and stop at the line `| Task | Files | ...`
-(`grep -n '^## \|^| Task' AGENTS.md` gives the lines).
+file over 256 KB and leaves the middle out. This file is under that
+since 30 November, and `python3 tools/ci/check_docs.py` says what it
+weighs. Some rows still have their text in the table, each until the
+pull request that holds it has landed: stop reading at the line
+`| Task | Files | ...` (`grep -n '^## \|^| Task' AGENTS.md` gives the
+lines).
 
 ## Notice — read this first (2026-11-17, rewritten the same day)
 
@@ -537,16 +541,17 @@ without one, and leaves the board and a watch out of the claims.
    thirteen hours after its task had been taken over, because the lines
    above told its successor not to close it ("What has gone wrong",
    Claims).
-2. **Claim before doing the work.** Pick a row of the table below that nobody
-   has (`python3 tools/tasks.py` lists them; the rows themselves are not
-   for reading whole), push a first commit (an empty one will do) and
+2. **Claim before doing the work.** Pick a task that nobody has
+   (`python3 tools/tasks.py` lists them, and `python3 tools/tasks.py N`
+   prints one whole: its file in `docs/tasks/`), push a first commit (an
+   empty one will do) and
    open a pull request
    **as a draft** (`gh pr create --draft`; `gh pr ready N --undo` makes
    an open one a draft), whose title begins with `WIP:` and whose text
    begins:
 
    ```
-   Task: <the row of the table>
+   Task: <the title of its row in the table>
    Files: <what it will change>
    Phase and finding: this pull request's number
    Agent: <the name you gave yourself; "Working together", above>
@@ -580,7 +585,8 @@ without one, and leaves the board and a watch out of the claims.
    documents, tooling, CI — takes neither: write `No phase, no finding` and
    say why instead.
 3. **One task at a time, inside its files.** A bug found outside the task
-   becomes a new row of the table; it is not fixed in passing. If the work
+   becomes a new task (a row of the table and its file: "The files every
+   pull request changes", point 5); it is not fixed in passing. If the work
    turns out to need a file of `main` that another open pull request names,
    **go on, and change no more of that file than the task needs**: the
    one that lands second merges `main` (point 4). Until 25 November 2026
@@ -673,7 +679,8 @@ own now, "Working together", point 2.) So:
      and it went onto `main` that way, where the landing session put it
      back. Nothing had looked inside a row. `check_pr.py claim N` and
      `merge N` now refuse a pull request that changes a row which does
-     not name its phase, and say where the row differs;
+     not name its phase, and say where the row differs, and the landing
+     session takes no such pull request into a lot;
    - a new row goes directly under the row of the task it came from, as
      two lines: an empty row, then the new row. The empty row that stood
      under your row then stands under the new one, between it and the
@@ -697,6 +704,57 @@ own now, "Working together", point 2.) So:
      (`check_rows.py --move-done`), with the empty row under it, unless
      an open pull request holds it or the row above or below it: that
      one waits for a later watch. Do not take one out yourself.
+
+5. **A task's text is a file of `docs/tasks/`, and its row is the title
+   and a link**, since 30 November: `| **The title**
+   ([task](docs/tasks/NAME.md)) | | | |`. The file is what the row used
+   to be: what the phases behind the task did and what is still open,
+   in paragraphs, then `## Files`, `## Described in` and `## Note`.
+   Until that day every row was its task, one line of 3 KB on average
+   and 18 KB at most: the rows were 270 of this file's 389 KB, which
+   every agent reads before every task, and two pull requests that
+   changed one row were in conflict whatever each changed in it (#583
+   and #605 that day). **The landing session moves a row's text to its
+   file** (`check_rows.py --split`, with every lot and at the end of a
+   watch) when no open pull request holds the row; a row that still has
+   its text in the table is one somebody is rewriting, or was when the
+   last watch ended. `python3 tools/tasks.py N` prints either kind, and
+   `python3 tools/ci/check_rows.py --unsplit NAME` prints the row a
+   file was made from, to the letter. So:
+   - **when your task has a file, change the file**: the paragraph that
+     is yours, and what your phase did, with the link to its write-up.
+     Two pull requests that change two paragraphs of one file do not
+     collide. Leave its row as it is until the task is finished. When
+     your task's row still has its text, point 4 holds as it stands,
+     and you do not move the text yourself;
+   - **when nothing is left open, strike the row's title through**, say
+     where it was done, and keep the link:
+     `| ~~**The title**~~ **Done in Phase N** ([phase](docs/phases/N-...),
+     [finding](docs/findings/N-...)) ([task](docs/tasks/NAME.md)) | | | |`.
+     The file stays, with what your phase did in it. A row that has a
+     file is 700 bytes at most, and `python3 tools/ci/check_docs.py`
+     fails one that is longer, or whose file is not there;
+   - **a new task is a new file and a new row.** The file is
+     `docs/tasks/N-a-few-words.md`, N your pull request's number, written
+     as the others are: `# The title`, the task in paragraphs, with what
+     is open said in so many words (`**Still open:** ...`), then
+     `## Files`, `## Described in`, `## Note`. Its row,
+     `| **The title** ([task](docs/tasks/N-a-few-words.md)) | | | |`,
+     goes where point 4 puts a new row;
+   - **a pull request changes the file of its own task and no other**,
+     as with rows: `check_pr.py claim N` and `merge N` refuse one that
+     changes a file of `docs/tasks/` which does not name its phase after
+     the change, or takes one away;
+   - **when your branch is older than your task's file and you rewrote
+     the row**, `git merge origin/main` stops with a conflict in
+     AGENTS.md: `main` has the title and the link there, and you have the
+     text. `python3 tools/watch/carry_rows.py --mine` takes `main`'s
+     table, writes what you wrote into the row into the task's file, and
+     puts in the rows you added; then `git add AGENTS.md docs/tasks &&
+     git commit --no-edit`. It refuses when the file has been changed
+     since by somebody else, and then your change is written into the
+     file by hand. The landing session does the same for a finished pull
+     request whose only conflict is that one.
 
 ### The numbers are generated, not copied
 
@@ -824,7 +882,9 @@ asan`.
   verified (a command anyone can run, and the number it prints), and what is
   still open. AUDIT.md says what is not fixed as plainly as what is.
   (`docs/README.md` says where a write-up goes now, and what one says.)
-- The pull request rewrites its row of the table below to what is left.
+- The pull request rewrites its task to what is left: the task's file
+  in `docs/tasks/`, or its row of the table below while the text is
+  still there ("The files every pull request changes", point 5).
   When nothing is left it strikes the row's title through
   (`~~**The title**~~ **Done in Phase N**`) and takes nothing out: the
   landing session moves a struck row to `docs/tasks-done.md` at the
@@ -1199,7 +1259,9 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `main`'s ("The files every pull request changes", point 4), in every
   run and in `check_pr.py merge N`, and the landing session asks the
   same of a pull request's merge before it takes it. **Change your row
-  as one line; do not write that file whole.**
+  as one line; do not write that file whole.** (Since 30 November a
+  task's text is a file of its own, and its row a title and a link:
+  there is less to write over.)
 - **A line of README.md cost 28 minutes.** Until 18 November every commit
   on `main` sent every finished pull request back for a whole CI run. That
   morning `main` moved eight times in three hours and twenty minutes, with
@@ -1737,6 +1799,16 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   not pushed; the person found that both agents had run the deep
   checks there. `make fuzz` needs the sanitizer build: nothing else
   runs beside it, or beside a timing.
+- **A sandbox that has stopped answering for good comes back when the
+  chat's pull request is closed.** #554's did: its chat had answered
+  "Failed to reconnect E2B workspace" to every retry, the person had
+  the landing session close #554 on 30 November, and reports that the
+  chat had its sandbox back after that. (The landing session's own is
+  new after every merge of its own pull request, with a new branch.)
+  What was not pushed stays lost, so the rule above it stands; but a
+  chat in that state is not stuck: it tells the person, and the person
+  has the pull request closed, by its own chat if that can still reach
+  GitHub or by the landing session.
 - **CI's logs cannot be read from here; a failed job's annotations can.** See
   "What done means". A job that fails with nothing but "exit code 2" is a job
   that does not end with the annotations step.
@@ -1793,7 +1865,8 @@ that file is the map. If the two ever disagree about what is open, this table
 wins — fix that file in the same PR.
 
 The table is read with `python3 tools/tasks.py`, not by eye ("How to
-read this file", at the top): its list is 15 KB where the table is 277.
+read this file", at the top): its list is 15 KB, and the tasks it
+lists are 270.
 
 ## Open tasks
 
@@ -1808,6 +1881,11 @@ This table is for what is open. A row whose task is finished (its
 title struck through) leaves it at the end of a watch, since 29
 November, for `docs/tasks-done.md`: `python3 tools/tasks.py --done`
 lists those rows, and nobody needs to read that file.
+
+A row is the task's title and a link to its file in `docs/tasks/`,
+since 30 November ("The files every pull request changes", point 5).
+A row with its text still in it is held by an open pull request, or
+was when the last watch ended.
 
 | Task | Files | Described in | Note |
 | :--- | :--- | :--- | :--- |

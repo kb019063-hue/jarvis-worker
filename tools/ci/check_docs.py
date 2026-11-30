@@ -67,6 +67,16 @@ BUDGETS: dict[str, int] = {
     "AUDIT.md": 80_000,           # 37 KB today
 }
 
+# AGENTS.md, without the rows of "Open tasks" whose text is still in the
+# table. Every agent reads the file before every task, and the reader of
+# files gives back 256,000 bytes of one and leaves the middle out: on 30
+# November 2026 it was 389 KB, 270 of them the rows. The rows' text went to
+# docs/tasks/ that day (tools/ci/check_rows.py --split), each row when no
+# open pull request held it; the ones that wait are not counted here, so
+# that this number is the rules and the list, and says the same whichever
+# pull requests happen to be open. 132 KB that day.
+AGENTS_BUDGET = 170_000
+
 # A heading that, added, means a write-up went into the wrong place.
 DRIFT: dict[str, re.Pattern[str]] = {
     "ARCHITECTURE.md": re.compile(r"^##\s+Phase\s+\d+\b", re.IGNORECASE),
@@ -198,6 +208,8 @@ def own_cases() -> int:
                 + "\n\n## Open tasks\n\n| Task | Files | Described in | Note |\n| --- | --- | --- | --- |\n" + table + "\n")
     whole = document(30, 100)
     struck = whole.replace("| **Task 7** is open", "| ~~**Task 7**~~ **Fixed in Phase 9**")
+    filed = whole.replace("| **Task 7** is open | `a.cpp` | | |", "| **Task 7** ([task](docs/tasks/task-7.md)) | | | |")
+    twice = filed.replace("| **Task 9** is open", "| **Task 7** is open")       # a second row of the title, with no file
     cases = [
         ("the same file", lost(whole, whole), []),
         ("a row rewritten, a row added, a paragraph added", lost(whole, document(31, 110).replace("**Task 7** is open", "**Task 7** is done")), []),
@@ -216,6 +228,25 @@ def own_cases() -> int:
         ("both at once: two lines", len(lost(whole, document(12, 55))), 2),
         ("a passage that moved has lost nothing",
          lost(whole, whole.replace("A line of the rules, the 3th.\n", "") + "\nA line of the rules, the 3th.\n"), []),
+        ("rows with their text in the table wait, and are weighed", task_rows(whole.split("\n"), None, lambda task: True)[1:], (30, 1130)),
+        ("a row with its file is in order, and is not one that waits",
+         task_rows(filed.split("\n"), whole.split("\n"), lambda task: True), ([], 29, 1093)),
+        ("...a file that is not there is said", task_rows(filed.split("\n"), None, lambda task: False)[0],
+         ['the row "Task 7" names docs/tasks/task-7.md, which is not there']),
+        ("...and so is text put back into such a row",
+         [problem[:60] for problem in task_rows(filed.replace("([task]", "x" * 700 + " ([task]").split("\n"), None, lambda task: True)[0]],
+         ['the row "Task 7" is 752 bytes, and a row whose text is in a ']),
+        ("a row that had its file on the base keeps the link",
+         [problem[:44] for problem in task_rows(whole.split("\n"), filed.split("\n"), lambda task: True)[0]],
+         ['the row "Task 7" has lost the link to its fi']),
+        ("a finished row with its file gone short is not one that waits",
+         task_rows(struck.replace("Task 7** is open", "Task 7**").split("\n"), None, lambda task: True)[1], 29),
+        ("two rows of one title, one with its file and one that waits: no link is lost",
+         task_rows(twice.split("\n"), twice.split("\n"), lambda task: True)[0], []),
+        ("...and it is said once when the one that had a file has none",
+         [problem[:44] for problem in task_rows(twice.replace(" ([task](docs/tasks/task-7.md))", " is open").split("\n"), twice.split("\n"),
+                                                lambda task: True)[0]],
+         ['the row "Task 7" has lost the link to its fi']),
     ]
     failed = 0
     for name, got, wanted in cases:
@@ -330,6 +361,96 @@ def check_size(base: str | None) -> int:
     return failures
 
 
+def task_rows(here: list[str], base: list[str] | None, there) -> tuple[list[str], int, int]:
+    """What is wrong with the rows of "Open tasks" whose text is in a file,
+    how many rows still have their text in the table, and how many bytes
+    those rows are. `there(path)` says whether a file is in the tree.
+
+    A row that has its file is its title and the link, and stays that: the
+    text is the file's. A row that has none yet is nobody's failure: the
+    landing session moves it at the end of a watch.
+    """
+    problems: list[str] = []
+    span = check_rows.table_span(check_rows.mended(here)[0])
+    if span is None:
+        return problems, 0, 0
+    lines = check_rows.mended(here)[0]
+
+    def with_file(rows: list[str]) -> dict[str, int]:
+        """How many rows of each title have a file. Two rows can have one
+        title (two did on 30 November 2026, when one of them was moved to
+        its file and the other was held by a pull request), so a title that
+        has a file says nothing of a row: the count does."""
+        count: dict[str, int] = {}
+        for row in rows:
+            if check_rows.task_file(row) and check_rows.title_of(row):
+                count[check_rows.title_of(row)] = count.get(check_rows.title_of(row), 0) + 1
+        return count
+
+    had_file: dict[str, int] = {}
+    if base is not None:
+        base_lines = check_rows.mended(base)[0]
+        base_span = check_rows.table_span(base_lines)
+        had_file = with_file(base_lines[base_span[0]:base_span[1]] if base_span else [])
+    has_file = with_file(lines[span[0]:span[1]])
+    told = set()
+    waiting = weight = 0
+    for line in lines[span[0]:span[1]]:
+        if check_rows.is_empty_row(line):
+            continue
+        title = (check_rows.title_of(line) or line[2:60])[:60]
+        path = check_rows.task_file(line)
+        if path is None:
+            whole = check_rows.title_of(line)
+            if had_file.get(whole, 0) > has_file.get(whole, 0):
+                if whole not in told:
+                    told.add(whole)
+                    problems.append(f"the row \"{title}\" has lost the link to its file: a row is its title and "
+                                    f"`([task](docs/tasks/NAME.md))`, and the task's text is that file")
+            elif not check_rows.is_done_row(line) or len(line.encode()) > check_rows.ROW_LIMIT:
+                waiting += 1
+                weight += len(line.encode()) + 1
+        elif not there(path):
+            problems.append(f"the row \"{title}\" names {path}, which is not there")
+        elif len(line.encode()) > check_rows.ROW_LIMIT:
+            problems.append(f"the row \"{title}\" is {len(line.encode()):,} bytes, and a row whose text is in a file is "
+                            f"its title and the link, {check_rows.ROW_LIMIT} at most: what the task did and what is "
+                            f"open is written in {path}")
+    return problems, waiting, weight
+
+
+def check_tasks(base: str | None) -> int:
+    """The rows of "Open tasks" and their files, and what AGENTS.md weighs."""
+    name = check_rows.DOCUMENT
+    path = ROOT / name
+    here = path.read_text(encoding="utf-8").split("\n")
+    old = _git("show", f"{base}:{name}") if base else None
+    base_lines = old.stdout.split("\n") if old is not None and old.returncode == 0 else None
+    problems, waiting, weight = task_rows(here, base_lines, lambda task: (ROOT / task).is_file())
+    for problem in problems:
+        print(f"  FAIL  {name}: {problem}")
+    size = path.stat().st_size
+    rest = size - weight
+    wait = (f"; {waiting} row(s) of \"Open tasks\", {weight:,} bytes, have their text in the table still, and the "
+            f"landing session moves it to docs/tasks/ at the end of a watch") if waiting else ""
+    if rest <= AGENTS_BUDGET:
+        print(f"  ok    {name}: {rest:,} / {AGENTS_BUDGET:,} bytes without them ({size:,} in all){wait}" if waiting
+              else f"  ok    {name}: {size:,} / {AGENTS_BUDGET:,} bytes ({AGENTS_BUDGET - size:,} left)")
+        return len(problems)
+    grew = None
+    if base_lines is not None:
+        _p, _w, base_weight = task_rows(base_lines, None, lambda task: True)
+        grew = rest - (len("\n".join(base_lines).encode()) - base_weight)
+    if grew is not None and grew > 0:
+        print(f"  FAIL  {name}: {rest:,} bytes without the rows that wait for their files, over the {AGENTS_BUDGET:,} "
+              f"it may weigh by {rest - AGENTS_BUDGET:,}, and this pull request adds {grew:,}. Every agent reads this "
+              f"file before every task: what happened and why goes in the write-up, and a rule is a sentence{wait}")
+        return len(problems) + 1
+    print(f"  WARN  {name}: {rest:,} bytes without the rows that wait for their files, over the {AGENTS_BUDGET:,} it may "
+          f"weigh by {rest - AGENTS_BUDGET:,}" + (", but this pull request does not grow it" if grew is not None else "") + wait)
+    return len(problems)
+
+
 def check_drift(base: str | None, why_not: str | None) -> int:
     if base is None:
         print(f"  skip  new write-ups in the wrong place: {why_not}")
@@ -386,8 +507,9 @@ def main() -> int:
     size_failures = check_size(base)
     drift_failures = check_drift(base, why_not)
     kept_failures = check_kept(base)
+    task_failures = check_tasks(base)
 
-    total = own_failures + size_failures + drift_failures + kept_failures
+    total = own_failures + size_failures + drift_failures + kept_failures + task_failures
     print(f"\ncheck_docs: {total} failure(s)")
     return 1 if total else 0
 

@@ -32,6 +32,44 @@ docs/phases/60-unicode-normalize-and-collation.md
 **`docs/findings/NN-short-title.md`** — the same naming. `AUDIT.md` keeps the
 open findings and a one-line pointer to each file here.
 
+## A task
+
+**`docs/tasks/NAME.md`** — one file per task of the table "Open tasks" of
+`AGENTS.md`, since 30 November 2026. The row of the table is the task's title
+and a link to its file; the file is the task:
+
+```
+# The title, as the row has it
+
+**The title** since Phase N ([phase](docs/phases/N-....md), ...): what the
+phases behind it did, a paragraph for each.
+
+**Still open:** what is left, in so many words.
+
+## Files
+
+`src/...`, `tests/...`
+
+## Described in
+
+`docs/phases/N-....md`, the sections of the specifications
+
+## Note
+
+how to start, what to measure against
+```
+
+A pull request works in the file of its own task and changes no other
+(`python3 tools/ci/check_pr.py claim N` says so when it does). A task that a
+pull request finds and leaves open is a new file, **`docs/tasks/N-a-few-words.md`**
+with N the pull request's number, and a new row under the row it came from.
+The files without a number are the rows that stood in the table that day:
+`python3 tools/ci/check_rows.py --split` made each from its row, changing
+nothing but a space for a paragraph break where a sentence ended and the next
+began in bold, and `--unsplit NAME` prints the row again. `python3
+tools/tasks.py` lists the tasks, and `python3 tools/tasks.py N` prints one.
+(AGENTS.md, "The files every pull request changes", point 4.)
+
 ## What goes in one
 
 The same four things `AGENTS.md` asks for, in the same order:

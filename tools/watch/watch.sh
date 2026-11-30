@@ -214,8 +214,9 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
   # own number. #393 was taken on 25 November with a phase, a finding and a
   # suite called 387-..., which is #387's number; its agent renamed them two
   # minutes later, and the lot was built again, with #388 waiting in it.
-  wrong="$(git diff --name-only --diff-filter=A "origin/main...$2" -- docs/phases docs/findings tests/suites 2>/dev/null \
-           | grep -Ev "^(docs/phases|docs/findings|tests/suites)/$1-" | head -2 | tr '\n' ' ')"
+  # (docs/tasks/ since 30 November 2026: the file of a task it found and left open.)
+  wrong="$(git diff --name-only --diff-filter=A "origin/main...$2" -- docs/phases docs/findings tests/suites docs/tasks 2>/dev/null \
+           | grep -Ev "^(docs/phases|docs/findings|tests/suites|docs/tasks)/$1-" | head -2 | tr '\n' ' ')"
   [ -z "$wrong" ] || { WHY="it adds ${wrong}and a file added there is called by its own number ($1-...)"; return 1; }
   # What its merge with main would take out of AGENTS.md (check_docs.py,
   # MAY_LOSE_ROWS). #452 came back on 26 November with a copy of the file
@@ -556,7 +557,7 @@ Agent: $NAME" || echo "full: #$n: nothing to commit"
         if ! python3 tools/watch/carry_rows.py "origin/pr$n" > "$STATE/land/carry$n.txt" 2>&1; then
           echo "full: #$n: carry_rows refused: $(tail -1 "$STATE/land/carry$n.txt")"; git merge --abort; continue
         fi
-        git add AGENTS.md
+        git add AGENTS.md docs/tasks
         git commit -q -m "Carry #$n (head $h) with its rows of \"Open tasks\" put into the table as it is now
 
 #$n does not merge with main: the conflict is in AGENTS.md alone, in the
@@ -591,6 +592,15 @@ Agent: $NAME"
   python3 tools/ci/check_rows.py --move-done ${except:+--except "$except"} > "$STATE/land/done.log" 2>&1 \
     || { echo "full: check_rows.py --move-done failed"; tail -3 "$STATE/land/done.log"; exit 9; }
   tail -1 "$STATE/land/done.log"
+  # A row is its title and a link, and its text a file of docs/tasks/ (since
+  # 30 November 2026: 270 of the 389 KB of AGENTS.md were the rows). A row
+  # that an open pull request holds is a line that pull request is
+  # rewriting, and stays whole until it has landed: so this is done again
+  # with every lot, on main as it is then, and not once in a commit.
+  # shellcheck disable=SC2086
+  python3 tools/ci/check_rows.py --split ${except:+--except "$except"} > "$STATE/land/split.log" 2>&1 \
+    || { echo "full: check_rows.py --split failed"; tail -3 "$STATE/land/split.log"; exit 9; }
+  grep "not four cells" "$STATE/land/split.log" | head -5; tail -1 "$STATE/land/split.log"
   # shellcheck disable=SC2086
   python3 tools/ci/check_rows.py --write ${except:+--except "$except"} > "$STATE/land/rows.log" 2>&1; tail -1 "$STATE/land/rows.log"
   make metrics-suites > "$STATE/land/metrics.log" 2>&1 || { echo "full: make metrics-suites failed"; tail -3 "$STATE/land/metrics.log"; exit 9; }
@@ -599,6 +609,7 @@ Agent: $NAME"
     git commit -q -m "Empty rows in \"Open tasks\" where no open pull request holds a row; README's count of suites
 
 $(tail -1 "$STATE/land/done.log" | fold -s -w 76)
+$(tail -1 "$STATE/land/split.log" | fold -s -w 76)
 $(tail -1 "$STATE/land/rows.log" | fold -s -w 76)
 README's count of suites is the one make metrics-suites writes: $(ls tests/suites/*.cpp | wc -l) files
 in tests/suites and the suites of tests/test_suite.cpp.

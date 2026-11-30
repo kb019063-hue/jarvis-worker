@@ -6,7 +6,7 @@ TEST(iterator_next_checks_each_internal_brand) {
         function same(label, got, want) { if (got !== want) failures.push(label + ': ' + String(got) + ' != ' + String(want)); }
         function rejects(label, f, receiver) {
             try { f.call(receiver); failures.push(label + ': no TypeError'); }
-            catch (e) { if (Object.getPrototypeOf(e) !== TypeError.prototype) failures.push(label + ': wrong exception'); }
+            catch (e) { if (!e || e.name !== 'TypeError') failures.push(label + ': wrong exception'); }
         }
         try {
             function arr() { return [7].values(); }

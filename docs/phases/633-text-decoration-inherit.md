@@ -57,7 +57,7 @@ longhands are not inherited, and `unset` on a non-inherited property is
   - render reftests 71/72, the one known failure as before; 41/41
   - DOM 678/678
   - JS 1153/1158, unchanged
-  - WPT: see the note in the pull request.
+  - WPT 9570/9824 subtests, unchanged.
 - Not run: `make asan` and `make deep` (CI's). The suite was not run against the
   reverted cascade.
 

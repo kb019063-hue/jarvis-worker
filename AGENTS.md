@@ -346,9 +346,11 @@ At length: `docs/rules/done.md`.
   `make dom-conformance`, `make url-conformance`, `make xml-conformance`,
   `make wpt`, `make diff-trees`, `make diff-xml`, `make fuzz`. CI runs all
   of them: run them here first and push when they pass, not to find out
-  whether they do. (`make xml-conformance` downloads the W3C suite the first
-  time; `make diff-xml` needs `pip install lxml`; `make fuzz` needs the
-  sanitizer build, and nothing else runs beside it, or beside a timing.)
+  whether they do. `make -j2 all && make -j2 test` says in a few minutes
+  what CI will say about the unit suites of the plain build.
+  (`make xml-conformance` downloads the W3C suite the first time;
+  `make diff-xml` needs `pip install lxml`; `make fuzz` needs the sanitizer
+  build, and nothing else runs beside it, or beside a timing.)
 - **`make deep`, `make asan` and `make asan-unit` are CI's. Do not run them
   in the sandbox**: they want more memory than it has, and sandboxes have
   been lost with the work in them. CI runs them before every merge. **Your
@@ -464,10 +466,11 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   look for that line before you call it chance.
 - **Whoever changes CI or writes a suite**: a suite must not need a suite
   before it. A suite that measures time gives itself room in the sanitizer
-  build (`#if defined(__SANITIZE_ADDRESS__)`). A new check of the sanitizer
-  build goes into the part of `make asan-core` it belongs with, and
-  `tools/ci/check_ci_parts.py` fails a part that no job runs. What a run
-  takes depends on the machine by a factor of two: read
+  build (`#if defined(__SANITIZE_ADDRESS__)`), and a check that measures
+  time is given the machine to itself once before it fails. A new check of
+  the sanitizer build goes into the part of `make asan-core` it belongs
+  with, and `tools/ci/check_ci_parts.py` fails a part that no job runs. What
+  a run takes depends on the machine by a factor of two: read
   `python3 tools/ci/run_report.py N --times` for several runs before you
   change anything.
 

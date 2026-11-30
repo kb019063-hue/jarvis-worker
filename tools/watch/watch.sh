@@ -895,6 +895,10 @@ once)
 taken)
   at="$1"; main7="$(cat "$STATE/lot.main")"; list=""
   nums="$(cut -d' ' -f1 "$STATE/lot.heads" | tr '\n' ' ')"
+  # A lot of the watch's own commits alone has nobody to tell. On 30
+  # November it was told all the same, twice: "lot of 13:26 UTC:  with
+  # `main` ...", a line on the board with no pull request in it.
+  [ -n "${nums// /}" ] || { echo "taken: no pull request is in this lot: nobody is told"; exit 0; }
   # Only for a lot that is in test: every one of its pull requests open, at
   # the head it was taken at. On 25 November at 20:50 `full` had refused a
   # pull request and built nothing, the next command of the same line was

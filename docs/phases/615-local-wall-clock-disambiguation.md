@@ -85,6 +85,9 @@ candidate scan.
   before=/tmp/litebird-base --binary now=build/litebird`: pinned test262
   **15,399/15,686 → 15,399/15,686**, 0 gained and 0 lost. `built-ins/Date`
   alone is **599/610** before and after.
+- `make -j2 asan-suite SUITE=tests/suites/615-local-wall-clock-disambiguation.cpp`:
+  the suite alone in the ASan/UBSan build, **1 suite passed**, no sanitizer
+  report. (Not a full sanitized run: CI runs `make asan`.)
 - `make js-conformance`: **1,153/1,158** and **90/90** everyday probes,
   unchanged from the baseline; `make dom-conformance`: **678/678**.
 - The existing Date oracles are unchanged: month quotient **566/566**, month

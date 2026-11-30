@@ -12,10 +12,13 @@ a terminal intentionally approximates geometry in 10x20 pixel cells.
 A pre-fix renderer should fail several cases. --self-test checks that malformed
 output and a changed expected cell are rejected. g++ (or $CXX) is required.
 
-The five `unicode_*` cases were added in Phase 241, when a cell stopped being a
-byte. Against the renderer before that change the whole file scores 26/31: every
-one of the five fails, and the 26 Phase 183 cases still pass, because geometry
-was never the defect. To reproduce that measurement:
+The five original `unicode_*` cases were added in Phase 241, when a cell stopped
+being a byte. Phase 598 adds three regional-indicator cases: two adjacent
+indicators form one two-column flag, runs pair by parity, and a flag at the
+right edge is dropped whole. Against the renderer before Phase 241 the original
+file scores 26/31: every one of its five Unicode cases fails, and the 26 Phase
+183 cases still pass, because geometry was never the defect. To reproduce that
+measurement:
 
     mkdir -p /tmp/baseline/include/litebird/render
     git show <pre-241-commit>:src/render/TerminalRenderer.cpp > /tmp/baseline/T.cpp
@@ -72,14 +75,22 @@ def read_codepoint(row: bytes, pos: int):
         return "\ufffd", pos + 1
 
 
+def is_regional_indicator(character: str) -> bool:
+    return bool(character) and 0x1F1E6 <= ord(character[0]) <= 0x1F1FF
+
+
 def terminal_columns(text: str) -> int:
     """How many columns a cluster takes: UAX #11, as a terminal counts it.
 
-    The width of the base character, and a cluster of marks that starts with
-    something invisible is one column rather than none.
+    The width of the base character, except that a paired regional-indicator
+    flag occupies two columns even though either indicator alone is narrow. A
+    cluster of marks that starts with something invisible is one column rather
+    than none.
     """
     if not text:
         return 1
+    if len(text) >= 2 and is_regional_indicator(text[0]) and is_regional_indicator(text[1]):
+        return 2
     base = text[0]
     if unicodedata.category(base) in ("Mn", "Me", "Cf"):
         return 1
@@ -87,16 +98,23 @@ def terminal_columns(text: str) -> int:
 
 
 def joins(previous: str, current: str) -> bool:
-    """Whether `current` extends the cluster that ends with `previous`.
+    """Whether `current` extends the cluster `previous` contains.
 
-    The rule this checks is the one UAX #29 gives for a base character and what
-    follows it: a combining mark, a variation selector, a zero-width joiner (and
-    the character after it) or a skin-tone modifier joins. Everything else
-    starts a new cluster.
+    Besides marks, variation selectors, joiners and modifiers, GB12/GB13 join a
+    regional indicator when an odd number of regional indicators precedes it.
+    The parity condition matters: four indicators are two flags, not one
+    four-code-point cell.
     """
     if not current:
         return False
     cp = ord(current[0])
+    if is_regional_indicator(current):
+        preceding = 0
+        for character in reversed(previous):
+            if not is_regional_indicator(character):
+                break
+            preceding += 1
+        return preceding % 2 == 1
     if previous.endswith("\u200d"):
         return True
     if cp in (0xFE0E, 0xFE0F, 0x200D):
@@ -115,7 +133,7 @@ def read_cluster(row: bytes, pos: int):
     text, pos = read_codepoint(row, pos)
     while pos < len(row) and row[pos] != 0x1B and row[pos] != 0x0A:
         nxt, after = read_codepoint(row, pos)
-        if not joins(text[-1:], nxt):
+        if not joins(text, nxt):
             break
         text += nxt
         pos = after
@@ -312,6 +330,30 @@ def unicode_expectations():
     write(g, 1, 0, ch="X", fg=black)
     tests["unicode_combining"] = g
 
+    g = [[(" ", DEFAULT, (30, 30, 30), False) for _ in range(7)] for _ in range(4)]
+    # A, Ghana, B, United States, C occupy 1 + 2 + 1 + 2 + 1 columns. Each
+    # flag is one cell in the ANSI stream; its continuation is a blank grid
+    # column in the same colours.
+    for col, cluster in ((0, "A"), (1, "🇬🇭"), (3, "B"), (4, "🇺🇸"), (6, "C")):
+        write(g, col, 0, ch=cluster, fg=black)
+    for col in (2, 5):
+        write(g, col, 0, ch=" ", fg=black)
+    tests["unicode_flags"] = g
+
+    g = [[(" ", DEFAULT, (30, 30, 30), False) for _ in range(3)] for _ in range(4)]
+    # GB12/GB13 pair a run as RI RI / RI RI. Only the first pair fits; the
+    # second cannot begin in the final column and leaves that column blank.
+    write(g, 0, 0, ch="🇬🇭", fg=black)
+    write(g, 1, 0, ch=" ", fg=black)
+    tests["unicode_flag_run"] = g
+
+    g = blank(dark=True)
+    for x, ch in enumerate("ABCD"):
+        write(g, x, 0, ch=ch, fg=black)
+    # The flag starts in column four and needs columns four and five. It is
+    # dropped whole, as is the X whose measured position follows it.
+    tests["unicode_flag_clipped"] = g
+
     g = blank(dark=True)
     for x, ch in enumerate(["A", "\ufffd", "B", "\ufffd", "C"]):
         write(g, x, 0, ch=ch, fg=black)
@@ -382,12 +424,10 @@ def main():
                 failures += 1
                 continue
             try:
-                if name == "empty_viewport":
-                    actual = decode(proc.stdout, 0, 0)
-                elif name == "unicode_latin":
-                    actual = decode(proc.stdout, 11, 4)
-                else:
-                    actual = decode(proc.stdout, 5, 4)
+                widths = {"empty_viewport": 0, "unicode_latin": 11,
+                          "unicode_flags": 7, "unicode_flag_run": 3}
+                actual = decode(proc.stdout, widths.get(name, 5),
+                                0 if name == "empty_viewport" else 4)
             except (ValueError, UnicodeDecodeError) as exc:
                 print(f"FAIL {name}: {exc}")
                 failures += 1

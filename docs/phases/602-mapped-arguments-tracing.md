@@ -27,3 +27,8 @@ DOM 678/678; URL 1188/1188; XML 1718/1718; WPT 9570/9824 with no unexpected
 failures; tree and XML differentials; deep pages 1332/1332. These existing
 conformance gaps are not changed by this work. Full sanitizer and fuzz results
 are reported on the PR; CI remains required before landing.
+
+Fuzz passed, including the ASan-built browser. `make -j1 asan` did not
+complete locally: after 30 minutes it was still compiling the full unit
+harness, so it was stopped. Full sanitizer suites are required on CI; this
+local timeout is not a sanitizer pass.

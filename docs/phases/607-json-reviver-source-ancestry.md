@@ -83,6 +83,41 @@ python3 tools/conformance/run_test262.py built-ins/JSON \
 
 ## Broader verification
 
-Results are recorded below once complete. No expected answers, floors,
-shared suite counts or metrics change. Full `make asan`/`make deep` runs
-belong to CI, not this 4 GB sandbox, as AGENTS.md now explicitly requires.
+- `make test`: **634/634 engine suites**, **114/114 cross-origin checks**
+  after merging main through Phase 602 (`841c6782`). The earlier base run
+  passed 633 suites. The final suite requests one collection per matrix
+  case rather than repeatedly collecting during each subtree callback;
+  both an isolated C++ run and the integrated full run pass.
+- HTML tree construction **1,973/1,973**; JavaScript **1,153/1,158**, everyday
+  **90/90**, zero crashes/timeouts; DOM **678/678**, everyday **68/68**.
+- URL **1,188/1,188**; XML **1,718/1,718**, including 261 canonical forms.
+- WPT **9,570/9,824**, zero unlisted failures.
+- Tree differential **4,500/4,500** corrected parse5 comparisons agree;
+  XML differential 4,000 documents, zero unexpected differences, plus
+  round-trip **3,000/3,000** trees.
+- Render conformance including canvas **45,016/45,016** checks.
+- Documentation/suite shape, `make check-numbers` and `git diff --check` pass.
+
+No expected answers, floors, shared suite counts or metrics change. Full
+`make asan`/`make deep` runs belong to CI, not this 4 GB sandbox, as AGENTS.md
+now explicitly requires. Sanitizer compilation was paused during the full
+plain unit build/run, then resumed. After merging Phase 602, the engine and
+sanitizer builds were refreshed and the integrated full unit/browser gates
+above were repeated successfully.
+
+- Canonical `make asan-build` (`-O1 -g`, ASan/UBSan): the exact focused
+  script passes **42/42** alone. JSON test262 is **140/166**, with every
+  status identical to the fixed plain engine and no sanitizer diagnostics.
+  Leak detection is disabled by repository convention.
+- `make -j3 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1,927** original XML documents plus **600** mutations, **2,400** media
+  cases, **5,009** colour inputs, and Brotli **53 valid / 49 bomb-cap /
+  six invalid / 2,000 mutations**, all clean. The parser, pipeline and XML
+  scripts use their default canonical sanitizer binary.
+
+Reproduce the focused sanitizer check with `make -j1 asan-build`, then
+`ASAN_OPTIONS=detect_leaks=0 build-asan/litebird --run-js "$(cat build/607-probe.js)"`.
+Run the JSON test262 command with `--binary asan=build-asan/litebird` under
+the same environment. The original base binary and generated logs/inputs
+remain under ignored build directories. Full sanitizer/deep CI must pass
+before landing.

@@ -174,12 +174,15 @@ TEST(a_message_packet_carries_the_whole_clone_set) {
                    "try { ch.port2.postMessage(moved); return 'moved ok'; } "
                    "catch (e) { return 'moved refused'; }"
                    "})()").to_string() == "moved ok");
-    // The transfer list is still the separate job: a non-empty one refuses.
+    // The transfer list was the separate job and Phase 640 took it: a
+    // non-empty one hands its buffer over, and the source detaches (the
+    // list, its wording and its order are 640's to assert).
     assert(js.eval("(function(){"
                    "var ch = new MessageChannel(); ch.port1.onmessage = function () {}; "
-                   "try { ch.port2.postMessage({x: 1}, [new ArrayBuffer(4)]); return 'no throw'; } "
+                   "var moved = new ArrayBuffer(4); new Uint8Array(moved)[3] = 5; "
+                   "try { ch.port2.postMessage({x: 1, m: moved}, [moved]); return moved.byteLength === 0 ? 'handed over' : 'still whole'; } "
                    "catch (e) { return e.name + '|' + e.message; }"
-                   "})()").to_string() == "DataCloneError|Failed to execute 'postMessage' on 'MessagePort': transfer lists are not supported.");
+                   "})()").to_string() == "handed over");
     // The writer's refusals name the kind, as the message path has said
     // since Phase 66.
     assert(js.eval("(function(){"

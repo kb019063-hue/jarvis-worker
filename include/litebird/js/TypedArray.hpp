@@ -82,6 +82,19 @@ struct BufferViewInfo {
 };
 bool buffer_view_info(const JsValue& value, BufferViewInfo& out);
 
+/// True when `value` is a live ArrayBuffer a transfer list may move: not
+/// detached, not immutable. `array_buffer_transfer` detaches as it moves,
+/// so a transfer list is validated with this first and the sources detach
+/// only once the packet they are moving into is whole — a failed
+/// `postMessage` leaves the source attached, as Node v22.22.3 answers.
+bool array_buffer_is_transferable(const JsValue& value);
+
+/// True when `value` is an ArrayBuffer at all, detached included (a typed
+/// array, a DataView and everything else are not): the kind question a
+/// transfer list asks before the liveness question, so a detached buffer's
+/// refusal says "detached" and not "not an ArrayBuffer".
+bool value_is_array_buffer(const JsValue& value);
+
 /// True when `key` is an in-bounds integer index on a typed array whose
 /// backing ArrayBuffer is immutable. Used to report the proposal's
 /// non-configurable indexed property descriptor.

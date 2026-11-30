@@ -633,22 +633,21 @@ void setup_location(Iface& I) {
     std::abort(); // throw_dom always throws; makes the noreturn contract explicit.
 }
 
-void reject_nonempty_message_transfer_list(Realm& realm, const JsValue& transfer,
-                                           std::string_view receiver) {
-    if (transfer.is_undefined()) return;
-    // The argument is a Web IDL sequence. Iterating it preserves TypeError for
-    // a non-iterable value; transferables themselves are still deliberately
-    // unsupported, so only an empty list is a no-op.
-    if (!js_iterable_to_vector(transfer).empty()) {
-        throw_message_data_clone(realm, receiver, "transfer lists are not supported.");
-    }
+/// The transfer argument as a sequence (HTML §2.7.5): undefined is an empty
+/// list, and a non-iterable value fails as TypeError, the way a Web IDL
+/// sequence is read. The entries are validated by the writer, and the
+/// sources detach only once the packet is whole.
+std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
+    if (transfer.is_undefined()) return {};
+    return js_iterable_to_vector(transfer);
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(Realm& realm, const JsValue& value,
+                                                           const std::vector<JsValue>& transfer,
                                                            std::string_view receiver) {
     auto packet = std::make_shared<JsStructuredClone>();
     std::string error;
-    if (!js_write_structured_clone(value, *packet, error)) {
+    if (!js_write_structured_clone(value, transfer, *packet, error)) {
         throw_message_data_clone(realm, receiver,
                                  error.empty() ? "The value could not be cloned." : error);
     }
@@ -751,12 +750,12 @@ void setup_message_channel(Iface& I) {
 void setup_message_port(Iface& I) {
     I.method("postMessage", 1, [](Realm& realm, Args args) {
         require_args(args, 1, "MessagePort.postMessage");
-        reject_nonempty_message_transfer_list(realm, js_arg(args, 1), "MessagePort");
+        const std::vector<JsValue> transfer = message_transfer_list(js_arg(args, 1));
         MessagePortState& source = message_port_state();
         if (source.closed) return undefined();
         std::shared_ptr<MessagePortState> peer = source.peer.lock();
         if (!peer || peer->closed) return undefined();
-        peer->pending.push_back(clone_message_or_throw(realm, args[0], "MessagePort"));
+        peer->pending.push_back(clone_message_or_throw(realm, args[0], transfer, "MessagePort"));
         // addEventListener follows MessagePort's explicit-start path:
         // onmessage assignment starts a port, while listeners need start().
         queue_message_port_delivery(peer);
@@ -1818,8 +1817,7 @@ void setup_window(Iface& I) {
             }
             required_origin = parsed_target.origin();
         }
-        reject_nonempty_message_transfer_list(sender_wr, transfer, "Window");
-        auto message = clone_message_or_throw(sender_wr, args[0], "Window");
+        auto message = clone_message_or_throw(sender_wr, args[0], message_transfer_list(transfer), "Window");
         const uint64_t target_id = target_wr.id;
         const uint64_t sender_id = sender_wr.id;
         const std::string sender_origin = effective_origin_string(sender_wr);

@@ -392,6 +392,16 @@ struct JsStructuredClone {
 /// an enumerable own property may still throw its ordinary script exception.
 bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std::string& error);
 
+/// The same packet, sent with a transfer list (HTML §2.7.5): every entry must
+/// be a live `ArrayBuffer` and no buffer may be listed twice, `error` carrying
+/// the DataCloneError reason in the engine's structuredClone wording (a
+/// MessagePort is refused — transferred ports are their own open item). The
+/// list is validated before the value is read, and the sources detach only
+/// once the packet is whole: a failed write leaves them attached, as
+/// Node v22.22.3 answers a failed `postMessage`.
+bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>& transfer,
+                               JsStructuredClone& out, std::string& error);
+
 /// Materializes a packet in the current agent/realm. Packets emitted by
 /// js_write_structured_clone are valid; a malformed packet becomes undefined
 /// rather than following an untrusted index.

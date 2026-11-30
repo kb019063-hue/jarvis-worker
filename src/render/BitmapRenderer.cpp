@@ -447,10 +447,13 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
             }
         } else if constexpr (std::is_same_v<T, DrawBorderCommand>) {
             Rect tr = current_transform().map_rect(arg.rect);
-            int x = static_cast<int>(tr.x);
-            int y = static_cast<int>(tr.y);
-            int w = static_cast<int>(tr.width);
-            int h = static_cast<int>(tr.height);
+            // CSS box edges can land between device pixels after centered
+            // layout. Rounding the mapped origin and extent avoids the far edge
+            // being systematically clipped by truncation.
+            int x = static_cast<int>(std::round(tr.x));
+            int y = static_cast<int>(std::round(tr.y));
+            int w = static_cast<int>(std::round(tr.width));
+            int h = static_cast<int>(std::round(tr.height));
 
             const Color top_color = arg.edge_colors ? arg.edge_colors->top : arg.color;
             const Color right_color = arg.edge_colors ? arg.edge_colors->right : arg.color;

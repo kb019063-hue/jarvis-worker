@@ -41,6 +41,11 @@ TEST(typed_array_iterators_share_array_iterator_prototype) {
         b.resize(4); same('completed remains done', growing.next().done, true);
         var detached = new Uint8Array([1]); var di = detached.values(); detached.buffer.transfer();
         typeError('detached next', function(){di.next();});
+        var shadowed = new Uint8Array([21, 22]);
+        Object.defineProperty(shadowed, 'length', {value: 0});
+        same('borrowed method internal length', Array.prototype.values.call(shadowed).next().value, 21);
+        var dv = new Uint8Array([8]); var ai = Array.prototype.values.call(dv); dv.buffer.transfer();
+        typeError('borrowed method detached next', function(){ai.next();});
       } catch (err) { failures.push('unexpected: ' + String(err)); }
       failures.join('|');
     )JS");

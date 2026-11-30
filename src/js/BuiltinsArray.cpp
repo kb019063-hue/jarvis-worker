@@ -4,6 +4,7 @@
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Heap.hpp"
+#include "litebird/js/TypedArray.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -722,6 +723,10 @@ JsValue fill_species_result(JsValue target, const std::vector<JsValue>& values,
 // Infinity and lengths above 2^53 - 1 must not be cast directly to size_t:
 // out-of-range floating-to-integer conversion is undefined in C++.
 size_t iteration_length(const JsValue& receiver) {
+    // CreateArrayIterator also accepts typed arrays via borrowed Array methods;
+    // their internal length, not a shadowing property, is used on each step.
+    size_t typed_length;
+    if (typed_array_iteration_length(receiver, typed_length)) return typed_length;
     const double length = js_to_integer(js_to_number(receiver.get_property("length")));
     if (length <= 0) return 0;
     return static_cast<size_t>(std::min(length, 9007199254740991.0));

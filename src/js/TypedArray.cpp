@@ -2319,6 +2319,15 @@ bool is_buffer_source(const JsValue& value) {
     return view_of(value) || dataview_of(value) || buffer_of(value);
 }
 
+bool typed_array_iteration_length(const JsValue& value, std::size_t& length) {
+    auto view = view_of(value);
+    if (!view) return false;
+    if (is_out_of_bounds(*view))
+        js_throw_type_error("TypedArray iterator: the underlying buffer was detached or resized out of bounds");
+    length = effective_length(*view);
+    return true;
+}
+
 bool view_is_typed_array(const JsValue& value) {
     return value.is_object() && view_of(value) != nullptr;
 }

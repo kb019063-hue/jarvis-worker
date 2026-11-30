@@ -1897,22 +1897,35 @@ void install_string_builtins(JsIntrinsics& realm) {
     }
 
     // ---- URI globals ------------------------------------------------------
-    realm.add_global("encodeURIComponent", js_make_native("encodeURIComponent", 1, [](Args args) {
+    // §18.2.6.2, §18.2.6.3, B.2.1 and B.2.2: these are functions of the
+    // library, not of an object, and none of them has a [[Construct]] —
+    // `new decodeURI()` is a TypeError (Phase 521's mark, Phase 599's
+    // mechanism; measured against Node v22.22.3, which answers "function
+    // decodeURI() { [native code] } is not a constructor").
+    JsValue encode_uri_component_fn = js_make_native("encodeURIComponent", 1, [](Args args) {
         return JsValue::make_string(uri_encode(js_to_string(js_arg(args, 0)), false));
-    }));
-    realm.add_global("encodeURI", js_make_native("encodeURI", 1, [](Args args) {
+    });
+    encode_uri_component_fn.mark_not_constructor();
+    realm.add_global("encodeURIComponent", encode_uri_component_fn);
+    JsValue encode_uri_fn = js_make_native("encodeURI", 1, [](Args args) {
         return JsValue::make_string(uri_encode(js_to_string(js_arg(args, 0)), true));
-    }));
-    realm.add_global("decodeURIComponent", js_make_native("decodeURIComponent", 1, [](Args args) {
+    });
+    encode_uri_fn.mark_not_constructor();
+    realm.add_global("encodeURI", encode_uri_fn);
+    JsValue decode_uri_component_fn = js_make_native("decodeURIComponent", 1, [](Args args) {
         return JsValue::make_string(uri_decode(js_to_string(js_arg(args, 0)), false));
-    }));
-    realm.add_global("decodeURI", js_make_native("decodeURI", 1, [](Args args) {
+    });
+    decode_uri_component_fn.mark_not_constructor();
+    realm.add_global("decodeURIComponent", decode_uri_component_fn);
+    JsValue decode_uri_fn = js_make_native("decodeURI", 1, [](Args args) {
         return JsValue::make_string(uri_decode(js_to_string(js_arg(args, 0)), true));
-    }));
+    });
+    decode_uri_fn.mark_not_constructor();
+    realm.add_global("decodeURI", decode_uri_fn);
 
     // escape() and unescape(): legacy, but still called by old pages (cookie
     // helpers mostly). They work on UTF-16 code units, not on UTF-8 bytes.
-    realm.add_global("escape", js_make_native("escape", 1, [](Args args) {
+    JsValue escape_fn = js_make_native("escape", 1, [](Args args) {
         static const char* const kHex = "0123456789ABCDEF";
         std::string out;
         for (char16_t unit : js_utf8_to_utf16(js_to_string(js_arg(args, 0)))) {
@@ -1930,8 +1943,10 @@ void install_string_builtins(JsIntrinsics& realm) {
             }
         }
         return JsValue::make_string(std::move(out));
-    }));
-    realm.add_global("unescape", js_make_native("unescape", 1, [](Args args) {
+    });
+    escape_fn.mark_not_constructor();
+    realm.add_global("escape", escape_fn);
+    JsValue unescape_fn = js_make_native("unescape", 1, [](Args args) {
         const std::u16string in = js_utf8_to_utf16(js_to_string(js_arg(args, 0)));
         auto hex = [&in](size_t at, size_t count, unsigned& value) {
             if (at + count > in.size()) return false;
@@ -1960,7 +1975,9 @@ void install_string_builtins(JsIntrinsics& realm) {
             }
         }
         return JsValue::make_string(js_utf16_to_utf8(out));
-    }));
+    });
+    unescape_fn.mark_not_constructor();
+    realm.add_global("unescape", unescape_fn);
 }
 
 } // namespace litebird

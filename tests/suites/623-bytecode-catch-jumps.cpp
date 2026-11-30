@@ -34,6 +34,7 @@ TEST(the_bytecode_vm_jumps_from_catch) {
 
     // Array destructuring catch bindings and custom iterator close semantics.
     agree("while(true){try{throw [1]}catch([a]){break}}", "undefined");
+    agree("function f(){let x=9;while(true){try{throw [1]}catch([a]){{let a=3;break}}}let y=2;return x+y}f()", "11");
     agree("function f(){let a=9;while(true){try{throw [1,[2,3]]}catch([x,[y,z]]){let t=x+y+z;if(t===6)break}}let b=2;return String(a+b)}f()", "11");
     agree("function f(){let a=9,s=0;for(var i=0;i<3;i++){try{throw [i,i+10]}catch([x,y]){let t=y;if(x<2){s+=t;continue}s+=x;break}}let b=2;return String(a+b+s)}f()", "34");
     agree("var n=0,s='';var it={};it[Symbol.iterator]=function(){return {next:function(){n++;return {value:n,done:n>3}},return:function(){s+='R';return {done:true}}}};function f(){for(var x of it){try{if(x===1)throw 'c';if(x===2)throw 'b'}catch(e){s+=e;if(e==='c')continue;break}}return s}f()", "cbR");

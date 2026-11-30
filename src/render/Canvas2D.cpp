@@ -1466,7 +1466,10 @@ void CanvasRenderingContext2D::set_pixel_safe(int x, int y, Color c, uint8_t cov
     const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_width) + static_cast<size_t>(x);
 
     uint32_t eff_cov = coverage;
-    if (!m_clip_mask.empty()) {
+    // Captures describe the un-clipped source: a shadow or filter can move
+    // pixels from outside the clip into it. Apply the clip once, when each
+    // resulting pixel is composited during replay.
+    if (m_capture_depth == 0 && !m_clip_mask.empty()) {
         const uint8_t clip_cov = m_clip_mask[idx];
         if (clip_cov == 0) return;
         eff_cov = (eff_cov * clip_cov + 127u) / 255u;
@@ -2946,6 +2949,96 @@ static Color sample_image_bilinear(const ImageData& img, float x, float y, bool 
                  mix(c00.b, c10.b, c01.b, c11.b), mix(c00.a, c10.a, c01.a, c11.a));
 }
 
+/// A box (area-average) sample of `img`: the mean of the source pixels under
+/// the rectangle centred at (`cx`, `cy`) and `scalex` by `scaley` source
+/// pixels across, each weighted by the area of it that falls inside. This is
+/// the filter a downscale wants -- every source pixel the destination pixel
+/// covers contributes, so a fine checkerboard shrunk far enough greys out
+/// instead of aliasing into a few of its cells, which is what bilinear does
+/// there. At a scale of 1 the rectangle is one pixel and the sample is that
+/// pixel, so a 1:1 draw is exact.
+static Color sample_image_box(const ImageData& img, float cx, float cy, float scalex, float scaley) {
+    const int w = img.width;
+    const int h = img.height;
+    const float x0 = cx - scalex * 0.5f;
+    const float x1 = cx + scalex * 0.5f;
+    const float y0 = cy - scaley * 0.5f;
+    const float y1 = cy + scaley * 0.5f;
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0, total = 0.0;
+    const int ix0 = static_cast<int>(std::floor(x0));
+    const int ix1 = static_cast<int>(std::ceil(x1));
+    const int iy0 = static_cast<int>(std::floor(y0));
+    const int iy1 = static_cast<int>(std::ceil(y1));
+    for (int py = iy0; py < iy1; ++py) {
+        const float oy = std::min(static_cast<float>(py) + 1.0f, y1) - std::max(static_cast<float>(py), y0);
+        if (oy <= 0.0f) continue;
+        for (int px = ix0; px < ix1; ++px) {
+            const float ox = std::min(static_cast<float>(px) + 1.0f, x1) - std::max(static_cast<float>(px), x0);
+            if (ox <= 0.0f) continue;
+            const Color c = img.get_pixel_color(std::clamp(px, 0, w - 1), std::clamp(py, 0, h - 1));
+            const double weight = static_cast<double>(ox) * static_cast<double>(oy);
+            r += static_cast<double>(c.r) * weight;
+            g += static_cast<double>(c.g) * weight;
+            b += static_cast<double>(c.b) * weight;
+            a += static_cast<double>(c.a) * weight;
+            total += weight;
+        }
+    }
+    if (total <= 0.0) return img.get_pixel_color(std::clamp(static_cast<int>(std::floor(cx)), 0, w - 1),
+                                                 std::clamp(static_cast<int>(std::floor(cy)), 0, h - 1));
+    auto channel = [](double v) {
+        return static_cast<unsigned char>(std::clamp(std::lround(v), 0l, 255l));
+    };
+    return Color(channel(r / total), channel(g / total), channel(b / total), channel(a / total));
+}
+
+/// The Catmull-Rom kernel, which the bicubic filter is built from: 1 at the
+/// centre, 0 at distance 1 and beyond, and a smooth shoulder between.
+static float catmull_rom(float t) {
+    t = std::abs(t);
+    if (t < 1.0f) return 1.5f * t * t * t - 2.5f * t * t + 1.0f;
+    if (t < 2.0f) return -0.5f * t * t * t + 2.5f * t * t - 4.0f * t + 2.0f;
+    return 0.0f;
+}
+
+/// A bicubic sample of `img` at a point in image coordinates: the Catmull-Rom
+/// kernel over the 4x4 neighbourhood. Smoother than bilinear on an upscale --
+/// it does not crease at pixel boundaries the way the bilinear tent does --
+/// and exact at a pixel centre, so a 1:1 draw is its own pixels.
+static Color sample_image_bicubic(const ImageData& img, float x, float y) {
+    const int w = img.width;
+    const int h = img.height;
+    auto at = [&img, w, h](int px, int py) {
+        return img.get_pixel_color(std::clamp(px, 0, w - 1), std::clamp(py, 0, h - 1));
+    };
+    const float u = x - 0.5f;
+    const float v = y - 0.5f;
+    const int ix = static_cast<int>(std::floor(u));
+    const int iy = static_cast<int>(std::floor(v));
+    const float tx = u - static_cast<float>(ix);
+    const float ty = v - static_cast<float>(iy);
+    float wx[4], wy[4];
+    for (int i = 0; i < 4; ++i) {
+        wx[i] = catmull_rom(tx - (static_cast<float>(i) - 1.0f));
+        wy[i] = catmull_rom(ty - (static_cast<float>(i) - 1.0f));
+    }
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
+    for (int j = 0; j < 4; ++j) {
+        for (int i = 0; i < 4; ++i) {
+            const Color c = at(ix + i - 1, iy + j - 1);
+            const double weight = static_cast<double>(wx[i]) * static_cast<double>(wy[j]);
+            r += static_cast<double>(c.r) * weight;
+            g += static_cast<double>(c.g) * weight;
+            b += static_cast<double>(c.b) * weight;
+            a += static_cast<double>(c.a) * weight;
+        }
+    }
+    auto channel = [](double v) {
+        return static_cast<unsigned char>(std::clamp(std::lround(v), 0l, 255l));
+    };
+    return Color(channel(r), channel(g), channel(b), channel(a));
+}
+
 void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img, float dx, float dy, float dw, float dh) {
     if (!has_backing_store() || !img || !img->is_valid()) return;
     ShadowCapture shadow_guard(this);
@@ -2968,6 +3061,15 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
         // a fraction and the four pixels around it are mixed.
         const float sx_scale = static_cast<float>(img->width) / static_cast<float>(dest_w);
         const float sy_scale = static_cast<float>(img->height) / static_cast<float>(dest_h);
+        // `imageSmoothingQuality` chooses the filter. `low` is bilinear, as it
+        // always was. `medium` and `high` box-filter a downscale -- every
+        // source pixel the destination covers contributes, so a fine pattern
+        // greys out instead of aliasing -- and `high` bicubic-filters an
+        // upscale, where bilinear creases at pixel boundaries. A 1:1 draw is
+        // exact under all three.
+        const bool downscaling = sx_scale > 1.0f || sy_scale > 1.0f;
+        const bool use_box = image_smoothing_enabled && image_smoothing_quality != "low" && downscaling;
+        const bool use_bicubic = image_smoothing_enabled && image_smoothing_quality == "high" && !downscaling;
         for (int sy = 0; sy < dest_h; ++sy) {
             const int py = base_y + sy;
             if (py < 0 || py >= m_height) continue;
@@ -2976,7 +3078,11 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                 const int px = base_x + sx;
                 if (px < 0 || px >= m_width) continue;
                 const float ix = (static_cast<float>(sx) + 0.5f) * sx_scale;
-                set_pixel_safe(px, py, sample_image_bilinear(*img, ix, iy, image_smoothing_enabled));
+                Color c;
+                if (use_box) c = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                else if (use_bicubic) c = sample_image_bicubic(*img, ix, iy);
+                else c = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
+                set_pixel_safe(px, py, c);
             }
         }
         return;

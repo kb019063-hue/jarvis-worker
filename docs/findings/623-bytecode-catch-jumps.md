@@ -23,9 +23,9 @@ loop forms and lexical-free `switch` targets.
 
 ## Verification
 
-`make verify-bytecode` reports **513/513 agree, 21/21 refused** (20 new
+`make verify-bytecode` reports **534/534 agree, 30/30 refused** (20 new
 agreements matching Node 22 and 5 new refusal witnesses); `make -j"$(nproc)" all
-test` passes **650 engine suites and 114 cross-origin checks**; `make -j2
+test` passes **655 engine suites and 114 cross-origin checks**; `make -j2
 asan-suite SUITE=tests/suites/623-bytecode-catch-jumps.cpp` passes under
 ASan/UBSan.
 

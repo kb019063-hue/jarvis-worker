@@ -66,6 +66,28 @@ class Case:
 # Both paths must answer these alike. Each was run on the engine and read
 # before it was written here; none of them is a guess.
 AGREES: list[Case] = [
+    # Phase 622: a literal-initialized let may shadow a catch binding in a nested block.
+    Case("try{throw [1]}catch([a]){{let a=3;a}}", "original nested catch shadowing refusal"),
+    Case("var s=\"\";try{throw [1]}catch([a]){{let a=3;s+=a}s+=\"/\"+a}String(s)", "outer binding restored"),
+    Case("var s=\"\";try{throw [1]}catch([a]){{let a=3;a=4;s+=a}s+=\"/\"+a}String(s)", "assignment to shadow"),
+    Case("var s=\"\";try{throw [1]}catch([a]){{let a;s+=String(a);a=4;s+=a}s+=\"/\"+a}String(s)", "empty initializer"),
+    Case("var s=\"\";try{throw [1]}catch([a]){{let a=\"s\";s+=a}s+=a}String(s)", "string literal"),
+    Case("var s=\"\";try{throw [1]}catch([a]){{let a=true;s+=a}s+=a}String(s)", "boolean literal"),
+    Case("var s=\"\";try{throw [1]}catch([a]){{let a=null;s+=a}s+=a}String(s)", "null literal"),
+    Case("var s=\"\";try{throw [1]}catch([a]){{let a=3;s+=a;{let a=4;s+=a}s+=a}s+=a}String(s)", "two shadow levels"),
+    Case("var s=\"\";try{throw [1,2]}catch([a,b]){{let a=3;s+=a+b}{let b=4;s+=a+b}s+=a+b}String(s)", "two catch bindings"),
+    Case("var s=\"\";try{throw [1]}catch([a]){try{throw [2]}catch([a]){{let a=3;s+=a}s+=a}s+=a}String(s)", "nested catch binding"),
+    Case("var s=\"\";try{throw [1]}catch([a]){try{throw [2]}catch([b]){{let a=3;s+=a+b}s+=a+b}}String(s)", "nested catch different binding"),
+    Case("var s=\"\";try{throw [1]}catch([a]){if(true){let a=3;s+=a}s+=a}String(s)", "if block"),
+    Case("var s=\"\";try{throw [1]}catch([a]){if(false){let a=3;s+=a}s+=a}String(s)", "if false skips inner block"),
+    Case("var s=\"\",n=0;try{throw [1]}catch([a]){while(n++<3){{let a=3;s+=a}}s+=a}String(s)", "loop creates shadow each iteration"),
+    Case("var s=\"\";try{throw [1]}catch([a]){try{let a=3;s+=a}finally{s+=a}}String(s)", "inner try and finally"),
+    Case("var s=\"\";try{throw [1]}catch([a]){try{s+=a}finally{let a=3;s+=a}s+=a}String(s)", "inner finally shadow"),
+    Case("var s=\"\";try{throw [1]}catch([a]){for(var x of [1,2]){let a=3;s+=a}s+=a}String(s)", "shadow inside for of"),
+    Case("function f(){try{throw [1]}catch([a]){{let a=3;return a}}}String(f())", "return from shadow"),
+    Case("var s=\"\";function f(){try{throw [1]}catch([a]){{let a=3;return a}}finally{s+=\"f\"}}String(f()+\"/\"+s)", "return through finally"),
+    Case("function f(){let x={v:7};try{throw [{v:1}]}catch([a]){{let a=3;gc()}gc();return a.v+x.v}}String(f())", "catch object remains rooted"),
+    Case("function f(){let a=7;try{throw [1]}catch([a]){{let a=3;gc()}gc();return a} }String(f())", "local inner and outer restoration"),
     # Phase 613: catch array patterns without defaults.
     Case("try { throw [1]; } catch ([e]) { e; }", "original catch array refusal"),
     Case("try{throw [1,2]}catch([a,b]){String(a+\"/\"+b)}", "two names"),
@@ -707,11 +729,20 @@ AGREES: list[Case] = [
 # number, and so the day one of them starts working shows up as a failure
 # rather than as silence.
 REFUSES: list[Case] = [
+    Case("try{throw [1]}catch([a]){{a;let a=3}}", "read before declaration"),
+    Case("try{throw [1]}catch([a]){{let a=a;a}}", "self-referential initializer"),
+    Case("try{throw [1]}catch([a]){{let a=String(3);a}}", "side-effectful initializer"),
+    Case("try{throw [1]}catch([a]){{const a=3;a=4}}", "const needs enforcement"),
+    Case("try{throw [1]}catch([a]){{var a=3;a}}", "nested var redeclaration"),
+    Case("try{throw [1]}catch([a]){{let a=3,b=4;a}}", "multiple declarators"),
+    Case("try{throw [1]}catch([a]){{let [a]=[3];a}}", "destructuring shadow"),
+    Case("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let a=3;a}}}", "declaration in active switch"),
+    Case("switch(2){case 1:let x=3;case 2:try{throw [1]}catch([a]){{let a=3;a}}}", "switch enclosing catch"),
+    Case("try{throw [1]}catch([a]){for(let a=3;a<4;a++){}}", "shadow after direct loop initializer"),
     Case("var x=1;try{throw [2]}catch([x]){eval(\"x\")}", "direct eval cannot see catch local"),
     Case("try{throw [1,2]}catch([a,a]){a}", "duplicate array catch names"),
     Case("try{throw [1]}catch([a]){let a=3;a}", "catch body lexical redeclaration"),
     Case("try{throw [1]}catch([a]){var a=3;a}", "catch body var redeclaration"),
-    Case("try{throw [1]}catch([a]){{let a=3;a}}", "conservative nested shadowing refusal"),
     Case("try{throw []}catch([a=1]){a}", "catch array default and TDZ"),
     Case("try{throw [[]]}catch([[a=1]]){a}", "nested catch array default"),
     Case("try{throw {a:1}}catch({a}){a}", "object catch binding"),

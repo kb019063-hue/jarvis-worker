@@ -41,12 +41,12 @@ destructuring locals.
 
 ## Verification
 
-- `make verify-bytecode`: **513/513 agree and 21/21 refused**. The original
+- `make verify-bytecode`: **534/534 agree and 30/30 refused**. The original
   refusal and 19 witnesses move to `AGREES`; 5 new refusal witnesses preserve
   active-handler, switch-case-lexical, and script-completion guards.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test`: six
   readings pass. All 20 new agreement scripts also match Node 22.
-- `make -j"$(nproc)" all test`: **650 engine suites and 114 cross-origin
+- `make -j"$(nproc)" all test`: **655 engine suites and 114 cross-origin
   checks pass**. `tests/suites/623-bytecode-catch-jumps.cpp` covers `while`,
   `for`, `do..while`, `for..of`, lexical-free `switch`, `for (let ...)` init
   locals, array destructuring catch bindings, custom iterator `.return()`

@@ -50,7 +50,7 @@ also lacked `TypeError` enforcement on reassignment.
 
 ## Verification
 
-- `make verify-bytecode`: **624/624 agree and 32/32 still refused**. All 6
+- `make verify-bytecode`: **650/650 agree and 39/39 still refused**. All 6
   switch-lexical jump refusals (`switch removed before inlined finalizer`,
   `finalizer while jump inside switch with skipped local`, `continue from
   finalizer past switch with skipped local`, `switch break from catch with
@@ -60,7 +60,7 @@ also lacked `TypeError` enforcement on reassignment.
   match Node 22.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test`: 6
   readings pass. `make verify-bytecode-terminal-safety`: 10/10 checks pass.
-- `make -j"$(nproc)" all test`: **669 engine suites and 114 cross-origin checks
+- `make -j"$(nproc)" all test`: **672 engine suites and 114 cross-origin checks
   pass**. `tests/suites/650-bytecode-switch-lexicals.cpp` covers switch TDZ
   (`typeof`, reads, writes, destructuring defaults, `case` tests, loop re-entry),
   `const` reassignment (`switch`, local/block, destructuring, `for (const ...)`),
@@ -71,7 +71,7 @@ also lacked `TypeError` enforcement on reassignment.
   `tests/suites/623-bytecode-catch-jumps.cpp`, and
   `tests/suites/637-bytecode-handler-jumps.cpp`.
 - ASan/UBSan (`build-asan/test_suite` on `650`, `592`, `601`, `623`, `637`, and
-  `build-asan/bytecode_probe` across all 624+32 oracle cases): all pass.
+  `build-asan/bytecode_probe` across all oracle cases): all pass.
 - `make check-numbers check-suites`, `python3 tools/ci/check_docs.py`, and
   `python3 tools/ci/check_rows.py`: all pass.
 

@@ -27,10 +27,10 @@ for predeclared switch lexicals and local `const` bindings, while
 
 ## Verification
 
-`make verify-bytecode` passes **624/624 agree and 32/32 refused** (all 6
+`make verify-bytecode` passes **650/650 agree and 39/39 refused** (all 6
 switch-lexical jump refusals plus 33 new witnesses agree with the tree-walker
 and Node 22); `make verify-bytecode-terminal-safety` passes 10/10;
-`make -j"$(nproc)" all test` passes **669 engine suites and 114 cross-origin
+`make -j"$(nproc)" all test` passes **672 engine suites and 114 cross-origin
 checks**; ASan/UBSan suite runs on `650`, `592`, `601`, `623`, and `637` and the
 ASan differential oracle pass.
 

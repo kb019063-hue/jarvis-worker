@@ -489,7 +489,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
         while (!m_iterators.empty()) {
             auto cursor = std::move(m_iterators.back());
             m_iterators.pop_back();
-            // IteratorStep's own throwing `next` does not trigger close;
+            // A failure of the iterator step does not trigger close;
             // enclosing patterns still close as their binding was abrupt.
             if (!cursor->next_threw()) cursor->close_quietly();
         }
@@ -819,6 +819,11 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpIteratorNext: {
                 if (m_iterators.empty()) throw std::runtime_error("OP_ITERATOR_NEXT without OP_ITERATOR_INIT");
                 push(m_iterators.back()->pull());
+                break;
+            }
+            case OpCode::OpIteratorSkip: {
+                if (m_iterators.empty()) throw std::runtime_error("OP_ITERATOR_SKIP without OP_ITERATOR_INIT");
+                m_iterators.back()->pull(/*for_of=*/false, /*elision=*/true);
                 break;
             }
             case OpCode::OpIteratorStep: {

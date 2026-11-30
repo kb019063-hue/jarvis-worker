@@ -10,7 +10,7 @@ An attribute value is now returned only after its closing quote or an unquoted-v
 
 ## Verification
 
-`tests/suites/636-html-meta-charset-prescan.cpp` adds `html_meta_charset_prescan_ignores_attributes_cut_off_at_1024_bytes`, covering quoted and unquoted truncation, a completed in-window attribute, and UTF-8 fallback from `decode_bytes`. The focused suite and `make test` passed; the latter ran all 657 engine suites and 114 cross-origin checks with no failures.
+`tests/suites/636-html-meta-charset-prescan.cpp` adds `html_meta_charset_prescan_ignores_attributes_cut_off_at_1024_bytes`, covering quoted and unquoted truncation, a completed in-window attribute, and UTF-8 fallback from `decode_bytes`. The focused suite and `make test` passed; the latter ran all 659 engine suites and 114 cross-origin checks with no failures.
 
 ## What remains open
 

@@ -1253,6 +1253,22 @@ bool define_from_descriptor(JsValue object, const std::string& key, const JsValu
     return define_parsed_descriptor(object, key, parsed, should_throw);
 }
 
+bool js_create_data_property(JsValue object, const std::string& key, const JsValue& value) {
+    ensure_definition_target_is_same_origin(object);
+    size_t index = 0;
+    if (object.is_array() && object.object_val->klass != ObjectClass::Arguments && parse_array_index(key, index)) {
+        // Reuse Array methods' own-index definition path, not the legacy
+        // descriptor shortcut that implements plain indices through Set.
+        return js_create_array_data_property(object, index, value);
+    }
+    // This is an internal descriptor record, not a JavaScript descriptor
+    // object whose missing fields could read author-defined getters.
+    PropertyDescriptorRecord parsed;
+    parsed.value = {true, value};
+    parsed.writable = parsed.enumerable = parsed.configurable = {true, JsValue::make_boolean(true)};
+    return define_parsed_descriptor(object, key, parsed, /*should_throw=*/false);
+}
+
 void install_object_builtins(JsIntrinsics& realm) {
     // ---- Object.prototype -------------------------------------------------
     JsObject* op = realm.object_proto;

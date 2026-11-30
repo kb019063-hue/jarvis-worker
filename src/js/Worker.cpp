@@ -223,11 +223,9 @@ std::optional<std::string> load_worker_script(
 //
 // Supported forms are side-effect imports, default/named/namespace imports,
 // `export` declarations, `export default`, local named export lists, named
-// re-exports, namespace re-exports, and `import.meta`. The module map is still
-// a conservative subset rather than full module records, but imported names
-// resolve through live namespace getters; dynamic import(), cycles, and
-// top-level await are rejected explicitly rather than receiving subtly wrong
-// semantics.
+// re-exports, namespace re-exports, and `import.meta`. Static graphs are linked
+// before evaluation so cyclic imports see the same live bindings as acyclic
+// ones; dynamic import() and top-level await remain unsupported.
 
 struct ModuleImportBinding {
     /// The exported name for an ordinary import. Empty for a namespace import.
@@ -726,6 +724,10 @@ ModuleTransform transform_module_source(const std::string& source, std::size_t& 
         // not module declarations. The classic parser accepts them after .
         const bool keyword_property = i > 0 &&
             (tokens[i - 1].type == JsTokenType::Dot || tokens[i - 1].type == JsTokenType::QuestionDot);
+        if (paren == 0 && bracket == 0 && brace == 0 && !keyword_property &&
+            module_contextual(token, "yield")) {
+            module_syntax_error(token, "yield is not valid at module top level");
+        }
         if (!keyword_property && token.type == JsTokenType::Import && i + 2 < tokens.size() &&
             tokens[i + 1].type == JsTokenType::Dot && module_contextual(tokens[i + 2], "meta")) {
             if (transform.import_meta_local_name.empty()) {
@@ -787,25 +789,69 @@ public:
 
     void evaluate_entry(const std::string& source, const std::string& resolved_url) {
         const std::string key = resolved_url.empty() ? std::string("<module-worker-entry>") : resolved_url;
-        (void)evaluate_source(key, source);
+        auto entry = discover_source(key, source);
+        link_graph();
+        instantiate_graph();
+        (void)evaluate_record(entry);
     }
 
 private:
     struct ModuleRecord {
-        enum class State { Evaluating, Evaluated, Failed };
-        State state{State::Evaluating};
+        enum class State { Discovered, Instantiated, Evaluating, Evaluated, Failed };
+        State state{State::Discovered};
+        std::string key;
+        std::string source;
+        ModuleTransform transform;
+        // Resolved keys rather than owning record pointers keep cyclic graphs
+        // out of a C++ shared_ptr cycle. The module map owns every record.
+        std::unordered_map<std::string, std::string> dependency_keys;
+        std::vector<std::string> export_names;
+        JsValue imports{JsValue::make_undefined()};
+        JsValue own_exports{JsValue::make_undefined()};
         JsValue exports{JsValue::make_undefined()};
+        JsValue execution{JsValue::make_undefined()};
     };
 
-    JsValue evaluate_dependency(const std::string& specifier, const std::string& referrer_url) {
+    std::shared_ptr<ModuleRecord> discover_source(const std::string& key, const std::string& source) {
+        if (auto existing = m_records.find(key); existing != m_records.end()) return existing->second;
+        if (m_records.size() >= kMaxModuleRecords) {
+            js_throw_error(JsErrorKind::RangeError,
+                           "Module worker dependency graph exceeds the 256-module limit.");
+        }
+
+        auto record = std::make_shared<ModuleRecord>();
+        record->key = key;
+        record->source = source;
+        // Install the record before visiting dependencies: encountering it
+        // again is a back-edge in the graph, not a reason to evaluate it yet.
+        m_records.emplace(key, record);
+        try {
+            record->transform = transform_module_source(source, m_name_serial);
+            for (const ModuleDependency& dependency : record->transform.dependencies) {
+                auto target = discover_dependency(dependency.specifier, key);
+                record->dependency_keys[dependency.specifier] = target->key;
+            }
+        } catch (...) {
+            record->state = ModuleRecord::State::Failed;
+            throw;
+        }
+        return record;
+    }
+
+    std::shared_ptr<ModuleRecord> discover_dependency(const std::string& specifier,
+                                                       const std::string& referrer_url) {
         ResourceRequestContext context = m_context;
         context.base_url = referrer_url;
         context.mode = RequestMode::Cors;
 
         const std::string requested = ResourceLoader::resolve_url(context.base_url, specifier);
+        if (auto existing = m_records.find(requested); existing != m_records.end()) {
+            m_aliases[requested] = requested;
+            return existing->second;
+        }
         if (auto alias = m_aliases.find(requested); alias != m_aliases.end()) {
             if (auto existing = m_records.find(alias->second); existing != m_records.end()) {
-                return evaluate_existing(alias->second, existing->second);
+                return existing->second;
             }
         }
 
@@ -818,142 +864,208 @@ private:
         }
         if (loaded_url.empty()) loaded_url = requested.empty() ? specifier : requested;
         m_aliases[requested] = loaded_url;
-        return evaluate_source(loaded_url, *source);
+        return discover_source(loaded_url, *source);
     }
 
-    JsValue evaluate_existing(const std::string& key, const std::shared_ptr<ModuleRecord>& record) {
-        if (record->state == ModuleRecord::State::Evaluated) return record->exports;
-        if (record->state == ModuleRecord::State::Evaluating) {
+    std::shared_ptr<ModuleRecord> dependency_record(const ModuleRecord& record,
+                                                     const std::string& specifier) const {
+        auto key = record.dependency_keys.find(specifier);
+        if (key == record.dependency_keys.end()) {
             js_throw_error(JsErrorKind::Error,
-                           "Unsupported ES module worker graph: cyclic dependency involving '" + key + "'.");
+                           "Internal module graph error: dependency was not loaded.");
         }
-        js_throw_error(JsErrorKind::Error, "Module '" + key + "' previously failed to evaluate.");
+        auto target = m_records.find(key->second);
+        if (target == m_records.end()) {
+            js_throw_error(JsErrorKind::Error,
+                           "Internal module graph error: dependency record disappeared.");
+        }
+        return target->second;
     }
 
-    /// A namespace whose every property is an accessor that resolves the
-    /// binding when it is read, so an imported name follows a module that
-    /// reassigns it afterwards. `own` are the names this module declares,
-    /// read out of the wrapper's export bag; each `star` entry republishes
-    /// the whole of another module's namespace.
-    JsValue make_live_namespace(const JsValue& own_bag, const std::vector<std::string>& stars,
-                                const std::string& referrer_url) {
-        JsValue ns = JsValue::make_object(Heap::default_heap().allocate_object());
-        // A module namespace is a set of enumerable, read-only accessors
-        // (ECMA-262 §10.4.6): a script may read an exported name, and may not
-        // assign to it or delete it.
-        constexpr uint8_t kNamespaceFlags = PropertyMap::Enumerable;
-        for (const std::string& name : own_bag.own_keys()) {
-            // A getter of its own per name: `get() { return own_bag[name]; }`.
-            // The bag is captured, not its values, which is the whole point.
-            auto getter = js_make_native("get", 0, [own_bag, name](const std::vector<JsValue>&) {
-                return own_bag.get_property(name);
-            });
-            ns.define_accessor(name, getter, JsValue::make_undefined(), kNamespaceFlags);
-        }
-        for (const std::string& specifier : stars) {
-            const JsValue source_ns = evaluate_dependency(specifier, referrer_url);
-            for (const std::string& name : source_ns.own_keys()) {
-                // `export *` does not republish `default` (ECMA-262 §16.2.3.7,
-                // ExportEntriesForModule: only the named exports are added).
-                if (name == "default") continue;
-                // A name the module exports itself wins over one it stars
-                // through: the nearer declaration is the one that resolves.
-                if (ns.has_own_property(name)) continue;
-                auto getter = js_make_native("get", 0, [source_ns, name](const std::vector<JsValue>&) {
-                    return source_ns.get_property(name);
-                });
-                ns.define_accessor(name, getter, JsValue::make_undefined(), kNamespaceFlags);
+    static bool append_unique(std::vector<std::string>& names, const std::string& name) {
+        if (std::find(names.begin(), names.end(), name) != names.end()) return false;
+        names.push_back(name);
+        return true;
+    }
+
+    void link_graph() {
+        // First calculate the fixed point of exported names. This makes star
+        // re-exports visible across any number of edges, including a cycle.
+        for (auto& [key, record] : m_records) {
+            (void)key;
+            for (const ModuleExportBinding& binding : record->transform.exports) {
+                append_unique(record->export_names, binding.exported_name);
             }
         }
-        return ns;
-    }
-
-    JsValue evaluate_source(const std::string& key, const std::string& source) {
-        if (auto existing = m_records.find(key); existing != m_records.end()) {
-            return evaluate_existing(key, existing->second);
-        }
-        if (m_records.size() >= kMaxModuleRecords) {
-            js_throw_error(JsErrorKind::RangeError,
-                           "Module worker dependency graph exceeds the 256-module limit.");
-        }
-
-        auto record = std::make_shared<ModuleRecord>();
-        m_records.emplace(key, record);
-        try {
-            ModuleTransform module = transform_module_source(source, m_name_serial);
-            JsValue imports = JsValue::make_object(Heap::default_heap().allocate_object());
-            // This generated object is a module environment, not a source-level
-            // `with` object: bare imported calls must keep undefined `this`.
-            imports.object_val->klass = ObjectClass::ModuleImportEnvironment;
-            for (const ModuleDependency& dependency : module.dependencies) {
-                const JsValue dependency_exports = evaluate_dependency(dependency.specifier, key);
-                for (const ModuleImportBinding& binding : dependency.bindings) {
-                    if (binding.namespace_import) {
-                        imports.set_property(binding.local_name, dependency_exports);
-                    } else {
-                        if (!dependency_exports.has_own_property(binding.imported_name)) {
-                            js_throw_error(JsErrorKind::SyntaxError,
-                                           "Module '" + dependency.specifier + "' does not export '" +
-                                               binding.imported_name + "'.");
-                        }
-                        const std::string imported_name = binding.imported_name;
-                        auto getter = js_make_native("get", 0,
-                            [dependency_exports, imported_name](const std::vector<JsValue>&) {
-                                return dependency_exports.get_property(imported_name);
-                            });
-                        // The wrapper's outer object environment consults this
-                        // getter on every identifier read. Its strict inner
-                        // function keeps module semantics while the imported
-                        // binding remains live and immutable.
-                        imports.define_accessor(binding.local_name, getter,
-                                                JsValue::make_undefined(), 0);
+        for (std::size_t round = 0; round <= m_records.size(); ++round) {
+            bool changed = false;
+            for (auto& [key, record] : m_records) {
+                (void)key;
+                for (const std::string& specifier : record->transform.star_exports) {
+                    const auto source = dependency_record(*record, specifier);
+                    for (const std::string& name : source->export_names) {
+                        if (name != "default") changed |= append_unique(record->export_names, name);
                     }
                 }
             }
-            if (!module.import_meta_local_name.empty()) {
-                JsValue import_meta = JsValue::make_object(Heap::default_heap().allocate_object());
-                import_meta.object_val->prototype = nullptr;
-                import_meta.set_property("url", JsValue::make_string(key));
-                imports.set_property(module.import_meta_local_name, import_meta);
-            }
+            if (!changed) break;
+        }
 
-            const std::string imports_name = module_fresh_identifier(source, m_name_serial, "imports");
-            const std::string exports_name = module_fresh_identifier(source, m_name_serial, "exports");
-            std::string wrapper;
-            wrapper.reserve(module.body.size() + module.exports.size() * 64 + 320);
-            // `exports` remains local so its getter closures do not root every
-            // module through the global environment. The temporary import
-            // object surrounds a strict module function as its outer lexical
-            // environment, providing live imported bindings via accessors.
-            m_interpreter.global_env()->define(imports_name, imports);
-            wrapper += "(function(" + imports_name + "){\nvar " + exports_name + " = {};\nwith(" + imports_name + "){\n";
-            wrapper += "return (function(){\n\"use strict\";\n";
-            wrapper += module.body;
-            wrapper += "\n";
-            // A module's exported bindings are live: §16.2.1.6 makes the
-            // namespace answer for the *binding*, not for the value it had
-            // when the module finished. Writing `exports.n = n` here copied
-            // the value once, so an importer that read `n` after `bump()`
-            // saw 1 for ever, and Phase 105's live getter only re-read that
-            // copy.
-            //
-            // So each export is published as a getter closed over the
-            // module's own scope: the wrapper returns, but the thunk keeps
-            // the scope alive and answers with the binding as it is now.
-            for (const ModuleExportBinding& binding : module.exports) {
-                wrapper += "Object.defineProperty(" + exports_name + ", " +
-                           module_quote(binding.exported_name) + ", {" +
-                           " get: function(){ return " + binding.local_name + "; }," +
-                           " enumerable: true, configurable: true });\n";
+        // Allocate every namespace before wiring any import. A back-edge can
+        // therefore refer to the exact namespace object that will later expose
+        // the module's live bindings.
+        for (auto& [key, record] : m_records) {
+            (void)key;
+            record->own_exports = JsValue::make_object(Heap::default_heap().allocate_object());
+            record->exports = JsValue::make_object(Heap::default_heap().allocate_object());
+        }
+
+        constexpr uint8_t kNamespaceFlags = PropertyMap::Enumerable;
+        for (auto& [key, record] : m_records) {
+            (void)key;
+            for (const std::string& name : record->export_names) {
+                const bool own = std::any_of(record->transform.exports.begin(), record->transform.exports.end(),
+                    [&](const ModuleExportBinding& binding) { return binding.exported_name == name; });
+                if (own) {
+                    const JsValue bag = record->own_exports;
+                    auto getter = js_make_native("get", 0, [bag, name](const std::vector<JsValue>&) {
+                        return bag.get_property(name);
+                    });
+                    record->exports.define_accessor(name, getter, JsValue::make_undefined(), kNamespaceFlags);
+                    continue;
+                }
+
+                // `export *` omits default. If multiple stars provide a name,
+                // this static subset retains its established first-source rule.
+                for (const std::string& specifier : record->transform.star_exports) {
+                    const auto source_record = dependency_record(*record, specifier);
+                    if (std::find(source_record->export_names.begin(), source_record->export_names.end(), name) ==
+                        source_record->export_names.end()) continue;
+                    const JsValue source_ns = source_record->exports;
+                    auto getter = js_make_native("get", 0, [source_ns, name](const std::vector<JsValue>&) {
+                        return source_ns.get_property(name);
+                    });
+                    record->exports.define_accessor(name, getter, JsValue::make_undefined(), kNamespaceFlags);
+                    break;
+                }
             }
-            wrapper += "return " + exports_name + ";\n})();\n}\n})(" + imports_name + ");";
-            JsValue exports = m_interpreter.run(wrapper);
+        }
+    }
+
+    JsValue make_import_environment(const std::shared_ptr<ModuleRecord>& record) {
+        JsValue imports = JsValue::make_object(Heap::default_heap().allocate_object());
+        // This generated object is a module environment, not a source-level
+        // `with` object: bare imported calls must keep undefined `this`.
+        imports.object_val->klass = ObjectClass::ModuleImportEnvironment;
+        for (const ModuleDependency& dependency : record->transform.dependencies) {
+            const JsValue dependency_exports = dependency_record(*record, dependency.specifier)->exports;
+            for (const ModuleImportBinding& binding : dependency.bindings) {
+                if (binding.namespace_import) {
+                    imports.set_property(binding.local_name, dependency_exports);
+                } else {
+                    if (!dependency_exports.has_own_property(binding.imported_name)) {
+                        js_throw_error(JsErrorKind::SyntaxError,
+                                       "Module '" + dependency.specifier + "' does not export '" +
+                                           binding.imported_name + "'.");
+                    }
+                    const std::string imported_name = binding.imported_name;
+                    auto getter = js_make_native("get", 0,
+                        [dependency_exports, imported_name](const std::vector<JsValue>&) {
+                            return dependency_exports.get_property(imported_name);
+                        });
+                    imports.define_accessor(binding.local_name, getter, JsValue::make_undefined(), 0);
+                }
+            }
+        }
+        if (!record->transform.import_meta_local_name.empty()) {
+            JsValue import_meta = JsValue::make_object(Heap::default_heap().allocate_object());
+            import_meta.object_val->prototype = nullptr;
+            import_meta.set_property("url", JsValue::make_string(record->key));
+            imports.set_property(record->transform.import_meta_local_name, import_meta);
+        }
+        return imports;
+    }
+
+    void instantiate_record(const std::shared_ptr<ModuleRecord>& record) {
+        record->imports = make_import_environment(record);
+        const std::string imports_name = module_fresh_identifier(record->source, m_name_serial, "imports");
+        const std::string exports_name = module_fresh_identifier(record->source, m_name_serial, "exports");
+        std::string wrapper;
+        wrapper.reserve(record->transform.body.size() + record->transform.exports.size() * 72 + 384);
+        // A generator gives the linker a real suspension point. Advancing it
+        // once performs function declaration instantiation and creates export
+        // getters in the module's lexical environment, but does not execute
+        // the body. All records are suspended this way before evaluation starts.
+        m_interpreter.global_env()->define(imports_name, record->imports);
+        m_interpreter.global_env()->define(exports_name, record->own_exports);
+        wrapper += "(function(" + imports_name + "," + exports_name + "){\nwith(" + imports_name + "){\n";
+        wrapper += "return (function*(){\n\"use strict\";\n";
+        for (const ModuleExportBinding& binding : record->transform.exports) {
+            wrapper += "Object.defineProperty(" + exports_name + ", " +
+                       module_quote(binding.exported_name) + ", {" +
+                       " get: function(){ return " + binding.local_name + "; }," +
+                       " enumerable: true, configurable: true });\n";
+        }
+        wrapper += "yield;\n";
+        wrapper += record->transform.body;
+        wrapper += "\nreturn " + exports_name + ";\n})();\n}\n})(" + imports_name + "," +
+                   exports_name + ");";
+
+        try {
+            record->execution = m_interpreter.run(wrapper);
             m_interpreter.global_env()->define(imports_name, JsValue::make_undefined());
+            m_interpreter.global_env()->define(exports_name, JsValue::make_undefined());
+        } catch (...) {
+            m_interpreter.global_env()->define(imports_name, JsValue::make_undefined());
+            m_interpreter.global_env()->define(exports_name, JsValue::make_undefined());
+            throw;
+        }
+        if (!record->execution.is_object_like()) {
+            js_throw_error(JsErrorKind::Error,
+                           "Internal module graph error: module factory did not return an iterator.");
+        }
+        const JsValue next = record->execution.get_property("next");
+        if (!next.is_function()) {
+            js_throw_error(JsErrorKind::Error,
+                           "Internal module graph error: module factory iterator has no next method.");
+        }
+        const JsValue first_step = js_call(next, record->execution, {});
+        if (!first_step.is_object_like() || first_step.get_property("done").is_truthy()) {
+            js_throw_error(JsErrorKind::SyntaxError,
+                           "Unsupported ES module worker syntax: top-level yield is not supported");
+        }
+        record->state = ModuleRecord::State::Instantiated;
+    }
 
-            // What the module publishes, read live. The bag the wrapper
-            // filled holds this module's own declarations; each `export *`
-            // adds the whole of another namespace beneath them.
-            record->exports = make_live_namespace(exports, module.star_exports, key);
+    void instantiate_graph() {
+        for (auto& [key, record] : m_records) {
+            (void)key;
+            instantiate_record(record);
+        }
+    }
+
+    JsValue evaluate_record(const std::shared_ptr<ModuleRecord>& record) {
+        if (record->state == ModuleRecord::State::Evaluated) return record->exports;
+        if (record->state == ModuleRecord::State::Evaluating) return record->exports;
+        if (record->state == ModuleRecord::State::Failed) {
+            js_throw_error(JsErrorKind::Error, "Module '" + record->key + "' previously failed to evaluate.");
+        }
+        if (record->state != ModuleRecord::State::Instantiated) {
+            js_throw_error(JsErrorKind::Error,
+                           "Internal module graph error: a module was evaluated before linking.");
+        }
+
+        record->state = ModuleRecord::State::Evaluating;
+        try {
+            for (const ModuleDependency& dependency : record->transform.dependencies) {
+                (void)evaluate_record(dependency_record(*record, dependency.specifier));
+            }
+            const JsValue next = record->execution.get_property("next");
+            const JsValue result = js_call(next, record->execution, {});
+            if (!result.is_object_like() || !result.get_property("done").is_truthy()) {
+                js_throw_error(JsErrorKind::SyntaxError,
+                               "Unsupported ES module worker syntax: top-level yield is not supported");
+            }
             record->state = ModuleRecord::State::Evaluated;
             return record->exports;
         } catch (...) {

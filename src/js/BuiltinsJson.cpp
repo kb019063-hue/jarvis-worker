@@ -309,19 +309,6 @@ private:
     bool m_record{true};
 };
 
-/// Whether OrdinaryDefineOwnProperty would accept the descriptor
-/// `{value, writable: true, enumerable: true, configurable: true}` on `key`:
-/// the only way it is refused is an existing property that is not
-/// configurable, which cannot be made configurable again. That is the whole
-/// check the reviver walk's CreateDataProperty needs.
-bool may_create_data_property(const JsValue& value, const std::string& key) {
-    if (!value.is_object_like() || !value.object_val) return true;
-    const auto found = value.object_val->properties.find(key);
-    if (found != value.object_val->properties.end())
-        return (found->flags & PropertyMap::Configurable) != 0;
-    return true;
-}
-
 JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviver,
                     const SourceMap& sources, bool source_eligible) {
     if (stack_is_exhausted()) js_throw_range_error("JSON is nested too deeply");
@@ -344,14 +331,12 @@ JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviv
             JsValue revived = internalize(value, child, reviver, sources, source != nullptr);
             if (revived.is_undefined()) {
                 value.delete_property(child);
-            } else if (may_create_data_property(value, child)) {
-                // Step 3.a is CreateDataProperty: a definition the object
-                // refuses is ignored, not an error — a reviver's
-                // Object.defineProperty can make a property non-configurable
-                // ahead of the walk, and the value it already holds is what
-                // survives (test262 reviver-object/array-non-configurable-
-                // prop-create; Node keeps 2 where the walk wanted 22).
-                value.set_property(child, revived);
+            } else {
+                // CreateDataProperty, not Set: do not invoke setters and reset
+                // configurable properties to ordinary data attributes. False
+                // definitions (non-configurable/non-extensible) are ignored;
+                // an abrupt completion must still propagate.
+                (void)js_create_data_property(value, child, revived);
             }
         };
         // InternalizeJSONProperty captures an array's length once, then Gets

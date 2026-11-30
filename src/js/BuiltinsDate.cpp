@@ -134,12 +134,79 @@ std::string local_zone_name(double t) {
 
 double to_local(double t) { return t + local_offset_ms(t); }
 
-/// Converts a local wall-clock time to UTC. The offset depends on the instant,
-/// so guess with the offset at the wall time and correct once.
+/// Every offset (in milliseconds) the zone may be using for a wall clock near
+/// `local`. An instant whose local reading is `local` is `local - offset`, so
+/// each such offset is a fixed point of `o -> local_offset_ms(local - o)`;
+/// sampling a day either side of the wall clock and iterating to the fixed
+/// point finds both sides of a transition that repeats or skips it.
+int local_offsets(double local, double out[8]) {
+    int n = 0;
+    auto add = [&](double offset) {
+        if (!std::isfinite(offset)) return;
+        for (int i = 0; i < n; ++i) {
+            if (out[i] == offset) return;
+        }
+        if (n < 8) out[n++] = offset;
+    };
+    for (int day = -1; day <= 1; ++day) {
+        double offset = local_offset_ms(local + day * kMsPerDay);
+        for (int round = 0; round < 3; ++round) {
+            add(offset);
+            const double next = local_offset_ms(local - offset);
+            if (next == offset) break;
+            offset = next;
+        }
+        add(local_offset_ms(local - offset));
+    }
+    return n;
+}
+
+/// The offset to use for the wall clock `local`: `local_offset_ms` when that
+/// reading is one the zone really shows, which is every ordinary instant.
+double local_offset_for_wall_clock(double local) {
+    const double naive = local_offset_ms(local);
+    // Almost every wall clock is one the zone shows, with the same offset the
+    // whole day around it: the reading `local - naive` agrees, and so do the
+    // readings a day either side, which no single transition can leave alone.
+    if (local_offset_ms(local - naive) == naive &&
+        local_offset_ms(local - kMsPerDay) == naive &&
+        local_offset_ms(local + kMsPerDay) == naive) {
+        return naive;
+    }
+    bool before_gap = false;
+    double gap_offset = 0.0;
+    bool overlap = false;
+    double earliest = 0.0;
+    double offsets[8];
+    const int count = local_offsets(local, offsets);
+    for (int i = 0; i < count; ++i) {
+        const double offset = offsets[i];
+        const double instant = local - offset;
+        const double actual = local_offset_ms(instant);
+        if (actual == offset) {
+            if (!overlap || instant < earliest) earliest = instant;
+            overlap = true;
+        } else if (actual > offset && (!before_gap || offset < gap_offset)) {
+            // This offset's own instant reads later than the wall clock asks
+            // for, so it governed the clock before a transition that skipped it.
+            before_gap = true;
+            gap_offset = offset;
+        }
+    }
+    if (overlap) return local - earliest;
+    if (before_gap) return gap_offset;
+    return naive;
+}
+
+/// The inverse of `to_local` — ECMA-262 §21.4.1.9's UTC (t): the instant whose
+/// local reading is `local`. A wall clock skipped by a forward transition has
+/// no instant, and the specification answers with the offset in effect before
+/// the transition; a wall clock repeated by a backward transition has two, and
+/// it answers with the earlier one. The answer is not TimeClipped: §21.4.1.9
+/// takes any Number and the transitions near the range's edge stay inside it.
 double from_local(double local) {
     if (!std::isfinite(local)) return kNaN;
-    double guess = local - local_offset_ms(local);
-    return local - local_offset_ms(guess);
+    return local - local_offset_for_wall_clock(local);
 }
 
 double now_ms() {

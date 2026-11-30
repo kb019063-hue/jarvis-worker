@@ -124,11 +124,43 @@ Measurements on implementation `465a8a1`:
 - Render conformance, including canvas **45,016/45,016** checks.
 - Documentation/suite/number shape and whitespace checks pass.
 
-Canonical sanitizer, paired test262, isolated fuzz and cost measurements are
-recorded after completion. All generated probes, dependency installs, pinned
-source excerpts and logs remain in ignored `build/` paths. No shared expected
-answers, metrics, floors or suite counts are changed. Full local `make asan`,
-`make deep` and `make asan-unit` are not run; those full gates belong to CI.
+- Full paired `run_test262.py --binary before=build/litebird-before-642
+  --binary now=build/litebird built-ins language annexB`, pinned at
+  `2e58f87d8350ad51224617a041c6e041d52f8444`: **37,759/47,967 pass before
+  and after**, **zero gained/lost passes**, 830 module tests skipped and
+  eight unexecutable arguments skipped in each binary. The initial baseline
+  times out on `TypedArrayConstructors/ctors/object-arg/length-excessive-throws.js`
+  while the fixed run fails it. An isolated single-job paired rerun fails
+  identically on both: expected RangeError, got Error for Float64Array.
+  That pre-existing excessive-allocation behavior is not changed here.
+  ECMAScript test262 does not cover HTML structuredClone itself; the 68
+  independent-contract checks above supply the defect coverage.
+- Prescribed `make -j2 asan-suite SUITE=tests/suites/642-structured-clone-delayed-transfers.cpp`
+  passes **all 68 checks**, suite alone, using canonical ASan/UBSan engine
+  flags `-O1 -g` and suite `-O0 -g0`, leak detection off by repository
+  convention. The first build attempt had cc1plus killed compiling
+  DomHtmlBindings while paired full test262 was active; it never reached a
+  test. After test262 finished, the **isolated** prescribed retry passed.
+- Isolated short-loop cost check: seven rounds of 2,000 clones of `[b,b]`,
+  each `b` a 64-byte buffer, explicit gc between rounds; original baseline,
+  a second copy of that same binary, then fixed engine. All checksums
+  **98,000**. Median copy times **29 / 21 / 21 ms**; median transfer times
+  **22 / 22 / 30 ms**. The correct transfer path pays about **4 microseconds
+  more per clone** in this microbenchmark (36% over the broken eager-detach
+  path), including proper sequence iteration/reservation. The baseline-copy
+  spread demonstrates noise; this is neither an across-workload speed claim
+  nor a zero-cost fix. No other build/test job was active during measurement.
+
+- Isolated `make -j3 fuzz` passes: **400** parser mutations, **400** pipeline
+  runs, **1,927** XML documents plus **600** mutations, **2,400** media cases,
+  **5,009** colour inputs, Brotli **53** valid / **49** bomb-cap / **six**
+  invalid / **2,000** mutation inputs. No findings/crashes. Parser/pipeline/XML
+  use the canonical sanitizer engine; no other check/build ran beside fuzz.
+
+All generated probes, dependency installs, pinned source excerpts and logs
+remain in ignored `build/` paths. No shared expected answers, metrics, floors
+or suite counts are changed. Full local `make asan`, `make deep` and
+`make asan-unit` are not run; those full gates belong to CI.
 
 ## Still open
 

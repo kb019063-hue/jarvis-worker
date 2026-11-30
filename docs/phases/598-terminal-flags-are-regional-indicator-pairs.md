@@ -54,9 +54,16 @@ to a pair. The unchanged renderer scored **31/34**: all 31 old grids passed and
 all three new flag grids failed. The fixed renderer scores **34/34**, including
 the pre-existing rectangle and image controls.
 
-`make test` passes **627 engine suites** and the cross-origin Window/Location
-binary passes **114 checks**. `python3 tools/ci/check_suites.py` and the ANSI
-verifier self-test pass.
+After merging current `main`, `make test` passes **635 engine suites** and the
+cross-origin Window/Location binary passes **114 checks**. The isolated Phase
+598 suite and all 34 ANSI grids also pass under ASan/UBSan.
+`python3 tools/ci/check_suites.py` and the ANSI verifier self-test pass.
+
+The remaining required local gates pass on that integrated tree: HTML
+**1973/1973**, JS **1153/1158**, DOM **678/678**, URL **1188/1188**, XML
+**1718/1718**, WPT **9570/9824** with only listed failures, 6,000/6,000 corrected
+HTML differential trees, XML differential/round-trip with **0 differences**,
+and every parser, pipeline, XML, media, color and Brotli fuzz batch clean.
 
 ## Still open
 

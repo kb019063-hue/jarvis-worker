@@ -51,9 +51,13 @@ TEST(array_reflection_validates_descriptors_before_defining_own_indices) {
                                         if (c !== undefined) d.configurable = c;
                                         if (hasValue) d.value = 99;
                                         var oldW = kind === 'dense', oldE = kind === 'dense', oldC = kind !== 'hole';
-                                        return define(a, '0', d) && a.length === 1 && data(a, '0',
-                                            hasValue ? 99 : kind === 'hole' ? undefined : 7,
-                                            w === undefined ? oldW : w, e === undefined ? oldE : e, c === undefined ? oldC : c);
+                                        var expected = hasValue ? 99 : kind === 'hole' ? undefined : 7;
+                                        var finalW = w === undefined ? oldW : w, finalE = e === undefined ? oldE : e;
+                                        var finalC = c === undefined ? oldC : c;
+                                        if (!define(a, '0', d) || a.length !== 1 || !data(a, '0', expected, finalW, finalE, finalC)) return false;
+                                        a[0] = 101;
+                                        return same(a[0], finalW ? 101 : expected) && (delete a[0]) === finalC &&
+                                            Object.prototype.hasOwnProperty.call(a, '0') === !finalC;
                                     });
                                 });
                             });

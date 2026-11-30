@@ -532,8 +532,16 @@ bool define_array_index_descriptor(JsValue object, const std::string& key, size_
             return refuse("Cannot redefine property: " + key);
         }
     } else {
-        // Explicit attributes and accessors belong in the map. There is no
-        // need to allocate a dense slot (or the entire gap) for a sparse one.
+        // Explicit attributes and accessors belong in the map. Nearby map
+        // properties must cover a dense hole: the existing assignment path
+        // consults their attributes/setters there. Never materialize a huge
+        // gap merely to define a sparse property.
+        const size_t previous = cell->array_elements.size();
+        if (index >= previous && index <= previous + (1u << 16)) {
+            cell->array_elements.resize(index + 1, JsValue::make_undefined());
+            if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
+            for (size_t at = previous; at <= index; ++at) cell->array_holes->set(at);
+        }
         auto& entry = cell->properties.entry(key);
         entry.second = stored;
         entry.flags = flags;

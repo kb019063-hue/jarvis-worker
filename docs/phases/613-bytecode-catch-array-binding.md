@@ -38,11 +38,11 @@ not fixed by this work.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test`: six
   readings pass. All 28 new agreement scripts were also checked against Node
   22 (with `gc` stubbed there).
-- `make -j2 all test`: **638 engine suites and 114 cross-origin checks pass**
-  before the last five iterator/GC witnesses; the updated focused suite then
-  passed separately. `tests/suites/613-bytecode-catch-array-binding.cpp`
-  checks lexical shadowing, nested binding, return/finally, GC and iterator
-  close/error precedence.
+- `make -j2 all test`: **638 engine suites and 114 cross-origin checks pass**.
+  `tests/suites/613-bytecode-catch-array-binding.cpp` checks lexical shadowing,
+  nested binding, return/finally, GC and iterator close/error precedence. The
+  new suite also passed alone after `make -j1 asan-build
+  ASAN_BUILD_ALSO=build-asan/test_suite TEST_OPT=-O0` with ASan/UBSan.
 - An exploratory 441-case matrix of patterns, source shapes, catch-body
   completions and outer handlers agreed across Node, the tree-walker and VM.
 

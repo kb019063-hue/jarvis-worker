@@ -24,8 +24,8 @@ refused too; the last guard includes valid nested-block shadowing.
 `tests/suites/613-bytecode-catch-array-binding.cpp` covers local shadowing,
 outer handlers, finalizers, iterator close and error precedence, and GC.
 All 28 new agreement scripts also match Node 22 (with a no-op `gc`).
-`make -j2 all test` passed **638 engine suites and 114 cross-origin checks**
-before the last five witnesses, which passed in the focused suite.
+`make -j2 all test` passed **638 engine suites and 114 cross-origin checks**;
+the new suite also passed alone in an ASan/UBSan build.
 
 ## Still open
 

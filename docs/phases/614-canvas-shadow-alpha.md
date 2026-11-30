@@ -31,3 +31,11 @@ answers alpha 0 where Skia answers 255 for each. Clip coverage can also be
 applied twice. This work does not claim those cases or a general Canvas filter
 and shadow compositing audit. The buffers remain canvas-sized. Local full
 `make asan` and `make deep` are reserved for CI per the active watch.
+
+Local checks: unit suites 638/638; HTML tree construction 1973/1973;
+JavaScript 1153/1158; DOM 678/678; URL 1188/1188; XML 1718/1718; WPT
+9570/9824 with no unexpected failures; tree and XML differentials passed;
+render reftests 71/72 plus one known failure and 41/41, and Canvas data URL
+45016/45016. One earlier full unit run, concurrent with the sanitizer build,
+failed the unrelated `websocket_permessage_deflate_rfc7692` network assertion;
+it passed alone and the complete suite passed on immediate rerun.

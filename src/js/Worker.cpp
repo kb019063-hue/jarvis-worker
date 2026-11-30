@@ -223,10 +223,11 @@ std::optional<std::string> load_worker_script(
 //
 // Supported forms are side-effect imports, default/named/namespace imports,
 // `export` declarations, `export default`, local named export lists, named
-// re-exports, and namespace re-exports. The module map is still a conservative
-// subset rather than full module records, but imported names resolve through
-// live namespace getters; dynamic import(), import.meta, cycles, and top-level
-// await are rejected explicitly rather than receiving subtly wrong semantics.
+// re-exports, namespace re-exports, and `import.meta`. The module map is still
+// a conservative subset rather than full module records, but imported names
+// resolve through live namespace getters; dynamic import(), cycles, and
+// top-level await are rejected explicitly rather than receiving subtly wrong
+// semantics.
 
 struct ModuleImportBinding {
     /// The exported name for an ordinary import. Empty for a namespace import.
@@ -284,6 +285,8 @@ struct ModuleTransform {
     std::string body;
     std::vector<ModuleDependency> dependencies;
     std::vector<ModuleExportBinding> exports;
+    /// Fresh module-local name used wherever this source contains import.meta.
+    std::string import_meta_local_name;
     /// Every `export * from './mod.js'` in this module, in source order.
     /// They publish no name of their own; what they export is read from the
     /// module they name when the namespace is built.
@@ -723,10 +726,20 @@ ModuleTransform transform_module_source(const std::string& source, std::size_t& 
         // not module declarations. The classic parser accepts them after .
         const bool keyword_property = i > 0 &&
             (tokens[i - 1].type == JsTokenType::Dot || tokens[i - 1].type == JsTokenType::QuestionDot);
+        if (!keyword_property && token.type == JsTokenType::Import && i + 2 < tokens.size() &&
+            tokens[i + 1].type == JsTokenType::Dot && module_contextual(tokens[i + 2], "meta")) {
+            if (transform.import_meta_local_name.empty()) {
+                transform.import_meta_local_name =
+                    module_fresh_identifier(source, name_serial, "import_meta");
+            }
+            edits.push_back({token.start, tokens[i + 2].end, transform.import_meta_local_name});
+            i += 2;
+            continue;
+        }
         if (paren == 0 && bracket == 0 && brace == 0 && !keyword_property && token.type == JsTokenType::Import &&
             (i + 1 >= tokens.size() || tokens[i + 1].type == JsTokenType::OpenParen ||
              tokens[i + 1].type == JsTokenType::Dot)) {
-            module_syntax_error(token, "dynamic import() and import.meta are not supported");
+            module_syntax_error(token, "dynamic import() is not supported");
         }
         if (paren == 0 && bracket == 0 && brace == 0 && !keyword_property && token.type == JsTokenType::Import) {
             const std::size_t end = parse_module_import(tokens, i, transform);
@@ -896,6 +909,12 @@ private:
                                                 JsValue::make_undefined(), 0);
                     }
                 }
+            }
+            if (!module.import_meta_local_name.empty()) {
+                JsValue import_meta = JsValue::make_object(Heap::default_heap().allocate_object());
+                import_meta.object_val->prototype = nullptr;
+                import_meta.set_property("url", JsValue::make_string(key));
+                imports.set_property(module.import_meta_local_name, import_meta);
             }
 
             const std::string imports_name = module_fresh_identifier(source, m_name_serial, "imports");

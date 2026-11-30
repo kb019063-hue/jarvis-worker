@@ -340,9 +340,7 @@ JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviv
             source = &found->second;
     }
     if (value.is_object_like() && !value.is_function()) {
-        std::vector<std::string> keys;
-        if (!litebird::dom::cross_origin_own_keys(value, false, keys)) keys = value.own_keys();
-        for (const auto& child : keys) {
+        const auto visit_child = [&](const std::string& child) {
             JsValue revived = internalize(value, child, reviver, sources, source != nullptr);
             if (revived.is_undefined()) {
                 value.delete_property(child);
@@ -355,6 +353,21 @@ JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviv
                 // prop-create; Node keeps 2 where the walk wanted 22).
                 value.set_property(child, revived);
             }
+        };
+        // InternalizeJSONProperty captures an array's length once, then Gets
+        // every index, including holes and non-enumerable places. Extra named
+        // properties do not participate. Arguments use array backing storage
+        // here but are not arrays for the standard's IsArray test.
+        if (value.is_array() && value.object_val->klass != ObjectClass::Arguments) {
+            // A genuine array's length is already an integral uint32, so its
+            // LengthOfArrayLike needs no further clamping. Stream the keys:
+            // materializing them all would allocate for even unvisited indices.
+            const size_t length = static_cast<size_t>(js_to_number(value.get_property("length")));
+            for (size_t index = 0; index < length; ++index) visit_child(std::to_string(index));
+        } else {
+            std::vector<std::string> keys;
+            if (!litebird::dom::cross_origin_own_keys(value, false, keys)) keys = value.own_keys();
+            for (const auto& child : keys) visit_child(child);
         }
     }
     JsValue context = JsValue::make_object();

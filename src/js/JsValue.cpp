@@ -1184,6 +1184,28 @@ bool JsValue::has_own_property(const std::string& name) const {
     }
     if (JsObject* cell = property_cell()) {
         if (cell->exotic && cell->exotic->has(cell, name)) return true;
+        // A cross-origin Window or Location owns exactly its exposed table
+        // (§7.2.3.5): the members it holds as own properties — an interface's
+        // [LegacyUnforgeable] accessors among them — are not its cross-origin
+        // own properties, and `hasOwnProperty` says so. The exotic's `has`
+        // above answered the spec's cross-origin set first; what this guard
+        // adds is the refusal of the same-origin map below, where an own
+        // `document` or `top` would otherwise answer as if the caller had
+        // the origin to reach it.
+        std::vector<std::string> exposed;
+        if (dom::cross_origin_own_keys(*this, true, exposed)) {
+            if (name == "then") return true;
+            size_t at = 0;
+            if (parse_array_index(name, at)) {
+                const size_t frames = std::count_if(exposed.begin(), exposed.end(),
+                                                    [](const std::string& key) {
+                                                        size_t value = 0;
+                                                        return parse_array_index(key, value);
+                                                    });
+                return at < frames;
+            }
+            return std::find(exposed.begin(), exposed.end(), name) != exposed.end();
+        }
         if (cell->is_array) {
             if (name == "length") return true;
             if (parse_array_index(name, index)) {

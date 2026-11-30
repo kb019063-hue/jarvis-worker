@@ -1,4 +1,4 @@
-// Phase 608, finding 608: engine slots are not string properties.
+// Phase 609, finding 609: engine slots are not string properties.
 TEST(engine_slots_are_not_properties) {
     using namespace litebird;
     TestPage page;

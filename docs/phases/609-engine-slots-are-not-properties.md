@@ -1,4 +1,4 @@
-# Phase 608: engine slots are not properties
+# Phase 609: engine slots are not properties
 
 ## What was wrong
 
@@ -26,7 +26,7 @@ The engine state lives in the cell, not the property table, so no string key is 
 
 ## Verification
 
-New suite `tests/suites/608-engine-slots-are-not-properties.cpp` (633 suites total) checks:
+New suite `tests/suites/609-engine-slots-are-not-properties.cpp` (633 suites total) checks:
 
 - DOM slot isolation: `el.classList.value` stays `"x"` after `el["%classList"]=5`; `el.dataset.foo` unchanged; script `"%classList"` property is own, enumerable, configurable, writable, in `Object.keys`/`getOwnPropertyNames`/`in` and `getOwnPropertyDescriptor`, and `JSON.stringify` includes it.
 - Script `"%x"` enumeration: `JSON.stringify`, `Object.keys`, `getOwnPropertyNames`, `hasOwnProperty`, `in`, `getOwnPropertyDescriptor` (enumerable/configurable/writable true), `for...in`, `Object.assign`, spread, and `delete`.

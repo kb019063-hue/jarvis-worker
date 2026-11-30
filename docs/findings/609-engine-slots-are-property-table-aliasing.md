@@ -1,4 +1,4 @@
-# Finding 608: engine slots were string properties
+# Finding 609: engine slots were string properties
 
 ## Summary
 
@@ -16,7 +16,7 @@ Add `JsObject::slots` (`unordered_map<string, JsValue>`) as a parallel map that 
 
 ## Regression coverage
 
-`tests/suites/608-engine-slots-are-not-properties.cpp` fails on the prior tree (DOM slot forged, `"%x"` not in `JSON.stringify`/`Object.keys`, `hasOwnProperty("%home")` true before forging) and passes after. It also checks that `super` still works after forging and that private fields survive.
+`tests/suites/609-engine-slots-are-not-properties.cpp` fails on the prior tree (DOM slot forged, `"%x"` not in `JSON.stringify`/`Object.keys`, `hasOwnProperty("%home")` true before forging) and passes after. It also checks that `super` still works after forging and that private fields survive.
 
 ## Verification
 

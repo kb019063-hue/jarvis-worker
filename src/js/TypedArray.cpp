@@ -1886,7 +1886,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         require_view(view, "TypedArray.prototype.keys");
         return make_iterator(view, 0);
     });
-    JsValue values_iterator = js_make_native("values", 0, [](Args) {
+    JsValue values_iterator = js_make_method("values", 0, [](Args) {
         JsValue view = JsValue::current_this();
         require_view(view, "TypedArray.prototype.values");
         return make_iterator(view, 1);

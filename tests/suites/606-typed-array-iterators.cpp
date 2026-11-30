@@ -17,6 +17,7 @@ TEST(typed_array_iterators_share_array_iterator_prototype) {
         same('iterator self', v[Symbol.iterator](), v);
         var taProto = Object.getPrototypeOf(Uint8Array.prototype);
         same('values alias', taProto[Symbol.iterator], taProto.values);
+        typeError('values not constructible', function(){ new taProto.values(); });
         same('key', k.next().value, 0);
         same('entry', e.next().value.join(','), '0,3');
         same('first', v.next().value, 3);

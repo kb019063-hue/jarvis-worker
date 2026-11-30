@@ -548,9 +548,16 @@ public:
     JsValue get_private(const std::string& key, const std::string& display) const;
     void set_private(const std::string& key, const JsValue& value, const std::string& display);
     /// Installs an own private slot. Used for fields, methods and accessors.
-    void define_private(const std::string& key, JsValue value, uint8_t flags);
+    /// A field goes through §7.3.14 PrivateFieldAdd, which refuses a name the
+    /// receiver already has and a receiver that is not extensible; a method
+    /// and an accessor go through PrivateMethodAdd, whose step 2 refuses only
+    /// a name that is there already. `reinstall` is true where the engine is
+    /// *pairing* a getter with its setter (the two are one member and are
+    /// written in either order), which is no second declaration.
+    void define_private(const std::string& key, JsValue value, uint8_t flags,
+                        bool reinstall = false);
     void define_private_accessor(const std::string& key, const JsValue& getter, const JsValue& setter,
-                                 uint8_t flags);
+                                 uint8_t flags, bool reinstall = false);
     /// The getter and setter already installed under `key`, so a class can pair
     /// `get #x` with `set #x` in either order. Either may be undefined.
     void private_accessor(const std::string& key, JsValue& getter, JsValue& setter) const;

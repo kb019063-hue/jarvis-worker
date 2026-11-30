@@ -2034,7 +2034,9 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
                     target.define_property(key, fn, PropertyMap::Hidden);
                 } else if (member.is_static) {
                     // A method is not writable: `this.#m = 1` is a TypeError.
-                    ctor.define_private(key, fn, PropertyMap::Configurable);
+                    // It is installed on the constructor the engine has just
+                    // made, which is no field of anybody's.
+                    ctor.define_private(key, fn, PropertyMap::Configurable, /*reinstall=*/true);
                 } else {
                     private_installs.push_back({key, fn, JsValue(), false});
                 }
@@ -2073,7 +2075,7 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
                     ctor.private_accessor(key, getter, setter);
                     if (member.kind == ClassMember::Kind::Getter) getter = fn;
                     else setter = fn;
-                    ctor.define_private_accessor(key, getter, setter, PropertyMap::Configurable);
+                    ctor.define_private_accessor(key, getter, setter, PropertyMap::Configurable, /*reinstall=*/true);
                     break;
                 }
                 // A getter and a setter for the same name share one property.
@@ -2182,8 +2184,20 @@ void JsInterpreter::initialize_fields(const JsValue& ctor, const JsValue& instan
         const std::string key = keys[index++].string_val.str();
         JsValue value = member.value ? evaluate_named(member.value.get(), field_env, key)
                                      : JsValue::make_undefined();
-        if (member.is_private) target.define_private(key, value, PropertyMap::Default);
-        else target.define_property(key, value, PropertyMap::Default);
+        if (member.is_private) {
+            target.define_private(key, value, PropertyMap::Default);
+            continue;
+        }
+        // §7.3.14 DefineField step 9.b is CreateDataPropertyOrThrow, not a
+        // define: the field is a new own property with the default attributes,
+        // and the throw is what makes an object that refuses it — one a field
+        // of the class froze or sealed (`f = Object.freeze(this)`), or one a
+        // parent constructor closed — stop the construction with a TypeError
+        // instead of taking the field silently. `create_data_property` is that
+        // operation, and answers false exactly where §10.1.9.2 refuses.
+        if (!target.create_data_property(key, value)) {
+            js_throw_type_error("Cannot add a field, object is not extensible");
+        }
     }
 }
 

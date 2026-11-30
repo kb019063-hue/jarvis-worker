@@ -1620,10 +1620,29 @@ void JsValue::set_private(const std::string& key, const JsValue& value, const st
     entry->second = value;
 }
 
-void JsValue::define_private(const std::string& key, JsValue value, uint8_t flags) {
+void JsValue::define_private(const std::string& key, JsValue value, uint8_t flags, bool reinstall) {
     JsObject* cell = property_cell(true);
     PropertyMap* map = cell ? cell->private_map(true) : nullptr;
     if (!map) js_throw_type_error("Cannot define a private member on this value");
+    // §7.3.14 PrivateFieldAdd, step 1: "If O.[[PrivateElements]] contains an
+    // element whose [[PrivateName]] is privateName, throw a TypeError". The
+    // slots are the object's [[PrivateElements]], not its properties, so step
+    // 2 appends without asking whether the object is extensible — a base class
+    // that closes the object in its constructor leaves the subclass's field
+    // perfectly installable, and Node v22.22.3 agrees. What is refused is the
+    // same name twice: an object a parent gave back (`return o`) is branded
+    // once, and a second `new C(o)` with it is a TypeError, which is what
+    // test262's `privatefieldadd-typeerror` and the
+    // `private-method-double-initialisation` cases measure.
+    //
+    // §7.3.16 PrivateMethodAdd is the same step 1 and nothing else, so the two
+    // are one check here; `flags` only decides which error says what.
+    if (!reinstall && map->find(key) != map->end()) {
+        const bool field = (flags & (PropertyMap::Writable | PropertyMap::Enumerable | PropertyMap::Configurable)) ==
+                           PropertyMap::Default;
+        js_throw_type_error(field ? "Cannot initialise the same private field twice"
+                                  : "Cannot initialise the same private member twice");
+    }
     auto& entry = map->entry(key);
     entry.second = std::move(value);
     entry.setter.reset();
@@ -1631,10 +1650,17 @@ void JsValue::define_private(const std::string& key, JsValue value, uint8_t flag
 }
 
 void JsValue::define_private_accessor(const std::string& key, const JsValue& getter, const JsValue& setter,
-                                      uint8_t flags) {
+                                      uint8_t flags, bool reinstall) {
     JsObject* cell = property_cell(true);
     PropertyMap* map = cell ? cell->private_map(true) : nullptr;
     if (!map) js_throw_type_error("Cannot define a private member on this value");
+    // PrivateMethodAdd's step 2 again: `get #a` and `set #a` are one member
+    // written in two halves, and the second half is a reinstall, not a second
+    // declaration. A declaration of a name the object already carries — a
+    // constructor entered twice with the same object — is a TypeError.
+    if (!reinstall && map->find(key) != map->end()) {
+        js_throw_type_error("Cannot initialise the same private accessor twice");
+    }
     auto& entry = map->entry(key);
     entry.second = getter;
     entry.setter = setter.is_function() ? std::make_shared<JsValue>(setter) : nullptr;

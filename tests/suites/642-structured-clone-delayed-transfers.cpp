@@ -3,8 +3,9 @@
 // Four further checks follow pinned HTML 30f7046075a1: Node differs on late
 // detached-entry validation and a fixed view made out of bounds by a getter.
 TEST(structured_clone_transfers_only_after_successful_serialization) {
-    TestPage page;
-    JsValue result = page.js.eval(R"JS(
+    {
+        TestPage page;
+        JsValue result = page.js.eval(R"JS(
 (function () {
     var checks = 0, failures = [];
     function check(name, fn) {
@@ -87,9 +88,9 @@ TEST(structured_clone_transfers_only_after_successful_serialization) {
     return failures.length ? failures.length+'/'+checks+': '+failures.join('; ') : 'ok '+checks;
 })();
 )JS");
-    if (result.to_string() != "ok 64") std::cerr << result.to_string() << '\n';
-    assert(result.to_string() == "ok 64");
-    result = page.js.eval(R"JS(
+        if (result.to_string() != "ok 64") std::cerr << result.to_string() << '\n';
+        assert(result.to_string() == "ok 64");
+        result = page.js.eval(R"JS(
 (function () {
     var failures = [], checks = 0;
     function check(name, fn) {checks++;try{if(fn()!==true)failures.push(name+': wrong result');}catch(e){failures.push(name+': unexpected '+e.name);}}
@@ -104,6 +105,14 @@ TEST(structured_clone_transfers_only_after_successful_serialization) {
     return failures.length?failures.length+'/'+checks+': '+failures.join('; '):'ok '+checks;
 })();
 )JS");
-    if (result.to_string() != "ok 4") std::cerr << result.to_string() << '\n';
-    assert(result.to_string() == "ok 4");
+        if (result.to_string() != "ok 4") std::cerr << result.to_string() << '\n';
+        assert(result.to_string() == "ok 4");
+    }
+    // Releasing the page can leave native-payload/realm garbage for the next
+    // collection. Drain this suite's two teardown layers so a later suite's
+    // live-cell baseline does not count our garbage and then see it disappear.
+    // Measured after page destruction: 55 -> 0 -> 0 cells. No retention bound
+    // or other suite's expectation is relaxed by doing our own cleanup here.
+    Heap::default_heap().collect_garbage();
+    Heap::default_heap().collect_garbage();
 }

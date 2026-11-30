@@ -319,6 +319,25 @@ int main(int argc, char** argv) {
             std::cout << "av1_reduced_still=" << (av1.sequence.reduced_still_picture_header ? 1 : 0) << "\n";
             std::cout << "av1_max_frame=" << av1.sequence.max_frame_width << " "
                       << av1.sequence.max_frame_height << "\n";
+            std::cout << "av1_frame_size=" << av1.frame.upscaled_width << " "
+                      << av1.frame.frame_height << "\n";
+            std::cout << "av1_coded_frame_size=" << av1.frame.frame_width << " "
+                      << av1.frame.frame_height << "\n";
+            std::cout << "av1_render_size=" << av1.frame.render_width << " "
+                      << av1.frame.render_height << "\n";
+            std::cout << "av1_frame_header_bits=" << av1.frame.header_bits << "\n";
+            std::cout << "av1_frame_header_bytes=" << av1.frame.header_bytes << "\n";
+            std::cout << "av1_superres=" << (av1.frame.use_superres ? 1 : 0) << "\n";
+            std::cout << "av1_screen_content_tools="
+                      << (av1.frame.allow_screen_content_tools ? 1 : 0) << "\n";
+            std::cout << "av1_allow_intrabc=" << (av1.frame.allow_intrabc ? 1 : 0) << "\n";
+            std::cout << "av1_coded_lossless=" << (av1.frame.coded_lossless ? 1 : 0) << "\n";
+            std::cout << "av1_all_lossless=" << (av1.frame.all_lossless ? 1 : 0) << "\n";
+            std::cout << "av1_tile_grid=" << av1.frame.tile_cols << " "
+                      << av1.frame.tile_rows << "\n";
+            std::cout << "av1_tile_groups=" << av1.frame.tile_group_count << "\n";
+            std::cout << "av1_tiles=" << av1.tiles.size() << "\n";
+            std::cout << "av1_tile_data_bytes=" << av1.frame.tile_data_bytes << "\n";
             std::cout << "av1_bit_depth=" << static_cast<unsigned>(av1.sequence.bit_depth) << "\n";
             std::cout << "av1_mono=" << (av1.sequence.monochrome ? 1 : 0) << "\n";
             std::cout << "av1_subsampling=" << (av1.sequence.subsampling_x ? 1 : 0) << " "

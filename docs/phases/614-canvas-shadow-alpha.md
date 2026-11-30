@@ -42,3 +42,6 @@ it passed alone and the complete suite passed on immediate rerun.
 Four isolated mutations, reverting respectively source-alpha shadowing, unit
 global alpha on replay, zero-offset suppression, and filter input alpha, each
 made the new suite fail; the restored implementation passes again.
+The new suite also passed alone under ASan+UBSan (serial sanitizer build,
+unit harness at `-O0 -g1`). `make fuzz` passed, including sanitizer-backed
+page fuzzing. Full sanitizer and deep jobs remain the landing lot's CI gate.

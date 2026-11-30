@@ -6,7 +6,9 @@
 
 **Phase 635** ([notes](../phases/635-message-clone-array-holes.md), [finding](../findings/635-message-clone-array-holes.md)) preserves sparse array length, holes and own enumerable keys in the cross-agent message packet; the separate same-agent array defect is [tracked here](635-structured-clone-arrays-lose-length-and-properties.md).
 
-**Still open:** the message wording is the engine's, and a failed `structuredClone` still detaches its transfer sources before the value is read (Node keeps them attached — finding 640). The message path's own transfer list is Phase 640's
+**Phase 643** ([phase](../phases/643-a-failed-structured-clone-leaves-its-sources-attached.md), [finding](../findings/643-an-operation-that-fails-takes-nothing.md)) gives the clone Phase 640's ordering rule: the transfer list is validated whole before anything moves (kind first, duplicates, liveness), the value serializes, and the sources detach only once the clone is whole — a failed `structuredClone` leaves its sources attached, as Node v22.22.3 answers, and the duplicate entry that used to misreport its already-detached twin refuses whole now.
+
+**Still open:** the message wording is the engine's
 
 ## Files
 

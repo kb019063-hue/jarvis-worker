@@ -1220,9 +1220,6 @@ std::string object_tag(const JsValue& value) {
 
 struct CloneState {
     std::unordered_map<const void*, JsValue> seen;
-    /// The buffers a transfer list moved out of the object graph, by identity:
-    /// the clone of one is the buffer it was transferred to, not a copy.
-    std::unordered_map<const void*, JsValue> transferred;
 };
 
 // The exception the standard names: a DOMException called DataCloneError, so
@@ -1284,12 +1281,6 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
     if (it != state.seen.end()) return it->second;
 
     JsObject* cell = value.object_val;
-
-    // A transferred buffer was already moved; every reference to it in the
-    // graph — a view's `buffer` among them — answers the same new buffer.
-    if (const auto moved = state.transferred.find(value.identity()); moved != state.transferred.end()) {
-        return moved->second;
-    }
 
     // --- the keyed collections -------------------------------------------
     {
@@ -1391,23 +1382,32 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
 // The transfer list, read the way §2.7.6 (StructuredSerializeWithTransfer)
 // reads it: every entry must be an ArrayBuffer, no buffer may appear twice,
 // and the buffers leave the source graph detached.
-void transfer_buffers(const JsValue& list, CloneState& state) {
-    if (list.is_undefined()) return;
+/// The transfer list, read the way §2.7.5/§2.7.6 read it, validated whole
+/// before anything moves: every entry must be an ArrayBuffer (the kind
+/// question first — `buffer_view_info` says nothing about a detached buffer —
+/// and the liveness question second), no buffer twice, and the sources are
+/// returned, not detached. The detach waits for the clone (finding 643):
+/// a failed `structuredClone` leaves its sources attached, as Node v22.22.3
+/// answers, where the old detach-as-you-validate gave a failed operation a
+/// side effect and let a duplicate entry misreport its already-detached twin.
+std::vector<JsValue> validate_transfer_list(const JsValue& list) {
+    if (list.is_undefined()) return {};
+    std::vector<JsValue> sources;
     const std::vector<JsValue> items = array_like_to_vector(list);
     std::vector<const void*> seen;
+    sources.reserve(items.size());
     for (const JsValue& item : items) {
-        BufferViewInfo info;
-        if (!buffer_view_info(item, info) || info.kind != 1) {
+        if (!value_is_array_buffer(item)) {
             throw_data_clone("a transferable that is not an ArrayBuffer");
         }
         if (std::find(seen.begin(), seen.end(), item.identity()) != seen.end()) {
             throw_data_clone("a transferable that is listed twice");
         }
         seen.push_back(item.identity());
-        JsValue moved;
-        if (!array_buffer_transfer(item, moved)) throw_data_clone("a detached ArrayBuffer");
-        state.transferred.emplace(item.identity(), moved);
+        if (!array_buffer_is_transferable(item)) throw_data_clone("a detached ArrayBuffer");
+        sources.push_back(item);
     }
+    return sources;
 }
 
 const char* kErrorNames[7] = {"Error", "TypeError", "RangeError", "SyntaxError",
@@ -2277,9 +2277,24 @@ void install_object_builtins(JsIntrinsics& realm) {
     // transfer list throws before any getter in the graph runs.
     realm.add_global("structuredClone", js_make_native("structuredClone", 1, [](Args args) {
         CloneState state;
+        // The options bag is read before the value is, as the standard orders
+        // it, so a bad transfer list throws before any getter in the graph
+        // runs. The list is only validated here; the sources detach after the
+        // clone is whole (finding 643), so a failed clone leaves them
+        // attached, as Node v22.22.3 answers.
+        std::vector<JsValue> sources;
         const JsValue& options = js_arg(args, 1);
-        if (options.is_object_like()) transfer_buffers(options.get_property("transfer"), state);
-        return structured_clone(js_arg(args, 0), state);
+        if (options.is_object_like()) sources = validate_transfer_list(options.get_property("transfer"));
+        JsValue copy = structured_clone(js_arg(args, 0), state);
+        // The clone is whole: the sources leave detached now. A getter that
+        // ran during the serialization may have detached one itself — the
+        // writer read its bytes or refused before that — so a refused
+        // transfer here is not an error.
+        for (const JsValue& source : sources) {
+            JsValue moved;
+            (void)array_buffer_transfer(source, moved);
+        }
+        return copy;
     }));
 }
 

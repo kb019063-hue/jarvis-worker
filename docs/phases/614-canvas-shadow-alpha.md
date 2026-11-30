@@ -45,3 +45,6 @@ made the new suite fail; the restored implementation passes again.
 The new suite also passed alone under ASan+UBSan (serial sanitizer build,
 unit harness at `-O0 -g1`). `make fuzz` passed, including sanitizer-backed
 page fuzzing. Full sanitizer and deep jobs remain the landing lot's CI gate.
+After the watch ended, `main` was merged locally: all 644 unit suites, the
+focused `asan-suite`, fuzz, both differentials, the conformance corpora and
+WPT passed again on the combined tree; the Skia oracle remained 28/28.

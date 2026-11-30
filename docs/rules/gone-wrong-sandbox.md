@@ -83,3 +83,15 @@ says how a new entry is added.
 - **CI's logs cannot be read from here; a failed job's annotations can.** See
   "What done means". A job that fails with nothing but "exit code 2" is a job
   that does not end with the annotations step.
+
+## Since 30 November 2026
+
+- **30 November 2026: the unit suites beside a build of the sanitizer
+  engine, killed twice.** At 11:50 Dunlin wrote on #620 that its full unit
+  run "was killed in deep_nesting_never_exhausts_the_native_stack while the
+  focused sanitizer build was compiling concurrently", and at 13:33 Vega
+  wrote the same of #630: "The full unit run was killed while the sanitizer
+  engine was compiling concurrently". Both ran it again alone. `make -j2
+  asan-suite` fits a sandbox by itself (1.8 GB, measured that night), and
+  so does `make test`; the two together do not. `AGENTS.md` says since
+  then: one heavy thing at a time.

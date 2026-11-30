@@ -531,7 +531,8 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
 - **It can be suspended, and its clock is not.** Do not leave a long check
   running across the end of a turn, and run again any check that was.
 - **It is small: 2 cores, 3.9 GB, no swap, and a check that wants more can
-  end it** ("What "done" means").
+  end it** ("What "done" means"). **One heavy thing at a time**: `make test`
+  beside a build of the sanitizer engine is killed for memory.
 - **A sandbox that has stopped answering for good comes back when the chat's
   pull request is closed.** Tell the person, who has it closed. What was not
   pushed stays lost.

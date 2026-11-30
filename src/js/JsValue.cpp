@@ -333,7 +333,8 @@ bool parse_array_index(const std::string& name, size_t& out) {
 /// they do in every other engine.
 bool is_hidden_key(const std::string& key) {
     if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return true;
-    if (!key.empty() && key[0] == '%') return true;      // internal slots
+    // `%` slots are in `JsObject::slots`, not in the property table, so a
+    // script's own `%` property is ordinary and must enumerate (row 42).
     // `__name__` is the engine's own bookkeeping -- `__get_x__`, `__set_x__`
     // and the rest -- and is not a property a script made. `__proto__` is the
     // exception: it is Annex B.2.2.1's real accessor on `Object.prototype`, so

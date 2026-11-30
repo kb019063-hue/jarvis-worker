@@ -924,20 +924,18 @@ std::string resolve_url(Realm& realm, const Node& node, const std::string& refer
 const JsValue* slot(const JsValue& owner, const std::string& name) {
     JsObject* cell = owner.property_cell();
     if (!cell) return nullptr;
-    auto it = cell->properties.find("%" + name);
-    return it == cell->properties.end() ? nullptr : &it->second;
+    auto it = cell->slots.find(name);
+    return it == cell->slots.end() ? nullptr : &it->second;
 }
 
 void set_slot(const JsValue& owner, const std::string& name, JsValue value) {
     JsObject* cell = owner.property_cell(true);
     if (!cell) return;
-    auto& entry = cell->properties.entry("%" + name);
-    entry.second = std::move(value);
-    entry.flags = PropertyMap::Hidden;
+    cell->slots[name] = std::move(value);
 }
 
 void clear_slot(const JsValue& owner, const std::string& name) {
-    if (JsObject* cell = owner.property_cell()) cell->properties.erase("%" + name);
+    if (JsObject* cell = owner.property_cell()) cell->slots.erase(name);
 }
 
 JsValue cached(const JsValue& owner, const std::string& name, const std::function<JsValue()>& make) {

@@ -4,6 +4,7 @@
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Heap.hpp"
+#include "litebird/js/TypedArray.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -722,6 +723,10 @@ JsValue fill_species_result(JsValue target, const std::vector<JsValue>& values,
 // Infinity and lengths above 2^53 - 1 must not be cast directly to size_t:
 // out-of-range floating-to-integer conversion is undefined in C++.
 size_t iteration_length(const JsValue& receiver) {
+    // CreateArrayIterator also accepts typed arrays via borrowed Array methods;
+    // their internal length, not a shadowing property, is used on each step.
+    size_t typed_length;
+    if (typed_array_iteration_length(receiver, typed_length)) return typed_length;
     const double length = js_to_integer(js_to_number(receiver.get_property("length")));
     if (length <= 0) return 0;
     return static_cast<size_t>(std::min(length, 9007199254740991.0));
@@ -917,6 +922,7 @@ struct IteratorState {
     std::function<bool(const std::vector<JsValue>& roots, JsValue& value)> step;
     std::vector<JsValue> roots;
     bool finished{false};
+    bool array_iterator{false};
 };
 
 /// The state behind `this`, for the `next` on an iterator's prototype. A
@@ -944,7 +950,8 @@ JsValue js_make_iterator(
     cell->prototype = proto ? proto : JsIntrinsics::get().iterator_proto;
     cell->klass = ObjectClass::Iterator;
     auto state = std::make_shared<IteratorState>(
-        IteratorState{std::move(step), std::move(roots), false});
+        IteratorState{std::move(step), std::move(roots), false,
+                      proto == JsIntrinsics::get().array_iterator_proto});
     cell->internal = state;
     if (!state->roots.empty()) {
         // The state owns each handle once. A weak capture lets the collector
@@ -964,11 +971,15 @@ void js_install_iterator_prototype(JsObject* proto, const char* tag) {
     // function is the prototype's, and replacing the property here changes
     // what every loop over one of these iterators does -- which is why the
     // iteration fast paths ask whether it is still this function.
-    js_define_method(proto, "next", 0, [](Args) {
+    const bool array_next = tag && std::string_view(tag) == "Array Iterator";
+    js_define_method(proto, "next", 0, [array_next](Args) {
         IteratorState& state = iterator_state(self());
+        if (array_next && !state.array_iterator)
+            js_throw_type_error("Array Iterator.prototype.next called on incompatible receiver");
         JsValue value;
         if (!state.finished && state.step(state.roots, value)) return iteration_result(value, false);
         state.finished = true;
+        state.roots.clear();
         return iteration_result(JsValue::make_undefined(), true);
     });
     if (tag) {

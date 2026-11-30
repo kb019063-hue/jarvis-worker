@@ -1262,7 +1262,9 @@ JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>
             env->mark_uninitialized("this");
         }
         if (node->uses_super && callee.is_function()) {
-            env->define("%home", callee.get_property("%home"));
+            JsObject* home_cell = callee.property_cell();
+            const JsValue* home_slot = home_cell ? home_cell->find_slot("home") : nullptr;
+            env->define("%home", home_slot ? *home_slot : JsValue::make_undefined());
         }
     }
 
@@ -1950,7 +1952,7 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
     // there is no loop to look for (which would cost the length of the chain
     // for every class of a long one).
     if (has_parent) ctor.function_cell()->prototype = parent.as_prototype();
-    ctor.define_property("%home", proto, PropertyMap::Hidden);
+    if (auto* cell = ctor.property_cell(true)) cell->slots["home"] = proto;
 
     // The private names this evaluation declares. The key carries a serial
     // number, so `#p` in two classes (or in two evaluations of one class
@@ -2013,7 +2015,7 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
                 // prefix the environment uses to keep it apart from a string.
                 name_function(fn, member.is_private ? member.key
                                                     : defined_name(key, key_computed ? &member_key_values[i] : nullptr, ""));
-                if (member.fn->uses_super) fn.define_property("%home", target, PropertyMap::Hidden);
+                if (member.fn->uses_super) if (auto* c = fn.property_cell(true)) c->slots["home"] = target;
                 if (!member.is_private) {
                     target.define_property(key, fn, PropertyMap::Hidden);
                 } else if (member.is_static) {
@@ -2035,7 +2037,7 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
                                             member.key
                                       : defined_name(key, key_computed ? &member_key_values[i] : nullptr,
                                                      member.kind == ClassMember::Kind::Getter ? "get " : "set "));
-                if (member.fn->uses_super) fn.define_property("%home", target, PropertyMap::Hidden);
+                if (member.fn->uses_super) if (auto* c = fn.property_cell(true)) c->slots["home"] = target;
                 if (member.is_private) {
                     if (!member.is_static) {
                         PrivateInstall* slot = nullptr;
@@ -2102,14 +2104,14 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
             }
             case ClassMember::Kind::StaticBlock: {
                 JsValue block = make_function(member.fn, class_env);
-                block.define_property("%home", ctor, PropertyMap::Hidden);
+                if (auto* c = block.property_cell(true)) c->slots["home"] = ctor;
                 block.call_with_this(ctor, {});
                 break;
             }
         }
     }
     if (!field_keys.empty()) {
-        ctor.define_property("%field_keys", JsValue::make_array(field_keys), PropertyMap::Hidden);
+        if (auto* c = ctor.property_cell(true)) c->slots["field_keys"] = JsValue::make_array(field_keys);
     }
     if (!private_installs.empty()) {
         std::vector<JsValue> rows;
@@ -2122,7 +2124,7 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
             row.push_back(JsValue::make_boolean(install.accessor));
             rows.push_back(JsValue::make_array(std::move(row)));
         }
-        ctor.define_property("%privates", JsValue::make_array(std::move(rows)), PropertyMap::Hidden);
+        if (auto* c = ctor.property_cell(true)) c->slots["privates"] = JsValue::make_array(std::move(rows));
     }
     return ctor;
 }
@@ -2135,9 +2137,8 @@ void JsInterpreter::initialize_fields(const JsValue& ctor, const JsValue& instan
 
     // The private methods and accessors first: they are the brand, and a field
     // initialiser may call one of them (`#area = this.#side() * ...`).
-    auto privates_entry = ctor_cell->properties.find("%privates");
-    if (privates_entry != ctor_cell->properties.end()) {
-        for (const auto& row : privates_entry->second.array_elements()) {
+    if (auto* privates_slot = ctor_cell->find_slot("privates")) {
+        for (const auto& row : privates_slot->array_elements()) {
             const auto& parts = row.array_elements();
             if (parts.size() < 4) continue;
             const std::string key = parts[0].string_val.str();
@@ -2147,9 +2148,9 @@ void JsInterpreter::initialize_fields(const JsValue& ctor, const JsValue& instan
         }
     }
 
-    auto keys_entry = ctor_cell->properties.find("%field_keys");
-    if (keys_entry == ctor_cell->properties.end()) return;
-    const auto& keys = keys_entry->second.array_elements();
+    auto* keys_slot = ctor_cell->find_slot("field_keys");
+    if (!keys_slot) return;
+    const auto& keys = keys_slot->array_elements();
 
     const auto* cls = static_cast<const ClassNode*>(fd->class_node.get());
     auto field_env = std::make_shared<JsEnvironment>(fd->closure);
@@ -2157,8 +2158,7 @@ void JsInterpreter::initialize_fields(const JsValue& ctor, const JsValue& instan
     field_env->strict_mode = 1;
     field_env->define("this", instance);
     field_env->define("%new.target", JsValue::make_undefined());
-    auto home = ctor_cell->properties.find("%home");
-    if (home != ctor_cell->properties.end()) field_env->define("%home", home->second);
+    if (auto* home = ctor_cell->find_slot("home")) field_env->define("%home", *home);
 
     JsValue target = instance;
     size_t index = 0;
@@ -4075,7 +4075,7 @@ JsValue JsInterpreter::eval_object_literal(const ObjectLiteralExpr* expr, const 
             JsValue fn = make_function(fn_expr->fn, env);
             name_function(fn, defined_name(key, prop.computed_key ? &key_value : nullptr,
                                            prop.kind == ObjectProperty::Kind::Getter ? "get " : "set "));
-            if (fn_expr->fn->uses_super) fn.define_property("%home", object, PropertyMap::Hidden);
+            if (fn_expr->fn->uses_super) if (auto* c = fn.property_cell(true)) c->slots["home"] = object;
             JsValue getter;
             JsValue setter;
             auto existing = object.object_val->properties.find(key);
@@ -4093,7 +4093,7 @@ JsValue JsInterpreter::eval_object_literal(const ObjectLiteralExpr* expr, const 
             auto* fn_expr = static_cast<const FunctionExpr*>(prop.value.get());
             JsValue fn = make_function(fn_expr->fn, env);
             name_function(fn, defined_name(key, prop.computed_key ? &key_value : nullptr, ""));
-            if (fn_expr->fn->uses_super) fn.define_property("%home", object, PropertyMap::Hidden);
+            if (fn_expr->fn->uses_super) if (auto* c = fn.property_cell(true)) c->slots["home"] = object;
             object.define_property(key, fn, PropertyMap::Default);
             continue;
         }

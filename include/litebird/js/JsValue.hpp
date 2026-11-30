@@ -629,6 +629,13 @@ public:
         Writable = 2,
         Configurable = 4,
         Accessor = 8,       // `second` is the getter, `setter` the setter
+        /// The entry came from the attached Window interface's members, which
+        /// Web IDL §3.6.3 makes own properties of the global object. A script
+        /// `var` of the same name takes the name over — the engine's global
+        /// vars are Node-shaped (suites 404/431/436), where no such member
+        /// stood in front of the declaration — so the hoist replaces an entry
+        /// carrying this bit where it would keep any other accessor.
+        FromGlobalInterface = 16,
         Default = Enumerable | Writable | Configurable,
         Hidden = Writable | Configurable
     };

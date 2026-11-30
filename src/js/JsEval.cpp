@@ -653,7 +653,21 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
         if (global_var_target) {
             if (m_global_env->has_own(name)) continue;
             if (global_cell) {
-                if (global_cell->properties.find(name) == global_cell->properties.end()) {
+                auto existing = global_cell->properties.find(name);
+                // A member the attached Window interface moved onto this
+                // object takes the name over in Node-shaped global scope,
+                // where no such member stood in front of the declaration —
+                // and §8.1.1.6.1 step 5 has a script `var` replace a
+                // configurable own property whatever kind it is, so the
+                // prelude's `var print` replaces the interface's stub the
+                // same way it replaces any accessor. The entry carries the
+                // FromGlobalInterface bit only while the interface set it;
+                // a var of an engine global or a script's own name keeps the
+                // rule the rest of the table follows.
+                const bool moved_member = existing != global_cell->properties.end() &&
+                    (existing->flags & PropertyMap::FromGlobalInterface);
+                if (moved_member ||
+                    global_cell->properties.find(name) == global_cell->properties.end()) {
                     const uint8_t flags =
                         eval_mode ? static_cast<uint8_t>(PropertyMap::Default)
                                   : static_cast<uint8_t>(PropertyMap::Writable | PropertyMap::Enumerable);
@@ -2200,12 +2214,14 @@ JsValue JsInterpreter::eval_super_call(const SuperCallExpr* expr, const EnvPtr& 
     // there, a function that is not a constructor.
     JsValue parent;
     if (JsObject* link = ctor.prototype_object()) parent = JsValue::make_object(link);
-    const auto* parent_fd = parent.function_data();
+    // GetSuperConstructor precedes ArgumentListEvaluation, but IsConstructor
+    // follows it. Keep the selected parent rooted while arguments run: they
+    // may mutate the constructor's prototype or trigger collection.
+    std::vector<JsValue> args = eval_arguments(expr->args, env);
     if (!js_is_constructor(parent)) {
         js_throw_type_error("Super constructor is not a constructor");
     }
-
-    std::vector<JsValue> args = eval_arguments(expr->args, env);
+    const auto* parent_fd = parent.function_data();
 
     // `this` is bound once. A second `super(...)` runs the parent all the
     // same, as the language has it, and is refused when the parent comes

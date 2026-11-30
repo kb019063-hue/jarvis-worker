@@ -71,6 +71,9 @@ private:
     /// True when jumping to `m_loops[target]` from the current handler,
     /// catch, finalizer, or switch context preserves locals and handlers.
     bool can_jump_to_loop(size_t target, bool is_break) const;
+    /// Unwinds active handlers above `m_loops[target]`, cleans up intervening
+    /// locals, and emits the loop/switch `break` or `continue` jump.
+    void emit_loop_jump(size_t target, bool is_break);
 
     /// One enclosing loop, for `break` and `continue`.
     ///
@@ -132,6 +135,12 @@ private:
         size_t locals{0};
         int scope_depth{0};
         size_t loop_depth{0};
+        int finalizer_depth{0};
+        int inlined_finalizer_depth{0};
+        int catch_depth{0};
+        int array_catch_depth{0};
+        std::vector<std::string> array_catch_names;
+        std::vector<int> array_catch_body_depths;
     };
     std::vector<ReturnHandler> m_return_handlers;
     int m_completion_slot{-1};

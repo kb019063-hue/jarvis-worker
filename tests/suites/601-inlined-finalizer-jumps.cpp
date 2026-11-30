@@ -51,9 +51,9 @@ TEST(the_bytecode_vm_jumps_from_an_inlined_return_finalizer) {
     agree("function f(){try{return {v:9}}finally{let n=0;while(n++<3){let x=4;continue}gc()}}String(f().v)", "9");
     // finalizer break overrides an inner iterator close failure.
     agree("var s=\"\",a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"c\";throw \"E\"}}};function f(){try{while(true){try{for(var x of a){return 4}}finally{s+=\"f\";break}}}catch(e){s+=e}return s}String(f())", "cf");
-    // Nested inlining and skipped switch locals are still refused.
+    // Nested inlined finalizer jumps now agree; skipped switch locals stay refused.
+    agree("function f(){while(true){try{try{return 1}finally{try{return 2}finally{break}}}finally{}}return 3}String(f())", "3");
     for (const char* source : {
-        "function f(){while(true){try{try{return 1}finally{try{return 2}finally{break}}}finally{}}return 3}String(f())",
         "function f(){let a=9;while(true){try{switch(2){case 1:let x=3;case 2:return 1}}finally{break}}let z=4;return a+z}String(f())",
     }) {
         TestPage page;

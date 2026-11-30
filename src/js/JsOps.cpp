@@ -2048,7 +2048,8 @@ JsIntrinsics::JsIntrinsics() {
     set_iterator_proto = make(iterator_proto);
     string_iterator_proto = make(iterator_proto);
     regexp_string_iterator_proto = make(iterator_proto);
-    dom_iterator_proto = make(iterator_proto);
+    url_search_params_iterator_proto = make(iterator_proto);
+    form_data_iterator_proto = make(iterator_proto);
     regexp_proto = make(object_proto);
     date_proto = make(object_proto);
     map_proto = make(object_proto);
@@ -2065,7 +2066,8 @@ JsIntrinsics::JsIntrinsics() {
                            boolean_proto, symbol_proto, iterator_proto, async_iterator_proto,
                            array_iterator_proto,
                            map_iterator_proto, set_iterator_proto, string_iterator_proto,
-                           regexp_string_iterator_proto, dom_iterator_proto, regexp_proto, date_proto,
+                           regexp_string_iterator_proto, url_search_params_iterator_proto,
+                           form_data_iterator_proto, regexp_proto, date_proto,
                            map_proto, set_proto, weakmap_proto, weakset_proto, promise_proto}) {
         m_roots.push_back(JsValue::make_object(cell));
     }
@@ -2118,10 +2120,13 @@ void JsIntrinsics::install() {
     // After the constructors: the accessor needs realm.error_protos[Error].
     install_error_stack_accessor(*this);
     install_array_builtins(*this);
-    // The two kinds with no built-in interface of their own to install them:
-    // RegExp String Iterator, and the one Web IDL iterators share.
+    // Each Web IDL iterable interface has its own iterator prototype, tag,
+    // and brand. Web IDL's next operation is enumerable (unlike JS built-ins).
     js_install_iterator_prototype(regexp_string_iterator_proto, "RegExp String Iterator");
-    js_install_iterator_prototype(dom_iterator_proto, nullptr);
+    js_install_iterator_prototype(url_search_params_iterator_proto, "URLSearchParams Iterator");
+    js_install_iterator_prototype(form_data_iterator_proto, "FormData Iterator");
+    url_search_params_iterator_proto->properties.entry("next").flags |= PropertyMap::Enumerable;
+    form_data_iterator_proto->properties.entry("next").flags |= PropertyMap::Enumerable;
     install_string_builtins(*this);
     // What js_iterate() compares with: see js_iterates_as_builtin().
     array_iterator_method = js_object_value(array_proto).get_property(kIteratorKey);

@@ -78,7 +78,10 @@ value_step:
         ++pos;
     }
     if (pos >= s.size()) {
-        return true;
+        // The prescan input is capped at 1,024 bytes. An attribute value whose
+        // delimiter is cut off at that boundary is incomplete and cannot
+        // contribute an encoding declaration.
+        return false;
     }
     unsigned char quote = static_cast<unsigned char>(s[pos]);
     if (quote == 0x22u || quote == 0x27u) {
@@ -90,7 +93,7 @@ value_step:
             }
             attr_value.push_back(lower_ascii_byte(b));
         }
-        return true;
+        return false;
     }
     if (quote == 0x3Eu) {
         return true;
@@ -103,7 +106,8 @@ value_step:
         attr_value.push_back(lower_ascii_byte(b));
         ++pos;
     }
-    return true;
+    // An unquoted value is complete only when a delimiter was observed.
+    return false;
 }
 
 // WHATWG HTML §13.2.3.2 "extract a character encoding from a meta element".

@@ -633,7 +633,7 @@ was when the last watch ended.
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
-| **`MappedArguments` retains its enclosing `JsEnvironment` via a strong `shared_ptr` (`m_env`), leaking sloppy direct-`eval` scopes** ([task](docs/tasks/mappedarguments-retains-its-enclosing-jsenvironment-via-a.md)) | | | |
+| ~~**`MappedArguments` retains its enclosing `JsEnvironment` via a strong `shared_ptr` (`m_env`), leaking sloppy direct-`eval` scopes**~~ **Done in Phase 645** ([phase](docs/phases/645-mapped-arguments-environment.md), [finding](docs/findings/645-the-cycle-was-already-collected.md)) ([task](docs/tasks/mappedarguments-retains-its-enclosing-jsenvironment-via-a.md)) | | | |
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
@@ -765,3 +765,4 @@ was when the last watch ended.
 | | | | |
 | **The wrapper prototypes carry their internal slots since Phase 638** ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
 | | | | |
+| **A class field on a frozen or closed object throws, and a private name is installed once, since Phase 651** ([task](docs/tasks/651-a-class-field-on-a-frozen-or-closed-object.md)) | | | |

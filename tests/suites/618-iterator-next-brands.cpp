@@ -43,4 +43,15 @@ TEST(iterator_next_checks_each_internal_brand) {
     )JS");
     if (result.to_string() != "") std::cerr << result.to_string() << std::endl;
     assert(result.to_string() == "");
+
+    // Each interpreter creates its own intrinsics. Borrow next across them,
+    // checking the prototypes are genuinely distinct before the call.
+    JsValue local = page.js.eval("new Map([[4,5]]).keys()");
+    TestPage other_page;
+    JsValue foreign = other_page.js.eval("new Map([[6,7]]).keys()");
+    assert(local.prototype_object() != foreign.prototype_object());
+    JsValue local_next = local.get_property("next");
+    JsValue foreign_next = foreign.get_property("next");
+    assert(js_call(local_next, foreign, {}).get_property("value").to_string() == "6");
+    assert(js_call(foreign_next, local, {}).get_property("value").to_string() == "4");
 }

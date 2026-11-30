@@ -861,6 +861,13 @@ land)
     how="--merge"; grep -qx "$n" "$STATE/squash" 2>/dev/null && how="--squash"
     if timeout 60 gh pr merge "$n" "$how" --match-head-commit "$full" --body-file "$STATE/land/body$n.txt" > "$STATE/land/merge$n.out" 2>&1; then
       echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')$([ "$how" = "--squash" ] && echo " as one commit")"
+    # An error is not always a refusal. On 30 November 2026, at 14:00:51,
+    # GitHub merged #630 and answered "502 Bad Gateway" to the command.
+    # `land` stopped as for a refusal, with half of the lot on main, a tree
+    # no run had passed on, until #634 was merged by hand. So it asks what
+    # became of the pull request before it stops.
+    elif sleep 3; [ "$(timeout 30 gh pr view "$n" --json state,headRefOid --jq '"\(.state) \(.headRefOid)"' 2>/dev/null)" = "MERGED $full" ]; then
+      echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S'): GitHub answered an error to the merge and had made it ($(tail -1 "$STATE/land/merge$n.out" | cut -c1-80))"
     else
       echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/merge$n.out" | tr '\n' ' ')"; exit 4
     fi
@@ -895,6 +902,10 @@ once)
 taken)
   at="$1"; main7="$(cat "$STATE/lot.main")"; list=""
   nums="$(cut -d' ' -f1 "$STATE/lot.heads" | tr '\n' ' ')"
+  # A lot of the watch's own commits alone has nobody to tell. On 30
+  # November it was told all the same, twice: "lot of 13:26 UTC:  with
+  # `main` ...", a line on the board with no pull request in it.
+  [ -n "${nums// /}" ] || { echo "taken: no pull request is in this lot: nobody is told"; exit 0; }
   # Only for a lot that is in test: every one of its pull requests open, at
   # the head it was taken at. On 25 November at 20:50 `full` had refused a
   # pull request and built nothing, the next command of the same line was

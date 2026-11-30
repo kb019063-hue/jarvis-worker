@@ -28,6 +28,15 @@ TEST(message_clone_keeps_array_holes_and_sparse_lengths) {
     assert(wait_for("got !== null"));
     assert(run("[got.length,Object.keys(got).join(','),0 in got,got[999999999]].join('|')") == "1000000000|999999999|false|9");
     assert(run("got.slice(999999999)[0]") == "9");
+    // Maximum legal length and the non-index immediately above its last
+    // valid index remain distinct, without materializing billions of holes.
+    run("var max=new Array(4294967295);max[4294967294]=17;max['4294967295']=23;got=null;c.port2.postMessage(max);");
+    assert(wait_for("got !== null"));
+    assert(run("[got.length,Object.keys(got).join(','),got[4294967294],got['4294967295'],0 in got].join('|')") == "4294967295|4294967294,4294967295|17|23|false");
+    // Serialize captures length before invoking a getter that shrinks source.
+    run("var shrink=new Array(5);Object.defineProperty(shrink,'1',{enumerable:true,configurable:true,get:function(){shrink.length=2;return 8}});shrink[4]=2;got=null;c.port2.postMessage(shrink);");
+    assert(wait_for("got !== null"));
+    assert(run("[got.length,Object.keys(got).join(','),got[1],4 in got].join('|')") == "5|1|8|false");
     // Enumerable accessors are read once; a getter deleting a later own key
     // prevents that key from being cloned, without reading the prototype.
     run("var changed=new Array(4), reads=0;Object.defineProperty(changed,'1',{enumerable:true,configurable:true,get:function(){reads++;delete changed[2];return 8}});changed[2]=9;got=null;c.port2.postMessage(changed);");
@@ -57,6 +66,10 @@ TEST(message_clone_keeps_array_holes_and_sparse_lengths) {
     run("var proto=[];proto[0]=44;var inherit=new Array(3);Object.setPrototypeOf(inherit,proto);got=null;c.port2.postMessage(inherit);");
     assert(wait_for("got !== null"));
     assert(run("[got.length,Object.keys(got).join(','),0 in got].join('|')") == "3||false");
+    // An enumerable getter's exception is propagated, not replaced by a
+    // DataCloneError or a partially delivered message.
+    assert(run("(function(){var z=[];Object.defineProperty(z,'0',{enumerable:true,get:function(){throw new RangeError('boom')}});"
+               "try{c.port2.postMessage(z);return 'none'}catch(e){return e.name+':'+e.message}})()") == "RangeError:boom");
     // The window path and both directions of a worker use the same packet.
     run("var wg=null;window.onmessage=function(e){wg=e.data};window.postMessage(a,'*');");
     assert(wait_for("wg !== null"));

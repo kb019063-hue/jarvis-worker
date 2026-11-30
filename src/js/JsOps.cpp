@@ -874,8 +874,22 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
         JsValue result = ctor.construct(args, &instance, new_target);
         return result.is_object_like() ? result : instance;
     }
-    // A built-in constructor makes its own object.
-    if (!new_target) return ctor.construct(args, nullptr);
+    // A built-in constructor makes its own object; a native called through
+    // `new` whose body answers a primitive gets the ordinary base (§10.2.3.4
+    // step 12: the primitive a [[Construct]] call returns is not the answer,
+    // the object is — `new clearTimeout()` is an object here as it is in
+    // Node, not the `undefined` its body answers). The base takes
+    // `prototype` when the function carries one, as the script path above
+    // takes new.target's.
+    if (!new_target) {
+        JsValue instance = JsValue::make_object();
+        JsValue proto = ctor.get_property("prototype");
+        if (proto.is_object_like()) {
+            if (JsObject* target = proto.as_prototype()) instance.object_val->prototype = target;
+        }
+        JsValue result = ctor.construct(args, &instance);
+        return result.is_object_like() ? result : instance;
+    }
     // A bound function constructs its target with this new.target, and what
     // that makes or returns is the answer as it stands.
     if (ctor.forwards_construct()) return ctor.construct(args, nullptr, new_target);

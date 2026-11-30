@@ -1,0 +1,33 @@
+# Phase 614: a shadow has the alpha of what cast it
+
+The canvas shadow capture tracked geometric coverage separately from the
+captured pixel. It used the coverage alone to paint shadows, ignoring the
+paint's alpha: even a fully transparent gradient produced an opaque shadow.
+The capture also multiplied `globalAlpha` into the source, then replay applied
+it a second time to the source. An active filter discarded the source alpha
+and replaced it with coverage. A zero-blur, zero-offset shadow was painted
+under the source even though Canvas specifies no shadow in that case.
+
+The shadow now uses the captured pixel alpha (paint alpha × coverage × global
+alpha), and replay temporarily uses unit global alpha. Filter input retains
+the captured alpha. An unblurred shadow at zero offset is skipped. The context's
+own `globalAlpha` is restored after replay. This does not change the shape's
+coverage gate or compositing operator.
+
+The standalone suite tests both HTML and Offscreen canvases: transparent and
+half-alpha gradient fills, half global alpha alone and in combination, shadow
+colour alpha, image alpha, a filter, no self-shadow, text glyph shadows, and
+`putImageData` bypassing shadow, alpha, filter, clipping and transform. The
+pre-fix suite failed on an opaque shadow from a transparent gradient. A separate
+28-case `tools/conformance/verify_canvas_shadow_alpha.py` compares both canvas
+paths against Skia via `@napi-rs/canvas`; all 28 alpha results agree. Skia is an
+independent implementation, not a browser. Text glyph rasterization and blur
+are not compared by this oracle.
+
+Still open: the capture is clipped to canvas bounds and to the current clip
+*before* the shadow is offset. A shape just outside the canvas or outside a clip
+therefore fails to cast a shadow back inside: with a 10px offset, Litebird
+answers alpha 0 where Skia answers 255 for each. Clip coverage can also be
+applied twice. This work does not claim those cases or a general Canvas filter
+and shadow compositing audit. The buffers remain canvas-sized. Local full
+`make asan` and `make deep` are reserved for CI per the active watch.

@@ -1,51 +1,45 @@
 # Same-agent structuredClone detaches transfers before serialization
 
-**Still open:** `structuredClone` calls `transfer_buffers` before serializing
-the value graph. This eagerly detaches listed buffers. If serialization then
-fails, Node leaves the source buffer attached, but Litebird has already
-detached it. A typed view over a listed buffer also cannot be serialized:
-the view's buffer is detached before its geometry/bytes are read.
+**Done in Phase 642 (finding 642)** for same-agent transfer-listed mutable
+ArrayBuffers. The list is converted as Web IDL sequence<object>, then HTML
+validates kind and duplicate identities and reserves destination buffers.
+The graph serializes without detaching sources or prematurely capturing
+transferred bytes. Only after success are final bytes/resize slots moved,
+in transfer-list order. Throwing getters, uncloneable graph values and
+invalid/duplicate list entries no longer detach sources on their own.
 
-HTML's `StructuredSerializeWithTransfer`, pinned at
-[`30f7046075a1c19999caef3a52388f64d96acad7`](https://github.com/whatwg/html/blob/30f7046075a1c19999caef3a52388f64d96acad7/source),
-explicitly reserves transfer-list entries in memory without transferring
-them yet, so StructuredSerializeInternal can throw first. Transfer-data
-capture and detachment follow successful serialization.
+Typed arrays/DataView share native backing identities with the transferred
+buffers, preserve offsets and fixed/auto length, and ignore author-shadowed
+`buffer` properties. Graph aliases/cycles, nested cloning, explicit GC,
+unreachable/zero-length transfers, getter writes and resizing are covered.
 
-These fail on ordinary objects, independently of the array repair in
-Phase 639. Node v22.22.3 versus both the Phase 639 base and fixed engine:
-
-```js
-var buffer = new ArrayBuffer(4), error;
-try {
-  structuredClone({bad: function () {}}, {transfer: [buffer]});
-} catch (e) { error = e.name; }
-console.log(error + '/' + buffer.byteLength);
-// Node: DataCloneError/4. Litebird: DataCloneError/0.
-
-var buffer = new ArrayBuffer(4), view = new Uint8Array(buffer);
-view[0] = 7;
-var copy = structuredClone({buffer: buffer, view: view}, {transfer: [buffer]});
-// Node succeeds: copy.view.buffer === copy.buffer, copy.view[0] === 7,
-// source buffer detached. Litebird throws DataCloneError.
-```
+The transfer phase is **sequential, not transactional**. A later detached
+entry can fail after an earlier entry was successfully transferred. User
+getter/iterator side effects are not rolled back. Four explicit assertions
+follow pinned HTML where Node v22.22.3's early detached-buffer checks and
+late-shrink deserialization differ; the other 64 checks agree with Node.
+The saved base fails 50 of those 64, fixed engine passes all 68 checks.
 
 ## Files
 
-`src/js/BuiltinsObject.cpp` (`transfer_buffers`, `CloneState`, byte-view clone
-handling and the native `structuredClone` wrapper).
+`src/js/BuiltinsObject.cpp` (`CloneState`, reservation/finalization and
+same-agent clone), `src/js/TypedArray.cpp`,
+`include/litebird/js/TypedArray.hpp`,
+`tests/suites/642-structured-clone-delayed-transfers.cpp`.
 
 ## Described in
 
 [Phase 639](../phases/639-structured-clone-array-properties.md),
-[finding 639](../findings/639-array-clones-copied-storage-instead-of-properties.md).
+[finding 639](../findings/639-array-clones-copied-storage-instead-of-properties.md),
+[Phase 642](../phases/642-structured-clone-delayed-transfers.md),
+[finding 642](../findings/642-transfers-detached-before-the-graph-was-safe.md).
 
 ## Note
 
-Keep transfer-list validation, graph serialization, transfer-data capture and
-detachment in the HTML algorithm's order. Check getters mutating buffer bytes,
-resizable buffers/views, duplicate/invalid transfer entries, abrupt completion
-without premature detach, buffer/view sharing and cycles. The message-packet
-transfer-list limitation is a separate task. Phase 639 deliberately leaves
-this pre-existing transfer path unchanged, testing successful bare-buffer
-array aliases but not asserting the failed view behavior as correct.
+Closed for same-agent transfer ordering, not all structured clone semantics.
+[Non-transferred resizable buffers](642-non-transferred-clone-buffers-lose-resizability.md)
+are a distinct pre-existing byte-copy defect. Message transfer/ports, realms,
+unsupported shared/immutable-transfer types and exception wording remain
+separate. Phase 642 changes no message-packet wire format or transfer logic.
+Pinned HTML and Web IDL links, Node disagreements, commands and complete
+verification results are in Phase 642.

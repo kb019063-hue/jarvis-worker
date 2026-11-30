@@ -1,0 +1,131 @@
+# Phase 642 — same-agent clone transfers commit after serialization
+
+Agent: Virel. Task: same-agent structuredClone detaches transfers before
+serialization. Finding 642. Base: `530f1f3b854f50ec192cb4791d0a0bff01a34671`.
+
+## What was wrong
+
+`transfer_buffers` validated and moved each listed buffer immediately, before
+`structured_clone` read the graph. A later invalid/duplicate entry, uncloneable
+value or throwing getter therefore detached sources even when the operation
+failed. Getters could not read/write a listed buffer, and a transferred view
+failed because its backing bytes were already detached. The native transfer
+helper also fixed every buffer's size, losing resizability/maxByteLength.
+
+The list used CreateListFromArrayLike rather than Web IDL sequence<object>:
+Sets/custom iterators were ignored and malformed entries had the wrong error
+category/order. The byte-view branch read an author-visible `buffer` property
+instead of [[ViewedArrayBuffer]], and failed to restore DataView's auto length.
+
+## Independent contract
+
+Pinned WHATWG HTML:
+[`30f7046075a1c19999caef3a52388f64d96acad7`](https://github.com/whatwg/html/blob/30f7046075a1c19999caef3a52388f64d96acad7/source),
+StructuredSerializeWithTransfer / StructuredSerializeInternal /
+StructuredDeserializeWithTransfer / StructuredDeserialize.
+
+1. Web IDL converts options/transfer to a dictionary and sequence<object>.
+   Primitive entries are TypeError during sequence conversion. An object of
+   an unsupported transferable kind is DataCloneError during the later HTML
+   validation, after the entire sequence has been consumed. Conversion has
+   no IteratorClose step; the ECMAScript iterator-consumer helper, which
+   closes on visitor exceptions, is deliberately not used.
+2. HTML validates transferable kinds and duplicate identities, reserving
+   memory entries **without** capturing bytes or detaching sources.
+3. Serialize the value graph, reusing reserved buffer identities. View slots
+   are captured when the view is encountered. Getters can still mutate bytes,
+   resize buffers, perform nested transfers, throw or trigger collection.
+4. Only after graph success, iterate the transfer list in order: check each
+   source for detachment and move its then-current storage and resize slots.
+   This phase is sequential, **not transactional**: an earlier successful
+   transfer remains detached if a later transfer fails. Failure during
+   serialization, in contrast, performs no transfers of its own. User getter
+   or iterator side effects are not rolled back.
+5. Deserialize using the one transferred buffer per identity, restoring view
+   internal slots without invoking constructors or author `buffer` getters.
+
+Web IDL's separately pinned sequence conversion source:
+[`54a5f2de6a34e27a517a49370bc07d8943b0be11`](https://github.com/whatwg/webidl/blob/54a5f2de6a34e27a517a49370bc07d8943b0be11/index.bs),
+"Creating a sequence from an iterable" and conversion to dictionary/object.
+Node v22.22.3 is an independent oracle for 64 focused checks, **not** the
+authority for every corner case.
+
+### Four explicit Node disagreements
+
+The second group of four assertions follows pinned HTML, not Node 22:
+
+- An already-detached, unused transfer entry is checked **after** the value
+  getter runs; Node rejects before the getter.
+- With `[live, detached]`, after value serialization HTML moves the first
+  then rejects the second. Node's preflight leaves the first attached and
+  does not run the getter.
+- If a graph getter itself transfers the later listed buffer, the outer
+  transfer must throw when it reaches that now-detached buffer. Node accepts
+  the outer operation when that buffer is unused by the graph.
+- If a later graph getter shrinks the transferred resizable buffer beneath an
+  already-serialized fixed view, HTML restores the saved view slots. It is
+  out of bounds until the destination grows again. Node throws a generic
+  `Error: Unable to deserialize cloned data.` instead.
+
+These differences are isolated, reproducible assertions, not silently changed
+Node expectations. The implementation follows the pinned algorithms.
+
+## What changed
+
+`CloneState` holds an ordered source list and reserved destination buffers.
+`reserve_transfer_buffers` completes the Web IDL conversion and HTML
+kind/duplicate checks without moving storage. References in the graph,
+including Map keys, Set values, repeated views and cycles, point at those
+reserved buffers. `finish_transfer_buffers` fills them after graph success.
+No script runs while native transfer storage is committed.
+
+The typed-array bridge adds `array_buffer_transfer_into`: move storage into
+an existing destination's native backing record, retain resizable/max-length
+slots, then detach the source. Existing view backing pointers and script
+object identities remain valid. `array_buffer_transfer` and the public
+ArrayBuffer prototype transfer methods retain their prior behavior. The
+bridge's view info also supplies the native backing-buffer identity, and
+`data_view_over` can restore auto length. Its default remains fixed length
+for existing message-packet callers; no packet format or message transfer
+logic changes here.
+
+No shared property-enumeration or descriptor code changes. No general
+ordinary-object clone or realm overhaul is attempted.
+
+## How it was verified
+
+- `tests/suites/642-structured-clone-delayed-transfers.cpp` is one standalone
+  suite, independent of preceding suites: **64 Node-verified checks plus
+  four pinned-HTML checks**. The saved pristine base fails **50/64** in the
+  Node group. Fixed engine: **64/64 and 4/4**. Node `--expose-gc`: **64/64**;
+  all four documented HTML-only checks differ from Node.
+- Focused cases cover serialization rollback with mutated bytes, invalid and
+  duplicate lists, primitive entry conversion, custom/Set iterators and
+  failures, options getters, all nine supported typed array constructors,
+  DataView geometry, aliases/cycles/collections, shadowed backing-buffer
+  properties, nested cloning, explicit GC, multiple/unreachable/zero-sized
+  transfers, fixed/tracking typed/DataView windows, resize effects and
+  out-of-bounds view refusals.
+- Reproducible focused commands:
+  `make suite SUITE=tests/suites/642-structured-clone-delayed-transfers.cpp`
+  and, after pushing,
+  `make -j2 asan-suite SUITE=tests/suites/642-structured-clone-delayed-transfers.cpp`.
+
+Broader and canonical sanitizer measurements are recorded after completion.
+All generated probes, dependency installs, pinned source excerpts and logs
+remain in ignored `build/` paths. No shared expected answers, metrics, floors
+or suite counts are changed. Full local `make asan`, `make deep` and
+`make asan-unit` are not run; those full gates belong to CI.
+
+## Still open
+
+- Non-transferred resizable buffers are independently cloned as fixed buffers
+  on both base and fixed engine. This remains a separate
+  [task](../tasks/642-non-transferred-clone-buffers-lose-resizability.md), not
+  an expectation that this patch makes correct.
+- MessagePort handoff, cross-agent port identity, messageerror, unsupported
+  shared buffers/types, general ordinary-object serialization and DOM realm
+  details remain separate tasks. Exception wording is still engine-specific.
+- The frozen Phase 640/general clone task text may still mention this older
+  detachment bug; this phase and the rewritten own transfer task record its
+  resolution without rewriting another task's file.

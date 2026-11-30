@@ -429,6 +429,13 @@ void install_number_builtins(JsIntrinsics& realm) {
 
     JsValue parse_int_fn = js_make_native("parseInt", 2, parse_int);
     JsValue parse_float_fn = js_make_native("parseFloat", 1, parse_float);
+    // §20.1.2.8 and §20.1.2.11 give these two no [[Construct]]: `new parseInt()`
+    // and `Reflect.construct(parseInt, [])` are TypeErrors in every engine, and
+    // a class may not extend one. The mark is on the payload, so it holds for
+    // `Number.parseInt` as well (the same function object is installed there)
+    // and for a function from another realm, whose payload it is that says so.
+    parse_int_fn.mark_not_constructor();
+    parse_float_fn.mark_not_constructor();
 
     for (const auto& [name, value] : std::initializer_list<std::pair<const char*, double>>{
              {"EPSILON", std::numeric_limits<double>::epsilon()},
@@ -503,12 +510,18 @@ void install_number_builtins(JsIntrinsics& realm) {
     // ---- Global numeric functions -----------------------------------------
     realm.add_global("parseInt", parse_int_fn);
     realm.add_global("parseFloat", parse_float_fn);
-    realm.add_global("isNaN", js_make_native("isNaN", 1, [](Args args) {
+    // §20.1.2.13 and §20.1.2.14: as the two functions above, these have no
+    // [[Construct]] — `new isNaN()` is a TypeError in every engine.
+    JsValue is_nan_fn = js_make_native("isNaN", 1, [](Args args) {
         return JsValue::make_boolean(std::isnan(js_to_number(js_arg(args, 0))));
-    }));
-    realm.add_global("isFinite", js_make_native("isFinite", 1, [](Args args) {
+    });
+    is_nan_fn.mark_not_constructor();
+    JsValue is_finite_fn = js_make_native("isFinite", 1, [](Args args) {
         return JsValue::make_boolean(std::isfinite(js_to_number(js_arg(args, 0))));
-    }));
+    });
+    is_finite_fn.mark_not_constructor();
+    realm.add_global("isNaN", is_nan_fn);
+    realm.add_global("isFinite", is_finite_fn);
     realm.add_global("NaN", JsValue::make_number(kNaN));
     realm.add_global("Infinity", JsValue::make_number(kInfinity));
 

@@ -6269,7 +6269,8 @@ TEST(js_async_promises_and_json) {
     JsValue p_all_2 = Promise::make_resolved(JsValue::make_string("beta"));
     JsValue p_ctor = interp.eval("Promise");
     JsValue all_fn = p_ctor.get_property("all");
-    JsValue all_res = all_fn.call({JsValue::make_array({p_all_1, p_all_2})});
+    // Promise.all requires its constructor receiver (§27.2.4.1 / ctx-non-object.js).
+    JsValue all_res = all_fn.call_with_this(p_ctor, {JsValue::make_array({p_all_1, p_all_2})});
     bool all_passed = false;
     all_res.get_property("then").call_with_this(all_res, {
         JsValue::make_native_function([&all_passed](const std::vector<JsValue>& args) {
@@ -32686,11 +32687,17 @@ TEST(automatic_gc_reclaims_churn_without_calling_gc) {
         JsInterpreter js;
         // Allocate >50,000 objects including mutual, closure, and array cycles
         // without ever calling gc().
+        // 40000, not 20000: the loop has to hold enough allocations that its
+        // collections keep firing even when the suites before this one have
+        // left a realm's worth of standing cells each (every TestPage and
+        // every worker leaves one, and the count grows with the suite files),
+        // because the first collection sizes the agent's next threshold at
+        // the alive it sees. 20000 was one realm away from not fitting.
         JsValue res = js.eval(R"JS(
             var keep = { tag: "alive", child: { n: 42 } };
             var makeClosure = function (v) { return function () { return v; }; };
             var keepFn = makeClosure("retained");
-            for (var i = 0; i < 20000; i++) {
+            for (var i = 0; i < 40000; i++) {
                 var a = { i: i };
                 var b = { a: a };
                 a.b = b;

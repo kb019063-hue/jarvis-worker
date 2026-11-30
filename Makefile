@@ -340,10 +340,28 @@ $(SUITE_LIST): FORCE
 ## where it had been 2.6 to 3.0. A build with a sanitizer keeps the
 ## optimisation its own flags name: its suites are several times slower
 ## already, and some fifty places in them measure time.
+##
+## With a sanitizer this one compiler is not started on a machine with less
+## than 8 GB (tools/ci/enough_memory.sh), unless TEST_OPT names `-g0`. It
+## reads every suite there is, 3.4 MB of them. Measured on 30 November 2026
+## in a sandbox (3.9 GB, no swap), 634 suites, nothing beside it, under a
+## limit of 3 GB:
+##   with CI's flags (`-O1 -g -fsanitize=address,undefined`) it held 2.8 GB
+##   after 116 seconds when it reached the limit, and was not done;
+##   with `TEST_OPT='-O0 -g0'` after them it was done in 71 seconds and had
+##   held 1.8 GB.
+## The second is what `make asan-suite` gives it (see `suite`); #606's agent
+## had found it that night. Two sandboxes have stopped answering for good
+## after checks that begin with the first. Every way to the unit suites of
+## a sanitizer build leads through here, whatever the target is called, so
+## this is where it is asked.
 TEST_OPT ?= $(if $(findstring -fsanitize,$(CXXFLAGS)),,-O0)
 TEST_OBJ := $(BUILD_DIR)/test_suite.o
+# (No comma in these words: they are an argument of $(if) below.)
+SUITES_BINARY_WANTS = with these flags the one compiler of the unit suites held 2.8 GB of a sandbox's 3.9 when it reached its limit and it was not done.
 $(TEST_OBJ): tests/test_suite.cpp tests/js_string_stress.hpp $(SUITE_FILES) $(SUITE_LIST)
 	@mkdir -p $(BUILD_DIR)
+	@$(if $(and $(findstring -fsanitize,$(CXXFLAGS)),$(if $(findstring -g0,$(TEST_OPT)),,big)),sh tools/ci/enough_memory.sh $@ "$(SUITES_BINARY_WANTS)",true)
 	CCACHE_DISABLE=1 $(CXX) $(CXXFLAGS) $(TEST_OPT) -iquote . -iquote $(BUILD_DIR) -c tests/test_suite.cpp -o $@
 
 -include $(TEST_OBJ:.o=.d)
@@ -431,6 +449,37 @@ test-in-stretches: $(TEST_TARGET) $(if $(filter late,$(UNIT_SUITE_ONLY)),,$(CROS
 	@$(if $(UNIT_SUITE_ONLY),$(if $(filter balanced,$(STRETCHES)),true,echo 'UNIT_SUITE_ONLY=$(UNIT_SUITE_ONLY) means something only with STRETCHES=balanced: with STRETCHES=$(STRETCHES) no stretch is late' >&2; exit 2),true)
 	@python3 tools/ci/run_stretches.py ./$(TEST_TARGET) $(if $(filter balanced,$(STRETCHES)),$(UNIT_SUITE_CUTS) $(UNIT_SUITE_LATE) $(UNIT_SUITE_ONLY),$(STRETCHES))
 	@$(if $(filter late,$(UNIT_SUITE_ONLY)),true,./$(CROSS_ORIGIN_TARGET))
+
+## One suite of the unit tests, alone, and nothing after it:
+##
+##   make suite SUITE=name_of_the_suite          the word in TEST(...)
+##   make suite SUITE=tests/suites/N-yours.cpp   every suite of that file
+##   make -j2 asan-suite SUITE=...               the same, in the sanitizer build
+##
+## The binary runs every suite or a stretch of them, and a stretch of one
+## needed the name of the suite after it (LITEBIRD_SUITE_CUTS=NAME,NEXT).
+## tools/ci/one_suite.py begins the run at NAME and ends it when the next
+## suite is named: NAME has passed by then, since a run stops at a failure.
+##
+## `asan-suite` is what an agent runs of the sanitizer build: the engine
+## (`asan-build`, with the -j you give it), then the suites' binary there
+## with `TEST_OPT='-O0 -g0'`, the compile a sandbox has the memory for
+## (TEST_OBJ; nothing is compiled beside it, the engine being built), then
+## the one suite. The engine is the sanitizer build's as CI has it; only the
+## file of the suites is compiled otherwise, so a finding in the suite's own
+## lines comes without their numbers. `asan-unit`, which runs every suite,
+## is CI's. (The object stays in build-asan/ as it was compiled: on a
+## machine that is allowed `asan-unit`, `rm build-asan/test_suite.o` first.)
+SUITE ?=
+.PHONY: suite asan-suite a-suite-is-named
+a-suite-is-named:
+	@test -n "$(strip $(SUITE))" || { echo 'Which suite? make $(or $(SUITE_ASKED_AS),suite) SUITE=NAME (the word in TEST(...)), or SUITE=tests/suites/N-yours.cpp'; exit 2; }
+suite: a-suite-is-named $(TEST_TARGET)
+	@python3 tools/ci/one_suite.py ./$(TEST_TARGET) $(SUITE)
+asan-suite: SUITE_ASKED_AS = asan-suite
+asan-suite: a-suite-is-named
+	$(MAKE) asan-build
+	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD_DIR=build-asan CXXFLAGS="$(ASAN_FLAGS)" TEST_OPT="-O0 -g0" suite SUITE="$(SUITE)"
 
 ## The numbers the documents publish: every "A / B (P%)" must divide, the two
 ## corpus totals must equal the cases on disk, and every figure a document marks
@@ -712,8 +761,17 @@ fuzz-xml:
 ## and 526 for html5lib, beside 137 to 169 for the dumps. "Every kind but
 ## those two" and not the third name, so that a kind added to
 ## tools/fuzz/deep_pages.py is run.
+##
+## Not on a machine with less than 8 GB, which is told so before anything is
+## built (tools/ci/enough_memory.sh says why, and what to run instead): the
+## runs are as many at a time as there are cores, four at most, and one is
+## ended when it holds 2 GB, so two of them are all that an agent's sandbox
+## has (3.9 GB, no swap). CI runs it, on machines with 16 GB.
 DEEP_KINDS ?=
-deep: $(TARGET)
+.PHONY: enough-memory-for-deep
+enough-memory-for-deep:
+	@sh tools/ci/enough_memory.sh deep "its runs, as many at a time as there are cores, may hold 2 GB each."
+deep: enough-memory-for-deep $(TARGET)
 	@python3 tools/fuzz/deep_pages.py --binary $(TARGET) --quiet --random $(DEEP_RANDOM) $(DEEP_KINDS)
 
 ## Address + UB sanitizer build, then the test suite, the JavaScript, DOM and
@@ -721,7 +779,15 @@ deep: $(TARGET)
 ## smoke run (asan-core) and the deep pages (asan-deep).
 ## LeakSanitizer is disabled: the JS engine has known pre-existing leaks that
 ## are tracked as a separate cleanup item (see ARCHITECTURE.md, "Known gaps").
-asan: asan-core
+##
+## Not on a machine with less than 8 GB: `asan-unit` wants more than an
+## agent's sandbox has, to compile and to run (see it, and TEST_OBJ), and
+## this says so before the build and not after it
+## (tools/ci/enough_memory.sh). CI runs every part.
+.PHONY: enough-memory-for-asan
+enough-memory-for-asan:
+	@sh tools/ci/enough_memory.sh asan "its unit suites want more than 4 GB to run, and 2.8 GB and more to compile."
+asan: enough-memory-for-asan asan-core
 	$(MAKE) asan-deep
 
 ## What the sanitizer build is put through, as parts. `make asan-core` runs
@@ -774,8 +840,19 @@ asan-build:
 ## GB, and that was the length of a whole CI run. Here it is one process
 ## unless you say otherwise: several of them in the sanitizer build want more
 ## memory than a machine with 4 GB has (one stretch alone held 5 GB).
+##
+## Not on a machine with less than 8 GB, for that reason, and it is told so
+## before anything is built (tools/ci/enough_memory.sh): an agent's sandbox
+## has 3.9 GB and no swap, the one process had 3.8 GB by the last of the
+## large suites and was killed there (tests/test_suite.cpp, at
+## give_memory_back), and on 30 November 2026 a run had reached 3.8 GB again,
+## in the suite of the chain nested deep, when its agent stopped it (#601).
+## Two sandboxes have stopped answering for good after this and `make deep`
+## had run in them. One suite of your own in this build is another thing:
+## `make asan-suite SUITE=tests/suites/N-yours.cpp` (see `suite`).
 ASAN_UNIT_STRETCHES ?= 1
 asan-unit:
+	@sh tools/ci/enough_memory.sh $@ "the unit suites in the sanitizer build want more than 4 GB."
 	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD_DIR=build-asan CXXFLAGS="$(ASAN_FLAGS)" $(if $(filter 1,$(ASAN_UNIT_STRETCHES)),test,test-in-stretches STRETCHES=$(ASAN_UNIT_STRETCHES))
 
 ## The checks that have a verifier of their own: media, colour, Brotli, regular
@@ -970,4 +1047,6 @@ clean:
 help:
 	@echo "Promise iterator check: make verify-promise-iterators (34 async cases, 3-second limit)"
 	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, clean"
+	@echo "One suite alone: make suite SUITE=NAME (the word in TEST), or SUITE=tests/suites/N-yours.cpp; make asan-suite SUITE=... in the sanitizer build"
+	@echo "Not on a machine with less than 8 GB, a sandbox: asan, asan-unit, deep, and the suites' binary of a sanitizer build with CI's flags. CI runs them before every merge (tools/ci/enough_memory.sh)"
 	@echo "Parts of asan-core, which CI runs as jobs side by side: asan-build, asan-unit, asan-verify, asan-js, asan-dom, asan-xml, asan-wpt, asan-xml-generated, asan-fuzz"

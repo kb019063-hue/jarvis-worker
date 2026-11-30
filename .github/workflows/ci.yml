@@ -387,6 +387,10 @@ jobs:
         # is merged, in which order, and that nothing is when one of the
         # lot cannot be. tasks.py reads the table "Open tasks" for an
         # agent, so that nobody has to read 277 KB to choose a row.
+        # enough_memory.sh tells a machine as small as an agent's sandbox
+        # that `make asan` and `make deep` are not run there, and
+        # one_suite.py runs the one suite that is: both are tested on
+        # machines and binaries written down.
         run: |
           python3 tools/tasks.py --self-test
           python3 tools/watch/carry_rows.py --self-test
@@ -397,6 +401,8 @@ jobs:
           bash tools/watch/takeable_test.sh
           bash tools/watch/land_test.sh
           bash tools/ci/logged.sh --self-test
+          sh tools/ci/enough_memory.sh --self-test
+          python3 tools/ci/one_suite.py --self-test
           python3 tools/ci/annotate_failure.py --self-test
       - name: The documents keep their shape and stay under their budgets
         # ARCHITECTURE.md is 84% phase write-ups and AUDIT.md is 53 resolved

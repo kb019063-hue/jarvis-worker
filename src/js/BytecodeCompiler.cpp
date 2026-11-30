@@ -42,6 +42,24 @@ static bool supported_catch_pattern(const Pattern& pattern) {
     return true;
 }
 
+// This narrow nested-shadow slice has no expressions in the binding pattern
+// and no identifier references in its source. It therefore cannot read the
+// shadow before initialization; iterator callbacks still run and close as for
+// every other array binding. Holes, rest and defaults are not admitted here.
+static bool safe_single_array_shadow(const Pattern& pattern, const Expr* init) {
+    if (pattern.kind != Pattern::Kind::Array || pattern.elements.size() != 1)
+        return false;
+    const auto& element = pattern.elements.front();
+    if (!element.target || element.target->kind != Pattern::Kind::Identifier ||
+        element.rest || element.default_value)
+        return false;
+    const auto* array = dynamic_cast<const ArrayLiteralExpr*>(init);
+    // OpNewArray's element-count operand is one byte.
+    if (!array || array->elements.size() > 255) return false;
+    return std::all_of(array->elements.begin(), array->elements.end(),
+                       [](const auto& item) { return dynamic_cast<const LiteralExpr*>(item.get()) != nullptr; });
+}
+
 BytecodeCompiler::BytecodeCompiler(std::shared_ptr<BytecodeFunction> function)
     : m_function(function ? function : std::make_shared<BytecodeFunction>("__main__", 0)) {
     // Slot 0 is reserved for function/closure receiver or stack alignment
@@ -389,18 +407,19 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     for (size_t i = 0; i < m_array_catch_names.size(); ++i) {
                         if (name != m_array_catch_names[i]) continue;
                         // The VM has no TDZ. Admit only a single `let` name
-                        // declared as the first statement of a nested block,
-                        // with no initializer or a side-effect-free literal.
-                        // A same-level lexical declaration or any `var`
-                        // remains refused, as do more complex initializers.
+                        // declared first in a nested block: either an ordinary
+                        // binding with a literal or no initializer, or a
+                        // one-name array pattern fed a literal-only array.
+                        // Same-level, var and more complex forms stay refused.
                         const bool no_switch = !m_inlined_switch_depth &&
                             std::none_of(m_loops.begin(), m_loops.end(),
                                          [](const Loop& loop) { return loop.is_switch; });
                         const bool safe_shadow = var_decl->kind == JsDeclKind::Let && no_switch &&
                             m_scope_depth > m_array_catch_body_depths[i] &&
                             m_first_block_declaration == var_decl && var_decl->decls.size() == 1 &&
-                            declarator.target->kind == Pattern::Kind::Identifier &&
-                            (!declarator.init || dynamic_cast<const LiteralExpr*>(declarator.init.get()));
+                            ((declarator.target->kind == Pattern::Kind::Identifier &&
+                              (!declarator.init || dynamic_cast<const LiteralExpr*>(declarator.init.get()))) ||
+                             safe_single_array_shadow(*declarator.target, declarator.init.get()));
                         if (!safe_shadow)
                             throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");
                     }
@@ -729,12 +748,16 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             const auto saved_locals = m_locals;
             auto saved_loops = m_loops;
             const bool had_switch = std::any_of(saved_loops.begin(), saved_loops.end(),
-                                                [](const Loop& loop) { return loop.is_switch && loop.has_case_lexicals; });
+                                                [](const Loop& loop) { return loop.is_switch; });
+            const bool had_lexical_switch = std::any_of(
+                saved_loops.begin(), saved_loops.end(),
+                [](const Loop& loop) { return loop.is_switch && loop.has_case_lexicals; });
             const int saved_scope = m_scope_depth;
             const int saved_protected = m_protected_depth;
             const int saved_finalizer = m_finalizer_depth;
             const int saved_inlined_finalizer = m_inlined_finalizer_depth;
             const int saved_inlined_switch = m_inlined_switch_depth;
+            const int saved_inlined_lexical_switch = m_inlined_lexical_switch_depth;
             const int saved_catch = m_catch_depth;
             const int saved_array_catch = m_array_catch_depth;
             const auto saved_array_names = m_array_catch_names;
@@ -774,7 +797,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     m_finalizer_depth = target.finalizer_depth + 1;
                     m_inlined_finalizer_depth = target.inlined_finalizer_depth + 1;
                     if (had_switch) ++m_inlined_switch_depth;
+                    if (had_lexical_switch) ++m_inlined_lexical_switch_depth;
                     compile_stmt(target.body);
+                    if (had_lexical_switch) --m_inlined_lexical_switch_depth;
                     if (had_switch) --m_inlined_switch_depth;
                     m_inlined_finalizer_depth = target.inlined_finalizer_depth;
                     m_finalizer_depth = target.finalizer_depth;
@@ -801,6 +826,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             m_finalizer_depth = saved_finalizer;
             m_inlined_finalizer_depth = saved_inlined_finalizer;
             m_inlined_switch_depth = saved_inlined_switch;
+            m_inlined_lexical_switch_depth = saved_inlined_lexical_switch;
             m_catch_depth = saved_catch;
             m_array_catch_depth = saved_array_catch;
             m_array_catch_names = saved_array_names;
@@ -950,7 +976,7 @@ bool BytecodeCompiler::can_jump_to_loop(size_t target, bool /*is_break*/) const 
     // Switch case lexicals can skip declarations at runtime, making the
     // compile-time local count disagree with the operand stack when unwinding
     // locals on a jump or inside an enclosing catch/finalizer.
-    if (m_inlined_switch_depth > 0) return false;
+    if (m_inlined_lexical_switch_depth > 0) return false;
     for (const Loop& item : m_loops) {
         if (item.is_switch && item.has_case_lexicals) return false;
     }
@@ -971,12 +997,16 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
         const auto saved_locals = m_locals;
         auto saved_loops = m_loops;
         const bool had_switch = std::any_of(saved_loops.begin(), saved_loops.end(),
-                                            [](const Loop& item) { return item.is_switch && item.has_case_lexicals; });
+                                            [](const Loop& item) { return item.is_switch; });
+        const bool had_lexical_switch = std::any_of(
+            saved_loops.begin(), saved_loops.end(),
+            [](const Loop& item) { return item.is_switch && item.has_case_lexicals; });
         const int saved_scope = m_scope_depth;
         const int saved_protected = m_protected_depth;
         const int saved_finalizer = m_finalizer_depth;
         const int saved_inlined_finalizer = m_inlined_finalizer_depth;
         const int saved_inlined_switch = m_inlined_switch_depth;
+        const int saved_inlined_lexical_switch = m_inlined_lexical_switch_depth;
         const int saved_catch = m_catch_depth;
         const int saved_array_catch = m_array_catch_depth;
         const auto saved_array_names = m_array_catch_names;
@@ -1007,7 +1037,9 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
                 m_finalizer_depth = handler.finalizer_depth + 1;
                 m_inlined_finalizer_depth = handler.inlined_finalizer_depth;
                 if (had_switch) ++m_inlined_switch_depth;
+                if (had_lexical_switch) ++m_inlined_lexical_switch_depth;
                 compile_stmt(handler.body);
+                if (had_lexical_switch) --m_inlined_lexical_switch_depth;
                 if (had_switch) --m_inlined_switch_depth;
                 m_locals.resize(handler.locals);
             }
@@ -1037,6 +1069,7 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
         m_finalizer_depth = saved_finalizer;
         m_inlined_finalizer_depth = saved_inlined_finalizer;
         m_inlined_switch_depth = saved_inlined_switch;
+        m_inlined_lexical_switch_depth = saved_inlined_lexical_switch;
         m_catch_depth = saved_catch;
         m_array_catch_depth = saved_array_catch;
         m_array_catch_names = saved_array_names;

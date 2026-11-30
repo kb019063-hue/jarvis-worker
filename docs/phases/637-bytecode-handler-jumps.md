@@ -48,7 +48,7 @@ which:
 
 ## Verification
 
-- `make verify-bytecode`: **560/560 agree and 28/28 still refused**. Four
+- `make verify-bytecode`: **585/585 agree and 38/38 still refused**. Four
   previously refused cases (`jump through live outer finalizer`,
   `nested inlined finalizer jump`, `jump from catch through live outer catch`,
   and `jump from catch through live outer finalizer`) plus 22 witnesses now
@@ -56,7 +56,7 @@ which:
   expression-completion and switch-case-lexical `try/finally` guards.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test`: six
   readings pass. All 26 new agreement scripts also match Node 22.
-- `make -j"$(nproc)" all test`: **657 engine suites and 114 cross-origin
+- `make -j"$(nproc)" all test`: **659 engine suites and 114 cross-origin
   checks pass**. `tests/suites/637-bytecode-handler-jumps.cpp` covers direct
   `try` jumps, normal and throwing `finally` jumps across outer handlers and all
   loop/switch targets, 2-deep and 3-deep nested inlined finalizers, catch-array

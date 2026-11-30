@@ -128,6 +128,7 @@ private:
     // case locals make the compile-time stack size unreliable.
     int m_inlined_finalizer_depth{0};
     int m_inlined_switch_depth{0};
+    int m_inlined_lexical_switch_depth{0};
     // Active runtime handlers, outermost first. A null body denotes catch.
     // Loop depth orders the handlers and iterator closes on a return.
     struct ReturnHandler {

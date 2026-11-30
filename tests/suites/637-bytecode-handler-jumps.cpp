@@ -33,6 +33,7 @@ TEST(the_bytecode_vm_jumps_across_live_handlers) {
     // Catch-array destructuring shadow state resets on handler unwind and preserves outer guards.
     agree("function f(){var s='';while(true){try{try{throw [7]}catch([a]){s+=a;break}}finally{let a=3;s+=':'+a}}return s}f()", "7:3");
     agree("function f(){var s='';try{throw [5]}catch([a]){while(true){try{try{throw 1}catch(e){break}}finally{{let a=3;s+=a}}}s+='/'+a}return s}f()", "3/5");
+    agree("function f(){let s='';while(true){try{try{throw [1]}catch([a]){s+=a;break}}finally{{let [a]=[3];s+=':'+a}}}return s}f()", "1:3");
     agree("function f(){var s='';while(true){try{try{throw [1,[2]]}catch([a,[b]]){s+=a+','+b;break}}catch(o){s+='c'}finally{let a=9,b=8;s+='|'+a+','+b}}return s}f()", "1,2|9,8");
 
     // Nested inlined finalizers (2-deep, 3-deep, conditional fallthrough, all targets).
@@ -60,6 +61,7 @@ TEST(the_bytecode_vm_jumps_across_live_handlers) {
         "while(true){try{1;throw 2}catch(e){break}}",
         "function f(){switch(2){case 1:let x=3;case 2:try{break}finally{}}}f()",
         "function f(){let a=9;while(true){try{switch(2){case 1:let x=3;case 2:return 1}}finally{break}}let z=4;return a+z}String(f())",
+        "function f(){try{throw [1]}catch([a]){while(true){try{switch(2){case 1:1;case 2:return 1}}finally{{let [a]=[3];break}}}}}f()",
         "outer:while(true){try{break outer}finally{}}",
     }) {
         TestPage page;

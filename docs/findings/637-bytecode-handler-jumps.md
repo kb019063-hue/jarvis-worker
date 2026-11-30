@@ -26,11 +26,11 @@ handler metadata restoration and pre-pop loop fixup preservation.
 
 ## Verification
 
-`make verify-bytecode` reports **560/560 agree, 28/28 refused** (all 4 named
+`make verify-bytecode` reports **585/585 agree, 38/38 refused** (all 4 named
 live-handler/nested-inlined refusals plus 22 witnesses agree with the
 tree-walker and Node 22; 2 new boundary guards preserve script expression
 completions and switch case lexicals); `make -j"$(nproc)" all test` passes
-**657 engine suites and 114 cross-origin checks**; `make -j2 asan-suite
+**659 engine suites and 114 cross-origin checks**; `make -j2 asan-suite
 SUITE=tests/suites/637-bytecode-handler-jumps.cpp` passes under ASan/UBSan.
 
 ## Still open

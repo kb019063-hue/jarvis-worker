@@ -57,7 +57,6 @@ TEST(the_bytecode_vm_shadows_an_array_catch_binding_in_a_nested_block) {
         "try{throw [1]}catch([a]){let a=3;a}",
         "try{throw [1]}catch([a]){{var a=3;a}}",
         "try{throw [1]}catch([a]){{let a=3,b=4;a}}",
-        "try{throw [1]}catch([a]){{let [a]=[3];a}}",
         "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let a=3;a}}}",
         "switch(2){case 1:let x=3;case 2:try{throw [1]}catch([a]){{let a=3;a}}}",
         "try{throw [1]}catch([a]){{let a=3;eval(\"a\")}}",

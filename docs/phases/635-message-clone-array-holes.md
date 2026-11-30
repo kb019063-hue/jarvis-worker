@@ -29,3 +29,11 @@ properties; [the new task](../tasks/635-structured-clone-arrays-lose-length-and-
 records a Node comparison. Packet transfer lists remain unsupported. The
 existing own-key filtering and ordinary-object serialization are not audited
 here, and the node cap is unchanged.
+
+Validation: the focused sanitizer suite passed; `make test` passed all 656
+suites. HTML tree conformance 1973/1973, JS 1153/1158, DOM 678/678, URL
+1188/1188, XML 1718/1718, WPT 9570/9824 with no unlisted failures; fuzz,
+differential trees and differential XML passed. The first XML differential
+attempt lacked `lxml`; rerunning with `PYTHONPATH=$PWD/build/python-deps`
+after installing it passed (4000 documents, 0 differences). Full sanitizer
+and deep checks are CI's, not run locally.

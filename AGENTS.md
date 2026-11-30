@@ -382,7 +382,8 @@ within the hour, and the first lot was started again four times.
      merge: in the lot while a watch is on, and with no watch because
      `merge N` starts them on your head. A sanitizer job you want to see
      on work in progress: `make asan-build` and the part here (`make
-     help` lists them);
+     help` lists them; never `make asan`, nor `asan-unit` whole: "What
+     done means");
    - **when a lot's run fails, every member that could be at fault stays
      out of the next lot until it is known which one it was.** The run
      names the job, not the pull request. On 24 November the lot of 08:38
@@ -727,15 +728,20 @@ asan`.
 - The checks: `make test`, `make conformance`, `make js-conformance`,
   `make dom-conformance`, `make url-conformance`, `make xml-conformance`,
   `make wpt`, `make diff-trees`, `make diff-xml`,
-  `make fuzz`, `make deep`, `make asan`. The last two take
-  about eight minutes each. CI runs all of them, and one CI run is about 16
+  `make fuzz`. CI runs all of them, and one CI run is about 16
   minutes and an hour of runner time: run the checks here first and push
   when they pass, not to find out whether they do. `make xml-conformance` downloads the
   W3C suite the first time (`tests/xml/README.md`), and `make diff-xml`
   needs `pip install lxml`.
-- A unit suite that passes in the normal build can fail in the sanitizer
-  build, and CI's log cannot be read from every sandbox: run `make asan`
-  here first. When a job of CI fails all the same, **its last step says
+- **`make deep` and `make asan` are CI's. Do not run them in the
+  sandbox** (since 30 November: they want more memory than it has, and
+  two sandboxes have been lost with the work in them; "The sandbox",
+  under "What has gone wrong"). CI runs both before every merge: in
+  the lot while a watch is on, and on your head when `merge N` starts
+  every job. A unit suite that passes in the normal build can fail in
+  the sanitizer build, so run your own suite there, alone, after
+  `make asan-build`; and push before you do.
+  When a job of CI fails, **its last step says
   what failed in the job's annotations**, which the API itself serves,
   and **`python3 tools/ci/run_report.py N` reads them for you**: which
   job of #N's newest run failed, in which step, and what it said
@@ -1681,10 +1687,18 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `make asan` came back with two deep pages "timed out" after 6,703
   seconds. Do not leave a long check running across the end of a turn, and
   run again any check that was.
-- **It is small: 2 cores, 3.9 GB.** `make deep` with its two jobs runs out of
-  memory on one page; `python3 tools/fuzz/deep_pages.py --jobs 1` does not.
-  Nothing else runs beside `make asan`, `make deep` or a timing. `make fuzz`
-  needs the sanitizer build and is part of `make asan`.
+- **It is small: 2 cores, 3.9 GB, and a check that wants more can end
+  it.** `make asan` and `make deep` are not run here (since 30
+  November). The unit suites in the sanitizer build held 5 GB in one
+  stretch on CI's machine (the Makefile says so at `asan-unit`), and
+  `make deep` with its two jobs runs out of memory on one page. On 29
+  November Vega wrote twice that its sanitizer run had been stopped at
+  the sandbox's memory limit in the deep-nesting suite (#563, #578).
+  Two sandboxes have stopped answering for good ("Failed to reconnect
+  E2B workspace"), the second with the work of #554 in it, which was
+  not pushed; the person found that both agents had run the deep
+  checks there. `make fuzz` needs the sanitizer build: nothing else
+  runs beside it, or beside a timing.
 - **CI's logs cannot be read from here; a failed job's annotations can.** See
   "What done means". A job that fails with nothing but "exit code 2" is a job
   that does not end with the annotations step.

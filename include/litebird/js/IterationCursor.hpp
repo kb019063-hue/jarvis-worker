@@ -100,7 +100,9 @@ public:
                 // return. Enclosing patterns still close their own iterators.
                 // Elisions use IteratorStep: do not read result.value.
                 try {
-                    JsValue step = js_call(m_next, m_iterator, {});
+                    JsValue step;
+                    if (!js_capture_throw([&] { step = js_call(m_next, m_iterator, {}); }, m_thrown))
+                        throw JsThrow{m_thrown};
                     if (!step.is_object_like()) {
                         if (for_of) js_throw_type_error("Iterator result " + js_describe_thrown(step) + " is not an object");
                         js_throw_type_error("Iterator result is not an object");
@@ -110,8 +112,10 @@ public:
                         return JsValue::make_undefined();
                     }
                     return elision ? JsValue::make_undefined() : step.get_property("value");
-                } catch (...) {
-                    m_next_threw = true;
+                } catch (const std::exception& ex) {
+                    // Generator return/abort are engine control flow, not an
+                    // iterator-step throw. Preserve their existing cleanup.
+                    if (!js_is_internal_unwind(ex)) m_next_threw = true;
                     throw;
                 }
             }
@@ -169,6 +173,7 @@ private:
     size_t m_index{0};
     bool m_done{false};
     bool m_next_threw{false};
+    JsValue m_thrown;
 };
 
 } // namespace litebird

@@ -840,11 +840,12 @@ bool js_is_constructor(const JsValue& value) {
     if (!value.is_function()) return false;
     const JsValue::FunctionData* fd = value.function_data();
     if (fd && fd->node) return fd->is_constructor;
-    // A built-in is taken to be a constructor unless its cell says otherwise.
-    // Only one is marked (see JsIntrinsics::JsIntrinsics). The mark is on the
-    // cell, not a comparison with this realm's Function.prototype (the
-    // function may be another realm's) and not a property (a script could
-    // read a property, and every function would inherit it).
+    // A built-in is taken to be a constructor unless it is marked otherwise.
+    // The mark is on the payload, or on the cell once it has one: not a
+    // property (a script could read a property, and every function would
+    // inherit it) and not a comparison with this realm's Function.prototype
+    // (the function may be another realm's).
+    if (value.is_non_constructor()) return false;
     if (const JsObject* cell = value.property_cell()) return !cell->not_constructor;
     return true;
 }
@@ -1939,8 +1940,15 @@ void js_define_hidden(JsObject* object, const std::string& name, JsValue value) 
 }
 
 void js_define_getter(JsObject* object, const char* name, JsValue::NativeFn getter) {
+    JsValue getter_fn = js_make_native(name, 0, std::move(getter));
+    // An accessor function has no [[Construct]]: `new` in front of a getter is
+    // a TypeError in every engine, and the refusal has to come from the
+    // construction path rather than from the getter's own body, which is what
+    // answered before this mark was set (a getter run with an undefined
+    // receiver threw its own "incompatible receiver" error instead).
+    getter_fn.mark_not_constructor();
     auto& entry = object->properties.entry(name);
-    entry.second = js_make_native(name, 0, std::move(getter));
+    entry.second = std::move(getter_fn);
     entry.setter.reset();
     entry.flags = PropertyMap::Configurable | PropertyMap::Accessor;
     object->has_accessors = true;

@@ -147,3 +147,20 @@ says how a new entry is added.
   since then. The chat of #632 read the line that sent it back within two
   minutes, read #629, and wrote there that #629 is the repair to land,
   with two probes for it.
+
+- **30 November 2026, evening: one piece of work claimed twice again, in
+  two wordings.** #642 (Virel) was opened at 18:35 UTC for the task of
+  `docs/tasks/639-structured-clone-transfer-detaches-before-serialization.md`,
+  its `Task:` line that file's title. #643 (Dotterel) was opened at 18:44,
+  its `Task:` line "AGENTS.md row 14's recorded twin (finding 640, the
+  structuredClone task file's still-open line): a failed `structuredClone`
+  detaches its transfer sources before its value is read": the same
+  defect, as finding 640 had left it open. No row's title stands in both
+  lines, so `claim 643` said nothing of the task; of #642 it said that it
+  "changes src/js/BuiltinsObject.cpp too. Go on". The `Files:` line of
+  #643 and its one commit named 642. The landing session read the two at
+  its look of 18:46, when #642 had its fix pushed and #643 nothing but its
+  claim, and wrote to both. `claim N` now gives, of each earlier pull
+  request that changes a file of #N's, that claim's `Task:` line and its
+  agent, and says what to do if it is the same piece of work. Point 4 says
+  to read it.

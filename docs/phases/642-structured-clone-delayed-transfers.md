@@ -162,6 +162,41 @@ remain in ignored `build/` paths. No shared expected answers, metrics, floors
 or suite counts are changed. Full local `make asan`, `make deep` and
 `make asan-unit` are not run; those full gates belong to CI.
 
+### Integration with newly landed GC-retention suite 645
+
+The first short CI run (`46493908352`, head `e476bc5`) passed this phase's
+suite, then failed Phase 645's `long_run - short_run == 0` assertion. Its
+synthetic merge included newly landed main 609/645, unlike the original
+local measurement tree. This was not ignored or called infrastructure:
+Phase 642 was taken back to draft, main merged (`3e008e23`), and the failure
+reproduced in a full local run.
+
+An ignored standalone native diagnostic reduced it to **642 then 645**:
+645 alone gives **0/0** cells for non-retaining shapes, **1/1** for the
+retaining shape. After 642, the first shape instead gives **-55/0**; all
+other shapes still match. After 642's page destruction, successive
+collections report **55 -> 0 -> 0 -> 0** live cells. This is old page/native
+payload garbage disappearing during 645's measured loop, not increasing
+MappedArguments retention. Settling before measurement restores every exact
+645 count.
+
+The repair (`87c609ad`) is strictly this phase's **own suite teardown**:
+destroy its TestPage explicitly, then collect the two teardown layers.
+Neither the engine collector, Phase 645's assertions/expected counts, nor
+any other suite is changed. No clone expectations are relaxed. Integrated
+`make -j1 test` on `87c609ad`: **668/668 engine suites**, **114/114 cross-origin
+checks**. Both 642 and the unchanged 645 also pass alone. The prescribed
+canonical `make -j2 asan-suite SUITE=tests/suites/642-structured-clone-delayed-transfers.cpp`
+also passes all **68 checks** on this integrated tree, with the build and
+suite otherwise isolated. Node and both focused groups were repeated:
+**64/64**, **64/64**, **4/4**. All nine browser/differential/render targets
+listed above were then repeated successfully with the same totals. Finally,
+`make -j3 fuzz` was repeated alone on the integrated tree, with the same
+counts and **zero findings/crashes**. Thus the final suite cleanup and main
+integration have their own full plain/focused-sanitizer/browser/fuzz gates;
+the full paired language and micro-cost measurements above are explicitly
+those of implementation `465a8a1`, before main's unrelated changes.
+
 ## Still open
 
 - Non-transferred resizable buffers are independently cloned as fixed buffers

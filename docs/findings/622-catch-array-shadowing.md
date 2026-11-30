@@ -21,7 +21,8 @@ pruned switch. Normal scope cleanup restores the outer name.
 `make verify-bytecode` reports **514/514 agree and 26/26 refused**. All 21 new
 agreement scripts match Node 22 as well; `make -j2 all test` passed **647 engine
 suites and 114 cross-origin checks**. `tests/suites/622-catch-array-shadowing.cpp`
-covers nested scopes, handlers, GC, loops and the guarded refusals.
+covers nested scopes, handlers, GC, loops and the guarded refusals; it also
+passes alone under ASan/UBSan with `make -j2 asan-suite SUITE=tests/suites/622-catch-array-shadowing.cpp`.
 
 ## Still open
 

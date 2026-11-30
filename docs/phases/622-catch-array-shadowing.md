@@ -38,6 +38,8 @@ eval and functions in catch remain refused.
 - `make -j2 all test`: **647 engine suites and 114 cross-origin checks pass**.
   `tests/suites/622-catch-array-shadowing.cpp` checks restoration, nested
   catches, branches, loops, returns, finalizers, GC and retained refusals.
+  `make -j2 asan-suite SUITE=tests/suites/622-catch-array-shadowing.cpp`
+  passes the new suite under ASan/UBSan.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test`: six
   readings pass.
 

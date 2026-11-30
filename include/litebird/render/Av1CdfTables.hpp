@@ -58,10 +58,12 @@ public:
     /// Select angle_delta_y/uv CDF from the AV1 intra-mode value (V_PRED..D67_PRED).
     std::span<uint16_t> angle_delta_for_mode(unsigned intra_mode);
     std::span<uint16_t> intrabc();
-    std::span<uint16_t> tx_size(unsigned block_width, unsigned context);
+    /// Select by maxTxDepth's corresponding square transform size: 8, 16, 32, or 64.
+    std::span<uint16_t> tx_size(unsigned max_transform_size, unsigned context);
     std::span<uint16_t> filter_intra_mode();
     /// `block_size` is the zero-based AV1 BLOCK_SIZES index, not pixels.
     std::span<uint16_t> filter_intra(unsigned block_size);
+    /// CDF indices are q-context 0..3, square tx-size index 0..4, context 0..12.
     std::span<uint16_t> txb_skip(unsigned q_context, unsigned tx_size,
                                  unsigned context);
 

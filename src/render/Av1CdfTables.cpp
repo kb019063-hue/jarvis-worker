@@ -1,5 +1,6 @@
 #include "litebird/render/Av1CdfTables.hpp"
 
+#include <cstddef>
 #include <cstring>
 
 namespace litebird {
@@ -532,15 +533,15 @@ constexpr uint16_t kDefaultTxbSkipCdf[4][5][13][3] =
 };
 
 
-template <typename Source, size_t N>
+template <typename Source, std::size_t N>
 void copy_table(const Source& source, std::array<uint16_t, N>& destination) {
     static_assert(sizeof(source) == sizeof(uint16_t) * N);
     std::memcpy(destination.data(), &source, sizeof(source));
 }
 
-template <size_t N>
-std::span<uint16_t> cdf_row(std::array<uint16_t, N>& table, size_t row,
-                            size_t row_count, size_t row_width) {
+template <std::size_t N>
+std::span<uint16_t> cdf_row(std::array<uint16_t, N>& table, std::size_t row,
+                            std::size_t row_count, std::size_t row_width) {
     if (row_width == 0 || N % row_width != 0 || N / row_width != row_count || row >= row_count) {
         return {};
     }
@@ -728,8 +729,8 @@ std::span<uint16_t> Av1CdfContext::intrabc() {
     return {intrabc_.data(), intrabc_.size()};
 }
 
-std::span<uint16_t> Av1CdfContext::tx_size(unsigned block_width, unsigned context) {
-    switch (block_width) {
+std::span<uint16_t> Av1CdfContext::tx_size(unsigned max_transform_size, unsigned context) {
+    switch (max_transform_size) {
         case 8: return cdf_row(tx_8x8_, context, 3, 3);
         case 16: return cdf_row(tx_16x16_, context, 3, 4);
         case 32: return cdf_row(tx_32x32_, context, 3, 4);
@@ -749,7 +750,7 @@ std::span<uint16_t> Av1CdfContext::filter_intra(unsigned block_size) {
 std::span<uint16_t> Av1CdfContext::txb_skip(unsigned q_context, unsigned tx_size,
                                             unsigned context) {
     if (q_context >= 4 || tx_size >= 5 || context >= 13) return {};
-    const size_t row = (q_context * 5u + tx_size) * 13u + context;
+    const std::size_t row = (q_context * 5u + tx_size) * 13u + context;
     return cdf_row(txb_skip_, row, 4u * 5u * 13u, 3);
 }
 

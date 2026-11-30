@@ -109,6 +109,14 @@ TEST(array_reflection_validates_descriptors_before_defining_own_indices) {
                         return define(a, String(index), { value: 99, writable: true, enumerable: true, configurable: true }) === false &&
                             a.length === 0 && !Object.prototype.hasOwnProperty.call(a, String(index));
                     });
+                    check(prefix + 'own plain index precedes a later inherited setter ' + index, function () {
+                        var a = [], calls = 0, proto = Object.create(Array.prototype);
+                        if (!define(a, String(index), { value: 7, writable: true, enumerable: true, configurable: true })) return false;
+                        Object.defineProperty(proto, String(index), { configurable: true, set: function () { calls++; } });
+                        Object.setPrototypeOf(a, proto);
+                        a[index] = 99;
+                        return calls === 0 && data(a, String(index), 99, true, true, true);
+                    });
                     check(prefix + 'sparse or dense readonly assignment ' + index, function () {
                         var a = [];
                         if (!define(a, String(index), { value: 7, writable: false, configurable: true })) return false;
@@ -165,6 +173,6 @@ TEST(array_reflection_validates_descriptors_before_defining_own_indices) {
         })();
     )JS");
     assert(result.type == JsType::String);
-    if (result.string_val.str() != "ok 462") std::cerr << result.to_string() << '\n';
-    assert(result.string_val.str() == "ok 462");
+    if (result.string_val.str() != "ok 470") std::cerr << result.to_string() << '\n';
+    assert(result.string_val.str() == "ok 470");
 }

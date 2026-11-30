@@ -2108,7 +2108,7 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 // stays a hole. Writing the element here would hide it.
                 // Sparse explicit descriptors live past the dense vector:
                 // their setters and writable bits are just as binding.
-                if (obj->has_accessors && (index >= obj->array_elements.size() || is_array_hole(index))) {
+                if (index >= obj->array_elements.size() || (obj->has_accessors && is_array_hole(index))) {
                     auto mapped = obj->properties.find(name);
                     if (mapped != obj->properties.end()) {
                         if (mapped->flags & PropertyMap::Accessor) {

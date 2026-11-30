@@ -826,7 +826,8 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
 }
 
 void CanvasRenderingContext2D::paint_shadow(const std::vector<uint8_t>& coverage) {
-    if (!has_backing_store() || shadow_color.a == 0) return;
+    if (!has_backing_store() || shadow_color.a == 0 ||
+        (shadow_blur == 0.0 && shadow_offset_x == 0.0 && shadow_offset_y == 0.0)) return;
     const std::size_t expected = static_cast<std::size_t>(m_width) * static_cast<std::size_t>(m_height);
     if (coverage.size() != expected) return;
 
@@ -1230,8 +1231,8 @@ void CanvasRenderingContext2D::replay_captured() {
             alpha[i] = Color::from_argb(m_captured_pixels[i]).a;
         paint_shadow(alpha);
     }
-    // Painting the primitive goes through the unchanged path, so it is the same
-    // compositing, clipping and alpha as if there had been no shadow at all.
+    // Replay the primitive through the normal compositing path. The captured
+    // alpha already incorporates the source alpha, coverage and global alpha.
     // A filter applies to the primitive as a whole — a blur reads the pixels
     // around each pixel, `grayscale` mixes the three channels — so it runs here,
     // on the captured buffer, and never inside `set_pixel_safe`. Filtering

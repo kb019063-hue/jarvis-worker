@@ -26,6 +26,11 @@ TEST(canvas_shadow_paths_honor_source_alpha_and_put_image_data) {
         assert(S("pixel(k,1,1)") == "0,255,0,64");
         assert(S("pixel(k,21,1)") == "255,0,0,64");
         assert(S("String(k.globalAlpha)") == "0.5");
+        // With zero blur and zero offsets there is no shadow, even when its
+        // colour is opaque. A half-transparent shape must not self-shadow.
+        S((std::string("k=make(")+off+");").c_str());
+        S("k.shadowColor='red';k.fillStyle=gradient(k,0.5);k.fillRect(1,1,2,2);");
+        assert(S("pixel(k,1,1)") == "0,255,0,128");
         // Image alpha and shadow-colour alpha are independent factors.
         S((std::string("k=make(")+off+");").c_str());
         S("var sc=document.createElement('canvas');sc.width=64;sc.height=32;var src=sc.getContext('2d'), image=src.createImageData(1,1);image.data[1]=255;image.data[3]=128;"
@@ -41,7 +46,8 @@ TEST(canvas_shadow_paths_honor_source_alpha_and_put_image_data) {
         // ignores shadows, alpha, transform, clipping and compositing.
         S((std::string("k=make(")+off+");").c_str());
         S("var data=k.createImageData(1,1);data.data[0]=12;data.data[1]=34;data.data[2]=56;data.data[3]=255;"
-          "k.shadowColor='red';k.shadowOffsetX=10;k.globalAlpha=0.25;k.translate(5,5);k.putImageData(data,1,1);");
+          "k.shadowColor='red';k.shadowOffsetX=10;k.globalAlpha=0.25;k.globalCompositeOperation='copy';"
+          "k.filter='opacity(0%)';k.beginPath();k.rect(20,20,1,1);k.clip();k.translate(5,5);k.putImageData(data,1,1);");
         assert(S("pixel(k,1,1)") == "12,34,56,255");
         assert(S("pixel(k,11,1)") == "0,0,0,0");
         assert(S("pixel(k,6,6)") == "0,0,0,0");

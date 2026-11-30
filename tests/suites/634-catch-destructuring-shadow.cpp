@@ -77,7 +77,6 @@ TEST(the_bytecode_vm_destructures_a_nested_catch_shadow) {
         "try{throw [1]}catch([a]){{let [a]=a;a}}",
         "try{throw [1]}catch([a]){{let [[a]]=[[3]];a}}",
         "try{throw [1]}catch([a]){{let [...a]=[3];a}}",
-        "try{throw [1]}catch([a]){{let [,a]=[3,4];a}}",
         "try{throw [1]}catch([a]){{let [a,b]=[3,4];a}}",
         "try{throw [1]}catch([a]){{let [a]=[3],b=4;a}}",
         "try{throw [1]}catch([a]){{a;let [a]=[3];a}}",

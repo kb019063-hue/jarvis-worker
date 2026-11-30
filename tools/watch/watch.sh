@@ -627,7 +627,12 @@ Agent: $NAME"
   [ $bad -eq 0 ] || { echo "full: not pushed"; exit 9; }
   "$0" push | tail -1
   git log --format='  %h %s' "$(cat "$STATE/lot.asis")..HEAD" --first-parent | cut -c1-110
-  echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")" ;;
+  echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")"
+  # What comes next is said here. `taken` tells each pull request of the lot
+  # that it is in test, and to push nothing more. On the evening of 30
+  # November 2026 #609 was in a lot for twelve minutes and landed without
+  # having been told: the command was not typed.
+  [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)" ;;
 
 push)
   git rev-parse HEAD > "$STATE/lot.head"

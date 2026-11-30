@@ -45,14 +45,17 @@ static bool supported_catch_pattern(const Pattern& pattern) {
 // This narrow nested-shadow slice has no expressions in the binding pattern
 // and no identifier references in its source. It therefore cannot read the
 // shadow before initialization; iterator callbacks still run and close as for
-// every other array binding. Holes, rest and defaults are not admitted here.
+// every other array binding. Elisions may surround the one identifier; rest,
+// defaults, nested patterns and additional bindings remain refused.
 static bool safe_single_array_shadow(const Pattern& pattern, const Expr* init) {
-    if (pattern.kind != Pattern::Kind::Array || pattern.elements.size() != 1)
-        return false;
-    const auto& element = pattern.elements.front();
-    if (!element.target || element.target->kind != Pattern::Kind::Identifier ||
-        element.rest || element.default_value)
-        return false;
+    if (pattern.kind != Pattern::Kind::Array) return false;
+    size_t names = 0;
+    for (const auto& element : pattern.elements) {
+        if (element.rest || element.default_value) return false;
+        if (!element.target) continue;
+        if (element.target->kind != Pattern::Kind::Identifier || ++names > 1) return false;
+    }
+    if (names != 1) return false;
     const auto* array = dynamic_cast<const ArrayLiteralExpr*>(init);
     // OpNewArray's element-count operand is one byte.
     if (!array || array->elements.size() > 255) return false;
@@ -145,9 +148,8 @@ void BytecodeCompiler::compile_array_binding(const Pattern& pattern, JsDeclKind 
             compile_pattern(*element.target, kind);
             continue;
         }
-        if (!element.target) {                // a hole still pulls a value
-            emit_opcode(OpCode::OpIteratorNext);
-            emit_opcode(OpCode::OpPop);
+        if (!element.target) {                // a hole steps without IteratorValue
+            emit_opcode(OpCode::OpIteratorSkip);
             continue;
         }
         if (element.default_value) {
@@ -409,7 +411,8 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                         // The VM has no TDZ. Admit only a single `let` name
                         // declared first in a nested block: either an ordinary
                         // binding with a literal or no initializer, or a
-                        // one-name array pattern fed a literal-only array.
+                        // one-name array pattern (possibly with elisions)
+                        // fed a literal-only array.
                         // Same-level, var and more complex forms stay refused.
                         const bool no_switch = !m_inlined_switch_depth &&
                             std::none_of(m_loops.begin(), m_loops.end(),

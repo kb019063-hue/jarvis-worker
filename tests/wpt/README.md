@@ -52,9 +52,11 @@ particular, only the *parsing* of the grid and flexbox suites is here.
 Everything layout — `abspos/`, `alignment/`, `layout-algorithm/`,
 `grid-lanes/` — is a test of a layout engine this project does not have yet;
 those suites arrive with the engine, and the `.tentative.html` grid-lanes
-files with them. The `encoding/` pages left out are the ones that call a
-browser's `TextDecoder` and `TextEncoder`, which this engine does not
-expose to script.
+files with them. The `encoding/` pages left out were the ones that call a
+browser's `TextDecoder` and `TextEncoder`; those globals are exposed to
+script since Phases 127 and 163 (with `{stream: true}` decoding and
+`encodeInto()`), so the pages can be taken when someone works the encoding
+rows — they are not vendored yet.
 
 Left out of `domparsing/`: streaming and Trusted Types tests, and `.sub.html`
 server-substitution tests. Left out of `css/`: the layout suites, `animation/`,

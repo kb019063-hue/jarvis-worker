@@ -4,6 +4,29 @@
 
 namespace litebird {
 
+// Script expression completion is not modelled separately for try and
+// finally. Admit a script-level finalizer jump only if the whole while body
+// cannot produce an expression completion; functions have no script result.
+// Unknown statements are deliberately rejected rather than assumed empty.
+static bool has_empty_script_completion(const Stmt* stmt) {
+    if (!stmt) return true;
+    js_check_stack();
+    if (auto block = dynamic_cast<const BlockStmt*>(stmt)) {
+        for (const auto& child : block->statements)
+            if (!has_empty_script_completion(child.get())) return false;
+        return true;
+    }
+    if (auto branch = dynamic_cast<const IfStmt*>(stmt))
+        return has_empty_script_completion(branch->then_branch.get()) &&
+               has_empty_script_completion(branch->else_branch.get());
+    if (auto attempt = dynamic_cast<const TryStmt*>(stmt))
+        return has_empty_script_completion(attempt->block.get()) &&
+               has_empty_script_completion(attempt->handler.get()) &&
+               has_empty_script_completion(attempt->finalizer.get());
+    return dynamic_cast<const EmptyStmt*>(stmt) || dynamic_cast<const BreakStmt*>(stmt) ||
+           dynamic_cast<const ContinueStmt*>(stmt) || dynamic_cast<const ThrowStmt*>(stmt);
+}
+
 BytecodeCompiler::BytecodeCompiler(std::shared_ptr<BytecodeFunction> function)
     : m_function(function ? function : std::make_shared<BytecodeFunction>("__main__", 0)) {
     // Slot 0 is reserved for function/closure receiver or stack alignment
@@ -510,7 +533,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         patch_jump(else_jump);
     } else if (auto while_stmt = dynamic_cast<const WhileStmt*>(stmt)) {
         size_t loop_start = m_function->chunk.code.size();
-        m_loops.push_back({loop_start, false, {}, {}});
+        m_loops.push_back({loop_start, false, {}, {}, false, false,
+                           m_locals.size(), true, m_protected_depth,
+                           m_is_function || has_empty_script_completion(while_stmt->body.get())});
         compile_expr(while_stmt->condition.get());
 
         size_t exit_jump = emit_jump(OpCode::OpJumpIfFalse);
@@ -526,10 +551,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         const std::vector<size_t> breaks = std::move(m_loops.back().breaks);
         m_loops.pop_back();
         emit_loop(loop_start);
-        for (size_t at : breaks) patch_jump(at);
-
         patch_jump(exit_jump);
-        emit_opcode(OpCode::OpPop);
+        emit_opcode(OpCode::OpPop); // only the false-test path has a condition
+        for (size_t at : breaks) patch_jump(at);
     } else if (auto do_stmt = dynamic_cast<const DoWhileStmt*>(stmt)) {
         // `do body while (test)` (ECMA-262 14.6.2): the body runs first, then
         // the test decides whether to go round again. Two jumps are patched
@@ -565,7 +589,18 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
     } else if (auto break_stmt = dynamic_cast<const BreakStmt*>(stmt)) {
-        if (m_protected_depth || m_catch_depth || m_finalizer_depth) throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
+        // A while entered under the same handlers can be left from a
+        // finalizer without removing a live handler or closing an iterator.
+        // A surrounding switch can have skipped case locals, while inlined
+        // finalizers need outer-loop fixups propagated; refuse both for now.
+        const bool no_switch = std::none_of(m_loops.begin(), m_loops.end(),
+                                            [](const Loop& loop) { return loop.is_switch; });
+        const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
+            !m_inlined_finalizer_depth && no_switch && !m_loops.empty() &&
+            m_loops.back().is_while && m_loops.back().script_completion_safe &&
+            m_loops.back().handler_depth == m_protected_depth;
+        if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
+            throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
         // ECMA-262 13.8. A labelled `break` is left to the tree-walker: labels
         // reach across statements, which this compiler has no table for, and
         // compiling an unlabelled jump for a labelled `break` would jump to
@@ -576,9 +611,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (m_loops.empty()) {
             throw std::runtime_error("`break` outside a loop or a switch is not supported by the bytecode compiler");
         }
-        // A jump out of a for-of body skips block epilogues; remove the
-        // locals those epilogues would have removed before closing the cursor.
-        if (m_loops.back().is_for_of) {
+        // A jump out of a while or for-of body skips block epilogues;
+        // remove the locals those epilogues would otherwise have removed.
+        if (m_loops.back().is_for_of || m_loops.back().is_while) {
             for (size_t i = m_loops.back().iteration_locals; i < m_locals.size(); ++i)
                 emit_opcode(OpCode::OpPop);
         }
@@ -586,7 +621,6 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // loop patches it when its body has been compiled.
         m_loops.back().breaks.push_back(emit_jump(OpCode::OpJump));
     } else if (auto continue_stmt = dynamic_cast<const ContinueStmt*>(stmt)) {
-        if (m_protected_depth || m_catch_depth || m_finalizer_depth) throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
         if (!continue_stmt->label.empty()) {
             throw std::runtime_error("A labelled continue is not supported by the bytecode compiler");
         }
@@ -601,7 +635,18 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (target == static_cast<size_t>(-1)) {
             throw std::runtime_error("`continue` outside a loop is not supported by the bytecode compiler");
         }
-        if (m_loops[target].is_for_of) {
+        // Switch cases may skip declarations, so their compile-time local
+        // count need not match the runtime stack, even outside this while.
+        const bool no_switch = std::none_of(m_loops.begin(), m_loops.end(),
+                                            [](const Loop& loop) { return loop.is_switch; });
+        const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
+            !m_inlined_finalizer_depth && no_switch && target + 1 == m_loops.size() &&
+            m_loops[target].is_while && m_loops[target].script_completion_safe &&
+            m_loops[target].handler_depth == m_protected_depth;
+        if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
+            throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
+        if (m_loops[target].is_for_of ||
+            (m_loops[target].is_while && target + 1 == m_loops.size())) {
             for (size_t i = m_loops[target].iteration_locals; i < m_locals.size(); ++i)
                 emit_opcode(OpCode::OpPop);
         }
@@ -618,17 +663,15 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             emit_byte(0xFF);
         }
     } else if (auto ret_stmt = dynamic_cast<const ReturnStmt*>(stmt)) {
-        // A catch body has already left its own handler. If every active
-        // handler was entered inside all active loops/switches, their unwind
-        // is entirely before the loops' IteratorClose operations. Interleaved
-        // handlers and loops need a different completion order and are refused.
-        const bool handlers_inside_loops = std::all_of(
-            m_return_handlers.begin(), m_return_handlers.end(),
-            [this](const ReturnHandler& handler) { return handler.loop_depth == m_loops.size(); });
+        // A catch body has already left its own handler. Active handlers and
+        // loops both enclose the return: unwind them in lexical order, so a
+        // close error can still reach an enclosing catch or finalizer.
+        // A finalizer's own handler has already been removed. Returning here
+        // replaces any pending completion and unwinds only the still-active
+        // enclosing handlers and loops, just like any other return.
         const bool through_handlers = !m_return_handlers.empty() &&
-            static_cast<size_t>(m_protected_depth) == m_return_handlers.size() &&
-            !m_finalizer_depth && handlers_inside_loops;
-        if ((m_protected_depth || m_finalizer_depth) && !through_handlers)
+            static_cast<size_t>(m_protected_depth) == m_return_handlers.size();
+        if (m_protected_depth && !through_handlers)
             throw std::runtime_error("This return from try or finally is not supported by the bytecode compiler");
         if (ret_stmt->value) {
             compile_expr(ret_stmt->value.get());
@@ -641,10 +684,18 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             // Inner throws still reach the remaining enclosing handlers.
             const auto targets = m_return_handlers;
             const auto saved_locals = m_locals;
+            const auto saved_loops = m_loops;
             const int saved_scope = m_scope_depth;
             const int saved_protected = m_protected_depth;
             for (size_t i = targets.size(); i-- > 0;) {
                 const ReturnHandler& target = targets[i];
+                // Loops entered after this handler are exited before it. A
+                // throwing close is still protected by this handler and any
+                // others outside it. Other loop/switch contexts have no close.
+                while (m_loops.size() > target.loop_depth) {
+                    if (m_loops.back().is_for_of) emit_opcode(OpCode::OpIteratorClose);
+                    m_loops.pop_back();
+                }
                 if (m_locals.size() > target.locals) {
                     emit_opcode(OpCode::OpSetLocal);
                     emit_byte(static_cast<uint8_t>(target.locals));
@@ -662,18 +713,20 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     // finalizer executes; the next unwind sees it as an operand.
                     add_local("");
                     ++m_finalizer_depth;
+                    ++m_inlined_finalizer_depth;
                     compile_stmt(target.body);
+                    --m_inlined_finalizer_depth;
                     --m_finalizer_depth;
                     m_locals.resize(target.locals);
                 }
             }
-            // All loops enclose the handlers just unwound. A return closes
-            // their for-of cursors inside out only after the finalizers run.
+            // The remaining loops enclose every handler just unwound.
             for (auto it = m_loops.rbegin(); it != m_loops.rend(); ++it) {
                 if (it->is_for_of) emit_opcode(OpCode::OpIteratorClose);
             }
             emit_opcode(OpCode::OpReturn);
             m_return_handlers = targets;
+            m_loops = saved_loops;
             m_protected_depth = saved_protected;
             m_locals = saved_locals;
             m_scope_depth = saved_scope;
@@ -847,21 +900,42 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             default:
                 throw std::runtime_error("This assignment operator is not supported by the bytecode compiler");
         }
-        // A simple dotted assignment evaluates its base before the RHS, but
-        // rejects a nullish base only when the RHS is ready. Keep the base on
-        // the VM stack (and rooted) while compiling the RHS, then swap into
-        // OpSetProperty's [value, base] order. Other target forms retain their
-        // existing paths.
-        if (assign->op == JsTokenType::Equal) {
-            if (auto mem_target = dynamic_cast<const MemberExpr*>(assign->target.get())) {
-                compile_expr(mem_target->object.get());
-                compile_expr(assign->value.get());
-                emit_opcode(OpCode::OpSwap);
-                size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(mem_target->property));
-                emit_opcode(OpCode::OpSetProperty);
-                emit_byte(static_cast<uint8_t>(prop_idx));
-                return;
+        // A dotted reference must keep the original base through its read,
+        // RHS and store, even when those call user code or trigger GC.
+        // A simple assignment checks for nullish only at the eventual store;
+        // a compound assignment reads (and checks) before evaluating the RHS.
+        if (auto mem = dynamic_cast<const MemberExpr*>(assign->target.get())) {
+            size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(mem->property));
+            compile_expr(mem->object.get());                     // [base]
+            if (assign->op != JsTokenType::Equal) {
+                emit_opcode(OpCode::OpDup);                      // [base, base]
+                emit_opcode(OpCode::OpGetProperty);
+                emit_byte(static_cast<uint8_t>(prop_idx));       // [base, old]
             }
+            compile_expr(assign->value.get());
+            if (assign->op != JsTokenType::Equal)
+                emit_opcode(compound_opcode(assign->op));        // [base, value]
+            emit_opcode(OpCode::OpSwap);                         // [value, base]
+            emit_opcode(OpCode::OpSetProperty);
+            emit_byte(static_cast<uint8_t>(prop_idx));           // [value]
+            return;
+        }
+        // Preserve the raw computed reference: key conversion belongs to the
+        // read and/or store, not to evaluation of the key expression itself.
+        if (auto idx = dynamic_cast<const IndexExpr*>(assign->target.get())) {
+            compile_expr(idx->object.get());                      // [base]
+            compile_expr(idx->index.get());                       // [base, key]
+            if (assign->op != JsTokenType::Equal) {
+                emit_opcode(OpCode::OpDup2);                      // [base, key, base, key]
+                emit_opcode(OpCode::OpGetIndex);                  // [base, key, old]
+            }
+            compile_expr(assign->value.get());
+            if (assign->op != JsTokenType::Equal)
+                emit_opcode(compound_opcode(assign->op));         // [base, key, value]
+            emit_opcode(OpCode::OpRotate3);
+            emit_opcode(OpCode::OpRotate3);                       // [value, base, key]
+            emit_opcode(OpCode::OpSetIndex);                      // [value]
+            return;
         }
         // For `x op= v`: load x, evaluate v, apply the operator, then store.
         // The Set* opcodes leave the stored value on the stack, so this yields
@@ -877,15 +951,6 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                     emit_opcode(OpCode::OpGetGlobalChecked);
                     emit_byte(static_cast<uint8_t>(name_idx));
                 }
-            } else if (auto mem_target = dynamic_cast<const MemberExpr*>(assign->target.get())) {
-                compile_expr(mem_target->object.get());
-                size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(mem_target->property));
-                emit_opcode(OpCode::OpGetProperty);
-                emit_byte(static_cast<uint8_t>(prop_idx));
-            } else if (auto idx_target = dynamic_cast<const IndexExpr*>(assign->target.get())) {
-                compile_expr(idx_target->object.get());
-                compile_expr(idx_target->index.get());
-                emit_opcode(OpCode::OpGetIndex);
             }
             compile_expr(assign->value.get());
             emit_opcode(compound_opcode(assign->op));
@@ -903,15 +968,6 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 emit_opcode(OpCode::OpSetGlobal);
                 emit_byte(static_cast<uint8_t>(name_idx));
             }
-        } else if (auto mem_target = dynamic_cast<const MemberExpr*>(assign->target.get())) {
-            compile_expr(mem_target->object.get());
-            size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(mem_target->property));
-            emit_opcode(OpCode::OpSetProperty);
-            emit_byte(static_cast<uint8_t>(prop_idx));
-        } else if (auto idx_target = dynamic_cast<const IndexExpr*>(assign->target.get())) {
-            compile_expr(idx_target->object.get());
-            compile_expr(idx_target->index.get());
-            emit_opcode(OpCode::OpSetIndex);
         }
     } else if (auto conditional = dynamic_cast<const ConditionalExpr*>(expr)) {
         // `test ? consequent : alternate` (ECMA-262 13.14). The value of the
@@ -929,12 +985,47 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         compile_expr(conditional->alternate.get());
         patch_jump(end_jump);
     } else if (auto update = dynamic_cast<const UpdateExpr*>(expr)) {
-        // `++i` / `i++` (ECMA-262 13.4). The lvalue expression is evaluated a
-        // single time; only the resulting value is duplicated, so `a[f()]++`
-        // cannot call f() twice.
-        //
-        //   prefix  : load; +1; store            -> yields new value
-        //   postfix : load; DUP; +1; store; POP  -> yields old value
+        // Dotted updates retain the reference below the old value. Postfix
+        // must return old, while prefix returns the stored new value.
+        if (auto mem = dynamic_cast<const MemberExpr*>(update->target.get())) {
+            size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(mem->property));
+            compile_expr(mem->object.get());                       // [base]
+            emit_opcode(OpCode::OpDup);                           // [base, base]
+            emit_opcode(OpCode::OpGetProperty);
+            emit_byte(static_cast<uint8_t>(prop_idx));            // [base, old]
+            emit_opcode(OpCode::OpToNumber);                      // [base, numeric old]
+            if (!update->prefix) emit_opcode(OpCode::OpDup);      // [base, old, old]
+            emit_constant(JsValue::make_number(1));
+            emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
+            emit_opcode(update->prefix ? OpCode::OpSwap : OpCode::OpRotate3);
+            emit_opcode(OpCode::OpSetProperty);
+            emit_byte(static_cast<uint8_t>(prop_idx));            // [new] or [old, new]
+            if (!update->prefix) emit_opcode(OpCode::OpPop);      // [old]
+            return;
+        }
+        // Read and write through the same computed reference. Conversion of
+        // an object key happens for each access, while the expression itself
+        // runs once; postfix retains its numeric old value below the store.
+        if (auto idx = dynamic_cast<const IndexExpr*>(update->target.get())) {
+            compile_expr(idx->object.get());                      // [base]
+            compile_expr(idx->index.get());                       // [base, key]
+            emit_opcode(OpCode::OpDup2);
+            emit_opcode(OpCode::OpGetIndex);                      // [base, key, old]
+            emit_opcode(OpCode::OpToNumber);
+            if (!update->prefix) emit_opcode(OpCode::OpDup);       // [base, key, old, old]
+            emit_constant(JsValue::make_number(1));
+            emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
+            if (update->prefix) {
+                emit_opcode(OpCode::OpRotate3);
+                emit_opcode(OpCode::OpRotate3);                   // [new, base, key]
+            } else {
+                emit_opcode(OpCode::OpRotate4);                   // [old, new, base, key]
+            }
+            emit_opcode(OpCode::OpSetIndex);                      // [new] or [old, new]
+            if (!update->prefix) emit_opcode(OpCode::OpPop);
+            return;
+        }
+        // For identifier updates, a single load and store is sufficient.
         auto load_target = [&]() {
             if (auto id = dynamic_cast<const IdentifierExpr*>(update->target.get())) {
                 int slot = resolve_local(id->name);
@@ -946,26 +1037,15 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                     emit_opcode(OpCode::OpGetGlobalChecked);
                     emit_byte(static_cast<uint8_t>(name_idx));
                 }
-            } else if (auto mem = dynamic_cast<const MemberExpr*>(update->target.get())) {
-                compile_expr(mem->object.get());
-                size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(mem->property));
-                emit_opcode(OpCode::OpGetProperty);
-                emit_byte(static_cast<uint8_t>(prop_idx));
-            } else if (auto idx = dynamic_cast<const IndexExpr*>(update->target.get())) {
-                compile_expr(idx->object.get());
-                compile_expr(idx->index.get());
-                emit_opcode(OpCode::OpGetIndex);
             }
         };
 
         load_target();                                  // [old]
+        emit_opcode(OpCode::OpToNumber);                 // [numeric old]
         if (!update->prefix) emit_opcode(OpCode::OpDup); // [old, old]
         emit_constant(JsValue::make_number(1));
         emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
 
-        // Re-evaluate the target for the store. For identifiers this is exact;
-        // for member/index expressions the object expression is re-evaluated,
-        // which is only observable if it has side effects.
         if (auto id = dynamic_cast<const IdentifierExpr*>(update->target.get())) {
             int slot = resolve_local(id->name);
             if (slot != -1) {
@@ -976,15 +1056,6 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 emit_opcode(OpCode::OpSetGlobal);
                 emit_byte(static_cast<uint8_t>(name_idx));
             }
-        } else if (auto mem = dynamic_cast<const MemberExpr*>(update->target.get())) {
-            compile_expr(mem->object.get());
-            size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(mem->property));
-            emit_opcode(OpCode::OpSetProperty);
-            emit_byte(static_cast<uint8_t>(prop_idx));
-        } else if (auto idx = dynamic_cast<const IndexExpr*>(update->target.get())) {
-            compile_expr(idx->object.get());
-            compile_expr(idx->index.get());
-            emit_opcode(OpCode::OpSetIndex);
         }
         // Postfix must yield the pre-change value; discard the new one.
         if (!update->prefix) emit_opcode(OpCode::OpPop);

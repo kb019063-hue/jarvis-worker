@@ -5,6 +5,7 @@
     python3 tools/tasks.py N           row N whole: its task, files, where it is described, its note
     python3 tools/tasks.py WORD ...    the rows that have every WORD (one row: printed whole)
     python3 tools/tasks.py --all       the list with the rows that are done as well
+    python3 tools/tasks.py --done      the tasks that are done: the rows moved to docs/tasks-done.md
     python3 tools/tasks.py --sizes     what each section of AGENTS.md weighs
     python3 tools/tasks.py --self-test
 
@@ -30,6 +31,12 @@ N is the row's place in the table as it is now, counted without the empty
 rows. It is good for the list just printed, not for tomorrow: a new row
 goes under the row it came from. A pull request names its task by the
 row's first words, as before.
+
+The rows whose task is done leave the table at the end of a watch, since
+29 November 2026 (tools/ci/check_rows.py --move-done), for
+docs/tasks-done.md: 29 of the 101 rows that day, 54 KB. `--done` lists
+them, `--all` lists them under the table's rows, and WORD ... finds a row
+there as it does in the table; such a row has no N.
 """
 
 from __future__ import annotations
@@ -40,6 +47,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SECTION = "## Open tasks"
+DONE = "docs/tasks-done.md"
 
 
 def cells(line: str) -> list[str]:
@@ -84,6 +92,11 @@ def rows(text: str) -> list[dict]:
     return found
 
 
+def done_rows(text: str) -> list[dict]:
+    """The rows of the file the finished rows are moved to: every line of it that is a row."""
+    return rows(f"\n{SECTION}\n" + text)
+
+
 def still_open(row: dict, width: int = 230) -> str:
     """What the row says is still open: from its last "still open" on, cut to `width`."""
     text = row["cells"][0] if row["cells"] else row["text"]
@@ -109,8 +122,11 @@ def listing(found: list[dict], everything: bool) -> list[str]:
 
 def whole(place: int, row: dict) -> list[str]:
     names = ("Task", "Files", "Described in", "Note")
-    out = [f"row {place} of the table, line {row['line'] + 1} of AGENTS.md, {row['size'] / 1024:.1f} KB"
-           + (" (done)" if row["done"] else ""), ""]
+    if place:
+        out = [f"row {place} of the table, line {row['line'] + 1} of AGENTS.md, {row['size'] / 1024:.1f} KB"
+               + (" (done)" if row["done"] else ""), ""]
+    else:
+        out = [f"a task that is done: its row is in {DONE} now, {row['size'] / 1024:.1f} KB", ""]
     for name, cell in zip(names, row["cells"] + [""] * 4):
         if cell:
             out += [f"{name}:", cell, ""]
@@ -162,6 +178,11 @@ def self_test() -> int:
         ("a file with no such table has no rows", rows("# nothing\n\n| a | b |\n"), []),
         ("the sections are weighed, and the table's rows counted", sizes(table)[-1].split(". ", 1)[1][:38],
          "The table has 3 rows, 1 of them done; "),
+        ("the file of finished rows is read as rows, its words and its header left out",
+         [r["title"] for r in done_rows("# Tasks that are done\n\nWords.\n\n| Task | Files | Described in | Note |\n"
+                                        "| :--- | :--- | :--- | :--- |\n" + found[1]["text"] + "\n")], ["A task that was open"]),
+        ("...and such a row is printed whole with where it is, and no place in the table",
+         whole(0, found[1])[0], f"a task that is done: its row is in {DONE} now, 0.1 KB"),
     ]
     failed = 0
     for name, got, wanted in cases:
@@ -188,14 +209,18 @@ def main(arguments: list[str]) -> int:
     if not found:
         print(f'no table under "{SECTION}" in AGENTS.md', file=sys.stderr)
         return 1
+    moved = done_rows((ROOT / DONE).read_text(encoding="utf-8")) if (ROOT / DONE).exists() else []
     everything = "--all" in arguments
-    words = [a for a in arguments if a != "--all"]
+    only_done = arguments == ["--done"]
+    words = [a for a in arguments if a not in ("--all", "--done")]
     if not words:
-        lines = listing(found, everything)
+        lines = [] if only_done else listing(found, everything)
+        if everything or only_done:
+            lines += [f"  -  {row['size'] / 1024:4.1f} KB  done  {row['title'][:110]}" for row in moved]
         open_ones = sum(1 for r in found if not r["done"])
         print("\n".join(lines))
-        print(f"\n{open_ones} open task(s) of {len(found)} rows. `python3 tools/tasks.py N` prints row N whole; "
-              "`python3 tools/tasks.py WORD ...` finds rows.")
+        print(f"\n{open_ones} open task(s) of {len(found)} rows; {len(moved)} finished row(s) in {DONE}. "
+              "`python3 tools/tasks.py N` prints row N whole; `python3 tools/tasks.py WORD ...` finds rows, there as here.")
         return 0
     if len(words) == 1 and words[0].isdigit():
         place = int(words[0])
@@ -204,7 +229,7 @@ def main(arguments: list[str]) -> int:
             return 1
         print("\n".join(whole(place, found[place - 1])))
         return 0
-    hits = [(place, row) for place, row in enumerate(found, 1)
+    hits = [(place, row) for place, row in list(enumerate(found, 1)) + [(0, row) for row in moved]
             if all(word.lower() in row["text"].lower() for word in words)]
     if not hits:
         print("no row has " + " and ".join(repr(w) for w in words), file=sys.stderr)
@@ -214,7 +239,7 @@ def main(arguments: list[str]) -> int:
         return 0
     for place, row in hits:
         mark = "done " if row["done"] else ""
-        print(f"{place:>3}  {row['size'] / 1024:4.1f} KB  {mark}{row['title'][:110]}")
+        print(f"{place or '-':>3}  {row['size'] / 1024:4.1f} KB  {mark}{row['title'][:110]}")
     return 0
 
 

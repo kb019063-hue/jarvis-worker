@@ -2016,7 +2016,8 @@ void render_element(
     float ref_w,
     float ref_h,
     int use_depth,
-    std::unordered_set<std::string>& active_use_ids
+    std::unordered_set<std::string>& active_use_ids,
+    const std::shared_ptr<Element>& viewport_override = nullptr
 ) {
     if (!el || stack_is_exhausted()) return;
 
@@ -2034,9 +2035,10 @@ void render_element(
 
     ctx.save();
 
-    // Apply element transform
+    // Chromium ignores the transform attribute on nested SVG viewports,
+    // including a referenced SVG instance, but applies it to their children.
     std::string tf_str;
-    if (get_attr_ci(el, "transform", tf_str)) {
+    if (tag != "svg" && get_attr_ci(el, "transform", tf_str)) {
         ctx.set_transform(ctx.current_transform().multiply(parse_svg_transform(tf_str)));
     }
 
@@ -2079,6 +2081,12 @@ void render_element(
         if (get_attr_ci(el, "y", s)) parse_float_value(s, ny, ref_h);
         if (get_attr_ci(el, "width", s)) parse_float_value(s, nw, ref_w);
         if (get_attr_ci(el, "height", s)) parse_float_value(s, nh, ref_h);
+        // A <use> instance replaces the referenced SVG viewport's dimensions,
+        // independently per axis; absent attributes leave the target's values.
+        if (viewport_override) {
+            if (get_attr_ci(viewport_override, "width", s)) parse_float_value(s, nw, ref_w);
+            if (get_attr_ci(viewport_override, "height", s)) parse_float_value(s, nh, ref_h);
+        }
         if (nw > 0.0f && nh > 0.0f) {
             ctx.translate(nx, ny);
             float sub_ref_w = nw, sub_ref_h = nh;
@@ -2144,7 +2152,8 @@ void render_element(
                         }
                     } else {
                         render_element(ctx, doc_ctx, target, style, ref_w, ref_h,
-                                       use_depth + 1, active_use_ids);
+                                       use_depth + 1, active_use_ids,
+                                       target_tag == "svg" ? el : nullptr);
                     }
                     active_use_ids.erase(target_id);
                 }
@@ -2258,14 +2267,15 @@ BBox svg_map_bbox(const BBox& box, const TransformMatrix2D& matrix) {
 // `transform` applied and `el`'s own excluded.
 BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h, int depth,
                    std::unordered_set<const Element*>& active, bool referenced_symbol = false,
-                   bool in_symbol_instance = false) {
+                   bool in_symbol_instance = false, bool in_svg_container = false) {
     if (!el || depth > 64) return BBox();
     const std::string tag = to_lower_ascii(el->tag_name());
     if (svg_is_unrendered_container(tag) && !(referenced_symbol && tag == "symbol")) return BBox();
 
-    // Nested viewports in an instance have their own child coordinate system.
-    // The referenced SVG itself is mapped by its <use> caller instead.
-    const bool nested_svg = tag == "svg" && in_symbol_instance && !referenced_symbol;
+    // A descendant SVG maps its children into the containing coordinate
+    // space. A directly queried SVG reports its own child-space box instead;
+    // a referenced SVG is mapped separately by its <use> caller.
+    const bool nested_svg = tag == "svg" && depth > 0 && !referenced_symbol;
     float child_w = ref_w, child_h = ref_h, nested_x = 0, nested_y = 0;
     TransformMatrix2D viewport_matrix = TransformMatrix2D::identity();
     if (nested_svg) {
@@ -2290,7 +2300,7 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
     BBox box = svg_own_geometry(el, ref_w, ref_h);
     // A zero-sided rectangle has a box when queried directly, but it does
     // not contribute geometry to an instanced symbol's container box.
-    if (in_symbol_instance && tag == "rect" && box.valid() &&
+    if ((in_symbol_instance || in_svg_container) && tag == "rect" && box.valid() &&
         (box.width() <= 0.0f || box.height() <= 0.0f)) box = BBox();
     if (tag == "use") {
         std::string href;
@@ -2356,12 +2366,13 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
     for (const auto& child : el->children()) {
         auto child_el = std::dynamic_pointer_cast<Element>(child);
         if (!child_el) continue;
-        BBox child_box = svg_bbox_walk(child_el, child_w, child_h, depth + 1, active, false, in_symbol_instance);
+        BBox child_box = svg_bbox_walk(child_el, child_w, child_h, depth + 1, active, false,
+                                       in_symbol_instance, in_svg_container || tag == "svg");
         if (!child_box.valid()) continue;
         std::string transform_text;
-        // Chromium does not apply the <svg> viewport element's transform
-        // inside an instance box; its nested contents still have theirs.
-        if (!(in_symbol_instance && to_lower_ascii(child_el->tag_name()) == "svg") &&
+        // Chromium ignores a nested SVG viewport's transform, while its
+        // descendants and other graphics elements keep theirs.
+        if (to_lower_ascii(child_el->tag_name()) != "svg" &&
             get_attr_ci(child_el, "transform", transform_text)) {
             const TransformMatrix2D matrix = parse_svg_transform(transform_text);
             const TransformMatrix2D identity = TransformMatrix2D::identity();
@@ -2386,23 +2397,29 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
 // when it hands `doc_ctx.viewport_w`/`_h` to the children it paints, and
 // Chromium answers it the same way.
 void svg_viewport_of(const std::shared_ptr<Element>& svg, float& width, float& height) {
+    // Resolve percentage widths and heights against each enclosing viewport,
+    // not the 300x150 fallback at every level.
+    std::vector<std::shared_ptr<Element>> ancestors;
+    for (std::shared_ptr<Node> node = svg; node; node = node->parent()) {
+        auto el = std::dynamic_pointer_cast<Element>(node);
+        if (el && to_lower_ascii(el->tag_name()) == "svg") ancestors.push_back(el);
+    }
     width = 300.0f;
     height = 150.0f;
-    std::string attr;
-    float parsed = 0.0f;
-    const bool has_view_box = get_attr_ci(svg, "viewBox", attr);
-    ViewBox view_box;
-    if (has_view_box) view_box = parse_viewbox(attr);
-    if (has_view_box && view_box.valid && view_box.width > 0.0f && view_box.height > 0.0f) {
-        width = view_box.width;
-        height = view_box.height;
-        return;
-    }
-    if (get_attr_ci(svg, "width", attr) && parse_float_value(attr, parsed, 300.0f) && parsed > 0.0f) {
-        width = parsed;
-    }
-    if (get_attr_ci(svg, "height", attr) && parse_float_value(attr, parsed, 150.0f) && parsed > 0.0f) {
-        height = parsed;
+    for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
+        std::string attr;
+        ViewBox view_box;
+        if (get_attr_ci(*it, "viewBox", attr)) view_box = parse_viewbox(attr);
+        if (view_box.valid) {
+            width = view_box.width;
+            height = view_box.height;
+        } else {
+            float w = width, h = height;
+            if (get_attr_ci(*it, "width", attr)) parse_float_value(attr, w, width);
+            if (get_attr_ci(*it, "height", attr)) parse_float_value(attr, h, height);
+            width = std::max(0.0f, w);
+            height = std::max(0.0f, h);
+        }
     }
 }
 

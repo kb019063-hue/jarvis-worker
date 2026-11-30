@@ -703,6 +703,12 @@ bool js_set_prototype(JsObject* cell, JsObject* proto);
 /// `name`, `length` and `prototype` as well, which are not stored.
 JsValue js_get_from_chain(JsObject* start, const std::string& name, const JsValue& receiver);
 
+/// ECMA-262 §10.1.9.1 OrdinarySet(start, name, value, receiver): walks `start`
+/// and its prototype chain to dispatch an inherited setter with `this = receiver`
+/// or refuse a non-writable data property, then writes or creates the own
+/// property directly on `receiver` without re-walking `receiver`'s prototype.
+bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValue& value, const JsValue& receiver);
+
 /// The source text of a script function or class (a FunctionNode or ClassNode),
 /// or an empty string when the node has none. Defined in JsParser.cpp.
 std::string js_function_source_text(const AstNode* node);

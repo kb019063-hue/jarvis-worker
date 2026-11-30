@@ -560,6 +560,7 @@ namespace {
 JsObject* function_kind_prototype(const JsValue::FunctionData* fd) {
     const JsIntrinsics& realm = JsIntrinsics::get();
     if (fd == nullptr) return realm.function_proto;
+    if (fd->is_generator && fd->is_async) return realm.async_generator_function_proto;
     if (fd->is_generator) return realm.generator_function_proto;
     if (fd->is_async) return realm.async_function_proto;
     return realm.function_proto;
@@ -1093,6 +1094,86 @@ static bool is_wrapped_string_index(const JsObject* cell, const std::string& nam
     size_t index = 0;
     return wrapped && wrapped->type == JsType::String && parse_array_index(name, index) &&
            index < wrapped->string_val.length();
+}
+
+bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValue& value, const JsValue& receiver) {
+    int guard = 0;
+    for (JsObject* obj = start; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+        auto it = obj->properties.find(name);
+        if (it != obj->properties.end()) {
+            if (it->flags & PropertyMap::Accessor) {
+                const std::shared_ptr<JsValue> setter = it->setter;
+                if (!setter || !setter->is_function()) return false;
+                setter->call_with_this(receiver, {value});
+                return true;
+            }
+            if (!(it->flags & PropertyMap::Writable)) return false;
+            break;
+        }
+        if (obj->exotic && obj->exotic->has(obj, name)) {
+            bool enumerable = true;
+            bool writable = false;
+            if (obj->exotic->computed_property(obj, name, enumerable, writable)) {
+                if (!writable) return false;
+                break;
+            }
+        }
+        if (obj->is_array) {
+            if (name == "length") {
+                if (obj->frozen) return false;
+                break;
+            }
+            size_t index = 0;
+            if (parse_array_index(name, index) && index < obj->array_elements.size() &&
+                !(obj->array_holes && obj->array_holes->empty_slot(index))) {
+                if (obj->frozen) return false;
+                break;
+            }
+        }
+        if (is_wrapped_string_index(obj, name)) return false;
+        if (obj->function_value() && (name == "name" || name == "length")) return false;
+    }
+
+    if (!receiver.is_object_like()) return false;
+    JsValue target = receiver;
+    JsObject* cell = target.property_cell(true);
+    if (!cell) return false;
+
+    if (auto existing = cell->properties.find(name); existing != cell->properties.end()) {
+        if (existing->flags & PropertyMap::Accessor) return false;
+        if (!(existing->flags & PropertyMap::Writable) || cell->frozen) return false;
+        existing->second = value;
+        return true;
+    }
+    if (cell->exotic) {
+        switch (cell->exotic->set(cell, name, value)) {
+            case JsExotic::SetResult::Handled: return true;
+            case JsExotic::SetResult::Refused: return false;
+            case JsExotic::SetResult::NotHandled: break;
+        }
+    }
+    if (cell->is_array) {
+        if (name == "length") return target.set_property(name, value);
+        size_t index = 0;
+        if (parse_array_index(name, index) && index < cell->array_elements.size() && !target.is_array_hole(index)) {
+            if (cell->frozen) return false;
+            cell->array_elements[index] = value;
+            return true;
+        }
+    }
+    if (is_wrapped_string_index(cell, name)) return false;
+    if (cell->function_value() && (name == "name" || name == "length")) return false;
+    if (name == "prototype" && target.is_function()) {
+        // Materialize an ordinary function's implicit `prototype` before updating it.
+        (void)target.get_property(name);
+        if (auto existing = cell->properties.find(name); existing != cell->properties.end()) {
+            if (existing->flags & PropertyMap::Accessor) return false;
+            if (!(existing->flags & PropertyMap::Writable) || cell->frozen) return false;
+            existing->second = value;
+            return true;
+        }
+    }
+    return target.create_data_property(name, value);
 }
 
 bool JsValue::has_own_property(const std::string& name) const {
@@ -1895,8 +1976,11 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 if (const auto entry = obj->properties.find("length"); entry != obj->properties.end()) {
                     if (!(entry->flags & PropertyMap::Writable)) return false;
                 }
-                double requested = js_to_number(val);
-                if (!(requested >= 0) || requested != std::floor(requested) || requested > 4294967295.0) {
+                // ArraySetLength requires two conversions of the original
+                // value, even when the first numeric result is not a length.
+                const uint32_t uint_length = js_to_uint32(js_to_number(val));
+                const double requested = js_to_number(val);
+                if (requested != static_cast<double>(uint_length)) {
                     js_throw_range_error("Invalid array length");
                 }
                 // The length this array has now, which is the count in the
@@ -1906,7 +1990,15 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 if (const auto entry = obj->properties.find("length"); entry != obj->properties.end()) {
                     previous = std::max(previous, static_cast<size_t>(js_to_number(entry->second)));
                 }
-                size_t next = static_cast<size_t>(requested);
+                size_t next = static_cast<size_t>(uint_length);
+                // Conversion can make length read-only. ArraySetLength reads
+                // the current descriptor only after both conversions; a same-
+                // value definition still succeeds without discarding its bits.
+                bool length_writable = !obj->frozen;
+                if (const auto entry = obj->properties.find("length"); entry != obj->properties.end()) {
+                    if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
+                }
+                if (!length_writable) return next == previous;
                 // A sealed array's length may still be written, and only a
                 // grow is possible: every place it holds is non-configurable,
                 // so the deletion a shorter length asks for fails at

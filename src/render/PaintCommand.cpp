@@ -207,6 +207,14 @@ if (border_style_draws(s.outline_style) && s.outline_width > 0.0f && !s.outline_
     ring.width = EdgeSizes(s.outline_width);
     ring.color = s.outline_color;
     ring.styles = EdgeStyles(s.outline_style);
+    // The ring follows the box's corners. An outline sits outside the border
+    // box by `outline-offset`, so it is the border box's radius grown by that
+    // offset that the outer curve has (CSS UI 4 §7.3 leaves the shape to the
+    // border's); the command's own band is `outline_width` wide, which the
+    // painter insets for the inner curve.
+    ring.border_radius = s.border_radius > 0.0f
+        ? std::max(0.0f, s.border_radius + s.outline_offset + s.outline_width)
+        : 0.0f;
     list.add(ring);
 }
 }

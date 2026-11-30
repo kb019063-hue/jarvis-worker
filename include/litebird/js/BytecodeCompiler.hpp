@@ -92,6 +92,9 @@ private:
         bool is_switch{false};
         bool is_for_of{false};
         size_t iteration_locals{0};  ///< stack locals present before this loop's body
+        bool is_while{false};
+        int handler_depth{0};        ///< active handlers when the loop was entered
+        bool script_completion_safe{false}; ///< no expression completion in script body
     };
 
     std::shared_ptr<BytecodeFunction> m_function;
@@ -101,9 +104,11 @@ private:
     int m_protected_depth{0};
     int m_catch_depth{0};
     int m_finalizer_depth{0};
+    // A return duplicates its finalizer; outer loop jump fixups cannot yet be
+    // carried through that copy, so jumps there remain refused.
+    int m_inlined_finalizer_depth{0};
     // Active runtime handlers, outermost first. A null body denotes catch.
-    // Loop depth distinguishes handlers inside all loops from interleaved
-    // handlers, whose completion ordering is not yet implemented.
+    // Loop depth orders the handlers and iterator closes on a return.
     struct ReturnHandler {
         const BlockStmt* body{nullptr};
         size_t locals{0};

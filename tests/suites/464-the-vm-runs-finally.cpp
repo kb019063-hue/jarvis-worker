@@ -47,9 +47,10 @@ TEST(the_bytecode_vm_runs_finally) {
         assert(trace == "f");
     }
 
-    // Abrupt jumps require a general completion/unwind path, not implemented.
-    for (const char* source : {"function f(){try{}finally{return 2}}f()",
-                               "while(true){try{}finally{break}}",
+    // Cross-handler jumps and closures remain refused.
+    agree("function f(){try{}finally{return 2}}f()", "2");
+    agree("while(true){try{}finally{break}}", "undefined");
+    for (const char* source : {"while(true){try{try{}finally{break}}finally{}}",
                                "try{}finally{let x=2;var f=function(){return x};f()}"}) {
         TestPage page;
         bool refused = false;

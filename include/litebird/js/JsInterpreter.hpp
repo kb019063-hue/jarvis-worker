@@ -19,6 +19,9 @@ namespace dom {
 struct Realm;
 }
 
+enum class AsyncGenReqKind;
+struct GeneratorData;
+
 /// One lexical scope: a function activation, a block, or the global scope.
 ///
 /// Bindings live in a small vector because most scopes hold a handful of
@@ -563,6 +566,10 @@ public:
     /// and prototype of every sync generator function's `.prototype`.
     JsValue m_generator_proto;
 
+    /// %AsyncGeneratorPrototype%: shared prototype of all async generator
+    /// objects and prototype of every async generator function's `.prototype`.
+    JsValue m_async_generator_proto;
+
     /// Evaluates `source` as `eval` was called: inline when the innermost
     /// frame says the call was direct and its environment is the one the
     /// running function's code sees, global code otherwise.
@@ -635,18 +642,31 @@ private:
         JsValue return_value;
         const std::string* label{nullptr};   // target of a labelled break/continue in flight
         JsValue completion;                  // value of the last expression statement
-        bool track_completion{false};
+        bool track_completion : 1{false};
+        bool is_async_generator_body : 1{false};
     };
 
-    /// An evaluated assignment target: a variable or `base[key]`.
+    /// An evaluated assignment target: a variable, `base[key]`, or `super.x`.
     struct Reference {
         bool is_property{false};
         /// True when resolved to an Object Environment Record created by `with`.
         bool is_with{false};
+        /// True when created by SuperProperty (`super.x` or `super[k]`).
+        bool is_super{false};
+        /// True when an identifier reference resolved to an own property of
+        /// `m_global_object` (top-level `var` / `function` or `globalThis.x`).
+        bool resolved_global{false};
+        /// True when an identifier reference did not resolve in any scope.
+        bool is_unresolvable{false};
+        /// True when `pending_key` holds the raw computed key. Each GetValue
+        /// or PutValue converts it independently; the expression ran only once.
+        bool has_pending_key{false};
         std::string name;
         JsValue base;
-        /// Non-null when an identifier reference inside a `with` chain resolved
-        /// to a specific declarative environment before evaluating the RHS.
+        JsValue this_value;
+        JsValue pending_key;
+        /// Non-null when an identifier reference resolved to a specific
+        /// declarative environment before evaluating the RHS.
         JsEnvironment* resolved_env{nullptr};
         /// `a.#p`: `name` is then the source spelling for error messages and
         /// `private_key` is the slot the declaring class minted. The accessors
@@ -716,6 +736,14 @@ private:
     static JsValue generator_next(const std::vector<JsValue>& args);
     static JsValue generator_return(const std::vector<JsValue>& args);
     static JsValue generator_throw(const std::vector<JsValue>& args);
+    JsValue async_generator_next(const std::vector<JsValue>& args);
+    JsValue async_generator_return(const std::vector<JsValue>& args);
+    JsValue async_generator_throw(const std::vector<JsValue>& args);
+    JsValue async_generator_enqueue(const JsValue& receiver, AsyncGenReqKind kind, const JsValue& value,
+                                    const char* method_name);
+    void async_generator_resume_next(const JsValue& gen_obj, const std::shared_ptr<GeneratorData>& frame);
+    bool drive_async_generator_step(const JsValue& gen_obj, const std::shared_ptr<GeneratorData>& frame,
+                                    JsValue sent);
     std::shared_ptr<struct GeneratorData> spawn_frame(const std::shared_ptr<const FunctionNode>& node,
                                                       const EnvPtr& env, bool is_coroutine);
     void bind_parameters(const FunctionNode& node, const EnvPtr& env, const std::vector<JsValue>& args);
@@ -793,10 +821,12 @@ private:
     JsValue eval_super_call(const SuperCallExpr* expr, const EnvPtr& env);
     JsValue eval_yield(const YieldExpr* expr, const EnvPtr& env);
     JsValue eval_await(const JsValue& value);
+    [[gnu::noinline]] void await_return_value(Frame& frame);
     JsValue eval_tagged_template(const TaggedTemplateExpr* expr, const EnvPtr& env);
     std::vector<JsValue> eval_arguments(const std::vector<std::unique_ptr<Expr>>& args, const EnvPtr& env);
 
     // --- Variables and properties -------------------------------------------
+    bool try_lookup_global_property(const std::string& name, JsValue& out_value) const;
     bool try_lookup_identifier(const std::string& name, const EnvPtr& env, JsValue& out_value,
                                JsValue* out_with_base = nullptr);
     Reference resolve_identifier_reference(const std::string& name, const EnvPtr& env);
@@ -811,8 +841,9 @@ private:
     Reference resolve_reference(const Expr* target, const EnvPtr& env, bool throw_on_nullish = true);
     /// Throws the TypeError a write to a member of null or undefined makes.
     void check_reference_base(const Reference& ref);
-    JsValue read_reference(const Reference& ref, const EnvPtr& env);
-    void write_reference(const Reference& ref, const JsValue& value, const EnvPtr& env);
+    void resolve_reference_key(Reference& ref);
+    JsValue read_reference(Reference& ref, const EnvPtr& env);
+    void write_reference(Reference& ref, const JsValue& value, const EnvPtr& env);
     void bind_pattern(const Pattern& pattern, const JsValue& value, const EnvPtr& env, BindMode mode);
     JsValue super_base(const EnvPtr& env);
 

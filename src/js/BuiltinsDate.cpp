@@ -79,8 +79,13 @@ double make_time(double year, double month, double day, double hour, double minu
     year = std::trunc(year); month = std::trunc(month); day = std::trunc(day);
     hour = std::trunc(hour); minute = std::trunc(minute); second = std::trunc(second); ms = std::trunc(ms);
     double y = year + std::floor(month / 12.0);
-    int m = static_cast<int>(month - std::floor(month / 12.0) * 12.0);
-    if (std::fabs(y) > 400000) return kNaN;
+    if (!std::isfinite(y) || std::fabs(y) > 400000) return kNaN;
+    // The subtraction month - floor(month / 12) * 12 can overflow or
+    // catastrophically cancel for huge finite inputs. fmod keeps the
+    // remainder bounded before converting it to an integer.
+    double remainder = std::fmod(month, 12.0);
+    if (remainder < 0) remainder += 12.0;
+    int m = static_cast<int>(remainder);
     double days = days_from_civil(y, m + 1, 1) + day - 1;
     return days * kMsPerDay + hour * 3600000.0 + minute * 60000.0 + second * 1000.0 + ms;
 }
@@ -174,6 +179,8 @@ bool parse_iso(const std::string& s, double& out) {
     int month = 1, day = 1, hour = 0, minute = 0, second = 0, ms = 0;
     bool has_time = false;
     bool has_offset = false;
+    bool invalid_offset = false;
+    bool nonzero_fraction = false;
     double offset_minutes = 0;
 
     if (i < s.size() && s[i] == '-') {
@@ -200,6 +207,7 @@ bool parse_iso(const std::string& s, double& out) {
                 int digits = 0;
                 int value = 0;
                 while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+                    nonzero_fraction = nonzero_fraction || s[i] != '0';
                     if (digits < 3) value = value * 10 + (s[i] - '0');
                     ++digits;
                     ++i;
@@ -219,16 +227,18 @@ bool parse_iso(const std::string& s, double& out) {
             if (!read_digits(s, i, 2, oh)) return false;
             if (i < s.size() && s[i] == ':') ++i;
             if (!read_digits(s, i, 2, om)) return false;
+            invalid_offset = oh > 23 || om > 59;
             offset_minutes = offset_sign * (oh * 60 + om);
             has_offset = true;
         }
     }
     if (i != s.size()) return false;
     if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 24 || minute > 59 || second > 59) return false;
-    if (hour == 24 && (minute || second || ms)) return false;
-    // A recognized ISO form with the forbidden expanded year -000000 is
-    // invalid, not a request to try the legacy parser after losing the sign.
-    if (sign < 0 && year == 0) {
+    // Recognized invalid forms must not fall through to legacy parsing.
+    // For 24:00, check every fractional digit, including those discarded
+    // when converting to millisecond precision.
+    if ((sign < 0 && year == 0) || invalid_offset ||
+        (hour == 24 && (minute || second || nonzero_fraction))) {
         out = kNaN;
         return true;
     }
@@ -238,6 +248,15 @@ bool parse_iso(const std::string& s, double& out) {
     if (has_offset) t -= offset_minutes * 60000.0;
     else if (has_time) t = from_local(t);
     out = t;
+    return true;
+}
+
+// Legacy numeric fields can be arbitrarily long; never overflow while
+// accumulating one. Leading zeroes remain valid regardless of their count.
+bool append_legacy_digit(int& value, char c) {
+    int digit = c - '0';
+    if (value > (std::numeric_limits<int>::max() - digit) / 10) return false;
+    value = value * 10 + digit;
     return true;
 }
 
@@ -285,13 +304,17 @@ bool parse_legacy(const std::string& s, double& out) {
                 ++i;
                 int mm = 0;
                 size_t digits_start = i;
-                while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) mm = mm * 10 + (s[i++] - '0');
+                while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                    if (!append_legacy_digit(mm, s[i++])) return false;
+                }
                 if (i == digits_start) return false;
                 minute = mm;
                 if (i < s.size() && s[i] == ':') {
                     ++i;
                     int ss = 0;
-                    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) ss = ss * 10 + (s[i++] - '0');
+                    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+                        if (!append_legacy_digit(ss, s[i++])) return false;
+                    }
                     second = ss;
                     if (i < s.size() && s[i] == '.') {
                         ++i;
@@ -308,10 +331,13 @@ bool parse_legacy(const std::string& s, double& out) {
             // GMT+0100 / UTC-05:00
             int sign = c == '-' ? -1 : 1;
             ++i;
-            int digits = 0;
+            size_t digits = 0;
             int value = 0;
             while (i < s.size() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == ':')) {
-                if (s[i] != ':') { value = value * 10 + (s[i] - '0'); ++digits; }
+                if (s[i] != ':') {
+                    if (!append_legacy_digit(value, s[i])) return false;
+                    ++digits;
+                }
                 ++i;
             }
             int oh = digits <= 2 ? value : value / 100;
@@ -366,6 +392,14 @@ std::string format_year(double year) {
     return buffer;
 }
 
+// DateString and toUTCString use a minimum-four-digit magnitude, not ISO's
+// signed-six-digit expanded year. Positive display years never have a plus.
+std::string format_display_year(double year) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%s%04d", year < 0 ? "-" : "", static_cast<int>(std::fabs(year)));
+    return buffer;
+}
+
 std::string to_iso_string(double t) {
     Civil c = civil_from_time(t);
     char buffer[64];
@@ -376,7 +410,7 @@ std::string to_iso_string(double t) {
 std::string date_part(const Civil& c) {
     char buffer[64];
     std::snprintf(buffer, sizeof(buffer), "%s %s %02d ", kDayNames[c.weekday], kMonthNames[c.month], c.day);
-    return buffer + (c.year >= 0 && c.year <= 9999 ? format_year(c.year) : js_number_to_string(c.year));
+    return buffer + format_display_year(c.year);
 }
 
 std::string time_part(double t, const Civil& c) {
@@ -392,7 +426,7 @@ std::string to_utc_string(double t) {
     Civil c = civil_from_time(t);
     char buffer[96];
     std::snprintf(buffer, sizeof(buffer), "%s, %02d %s %s %02d:%02d:%02d GMT", kDayNames[c.weekday], c.day,
-                  kMonthNames[c.month], format_year(c.year).c_str(), c.hour, c.minute, c.second);
+                  kMonthNames[c.month], format_display_year(c.year).c_str(), c.hour, c.minute, c.second);
     return buffer;
 }
 
@@ -593,12 +627,29 @@ void install_date_builtins(JsIntrinsics& realm) {
     js_define_method(dp, "getTimezoneOffset", 0, [](Args) {
         double t = *time_slot(self(), "getTimezoneOffset");
         if (std::isnan(t)) return JsValue::make_number(kNaN);
-        return JsValue::make_number(-local_offset_ms(t) / 60000.0);
+        // Subtract as specified: negating a zero offset would produce -0.
+        return JsValue::make_number((t - to_local(t)) / 60000.0);
     });
     js_define_method(dp, "getYear", 0, [](Args) {
         double t = *time_slot(self(), "getYear");
         if (std::isnan(t)) return JsValue::make_number(kNaN);
         return JsValue::make_number(civil_from_time(to_local(t)).year - 1900);
+    });
+
+    js_define_method(dp, "setYear", 1, [](Args args) {
+        auto slot = time_slot(self(), "setYear");
+        // Annex B snapshots/localizes DateValue before year conversion. NaN
+        // recovers at calendar +0, not at the local rendering of the epoch.
+        double t = *slot;
+        t = std::isnan(t) ? 0 : to_local(t);
+        double year = js_to_number(js_arg(args, 0));
+        if (std::isfinite(year)) {
+            double truncated = std::trunc(year);
+            if (truncated >= 0 && truncated <= 99) year = 1900 + truncated;
+        }
+        Civil c = civil_from_time(t);
+        *slot = time_clip(from_local(make_time(year, c.month, c.day, c.hour, c.minute, c.second, c.ms)));
+        return JsValue::make_number(*slot);
     });
 
     struct Accessor { const char* local; const char* utc; Field field; };
@@ -654,13 +705,14 @@ void install_date_builtins(JsIntrinsics& realm) {
         if (std::isnan(t)) return JsValue::make_string("Invalid Date");
         return JsValue::make_string(time_part(t, civil_from_time(to_local(t))));
     });
-    auto utc_string = [](Args) {
+    JsValue utc_string = js_make_method("toUTCString", 0, [](Args) {
         double t = *time_slot(self(), "toUTCString");
         if (std::isnan(t)) return JsValue::make_string("Invalid Date");
         return JsValue::make_string(to_utc_string(t));
-    };
-    js_define_method(dp, "toUTCString", 0, utc_string);
-    js_define_method(dp, "toGMTString", 0, utc_string);
+    });
+    // Annex B aliases the function object, not merely its implementation.
+    js_define_hidden(dp, "toUTCString", utc_string);
+    js_define_hidden(dp, "toGMTString", utc_string);
 
     // No locale data: an en-US style rendering of local time.
     auto locale_date = [](double t) {

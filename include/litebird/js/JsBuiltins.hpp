@@ -8,6 +8,13 @@
 namespace litebird {
 
 void install_object_builtins(JsIntrinsics& realm);      // Object, Function.prototype, Boolean, Symbol, Reflect, globals
+/// CreateDataProperty on an object: define an own data property with all
+/// three attributes true, without invoking a setter. Ordinary rejection is
+/// false; abrupt completions from an exotic definition still propagate.
+bool js_create_data_property(JsValue object, const std::string& key, const JsValue& value);
+/// The array-index storage path shared with Array methods. `array` must be
+/// an array; ordinary refusals return false rather than throwing.
+bool js_create_array_data_property(JsValue array, size_t index, const JsValue& value);
 void install_error_builtins(JsIntrinsics& realm);       // Error and its subclasses
 void install_array_builtins(JsIntrinsics& realm);       // Array, Array.prototype, array iterators
 void install_iterator_builtins(JsIntrinsics& realm);    // Iterator, Iterator.from, %IteratorPrototype% helpers

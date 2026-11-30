@@ -15,6 +15,12 @@ bool js_create_data_property(JsValue object, const std::string& key, const JsVal
 /// The array-index storage path shared with Array methods. `array` must be
 /// an array; ordinary refusals return false rather than throwing.
 bool js_create_array_data_property(JsValue array, size_t index, const JsValue& value);
+/// The same own-index CreateDataProperty the Array methods use, with the
+/// caller's throwing mode: `Object.defineProperty` throws its refusals and
+/// `Reflect.defineProperty` returns false. This is the validated definition
+/// the generic descriptor path routes its plain-attributes array shortcut
+/// through, so a plain index is never written through Set (Phase 632).
+bool create_array_data_property(JsValue array, size_t index, const JsValue& value, bool should_throw);
 void install_error_builtins(JsIntrinsics& realm);       // Error and its subclasses
 void install_array_builtins(JsIntrinsics& realm);       // Array, Array.prototype, array iterators
 void install_iterator_builtins(JsIntrinsics& realm);    // Iterator, Iterator.from, %IteratorPrototype% helpers

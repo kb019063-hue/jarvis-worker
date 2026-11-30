@@ -1929,7 +1929,7 @@ was when the last watch ended.
 | | | | |
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase.md)) | | | |
 | | | | |
-| **Array reflection still defines a plain index through Set.** ([task](docs/tasks/array-reflection-still-defines-a-plain-index-through-set.md)) | | | |
+| ~~**Array reflection still defines a plain index through Set.**~~ **Done in Phase 632** ([phase](docs/phases/632-array-reflection-defines-indices-directly.md), [finding](docs/findings/632-the-shortcut-that-was-assignment.md)) ([task](docs/tasks/array-reflection-still-defines-a-plain-index-through-set.md)) | | | |
 | | | | |
 | **`Date.prototype.toJSON` is generic since Phase 489** ([task](docs/tasks/date-prototype-tojson-is-generic-since-phase-489.md)) | | | |
 | | | | |

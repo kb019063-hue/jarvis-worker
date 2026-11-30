@@ -774,7 +774,12 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
             if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
         }
         if (index >= length_now && !length_writable) {
-            js_throw_type_error("Cannot define property past a read only length");
+            // Refused the way the caller asks: `Object.defineProperty`
+            // throws, `Reflect.defineProperty` returns false (§7.3.7's
+            // throwing mode runs the whole validation). The message stays
+            // the one this check has always had.
+            if (should_throw) js_throw_type_error("Cannot define property past a read only length");
+            return false;
         }
     }
     const bool host_keeps = cell && cell->exotic && array_index && cell->exotic->owns_place(cell, key);
@@ -790,8 +795,50 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
     }
     if (cell && cell->is_array && !host_keeps && !wants_accessor && (array_index || key == "length") &&
         !mapped_hole && plain_attributes && (!array_index || cell->extensible || element_there)) {
-        if (value.present) object.set_property(key, value.value);
-        return true;
+        if (key == "length") {
+            if (value.present) object.set_property(key, value.value);
+            return true;
+        }
+        // A plain index is not an assignment: `Object.defineProperty` is
+        // [[DefineOwnProperty]] (Phase 617 found this shortcut calling Set,
+        // which runs an inherited setter over a hole and fails to make the
+        // place own). The array's own-index writer does the validated
+        // definition — extensibility, integrity levels, read-only length
+        // (refused the way the caller asks, not always thrown) and the
+        // setter-free store — and the attributes asked for are exactly the
+        // ones a dense element carries, so nothing is lost by it. A
+        // descriptor with no `value` changes nothing about an element it
+        // keeps, and there is nothing to store: the definition is done.
+        if (!value.present) return true;
+        // An attributes-unchanged definition on an integrity-protected
+        // element. The shortcut's plain_attributes assumed the kept
+        // attributes are an element's — true, true, true — and a sealed
+        // or frozen element's configurable is false (a frozen one's
+        // writable too), so an ask of true there is a change, refused
+        // the way the caller asks; plain_attributes cannot have asked
+        // false (that is not plain). §10.1.6.3 allows the value change
+        // itself while the element stays writable — a sealed array's
+        // places are — and the same-value no-change even when it does
+        // not (a frozen array's). The store is the writer's tail's:
+        // into the element, setter-free, attributes untouched.
+        if (element_there && (cell->sealed || cell->frozen)) {
+            if (configurable.present && configurable.value.is_truthy())
+                return refuse("Cannot redefine property: " + key);
+            if (cell->frozen) {
+                if (writable.present && writable.value.is_truthy())
+                    return refuse("Cannot redefine property: " + key);
+                if (value.present && !js_same_value(value.value, object.array_element(index)))
+                    return refuse("Cannot redefine property: " + key);
+                return true;
+            }
+            if (!value.present) return true;
+            cell->array_elements[index] = value.value;
+            object.clear_array_hole(index);
+            return true;
+        }
+        size_t shortcut_index = 0;
+        (void)parse_array_index(key, shortcut_index);
+        return create_array_data_property(object, shortcut_index, value.value, should_throw);
     }
     // What the place holds now: an element keeps its value and its three
     // attributes when a descriptor is written over it, so they are read

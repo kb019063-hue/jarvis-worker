@@ -1220,9 +1220,10 @@ std::string object_tag(const JsValue& value) {
 
 struct CloneState {
     std::unordered_map<const void*, JsValue> seen;
-    /// The buffers a transfer list moved out of the object graph, by identity:
-    /// the clone of one is the buffer it was transferred to, not a copy.
+    /// Reserved destination buffers. Graph edges may point at these before
+    /// their storage is filled, after serialization has succeeded.
     std::unordered_map<const void*, JsValue> transferred;
+    std::vector<JsValue> transfer_sources;
 };
 
 // The exception the standard names: a DOMException called DataCloneError, so
@@ -1285,8 +1286,9 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
 
     JsObject* cell = value.object_val;
 
-    // A transferred buffer was already moved; every reference to it in the
-    // graph — a view's `buffer` among them — answers the same new buffer.
+    // Transfer-list buffers are reserved, not read or detached here. Every
+    // reference, including a view's native backing buffer, shares the same
+    // destination; its storage is filled only after serialization succeeds.
     if (const auto moved = state.transferred.find(value.identity()); moved != state.transferred.end()) {
         return moved->second;
     }
@@ -1333,12 +1335,11 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         // the same object the source's `buffer` cloned to, which the seen map
         // is what remembers. So the view is built over the clone of the
         // buffer, at the same offset and with the same length.
-        const JsValue source_buffer = value.get_property("buffer");
-        JsValue cloned_buffer = structured_clone(source_buffer, state);
+        JsValue cloned_buffer = structured_clone(info.buffer, state);
         JsValue copy = (info.kind == 2)
             ? typed_array_view_over(info.element_type, cloned_buffer, info.byte_offset,
                                     info.byte_length, info.length_tracking)
-            : data_view_over(cloned_buffer, info.byte_offset, info.byte_length);
+            : data_view_over(cloned_buffer, info.byte_offset, info.byte_length, info.length_tracking);
         state.seen.emplace(value.identity(), copy);
         return copy;
     }
@@ -1388,25 +1389,45 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
     return copy;
 }
 
-// The transfer list, read the way §2.7.6 (StructuredSerializeWithTransfer)
-// reads it: every entry must be an ArrayBuffer, no buffer may appear twice,
-// and the buffers leave the source graph detached.
-void transfer_buffers(const JsValue& list, CloneState& state) {
+// Web IDL converts the whole sequence before StructuredSerializeWithTransfer
+// checks kind/duplicates. Reserve identities without capturing bytes: getters
+// in the value graph may still mutate or resize these buffers.
+void reserve_transfer_buffers(const JsValue& list, CloneState& state) {
     if (list.is_undefined()) return;
-    const std::vector<JsValue> items = array_like_to_vector(list);
-    std::vector<const void*> seen;
-    for (const JsValue& item : items) {
-        BufferViewInfo info;
-        if (!buffer_view_info(item, info) || info.kind != 1) {
+    if (!list.is_object_like()) js_throw_type_error("transfer must be a sequence of objects");
+    // Web IDL sequence<object> does not IteratorClose on conversion failure;
+    // js_iterate's visitor-throw close semantics are for ECMAScript consumers.
+    JsValue method;
+    if (!js_iterator_method(list, method)) js_throw_type_error("transfer is not iterable");
+    JsValue iterator = js_call(method, list, {});
+    if (!iterator.is_object_like()) js_throw_type_error("transfer iterator is not an object");
+    JsValue next = iterator.get_property("next");
+    while (true) {
+        JsValue step = js_call(next, iterator, {});
+        if (!step.is_object_like()) js_throw_type_error("transfer iterator result is not an object");
+        if (step.get_property("done").is_truthy()) break;
+        JsValue item = step.get_property("value");
+        if (!item.is_object_like()) js_throw_type_error("transfer entry is not an object");
+        state.transfer_sources.push_back(item);
+    }
+    for (const JsValue& item : state.transfer_sources) {
+        if (!value_is_array_buffer(item)) {
             throw_data_clone("a transferable that is not an ArrayBuffer");
         }
-        if (std::find(seen.begin(), seen.end(), item.identity()) != seen.end()) {
+        if (state.transferred.contains(item.identity())) {
             throw_data_clone("a transferable that is listed twice");
         }
-        seen.push_back(item.identity());
-        JsValue moved;
-        if (!array_buffer_transfer(item, moved)) throw_data_clone("a detached ArrayBuffer");
-        state.transferred.emplace(item.identity(), moved);
+        state.transferred.emplace(item.identity(), array_buffer_from_bytes({}));
+    }
+}
+
+void finish_transfer_buffers(CloneState& state) {
+    // This is intentionally sequential, not an all-or-nothing transaction.
+    // A later transfer can fail after an earlier one detached successfully.
+    for (const auto& source : state.transfer_sources) {
+        if (!array_buffer_transfer_into(source, state.transferred.at(source.identity()))) {
+            throw_data_clone("a detached or non-transferable ArrayBuffer");
+        }
     }
 }
 
@@ -2278,8 +2299,13 @@ void install_object_builtins(JsIntrinsics& realm) {
     realm.add_global("structuredClone", js_make_native("structuredClone", 1, [](Args args) {
         CloneState state;
         const JsValue& options = js_arg(args, 1);
-        if (options.is_object_like()) transfer_buffers(options.get_property("transfer"), state);
-        return structured_clone(js_arg(args, 0), state);
+        if (!options.is_nullish() && !options.is_object_like()) {
+            js_throw_type_error("structuredClone options must be an object");
+        }
+        if (options.is_object_like()) reserve_transfer_buffers(options.get_property("transfer"), state);
+        JsValue copy = structured_clone(js_arg(args, 0), state);
+        finish_transfer_buffers(state);
+        return copy;
     }));
 }
 

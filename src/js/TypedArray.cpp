@@ -2409,6 +2409,7 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out) {
         out.byte_offset = effective_byte_offset(*view);
         out.byte_length = effective_byte_length(*view);
         out.length_tracking = view->length_tracking;
+        out.buffer = buffer_object_for(view->buffer);
         return true;
     }
     if (auto dv = dataview_of(value)) {
@@ -2417,6 +2418,7 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out) {
         out.byte_offset = dv->byte_offset;
         out.byte_length = effective_byte_length(*dv);
         out.length_tracking = dv->length_tracking;
+        out.buffer = buffer_object_for(dv->buffer);
         return true;
     }
     if (auto buffer = buffer_of(value)) {
@@ -2443,13 +2445,15 @@ JsValue typed_array_view_over(int element_type, const JsValue& buffer,
     return make_view_object(std::move(data), realm().protos[element_type]);
 }
 
-JsValue data_view_over(const JsValue& buffer, std::size_t byte_offset, std::size_t byte_length) {
+JsValue data_view_over(const JsValue& buffer, std::size_t byte_offset, std::size_t byte_length,
+                       bool length_tracking) {
     auto target = buffer_of(buffer);
     if (!target) js_throw_type_error("DataView: the buffer is not an ArrayBuffer");
     auto data = std::make_shared<DataViewData>();
     data->buffer = target;
     data->byte_offset = byte_offset;
     data->byte_length = byte_length;
+    data->length_tracking = length_tracking;
     JsObject* cell = Heap::default_heap().allocate_object();
     cell->prototype = realm().dataview_proto;
     cell->exotic = std::make_shared<DataViewHolder>(data);
@@ -2468,6 +2472,20 @@ bool array_buffer_is_transferable(const JsValue& value) {
 
 bool value_is_array_buffer(const JsValue& value) {
     return static_cast<bool>(buffer_of(value));
+}
+
+bool array_buffer_transfer_into(const JsValue& source, const JsValue& target) {
+    const auto from = buffer_of(source);
+    const auto to = buffer_of(target);
+    if (!from || !to || from == to || from->detached || from->immutable) return false;
+    to->bytes = std::move(from->bytes);
+    to->max_byte_length = from->max_byte_length;
+    to->resizable = from->resizable;
+    to->immutable = false;
+    to->detached = false;
+    from->bytes.clear();
+    from->detached = true;
+    return true;
 }
 
 bool array_buffer_transfer(const JsValue& value, JsValue& out) {

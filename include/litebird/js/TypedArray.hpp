@@ -79,6 +79,7 @@ struct BufferViewInfo {
     std::size_t byte_offset{0};
     std::size_t byte_length{0};
     bool length_tracking{false};
+    JsValue buffer; // the native [[ViewedArrayBuffer]], never an author Get
 };
 bool buffer_view_info(const JsValue& value, BufferViewInfo& out);
 
@@ -110,7 +111,14 @@ JsValue typed_array_view_over(int element_type, const JsValue& buffer,
                               std::size_t byte_offset, std::size_t byte_length,
                               bool length_tracking);
 JsValue data_view_over(const JsValue& buffer, std::size_t byte_offset,
-                       std::size_t byte_length);
+                       std::size_t byte_length, bool length_tracking = false);
+
+/// Fill a reserved structured-clone destination in place, preserving the
+/// source's resizability/max length and all views already pointing at target.
+/// No script runs. Detaches source on success; false for a detached/immutable
+/// source (without changing either buffer). Unlike ArrayBuffer.prototype's
+/// transfer operation, this preserves resizability.
+bool array_buffer_transfer_into(const JsValue& source, const JsValue& target);
 
 /// `ArrayBufferCopyAndDetach` (ECMA-262 §25.1.3.4) with no length argument: the
 /// bytes leave `value` and a fresh buffer holds them, which is what a transfer

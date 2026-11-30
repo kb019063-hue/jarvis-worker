@@ -26,3 +26,13 @@ source there; the Node comparator deliberately excludes that case.
 per primitive; its memory use remains unmeasured. The benefit here only
 applies when no callable reviver is provided. The stale task note's claim that
 duplicate-key behavior was unasserted was already resolved by Phase 541.
+
+On this sandbox, the benchmark above measured median 0.237 s on the base and
+0.216 s with the change (seven fresh processes each, builds with the same
+flags, run sequentially); that includes script and process overhead and is not
+a general speedup claim. `make -j2 asan-suite
+SUITE=tests/suites/647-json-parse-source-recording.cpp` passed. Local
+regressions: 667/667 unit suites, HTML 1973/1973, JS 1153/1158, DOM 678/678,
+URL 1188/1188, XML 1718/1718, WPT 9570/9824 with no unlisted failures;
+`diff-trees`, `diff-xml`, fuzz, docs and numbers checks passed. Full sanitizer
+and deep suites are left to CI as required by the sandbox rules.

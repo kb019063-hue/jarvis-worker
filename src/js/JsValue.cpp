@@ -2106,7 +2106,9 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 // (has_own_property): the write goes to that, a setter or a
                 // data property with attributes of its own, and the place
                 // stays a hole. Writing the element here would hide it.
-                if (obj->has_accessors && index < obj->array_elements.size() && is_array_hole(index)) {
+                // Sparse explicit descriptors live past the dense vector:
+                // their setters and writable bits are just as binding.
+                if (obj->has_accessors && (index >= obj->array_elements.size() || is_array_hole(index))) {
                     auto mapped = obj->properties.find(name);
                     if (mapped != obj->properties.end()) {
                         if (mapped->flags & PropertyMap::Accessor) {

@@ -109,6 +109,20 @@ TEST(array_reflection_validates_descriptors_before_defining_own_indices) {
                         return define(a, String(index), { value: 99, writable: true, enumerable: true, configurable: true }) === false &&
                             a.length === 0 && !Object.prototype.hasOwnProperty.call(a, String(index));
                     });
+                    check(prefix + 'sparse or dense readonly assignment ' + index, function () {
+                        var a = [];
+                        if (!define(a, String(index), { value: 7, writable: false, configurable: true })) return false;
+                        a[index] = 99;
+                        return a[index] === 7 && data(a, String(index), 7, false, false, true);
+                    });
+                    check(prefix + 'sparse or dense own setter assignment ' + index, function () {
+                        var a = [], calls = 0, receiver, get = function () { return 7; };
+                        var set = function (v) { receiver = this; calls++; if (v !== 99) throw 'wrong value'; };
+                        if (!define(a, String(index), { get: get, set: set, configurable: true })) return false;
+                        a[index] = 99;
+                        var d = Object.getOwnPropertyDescriptor(a, String(index));
+                        return calls === 1 && receiver === a && a[index] === 7 && d.get === get && d.set === set;
+                    });
                     check(prefix + 'accessor index growth ' + index, function () {
                         var a = [], gets = 0, get = function () { gets++; return 7; };
                         if (!define(a, String(index), { get: get, configurable: true })) return false;
@@ -151,6 +165,6 @@ TEST(array_reflection_validates_descriptors_before_defining_own_indices) {
         })();
     )JS");
     assert(result.type == JsType::String);
-    if (result.string_val.str() != "ok 446") std::cerr << result.to_string() << '\n';
-    assert(result.string_val.str() == "ok 446");
+    if (result.string_val.str() != "ok 462") std::cerr << result.to_string() << '\n';
+    assert(result.string_val.str() == "ok 462");
 }

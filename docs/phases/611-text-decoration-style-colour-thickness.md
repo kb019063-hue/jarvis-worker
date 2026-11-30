@@ -126,7 +126,7 @@ Measured on the display list at 40px serif (thickness 3.2px):
 - `from-font` takes the UA thickness, not the face's own underline size.
 - A decoration does not propagate from a block to its inline descendants, and
   adjacent fragments of one line still get separate rectangles.
-- `inherit` is not taken from the parent for the decoration longhands: the
-  cascade here has no parent to read in `apply_longhand`, so `inherit` keeps the
-  initial value. (The same is true of `border-style`.)
+- ~~`inherit` is not taken from the parent for the decoration longhands.~~
+  **Closed in Phase 633** (finding 633): the cascade records its parent for the
+  duration of a resolve. (`border-style` is not covered by that phase.)
 - `wavy` is sampled, not drawn as a curve or anti-aliased.

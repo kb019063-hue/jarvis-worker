@@ -711,6 +711,7 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         button, input[type="button"], input[type="submit"], input[type="reset"] {
             font-family: Arial, sans-serif;
             font-size: 13.3333px;
+            line-height: 15px;
             color: #000000;
             background-color: #efefef;
             border: 2px solid #767676;

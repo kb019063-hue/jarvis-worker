@@ -54,7 +54,7 @@ to a pair. The unchanged renderer scored **31/34**: all 31 old grids passed and
 all three new flag grids failed. The fixed renderer scores **34/34**, including
 the pre-existing rectangle and image controls.
 
-After merging current `main`, `make test` passes **635 engine suites** and the
+After merging current `main`, `make test` passes **637 engine suites** and the
 cross-origin Window/Location binary passes **114 checks**. The isolated Phase
 598 suite and all 34 ANSI grids also pass under ASan/UBSan.
 `python3 tools/ci/check_suites.py` and the ANSI verifier self-test pass.

@@ -826,7 +826,8 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
 }
 
 void CanvasRenderingContext2D::paint_shadow(const std::vector<uint8_t>& coverage) {
-    if (!has_backing_store() || shadow_color.a == 0) return;
+    if (!has_backing_store() || shadow_color.a == 0 ||
+        (shadow_blur == 0.0 && shadow_offset_x == 0.0 && shadow_offset_y == 0.0)) return;
     const std::size_t expected = static_cast<std::size_t>(m_width) * static_cast<std::size_t>(m_height);
     if (coverage.size() != expected) return;
 
@@ -1219,10 +1220,19 @@ FilterParse parse_filter_list(const std::string& text, const FilterEnvironment& 
 
 void CanvasRenderingContext2D::replay_captured() {
     const std::size_t size = static_cast<std::size_t>(m_width) * static_cast<std::size_t>(m_height);
-    // The shadow first, from the coverage, and then the primitive over it.
-    if (m_captured_coverage.size() == size) paint_shadow(m_captured_coverage);
-    // Painting the primitive goes through the unchanged path, so it is the same
-    // compositing, clipping and alpha as if there had been no shadow at all.
+    // The source alpha includes paint alpha, glyph/shape coverage, and global
+    // alpha. Geometry coverage alone would cast an opaque shadow even for a
+    // transparent gradient (or a transparent image).
+    const float saved_global_alpha = global_alpha;
+    global_alpha = 1.0f; // capture has already applied it to each pixel
+    if (m_captured_coverage.size() == size) {
+        std::vector<uint8_t> alpha(size);
+        for (std::size_t i = 0; i < size; ++i)
+            alpha[i] = Color::from_argb(m_captured_pixels[i]).a;
+        paint_shadow(alpha);
+    }
+    // Replay the primitive through the normal compositing path. The captured
+    // alpha already incorporates the source alpha, coverage and global alpha.
     // A filter applies to the primitive as a whole — a blur reads the pixels
     // around each pixel, `grayscale` mixes the three channels — so it runs here,
     // on the captured buffer, and never inside `set_pixel_safe`. Filtering
@@ -1233,7 +1243,6 @@ void CanvasRenderingContext2D::replay_captured() {
         pixels.resize(size);
         for (std::size_t i = 0; i < size; ++i) {
             pixels[i] = Color::from_argb(m_captured_pixels[i]);
-            pixels[i].a = static_cast<uint8_t>(std::min(255, static_cast<int>(m_captured_coverage[i])));
         }
         ImageFilter::apply_filters(pixels, m_width, m_height, filter_list);
     }
@@ -1253,6 +1262,7 @@ void CanvasRenderingContext2D::replay_captured() {
         // so this writes with full coverage rather than scaling it twice.
         set_pixel_safe(x, y, c, 255);
     }
+    global_alpha = saved_global_alpha;
 }
 
 CanvasRenderingContext2D::ShadowCapture::~ShadowCapture() {

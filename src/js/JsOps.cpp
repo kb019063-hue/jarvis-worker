@@ -2021,10 +2021,48 @@ JsIntrinsics::JsIntrinsics() {
     array_proto = make(object_proto);
     array_proto->is_array = true;
     array_proto->klass = ObjectClass::Array;
+    // §20.1.3.7, §19.3.2, §20.4.3 and §20.5.1.2: the wrapper prototypes are
+    // themselves wrapper *objects* — `Number.prototype` is a Number object
+    // whose [[NumberData]] is +0, `Boolean.prototype` a Boolean object whose
+    // [[BooleanData]] is false, `String.prototype` a String object whose
+    // [[StringData]] is "" and `Symbol.prototype` a Symbol object with no
+    // [[SymbolData]]. Without the slot every method they own threw on the
+    // receiver it was invoked on by default: `Number.prototype + 0`, and so
+    // `Number.prototype.toFixed(2)`, `String.prototype.charAt(0)` and
+    // `JSON.stringify(Number.prototype)` were all a TypeError where every
+    // other engine answers 0, "0.00", "" and 0. The slot is what
+    // `js_wrapped_primitive` reads, so the class and the internal value are
+    // both set here, at creation, rather than by any method that reads them.
     string_proto = make(object_proto);
+    string_proto->klass = ObjectClass::String;
+    string_proto->internal = std::make_shared<JsValue>(JsValue::make_string(""));
+    // §22.1.3: a String object's `length` is an own, non-writable,
+    // non-enumerable, non-configurable data property, and §20.4.3 makes
+    // `String.prototype` the one whose value is 0. It is written here because
+    // the character properties of a String object are computed from the slot
+    // and only this one is stored.
+    {
+        auto& length = string_proto->properties.entry("length");
+        length.second = JsValue::make_number(0);
+        length.flags = 0;
+    }
     number_proto = make(object_proto);
+    number_proto->klass = ObjectClass::Number;
+    number_proto->internal = std::make_shared<JsValue>(JsValue::make_number(0));
     boolean_proto = make(object_proto);
+    boolean_proto->klass = ObjectClass::Boolean;
+    boolean_proto->internal = std::make_shared<JsValue>(JsValue::make_boolean(false));
     symbol_proto = make(object_proto);
+    symbol_proto->klass = ObjectClass::Symbol;
+    // §20.5.1.2: `Symbol.prototype` has no [[SymbolData]] — it is not a Symbol
+    // value — and carries `Symbol.toStringTag` so that Object.prototype's
+    // brand answers "[object Symbol]".
+    {
+        auto& tag = symbol_proto->properties.entry("@@toStringTag");
+        tag.second = JsValue::make_string("Symbol");
+        // §20.5.1.2's table: non-writable, non-enumerable, configurable.
+        tag.flags = PropertyMap::Configurable;
+    }
     iterator_proto = make(object_proto);
     async_iterator_proto = make(object_proto);
     array_iterator_proto = make(iterator_proto);

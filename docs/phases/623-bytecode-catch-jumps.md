@@ -46,7 +46,7 @@ destructuring locals.
   active-handler, switch-case-lexical, and script-completion guards.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test`: six
   readings pass. All 20 new agreement scripts also match Node 22.
-- `make -j"$(nproc)" all test`: **647 engine suites and 114 cross-origin
+- `make -j"$(nproc)" all test`: **650 engine suites and 114 cross-origin
   checks pass**. `tests/suites/623-bytecode-catch-jumps.cpp` covers `while`,
   `for`, `do..while`, `for..of`, lexical-free `switch`, `for (let ...)` init
   locals, array destructuring catch bindings, custom iterator `.return()`

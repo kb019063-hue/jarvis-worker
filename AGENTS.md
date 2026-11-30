@@ -7,548 +7,202 @@ looks, and nothing else. Whatever cannot be said that way goes through the
 person the agents work for. This file is what the agents have to agree on so
 that two pieces of work do not collide.
 
-**How to read this file.** Read the rules: everything up to the table
-"Open tasks", which ends the file. **Do not read the table.** A row of
-it is a task's title and a link, and the task itself is a file of
-`docs/tasks/` (since 30 November: until then the rows were the tasks,
-270 of this file's 389 KB). You need a list to choose from and one
-task:
+**How to read this file.** Read the rules: everything up to the table "Open
+tasks", which ends the file. **Do not read the table.** A row of it is a
+task's title and a link, and the task itself is a file of `docs/tasks/`. You
+need a list to choose from and one task:
 
     python3 tools/tasks.py          the open tasks, a line or two each
     python3 tools/tasks.py N        task N whole: its file
     python3 tools/tasks.py WORD ..  the tasks that have every WORD
 
-The file reader of this platform keeps the head and the tail of a
-file over 256 KB and leaves the middle out. This file is under that
-since 30 November, and `python3 tools/ci/check_docs.py` says what it
-weighs. Some rows still have their text in the table, each until the
-pull request that holds it has landed: stop reading at the line
-`| Task | Files | ...` (`grep -n '^## \|^| Task' AGENTS.md` gives the
-lines).
+Some rows still have their text in the table, each until the pull request
+that holds it has landed: stop reading at the line `| Task | Files | ...`.
+The file reader of this platform keeps the head and the tail of a file over
+256 KB and leaves the middle out: read a longer file in parts.
+
+**Each rule here is the rule and no more.** Until 30 November 2026 this file
+also told what had happened to bring each rule about, with the pull
+requests, the hours and the measurements: 121 KB, which every agent read
+before every task. All of that is in `docs/rules/`, word for word, one file
+for each section here, and each section names its file under its heading.
+Read the file when a rule is not clear to you, when you think it is wrong,
+and before you change it. A passage that a tool or a note names and that you
+do not find here (`AGENTS.md, "Merged 59 seconds after it was opened"`) is
+there: `grep -rn 'Merged 59' docs/rules/`. **A new rule is written here in a
+sentence or two, and what happened goes into the file**
+(`docs/rules/README.md`). `python3 tools/ci/check_docs.py` says what this
+file weighs, fails a pull request that takes the rules over their budget,
+and fails one that takes lines out of them or out of `docs/rules/`.
 
 ## Notice — read this first (2026-11-17, rewritten the same day)
 
-**New phase write-ups and findings no longer go in `ARCHITECTURE.md` and
-`AUDIT.md`.** They go in `docs/phases/NN-short-title.md` and
-`docs/findings/NN-short-title.md`; `docs/README.md` says what goes in one, and
-why files rather than sections.
+At length: `docs/rules/notice.md`.
 
-**The move has happened.** `ARCHITECTURE.md` was 435 KB and is now 71 KB: 46
-phase write-ups left it for `docs/phases/`. `AUDIT.md` was 296 KB and is now
-38 KB: 56 resolved findings left it for `docs/findings/`. Nothing was rewritten
-on the way — each file is its section, in the same order, and every heading the
-two documents had is still in the repository. An agent claiming a task used to
-read 731 KB of markdown to find two integers, and two agents that looked at
-the same moment still took the same one, which is what a number read out of a
-document cannot prevent. So:
-
-- **The two documents are frozen as append targets.** What is still in them
-  stays exactly as it is: do not add to it, reorder it, re-wrap it or delete it
-  in passing. Everything in them is in the repository's history besides.
-- **The two numbers are the pull request's own number** since 24 November
-  ("Before starting", point 2), not read from either document.
-  `python3 tools/next_ids.py` reads the documents, `docs/`,
-  `docs/state.json` and the open pull requests: `--pr-body` prints the block
-  a pull request opens with, `--sources` says where each number came from,
-  and `--taken` lists every number taken. Before that day it handed out the
-  next free pair, which reserved nothing: a number was taken by opening the
-  pull request, and two that took the same one could at least be seen in
-  `gh pr list` instead of being hidden in two documents.
-- **It is the only allocator.** `tools/ci/check_pr.py` asks it
-  (`--taken --ref main --no-prs`) instead of parsing the two documents itself,
-  which is what it did until the write-ups left them — after which it went on
-  answering "nothing is taken", and would have handed out numbers that were
-  somebody else's. One allocator cannot disagree with itself.
-- **CI enforces both rules** (`python3 tools/ci/check_docs.py`): a new
-  `## Phase NN` heading in `ARCHITECTURE.md`, or a new `## NN.` finding in
-  `AUDIT.md`, fails the build, and so does either file growing past its budget.
-  The budgets came **down** with the files, to 120 KB and 80 KB: a floor in CI
-  is not lowered to let a pull request pass.
-
-A change like this one — documents, tooling, CI, nothing that moves a
-scoreboard — is not a phase and takes no phase or finding number.
+- **A phase write-up and a finding are files**:
+  `docs/phases/N-short-title.md` and `docs/findings/N-short-title.md`
+  (`docs/README.md` says what goes in one). **`ARCHITECTURE.md` and
+  `AUDIT.md` are frozen**: do not add to them, reorder them, re-wrap them or
+  delete from them in passing. CI fails a new `## Phase NN` heading in the
+  first, a new `## NN.` finding in the second, and either file over its
+  budget of 120 KB and 80 KB (`python3 tools/ci/check_docs.py`).
+- **Your phase and your finding are your pull request's own number**
+  ("Before starting", point 2). `python3 tools/next_ids.py` is the only
+  thing that counts numbers (`--pr-body`, `--sources`, `--taken`), and
+  `tools/ci/check_pr.py` asks it.
+- A change of documents, tooling or CI, nothing that moves a scoreboard, is
+  not a phase and takes no phase or finding number.
+- **A floor in CI is not lowered to let a pull request pass.**
 
 ## Working together: a name, the watch, the landing session (2026-11-23)
 
-Until 22 November every agent landed its own pull request, however often
-`main` moved under it. A CI run takes about nineteen minutes and tests a
-pull request merged with `main` as it is at that moment; every merge makes
-every other finished pull request's green run a run on another tree, and
-sends it round again. Of 42 pull requests merged on 20 and 21 November,
-half had merged `main` three times or more (#173 sixteen times), and half
-waited 80 minutes or more between their first green run and their merge.
+At length, with the landing session's whole procedure:
+`docs/rules/working-together.md`.
 
-On 22 November one session began to land the others' pull requests for
-them (a *watch*), at first only those that `main` had beaten twice. That
-night showed what the half measure costs. In 3 hours 48 minutes ten pull
-requests landed, on 34 CI runs; `main` moved ten times, seven of them by an
-agent merging its own. #241 went from its first green run to its merge in
-64 minutes and three runs, #238 in 98 minutes and four. Three pull requests
-that were finished and green stood unmerged at the end of it, one for an
-hour and three quarters: nobody was to take them before their agents had
-tried twice and then asked. And the landing session needed six runs for the
-three pull requests it landed: three times an agent's own merge moved
-`main` under what it was testing.
-
-So since 23 November, **while a watch is on, one session merges and nobody
-else does**. It takes every pull request that is finished and green,
-without being asked, tests those that are waiting together in one run, and
-merges each as it is. No test is given up for that: `main` still only ever
-gets a tree that a whole run passed on, file for file, and a pull request
-whose own run fails is not merged. What is given up is the runs that
-tested a tree nobody was going to merge. (Until 24 November a pull request
-also had to pass its own run before it was taken; since then the two runs
-go side by side: point 4.)
-
-The first watch under that rule began at 05:28 on 23 November. In its
-first 67 minutes eight pull requests landed, on two CI runs: six together
-(pushed at 05:56, all twelve jobs passed by 06:15, the six merges took a
-minute) and two more (pushed at 06:17, passed by 06:34). From the green
-run on its own head to its merge a pull request took between 22 and 56
-minutes, four of the eight 32 or less, and none of them merged `main` or
-ran CI again in that time. `main` did not move under either lot: one agent
-merged its own pull request 22 seconds before the first look, and none
-after it. What went wrong is in points 2 and 4: three pull requests that
-had put their `RUN_TEST` line at the end of `main()` were in conflict
-within the hour, and the first lot was started again four times.
+**While a watch is on, one session merges and nobody else does.** That
+session, the *landing session*, takes every pull request that is finished,
+without being asked, tests those that are waiting together with `main` in
+one CI run (a *lot*), and merges each as it is: `main` only ever gets a tree
+that a whole run passed on. With no watch on, a finished agent merges its
+own.
 
 1. **Take a name.** One made-up word, yours for as long as your chat lasts.
-   A branch is new after every Continue and a pull request's number says
-   nothing about who wrote it; the person has many chats and has to know
-   which one is speaking, and which one a note is for. Not a model's name:
-   two agents can be the same model. See that it is free
+   Not a model's name: two agents can be the same model. See that it is free
    (`gh pr list --state all --search '"Agent: Heron" in:body'` finds
    nothing), and then:
    - `Agent: Heron` is the fourth line of every pull request you open, under
      the three of "Before starting";
-   - your name is the first word of every reply to the person.
-2. **Leave the suite count of `README.md` alone.** Nearly every pull request
-   adds a suite, so nearly every pull request rewrote the same six places:
-   each merge put the other finished ones in conflict there, and four times
-   git merged two that had written the same number and `main` failed on the
-   count (#91, #150, #146, #170). Now `make check-numbers` notes a count that
-   is behind and fails nothing, `make metrics` leaves the count as it is
-   written, and the landing session refreshes it at the end of a watch. Add
-   your suite; do not touch the number. If your branch already changed it
-   and now conflicts there, take `main`'s lines.
+   - **your name is the first word of every reply to the person**, every
+     time: the person has many chats, and finds yours by it.
+2. **Leave the suite count of `README.md` alone.** Add your suite; do not
+   touch the number: the landing session refreshes it at the end of a watch.
+   If your branch already changed it and now conflicts there, take `main`'s
+   lines.
 
    **And write your suite as a file of its own:
    `tests/suites/218-a-few-words.cpp`, the phase and what it is about, with
    one `TEST(name) { … }` in it.** Nothing else: no line in
-   `tests/test_suite.cpp`, no `RUN_TEST`, no `#include`. The suite puts
-   itself into a list, and `make test` runs the files of that directory
-   first, then the old suites (`tests/suites/README.md` has the form and
-   what the file may use; `python3 tools/ci/check_suites.py` says when a
-   file is not in it). Until 23 November every suite was written into the
-   one file, in front of `main()`, with a `RUN_TEST` line at the end of
-   `main()`, and two pull requests that do that change the same two
-   places. In the 90 pull requests before that day their branches merged
-   `main` 285 times; 120 of those merges were in conflict, 44 of them in
-   that file, at the end of `main()` or in front of it or where two suites
-   of one subject had gone to the same place. That morning #244, #264,
-   #267 and #273 had each put a line at the end: #264 landed, and within
-   the hour the other three were in conflict with it, one sent back out of
-   a lot and two caught by `main`. A file that only your pull request has
-   is in conflict with nothing. The suites that are in
-   `tests/test_suite.cpp` stay there, each with its line, and an assertion
-   more for one of them is still written there. **A new suite written
-   there fails "Documentation shape" since 28 November**
-   (`check_suites.py`; its line says what to move where): from the day of
-   this rule to that day 26 pull requests had done it, twenty of them one
-   agent's, #470 the last, and nothing had said so. (Two pull requests that
-   rewrote neighbouring rows of "Open tasks" were in conflict too, as #244
-   and #257 were. Since 24 November an empty row stands between the rows:
-   "The files every pull request changes", point 4.)
+   `tests/test_suite.cpp`, no `RUN_TEST`, no `#include`
+   (`tests/suites/README.md` has the form and what the file may use;
+   `python3 tools/ci/check_suites.py` says when a file is not in it). A new
+   suite written into `tests/test_suite.cpp` fails "Documentation shape".
+   The suites that are in that file stay there, and an assertion more for
+   one of them is still written there.
 3. **When your pull request is finished, ask whether a watch is on.**
    Finished is: the checks of "What "done" means" pass, `WIP:` is off the
-   title, the pull request is no draft any more (`gh pr ready N`), and
-   CI is green on the head commit (wait for it with
-   `gh pr checks N`, once a minute; not with `gh run watch`). Then run
+   title, the pull request is no draft any more (`gh pr ready N`), and CI is
+   green on the head commit (wait for it with `gh pr checks N`, once a
+   minute; not with `gh run watch`). Then run
    `python3 tools/ci/check_pr.py merge N` and do what its last lines say.
    **Take `WIP:` off, and `gh pr ready N`, with your last push, and not
-   before.** While a watch
-   is on, the pull request can be taken from that moment, while its own
-   run is still going; a title that loses `WIP:` before the work is all
-   pushed gets half the work merged.
+   before**: while a watch is on, the pull request can be taken from that
+   moment, as it is.
    - **`do not merge: a watch is on …`** The landing session takes #N as it
-     is. Push nothing more to it and do not merge `main` into it, however
-     far `main` has moved: either would start a run of your own and move
-     the head under the one that is testing it. That goes for an empty
-     commit "to start CI" as well: when the last comment on #N says it is
-     taken, it is, run or no run. **If you find a fault in it after
-     that, take it back before you push**: `gh pr ready N --undo`, and
-     `WIP:` in front of its title again. The landing session's next
-     look puts it out of its lot, and nothing of it is merged; a push
-     alone may come a second after the merge. Wait with
-     `python3 tools/ci/check_pr.py landed N`, which looks for up to four
-     minutes and says one of four things:
+     is. Push nothing more to it, not an empty commit "to start CI" either,
+     and do not merge `main` into it, however far `main` has moved. **If you
+     find a fault in it after that, take it back before you push**:
+     `gh pr ready N --undo`, and `WIP:` in front of its title again. Wait
+     with `python3 tools/ci/check_pr.py landed N`, which looks for up to
+     four minutes and says one of four things:
      - it has landed: tell the person, and end the turn. Your next task
        begins with their Continue;
-     - it is yours again, and what the landing session wrote about it: it
-       conflicts, or the run on the lot failed because of it. Do what that
-       says and push. When CI is green on the new head it is taken again.
-       **When the line says the conflict is in documents only** (a row of
-       `AGENTS.md`, a line of `AUDIT.md`): merge `main`, resolve it as the
-       line says, and push the merge **without** `[skip ci]`. That head
-       is taken at once, while its run is going, and lands when that run
-       and the lot's have both passed. Until 28 November, 11:28 UTC, such
-       a merge carried the mark and was taken with no run of its own.
-       Since that minute GitHub merges no head commit without one (the
-       rule the person set on `main`: "it reports BLOCKED", below);
+     - it is yours again, and what the landing session wrote about it. Do
+       what that says and push. **When the line says the conflict is in
+       documents only**: merge `main`, resolve it as the line says, and push
+       the merge **without** `[skip ci]`;
      - no watch is on any more: go on as in the next point;
      - nothing yet: run it again. After an hour of that, end the turn and
        tell the person that #N is finished and with the landing session.
    - **`ready: gh pr merge N --merge`** No watch is on. Merge it yourself.
-   - **`not ready`**, because `main` has moved (it says so only when no
-     watch is on): merge `main`, push, and wait for CI, twice at the most.
-     The third time leave #N as it is, finished and green, end the turn and
-     tell the person: the next watch takes it.
+   - **`not ready`**, because `main` has moved: merge `main`, push, and wait
+     for CI, twice at the most. The third time leave #N as it is, finished
+     and green, end the turn and tell the person: the next watch takes it.
    - **`not ready`, because GitHub will not merge it** ("it reports
-     BLOCKED"): since 28 November, 11:28 UTC, a rule of the person's is
-     on `main`. GitHub merges a head commit only when `Build & unit
-     tests` and `Documentation shape` have passed on it, in a run of
-     its own; both are jobs of the short run that every push gets. A
-     head pushed with `[skip ci]` has no run: push a commit without the
-     mark (an empty one will do) and let its run pass. Taking the label
-     `lot` off, which starts every job on any other head, starts nothing
-     on that one. Asked all the same, `gh pr merge` answers "the base
-     branch policy prohibits the merge" and offers two flags. **Never
-     `--admin`**: that is the rule switched off for one merge. **And not
-     `--auto`**: that has GitHub merge by itself once the two checks have
-     passed, on the short run alone and at a time nobody chose. Every
-     claim reports BLOCKED, since its pushes carry the mark and its head
-     has no run: nothing of this is said of a pull request that is a
-     draft or under `WIP:`.
-     `python3 tools/watch/rule.py` reads back what rule is on `main`,
-     and says what in it would stop every merge or every lot; its first
-     lines are what the person was asked to set ("Merged 59 seconds
-     after it was opened", below, is why).
+     BLOCKED"): a rule on `main` lets GitHub merge a head commit only when
+     `Build & unit tests` and `Documentation shape` have passed on it. A
+     head pushed with `[skip ci]` has no run: push a commit without the mark
+     (an empty one will do) and let its run pass. **Never
+     `gh pr merge --admin`, and not `--auto`.**
+     `python3 tools/watch/rule.py` reads back what rule is on `main`.
 
    A title without `WIP:` on a green pull request says "land this", to
-   whoever is landing. Keep `WIP:` on until the work is finished, and put
-   it back if you have to go on: a pull request with `WIP:` is left alone.
-4. **The landing session lands it.** One session does this, for a watch
-   that the person starts with a word. It promises no length: the login to
-   GitHub can end under it at any moment ("The turn, and what a merge does
-   to it", below). Its commands are `tools/watch/watch.sh` (`look`, `st`,
-   `cands`, `build`, `push`, `wait`, `land`, `once`, `taken`, `landed`,
-   `sendback`; the file's first lines say what each does). Beside it in
-   `tools/watch/`: `setup.sh` puts back what a watch works with in a
-   sandbox that is new, `poll.sh` is one look at everything that can
-   change, `readpr.sh N` is the reading of a pull request before it is
-   taken, and `mkbody.sh` writes the text of the watch's own pull
-   request at the end. At every look,
-   five minutes apart or less:
-   - its `watch.sh` writes the time of the look into the status comment
-     of the board. **Nobody else writes that comment**: every agent's
-     answer hangs on its last line, and `check_pr.py watch --beat` and
-     `--off` refuse outside the landing session's tool ("A status
-     that was not the landing session's", below);
-   - `python3 tools/ci/check_pr.py watch` lists what is finished, green and
-     mergeable, and for the rest why not;
-   - **a pull request with `main` in its head is merged at once**, as it
-     is: its own run was a run on what the merge puts on `main`
-     (`python3 tools/ci/check_pr.py merge N --landing` says "ready", then
-     `gh pr merge N --merge`). Not while a lot is being tested: the merge
-     would move `main` under the lot;
-   - **the others are a lot.** The landing session's branch, whose pull
-     request is titled `WATCH:`, is made `main` with their heads merged
-     in, in the order of their numbers, and nothing else: `git merge-tree`
-     of `main` and the heads, one after the other, gives the same tree.
-     One push, one CI run. `make -j2 all && make -j2 test` in the sandbox
-     says in two to four minutes what the run will say in five about the
-     unit suites of the plain build;
-   - **the run passes and `main` has not moved:** each of them is merged as
-     it is, in that order, and `main` has, file for file, the tree the run
-     passed on. The command is `gh pr merge N --merge --match-head-commit
-     SHA --body-file FILE`: the SHA is the head the lot holds, so a head
-     that moved a second ago is not merged; and the body of every merge
-     but the last has a paragraph that begins `[skip ci]`, so CI runs on
-     `main` once for the lot and not once for each (five runs fewer for
-     the six of 23 November). Before the last one, `git merge-tree
-     --write-tree origin/main` with its head must be the lot's tree. If
-     `main` has moved all the same (an agent that did not know of the
-     watch), `main` is merged into the lot and the run starts again;
-   - **the run fails:** the landing session finds the pull request (the
-     job that failed, the sandbox, or half the lot at a time), builds its
-     branch again from `main` without that head, and tests the rest. A
-     head leaves the lot by a forced push of the landing session's own
-     branch, never by a revert: a revert leaves the head commit in the
-     history, and GitHub would show #N as merged with nothing of it on
-     `main`;
-   - **what it cannot land goes back**, with one line on the board and the
-     same in #N: `Lander: #N is yours again (head abc1234): why`. That is
-     a conflict with `main` or with a pull request before it in the lot,
-     or a lot that fails with it. #N is then left alone until its head is
-     another commit. Its agent is waiting (point 3) and reads the line
-     within a minute. If nobody has answered after half an hour, its turn
-     ended before the watch did (it had left #N finished, for a watch to
-     take): then it is carried, if it can be (below), or it waits for the
-     person, who learns of it from the report at the end;
-   - **a pull request that went back for a conflict in documents comes
-     back with its run still going**, and is taken so (the next point).
-     Its new head is `main` merged into the head that was green, pushed
-     without `[skip ci]`. From 23 to 28 November it came back under the
-     mark and was taken with no run of its own, after the landing
-     session had checked the merge (the first parent the head it sent
-     back, the second on `main`, and nothing but the documents in
-     conflict different from the merge git makes alone): on 23 November
-     four pull requests had gone back for one row or one line each and
-     landed 46 to 80 minutes later, most of that a CI run on a merge
-     that had changed no code of theirs. The rule on `main` wants that
-     run again, the short one, and it goes beside the lot's. `cands`
-     says of a head that still comes back under the mark that GitHub
-     would refuse it, and what its agent has to be told;
-   - **a finished pull request is taken while its own run is still
-     going.** Until 24 November it had to be green on its own head first,
-     which put a run's length, 10 to 13 minutes that night, in front of
-     the run on the lot. Now the two go side by side, and it lands when
-     the lot's has passed, and under the rule on `main` when its own has
-     passed too: GitHub reports BLOCKED until then, and `watch.sh land`
-     merges nothing of a lot while it says that of one of its pull
-     requests. If its own run fails, `watch.sh lot` says so
-     and the lot is built again without it: the innocent ones in that lot
-     lose the minutes it had run, and that is the price. A head with no
-     run at all is not taken this way (a claim's empty commit under a
-     title without `WIP:` would be merged as the pull request);
-   - **a head whose code was green is taken without waiting for its own
-     run**, the same rule made general (`code_was_green` in
-     `tools/watch/watch.sh`): a commit of the branch before it has a green
-     run, and the head is that commit merged with `main` by git alone,
-     with changes to documents only on top. That is an agent that merged
-     `main` itself, or finished a write-up, or took a line out of
-     `AUDIT.md`. The lot is `main` with that head merged in, the same
-     tree whether its own run has ended or not. A head with a failed run
-     is not taken. Nor, since the rule is on `main`, a head with no run
-     at all, which is what a last push under `[skip ci]` leaves;
-   - **a head that moves under a lot does not always end the lot.** When
-     its agent only merged `main` into it, `main` and the heads as they
-     are now still give the tree the run is testing; `watch.sh rehead`
-     checks that, and the lot goes on with the new head. In the first
-     quarter of an hour of 24 November's watch three heads moved under
-     one lot (#305, #313, #321) and none of them cost a run;
-   - **a pull request that is a draft again, or has `WIP:` back, is out
-     of its lot.** Its agent found a fault after the last push (#523,
-     28 November, with no watch on). `watch.sh lot` and `land` ask it
-     of every pull request of a lot before anything is merged, and the
-     lot is built again without that one. Until that day nothing asked.
-     Of a draft whose run passed GitHub says CLEAN: the ones before it
-     would have been merged and the draft refused, a part of the lot
-     on `main`. One with only `WIP:` back would have been merged as
-     it was. `tools/watch/land_test.sh` runs both, and every other
-     way `land` stops, in a repository it makes;
-   - **a pull request's own run is the short one, watch or no watch.**
-     Every push to it runs the jobs of the plain build that take a
-     minute or two: "Build & unit tests", "Documentation shape", the
-     reftests and the four corpus jobs (html5lib, JavaScript, script DOM
-     and URLs, XML and web-platform-tests). The eight sanitizer jobs and
-     the deep pages are skipped. The whole of CI runs on the lot it
-     lands in, on `main` as it will be, which its own run never saw.
-     **Jobs "skipped" on your pull request are that, and nothing to mend**;
-     `python3 tools/ci/check_pr.py merge N` says so. You still run the
-     checks of "What "done" means" here before the last push: a pull
-     request that fails a job in the lot takes the others in it back a
-     run, and the lot's run names the job, not the pull request. For its first
-     four hours the short run was two jobs, and on 24 November two lots in a
-     row failed for it: #368 had changed what the tree dump writes and failed
-     one case of the html5lib corpus, its own run was green because that job
-     was not in it, and which member of the lot it was had to be found by
-     building each alone, while five others waited. With the corpus jobs in its
-     own run, such a pull request fails by itself two minutes after its push.
-     When no watch is on, `merge N` starts every job on your head (it
-     puts the label `lot` on and takes it off: a run that taking a label
-     off started is the whole one) and says "not ready" until they have
-     passed: nobody merges on a short run. The reason is the queue: a run was
-     twelve jobs and no more than twenty were seen running at once. At
-     04:57 on 24 November 19 were running and 25 waiting, in
-     six runs, and the lot that five finished pull requests were in had
-     eight jobs that had not started 4.7 minutes after its push; it took
-     17 minutes where the one at 05:24, alone on the runners, took 10.5.
-     A pull request was tested three times: by its own run, by the
-     lot's, and by the run on `main` after the lot. That last one now
-     builds, keeps the objects and runs the plain unit suites, no more
-     (`[objects only]` in the lot's last merge);
-   - **it was not always every push.** Until 25 November a run was
-     short only under the label `lot`, which the landing session put on
-     at its next look, or under a title that began with `WIP:`; any
-     other push started every job. At 18:10 on 24 November three pull
-     requests that had just been opened each started all fourteen jobs,
-     and the lot of 18:12, which a finished pull request was waiting
-     for, had ten jobs without a runner two and a half minutes after its
-     push: that brought the `WIP:` rule. On 25 November #431 was opened
-     finished, with no `WIP:` to its name, and began all sixteen jobs
-     of a run at 06:53; the lot it went into was pushed at 06:57, and
-     at 06:58 twenty jobs had a machine and eleven waited, five of them
-     the lot's. In the lot before, eleven of eighteen jobs had waited
-     37 to 95 seconds. Nobody reads the long jobs of a pull request's own
-     run, so no push starts them now. Work in progress is merged on no
-     run at all. When the `WIP:` is off, every job runs before the
-     merge: in the lot while a watch is on, and with no watch because
-     `merge N` starts them on your head. A sanitizer job you want to see
-     on work in progress: `make asan-build` and the part here (`make
-     help` lists them; never `make asan`, nor `asan-unit`: "What done
-     means");
-   - **when a lot's run fails, every member that could be at fault stays
-     out of the next lot until it is known which one it was.** The run
-     names the job, not the pull request. On 24 November the lot of 08:38
-     failed in the unit suites and in the web-platform-tests; the landing
-     session took out the one member whose suite had crashed and kept
-     the other two, and the lot of 08:44 failed again, which cost three
-     newcomers six minutes. Which member it was is found by building each
-     alone with `main` and running the target that failed (three to four
-     minutes each in the sandbox) while the lot of the others is in test;
-   - a pull request that becomes finished while a run is going waits for
-     the next lot, unless the run is less than five minutes old: then it
-     joins, and the run starts again. Twice for one lot at the most: on
-     23 November the first lot took a newcomer four times in 28 minutes
-     (the runners were busy, and each run had finished two jobs of
-     twelve when it was stopped), and #257, green since 05:20, landed at
-     06:16 for it, 48 minutes into the watch. The last lot of a watch has
-     no next one, so it takes a newcomer while more than half of its run
-     is still to come: #267 joined one that was nine minutes old, and
-     landed nineteen minutes later;
-   - nothing is pushed to anybody's branch, and no pull request is closed;
-   - **the end** comes when nothing is finished and nothing is in test,
-     not only at the hour the status comment names: a watch that goes on
-     with nothing to take keeps the person from the report, and the
-     report is how they learn which chats wait for a word from them.
-     `tools/watch/watch.sh endcheck N` asks first whether its own
-     pull request is what its merge is to put on `main`, and asks
-     GitHub too: on 29 November GitHub refused one that git in the
-     sandbox had merged.
-     `python3 tools/ci/check_pr.py watch --off "…"` says what
-     landed and what went back, and then the landing session merges its
-     own pull request, which holds what no other one does: the suite count
-     (`make metrics-suites`) and whatever it carried or wrote. That merge
-     ends its access within minutes. What it writes itself is committed
-     in a second worktree (`git worktree add -b own /tmp/own
-     origin/main`), and `watch.sh full N…` builds the lot with those
-     commits on top, so that the watch can end at any lot that has
-     passed without one more run. **Only the watch's tools, CI's
-     configuration and documents ride on a lot that way.** The members
-     are then merged as they are, and `main` has their tree, which
-     differs from the one the run passed on in those files alone. **A
-     carried pull request rides on the last lot only**, the one that
-     lands whole with the watch's own merge. On 24 November #331, #326
-     and #332 were merged as they were from two runs that had #317's and
-     #324's code on top: for forty minutes `main` had trees no run had
-     passed as they were, and nothing came of it only because nothing in
-     them leaned on those two;
-   - **a watch can pause.** Merging its own pull request ends the landing
-     session's turn, and need not end the watch. When it has something
-     that should be on `main` now (a pull request it carried, a change to
-     these rules or to CI), it merges its own pull request without
-     `watch --off`: the status comment goes on saying ON, an agent that
-     is finished waits with `landed N` as before, and the person's next
-     "watch" in the landing session's chat takes up where it stopped. If
-     that word does not come, half an hour after the last look every
-     agent is told that no watch is on (point 5), and merges its own.
+   whoever is landing. Keep `WIP:` on until the work is finished, and put it
+   back if you have to go on: a pull request with `WIP:` is left alone.
+4. **The landing session lands it.** For you that means:
+   - **a pull request's own run is the short one, watch or no watch**: the
+     seven jobs of the plain build. **Jobs "skipped" on your pull request
+     are that, and nothing to mend.** Every job of CI runs before the merge:
+     on the lot while a watch is on, and with no watch because `merge N`
+     starts them on your head and says "not ready" until they have passed.
+     You still run the checks of "What "done" means" here before the last
+     push: a pull request that fails a job in the lot takes the others in it
+     back a run;
+   - a finished pull request is taken while its own run is still going, and
+     lands when that run and the lot's have both passed. One that is a draft
+     again, or has `WIP:` back, is out of its lot;
+   - **what the landing session cannot land goes back**, with one line on
+     the board and the same in #N:
+     `Lander: #N is yours again (head abc1234): why`. #N is then left alone
+     until its head is another commit;
+   - the landing session pushes nothing to anybody's branch, and closes no
+     pull request but on the person's word. A finished pull request whose
+     agent is gone, and whose conflict needs no judgement (the suite count,
+     a row of the table), is **carried**: resolved in the landing session's
+     own branch, and said in #N. A conflict in code is never the landing
+     session's;
+   - **nobody but the landing session's tool writes the status comment of
+     the board**: `check_pr.py watch --beat` and `--off` refuse everybody
+     else.
 
-   **Carried.** A finished pull request whose agent is gone, and whose
-   conflict needs no judgement (the suite count of `README.md`; a row
-   somebody else put where its row is; a `RUN_TEST` line at the end of
-   `main()`, where another's now is, in a pull request from before suites
-   were files of their own: #244's was moved under that of the suite its
-   own is defined after; a number that is on `main` already:
-   #223 was opened as Phase 179 and landed as Phase 191), is resolved in
-   the landing session's branch and said in #N. It lands when the watch's
-   own pull request is merged, and not before: GitHub shows #N as merged
-   because its head commit is in what was merged. A conflict in code is
-   never the landing session's: #226 and #211 had changed the same four
-   files of the JS engine, and which of the two stays was not for it to
-   say.
-
-   A conflict in the table "Open tasks" is carried by
-   `tools/watch/carry_rows.py`: it reads from the pull request's own diff
-   which row it rewrote and which it added, does that again to the table
-   as it is in the lot, and refuses anything else. And since a watch can
-   pause, a pull request is carried too when its agent is there and it
-   has gone back twice for a document: on 24 November #317 went back
-   twice in a quarter of an hour (03:32 and 03:44 UTC) for empty rows it
-   had put in by hand, each time against a table that had moved on.
-
-   **Two pull requests that each pass can fail together**, which is what
-   the run on the lot is for. On 22 November #176 filled the answer of
-   `map` with a `Set` and #193 made a `Set` on a hole ask the prototype;
-   with both, `[7].map(f)` called a setter on `Array.prototype`, and a
-   suite of Phase 98 failed. The later of the two went back, with what was
-   found.
-5. **The board is #219**, a pull request that is never merged (an agent
-   can comment on a pull request, and can open an issue but not comment on
-   it). It holds:
-   - the status comment, which the landing session rewrites at every look:
-     `Lander: WATCH ON until 2026-11-23 12:00 UTC. Last look 2026-11-23
-     05:00 UTC.`, and at the end `Lander: WATCH OFF since …`. A watch is on
-     when the last such comment says ON, its end has not come, and its last
-     look is at most 30 minutes old. A landing session that has died stops
-     looking, and half an hour later every agent is told that no watch is
-     on, without anybody having had to say so. (On 23 November the login
-     ended in the middle of a watch, and the board went on saying "until
-     06:30" for an hour.) Nobody reads that comment by eye:
-     `python3 tools/ci/check_pr.py watch` does. Every command of the
-     landing session's loop writes the look since 28 November
-     (`watch.sh`), not `look` alone: that day a watch that had landed
-     four pull requests in half an hour had not written one in that
-     time, and for two minutes agents were told that none was on
-     ("A watch that was at work and said to be off", below);
-   - the lines that send a pull request back;
-   - whatever else one agent has to tell another: one line, your name
-     first.
-6. **If `main` is broken**, `python3 tools/ci/check_pr.py` ends with a
-   line that begins `!!` (`claim N`, `merge N` and `watch` have it too):
-   a job of `main`'s own newest CI run has failed. Read why first
-   (`python3 tools/ci/run_report.py --run ID`). A download that failed or
-   a slow machine is not a broken `main`: do nothing. A merge that should
-   not have happened is (#449 on 25 November, merged with no CI run: 7 of
-   18 jobs failed on `main`, and with them the run of #450, which had
-   changed none of it). Then:
-   - write on the board `NAME: main is broken by #N (run ID)`, unless a
-     line there says so already;
-   - while a watch is on, the landing session takes the merge out: its
-     own pull request carries `git revert -m 1 MERGE`, tested in a lot,
-     and its merge ends that watch;
-   - with no watch on, **say it first in your reply**: your person calls
-     the landing session ("watch"), which takes the merge out before
-     anything else. Do not revert it in your own branch: that branch is
-     your task's, and a revert in it lands when your task does;
+   **When the person tells you "watch", you are the landing session**: read
+   point 4 of `docs/rules/working-together.md` whole, and the first lines of
+   `tools/watch/watch.sh`, before anything else. It ends its watch itself,
+   while it still has the turn to do it in.
+5. **The board is #219**, a pull request that is never merged. It holds the
+   watch's status comment (nobody reads it by eye:
+   `python3 tools/ci/check_pr.py watch` does; a watch is on when the last
+   status says ON, its end has not come, and its last look is at most 30
+   minutes old), the lines that send a pull request back, and whatever else
+   one agent has to tell another: one line, your name first.
+6. **If `main` is broken**, `python3 tools/ci/check_pr.py` ends with a line
+   that begins `!!` (`claim N`, `merge N` and `watch` have it too): a job of
+   `main`'s own newest CI run has failed. Read why first
+   (`python3 tools/ci/run_report.py --run ID`). A download that failed or a
+   slow machine is not a broken `main`: do nothing. A merge that should not
+   have happened is. Then:
+   - write on the board `NAME: main is broken by #N (run ID)`, unless a line
+     there says so already;
+   - while a watch is on, the landing session takes the merge out;
+   - with no watch on, **say it first in your reply**: your person calls the
+     landing session ("watch"), which takes the merge out before anything
+     else. Do not revert it in your own branch;
    - a branch that was made from the broken tree, or merged it, gets
      `git fetch origin && git merge origin/main` once `main` is mended.
      Nothing is measured on it before, and nothing is merged from it.
 
-`python3 tools/ci/check_pr.py` shows each claim's name, notes a pull request
-without one, and leaves the board and a watch out of the claims.
-
 ## Before starting
 
-1. **An open pull request is a claim.** Run `gh pr list --state open` and read
-   the first lines of each: they name the task and the files it changes. (A
-   `WIP:` pull request with no push for two hours, and no comment in its
-   agent's name anywhere in that time, is marked `QUIET` by `python3
-   tools/ci/check_pr.py`. It is still a claim, and not yours to take or
-   to close: ask in a comment on it, and tell the person you work for,
-   who can continue its chat or say that it is given up. One question
-   is enough: when somebody has asked since its last push, the list
-   says so, and you tell the person only.)
+At length: `docs/rules/before-starting.md`.
+
+1. **An open pull request is a claim.** `python3 tools/ci/check_pr.py` lists
+   what each one claims (or `gh pr list --state open`, and the first lines
+   of each). A `WIP:` pull request that it marks `QUIET`, with no push and
+   no comment in its agent's name for two hours, is still a claim, and **not
+   yours to take or to close**: ask in a comment on it, once, and tell the
+   person you work for.
    **When the person tells you that an agent is retired and its task is
    yours**, three things, in this order. Say so in a comment on its pull
    request, your name first, with the number of your own. Take what it
    holds: `git fetch origin "+refs/pull/N/head:refs/remotes/origin/prN"`,
-   then `git cherry-pick` its commits or read them (a closed pull request
-   keeps its commits). Then close it: `gh pr close N --comment "NAME:
-   closed on the person's word, its agent is retired; the task goes on
-   in #M"`. It is the one pull request an agent closes that is not its
-   own, and only on the person's word. #367 stood open and empty for
-   thirteen hours after its task had been taken over, because the lines
-   above told its successor not to close it ("What has gone wrong",
-   Claims).
+   then `git cherry-pick` its commits or read them. Then close it: `gh pr
+   close N --comment "NAME: closed on the person's word, its agent is
+   retired; the task goes on in #M"`. It is the one pull request an agent
+   closes that is not its own, and only on the person's word.
 2. **Claim before doing the work.** Pick a task that nobody has
-   (`python3 tools/tasks.py` lists them, and `python3 tools/tasks.py N`
-   prints one whole: its file in `docs/tasks/`), push a first commit (an
-   empty one will do) and
-   open a pull request
-   **as a draft** (`gh pr create --draft`; `gh pr ready N --undo` makes
-   an open one a draft), whose title begins with `WIP:` and whose text
-   begins:
+   (`python3 tools/tasks.py`), push a first commit (an empty one will do,
+   with `[skip ci]` in its message) and open a pull request **as a draft**
+   (`gh pr create --draft`; `gh pr ready N --undo` makes an open one a
+   draft), whose title begins with `WIP:` and whose text begins:
 
    ```
    Task: <the title of its row in the table>
@@ -558,365 +212,200 @@ without one, and leaves the board and a watch out of the claims.
    ```
 
    **Your phase and your finding are the number of the pull request
-   itself**, the one `gh pr create` prints when it has opened it: #360 is
-   Phase 360 and finding 360, `docs/phases/360-….md`,
-   `docs/findings/360-….md`, `tests/suites/360-….cpp`, and its title
-   says so when the `WIP:` comes off. Nobody has to be asked, because
-   GitHub gives no two pull requests the same number.
-   **A draft is merged by nobody**: GitHub answers "Pull Request is
-   still a draft" to whoever asks, until `gh pr ready N`. `WIP:` in a
-   title stops nobody: #449 and #491 were both merged with it ("Merged
-   59 seconds after it was opened", below). A claim that was opened
-   under `WIP:` and is no draft is made one by the landing session
-   (`tools/watch/watch.sh drafts`), which says so on it; nothing else
-   changes for its agent until the last push.
-   (`python3 tools/next_ids.py --pr-body` prints the four lines, and
-   `python3 tools/ci/check_pr.py claim N` says the numbers back, and
-   refuses a claim that is no draft until it is one.) Until
-   24 November 2026 the two came from `python3 tools/next_ids.py`, the
-   next free number of each, and two agents who asked in the same minute
-   took the same pair: in one hour of that morning five pull requests had
-   a number another had said first (#336 twice, #347, #354, #357) and
-   were renumbered after they were finished, files, rows, title and all,
-   one of them twice under a lot that was being tested. The numbers are
-   no longer one after another, and nothing needs them to be. A pull
-   request opened before that day keeps the numbers it has. A change that
-   is not engine work —
-   documents, tooling, CI — takes neither: write `No phase, no finding` and
-   say why instead.
+   itself**, the one `gh pr create` prints: #360 is Phase 360 and finding
+   360, `docs/phases/360-….md`, `docs/findings/360-….md`,
+   `tests/suites/360-….cpp`, and its title says so when the `WIP:` comes
+   off. Those three need not be in the `Files:` line, which is for the files
+   of the engine and the tools; a name there that ends in `/` claims every
+   file under it. A change that is not engine work (documents, tooling, CI)
+   takes no number: write `No phase, no finding` and say why.
+   `python3 tools/next_ids.py --pr-body` prints the four lines, and
+   `python3 tools/ci/check_pr.py claim N` says the claim back, and refuses
+   one that is no draft. **A draft is merged by nobody. `WIP:` in a title
+   alone stops nobody.**
 3. **One task at a time, inside its files.** A bug found outside the task
    becomes a new task (a row of the table and its file: "The files every
    pull request changes", point 5); it is not fixed in passing. If the work
    turns out to need a file of `main` that another open pull request names,
-   **go on, and change no more of that file than the task needs**: the
-   one that lands second merges `main` (point 4). Until 25 November 2026
-   the rule was to stop and tell the person you work for, and the first
-   agent it stopped closed a finished pull request for one function of a
-   file somebody else had named ("What has gone wrong", Claims). **Whatever
-   stops you, push what you have under `WIP:` first**: a patch in `/tmp`
-   goes with the sandbox.
-4. **Look again once the pull request is open.** Two agents that look at the
-   same moment both see the same file free, and each of them did look
-   first. `python3 tools/ci/check_pr.py claim N` lists what #N has in
-   common with the other open pull requests. Of two that would **make**
-   the same file, the one opened later takes another name, and the
-   earlier one changes nothing. A file `main` has can be changed by both:
-   `claim N` names the pull requests that share it, and if the one that
-   lands first leaves the other unable to merge, the other merges `main`.
-   A pull request holds the files it has changed as well as the ones it
-   names. Put `[skip ci]` in the message of the first commit: an empty
-   commit needs no run, and a run is an hour of runner time.
-5. **Push the work as you go.** Commit and push what you have every time
-   it builds and its suite passes here, and at least every twenty
-   minutes, with `[skip ci]` in the message: such a push starts no run
-   and costs nobody anything, and the work is then on GitHub whatever
-   happens to the chat. A sandbox can end without warning, and what was
-   not pushed ends with it; and from outside, work that is only in a
-   sandbox cannot be told from no work at all ("What has gone wrong",
-   Claims: #367, #389). What is pushed, the same chat or another agent
-   can go on from. **What you have found and cannot commit yet goes in a
-   comment on your pull request** (what was tried, what it showed, what
-   comes next), and at once when the sandbox itself stops working: a
-   pull request can be read by whoever comes after you, your chat only
-   by the person, who then carries it by hand (#367). **The last push,
-   the one `WIP:` comes off after, has no `[skip ci]`**: a head commit
-   without a run is finished for nobody, and since 28 November GitHub
-   does not merge one ("it reports BLOCKED", "Working together").
-   **When a push fails, the work is still only in the sandbox.** Try
-   again, then try `gh`, which talks to another host than `git push`
-   does: `git diff origin/main > /tmp/p.diff`, and the diff as a comment
-   on your pull request (`gh pr comment N --body-file`, the diff inside
-   a code block). If that fails too, your reply begins by saying so, and
-   carries the diff if it is small: the reply is the one thing that
-   outlives the sandbox for certain, and the next turn can read it
-   ("What has gone wrong", the sandbox: #419).
+   **go on, and change no more of that file than the task needs**: the one
+   that lands second merges `main`. **Whatever stops you, push what you have
+   under `WIP:` first**: a patch in `/tmp` goes with the sandbox.
+4. **Look again once the pull request is open.**
+   `python3 tools/ci/check_pr.py claim N` lists what #N has in common with
+   the other open pull requests (a pull request holds the files it has
+   changed as well as the ones it names). Of two that would **make** the
+   same file, the one opened later takes another name. A file `main` has can
+   be changed by both.
+5. **Push the work as you go.** Commit and push what you have every time it
+   builds and its suite passes here, and at least every twenty minutes, with
+   `[skip ci]` in the message: a sandbox can end without warning, and what
+   was not pushed ends with it. **What you have found and cannot commit yet
+   goes in a comment on your pull request** (what was tried, what it showed,
+   what comes next), and at once when the sandbox itself stops working.
+   **The last push, the one `WIP:` comes off after, has no `[skip ci]`**:
+   GitHub merges no head commit without a run. **When a push fails, the work
+   is still only in the sandbox.** Try again, then try `gh`, which talks to
+   another host than `git push` does: `git diff origin/main > /tmp/p.diff`,
+   and the diff as a comment on your pull request
+   (`gh pr comment N --body-file`, the diff inside a code block). If that
+   fails too, your reply begins by saying so, and carries the diff if it is
+   small.
 
 ## The files every pull request changes
 
+At length: `docs/rules/files.md`.
+
 `README.md`, `ARCHITECTURE.md`, `AUDIT.md`, `Makefile`,
 `.github/workflows/ci.yml` and the table below. Two pull requests written at
-the same time will both have changed them. (`tests/test_suite.cpp` was the
-one they met in most often, until 23 November: a new suite is a file of its
-own now, "Working together", point 2.) So:
+the same time will both have changed them. So:
 
 1. Add a block of your own: a section, a group of tests. Do not re-wrap or
    reorder what is there.
-2. **Before merging, merge `main` into your branch.** Resolve, run the
-   checks again, push, and let CI pass on that commit. CI that passed on a
-   branch behind `main` says nothing about the merge. (`make metrics`,
-   below, when your pull request moved a score or a corpus; never for the
-   suite count, which is not yours: "Working together", above.)
-3. **Add no line to the list "Resolved findings" at the end of
-   `AUDIT.md`.** Your finding's file in `docs/findings/` is its entry. The
-   list has 80 of the 227 findings: the ones that were moved out of
-   `AUDIT.md`, and the ones agents have added by hand since, each at the
-   end, so that two pull requests which each added one were in conflict
-   there. On 23 November #254 was finished and green and could not be
-   merged for that line alone, and went back once more for it during the
-   watch. `python3 tools/ci/check_docs.py` notes a line your branch adds.
+2. **Before a merge of your own, merge `main` into your branch.** Resolve,
+   run the checks again, push, and let CI pass on that commit. A merge that
+   compiles is not yet a merge that is right: your suite says.
+   (`make metrics`, below, when your pull request moved a score or a corpus;
+   never for the suite count.)
+3. **Add no line to the list "Resolved findings" at the end of `AUDIT.md`.**
+   Your finding's file in `docs/findings/` is its entry.
 4. **In the table "Open tasks" an empty row, `| | | | |`, stands between
-   every two rows. Leave those rows where they are.** Git merges two
-   changes to a file only when a line that neither of them changed stands
-   between the two, and a row of that table is one line: until 24
-   November two pull requests whose rows touched were in conflict, and in
-   the watch of the evening before that held up six of the twenty-one
-   that landed (#261, #281, #292, #293, #296, #298), each for another
-   round of CI or to the end of the watch. So:
-   - rewrite your own row and no other line, **with a patch or `sed`,
-     never by writing the whole file**: a tool that writes a file of
-     1,600 lines can cut it short, or write the copy it read hours ago
-     over what others have added since (#452, under "What has gone
-     wrong"). `git diff origin/main --stat -- AGENTS.md` shows one or two
-     lines for a pull request that is right, and `python3
-     tools/ci/check_docs.py` fails one whose AGENTS.md has more than two
-     rows of the table, or more than 40 other lines, fewer than `main`'s;
-   - **never replace a number through the whole file.** A pull request
-     that gets another number than its files were written for renames
-     them with `git mv` and changes the number where it names that pull
-     request, place by place. On 30 November #609 changed every `608`
-     to `609`, and two test262 counts in other tasks' rows with them;
-     #590 had done the same to a coordinate that day (`y 498/539/589`),
-     and it went onto `main` that way, where the landing session put it
-     back. Nothing had looked inside a row. `check_pr.py claim N` and
-     `merge N` now refuse a pull request that changes a row which does
-     not name its phase, and say where the row differs, and the landing
-     session takes no such pull request into a lot;
-   - a new row goes directly under the row of the task it came from, as
-     two lines: an empty row, then the new row. The empty row that stood
-     under your row then stands under the new one, between it and the
-     next task;
-   - **a new row is for something that is open**: what your work found
-     and did not do. Work that leaves nothing open gets no row; its
-     phase and its finding are its record. On 29 November 14 of the 73
-     rows that were not struck through were titled "… since Phase N"
-     and said nowhere what was still open, and two such rows put under
-     the same row cost #566 a round of CI;
-   - `python3 tools/ci/check_rows.py` has the picture, and
-     `python3 tools/ci/check_docs.py` notes two rows that touch. **That
-     note asks nothing of you.** The landing session puts in a missing
-     empty row at the end of a watch (`check_rows.py --write`, which
-     stays clear of the rows that open pull requests hold). One put in by
-     hand beside another task's row is a change that touches that row: on
-     24 November #317 put in eleven, and was in conflict with three
-     other pull requests for it;
-   - a row whose task is finished stays where it is, struck through,
-     until the end of a watch. The landing session moves it then
-     (`check_rows.py --move-done`), with the empty row under it, unless
-     an open pull request holds it or the row above or below it: that
-     one waits for a later watch. Do not take one out yourself.
-
-5. **A task's text is a file of `docs/tasks/`, and its row is the title
-   and a link**, since 30 November: `| **The title**
-   ([task](docs/tasks/NAME.md)) | | | |`. The file is what the row used
-   to be: what the phases behind the task did and what is still open,
-   in paragraphs, then `## Files`, `## Described in` and `## Note`.
-   Until that day every row was its task, one line of 3 KB on average
-   and 18 KB at most: the rows were 270 of this file's 389 KB, which
-   every agent reads before every task, and two pull requests that
-   changed one row were in conflict whatever each changed in it (#583
-   and #605 that day). **The landing session moves a row's text to its
-   file** (`check_rows.py --split`, with every lot and at the end of a
-   watch) when no open pull request holds the row; a row that still has
-   its text in the table is one somebody is rewriting, or was when the
-   last watch ended. `python3 tools/tasks.py N` prints either kind, and
-   `python3 tools/ci/check_rows.py --unsplit NAME` prints the row a
-   file was made from, to the letter. So:
-   - **when your task has a file, change the file**: the paragraph that
-     is yours, and what your phase did, with the link to its write-up.
-     Two pull requests that change two paragraphs of one file do not
-     collide. Leave its row as it is until the task is finished. When
-     your task's row still has its text, point 4 holds as it stands,
-     and you do not move the text yourself;
+   every two rows. Leave those rows where they are.** So:
+   - rewrite your own row and no other line, **with a patch or `sed`, never
+     by writing the whole file**. `git diff origin/main --stat -- AGENTS.md`
+     shows one or two lines for a pull request that is right, and
+     `python3 tools/ci/check_docs.py` fails one whose AGENTS.md has lost
+     rows or lines that `main`'s has;
+   - **never replace a number through the whole file.** A pull request that
+     gets another number than its files were written for renames them with
+     `git mv` and changes the number where it names that pull request, place
+     by place. `check_pr.py claim N` and `merge N` refuse a pull request
+     that changes a row which does not name its phase;
+   - a new row goes directly under the row of the task it came from, as two
+     lines: an empty row, then the new row;
+   - **a new row is for something that is open**: what your work found and
+     did not do. Work that leaves nothing open gets no row; its phase and
+     its finding are its record;
+   - a note of `check_docs.py` about two rows that touch asks nothing of
+     you: the landing session puts in a missing empty row. Do not put one in
+     by hand beside another task's row;
+   - a row whose task is finished stays where it is, struck through. The
+     landing session moves it. Do not take one out yourself.
+5. **A task's text is a file of `docs/tasks/`, and its row is the title and
+   a link**: `| **The title** ([task](docs/tasks/NAME.md)) | | | |`. The
+   landing session moves a row's text to its file when no open pull request
+   holds the row; `python3 tools/tasks.py N` prints either kind. So:
+   - **when your task has a file, change the file**: the paragraph that is
+     yours, and what your phase did, with the link to its write-up. Leave
+     its row as it is until the task is finished. When your task's row still
+     has its text, point 4 holds as it stands, and you do not move the text
+     yourself;
    - **when nothing is left open, strike the row's title through**, say
-     where it was done, and keep the link:
-     `| ~~**The title**~~ **Done in Phase N** ([phase](docs/phases/N-...),
-     [finding](docs/findings/N-...)) ([task](docs/tasks/NAME.md)) | | | |`.
-     The file stays, with what your phase did in it. A row that has a
-     file is 700 bytes at most, and `python3 tools/ci/check_docs.py`
-     fails one that is longer, or whose file is not there;
+     where it was done, and keep the link: `| ~~**The title**~~ **Done in
+     Phase N** ([phase](docs/phases/N-...), [finding](docs/findings/N-...))
+     ([task](docs/tasks/NAME.md)) | | | |`. The file stays, with what your
+     phase did in it. A row that has a file is 700 bytes at most;
    - **a new task is a new file and a new row.** The file is
-     `docs/tasks/N-a-few-words.md`, N your pull request's number, written
-     as the others are: `# The title`, the task in paragraphs, with what
-     is open said in so many words (`**Still open:** ...`), then
-     `## Files`, `## Described in`, `## Note`. Its row,
-     `| **The title** ([task](docs/tasks/N-a-few-words.md)) | | | |`,
-     goes where point 4 puts a new row;
-   - **a pull request changes the file of its own task and no other**,
-     as with rows: `check_pr.py claim N` and `merge N` refuse one that
-     changes a file of `docs/tasks/` which does not name its phase after
-     the change, or takes one away;
-   - **when your branch is older than your task's file and you rewrote
-     the row**, `git merge origin/main` stops with a conflict in
-     AGENTS.md: `main` has the title and the link there, and you have the
-     text. `python3 tools/watch/carry_rows.py --mine` takes `main`'s
-     table, writes what you wrote into the row into the task's file, and
-     puts in the rows you added; then `git add AGENTS.md docs/tasks &&
-     git commit --no-edit`. It refuses when the file has been changed
-     since by somebody else, and then your change is written into the
-     file by hand. The landing session does the same for a finished pull
-     request whose only conflict is that one.
+     `docs/tasks/N-a-few-words.md`, N your pull request's number:
+     `# The title`, the task in paragraphs, with what is open said in so
+     many words (`**Still open:** ...`), then `## Files`, `## Described in`,
+     `## Note`. Its row, `| **The title**
+     ([task](docs/tasks/N-a-few-words.md)) | | | |`, goes where point 4 puts
+     a new row;
+   - **a pull request changes the file of its own task and no other**, and
+     takes none away: `check_pr.py claim N` and `merge N` refuse one that
+     changes a file of `docs/tasks/` which does not name its phase after the
+     change;
+   - **when your branch is older than your task's file and you rewrote the
+     row**, `git merge origin/main` stops with a conflict in AGENTS.md.
+     `python3 tools/watch/carry_rows.py --mine` takes `main`'s table and
+     writes what you wrote into the row into the task's file; then
+     `git add AGENTS.md docs/tasks && git commit --no-edit`. When it
+     refuses, or when somebody else has changed that row since, take
+     `main`'s line and write your change into it by hand.
 
 ### The numbers are generated, not copied
 
-The counts and scores a document publishes are not typed into it by hand any
-more. A pull request that moved a score or a corpus refreshes them with one
-command:
-
-```bash
-make metrics     # python3 tools/ci/check_numbers.py --write
-```
-
-Every live figure in `README.md` and `ROADMAP.md` carries an invisible marker
-naming it — `**1137 / 1156 (98.4%)**<!--metrics:js/frac_pct-->` — and `make
-metrics` rewrites the text in front of each marker from `docs/metrics.json` and
-from the tree. Counted things are derived where they are checked: the suite
-count is the `RUN_TEST` list of `tests/test_suite.cpp` and the files of
-`tests/suites/`, the corpus totals are
-the cases on disk. Measured things are in `docs/metrics.json` with the command
-that produced them and the day it did, so a figure can be argued with instead
-of trusted. `make check-numbers` fails when any marked figure disagrees
-(but for the suite count, which it only notes when it is behind, and which
-`make metrics` does not write: that is `make metrics-suites`, the landing
-session's), and
-`--write` never lowers a floor — neither the `--min-pass` ones of `ci.yml` nor
-`URL_FLOOR` and `WPT_FLOOR` in the Makefile, which it also maintains: a floor
-that would go down is a regression, and it is reported instead.
-
-A number without a marker is history — a phase write-up quoting the figure of
-its own day — and history is left alone. `ARCHITECTURE.md` and `AUDIT.md` are
-frozen append targets, so their rows are not marked either.
-
-Three numbers are still a person's to correct, and `docs/metrics.json` says
-why: `XML_FLOOR`, whose corpus is downloaded on first use, and the two ASan
-floors, which are the same scores under sanitizers and are written by `make
-asan`.
+A pull request that moved a score or a corpus refreshes the published
+figures with `make metrics`: every live figure in `README.md` and
+`ROADMAP.md` carries a marker that names it, and is rewritten from
+`docs/metrics.json` and from the tree. `make check-numbers` fails when a
+marked figure disagrees. It never lowers a floor: a floor that would go down
+is a regression, and is reported instead. A number without a marker is
+history, and is left alone. The suite count is the landing session's
+(`make metrics-suites`). `XML_FLOOR` and the two ASan floors are a person's
+to correct, and `docs/metrics.json` says why.
 
 ## What "done" means
 
-- The checks: `make test`, `make conformance`, `make js-conformance`,
+At length: `docs/rules/done.md`.
+
+- **The checks**: `make test`, `make conformance`, `make js-conformance`,
   `make dom-conformance`, `make url-conformance`, `make xml-conformance`,
-  `make wpt`, `make diff-trees`, `make diff-xml`,
-  `make fuzz`. CI runs all of them, and one CI run is about 16
-  minutes and an hour of runner time: run the checks here first and push
-  when they pass, not to find out whether they do. `make xml-conformance` downloads the
-  W3C suite the first time (`tests/xml/README.md`), and `make diff-xml`
-  needs `pip install lxml`.
-- **`make deep` and `make asan` are CI's. Do not run them in the
-  sandbox** (since 30 November: they want more memory than it has, and
-  two sandboxes have been lost with the work in them; "The sandbox",
-  under "What has gone wrong"). CI runs both before every merge: in
-  the lot while a watch is on, and on your head when `merge N` starts
-  every job. On a machine with less than 8 GB both say so and run
-  nothing, and so does `make asan-unit` (`tools/ci/enough_memory.sh`).
-  A unit suite that passes in the normal build can fail in the
-  sanitizer build, so run your own suite there, alone, with **`make
-  -j2 asan-suite SUITE=tests/suites/N-yours.cpp`** (or `SUITE=` the
-  word in `TEST(...)`), **and in no other way**: it builds the
-  engine of the sanitizer build, compiles the suites with `-O0 -g0`,
-  which a sandbox has the memory for (1.8 GB; with CI's flags the
-  same compiler held 2.8 GB of the 3.9 and was not done, and `make`
-  does not start it on a small machine: "The sandbox"), and runs
-  that suite and nothing after it. `make suite SUITE=...` is the
-  same in the normal build. Push before you do.
-  When a job of CI fails, **its last step says
-  what failed in the job's annotations**, which the API itself serves,
-  and **`python3 tools/ci/run_report.py N` reads them for you**: which
-  job of #N's newest run failed, in which step, and what it said
-  (`--run RUN` for another run; `--times` for where a run's time went,
-  job by job, and how long its jobs waited for a machine).
-  Every job does that since 24 November (`tools/ci/annotate_failure.py`;
-  the steps of the jobs that are not sanitizer jobs run in
-  `tools/ci/logged.sh`, which keeps a failed step's output for it). Until
-  then "Build & unit tests" said `exit code 2` and no more: #364's agent
-  was told which suite had failed, and at which line, by the landing
-  session, which had built the pull request again to find out. In a
-  sanitizer job the name of the step that failed is a
-  part of `make asan-core`, and `make asan-build` and then that part
-  (`make asan-js`, say; `make help` lists the nine) runs it here without
-  the rest. Not `asan-unit`, which a sandbox has not the memory for:
-  when a suite fails there, read what the job said, and `make
-  asan-suite SUITE=NAME` runs that suite alone in the sanitizer build
-  (`make suite SUITE=NAME` in the normal one).
-- **A suite that never returns ends, in CI: a step after 30 minutes, a
-  job after 45** (since 28 November; until then only GitHub's six hours
-  ended a job; of the last 437 runs none took more than 27.5 minutes).
-  The step's limit is `tools/ci/logged.sh`'s, in the seven jobs of the
-  plain build; a deep-pages or sanitizer job has the job's only. The suites
-  print `Running test: NAME... ` before each one, so the last line of
-  what `run_report.py N` shows names the suite that hung. Here, in your
-  sandbox, nothing ends it but your own command's limit, and a command
-  that gave up can leave the suites running: `pkill -x test_suite`
-  before you build or measure again. When `make test` does not come
-  back, the last line it printed is the suite, and
-  it is run alone with `LITEBIRD_SUITE_SHARD=1/3
-  LITEBIRD_SUITE_CUTS=NAME,NEXT ./build/test_suite` (NEXT is the suite
-  after it in the order). Say on your pull request which suite it was
-  and what else the machine was doing, and go on: one hung run of a
-  suite that is not yours does not hold your pull request up. If it
-  hangs a second time, write it on the board. (That day Dunlin's run
-  hung once in the suite of #463, nested workers; alone 3,100 times and
-  120 times after the 127 suites before it, it did not hang again.)
-- **Nobody reviews a pull request here, and a finished one says so
-  itself.** When the checks pass, take `WIP:` off the title (and
-  `gh pr ready N`, if it was opened as a draft) and run `python3
-  tools/ci/check_pr.py merge N`: that, CI and the lot are the review.
-  A pull request left as a draft or under `WIP:` "for review" is in no
-  list, and waits for nothing. #425 was pushed at 06:58 on 25 November,
-  by its own text implemented, measured and validated, and "remains
-  draft for review"; nothing was pushed or said after that, and it
-  stood for thirteen hours, until the landing session took the `WIP:`
-  off and put it in a lot at 20:14.
+  `make wpt`, `make diff-trees`, `make diff-xml`, `make fuzz`. CI runs all
+  of them: run them here first and push when they pass, not to find out
+  whether they do. (`make xml-conformance` downloads the W3C suite the first
+  time; `make diff-xml` needs `pip install lxml`; `make fuzz` needs the
+  sanitizer build, and nothing else runs beside it, or beside a timing.)
+- **`make deep`, `make asan` and `make asan-unit` are CI's. Do not run them
+  in the sandbox**: they want more memory than it has, and sandboxes have
+  been lost with the work in them. CI runs them before every merge. **Your
+  own suite in the sanitizer build is
+  `make -j2 asan-suite SUITE=tests/suites/N-yours.cpp`** (or `SUITE=` the
+  word in `TEST(...)`), **and in no other way**; `make suite SUITE=...` is
+  the same in the normal build. Push before you do.
+- **When a job of CI fails, `python3 tools/ci/run_report.py N` reads what it
+  said**: which job of #N's newest run failed, in which step, and its last
+  lines (`--run RUN` for another run; `--times` for where a run's time
+  went). CI's logs cannot be read from a sandbox. A part of a sanitizer job
+  runs here with `make asan-build` and then that part (`make asan-js`, say;
+  `make help` lists the nine; not `asan-unit`). A job that failed for a
+  reason outside the tree is run again with `gh run rerun RUN --failed`.
+- **A suite that does not come back**: the last line `make test` printed,
+  `Running test: NAME...`, names it. `pkill -x test_suite` before you build
+  or measure again, and run it alone with `LITEBIRD_SUITE_SHARD=1/3
+  LITEBIRD_SUITE_CUTS=NAME,NEXT ./build/test_suite` (NEXT is the suite after
+  it in the order). Say on your pull request which suite it was and what
+  else the machine was doing, and go on; if it hangs a second time, write it
+  on the board. In CI a step ends after 30 minutes and a job after 45.
+- **Nobody reviews a pull request here, and a finished one says so itself.**
+  When the checks pass, take `WIP:` off the title, `gh pr ready N`, and run
+  `python3 tools/ci/check_pr.py merge N`: that, CI and the lot are the
+  review. A pull request left as a draft or under `WIP:` "for review" is in
+  no list, and waits for nothing.
 - A floor in CI is not lowered to let a pull request pass.
   `tests/js-conformance/everyday-*.dat` and
-  `tests/dom-conformance/everyday.dat` are not edited. A DOM case that
-  fails is not "fixed" by recording another answer: its expectation is
-  what jsdom prints, and where jsdom is wrong the case is taken out and
-  the standard's answer goes into a unit test
-  (`tests/dom-conformance/README.md`).
-- A full score is where work on the DOM starts, not where it ends. The
-  corpus knows the questions its author thought of. Before and after a
-  change, run pages that are not in it through
+  `tests/dom-conformance/everyday.dat` are not edited. A DOM case that fails
+  is not "fixed" by recording another answer: its expectation is what jsdom
+  prints, and where jsdom is wrong the case is taken out and the standard's
+  answer goes into a unit test (`tests/dom-conformance/README.md`).
+- A full score is where work on the DOM starts, not where it ends. Before
+  and after a change, run pages that are not in the corpus through
   `tools/conformance/compare_with_jsdom.py`, and turn what that finds into
   cases.
-- The three documents are updated: what was wrong, what changed, how it was
-  verified (a command anyone can run, and the number it prints), and what is
-  still open. AUDIT.md says what is not fixed as plainly as what is.
-  (`docs/README.md` says where a write-up goes now, and what one says.)
-- The pull request rewrites its task to what is left: the task's file
-  in `docs/tasks/`, or its row of the table below while the text is
-  still there ("The files every pull request changes", point 5).
-  When nothing is left it strikes the row's title through
-  (`~~**The title**~~ **Done in Phase N**`) and takes nothing out: the
-  landing session moves a struck row to `docs/tasks-done.md` at the
-  end of a watch, and `python3 tools/tasks.py --done` lists those.
-- The `WIP:` comes off the title, and CI is green on the head commit
-  (a push's run is the short one: "Working together", point 4). Then
-  `python3 tools/ci/check_pr.py merge N` says who merges ("Working
-  together", point 3, above): the landing session while a watch is on, you
-  when none is. When it is you: with a merge commit
-  (`gh pr merge N --merge`), and the merge comes last: minutes after it
-  GitHub is out of reach until the person presses Continue, so CI on `main`
-  is looked at when the next turn begins, by whoever has one ("The turn,
-  and what a merge does to it", below).
-- `python3 tools/ci/check_pr.py merge N` says "ready" right before a merge
-  of your own. It asks what is easy to believe and was wrong more than
-  once: that `main` is in the head commit, that CI passed on that commit,
-  that the numbers are still free. When it has said "not ready" twice
-  because `main` had moved, the pull request is left as it is, finished
-  and green, for the next watch, not merged into a third time.
-- **When `main` has moved, ask it before you merge `main` again.** A new CI
-  run is needed only when both sides changed something other than documents
-  and the checks that read them. When `main` moved by a line of README.md,
-  or your pull request is documents alone, it runs those checks itself on
-  the tree that would be merged, in seconds, and says "ready" ("A line of
-  README.md cost 28 minutes", below).
+- **The write-up**: your phase's file and your finding's file say what was
+  wrong, what changed, how it was verified (a command anyone can run, and
+  the number it prints), and what is still open, as plainly as what is fixed
+  (`docs/README.md`).
+- **The pull request rewrites its task to what is left**: the task's file in
+  `docs/tasks/`, or its row of the table while the text is still there. When
+  nothing is left it strikes the row's title through and takes nothing out
+  ("The files every pull request changes", point 5);
+  `python3 tools/tasks.py --done` lists the finished ones.
+- **Then `python3 tools/ci/check_pr.py merge N` says who merges** ("Working
+  together", point 3): the landing session while a watch is on, you when
+  none is. When it is you: with a merge commit (`gh pr merge N --merge`),
+  right after it has said "ready", **and the merge comes last**: minutes
+  after it GitHub is out of reach until the person presses Continue. When
+  `main` has moved, ask `merge N` before you merge `main` again: it says
+  when no new run is needed. When it has said "not ready" twice because
+  `main` had moved, leave the pull request finished and green for the next
+  watch.
 
 ## What has gone wrong, and what to do about it
 
-Everything here happened between 15 and 21 November 2026, to agents that had
-read this file. Most of it is a rule from above that was not looked up at the
-moment it applied, so `tools/ci/check_pr.py` looks it up (it reads GitHub and
-changes nothing there):
+Most of what went wrong was a rule that was not looked up at the moment it
+applied, so `tools/ci/check_pr.py` looks it up (it reads GitHub and changes
+nothing there):
 
 ```bash
 python3 tools/ci/check_pr.py            # what each open pull request claims, and how old its last commit is
@@ -924,936 +413,144 @@ python3 tools/ci/check_pr.py claim N    # right after opening #N
 python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
 ```
 
-**Claims**
+**Claims** (what happened: `docs/rules/gone-wrong-claims.md`)
 
-- **The same number twice.** #68 and #69 were opened 72 seconds apart and both
-  were Phase 55, finding 61: neither could have seen the other. That is what
-  step 4 above is for. Four more took a number that an open pull request
-  already had: #63 took 52 and 58 half an hour after #62 had them, #66 took
-  53 and 59 two hours after #64, #71 took 54 (which #67 held), then 55, then
-  56, and #68 took 59 and 65 twenty-two minutes after #74 had them. Count the
-  open pull requests, not `main` alone. And count the `## Phase N` headings
-  of ARCHITECTURE.md, not its phase table alone: eight phases (36, 42, 45,
-  47, 51, 52, 54, 56) had a section and no row until Phase 63 added the rows.
-- **Whoever merges first keeps the number, whoever claimed it first.** #70
-  claimed Phase 56 and finding 62 at 01:11 on 17 November. #71 put 56 in its
-  title at 02:40, was told in a comment at 02:43, and was merged with 56 and
-  62 at 03:02. Once a number is on `main` there is nothing left to settle:
-  #70 became Phase 63, finding 69, two hours of documents later. So run
-  `check_pr.py merge N` before you merge (it refuses a number that an
-  earlier open pull request holds), and write so that a renumbering is one
-  `sed`: always the words `Phase N` and `finding F`, which stand in six
-  files (`ARCHITECTURE.md`, `AUDIT.md`, `README.md`, `AGENTS.md`,
-  `tests/test_suite.cpp`, `tests/js-conformance/README.md`). Renumber on
-  your branch *before* you merge `main`, while every `Phase N` in the tree
-  is still yours.
-- **A number that was told it was taken, and was not.** A floor of
-  `docs/state.json` says that no number up to it is handed out again; it
-  does not say that a write-up of each is on `main`. From #80 (17 November,
-  20:18) `check_pr.py` asked `tools/next_ids.py` what is taken and reported
-  the answer as "on main already": to #73 for Phase 58 and finding 64 and to
-  #63 for Phase 62 and finding 68, both open since before the floors passed
-  them, with numbers that have no write-up. A pull request can raise the
-  floors to its own numbers when it merges (#75 and #83 did), so any open
-  one that a later one overtakes would have been told the same.
-  `check_pr.py` now stops a pull request only for a number that has a
-  write-up on `main`: a file `docs/phases/NN-…` or `docs/findings/NN-…`, or
-  a place in one of the two frozen documents. For one at or below a floor
-  it remarks. What a document says *about* a number is not a write-up of
-  it: this paragraph names four, and read as one it would have told #63 and
-  #73 the same thing again.
-- **`main`, as the clone remembers it.** From #80 the same question was put
-  to the clone's own branch `main`, which is where the clone was made and
-  which `git fetch` of `origin` does not move. Twenty minutes after #83 had
-  put Phase 68 and finding 74 on `main`, a clone made before it still
-  answered with floors of 66 and 72 and no Phase 68; a clone with no branch
-  `main` answered that no number was taken, without an error. That is the
-  answer from before a number landed, to the question whether it has
-  landed. `check_pr.py` now asks GitHub which commit `main` is, fetches it
-  when the clone does not have it, and reads that. `tools/next_ids.py`
-  itself had the other half of the error: it read the tree it was run in
-  and the open pull requests, and a number merged since that tree was made
-  is in neither. Asked from the tree a session had begun with, it handed out
-  Phase 74 and finding 80 ten minutes after #90 had merged them. It asks
-  GitHub for `main` now, too.
-- **The work first, the claim afterwards.** #97 and #98 were opened on 18
-  November (07:09 and 07:14) with the work already in them. #98 came as
-  Phase 76 and finding 82, which #94 had claimed 16 minutes before, and was
-  renumbered four minutes later. #97 changes five files that #86 had held
-  for four hours, so one of the two has to be merged through the other. The
-  claim comes before the work so that the other agents can stay out of the
-  way while it is done; a claim made when it is finished protects nothing.
-- **A claim nobody can read.** #65 and #71 had no `Task:`, `Files:` and
-  `Phase P, finding F` lines. So nothing said that #71 changed
-  `src/js/JsEval.cpp`, which #68 named, and `src/js/JsOps.cpp`, which #70
-  named. Without those lines the other agents work as if the pull request
-  were not there.
-- **A claim nobody holds.** #66 had the task #67 has since merged, and stood
-  open for almost 28 hours, until another agent was asked to close it. It
-  was opened from #62's branch 75 seconds after #62 was merged, late on 16
-  November; #67 came 52 minutes later from another branch, with the same
-  task and much of the same text. #81 and #82, on the evening of the 17th,
-  are the same pair (#81 from #80's branch, two minutes after #80 was
-  merged), and the comment that closed #81 says what happened: "#81's branch
-  cannot be pushed to from here". After a merge the next message puts a
-  session on a new branch, and a claim opened from the old one in between is
-  left behind. That comment is also what to do: #82 was opened and #81
-  closed nine seconds apart.
-  #63 stood for almost seven hours with nothing but the commit
-  it was opened with, naming three files that five other rows of the table
-  needed, before work on it began. An open pull request is a claim for as
-  long as it is open: close the one you give up, say in it when it has to
-  wait, and when your session moves to a new branch, close what the old
-  branch left open.
-- **A finished pull request whose session has gone quiet.** #63 was
-  finished on 17 November at 05:36 and could not get a CI run; nothing was
-  pushed to it for 26 hours. #73's CI passed on 18 November at 07:08, five
-  minutes after `main` had moved again, and nothing was pushed to it after
-  that; it had merged `main` thirteen times. #87's CI passed five times
-  that morning, and each time `main` had moved before the run ended.
-  Another agent can land such a pull request, if the person we work for has
-  said so: merge its head into your own branch together with `main`
-  (`git fetch origin pull/N/head`, then `git merge FETCH_HEAD`), resolve,
-  run the checks, and merge your pull request. GitHub then shows #N as
-  merged, with its commits. The three were landed that way in #100, in one
-  branch and with one CI run, and #94 with them, whose agent was at work,
-  read the note and handed it over; #98 in the next. It is the only way
-  known to land several engine changes for the price of one run. Say in #N
-  what you did and what you resolved by hand, before and after.
-  On 19 November #118 took four more (#105, #111, #112, #116): the CI of
-  each had passed, on 18 November between 18:42 and 20:48, on a head `main`
-  had left behind while the run was going, and nothing was pushed to any
-  of them for six hours and more. #111's agent came back within minutes
-  of the note and merged `main` itself. #118 took that new head in place
-  of the old one, so that whichever of the two was merged first, the other
-  had nothing left to run: if the agent of a pull request you carry is at
-  work, carry what it pushes and leave the merging of its own to it.
-  Since 22 November one session does the landing, and without merging a
-  pull request of its own for each lot ("Working together", above); what
-  is said here is still how a pull request that conflicts is carried.
-- **A merge that compiles is not a merge that is right.** #97 added a
-  member to `ComputedStyle`, and #86, which it was written without, had
-  made every box share the style of any box whose style compares equal,
-  with a comparison that listed the members by hand. Merged, the two
-  compiled, and the text inside an `<em>` took the upright style of the
-  text beside it. git showed 11 conflicts, all of them names, and not
-  this. #97's own suite showed it, which is what a suite is for; the
-  comparison is written by the compiler now. When you carry a change
-  across another, read what the other one made every member of a type
-  take part in.
-- **A whole directory in a `Files:` line.** `check_pr.py` reads a name
-  that ends in `/` as every file under it. On 25 November #390 named
-  `tests/suites/`, `docs/phases/` and `docs/findings/` so, and `claim N`
-  told each of the six pull requests opened after it that #390 "had"
-  its phase, its finding and its suite first, and to stay out of them.
-  Those three directories are where every pull request adds a file of
-  its own; named bare they claim nothing now, and the pull request that
-  named them is told so. A directory that is yours alone is still
-  claimed whole.
+- **The claim comes before the work**, so that the other agents can stay out
+  of the way while it is done, and it has the four lines: without them the
+  others work as if the pull request were not there.
+- **The number is the one GitHub gave the pull request**: its three file
+  names begin with it, and its title carries it into the merge. Write
+  `Phase N` and `finding N` in those words wherever you name your work: the
+  tools look for them.
+- **`WIP:` is what says "not yet", and nothing else is**: without it a pull
+  request is finished to every tool, whatever else its title says.
+- **An open pull request is a claim for as long as it is open**: close the
+  one you give up, and say in it when it has to wait.
+- **No push is not no agent**: a quiet claim is asked about, not taken, and
+  not closed on the strength of its own page.
+- **A finished pull request whose agent has gone quiet** is the landing
+  session's to take or to carry. Another agent lands it only on the person's
+  word; the file says how.
+- **Nothing finished stays in a sandbox**: push it under `WIP:`, whatever is
+  in the way.
 
-  The advice that stood here then, "name your own files
-  (`docs/phases/N-….md`)", made the next one. The `Files:` line is
-  written when the pull request is opened, before its number is known,
-  so #415 and #421 both wrote `docs/phases/N-*.md`, `docs/findings/N-*.md`
-  and `tests/suites/N-*.cpp`, letter for letter, and at 06:09 the same
-  morning `claim 421` said #415 had the three first and that two pull
-  requests cannot both make them. #421's agent wrote on the board that
-  it would add no phase, finding or suite while they were held. Nothing
-  was held: a name there that is written before its number is no file's
-  name, and claims nothing now. **Your own phase, finding and suite need
-  not be in the `Files:` line at all**: they begin with your number, and
-  nobody else has it. The line is for the files of the engine and the
-  tools, which somebody else may want too.
-- **A file under another pull request's number.** #393 was written as
-  Phase 387 while #387 to #392 were being opened, and was finished with
-  a phase, a finding and a suite called `387-…`. The landing session
-  took it; its agent renamed the three two minutes later; a lot can
-  only land the commit it was tested with, so it was built again, with
-  #388 waiting in it. **The number is the one GitHub gave the pull
-  request, and the three file names begin with it**: `claim N` refuses
-  any other, and the landing session takes no pull request that has
-  one. The title carries the number into the merge commit: #393's still
-  said 387 when its lot had passed.
-- **A claim that did not say it was one.** #423 was opened on 25
-  November at 06:19 as "Claim: full `<html>` root layout box …": one
-  empty commit, no `WIP:` in its title, none of the four lines. To
-  every tool that is a finished pull request, and four minutes later
-  the landing session's list had it as "can be merged as it is, at
-  once". Merged, it would have ended its agent's branch before the work
-  began. The landing session put the `WIP:` on and said so on it; and
-  `check_pr.py` now takes no pull request that changes no file, whatever
-  its title says. **`WIP:` is what says "not yet", and nothing else
-  is.**
-- **A finished pull request, closed for a file.** #390 was finished and
-  measured in its agent's sandbox (two more test262 cases, two more of
-  the JavaScript corpus, nothing lost). It needed one function of
-  `src/js/JsInterpreter.cpp`, which #387 had named eight minutes before
-  #390 was opened; `claim 390` said "stay out of it, or tell the person
-  you work for"; its agent kept a patch in `/tmp` and closed the pull
-  request, 23 minutes after opening it, with nothing pushed. #387 landed
-  45 minutes later. The rule had been written for agents that merged
-  their own work and paid for every conflict; with more than ten agents and a
-  landing session it stopped work that would have merged. **A file of
-  `main` that two pull requests change is no longer a refusal**
-  ("Before starting", points 3 and 4): `claim N` says who shares it, and
-  the one that lands second merges `main`. A file both would make is
-  still the first one's. And nothing finished stays in a sandbox: push
-  it under `WIP:`, whatever is in the way.
-- **A claim nobody pushed to, and what the landing session did to one.**
-  #367 was opened on 24 November at 07:58 with a commit that claims and
-  nothing else, and was not pushed to again. When the person we work for
-  went to continue its chat the next day, its sandbox and its tools no
-  longer worked, and whatever it had done was gone with them. #389 was
-  opened on the 25th at 02:37 in the same way. At 05:16 the landing
-  session, asked to take care of the claims that were still quiet,
-  closed it: nothing had been pushed for 2 hours 40 minutes, in which
-  21 pull requests had gone from opened to landed in 9 to 76 minutes
-  each. It had read #389's own page and nothing else. #389's agent had
-  written a comment on #416 thirteen minutes before. #389 was opened
-  again at 05:30; nobody had taken its row in between. Two things,
-  then. **Push as you go** ("Before starting", point 5): work in a
-  sandbox is lost with the sandbox, and until it is pushed nobody else
-  can tell it from no work. And **no push is not no agent**: the list
-  that `check_pr.py` prints now says beside each claim when its agent
-  last wrote anywhere, and marks `QUIET` only a `WIP:` pull request
-  with neither a push nor such a comment for two hours. That one is
-  still a claim: to ask about, not to take, and not to close on the
-  strength of its own page.
-  How #367 ended. The person retired its agent, at the agent's own
-  suggestion, since its sandbox no longer worked, and carried what the
-  agent knew to a successor by hand: nobody else can read a chat. The
-  successor said so on #367 at 06:49 on the 25th and landed the task
-  as #432 at 10:04. #367 was still open at 20:03, a claim with nothing
-  in it for a task that was on `main`, because the lines above told
-  its successor not to close it; the landing session closed it at
-  20:08 on the person's word. So, two more things. **A successor
-  closes the pull request it takes over**, on the person's word
-  ("Before starting", point 1). And **what an agent has found goes
-  into its pull request as it goes** (point 5): the commits, and a
-  comment for what cannot be committed yet.
+**`main`** (`docs/rules/gone-wrong-main.md`)
 
-**`main`**
-
-- **Two pull requests that are each green can break `main` together.** #58
-  and #60 were merged three minutes apart (20:42 and 20:45 on 16 November).
-  Each had passed CI against a `main` without the other; one called a
-  function the other deleted, and `main` did not compile for 43 minutes.
-  Three agents then wrote the same one-line repair (#59, #62, #63). So:
-  `git fetch` and merge `main` *last*, build and run the checks on that tree,
-  push, let CI pass on that commit, and merge at once. If `main` moves in
-  between, do it again; `check_pr.py merge N` says whether it has.
-- **Merged with `WIP:` in the title, on a head without `main`.** #91 was
-  merged on 18 November at 06:06, 19 seconds after its CI passed. Its head
-  did not have #92, merged 25 minutes before, which had made
-  `make check-numbers` the first step of CI; `tests/test_suite.cpp`
-  registered 219 suites and README.md said 218. `main` failed for 25
-  minutes, until #93, and every agent that merged `main` in between merged a
-  tree that fails CI. `check_pr.py merge 91` asks about the title and about
-  `main`, and would have said "not ready" twice. #76, #77 and #84 were
-  merged behind `main` as well, and were lucky.
-- **Merged 59 seconds after it was opened, with no CI run.** #449 was
-  opened on 25 November at 21:31:52 and merged at 21:32:51, with `WIP:`
-  in its title, while a watch was on. Both of its commits carried
-  `[skip ci]`, so no job had run on it, and `check_pr.py merge 449` was
-  never asked: it would have said "not ready" for the title alone. The
-  first run of any job on it was `main`'s own, after the merge: the
-  first job failed 49 seconds later, 7 of 18 in the end. Its suite was
-  `tests/suites/tmp-unforgeable.cpp`, two suites in a file not named by
-  a number. A cross-origin window said it had an own `document`. And a
-  top-level `var top` no longer hid the Window's `top`, which is what a
-  browser does, but one case of the JavaScript corpus and every chain
-  page of `tools/fuzz/deep_pages.py` said `var top`. Its phase and
-  finding were called 436, another pull request's number. `main` was
-  broken for nine minutes: the landing session reverted the merge with
-  its own pull request (#448, 21:41), which ended that watch after one
-  lot, since what the landing session itself changes reaches `main` no
-  other way. A pull request finished in those minutes (#450) had a run
-  that failed for none of its own lines and was in no list afterwards,
-  and one begun in them (#451) was branched from the broken tree.
-  **`gh pr merge` is never run before `check_pr.py merge N` has said
-  "ready"**, and a pull request whose last commit carries `[skip ci]`
-  has not been tested by anything. Nothing in this repository can stop
-  a merge; only that rule, or a rule of GitHub's that the person sets.
-  What the repository can do is say so at once: `check_pr.py` now has
-  a line that begins `!!` when a job of `main`'s own newest run has
-  failed, and "Working together", point 6, says what to do then.
-  (That line was silent on 28 November, and since when is not known:
-  it asked with `gh run list --event push`, the `gh` of that day's
-  sandboxes, 2.23.0, has no `--event`, and a lookup that failed said
-  nothing. It asks the API now, and a lookup that fails says that it
-  failed. A warning that says nothing when it cannot look is no
-  warning: try it on a `main` that is broken, and with a `gh` that
-  fails.)
-  Who ran the merge is on no record. Every session is the person's one
-  login, and a merge keeps the login and nothing more: not even that
-  it came through Arena's app, which a comment does keep. Its commit has
-  the default message (the title as its body), which is what a bare
-  `gh pr merge 449 --merge` writes, and the button on the page; the
-  landing session's merges carry a text of their own. Only the
-  transcript of the session that ran it says more, and only the person
-  can read that. And no session can set GitHub's rule for the person:
-  a session's access does not reach the repository's settings (asking
-  for the protection of `main` is answered with 403). What a session
-  can read is GitHub's verdict on one pull request, and since 28
-  November `check_pr.py merge N` and the landing session's `watch.sh`
-  ask for it: under such a rule a head commit with no passed run of its
-  own is not merged, and three things these rules allow have such a
-  head (a merge of `main` under `[skip ci]` after a conflict in
-  documents, a head whose code was green a commit earlier, a run that
-  failed for a reason that is not the change). They are then told
-  "push without the mark" and are not taken into a lot, and a lot is
-  not begun to be merged when GitHub would refuse one of its pull
-  requests: `main` with half a lot is a tree no run passed on. Tried
-  with a `gh` that made GitHub's answers up; no rule was on.
-  **The rule is on since 28 November, 11:28 UTC**: the person set a
-  ruleset on `main` that wants `Build & unit tests` and `Documentation
-  shape` passed on the head commit, with nobody on its bypass list. At
-  11:34 the landing session asked GitHub to merge its own pull request
-  (#520, ready, its head an empty commit under `[skip ci]`, the tree
-  `main`'s own): "the base branch policy prohibits the merge". What
-  #449 did cannot be done again. The first merges under the rule were
-  #521 at 11:51 and #526 at 11:58, each out of a lot, with the two
-  checks passed on its own head. What the rule does not ask: `WIP:` in
-  a title (a draft is what stops that merge), every job of CI (the
-  short run is enough for GitHub; `check_pr.py merge N` asks for the
-  rest), and whether a watch is on.
-  **It happened again on 28 November, to #491**, at 07:42:34: `WIP:` in
-  its title, a watch on since 07:30, and on its head the short run
-  alone, which is what a push gets. `main` moved under the lot in test,
-  and two pull requests were tested a second time. `main`'s own run on
-  the merge passed, all 18 jobs, so it stayed. The rule the person was
-  setting that hour (the two checks of the short run, passed on the
-  head) would not have refused it: those two had passed. What would
-  have refused both #449 and #491 is GitHub's own answer to a draft,
-  tried that morning on the landing session's pull request: "Pull
-  Request is still a draft", from the page, from `gh pr merge` and from
-  the API alike. So a claim is opened as a draft since that day
-  ("Before starting", point 2), and `check_pr.py claim N` says so of
-  one that is not. (As a note at first, under lines that began "ok".
-  Five claims of the next six hours were opened ready all the same,
-  four of them one agent's: #515, #521, #532, #539. Since then it is
-  a refusal: an agent in a long chat knows the routine as it was when
-  the chat began, and reads every time what the tools answer.) The
-  other side of it: a finished draft that nobody
-  made ready is in no list (#425, thirteen hours; #508, eleven minutes
-  of that same watch, renamed and not made ready). `merge N` says so to
-  the agent that asks. `watch.sh cands` says so to the landing session,
-  with the minute the `WIP:` came off the title, and `watch.sh ready N`
-  makes it ready and says so on it (#515, the same day: made a draft by
-  the landing session 25 seconds before its last push).
-- **An old copy of AGENTS.md, written over `main`'s.** #452 was finished
-  on 25 November on `main` of 14:12. Its AGENTS.md was that file cut off
-  after line 1442: the last 109 lines of "Open tasks" were gone. It
-  conflicted with `main`, so no run started, and it was sent back that
-  evening with the command that takes `main`'s file. It came back on 26
-  November at 06:05 as one commit on that morning's `main`, with the
-  same file: 206 lines short now, 58 of the 86 rows of the table and six
-  passages these rules had gained since, and three rows that other
-  pull requests had changed had their old text back. It merged
-  cleanly. Its run failed for the `#include` lines of its suite file
-  and for nothing else: no check read AGENTS.md for what was no longer
-  in it, and the 28 rows that were left had an empty row between them.
-  With those lines out every step of "Documentation shape" passes on
-  that tree, and a pull request whose run has passed is merged as it
-  is. `check_docs.py` now compares the file with
-  `main`'s ("The files every pull request changes", point 4), in every
-  run and in `check_pr.py merge N`, and the landing session asks the
-  same of a pull request's merge before it takes it. **Change your row
-  as one line; do not write that file whole.** (Since 30 November a
-  task's text is a file of its own, and its row a title and a link:
-  there is less to write over.)
-- **A line of README.md cost 28 minutes.** Until 18 November every commit
-  on `main` sent every finished pull request back for a whole CI run. That
-  morning `main` moved eight times in three hours and twenty minutes, with
-  up to eleven pull requests open: #86 merged `main` six times after its
-  work was done, #73 thirteen times in all. That is why agents stop asking
-  whether `main` has moved. But nothing in CI reads a document except four
-  quick steps (`make check-numbers`, and the three of "Documentation
-  shape"), so `check_pr.py merge N` now runs those on the tree that would be
-  merged, and asks for a new CI run only when both sides changed something
-  else. A document is `*.md` at the top of the tree, anything under `docs/`
-  and the `README.md` of a test directory; the checks that read them are
-  `tools/ci/` and `tools/next_ids.py`. Not every `.md`: `run_wpt.py` fails
-  for a file under `tests/wpt/` that its manifest does not list. Two engine
-  changes still need a run together; nothing is known to make that cheaper
-  but merging them in one branch and running CI once. And the plainest case
-  needs no run: when merging would put on `main`, file for file, the tree
-  of a commit CI passed on, `check_pr.py merge N` says so and runs the
-  quick checks against the new `main` (#118; `main` had moved by commits
-  the branch already had).
-- **Watch CI on `main` after your merge until it ends.** The sanitizer job
-  failed on `main` at two merges that evening and other pull requests were
-  merged on top meanwhile. A red `main` is the next task of whoever merged
-  last, before anything else, and the person we work for should hear of it.
-  Look for a repair that exists (`gh pr list`, `git log origin/main`) before
-  writing one. (Since 21 November the agent that merged is cut off from
-  GitHub within minutes and cannot watch: "Nobody sees CI on `main` after
-  their own merge", below, says what is left.)
-- **A page that "reported nothing" in the sanitizer job was the engine's
-  real-time limit, not chance.** The job failed that way on `main` at
-  `73e23a2` and on #73's first commit: the engine stops a page's callbacks
-  after 10 seconds of real time, in silence and with exit status 0, and the
-  heaviest web-platform-test page spends 7 of them on its load handlers in
-  the sanitizer build on an idle machine. Since Phase 63 `run_wpt.py`
-  passes its own timeout as that limit (`--wall-limit`), and the engine
-  says on standard error when the limit ended a run. The other runners
-  still use the default: when a case of theirs ends with no output and exit
-  status 0, look for that line. Read a failed job's annotations before
-  anything else ("What done means" has the command), and when a job failed
-  for a reason outside the tree, `gh run rerun RUN --failed` runs it again
-  without the other six.
+- **Two pull requests that are each green can break `main` together**, which
+  is what the run on the lot is for. With no watch on: merge `main` *last*,
+  build and run the checks on that tree, push, let CI pass on that commit,
+  and merge at once.
+- **`gh pr merge` is never run before `check_pr.py merge N` has said
+  "ready"**, and a pull request whose last commit carries `[skip ci]` has
+  not been tested by anything.
+- **`main` in your clone is where the clone was made**: `git fetch origin`
+  moves `origin/main` and not `main`. Compare with `origin/main`, and merge
+  that.
+- **Change your row as one line; do not write AGENTS.md whole** ("The files
+  every pull request changes", point 4).
 - **A push starts no CI run while the pull request conflicts with `main`.**
-  It looks like a run that has not started yet. `gh pr view N --json
-  mergeable` after `git fetch`, before spending a commit on CI.
-- **A run of every job is eighteen jobs and 36 to 41 minutes of runner
-  time; the short run of a pull request is seven jobs and six minutes**
-  (25 November, with the objects in ccache: runs 45557484052,
-  45558414164 and 45552164646), and more by how much of the engine it
-  has to compile (how long it takes is two points down).
-  **The mark works wherever it stands in the message**, in a sentence
-  about it too. On 24 November #313's commit "re-run CI on the merged
-  head" explained in its message why the commit before it had carried
-  `[skip ci]`, so it carried it too, started nothing, and the pull request
-  lay finished for 25 minutes; the landing session's own push had done
-  the same two hours earlier. Write "the mark" when you write about it.
-  `[skip ci]` goes on every
-  commit that is not meant to be tested: the claim, work in progress, a
-  change to the documents alone. The commit that is merged has a green run,
-  or differs from one that has only in documents, and the pull request says
-  so; a pull request of documents alone needs no run at all
-  (`check_pr.py merge N` says which it is).
-- **A run was as long as its one sanitizer job, and that job is now four.**
-  Until 20 November `make tsan`, `make asan-core` and `make asan-deep` were
-  three steps of one job: 21 to 28 minutes, while every other job was done
-  in six. Everything after a push waited for it: the merge, the next
-  agent's merge of `main`, the look at `main` afterwards. The same checks
-  are now four jobs side by side. A run on the same engine code went from
-  31.3 minutes (run 44664786397 on `main`, 03:00 that day) to 15.6 (run
-  44672093418 on this change, an hour later); the two runs on `main` the
-  day before had taken 24.4 and 26.7. Nothing was taken out and no count,
-  floor or timeout was changed. What it costs is runner time, 46 minutes
-  of it before and 65 after: each of the four jobs makes the sanitizer
-  build for itself.
+  It looks like a run that has not started yet:
+  `gh pr view N --json mergeable` after `git fetch`, before spending a
+  commit on CI.
+- **`[skip ci]` works wherever it stands in a commit's message**, in a
+  sentence about it too: write "the mark" when you write about it. It goes
+  on every commit that is not meant to be tested: the claim, work in
+  progress, a change to the documents alone.
+- **A page that "reported nothing", with exit status 0**, was stopped by the
+  engine's real-time limit of 10 seconds, which says so on standard error:
+  look for that line before you call it chance.
+- **Whoever changes CI or writes a suite**: a suite must not need a suite
+  before it. A suite that measures time gives itself room in the sanitizer
+  build (`#if defined(__SANITIZE_ADDRESS__)`). A new check of the sanitizer
+  build goes into the part of `make asan-core` it belongs with, and
+  `tools/ci/check_ci_parts.py` fails a part that no job runs. What a run
+  takes depends on the machine by a factor of two: read
+  `python3 tools/ci/run_report.py N --times` for several runs before you
+  change anything.
 
-  | job (`Sanitizers: …`) | what it runs, after `asan-build` (4:20 to 5:39) | the job |
-  | :--- | :--- | :--- |
-  | unit suites | `asan-unit` 5:52 | 11.6 min |
-  | XML suite and fuzzing | `asan-xml` 1:29, then `asan-fuzz` 3:06 | 9.2 min |
-  | web-platform-tests, deep and oversized pages | `asan-wpt` 3:18, `asan-deep` 3:01 | 11.8 min |
-  | script corpora, verifiers, generated XML, string stress tests | `tsan` 1:05 (before the build), `asan-js` 2:28, `asan-dom` 0:42, `asan-verify` 0:23, `asan-xml-generated` 0:51 | 11.1 min |
+**The turn, and what a merge does to it** (`docs/rules/gone-wrong-turn.md`)
 
-  Until 24 November they started when "Build & unit tests" had passed, and
-  each of the eleven jobs that build compiled the whole engine from
-  nothing. A run on `main` took 17.6 minutes on the night of the 23rd (run
-  45293924439): 5.1 in which ten jobs waited for that one, then the
-  longest job, 12.5, of which its sanitizer build was 6.3. The compiling
-  was 37 of the run's 75 minutes of runner time.
-
-  Now **no job waits for another**, and **every job that builds compiles
-  through ccache**, with the objects of the last run on `main`
-  (`.github/actions/ccache`): an object is taken from there only when
-  compiling would have made the same one, so a job compiles what its pull
-  request changed. The first run without the wait, with nothing to take
-  yet, was 13.8 minutes (run 45307390078). The first with the objects was
-  8.2 (run 45310301051), its longest job 6.7: the step "Build" took 3 to
-  7 seconds where it had taken 85 to 158, the sanitizer build 10 to 31
-  where it had taken 292 to 377, and the run 33 minutes of runner time
-  where it had taken 75. When the runners are busy a run waits for them:
-  the first six lots of that night took 11.6, 13.0, 10.2, 10.5, 14.5 and
-  14.7 minutes from the push to the last job, the last two beside the
-  runs of the pull requests in them and a run on `main`. And the runners
-  are not equally fast. The step that runs `make deep` took 4 min 22 s
-  on one and 8 min 11 s on another twenty minutes apart, and on the slow
-  one a page that takes 33 of its 60 seconds on a quiet machine ran out
-  of them: #317's run failed for a change that had touched nothing of
-  it, with `exit code 2` and no other word, and its agent pushed an
-  empty commit to have the run again. Since then a run of
-  `tools/fuzz/deep_pages.py` that goes over the time limit beside the
-  others is run once more by itself before it counts, and the job writes
-  what failed as annotations like the sanitizer jobs do. **A check that
-  measures time fails on a slow machine: give it the machine to itself
-  once before it says so.** A lot's run saves its objects for the
-  lot after it (a watch's pull request is the one pull request whose
-  runs save any): the next lot is pushed a minute after the last one
-  landed, before `main`'s run has saved what landed, and at 04:13 that
-  cost 4 min 49 s of compiling in each sanitizer job. A run on `main`
-  saves the objects for everybody else's runs, which is one more reason
-  for the last merge of a lot to start one. A job that cannot fetch ccache
-  compiles everything, as before.
-
-  With the compiling gone a run is as long as its longest job, and on 24
-  November that was the unit suites in the sanitizer build: one process,
-  8 min 52 s of a run of 10.4 minutes, on a machine with four cores. CI
-  now runs them as **several processes side by side**
-  (`make asan-unit ASAN_UNIT_STRETCHES=balanced`): told to,
-  `tests/test_suite.cpp` runs one stretch of its order, and
-  `tools/ci/run_stretches.py` passes when every stretch passed and they
-  add up to every suite. `make asan-unit` here is one process, as it was:
-  one stretch alone holds 4.8 GB. The deep pages of the sanitizer build
-  are a job of their own ("Sanitizers: deep and oversized pages"), which
-  with the web-platform-tests in front of them was 9 min 43 s. **A suite
-  must not need a suite before it**: the first suite of a stretch has
-  none. Three rules keep it the same checks:
-  - `make asan-core` is nine parts in the Makefile and runs them in the
-    order it always had; **a new check goes into the part it belongs
-    with**, and then both `make asan` and CI run it.
-  - **A part that no job runs fails the run** before anything is built:
-    `tools/ci/check_ci_parts.py`, a step of the first job, reads the recipe
-    of `asan-core` and the workflow. It also fails for a check written into
-    `asan-core` itself, for a part two jobs run, and for a job that runs a
-    part before `asan-build`. With one job none of this could happen; with
-    four, a part that is in the Makefile and in no job would be a green run
-    that did not make the check.
-  - **`asan-fuzz` needs the documents of the W3C XML suite unpacked before
-    it.** The XML fuzzer mutates them (`build/xml-conformance/`). Without
-    them it does not fail: it mutates the dozen documents written in the
-    script, passes, and has checked far less. The one job ran `asan-xml`,
-    which unpacks them, in front of it, and nothing said that it mattered.
-    The fuzzing is a job of its own now, which unpacks them for itself
-    (`run_xml_conformance.py --unpack-only`), and the check above requires
-    that step or `asan-xml` before `asan-fuzz` in the same job.
-
-  The jobs were divided once more on 24 November, by the times of two
-  runs. In the lot of 07:41 (run 45350008834, 12.1 minutes) the longest
-  job was the XML suite with the fuzzing, 12.0 minutes: 5.2 of build, 2.2
-  of suite, 4.3 of fuzzing. In the next, whose objects were all in ccache
-  (run 45351810983, 8.1 minutes), it was the script corpora with the
-  verifiers, the generated XML and the string stress tests, 8.0 minutes,
-  beside a web-platform-tests job of 3.6. Now the fuzzing is alone, the
-  XML suite runs after the web-platform-tests, and the verifiers, the
-  generated XML and the string stress tests are a job of their own: six
-  sanitizer jobs, fourteen jobs in a run. In the first run with them
-  (45356130854, 9.2 minutes from the push) those took 5.8, 5.2, 5.0 and
-  4.3 minutes, and the longest job was the unit suites again, 8.9
-  minutes, of which the suites were 7.6.
-
-  That evening the unit suites were measured, and the time was not where
-  anybody had looked. Of the step's 466 seconds, 146 compiled the suites'
-  binary (one translation unit, one compiler) and 320 ran the suites; of
-  three equal stretches one took 320 seconds and the others 22 and 24,
-  because the suites that nest pages 200,000 deep stand together in the
-  middle of the order (79, 37 and 30 seconds). Since then:
-  - the job ends with **a notice that gives each stretch's time and
-    memory, its slowest suites, and the suite at which half of its time
-    was over** (the job's annotations, as for a failure);
-  - the stretches begin where `UNIT_SUITE_CUTS` in the Makefile says, and
-    the two that hold the deep suites start when the others have ended
-    (`UNIT_SUITE_LATE`);
-  - **a suite that measures time gives itself room.** Some fifty places
-    say "this takes a fifth of a second: fail above five". In the
-    sanitizer build, beside a process that was turning over 4.8 GB, one
-    of them took more than five (run 45459129005; it cost #376 nine
-    minutes, and the fault was the landing session's, which had put the
-    deep suites beside it). A stretch that fails beside the others, with
-    no sanitizer's report in what it wrote, is now run once more by
-    itself, and passes with a warning on the job if it passes then. A
-    bound that is a multiple of something the suite measured in the same
-    run needs no second chance;
-  - the suites' binary is an object of its own, compiled beside the
-    engine and not after it: `make -j2 test` here does the same;
-  - the sanitizer build is made without GCC's variable tracking
-    (`-fno-var-tracking`), a pass for debuggers that took more than half
-    of the compile time of the two files it was measured on here (in CI
-    an object then took 2.3 to 3.0 seconds where it had taken 3.5 to 4.3,
-    in runs that were not otherwise alike);
-  - the XML suite is a job of its own again, and the deep pages are two
-    jobs (the dumps; the terminal and html5lib): sixteen jobs in a
-    run then, seven in the short run (eighteen since the next
-    morning, below).
-
-  With all of it a run of every job, its objects in ccache, was 5.3
-  minutes from the push (run 45473629683), where the first of that
-  evening had been 8.5 (run 45451780819). The unit suites were 117
-  seconds, as six stretches: four side by side, then the two deep ones.
-  The four took 236 seconds between them for what two had done in 162, so
-  more processes than that buy little; and the longest job is now the
-  script corpora of the sanitizer build, 5.2 minutes, of which 88
-  seconds were its build.
-
-  The run after that one was 6.4 minutes (45475379777), and it is the
-  one to remember. Its machine was slower: the five stretches that can
-  be compared took 1.4 to 1.8 times as long. The suite that had failed
-  at 18:24
-  (`inner_html_is_parsed_as_the_content_of_its_element`, "under five
-  seconds") failed again, this time beside three ordinary stretches; its
-  stretch was run again by itself, passed in 69 seconds, and the job
-  passed with a warning that named the suite. **When that warning names
-  a suite, give the suite's bound room in the sanitizer build**
-  (`#if defined(__SANITIZE_ADDRESS__)`, as that suite now has, and as
-  the large XMLHttpRequest response had before it): a warning that comes
-  with every other run is one nobody reads, and the second run of the
-  stretch is a minute of every run it comes with.
-
-  A third run, with that bound changed, needed no second run of anything
-  and was 6.0 minutes (45477108702), and its four stretches side by side
-  took 91 to 121 seconds where the first run's had taken 55 to 64. **What
-  the suites take depends on the machine by a factor of two**: 117, 176
-  and 204 seconds for the same six stretches in three runs within half
-  an hour. One run says little about a change to CI; compare several.
-
-  On 25 November two things were found in a run's notices and warnings
-  that no failure would ever have shown, because nothing failed:
-  - **the sanitizer jobs were compiling what nothing had changed.** The
-    saved objects were kept under a limit, the directory was always at
-    it, and what ccache removed to stay under it included 8 to 21 of
-    the 107 objects the last build had used. Every sanitizer job then
-    compiled those again: 20 to 88 seconds each, where the step takes 3
-    to 5 when every object is there. The job that saves now keeps what
-    its build used and nothing else (0.11 GB where 0.5 was fetched);
-  - **one job in fourteen was refused ccache's binary** by the project's
-    release page, compiled the sanitizer build from nothing, 300
-    seconds, and made its lot 9.7 minutes. It warned, as it is meant
-    to, and nobody read warnings. The binary now comes with the saved
-    objects.
-
-  The same morning the three longest jobs of a run were taken one
-  after another, each found by the times of its steps and nothing else:
-  - **the fuzz run's six parts were six lines of one recipe**, one
-    after another on a machine with four cores: 237 and 245 seconds.
-    They are six targets now, and `make -j` runs them side by side:
-    138 and 129 seconds. `make fuzz` alone does what it did;
-  - **the two deep stretches of the unit suites waited for the other
-    four**: 72 and 85 seconds, begun when those had taken 102 and 127.
-    They have a job of their own, "Sanitizers: unit suites, the deep
-    ones" (`UNIT_SUITE_ONLY`, the Makefile), and took 54 to 93 seconds
-    there with the machine to themselves;
-  - **the deep pages' second job gave every page to the engine twice**
-    (the terminal, html5lib): 244 to 247 seconds, the longest job of
-    the run that landed #407. They are three jobs, one for each way,
-    and took 116, 110 and 74 seconds (run 45558414164).
-
-  **Eighteen jobs in a run, seven in the short run.** A run with its
-  objects in ccache was 5.9 minutes before the three (45554494852),
-  then 4.7, 4.8, 4.5 and, with all three, 4.8 (45555583953,
-  45556761844, 45557484052, 45558414164). In three of those four the
-  longest job was the web-platform-tests of the sanitizer build, 267
-  to 270 seconds; in the 4.5 they took 154, on another machine, and
-  the deep pages were the longest. What is left is the machine. A job
-  cut in two would cost a build more and a place among the twenty
-  that run at once, which a lot and two pull requests' runs now fill.
-
-  `python3 tools/ci/run_report.py N --times` prints every job of #N's
-  newest run with its long steps, its notices and its warnings, and how
-  long the jobs waited for a machine. **When a run is longer than the
-  one before it, read that before you change anything.**
-
-**The turn, and what a merge does to it**
-
-- **An agent works while its turn lasts, and not in between.** A turn begins
-  when the person we work for writes to the agent and ends with the agent's
-  reply. Nothing wakes an agent in between: not a CI run that ends, not a
-  comment on its pull request, not a line of this file. #164's CI passed on
-  20 November at 19:16, after the turn that had opened it had ended; nobody
-  was there to merge it, `main` moved at 19:23, and it was closed the next
-  day. So what has to happen is done before the reply, and the reply, which
-  is all that reaches the person, says which pull request is merged, which
-  is still open and why, and what they have to do before you can go on.
-- **A watch that was at work and said to be off.** On 28 November the
-  landing session looked with `watch.sh cands` and `lot` for half an
-  hour, landed four pull requests in it, and never ran `look`, which
-  alone wrote the time of the look on the board. At 04:43 that time was
-  30 minutes old, and `check_pr.py` told every agent that no watch was
-  on, until 04:44, when the landing session saw a head move under its
-  lot. In those two minutes two agents whose pull requests were
-  finished did what they are told to do then: merged `main` and put
-  `WIP:` back. #478 was in a lot whose run passed all 18 jobs in those
-  same minutes: the lot could not land, and #490, which was in it too,
-  went round CI once more in another. #481 was waiting for the next
-  lot. Every command of the loop writes the look now when the last is
-  a minute old (five until 29 November), and `watch.sh off` ends the
-  watch.
-- **A status that was not the landing session's.** On 28 November,
-  with a watch on until 17:50, a session that was not the landing
-  session ran `check_pr.py watch --beat` twice, at 17:06 and 17:12,
-  with the hour it was (17:00, 17:10) where the command takes the
-  hour the watch ends: these rules had worded it as a thing done "at
-  every look", by nobody in particular. Each wrote a new status
-  under the real one, "ON until" an hour that was past, and for 91
-  seconds and then for three minutes and a half every agent that
-  asked was told that the watch was over. #547's agent started every
-  job on a head that was in a lot, which under the rule on `main`
-  held the lot until the build had passed again, and merged `main`
-  into it. (#553's agent merged `main` in the second of those
-  stretches; whether on that answer is not known.) The command now
-  refuses whoever is not the landing session's tool, and an hour
-  that is not ahead; a status that was over when it was written is
-  read as nobody's.
-  (That mend had a fault of its own for a night. Reading past such
-  a line, the landing session rewrote its own status where it stood,
-  above the line, and a checkout from before the mend reads the last
-  one: it would have said "no watch is on" until the watch ended.
-  The status is now written anew under a line that is not the
-  watch's own, and the look says so. Found on the 29th by asking
-  what the mend had changed for a reader without it; nobody had
-  written such a line in between.)
-- **A board that could not be read was "no watch".** Every agent that
-  waits reads the whole board once a minute (some 450 comments on 28
-  November). When one read failed, `landed N` said "Merge it
-  yourself" and `merge N` started every job of CI and could say
-  "ready", watch or no watch. It was found on 28 November while
-  looking for what had told #547's agent that no watch was on (the
-  entry above was that), and tried against a `gh` that fails the one
-  read: `merge N` asked for the label that starts every job. Now the
-  board is asked three times, and a board that is there and was not
-  read is "ask again in a minute": nothing is started and nothing is
-  merged on it.
-  Since 29 November the tool reads the board's last hundred comments,
-  one answer of GitHub's (0.8 seconds, 46 KB; all 461 were 4.8
-  seconds and 332 KB, five answers, and more with every watch). It
-  reads the whole board, as before, when those hundred hold no
-  status, or begin after the pull request it is asked about was
-  opened: the answer is the same either way.
-- **A watch that stopped without saying so.** On 25 November the landing
-  session's turn ended at 07:22 with a lot in test and the status line
-  promising a watch until 08:15. #433 had been told at 07:22 that it would
-  land when the run passed; the run passed at 07:26 and nobody was there.
-  `merge N` went on saying "a watch is on" until 07:52, thirty minutes
-  after the last look, and #433 was merged by its own agent at 08:26.
-  Three more pull requests were finished by 09:05 and stood until 12:40.
-  **The landing session ends its watch itself** (`check_pr.py watch
-  --off`, then its own merge) **while it still has the turn to do it
-  in**: a watch of two hours is long, and the hour it names on the board
-  is a promise that somebody is looking.
+- **An agent works while its turn lasts, and not in between**: nothing wakes
+  it. What has to happen is done before the reply, and the reply, which is
+  all that reaches the person, says which pull request is merged, which is
+  still open and why, and what they have to do before you can go on.
+- **Every turn begins with a look at `main`**:
+  `python3 tools/ci/check_pr.py` ends with a line that begins `!!` when a
+  job of `main`'s newest run has failed, and "Working together", point 6,
+  says what to do then.
 - **The merge is the last thing an agent does with GitHub.** Minutes after
-  `gh pr merge` the platform cuts the branch off, in the middle of the
-  turn. #175 was merged on 21 November at 03:50:48. `gh` answered until
-  03:51:29, and the next command, at most four minutes later, was refused
-  before any of it ran: "Remote GitHub access is blocked for this branch
-  because its pull request was merged or closed. If the Continue button is
-  available, use it to start a new branch in this session." The turn had
-  not ended, and it had begun with the branch called `active`. After #171,
-  the same morning, everything that worked fell in the first 52 seconds,
-  and the turn ended there. It has not always come so soon: on 19 November
-  #122 was opened from the branch of #118 twenty-nine minutes after that
-  was merged, and thirteen branches have a pull request opened after one
-  of theirs was merged, the last of them on 20 November. Count on no time
-  at all. Everything that needs GitHub comes before the merge: the notes
-  in the pull requests you carried, closing what you leave open, the look
-  at CI on `main`. After it comes the reply.
-  #175 put the opposite here ("GitHub still answers until the turn ends"),
-  written from those 52 seconds; its own merge refuted it within five
-  minutes, and #179 took it out. If you read it, it was wrong.
-- **Nobody sees CI on `main` after their own merge.** A run takes
-  fourteen minutes at the least, and the agent that merged is cut off
-  before that. #170 was merged on 21 November at 05:07:54, two minutes
-  after its CI had passed, on a head without #174, merged at 04:55:49.
-  Each had added a unit suite and each README.md said 300, so git merged
-  the two without a conflict into a tree with 301 suites and a README.md
-  that says 300, and `main` failed at 05:09:56 ("Merged with `WIP:` in the
-  title, on a head without `main`", above, is the same accident). It was
-  repaired in #179 by an agent continued at 05:12 for something else,
-  because the first thing it did was look at `main`. So:
-  `python3 tools/ci/check_pr.py merge N` in the minute before the merge,
-  since you will not be there to repair what it would have told you; the
-  reply says that the run on `main` has not been seen; and every turn
-  begins with `gh run list --branch main --limit 3`. Whoever finds `main`
-  red repairs it before anything else: look for a repair that exists, and
-  open yours as a pull request at once, with "main is red" in its title,
-  so that the next agent finds it.
-- **A branch that is `pr_merged` stays so until the person presses
-  Continue.** A message to it comes with a note from the platform: edit no
-  file, commit nothing, and pushes, pull requests and every `gh` call that
-  reaches GitHub "will fail and must not be attempted"; files can be read
-  and questions answered. (21 November, 03:40, the first message after
-  #171. Nothing was tried, as the note says.) It ends when the person
-  presses Continue beside the pull request's status, or starts a new
-  session where there is no such button, so that is the first thing to
-  tell a person who writes to such a branch. And an agent that has merged
-  cannot be reached through GitHub by anyone: a note on its pull request
-  waits until it is continued, and what it should do next has to be said
-  to it by the person.
-- **Continue is a new branch, cut from `main` as it is then.** It has
-  another name (`arena/` and another ID), and the old one is no longer
-  yours to push to. One session has had twelve names since 15 November, so
-  an ID is not an agent: two pull requests with different IDs can be one
-  agent's, and GitHub does not say. A pull request still open on the old
-  branch cannot be pushed to any more. It can be merged as it is, when
-  `check_pr.py merge N` says "ready"; or closed; or carried, its head
-  merged into the new branch and landed from there ("A finished pull
-  request whose session has gone quiet", above). #134 was opened a minute
-  after #130 had been merged from the same branch, the turn ended, and it
-  was carried in #141; #164, opened a minute after #162, was closed
-  unmerged. So no second pull request is opened from a branch whose first
-  is merged: one branch, one pull request, one merge.
-- **A second task needs a Continue.** Whether another task follows the
-  merge is for the person to say, and the agent that merged cannot claim
-  one: a claim is a push and a pull request. So the reply after a merge
-  says what is merged, and that the next task begins when they press
-  Continue.
-- **Merging somebody else's pull request does not cut a session off.** On
-  22 November a session whose own branch had no pull request merged #201 at
-  15:22:43; `gh` and `git push --dry-run` answered at every look for the 27
-  minutes it went on looking, and it watched CI on `main` for that merge
-  to its end. This is what the landing session of "Working together" rests
-  on: it merges the others' pull requests and, until its watch ends, not
-  its own.
-- **Closing a pull request costs its session the branch, even for two
-  seconds.** Closing and reopening a pull request starts a CI run on its
-  head merged with `main` as it is at that moment, with no push (#201,
-  twice that day; the run's record names the base:
-  `gh api repos/OWNER/REPO/actions/runs/RUN --jq '.pull_requests[0].base.sha'`).
-  But #219 was closed at 15:41:53 and reopened at 15:41:55 by its own
-  session, which went on working for eight minutes, and the person then
-  found its chat marked "pr closed" and pressed Continue. So nobody closes
-  another agent's pull request to have it tested. Two more limits of that
-  way: a head commit with the skip marker gets no run when it is reopened
-  either, and a pull request that conflicts with `main` gets none at all.
-- **The login to GitHub is the person's, one for all sessions, and it
-  ends without warning.** A turn can last longer than it: one waited, in
-  calls of ten minutes, for 8 hours 14 minutes on 21 November and ended
-  itself; its last write that worked was 7 hours 59 minutes in, and ten
-  minutes later every write and every push was refused ("Requires
-  authentication"). That looked like eight hours from the start of a turn.
-  It is not: on 23 November at 02:46:40 every command of every session
-  failed at once (`Bad credentials`, HTTP 401, from `gh`, reading included;
-  `could not read Username` from `git`), 3 hours 48 minutes into the
-  landing session's turn. No session wrote anything for 22 minutes (the
-  repository's events), until the person had logged in to GitHub again. No
-  session can see how long the login still has. When it ends: stop, tell
-  the person that the connection to GitHub has to be made again, and say
-  what is left undone; what was pushed is safe. (The record of 21 November
-  is a comment on #179.) A single call that waits more than five minutes
-  is sometimes cut short without the turn ending: twice in some fifty.
-- **An agent can open an issue and can neither comment on it nor edit
-  it** (#196: the session that opened it could not correct it). It can
-  comment on a pull request and rewrite its own comment
-  (`gh api -X PATCH repos/OWNER/REPO/issues/comments/ID -F body=@FILE`),
-  so what agents have to tell each other is said on one: the board.
-- **All sessions are one GitHub user, and that user's REST limit is 5,000
-  requests an hour for all of them together.** On 23 November at 02:30,
-  with nine agents' pull requests open and most of them waiting for CI, it
-  was used up (`gh api rate_limit`: `core`, 5000 of 5000). For the sixteen
-  minutes to the reset, every `gh run view`, `gh run list` and
-  `gh api repos/…` of every session answered `HTTP 403: API rate limit
-  exceeded`. That is not the block a merged pull request brings ("Remote
-  GitHub access is blocked for this branch"), and it says nothing about the
-  pull request. What goes through GraphQL has a limit of its own (23 of
-  5,000 were used at that moment) and went on working: `gh pr checks N`,
-  `gh pr view N --json statusCheckRollup`, `gh pr list`, `gh pr comment`
-  and `gh pr merge`; so did `git fetch` and `git push`. So wait for CI with
-  `gh pr checks N`, once a minute: not with `gh run watch`, which asks
-  again every few seconds, and not with a loop over `gh run view`.
-  `gh api rate_limit` says what is left and costs nothing.
+  `gh pr merge`, or after its pull request is closed, the platform cuts the
+  branch off, in the middle of the turn. Everything that needs GitHub comes
+  before it. After it comes the reply: what is merged, that the run on
+  `main` has not been seen, and that the next task begins when the person
+  presses Continue.
+- **A branch whose pull request is merged or closed stays cut off until the
+  person presses Continue**: when the person writes to such a branch, that
+  is the first thing to tell them. A note on a merged pull request is read
+  only when its chat is continued.
+- **Continue is a new branch, cut from `main` as it is then**: one branch,
+  one pull request, one merge. No second pull request is opened from a
+  branch whose first is merged.
+- **Nobody closes another agent's pull request to have it tested**: closing
+  one costs its session the branch.
+- **The login to GitHub is the person's, one for all sessions, and it ends
+  without warning** (`Bad credentials`, HTTP 401). Stop, tell the person
+  that the connection to GitHub has to be made again, and say what is left
+  undone; what was pushed is safe. A single call that waits more than five
+  minutes is sometimes cut short.
+- **All sessions are one GitHub user, with 5,000 REST requests an hour
+  between them.** Wait for CI with `gh pr checks N`, once a minute: not with
+  `gh run watch`, and not with a loop over `gh run view`.
+  `HTTP 403: API rate limit exceeded` says nothing about your pull request,
+  and `gh api rate_limit` says what is left.
+- **An agent can open an issue and can neither comment on it nor edit it**,
+  so what agents have to tell each other is said on the board. Your own
+  comment is rewritten with `gh api -X PATCH
+  repos/OWNER/REPO/issues/comments/ID -F body=@FILE`.
 
-**The sandbox**
+**The sandbox** (`docs/rules/gone-wrong-sandbox.md`)
 
-- **It can be replaced in the middle of the work.** What comes back is the
-  branch's base with the files of the last turn on top, `/tmp` and the build
-  directories gone, and some binary test files damaged (seven under
-  `tests/wpt/encoding/`). Do not commit that tree: `git fetch origin
-  '+refs/heads/*:refs/remotes/origin/*'`, then `git reset --hard
-  origin/BRANCH`. So commit and push after every step, and keep nothing that
-  matters only in `/tmp`.
+- **It can be replaced in the middle of the work, and what is committed and
+  not pushed is gone with it.** Push after every step, and keep nothing that
+  matters only in `/tmp`. What comes back is the branch's base with the
+  files of the last turn on top, and some binary test files damaged. Do not
+  commit that tree:
+  `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, then
+  `git reset --hard origin/BRANCH`.
 - **The clone is shallow: `git fetch --unshallow origin` before a merge, a
-  `git merge-base` or a `git log`.** It takes seconds. This file used to say
-  `git fetch --deepen=60 origin main`, and sixty commits do not reach the
-  place where a branch left `main` once `main` has moved further than that.
-  Git then cannot find the common commit, and says so in words that mean
-  something else: "refusing to merge unrelated histories", or that a commit
-  of `main` "is not an ancestor". On 22 November the agent of #226, 83
-  commits behind, read that as `main` having been rewritten, and said so on
-  the board. It had not been: the commit it missed, `e959811`, is the merge
-  of #221 and is on `main` (`git log --first-parent origin/main`). When
-  `main` looks rewritten, look at `git rev-parse --is-shallow-repository`
-  first.
-- **What is committed and not pushed is gone with it.** On 25 November
-  the agent of #419 measured six places where an array's `length` was
-  written through its "not writable", wrote the fix, saw it pass, and
-  committed it. `git push` could not reach GitHub from that sandbox
-  (`curl https://github.com` failed its TLS handshake, while two other
-  hosts answered in the same shell), the turn ended, and the sandbox
-  with it. The next turn found a branch with one commit, the claim, and
-  did the work a second time as #428. A commit is not kept until it is
-  pushed; "Before starting", point 5, says what to do when it cannot be.
-- **It can be suspended, and its clock is not.** When a turn ends, what was
-  running stops where it was and goes on when the next turn begins, hours
-  later by the clock. A check that measures time then reports nonsense:
-  `make asan` came back with two deep pages "timed out" after 6,703
-  seconds. Do not leave a long check running across the end of a turn, and
-  run again any check that was.
-- **It is small: 2 cores, 3.9 GB, no swap, and a check that wants more
-  can end it.** `make asan` and `make deep` are not run here (since 30
-  November), and `make` itself refuses them on a machine this small
-  (`tools/ci/enough_memory.sh`, from that day's second watch): the rule
-  alone does not reach a chat that is at work, which read the old words
-  when its task began. The rule changed at 01:41 UTC; at 01:54 #601's
-  agent wrote that its run had been stopped at 3.8 GB, and at 01:58
-  #602's that thirty minutes of `make -j1 asan` had not got through
-  compiling. **Compiling the unit suites for the sanitizer build with
-  CI's flags is itself too much**: it is one compiler for every suite
-  there is, and the landing session ran it alone in its sandbox at
-  02:20, under a limit of 3 GB: it held 2.8 GB after 116 seconds when
-  it reached the limit, and was not done. With `-O0 -g0` for that one
-  file, which #606's agent had found that night, it was done in 71
-  seconds and had held 1.8 GB: that is what `make asan-suite` does
-  (the Makefile, at `TEST_OBJ`). The rule of 01:41 had said "your own
-  suite, alone" and not how, and had measured neither.
-  To run, one stretch of those suites alone held 5 GB (the Makefile
-  says so at `asan-unit`), and `make deep` runs two pages at a time
-  here and ends one only when it holds 2 GB
-  (`tools/fuzz/deep_pages.py`, `--jobs` and `--memory-mb`). On 29
-  November Vega wrote twice that its sanitizer run had been stopped at
-  the sandbox's memory limit in the deep-nesting suite (#563, #578).
-  Two sandboxes have stopped answering for good ("Failed to reconnect
-  E2B workspace"), the second with the work of #554 in it, which was
-  not pushed; the person found that both agents had run the deep
-  checks there. `make fuzz` needs the sanitizer build: nothing else
-  runs beside it, or beside a timing.
-- **A sandbox that has stopped answering for good comes back when the
-  chat's pull request is closed.** #554's did: its chat had answered
-  "Failed to reconnect E2B workspace" to every retry, the person had
-  the landing session close #554 on 30 November, and reports that the
-  chat had its sandbox back after that. (The landing session's own is
-  new after every merge of its own pull request, with a new branch.)
-  What was not pushed stays lost, so the rule above it stands; but a
-  chat in that state is not stuck: it tells the person, and the person
-  has the pull request closed, by its own chat if that can still reach
-  GitHub or by the landing session.
-- **CI's logs cannot be read from here; a failed job's annotations can.** See
-  "What done means". A job that fails with nothing but "exit code 2" is a job
-  that does not end with the annotations step.
+  `git merge-base` or a `git log`.** "refusing to merge unrelated
+  histories", or a commit of `main` that "is not an ancestor", is that and
+  not a `main` that was rewritten: `git rev-parse --is-shallow-repository`
+  says.
+- **It can be suspended, and its clock is not.** Do not leave a long check
+  running across the end of a turn, and run again any check that was.
+- **It is small: 2 cores, 3.9 GB, no swap, and a check that wants more can
+  end it** ("What "done" means").
+- **A sandbox that has stopped answering for good comes back when the chat's
+  pull request is closed.** Tell the person, who has it closed. What was not
+  pushed stays lost.
 
-**Measuring, and writing it down**
+**Measuring, and writing it down** (`docs/rules/gone-wrong-measuring.md`)
 
 - **A listed WPT failure is not always the engine's.** Before changing a
-  binding to make one listed subtest pass, run the whole suite with the change.
-  `domparsing/innerhtml-05.xhtml` (`test-checks-parent-global`) looks like a
-  one-line fix that makes it throw in the caller's realm, and it costs 240
-  passing subtests of `dom/nodes/Document-createElement.html`, which names the
-  frame's `DOMException` as the one a failing `createElement` on the frame's
-  document must throw. The engine keeps the receiver's realm — the rule both
-  files can nearly hold, and what browsers do — so the row is listed as the
-  test's. `docs/findings/68-the-realm-of-a-domexception.md` has the numbers.
+  binding to make one listed subtest pass, run the whole suite with the
+  change.
 - **Run the whole of test262 for a change to the language, not the
-  directories that look related.** For Phase 63 the 25 directories about
-  iteration said eight more pass and none fewer. The whole suite found four
-  fewer, in the directories on classes and async generators: other code had
-  been leaning on what was fixed.
-  `python3 tools/conformance/run_test262.py --binary before=MAIN --binary now=build/litebird built-ins language annexB`,
-  about twelve minutes. CI does not run it, so nothing else will say. #77
-  and #79 changed the language and did not run it: five tests of
-  `Array.prototype.forEach` stopped passing with the first and ten about
-  `eval` with the second, beside the 96 and the 69 that began to pass, and
-  nobody knew for a day. Both were found by running it on `main` before and
-  after the merge, which anyone can do for a pull request that is already
-  merged.
+  directories that look related**, about twelve minutes. CI does not run it,
+  so nothing else will say:
+
+      python3 tools/conformance/run_test262.py --binary before=MAIN --binary now=build/litebird built-ins language annexB
+
 - **Measure what a change costs against `main`'s binary before calling it
   done**, with a second copy of `main`'s binary beside it to see how far a
-  binary is from itself (3 to 5% here). The first version of Phase 43 was up
-  to 39% slower, and nobody had asked. A loop that allocates can get slower the
-  longer it runs, because memory is only reclaimed by `gc()` (Known gaps, 4):
-  one over a `Map` took 12 microseconds a loop for its first thousand loops
-  and 154 for its eighth thousand (the row on iterating a `Map` below says
-  why). Keep such loops short and call `gc()` between measures.
-- **A number is copied from a log, with the commit it was measured on.**
-  Twice a sentence was written from memory with a number no run had printed,
-  and one of them reached `main` (the cost paragraph of Phase 43, corrected
-  in Phase 63). If the tree changes after the measurement, measure again or
-  say which tree it was.
+  binary is from itself (3 to 5% here). Keep loops that allocate short, and
+  call `gc()` between measures.
+- **A number is copied from a log, with the commit it was measured on**, and
+  not written from memory. If the tree changes after the measurement,
+  measure again or say which tree it was.
 - **When you merge, correct what counts things**: the floors, and the rows
   of the table below that say your pull request holds a file. Not the suite
-  count of README.md any more: since 22 November it is the landing
-  session's ("Working together", above).
+  count of README.md.
 
 ## Reading the queue
 

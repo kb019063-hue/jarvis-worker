@@ -75,7 +75,20 @@ BUDGETS: dict[str, int] = {
 # open pull request held it; the ones that wait are not counted here, so
 # that this number is the rules and the list, and says the same whichever
 # pull requests happen to be open. 132 KB that day.
-AGENTS_BUDGET = 170_000
+AGENTS_BUDGET = 80_000
+
+# The rules of AGENTS.md: everything above the table "Open tasks". Until 30
+# November 2026 each rule stood there with what had happened to bring it
+# about, the pull requests, the hours and the measurements: 121 KB, which
+# every agent read before every task. That day the person said "Shrink the
+# rules": each section went to a file of docs/rules/ line for line, and what
+# stayed is the rule, in a sentence or two, under the same heading and the
+# same point's number (34 KB). The budget is what keeps it so. A new rule is a
+# sentence here and its story in the file (docs/rules/README.md); a pull
+# request that takes the rules over the budget fails, and one that finds them
+# over it and does not add to them is told and passes.
+RULES = "docs/rules"
+RULES_BUDGET = 40_000
 
 # A heading that, added, means a write-up went into the wrong place.
 DRIFT: dict[str, re.Pattern[str]] = {
@@ -125,12 +138,18 @@ def rows_of(lines: list[str]) -> list[str]:
     return [line for line in lines[span[0]:span[1]] if not check_rows.is_empty_row(line)]
 
 
-def lost(base_text: str, here_text: str, done_text: str = "") -> list[str]:
+def lost(base_text: str, here_text: str, done_text: str = "", base_rules: str = "", here_rules: str = "") -> list[str]:
     """What an AGENTS.md has lost of the one on the base, as the lines to
     print under FAIL; none when it has kept it. A line counts as kept when it
     stands anywhere in the file, so a passage that moved has lost nothing;
     and so does a row of the table that stands in `done_text`, the file the
-    finished rows are moved to (docs/tasks-done.md)."""
+    finished rows are moved to (docs/tasks-done.md).
+
+    `base_rules` and `here_rules` are the files of docs/rules/ on the base
+    and here, one after the other. A line of the rules that stands there has
+    not been lost either (30 November 2026: the rules at length went there),
+    and what the base has there is held like the rules themselves: a file of
+    docs/rules/ cut short is a part of the rules gone."""
     base, here = base_text.split("\n"), here_text.split("\n")
     problems: list[str] = []
     rows_base, rows_here = rows_of(base), rows_of(here)
@@ -143,8 +162,9 @@ def lost(base_text: str, here_text: str, done_text: str = "") -> list[str]:
         which = f': "{gone[0][:60]}"' + (f" and {len(gone) - 1} more" if len(gone) > 1 else "") if gone else ""
         problems.append(f"\"Open tasks\" has {len(rows_base)} rows on the base and {len(rows_here)} here{which}")
     there = collections.Counter(here)
+    there.update(here_rules.split("\n"))
     gone_lines = []
-    for line in base:
+    for line in base + base_rules.split("\n"):
         if line.startswith("|") or not line.strip():
             continue  # the table is counted in rows; a blank line is nobody's
         if there[line] > 0:
@@ -152,9 +172,43 @@ def lost(base_text: str, here_text: str, done_text: str = "") -> list[str]:
         else:
             gone_lines.append(line)
     if len(gone_lines) > MAY_LOSE_LINES:
-        problems.append(f"{len(gone_lines)} lines of the base outside the table are not here, the first: "
+        problems.append(f"{len(gone_lines)} lines of the base outside the table are not here, nor in {RULES}/, the first: "
                         f"\"{gone_lines[0].strip()[:70]}\"")
     return problems
+
+
+def rules_of(lines: list[str]) -> list[str]:
+    """The rules of an AGENTS.md: its lines above the heading of the table."""
+    for at, line in enumerate(lines):
+        if line.strip() == check_rows.HEADING:
+            return lines[:at]
+    return lines
+
+
+def rules_weight(here: list[str], base: list[str] | None) -> tuple[str, str]:
+    """(ok, WARN or FAIL; what to say) of the rules' budget."""
+    size = len("\n".join(rules_of(here)).encode())
+    if size <= RULES_BUDGET:
+        return "ok", f"its rules are {size:,} / {RULES_BUDGET:,} bytes ({RULES_BUDGET - size:,} left)"
+    over = (f"its rules, everything above \"{check_rows.HEADING.lstrip('# ')}\", are {size:,} bytes, over the {RULES_BUDGET:,} they may "
+            f"weigh by {size - RULES_BUDGET:,}")
+    grew = size - len("\n".join(rules_of(base)).encode()) if base is not None else None
+    if grew is not None and grew > 0:
+        return "FAIL", (f"{over}, and this pull request adds {grew:,}. Every agent reads them before every task: a rule "
+                        f"is a sentence or two there, and what happened goes into the file of its section in {RULES}/ "
+                        f"({RULES}/README.md)")
+    return "WARN", over + (", but this pull request does not add to them" if grew is not None else "")
+
+
+def rules_at(ref: str | None) -> str:
+    """The files of docs/rules/, one after the other: at a commit or tree, or
+    in the working tree when `ref` is None. Empty when there are none."""
+    if ref is None:
+        folder = ROOT / RULES
+        return "\n".join(path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.md"))) if folder.is_dir() else ""
+    listing = _git("ls-tree", "-r", "--name-only", ref, RULES)
+    names = [name for name in listing.stdout.splitlines() if name.endswith(".md")] if listing.returncode == 0 else []
+    return "\n".join(_git("show", f"{ref}:{name}").stdout for name in sorted(names))
 
 
 def check_kept(base: str | None, tree: str | None = None) -> int:
@@ -183,7 +237,7 @@ def check_kept(base: str | None, tree: str | None = None) -> int:
         done = moved.stdout if moved.returncode == 0 else ""
     else:
         done = (ROOT / check_rows.ARCHIVE).read_text(encoding="utf-8") if (ROOT / check_rows.ARCHIVE).exists() else ""
-    problems = lost(old.stdout, here, done)
+    problems = lost(old.stdout, here, done, rules_at(against), rules_at(tree))
     if not problems:
         print(f"  ok    {name}: it has the rows and the lines of {which}")
         return 0
@@ -195,7 +249,8 @@ def check_kept(base: str | None, tree: str | None = None) -> int:
           f"        what a copy of the file from before those lines does, or one that a tool cut short, when it\n"
           f"        is written over the base's: `git checkout {short} -- {name}`, then make your own change\n"
           f"        again as one line (a patch or `sed`, not the whole file). `git diff {short} --stat -- {name}`\n"
-          f"        then shows one or two lines.")
+          f"        then shows one or two lines. (A passage of the rules that stands in a file of {RULES}/\n"
+          f"        has not been lost, and what the base has in {RULES}/ is counted with the rules.)")
     return 1
 
 
@@ -224,10 +279,24 @@ def own_cases() -> int:
          lost(whole, document(12, 100)), ['"Open tasks" has 30 rows on the base and 12 here: "Task 12" and 17 more']),
         ("forty lines of the rules gone: not asked about", len(lost(whole, document(30, 60))), 0),
         ("a copy from before 45 lines of the rules: asked about",
-         lost(whole, document(30, 55)), ['45 lines of the base outside the table are not here, the first: "A line of the rules, the 55th."']),
+         lost(whole, document(30, 55)),
+         ['45 lines of the base outside the table are not here, nor in docs/rules/, the first: "A line of the rules, the 55th."']),
         ("both at once: two lines", len(lost(whole, document(12, 55))), 2),
         ("a passage that moved has lost nothing",
          lost(whole, whole.replace("A line of the rules, the 3th.\n", "") + "\nA line of the rules, the 3th.\n"), []),
+        ("lines of the rules that went to docs/rules/ are not lost",
+         lost(whole, document(30, 10), here_rules="# At length\n\n" + "\n".join(f"A line of the rules, the {n}th." for n in range(10, 100))), []),
+        ("...and what docs/rules/ had on the base is held like the rules",
+         [text[:66] for text in lost(document(30, 10), document(30, 10),
+                                     base_rules="\n".join(f"A line of the rules, the {n}th." for n in range(10, 100)),
+                                     here_rules="\n".join(f"A line of the rules, the {n}th." for n in range(10, 50)))],
+         ["50 lines of the base outside the table are not here, nor in docs/r"]),
+        ("the rules are what stands above the table", len(rules_of(whole.split("\n"))), 103),
+        ("rules under their budget are in order", rules_weight(whole.split("\n"), None)[0], "ok"),
+        ("rules over it, which this pull request made longer, fail",
+         rules_weight(document(3, 1500).split("\n"), document(3, 1400).split("\n"))[0], "FAIL"),
+        ("...and are told, when it did not", rules_weight(document(3, 1500).split("\n"), document(3, 1500).split("\n"))[0], "WARN"),
+        ("...or when there is no base to say", rules_weight(document(3, 1500).split("\n"), None)[0], "WARN"),
         ("rows with their text in the table wait, and are weighed", task_rows(whole.split("\n"), None, lambda task: True)[1:], (30, 1130)),
         ("a row with its file is in order, and is not one that waits",
          task_rows(filed.split("\n"), whole.split("\n"), lambda task: True), ([], 29, 1093)),
@@ -429,6 +498,10 @@ def check_tasks(base: str | None) -> int:
     problems, waiting, weight = task_rows(here, base_lines, lambda task: (ROOT / task).is_file())
     for problem in problems:
         print(f"  FAIL  {name}: {problem}")
+    verdict, words = rules_weight(here, base_lines)
+    print(f"  {verdict:<4}  {name}: {words}")
+    if verdict == "FAIL":
+        problems.append(words)
     size = path.stat().st_size
     rest = size - weight
     wait = (f"; {waiting} row(s) of \"Open tasks\", {weight:,} bytes, have their text in the table still, and the "

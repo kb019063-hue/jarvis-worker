@@ -56,7 +56,7 @@ which:
   expression-completion and switch-case-lexical `try/finally` guards.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test`: six
   readings pass. All 26 new agreement scripts also match Node 22.
-- `make -j"$(nproc)" all test`: **656 engine suites and 114 cross-origin
+- `make -j"$(nproc)" all test`: **657 engine suites and 114 cross-origin
   checks pass**. `tests/suites/637-bytecode-handler-jumps.cpp` covers direct
   `try` jumps, normal and throwing `finally` jumps across outer handlers and all
   loop/switch targets, 2-deep and 3-deep nested inlined finalizers, catch-array

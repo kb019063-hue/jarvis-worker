@@ -167,12 +167,22 @@ struct OutlineSides { bool top, right, bottom, left; };
 // `dotted` is a middle dot, not the box-drawing quadruple dash: the bitmap
 // backend draws circles for it, and a dash mark made `dotted` look like
 // `dashed` in a terminal.
+// `groove` and `ridge` are one shade block, `░`: a cell has one glyph, so the
+// two tones the bitmap splits a band into cannot both show, and the pair reads
+// as a shaded edge rather than a solid one. `inset` and `outset` are the heavy
+// lines, `━` and `┃`, so the tone difference of the bitmap shows as weight
+// against the light `-` and `|` of `solid`. The two members of each pair
+// stay the same glyph here; the bitmap backend keeps them apart.
 const char* outline_glyph_horizontal(BorderStyle style) {
     switch (style) {
         case BorderStyle::Double: return "\u2550";   // ═
         case BorderStyle::Dashed: return "\u2504";   // ┄
         case BorderStyle::Dotted: return "\u00b7";   // ·
-        default: return "-";                        // also inset/outset/groove/ridge/solid
+        case BorderStyle::Groove:
+        case BorderStyle::Ridge: return "\u2591";    // ░
+        case BorderStyle::Inset:
+        case BorderStyle::Outset: return "\u2501";   // ━
+        default: return "-";
     }
 }
 const char* outline_glyph_vertical(BorderStyle style) {
@@ -180,6 +190,10 @@ const char* outline_glyph_vertical(BorderStyle style) {
         case BorderStyle::Double: return "\u2551";   // ║
         case BorderStyle::Dashed: return "\u2506";   // ┆
         case BorderStyle::Dotted: return "\u00b7";   // ·
+        case BorderStyle::Groove:
+        case BorderStyle::Ridge: return "\u2591";    // ░
+        case BorderStyle::Inset:
+        case BorderStyle::Outset: return "\u2503";   // ┃
         default: return "|";
     }
 }
@@ -193,6 +207,15 @@ const char* outline_glyph_corner(BorderStyle style, int corner) {
             default: return "\u255d";  // ╝
         }
     }
+    if (style == BorderStyle::Inset || style == BorderStyle::Outset) {
+        switch (corner) {
+            case 0: return "\u250f";   // ┏
+            case 1: return "\u2513";   // ┓
+            case 2: return "\u2517";   // ┗
+            default: return "\u251b";  // ┛
+        }
+    }
+    if (style == BorderStyle::Groove || style == BorderStyle::Ridge) return "\u2591";  // ░
     return "+";
 }
 bool outline_edge_gap(BorderStyle style) {

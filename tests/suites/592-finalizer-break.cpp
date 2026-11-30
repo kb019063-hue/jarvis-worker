@@ -33,10 +33,9 @@ TEST(the_bytecode_vm_jumps_from_a_finalizer_to_while) {
     agree("function f(){let a=1;while(true){{let x=2;let z=9;break}}let y=3;return a+y}f()", "4");
     agree("function f(){let n=0;while(n<3){let x=8;n++;continue}let y=4;return n+y}f()", "7");
     agree("function f(){let a=1;while(true){let x=2;try{throw 9}finally{break}}let y=3;return a+y}f()", "4");
-    // A pending return, crossing a live handler, other loop forms, catch,
-    // or script expression completion require machinery not implemented here.
-    for (const char* source : {"function f(){while(true){try{return 1}finally{break}}return 2}f()",
-                               "while(true){try{try{}finally{break}}finally{}}",
+    // Crossing a live handler, other loop forms, catch, or script
+    // expression completion require machinery not implemented here.
+    for (const char* source : {"while(true){try{try{}finally{break}}finally{}}",
                                "for(var x of [1]){try{}finally{break}}",
                                "while(true){try{throw 1}catch(e){break}}",
                                "while(true){try{1}finally{break}}",

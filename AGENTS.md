@@ -286,7 +286,9 @@ the same time will both have changed them. So:
      by place. `check_pr.py claim N` and `merge N` refuse a pull request
      that changes a row which does not name its phase;
    - a new row goes directly under the row of the task it came from, as two
-     lines: an empty row, then the new row;
+     lines: an empty row, then the new row. A task that came from no row
+     goes under a row it is akin to, not at the end of the table, where
+     every such row would meet the others;
    - **a new row is for something that is open**: what your work found and
      did not do. Work that leaves nothing open gets no row; its phase and
      its finding are its record;

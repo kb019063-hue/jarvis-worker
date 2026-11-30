@@ -763,9 +763,18 @@ def main(arguments: list[str]) -> int:
                                                                          f"of four cells left as they are" if odd else ""))
         return 0
     out, added, left = separated(lines, held)
-    if added or joined:
+    # The file ends with a newline. On 30 November 2026 #638 put a new task's
+    # row at the very end of the table with a tool that wrote no newline
+    # after it; every check passed, and the next pull request to add a row
+    # there would have changed that last line too, and met every other one
+    # that did.
+    unended = bool(out) and out[-1] != ""
+    if unended:
+        out = out + [""]
+    if added or joined or unended:
         path.write_text("\n".join(out), encoding="utf-8")
-    print(f"check_rows: {added} empty row(s) put in; {left} place(s) left alone beside a row that an open pull request holds")
+    print(f"check_rows: {added} empty row(s) put in; {left} place(s) left alone beside a row that an open pull request holds"
+          + ("; the file did not end with a newline, and does now" if unended else ""))
     return 0
 
 

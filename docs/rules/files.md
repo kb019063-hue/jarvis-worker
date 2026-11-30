@@ -165,3 +165,15 @@ Three numbers are still a person's to correct, and `docs/metrics.json` says
 why: `XML_FLOOR`, whose corpus is downloaded on first use, and the two ASan
 floors, which are the same scores under sanitizers and are written by `make
 asan`.
+
+## Since 30 November 2026
+
+- **30 November 2026: a row at the very end of the table, and a file
+  without its last newline.** #638 found its task itself, so its row had
+  no row to go under, and it put it at the end of the table: an empty row,
+  the row, an empty row, written by a tool that put no newline after the
+  last line. Every check passed. The next pull request to add a row there
+  would have changed that last line too, and two such pull requests meet.
+  The landing session's `check_rows.py --write` now puts the newline back,
+  and point 4 says where a row from no task goes: under a row it is akin
+  to.

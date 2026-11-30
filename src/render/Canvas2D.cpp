@@ -1466,7 +1466,10 @@ void CanvasRenderingContext2D::set_pixel_safe(int x, int y, Color c, uint8_t cov
     const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_width) + static_cast<size_t>(x);
 
     uint32_t eff_cov = coverage;
-    if (!m_clip_mask.empty()) {
+    // Captures describe the un-clipped source: a shadow or filter can move
+    // pixels from outside the clip into it. Apply the clip once, when each
+    // resulting pixel is composited during replay.
+    if (m_capture_depth == 0 && !m_clip_mask.empty()) {
         const uint8_t clip_cov = m_clip_mask[idx];
         if (clip_cov == 0) return;
         eff_cov = (eff_cov * clip_cov + 127u) / 255u;

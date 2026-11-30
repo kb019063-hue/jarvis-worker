@@ -13,6 +13,7 @@
 // Elements are stored little-endian, as every browser does.
 
 #include "litebird/js/TypedArray.hpp"
+#include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/Heap.hpp"
 
@@ -745,53 +746,26 @@ JsValue require_callback(Args args, const char* what) {
     return callback;
 }
 
-JsValue make_iterator(const std::shared_ptr<TypedArrayData>& data, int kind) {
-    // A plain object with its own `next`, as the engine's other iterators are,
-    // so the loop fast paths see an ordinary iterator.
-    JsObject* cell = Heap::default_heap().allocate_object();
-    cell->prototype = JsIntrinsics::get().object_proto;
-    JsValue iterator = JsValue::make_object(cell);
+JsValue make_iterator(const JsValue& view, int kind) {
+    // Array and typed-array iterators have the same intrinsic prototype and
+    // next method. Keep the view in the collector-visible iterator roots, not
+    // in an opaque native closure: it in turn traces the buffer object.
     auto position = std::make_shared<std::size_t>(0);
-    auto finished = std::make_shared<bool>(false);
-    iterator.set_property("next", js_make_native("next", 0, [data, position, finished, kind](Args) {
-        JsObject* result_cell = Heap::default_heap().allocate_object();
-        result_cell->prototype = JsIntrinsics::get().object_proto;
-        JsValue out = JsValue::make_object(result_cell);
-        if (*finished) {
-            out.set_property("value", JsValue::make_undefined());
-            out.set_property("done", JsValue::make_boolean(true));
-            return out;
-        }
-        if (is_out_of_bounds(*data)) {
+    return js_make_iterator([position, kind](const std::vector<JsValue>& roots, JsValue& value) {
+        auto data = view_of(roots.front());
+        if (is_out_of_bounds(*data))
             js_throw_type_error("TypedArray iterator: the underlying buffer was detached or resized out of bounds");
-        }
-        const std::size_t len = effective_length(*data);
-        if (*position >= len) {
-            *finished = true;
-            out.set_property("value", JsValue::make_undefined());
-            out.set_property("done", JsValue::make_boolean(true));
-            return out;
-        }
+        if (*position >= effective_length(*data)) return false;
         const std::size_t index = (*position)++;
-        const double element =
-            load_element(elements_of_const(*data) + index * element_size(data->type), data->type);
-        JsValue value;
         if (kind == 0) {
             value = JsValue::make_number(static_cast<double>(index));
-        } else if (kind == 1) {
-            value = JsValue::make_number(element);
         } else {
-            value = JsValue::make_array(
-                {JsValue::make_number(static_cast<double>(index)), JsValue::make_number(element)});
+            const double element = load_element(elements_of_const(*data) + index * element_size(data->type), data->type);
+            value = kind == 1 ? JsValue::make_number(element)
+                : JsValue::make_array({JsValue::make_number(static_cast<double>(index)), JsValue::make_number(element)});
         }
-        out.set_property("value", value);
-        out.set_property("done", JsValue::make_boolean(false));
-        return out;
-    }));
-    JsValue itself = js_make_native("@@iterator", 0, [](Args) { return JsValue::current_this(); });
-    iterator.set_property("@@iterator", itself);
-    iterator.set_property("Symbol.iterator", itself);
-    return iterator;
+        return true;
+    }, {view}, JsIntrinsics::get().array_iterator_proto);
 }
 
 // ---------------------------------------------------------------------------
@@ -1908,16 +1882,21 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     });
 
     js_define_method(proto, "keys", 0, [](Args) {
-        return make_iterator(require_view(JsValue::current_this(), "TypedArray.prototype.keys"), 0);
+        JsValue view = JsValue::current_this();
+        require_view(view, "TypedArray.prototype.keys");
+        return make_iterator(view, 0);
     });
-    js_define_method(proto, "values", 0, [](Args) {
-        return make_iterator(require_view(JsValue::current_this(), "TypedArray.prototype.values"), 1);
+    JsValue values_iterator = js_make_native("values", 0, [](Args) {
+        JsValue view = JsValue::current_this();
+        require_view(view, "TypedArray.prototype.values");
+        return make_iterator(view, 1);
     });
+    js_define_hidden(proto, "values", values_iterator);
+    js_define_hidden(proto, "@@iterator", values_iterator);
     js_define_method(proto, "entries", 0, [](Args) {
-        return make_iterator(require_view(JsValue::current_this(), "TypedArray.prototype.entries"), 2);
-    });
-    js_define_method(proto, "@@iterator", 0, [](Args) {
-        return make_iterator(require_view(JsValue::current_this(), "TypedArray.prototype[Symbol.iterator]"), 1);
+        JsValue view = JsValue::current_this();
+        require_view(view, "TypedArray.prototype.entries");
+        return make_iterator(view, 2);
     });
 
 

@@ -103,10 +103,14 @@ private:
     bool m_is_function{false};
     int m_protected_depth{0};
     int m_catch_depth{0};
-    // Direct eval cannot see VM catch-array lexical slots. Keep active names
-    // as well, to conservatively refuse catch-body redeclarations.
+    // Direct eval cannot see VM catch-array lexical slots. Each binding also
+    // records its catch-body scope depth, for guarded nested lexical shadows.
     int m_array_catch_depth{0};
     std::vector<std::string> m_array_catch_names;
+    std::vector<int> m_array_catch_body_depths;
+    // Only a declaration that is the first direct statement in a block may
+    // shadow a catch name: earlier statements could observe its TDZ.
+    const VarDeclStmt* m_first_block_declaration{nullptr};
     int m_finalizer_depth{0};
     // Inlined return finalizers run with a pending return value on the stack.
     // Keep track of switch contexts removed while unwinding: their skipped

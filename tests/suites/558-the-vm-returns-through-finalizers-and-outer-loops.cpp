@@ -29,14 +29,6 @@ TEST(the_bytecode_vm_returns_through_finalizers_and_outer_loops) {
     agree("var s='';var a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='r';return 3}}};function f(){for(var x of a){try{throw x}catch(e){return e}finally{s+='f'}}}try{f()}catch(e){s+=e.name}String(s)", "frTypeError");
     agree("var s='';var a={};a[Symbol.iterator]=function(){return {next:function(){s+='n';throw 4},return:function(){s+='r';return {}}}};function f(){for(var x of a){try{throw x}catch(e){return e}finally{s+='f'}}}try{f()}catch(e){s+=e}String(s)", "n4");
     agree("var s='';function f(){for(var x of [2]){try{return missing_name}catch(e){s+=e.name;return 7}finally{s+='f'}}}String(f()+'/'+s)", "7/ReferenceErrorf");
-    // Return from a finalizer remains refused.
-    for (const char* source : {"function f(){for(var x of [1]){try{return x}finally{return 2}}}f()"}) {
-        TestPage page;
-        bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(refused);
-    }
+    // The former refusal is now an agreement.
+    agree("function f(){for(var x of [1]){try{return x}finally{return 2}}}f()", "2");
 }

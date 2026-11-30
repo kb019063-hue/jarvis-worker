@@ -377,16 +377,26 @@ public:
     /// Legacy read: undefined when the name is not declared.
     JsValue get(const std::string& name) const {
         if (const Binding* b = const_cast<JsEnvironment*>(this)->lookup(name)) return b->value;
-        if (const Binding* g = const_cast<JsEnvironment*>(this)->find_own("globalThis")) {
-            if (g->value.is_object_like() && g->value.object_val) {
-                auto it = g->value.object_val->properties.find(name);
-                if (it != g->value.object_val->properties.end() && !(it->flags & PropertyMap::Accessor)) {
-                    return it->second;
-                }
+        if (m_global_object_value.is_object_like() && m_global_object_value.object_val) {
+            auto it = m_global_object_value.object_val->properties.find(name);
+            if (it != m_global_object_value.object_val->properties.end() && !(it->flags & PropertyMap::Accessor)) {
+                return it->second;
             }
         }
         return JsValue::make_undefined();
     }
+
+    /// The global object this scope is the record of, held for the legacy
+    /// `get` above: a top-level `var` of a script is a property of the global
+    /// object (non-configurable, `hoist_var` makes it), not a binding here,
+    /// so the record alone cannot answer for it. It used to be found through
+    /// the `globalThis` binding's value, which the Web IDL [Global] member
+    /// move takes off the record — the accessor on the object itself is the
+    /// one `delete` can take away, and a binding behind it would come apart
+    /// from the property exactly as `document` did.
+    void set_global_object(JsValue value) { m_global_object_value = std::move(value); }
+    /// What the collector's environment walk marks; see environment_trace.
+    const JsValue& global_object_value() const { return m_global_object_value; }
 
     /// True on a simple `catch (e)` scope (ECMA-262 Annex B.3.5), where
     /// sloppy `eval("var e")` may still hoist without colliding with `e`.
@@ -497,6 +507,7 @@ private:
     /// Each built-in a script's own top-level `let`/`const`/`class` masked,
     /// with the value that has to come back when the declaration goes away.
     std::vector<std::pair<std::string, JsValue>> m_masked;
+    JsValue m_global_object_value;
 };
 
 /// Kept for source compatibility. The interpreter no longer throws this:
@@ -646,15 +657,27 @@ private:
         bool is_async_generator_body : 1{false};
     };
 
-    /// An evaluated assignment target: a variable or `base[key]`.
+    /// An evaluated assignment target: a variable, `base[key]`, or `super.x`.
     struct Reference {
         bool is_property{false};
         /// True when resolved to an Object Environment Record created by `with`.
         bool is_with{false};
+        /// True when created by SuperProperty (`super.x` or `super[k]`).
+        bool is_super{false};
+        /// True when an identifier reference resolved to an own property of
+        /// `m_global_object` (top-level `var` / `function` or `globalThis.x`).
+        bool resolved_global{false};
+        /// True when an identifier reference did not resolve in any scope.
+        bool is_unresolvable{false};
+        /// True when `pending_key` holds the raw computed key. Each GetValue
+        /// or PutValue converts it independently; the expression ran only once.
+        bool has_pending_key{false};
         std::string name;
         JsValue base;
-        /// Non-null when an identifier reference inside a `with` chain resolved
-        /// to a specific declarative environment before evaluating the RHS.
+        JsValue this_value;
+        JsValue pending_key;
+        /// Non-null when an identifier reference resolved to a specific
+        /// declarative environment before evaluating the RHS.
         JsEnvironment* resolved_env{nullptr};
         /// `a.#p`: `name` is then the source spelling for error messages and
         /// `private_key` is the slot the declaring class minted. The accessors
@@ -814,6 +837,7 @@ private:
     std::vector<JsValue> eval_arguments(const std::vector<std::unique_ptr<Expr>>& args, const EnvPtr& env);
 
     // --- Variables and properties -------------------------------------------
+    bool try_lookup_global_property(const std::string& name, JsValue& out_value) const;
     bool try_lookup_identifier(const std::string& name, const EnvPtr& env, JsValue& out_value,
                                JsValue* out_with_base = nullptr);
     Reference resolve_identifier_reference(const std::string& name, const EnvPtr& env);
@@ -828,8 +852,9 @@ private:
     Reference resolve_reference(const Expr* target, const EnvPtr& env, bool throw_on_nullish = true);
     /// Throws the TypeError a write to a member of null or undefined makes.
     void check_reference_base(const Reference& ref);
-    JsValue read_reference(const Reference& ref, const EnvPtr& env);
-    void write_reference(const Reference& ref, const JsValue& value, const EnvPtr& env);
+    void resolve_reference_key(Reference& ref);
+    JsValue read_reference(Reference& ref, const EnvPtr& env);
+    void write_reference(Reference& ref, const JsValue& value, const EnvPtr& env);
     void bind_pattern(const Pattern& pattern, const JsValue& value, const EnvPtr& env, BindMode mode);
     JsValue super_base(const EnvPtr& env);
 
@@ -851,6 +876,10 @@ private:
 
     std::shared_ptr<JsEnvironment> m_global_env;
     JsValue m_global_object;
+    /// The page document's script object, held so the collector sees the
+    /// wrapper after the `document` binding left the environment record
+    /// (see the init tail). C++ storage the collector cannot walk.
+    JsValue m_document_object;
     /// Serial number for the private names this interpreter has minted. A class
     /// evaluation takes the next one and every private member it declares is
     /// stored under a key built from it, so a name never means the same slot in

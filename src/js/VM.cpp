@@ -597,6 +597,22 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpRotate3:
                 std::rotate(m_stack.end() - 3, m_stack.end() - 2, m_stack.end());
                 break;
+            case OpCode::OpDup2:
+                push(peek(1));
+                push(peek(1));
+                break;
+            case OpCode::OpRotate4:
+                std::rotate(m_stack.end() - 4, m_stack.end() - 2, m_stack.end());
+                break;
+            case OpCode::OpToNumber: {
+                // Conversion can call JavaScript and GC; keep the operand on
+                // the stack until it has completed, even if it throws.
+                JsValue value = peek(0);
+                double number = js_to_number(value);
+                pop();
+                push(JsValue::make_number(number));
+                break;
+            }
 
             case OpCode::OpGetLocal: {
                 uint8_t slot = read_byte();
@@ -683,9 +699,11 @@ JsValue VM::run(size_t stop_depth) {
                 break;
             }
             case OpCode::OpSetIndex: {
-                JsValue idx = pop();
-                JsValue obj = pop();
-                JsValue val = peek(0);
+                // ToPropertyKey and the setter can execute JS and collect;
+                // keep the original operands rooted until the store finishes.
+                JsValue idx = peek(0);
+                JsValue obj = peek(1);
+                JsValue val = peek(2);
                 if (obj.is_nullish()) {
                     std::string message = std::string("Cannot set properties of ") +
                         (obj.type == JsType::Null ? "null" : "undefined");
@@ -694,6 +712,8 @@ JsValue VM::run(size_t stop_depth) {
                 }
                 std::string prop = js_to_property_key(idx);
                 obj.set_property(prop, val);
+                pop(); // key
+                pop(); // base; leave the assignment value
                 break;
             }
             case OpCode::OpNewArray: {

@@ -629,6 +629,13 @@ public:
         Writable = 2,
         Configurable = 4,
         Accessor = 8,       // `second` is the getter, `setter` the setter
+        /// The entry came from the attached Window interface's members, which
+        /// Web IDL §3.6.3 makes own properties of the global object. A script
+        /// `var` of the same name takes the name over — the engine's global
+        /// vars are Node-shaped (suites 404/431/436), where no such member
+        /// stood in front of the declaration — so the hoist replaces an entry
+        /// carrying this bit where it would keep any other accessor.
+        FromGlobalInterface = 16,
         Default = Enumerable | Writable | Configurable,
         Hidden = Writable | Configurable
     };
@@ -702,6 +709,12 @@ bool js_set_prototype(JsObject* cell, JsObject* proto);
 /// lives. Where the chain runs through a function it finds the function's
 /// `name`, `length` and `prototype` as well, which are not stored.
 JsValue js_get_from_chain(JsObject* start, const std::string& name, const JsValue& receiver);
+
+/// ECMA-262 §10.1.9.1 OrdinarySet(start, name, value, receiver): walks `start`
+/// and its prototype chain to dispatch an inherited setter with `this = receiver`
+/// or refuse a non-writable data property, then writes or creates the own
+/// property directly on `receiver` without re-walking `receiver`'s prototype.
+bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValue& value, const JsValue& receiver);
 
 /// The source text of a script function or class (a FunctionNode or ClassNode),
 /// or an empty string when the node has none. Defined in JsParser.cpp.

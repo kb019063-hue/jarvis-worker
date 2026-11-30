@@ -46,6 +46,7 @@ bool environment_enter(void* env, uint64_t epoch) {
 void* environment_trace(Heap& heap, void* env) {
     auto* scope = static_cast<JsEnvironment*>(env);
     if (scope->is_with_scope()) heap.mark_value(scope->with_object());
+    heap.mark_value(scope->global_object_value());
     for (auto& binding : scope->bindings()) heap.mark_value(binding.value);
     return scope->parent_raw();
 }
@@ -1058,11 +1059,22 @@ void JsInterpreter::init_builtins() {
 
     if (m_document) {
         // The global object becomes the page's Window, and `document` its
-        // document's script object.
+        // document's script object — an own accessor of the window, which
+        // `attach_window` moves off the Window prototype with the rest of
+        // the interface's members (Web IDL §3.6.3). Nothing is defined into
+        // the record for it: a binding here and an own property there is
+        // exactly the pair a delete takes apart.
         dom::Realm& realm = dom::realm_of(*m_realm);
         m_document->set_ready_state("loading");
         dom::attach_window(realm, m_global_object, m_document, m_global_env);
-        m_global_env->define("document", dom::wrap(realm, m_document));
+        // The document's script object used to be rooted by its `document`
+        // binding here, and a binding is exactly what the move above takes
+        // away. Hold the wrapper instead: with no handle left anywhere, the
+        // collector sees a balanced, unreferenced cell — its DOM walk is what
+        // keeps every element wrapper (and with one, each listener table)
+        // answerable after a collection — and frees it, leaving `document`
+        // to answer through a stateless fresh wrapper.
+        m_document_object = dom::wrap(realm, m_document);
         std::shared_ptr<std::atomic<bool>> alive = m_alive;
         dom::set_script_runner(realm, [this, alive](const std::string& source) {
             if (alive->load()) eval_ast(source);
@@ -1070,11 +1082,12 @@ void JsInterpreter::init_builtins() {
     }
 
     // Everything declared up to here came from the engine: the library, the
-    // host globals, `undefined`/`NaN`/`Infinity`, and a page's `document`.
-    // §9.1.1.4 makes those non-enumerable, non-configurable properties of the
-    // global object, and a `var` or function declaration a script makes
-    // afterwards is neither. Marking them once, here, is what lets the global
-    // object answer both key lists.
+    // host globals, and `undefined`/`NaN`/`Infinity`. §9.1.1.4 makes those
+    // non-enumerable, non-configurable properties of the global object, and
+    // a `var` or function declaration a script makes afterwards is neither.
+    // Marking them once, here, is what lets the global object answer both
+    // key lists. A page's `document` is not among them: it is an own
+    // accessor of the window, which the attached interface moved there.
     m_global_env->mark_all_builtin();
     install_global_object_hooks();
 }
@@ -1365,8 +1378,22 @@ void JsInterpreter::init_language_builtins() {
         m_global_object = JsValue::make_object();
         m_global_env->define("window", m_global_object);
     }
-    m_global_env->define("globalThis", m_global_object);
+    // `globalThis` is an own data property of the global object itself —
+    // §19.1.5 gives it {writable, non-enumerable, configurable}, and the
+    // descriptor suite reads it with Object.getOwnPropertyDescriptor, which
+    // a record binding cannot answer for. The attached Window's own accessor
+    // (a binding behind an own property is the pair a delete takes apart)
+    // is replaced by this define.
+    m_global_object.define_property("globalThis", m_global_object,
+                                    PropertyMap::Writable | PropertyMap::Configurable);
+    m_global_env->remove_own("globalThis");
     m_global_env->define("self", m_global_object);
+    // The legacy `env.get` reads a script's top-level `var` off the global
+    // object, whose properties are where `hoist_var` puts it — through the
+    // object itself and not through a `globalThis` binding, which the
+    // attached Window's own accessors replace (a binding behind an own
+    // property is what a delete takes apart).
+    m_global_env->set_global_object(m_global_object);
     // `globalThis` is *not* one of the permanent ones: §18.1.5 gives it
     // `{writable: true, enumerable: false, configurable: true}`, and Node
     // answers `true` to `delete globalThis.globalThis`. (`window` and `self`
@@ -1396,12 +1423,23 @@ void JsInterpreter::init_language_builtins() {
                 if (!scope) return false;
                 auto* binding = scope->find_own(name);
                 if (!binding || binding->is_lexical) return false;
-                if (!binding->is_const && !binding->is_readonly) binding->value = value;
+                if (binding->is_const || binding->is_readonly) return false;
+                binding->value = value;
                 return true;
             });
 
     // At the top level of a script `this` is the global object.
     m_global_env->define("this", m_global_object);
+
+    // Mirror the permanent non-writable, non-configurable value properties
+    // (§18.1.1-§18.1.3) onto `m_global_object` now that it is guaranteed
+    // initialized, so both DOM and headless modes refuse strict/Reflect writes
+    // when `assign_hook` declines `is_readonly`.
+    if (m_global_object.is_object_like()) {
+        m_global_object.define_property("undefined", JsValue::make_undefined(), 0);
+        m_global_object.define_property("NaN", JsValue::make_number(std::numeric_limits<double>::quiet_NaN()), 0);
+        m_global_object.define_property("Infinity", JsValue::make_number(std::numeric_limits<double>::infinity()), 0);
+    }
 }
 
 } // namespace litebird

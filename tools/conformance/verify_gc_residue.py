@@ -121,6 +121,17 @@ class Case:
 
 
 CASES: list[Case] = [
+    # The arguments exotic owns a function environment which in turn binds
+    # arguments. The cycle must disappear when neither side escapes.
+    Case("mapped-arguments-direct-eval",
+         setup="function f(a) { eval('a'); return a; }",
+         step="f(i);"),
+    Case("mapped-arguments-explicit",
+         setup="function f(a) { return arguments[0]; }",
+         step="f(i);"),
+    Case("mapped-arguments-closure-cycle",
+         setup="function f(a) { var g = function(){ return a; }; arguments[0] = g; }",
+         step="f(i);"),
     # --- the two shapes the row named -----------------------------------
     Case(
         "promise-reaction-single",

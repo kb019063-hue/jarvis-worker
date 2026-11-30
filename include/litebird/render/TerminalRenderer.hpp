@@ -12,9 +12,9 @@ namespace litebird {
 /// A cell used to be a `char`, so the terminal view could only ever show ASCII:
 /// every byte of a UTF-8 sequence was one cell, and every byte outside
 /// `0x20..0x7e` was replaced by `?`. A cell is now one *character* — a code
-/// point and everything joined to it — and it carries its own width, because a
-/// East Asian character, an emoji or a combining sequence does not occupy the
-/// same space as an `a`.
+/// point and everything joined to it — and it carries its own width, because an
+/// East Asian character, a paired regional-indicator flag, or a combining
+/// sequence does not occupy the same space as an `a`.
 struct TerminalCell {
     /// The grapheme cluster this cell draws: one base character and the marks
     /// or joiners (§UAX #29) that belong to it. Empty for a cell that only
@@ -24,7 +24,8 @@ struct TerminalCell {
     /// character is this" without parsing the cluster again.
     uint32_t codepoint{0};
     /// How many columns the cluster occupies: 0 for a combining mark that has
-    /// joined a neighbour, 1 for an ordinary character, 2 for a wide one.
+    /// joined a neighbour, 1 for an ordinary character, 2 for a wide character
+    /// or a paired regional-indicator flag.
     int width{1};
     /// True for the second column of a wide character: the cell holds a space
     /// and exists so the cells after it keep their columns.
@@ -48,8 +49,9 @@ public:
     std::string to_ansi_string(const DisplayList& display_list);
 
     /// The terminal width of one grapheme cluster, in columns (0, 1 or 2).
-    /// Exposed because a page's text is the caller's business and this is the
-    /// rule the renderer applies to it.
+    /// A paired regional-indicator flag is two columns even though either
+    /// indicator alone is narrow. Exposed because a page's text is the caller's
+    /// business and this is the rule the renderer applies to it.
     static int cluster_width(const std::string& cluster);
 
 private:

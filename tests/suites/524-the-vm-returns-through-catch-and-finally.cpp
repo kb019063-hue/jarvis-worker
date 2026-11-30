@@ -24,14 +24,6 @@ TEST(the_bytecode_vm_returns_through_catch_and_finally) {
     agree("var s='';function f(){try{try{return 1}catch(e){s+='c'}finally{s+='i'}}finally{s+='o'}}var o={};Object.defineProperty(o,'x',{get:f});String(o.x+'/'+s)", "1/io");
     agree("var s='';function f(){try{try{return 1}finally{throw 7}}catch(e){s+=e}return 9}String(f()+'/'+s)", "9/7");
     agree("var s='';function f(){try{try{return 1}catch(e){s+='a'}finally{s+='i'}}catch(e){s+='b'}finally{s+='o'}}String(f()+'/'+s)", "1/io");
-    // Return from a finalizer remains refused.
-    for (const char* source : {"function f(){try{}finally{return 2}}f()"}) {
-        TestPage page;
-        bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(refused);
-    }
+    // The former refusal is now an agreement.
+    agree("function f(){try{}finally{return 2}}f()", "2");
 }

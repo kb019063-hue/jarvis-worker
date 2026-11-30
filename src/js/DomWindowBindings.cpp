@@ -225,7 +225,8 @@ struct WindowExotic : JsExotic {
         if (!scope) return JsExotic::SetResult::NotHandled;
         auto* binding = scope->find_own(name);
         if (!binding || binding->is_lexical) return JsExotic::SetResult::NotHandled;
-        if (!binding->is_const && !binding->is_readonly) binding->value = value;
+        if (binding->is_const || binding->is_readonly) return JsExotic::SetResult::Refused;
+        binding->value = value;
         return JsExotic::SetResult::Handled;
     }
     // Asked when nothing else has the name: an interface, a named child frame, or an element.
@@ -2762,6 +2763,80 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
     exotic->realm = &realm;
     cell->exotic = exotic;
 
+    // Web IDL §3.6.3: the members of a [Global] interface are own properties
+    // of the instance, and its prototype carries nothing but `constructor`
+    // and `@@toStringTag`. The interface setup ran before this object
+    // existed and left the members on the prototype — where a delete of the
+    // instance's own name left the prototype still answering it:
+    // `delete globalThis.document` answered `true` and `document` kept
+    // resolving, the property and the binding come apart. Move every member
+    // onto the object (getter, setter and attributes intact), and take the
+    // members the global scope also holds as bindings off the record: with
+    // a binding and an own property both live, the delete removed the
+    // binding and the property stayed.
+    if (JsObject* proto = cell->prototype) {
+        bool members_on_proto = false;
+        for (const auto& entry : proto->properties) {
+            if (entry.first != "constructor" && entry.first.rfind("@@", 0) != 0) {
+                members_on_proto = true;
+                break;
+            }
+        }
+        // Navigating reuses this realm and this object while clearing its
+        // properties, and the first window already took the prototype's
+        // members — so a fresh set is asked of the interface setup, which
+        // defines members and nothing else. The scratch prototype is rooted
+        // for the scope of the setup: the member functions it makes are
+        // allocations, and an allocation can collect.
+        JsObject* source = proto;
+        JsValue scratch_root;
+        const InterfaceDef* def = find_interface("Window");
+        if (!members_on_proto && def && def->setup) {
+            JsObject* scratch = Heap::default_heap().allocate_object();
+            scratch_root = JsValue::make_object(scratch);
+            Iface scratch_iface(realm, *def, scratch, realm.ctor("Window"));
+            def->setup(scratch_iface);
+            source = scratch;
+        }
+        for (auto it = source->properties.begin(); it != source->properties.end();) {
+            const std::string name = it->first;
+            const JsValue value = it->second;
+            const std::shared_ptr<JsValue> setter = it->setter;
+            const uint8_t flags = it->flags;
+            ++it;
+            // The prototype's own `constructor` and its `@@toStringTag` stay,
+            // as Web IDL has it; a name the object already owns (`location`,
+            // defined just below, `crypto` from the interface build) keeps
+            // the definition it has and loses the prototype's.
+            if (name == "constructor" || name.rfind("@@", 0) == 0) continue;
+            if (!cell->properties.count(name)) {
+                auto& slot = cell->properties.entry(name);
+                slot.second = value;
+                slot.setter = setter;
+                slot.flags = static_cast<uint8_t>(flags | PropertyMap::FromGlobalInterface);
+                if (flags & PropertyMap::Accessor) cell->has_accessors = true;
+            }
+            source->properties.erase(name);
+        }
+        if (auto scope = realm.global_scope.lock()) {
+            scope->remove_own("globalThis");
+            scope->remove_own("self");
+            scope->remove_own("window");
+        }
+        // §7.2.2 makes `window`, `document`, `location` and `top`
+        // [LegacyUnforgeable]: own accessors of the instance that neither a
+        // delete nor a define may remove. Their entries keep the interface's
+        // attributes (getter, and for `location` the navigating setter) but
+        // lose the Configurable bit.
+        for (const char* name : {"window", "document", "location", "top"}) {
+            if (auto it = cell->properties.find(name);
+                it != cell->properties.end() && (it->flags & PropertyMap::Accessor)) {
+                it->flags = static_cast<uint8_t>(it->flags & ~PropertyMap::Configurable);
+                cell->has_accessors = true;
+            }
+        }
+    }
+
     WindowPart& part = realm.part<WindowPart>();
     part.history.clear();
     part.history_index = 0;
@@ -2833,9 +2908,12 @@ void note_iframe_connected(Realm& realm, Element& iframe, bool connected) {
         if (it == part.child_frames.end()) return;
         ++it->second.navigation_generation;
         if (it->second.interpreter) {
-            const JsValue& w = it->second.interpreter->global_object();
+            JsValue w = it->second.interpreter->global_object();
             if (w.is_object() && w.object_val) {
-                w.object_val->properties["closed"] = boolean(true);
+                // `closed` answers through an own accessor the rest of the
+                // time; the detached window's is a plain, stamped answer, and
+                // `operator[]` would write into the accessor's getter slot.
+                w.define_property("closed", boolean(true), 0);
             }
         }
         iframe.set_content_document(nullptr);

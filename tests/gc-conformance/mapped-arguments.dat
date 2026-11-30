@@ -1,0 +1,45 @@
+#name mapped arguments keep a replaced parameter across collections
+#code
+function make(a) { a={v:71}; return arguments; }
+var saved=make({v:1});
+for(var i=0;i<20;i++) { var scratch={i:i}; gc(); }
+console.log(saved[0].v);
+saved[0]={v:72};
+gc();
+console.log(saved[0].v);
+#expect
+71
+72
+
+#name mapped arguments share a parameter with an escaped closure
+#code
+function make(a) { return {args:arguments, get:function(){return a}, set:function(v){a=v}}; }
+var o=make({v:1});
+o.set({v:42});
+gc();
+console.log(o.get()===o.args[0],o.args[0].v);
+o.args[0]={v:53};
+gc();
+console.log(o.get().v);
+Object.defineProperty(o.args,'0',{value:{v:88},writable:true});
+gc();
+console.log(o.get().v,o.args[0].v);
+delete o.args[0];o.set({v:99});gc();
+console.log(0 in o.args,o.get().v);
+#expect
+true 42
+53
+88 88
+false 99
+
+#name multiple mapped environments retain independent bindings
+#code
+function make(a) { a={v:a}; return arguments; }
+var out=[];
+for(var i=0;i<30;i++) out.push(make(i));
+for(var j=0;j<20;j++) {var t={j:j};gc();}
+var total=0;
+for(var k=0;k<out.length;k++) total+=out[k][0].v;
+console.log(total,out[0][0].v,out[29][0].v);
+#expect
+435 0 29

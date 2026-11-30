@@ -323,24 +323,25 @@ bool may_create_data_property(const JsValue& value, const std::string& key) {
 }
 
 JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviver,
-                    const SourceMap& sources) {
+                    const SourceMap& sources, bool source_eligible) {
     if (stack_is_exhausted()) js_throw_range_error("JSON is nested too deeply");
     JsValue value = holder.get_property(key);
     const ParsedSource* source = nullptr;
-    if (const void* holder_id = holder.identity()) {
+    // A replaced ancestor has no child parse records. An object moved from
+    // elsewhere in this parse must not recover them by its identity alone.
+    if (const void* holder_id = holder.identity(); source_eligible && holder_id) {
         const auto found = sources.find(SourceKey{holder_id, key});
         // The span is the parse's, and it describes the value the parse put
         // here. A reviver that replaced the slot forward — during an earlier
         // key's visit — leaves the walk reading a value the parse never made,
-        // and its context then says nothing.
-        if (found != sources.end() && strict_equals(found->second.value, value))
+        // and its context then says nothing. SameValue is required here:
+        // replacing -0 with +0 (or the reverse) invalidates the source too.
+        if (found != sources.end() && js_same_value(found->second.value, value))
             source = &found->second;
     }
     if (value.is_object_like() && !value.is_function()) {
-        std::vector<std::string> keys;
-        if (!litebird::dom::cross_origin_own_keys(value, false, keys)) keys = value.own_keys();
-        for (const auto& child : keys) {
-            JsValue revived = internalize(value, child, reviver, sources);
+        const auto visit_child = [&](const std::string& child) {
+            JsValue revived = internalize(value, child, reviver, sources, source != nullptr);
             if (revived.is_undefined()) {
                 value.delete_property(child);
             } else if (may_create_data_property(value, child)) {
@@ -352,6 +353,21 @@ JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviv
                 // prop-create; Node keeps 2 where the walk wanted 22).
                 value.set_property(child, revived);
             }
+        };
+        // InternalizeJSONProperty captures an array's length once, then Gets
+        // every index, including holes and non-enumerable places. Extra named
+        // properties do not participate. Arguments use array backing storage
+        // here but are not arrays for the standard's IsArray test.
+        if (value.is_array() && value.object_val->klass != ObjectClass::Arguments) {
+            // A genuine array's length is already an integral uint32, so its
+            // LengthOfArrayLike needs no further clamping. Stream the keys:
+            // materializing them all would allocate for even unvisited indices.
+            const size_t length = static_cast<size_t>(js_to_number(value.get_property("length")));
+            for (size_t index = 0; index < length; ++index) visit_child(std::to_string(index));
+        } else {
+            std::vector<std::string> keys;
+            if (!litebird::dom::cross_origin_own_keys(value, false, keys)) keys = value.own_keys();
+            for (const auto& child : keys) visit_child(child);
         }
     }
     JsValue context = JsValue::make_object();
@@ -698,7 +714,7 @@ void install_json_builtins(JsIntrinsics& realm) {
             JsValue root = JsValue::make_object();
             if (const void* id = root.identity()) sources[SourceKey{id, ""}] = parser.root_source();
             root.define_property("", value, PropertyMap::Default);
-            return internalize(root, "", reviver, sources);
+            return internalize(root, "", reviver, sources, true);
         }
         return value;
     });

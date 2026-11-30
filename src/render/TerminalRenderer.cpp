@@ -75,29 +75,28 @@ size_t decode_cluster_codepoint(std::string_view bytes, size_t at, uint32_t& cp)
     return need + 1;
 }
 
-/// Whether `next` extends the cluster `base` belongs to, in the terms of
+bool is_regional_indicator(uint32_t cp) {
+    return cp >= 0x1F1E6 && cp <= 0x1F1FF;
+}
+
+/// Whether `next` extends the cluster `previous` belongs to, in the terms of
 /// UAX #29 that this renderer needs: a combining mark joins what it follows,
-/// a zero-width joiner joins the character after it (an emoji sequence), a
-/// variation selector joins, and a regional indicator pairs with one other.
+/// a zero-width joiner joins the character after it (an emoji sequence), and a
+/// variation selector joins. Regional indicators are handled by the caller:
+/// GB12/GB13 need the parity of the whole preceding RI run, not only these two
+/// code points.
 ///
 /// The full annex also joins Hangul jamo by their own classes and Indic
 /// conjuncts by their syllabic category; a renderer that only has to decide a
 /// column count is served by the marks it can see in the character data, and
 /// what it does not join it draws as separate cells rather than merging them.
-bool extends_cluster(uint32_t base, uint32_t next) {
+bool extends_cluster(uint32_t previous, uint32_t next) {
     if (next == 0xFE0E || next == 0xFE0F) return true;          // variation selectors
     if (terminal_width_of(next) == 0) return true;  // a mark, or a zero-width format character
     if (next == 0x200D) return true;                            // ZWJ: the next one joins
-    if (base == 0x200D) return true;                            // ... and then the next one
+    if (previous == 0x200D) return true;                        // ... and then the next one
     if (next >= 0x1F3FB && next <= 0x1F3FF) return true;        // skin-tone modifier
     return false;
-}
-
-/// The cluster width: the base character's, and never less than one for a
-/// cluster that starts with something visible. A mark that has joined a
-/// neighbour contributes nothing, which is the whole point of joining it.
-int cluster_columns(uint32_t base) {
-    return terminal_width_of(base);
 }
 
 Color over_opaque(Color src, Color dst) {
@@ -165,11 +164,14 @@ struct OutlineSides { bool top, right, bottom, left; };
 // The glyphs an outline edge paints per cell, per style. UTF-8 box-drawing
 // characters are width 1 here (the width tables default to 1 outside the
 // ranges they name). A dashed or dotted edge leaves every other cell empty.
+// `dotted` is a middle dot, not the box-drawing quadruple dash: the bitmap
+// backend draws circles for it, and a dash mark made `dotted` look like
+// `dashed` in a terminal.
 const char* outline_glyph_horizontal(BorderStyle style) {
     switch (style) {
         case BorderStyle::Double: return "\u2550";   // ═
         case BorderStyle::Dashed: return "\u2504";   // ┄
-        case BorderStyle::Dotted: return "\u2508";   // ┈
+        case BorderStyle::Dotted: return "\u00b7";   // ·
         default: return "-";                        // also inset/outset/groove/ridge/solid
     }
 }
@@ -177,7 +179,7 @@ const char* outline_glyph_vertical(BorderStyle style) {
     switch (style) {
         case BorderStyle::Double: return "\u2551";   // ║
         case BorderStyle::Dashed: return "\u2506";   // ┆
-        case BorderStyle::Dotted: return "\u250a";   // ┊
+        case BorderStyle::Dotted: return "\u00b7";   // ·
         default: return "|";
     }
 }
@@ -218,11 +220,16 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         }
         return false;
     };
+    // A dashed or dotted edge leaves every other cell empty, counting from
+    // the box's own edge -- the bitmap backend starts its first dash or dot
+    // at the box, so the pattern is fixed to the box and not to the screen
+    // grid. Counting from the absolute column would shift the pattern by a
+    // cell whenever the box sits at an odd column, and again on every scroll.
     if (has_top) {
         const char* glyph = outline_glyph_horizontal(styles.top);
         const bool skip = gap(OutlineSide::Top);
         for (int c = o.visible.first_col; c <= o.visible.last_col; ++c) {
-            if (skip && (c % 2) != 0) continue;
+            if (skip && ((c - o.visible.first_col) % 2) != 0) continue;
             paint(c, static_cast<int>(o.top), glyph, OutlineSide::Top);
         }
     }
@@ -230,7 +237,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         const char* glyph = outline_glyph_horizontal(styles.bottom);
         const bool skip = gap(OutlineSide::Bottom);
         for (int c = o.visible.first_col; c <= o.visible.last_col; ++c) {
-            if (skip && (c % 2) != 0) continue;
+            if (skip && ((c - o.visible.first_col) % 2) != 0) continue;
             paint(c, static_cast<int>(o.bottom), glyph, OutlineSide::Bottom);
         }
     }
@@ -238,7 +245,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         const char* glyph = outline_glyph_vertical(styles.left);
         const bool skip = gap(OutlineSide::Left);
         for (int r = o.visible.first_row; r <= o.visible.last_row; ++r) {
-            if (skip && (r % 2) != 0) continue;
+            if (skip && ((r - o.visible.first_row) % 2) != 0) continue;
             paint(static_cast<int>(o.left), r, glyph, OutlineSide::Left);
         }
     }
@@ -246,7 +253,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         const char* glyph = outline_glyph_vertical(styles.right);
         const bool skip = gap(OutlineSide::Right);
         for (int r = o.visible.first_row; r <= o.visible.last_row; ++r) {
-            if (skip && (r % 2) != 0) continue;
+            if (skip && ((r - o.visible.first_row) % 2) != 0) continue;
             paint(static_cast<int>(o.right), r, glyph, OutlineSide::Right);
         }
     }
@@ -434,9 +441,10 @@ void TerminalRenderer::execute_command(const PaintCommand& cmd) {
             // are visible land in the column the layout gave them.
             int col = static_cast<int>(col0);
             size_t at = 0;
+            size_t regional_indicator_run = 0;
             while (at < arg.text.size()) {
-                uint32_t base = 0;
-                const size_t lead = decode_cluster_codepoint(arg.text, at, base);
+                uint32_t first = 0;
+                const size_t lead = decode_cluster_codepoint(arg.text, at, first);
                 // A control character is not text a terminal may be given: C0,
                 // DEL and C1 can act as commands, and U+2028/U+2029 split the
                 // grid a row at a time. Every one of them becomes U+FFFD, which
@@ -444,23 +452,31 @@ void TerminalRenderer::execute_command(const PaintCommand& cmd) {
                 // the rule the old byte-at-a-time version enforced by keeping
                 // only `0x20..0x7e`; it is still enforced, one character at a
                 // time instead of one byte (Phase 241).
-                if (is_forbidden_in_terminal(base)) base = 0xFFFD;
-                std::string cluster = utf8_encode(base);
+                if (is_forbidden_in_terminal(first)) first = 0xFFFD;
+                if (is_regional_indicator(first)) ++regional_indicator_run;
+                else regional_indicator_run = 0;
+                uint32_t previous = first;
+                std::string cluster = utf8_encode(first);
                 at += lead;
-                // Everything that joins this character joins its cell.
+                // Everything that joins this character joins its cell. GB12
+                // and GB13 pair regional indicators according to the parity of
+                // their uninterrupted run: RI RI / RI RI, never one unlimited
+                // cluster. The run survives a boundary between pairs so the
+                // third and fourth indicators pair with each other.
                 while (at < arg.text.size()) {
                     uint32_t next = 0;
                     const size_t size = decode_cluster_codepoint(arg.text, at, next);
                     if (is_forbidden_in_terminal(next)) break;  // a control byte ends the cluster
-                    if (!extends_cluster(base, next)) break;
+                    const bool regional_pair = is_regional_indicator(previous) &&
+                        is_regional_indicator(next) && (regional_indicator_run % 2 == 1);
+                    if (!regional_pair && !extends_cluster(previous, next)) break;
                     cluster.append(utf8_encode(next));
-                    // A joiner makes the character after it part of the cluster,
-                    // but the base for the *next* decision is that character.
-                    if (next != 0x200D) base = next;
+                    if (is_regional_indicator(next)) ++regional_indicator_run;
+                    else regional_indicator_run = 0;
+                    previous = next;
                     at += size;
-                    if (next == 0x200D) base = 0x200D;
                 }
-                const int width = cluster_columns(base == 0x200D ? cluster.front() : base);
+                const int width = cluster_width(cluster);
                 // A character is drawn whole or not at all. A two-column
                 // character that starts in the last column has nowhere for its
                 // second half, and writing it there would push the rest of the
@@ -522,7 +538,16 @@ void TerminalRenderer::draw_focus_ring(const Rect& rect, Color color) {
 int TerminalRenderer::cluster_width(const std::string& cluster) {
     if (cluster.empty()) return 1;
     uint32_t base = 0;
-    decode_cluster_codepoint(cluster, 0, base);
+    size_t at = decode_cluster_codepoint(cluster, 0, base);
+    // Regional indicators are narrow in isolation, but GB12/GB13 turn a pair
+    // into a flag emoji and terminals give that completed grapheme two columns.
+    // The parser only puts two adjacent RIs in one cluster; checking the pair
+    // here also makes the public width rule answer independently of the parser.
+    if (is_regional_indicator(base) && at < cluster.size()) {
+        uint32_t second = 0;
+        decode_cluster_codepoint(cluster, at, second);
+        if (is_regional_indicator(second)) return 2;
+    }
     // A cluster whose first code point is a mark takes no columns of its own;
     // one that starts with a joiner is malformed and still draws something.
     if (base == 0x200D) return 0;

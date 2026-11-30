@@ -542,12 +542,15 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
     // mapping. The question is the pure one — `owns_place` has no
     // consequences, while applying a descriptor can unmap the place, and it
     // was being applied twice: once here as a question and once below.
-    // ArraySetLength (§10.4.2.4). A `length` given as a value must be a valid
-    // array length, and a negative one is a RangeError before any attribute is
-    // looked at (finding 253).
+    // ArraySetLength (§10.4.2.4). ToUint32(value) must equal a fresh
+    // ToNumber(value), or a RangeError precedes the current attribute check
+    // (findings 253 and 587).
     if (array_length && value.present) {
+        // ArraySetLength deliberately converts the original value twice:
+        // ToUint32 first, then a separate ToNumber (observable for objects).
+        const uint32_t uint_length = js_to_uint32(js_to_number(value.value));
         const double asked = js_to_number(value.value);
-        if (!(asked >= 0) || asked != std::floor(asked) || asked > 4294967295.0) {
+        if (asked != static_cast<double>(uint_length)) {
             js_throw_range_error("Invalid array length");
         }
         // §10.4.2.4 step 3.b, which this path did not have (Phase 428): a
@@ -1896,6 +1899,19 @@ void install_object_builtins(JsIntrinsics& realm) {
         // `""` when it was made with the empty string.
         return this_symbol().symbol_description();
     });
+    {
+        // §20.4.3.4 Symbol.prototype[Symbol.toPrimitive]: returns the
+        // wrapped Symbol, whether `this` is a primitive Symbol or a Symbol
+        // object, else throws TypeError with the specified message.
+        auto& entry = realm.symbol_proto->properties.entry("@@toPrimitive");
+        entry.second = js_make_method("[Symbol.toPrimitive]", 1, [](Args) -> JsValue {
+            const JsValue& me = JsValue::current_this();
+            if (me.type == JsType::Symbol) return me;
+            if (const JsValue* inner = js_wrapped_primitive(me); inner && inner->type == JsType::Symbol) return *inner;
+            js_throw_type_error("Symbol.prototype [ @@toPrimitive ] requires that 'this' be a Symbol");
+        });
+        entry.flags = PropertyMap::Configurable; // non-writable, non-enumerable, configurable
+    }
     realm.add_global("Symbol", symbol_ctor);
 
     // ---- Reflect ----------------------------------------------------------

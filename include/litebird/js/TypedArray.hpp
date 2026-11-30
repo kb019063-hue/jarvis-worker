@@ -37,6 +37,10 @@ void install_text_codec_builtins(JsEnvironment& global);
 /// (even if its backing buffer is detached or the view is out of bounds).
 bool is_buffer_source(const JsValue& value);
 
+/// If value is a typed array, give its live length for Array Iterator next;
+/// throw on detached or out-of-bounds views. False for all other objects.
+bool typed_array_iteration_length(const JsValue& value, std::size_t& length);
+
 /// The bytes of an `ArrayBuffer`, any typed-array view, or a `DataView`, copied
 /// out: the whole buffer for a buffer, and the view's live window of it for a
 /// view. False when `value` is none of these, or when the buffer has been

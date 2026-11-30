@@ -1,6 +1,7 @@
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/JsBuiltins.hpp"
+#include "litebird/js/TypedArray.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Generator.hpp"
 #include "litebird/js/Heap.hpp"
@@ -1147,10 +1148,164 @@ private:
             return true;
         }
 
-        // Only ordinary data objects and arrays are safe to materialize in a
-        // different agent. A DOM wrapper, an exotic, or a native internal
-        // payload would otherwise retain source-agent state behind the packet.
         const bool array = cell->is_array;
+
+        // --- the keyed collections (a WeakMap and a WeakSet are not here:
+        // is_keyed_collection deliberately leaves them out) ----------------
+        bool entries = false;
+        if (!array && is_keyed_collection(value, entries)) {
+            if (!reserve_node(index)) return false;
+            m_seen.emplace(value.identity(), index);
+            m_out.nodes[index].kind = entries ? JsStructuredClone::Kind::Map
+                                              : JsStructuredClone::Kind::Set;
+            // The node is registered before its entries are written, so a
+            // collection that holds itself clones like anything else.
+            std::vector<std::pair<JsValue, JsValue>> items;
+            collection_entries(value, entries, items);
+            for (const auto& [key, item] : items) {
+                std::size_t key_index = 0, item_index = 0;
+                if (!write(key, key_index) || !write(item, item_index)) return false;
+                if (entries) m_out.nodes[index].entries.emplace_back(key_index, item_index);
+                else m_out.nodes[index].values.push_back(item_index);
+            }
+            return true;
+        }
+
+        // --- a regular expression: source and canonical flags; the clone's
+        // `lastIndex` is 0, as HTML §2.7.6.9 makes it ----------------------
+        if (!array && cell->klass == ObjectClass::RegExp) {
+            std::string source, flags;
+            if (!js_regexp_source_and_flags(value, source, flags)) {
+                m_error = "A RegExp could not be cloned.";
+                return false;
+            }
+            if (!reserve_node(index)) return false;
+            m_seen.emplace(value.identity(), index);
+            m_out.nodes[index].kind = JsStructuredClone::Kind::RegExp;
+            m_out.nodes[index].string = std::move(source);
+            m_out.nodes[index].string2 = std::move(flags);
+            return true;
+        }
+
+        // --- a Date: the time value; the clone is of this realm -----------
+        if (!array && cell->klass == ObjectClass::Date) {
+            if (!cell->internal) {
+                m_error = "A Date could not be cloned.";
+                return false;
+            }
+            if (!reserve_node(index)) return false;
+            m_seen.emplace(value.identity(), index);
+            m_out.nodes[index].kind = JsStructuredClone::Kind::Date;
+            m_out.nodes[index].number = *std::static_pointer_cast<double>(cell->internal);
+            return true;
+        }
+
+        // --- an Error -------------------------------------------------------
+        // §2.7.4 step 18: the kind is the name `Get` reads, and only the
+        // seven standard names select a prototype — an own `name` of
+        // "RangeError" on a plain Error clones as a RangeError, and an
+        // AggregateError, whose name is none of the seven, clones as an
+        // Error. The record carries the own `message` (when there is one)
+        // and, as accompanying data, an own `cause`: everything else an
+        // error owns — an own `name`, a script's extra, AggregateError's
+        // `errors` list, which the spec only asks a user agent to attach and
+        // Node v22.22.3 does not — stays behind.
+        if (!array && cell->klass == ObjectClass::Error) {
+            // In JsErrorKind's own order, which is what `error_protos` is
+            // indexed by on the reading side.
+            static const char* const kErrorNames[] = {
+                "Error", "TypeError", "RangeError", "SyntaxError",
+                "ReferenceError", "EvalError", "URIError",
+            };
+            int kind = 0;
+            const JsValue name_value = value.get_property("name");
+            if (name_value.type == JsType::String) {
+                const std::string& name = name_value.string_val.str();
+                for (int i = 0; i < 7; ++i) {
+                    if (name == kErrorNames[i]) {
+                        kind = i;
+                        break;
+                    }
+                }
+            }
+            if (!reserve_node(index)) return false;
+            m_seen.emplace(value.identity(), index);
+            m_out.nodes[index].kind = JsStructuredClone::Kind::Error;
+            m_out.nodes[index].aux = kind;
+            for (const std::string& key : value.own_keys(/*include_non_enumerable=*/true)) {
+                if (key != "message" && key != "cause") continue;
+                if (key == "message") {
+                    // The step reads a data descriptor: an own accessor named
+                    // `message` is not one, and stays behind.
+                    const auto entry = cell->properties.find("message");
+                    if (entry != cell->properties.end() && (entry->flags & PropertyMap::Accessor)) continue;
+                    const JsValue property = value.get_property("message");
+                    std::size_t child = 0;
+                    if (!write(JsValue::make_string(js_to_string(property)), child)) return false;
+                    m_out.nodes[index].properties.emplace_back(key, child);
+                    continue;
+                }
+                const JsValue property = value.get_property(key);
+                std::size_t child = 0;
+                if (!write(property, child)) return false;
+                m_out.nodes[index].properties.emplace_back(key, child);
+            }
+            return true;
+        }
+        if (!array && cell->klass == ObjectClass::DOMException) {
+            const JsValue name = value.get_property("name");
+            const JsValue message = value.get_property("message");
+            if (!reserve_node(index)) return false;
+            m_seen.emplace(value.identity(), index);
+            m_out.nodes[index].kind = JsStructuredClone::Kind::DOMException;
+            m_out.nodes[index].string = name.type == JsType::String ? name.string_val.str() : std::string();
+            m_out.nodes[index].string2 = message.type == JsType::String ? message.string_val.str() : std::string();
+            return true;
+        }
+
+        // --- the byte-carrying types --------------------------------------
+        // A view is written with the node its buffer writes to, so two views
+        // over one buffer arrive over the one cloned buffer (Phase 252's
+        // shape). A detached buffer has no bytes to copy and is refused, as
+        // the standard's structured clone refuses it.
+        if (!array) {
+            BufferViewInfo info;
+            if (buffer_view_info(value, info)) {
+                if (info.kind == 1) {
+                    std::string bytes;
+                    if (!typed_array_bytes(value, bytes)) {
+                        m_error = "a detached ArrayBuffer could not be cloned.";
+                        return false;
+                    }
+                    if (!reserve_node(index)) return false;
+                    m_seen.emplace(value.identity(), index);
+                    m_out.nodes[index].kind = JsStructuredClone::Kind::ArrayBuffer;
+                    m_out.nodes[index].string = std::move(bytes);
+                    return true;
+                }
+                if (!reserve_node(index)) return false;
+                m_seen.emplace(value.identity(), index);
+                const JsValue source_buffer = value.get_property("buffer");
+                std::size_t buffer_index = 0;
+                if (!write(source_buffer, buffer_index)) return false;
+                m_out.nodes[index].ref = buffer_index;
+                if (info.kind == 2) {
+                    m_out.nodes[index].kind = JsStructuredClone::Kind::TypedArray;
+                    m_out.nodes[index].aux = info.element_type;
+                    m_out.nodes[index].length_tracking = info.length_tracking;
+                } else {
+                    m_out.nodes[index].kind = JsStructuredClone::Kind::DataView;
+                }
+                m_out.nodes[index].aux2 = info.byte_offset;
+                m_out.nodes[index].aux3 = info.byte_length;
+                return true;
+            }
+        }
+
+        // Only ordinary data objects and arrays are safe to materialize in a
+        // different agent beyond the kinds above. A DOM wrapper, an exotic,
+        // or a native internal payload would otherwise retain source-agent
+        // state behind the packet.
         if ((!array && cell->klass != ObjectClass::Plain) || cell->exotic || cell->dom_node ||
             cell->internal || cell->trace_extra || cell->lookup_fallback || cell->assign_hook) {
             return unsupported(value);
@@ -1224,25 +1379,118 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
             case JsStructuredClone::Kind::String: values[i] = JsValue::make_string(node.string); break;
             case JsStructuredClone::Kind::Object: values[i] = JsValue::make_object(); break;
             case JsStructuredClone::Kind::Array: values[i] = JsValue::make_array(); break;
+            case JsStructuredClone::Kind::Map: values[i] = make_collection_copy(true, {}); break;
+            case JsStructuredClone::Kind::Set: values[i] = make_collection_copy(false, {}); break;
+            case JsStructuredClone::Kind::RegExp: values[i] = js_regexp_create(node.string, node.string2); break;
+            case JsStructuredClone::Kind::Date: {
+                JsObject* cell = Heap::default_heap().allocate_object();
+                cell->prototype = JsIntrinsics::get().date_proto;
+                cell->klass = ObjectClass::Date;
+                cell->internal = std::make_shared<double>(node.number);
+                values[i] = JsValue::make_object(cell);
+                break;
+            }
+            case JsStructuredClone::Kind::Error: {
+                // Made the way the constructor makes it: the prototype of the
+                // kind, the [[ErrorData]] slot, and nothing own — the
+                // properties arrive in the second pass, `message` and `cause`
+                // as non-enumerable as the constructor defines them. The
+                // writer has already folded every name the seven kinds do not
+                // carry (an AggregateError among them) to Error, so `aux` is
+                // always one of the seven here.
+                if (node.aux < 0 || node.aux > 6) return JsValue::make_undefined();
+                JsObject* cell = Heap::default_heap().allocate_object();
+                cell->prototype = JsIntrinsics::get().error_protos[node.aux];
+                cell->klass = ObjectClass::Error;
+                values[i] = JsValue::make_object(cell);
+                break;
+            }
+            case JsStructuredClone::Kind::DOMException:
+                values[i] = dom::make_dom_exception(dom::current_realm(), node.string, node.string2);
+                break;
+            case JsStructuredClone::Kind::ArrayBuffer:
+                values[i] = array_buffer_from_bytes(node.string);
+                break;
+            // A view is built over its buffer in the second pass, because the
+            // writer registers the view's node before the buffer's: the
+            // buffer may sit at any index after this one.
+            case JsStructuredClone::Kind::TypedArray:
+            case JsStructuredClone::Kind::DataView:
+                break;
         }
+    }
+
+    // Views first: a node that holds one — an object's property, an array's
+    // element, a Map's entry — reads the view's value, and the writer
+    // registers the view's node before the buffer's, so the buffer may sit
+    // at any index after it. Nothing a view needs sits after this loop, so
+    // one pass is enough.
+    for (std::size_t i = 0; i < clone.nodes.size(); ++i) {
+        const auto& node = clone.nodes[i];
+        if (node.kind != JsStructuredClone::Kind::TypedArray &&
+            node.kind != JsStructuredClone::Kind::DataView) continue;
+        // The node the view points at must be the buffer the writer wrote
+        // for it; the buffer itself is always a live one, made from the
+        // bytes the packet carries, so a detached buffer cannot arrive.
+        if (!clone_index_valid(clone, node.ref) ||
+            clone.nodes[node.ref].kind != JsStructuredClone::Kind::ArrayBuffer) {
+            return JsValue::make_undefined();
+        }
+        const JsValue& buffer = values[node.ref];
+        if (!buffer.is_object_like() || !buffer.object_val ||
+            node.aux < 0 || node.aux > 7) {
+            return JsValue::make_undefined();
+        }
+        values[i] = node.kind == JsStructuredClone::Kind::TypedArray
+            ? typed_array_view_over(node.aux, buffer, node.aux2, node.aux3, node.length_tracking)
+            : data_view_over(buffer, node.aux2, node.aux3);
     }
 
     for (std::size_t i = 0; i < clone.nodes.size(); ++i) {
         const auto& node = clone.nodes[i];
-        if (node.kind != JsStructuredClone::Kind::Object && node.kind != JsStructuredClone::Kind::Array) continue;
-        JsObject* destination = values[i].object_val;
-        if (!destination) return JsValue::make_undefined();
-        if (node.kind == JsStructuredClone::Kind::Array) {
-            for (std::size_t child : node.elements) {
-                if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
-                destination->array_elements.push_back(values[child]);
+        if (node.kind == JsStructuredClone::Kind::Object || node.kind == JsStructuredClone::Kind::Array) {
+            JsObject* destination = values[i].object_val;
+            if (!destination) return JsValue::make_undefined();
+            if (node.kind == JsStructuredClone::Kind::Array) {
+                for (std::size_t child : node.elements) {
+                    if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
+                    destination->array_elements.push_back(values[child]);
+                }
             }
+            for (const auto& [key, child] : node.properties) {
+                if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
+                // Defining, rather than assigning, prevents a cloned "__proto__"
+                // key or an inherited setter from changing the new object's shape.
+                values[i].define_property(key, values[child], PropertyMap::Default);
+            }
+            continue;
         }
-        for (const auto& [key, child] : node.properties) {
-            if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
-            // Defining, rather than assigning, prevents a cloned "__proto__"
-            // key or an inherited setter from changing the new object's shape.
-            values[i].define_property(key, values[child], PropertyMap::Default);
+        if (node.kind == JsStructuredClone::Kind::Map || node.kind == JsStructuredClone::Kind::Set) {
+            for (const auto& [key_index, value_index] : node.entries) {
+                if (!clone_index_valid(clone, key_index) || !clone_index_valid(clone, value_index))
+                    return JsValue::make_undefined();
+                add_collection_copy_entry(values[i], values[key_index], values[value_index]);
+            }
+            for (std::size_t child : node.values) {
+                if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
+                // A Set's entry is its key: add_collection_copy_entry stores
+                // the key when the collection has no values.
+                add_collection_copy_entry(values[i], values[child], values[child]);
+            }
+            continue;
+        }
+        if (node.kind == JsStructuredClone::Kind::Error) {
+            for (const auto& [key, child] : node.properties) {
+                if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
+                // The constructor's own non-enumerables stay non-enumerable:
+                // `message` and `cause` (§2.7.7 step 22's messageDesc, and
+                // the accompanying data V8 attaches the same way). Nothing
+                // else is carried.
+                const bool constructor_own = key == "message" || key == "cause";
+                values[i].define_property(key, values[child],
+                                          constructor_own ? PropertyMap::Hidden : PropertyMap::Default);
+            }
+            continue;
         }
     }
     return values[clone.root];

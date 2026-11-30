@@ -6,17 +6,19 @@
 
 **Phase 276 (finding 280) took the first of the open items away, because it was not true:** the row said `TextDecoder` had no `stream` option -- so did the header of `src/js/TextCodec.cpp` -- and it has had one since Phase 163, with the partial bytes held in `DecoderState::stream_bytes`: a three-byte character split across two chunks answers `""` then `"€"`, a truncated tail flushes to `U+FFFD`, and `fatal` holds mid-stream and throws only at the flush, all four identical to Node v22.22.3. `make verify-text-codec` (`tools/conformance/verify_text_codec.py`, new) now runs 27 cases of both codecs against Node and requires the same answers, so this cannot drift into prose again. It found one real defect on its first run: `new TextDecoder().decode.length` answered **1** where the Encoding Standard's table and Node both say **0** (the argument is optional), now fixed.
 
-**Still open:** `TextEncoder` gains nothing from a `stream` option (`encode()` answers UTF-8 only, where a lone surrogate is always `U+FFFD`, and Node has none either); the `<meta charset>` prescan is still one pass over the first 1,024 bytes; `TextDecoderStream`/`TextEncoderStream` exist in neither scope and need `ReadableStream`/`WritableStream`/`TransformStream`, none of which this engine has, so they are a Streams phase and not a codec one.
+**Phase 636** ([`docs/phases/636-html-meta-charset-prescan-boundary.md`](../phases/636-html-meta-charset-prescan-boundary.md), [finding 636](../findings/636-html-meta-charset-prescan-accepted-a-truncated-value.md)) fixes the boundary case in that prescan: when the 1,024-byte window ends inside a quoted or unquoted `charset` attribute value, the incomplete value is not accepted as a declaration. The 1,024-byte limit itself is the standard's limit, not an open gap.
+
+**Still open:** `TextEncoder` gains nothing from a `stream` option (`encode()` answers UTF-8 only, where a lone surrogate is always `U+FFFD`, and Node has none either); the document loader buffers complete responses, so the HTML prescan cannot resume across streamed network chunks; `TextDecoderStream`/`TextEncoderStream` exist in neither scope and need `ReadableStream`/`WritableStream`/`TransformStream`, none of which this engine has, so they are a Streams phase and not a codec one.
 
 **Phase 463** ([`docs/phases/463-codecs-in-module-and-nested-workers.md`](docs/phases/463-codecs-in-module-and-nested-workers.md), finding 463) closes the remaining realm-coverage gap: a module worker and its nested classic child each perform a UTF-8 `TextEncoder`/`TextDecoder` round trip and send the result through `postMessage` to the page. No engine source change was needed; each worker receives the codecs from its own interpreter setup.
 
 ## Files
 
-`src/js/TextCodec.cpp`, `src/net/TextEncoding.cpp`, `include/litebird/net/TextEncoding.hpp`
+`src/js/TextCodec.cpp`, `src/html/HtmlParser.cpp`, `include/litebird/html/HtmlParser.hpp`, `src/net/TextEncoding.cpp`, `include/litebird/net/TextEncoding.hpp`, `tests/suites/636-html-meta-charset-prescan.cpp`
 
 ## Described in
 
-`docs/phases/110-the-other-way-through-the-encoding-tables.md`, `docs/findings/116-a-decoder-is-not-an-encoder.md`, `docs/phases/127-textdecoder-and-textencoder-reach-script.md`, `docs/phases/163-textdecoder-in-pieces.md`, `docs/findings/168-a-decoder-could-not-be-fed.md`, `docs/phases/194-the-byte-order-mark-belongs-to-a-utf-decoder.md`, `docs/findings/198-the-bom-was-a-byte-prefix.md`, `docs/phases/206-the-codecs-inside-a-worker-scope.md`, `docs/findings/210-the-worker-case-was-unasserted.md`, ARCHITECTURE.md Phase 47, section 5; AUDIT.md, finding 53
+`docs/phases/110-the-other-way-through-the-encoding-tables.md`, `docs/findings/116-a-decoder-is-not-an-encoder.md`, `docs/phases/127-textdecoder-and-textencoder-reach-script.md`, `docs/phases/163-textdecoder-in-pieces.md`, `docs/findings/168-a-decoder-could-not-be-fed.md`, `docs/phases/194-the-byte-order-mark-belongs-to-a-utf-decoder.md`, `docs/findings/198-the-bom-was-a-byte-prefix.md`, `docs/phases/206-the-codecs-inside-a-worker-scope.md`, `docs/findings/210-the-worker-case-was-unasserted.md`, [`docs/phases/636-html-meta-charset-prescan-boundary.md`](../phases/636-html-meta-charset-prescan-boundary.md), [`docs/findings/636-html-meta-charset-prescan-accepted-a-truncated-value.md`](../findings/636-html-meta-charset-prescan-accepted-a-truncated-value.md), ARCHITECTURE.md Phase 47, section 5; AUDIT.md, finding 53
 
 ## Note
 

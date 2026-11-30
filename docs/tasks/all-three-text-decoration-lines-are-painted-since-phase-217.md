@@ -4,7 +4,9 @@
 
 **Phase 611** ([`docs/phases/611-text-decoration-style-colour-thickness.md`](docs/phases/611-text-decoration-style-colour-thickness.md), finding 611) reads `text-decoration-line`, `-style`, `-color` and `-thickness`, and the shorthand's full grammar, and paints each line in the style, colour and thickness the element computed.
 
-**Still open:** `text-underline-position`/`-offset` are unparsed; `inherit` is not taken from the parent for the decoration longhands; decoration does not propagate from a block to inline descendants; adjacent fragments of one line get separate rectangles rather than a merged one; `wavy` is sampled, not curved.
+**Phase 633** ([`docs/phases/633-text-decoration-inherit.md`](docs/phases/633-text-decoration-inherit.md), finding 633) takes `inherit` from the parent for the decoration longhands and the shorthand.
+
+**Still open:** `text-underline-position`/`-offset` are unparsed; decoration does not propagate from a block to inline descendants; adjacent fragments of one line get separate rectangles rather than a merged one; `wavy` is sampled, not curved.
 
 ## Files
 

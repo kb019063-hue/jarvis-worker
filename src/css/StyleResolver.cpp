@@ -3590,10 +3590,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         }
     } else if (prop == "text-decoration") {
         // The shorthand resets every longhand it does not give, so `initial`
-        // and `unset` reset them all; `inherit` is not taken from the parent
-        // here (the decoration longhands are not inherited, and this cascade
-        // has no parent to read: see the decoration row of AGENTS.md).
-        if (val_lower == "initial" || val_lower == "unset") {
+        // and `unset` reset them all. `inherit` takes every longhand from the
+        // parent (CSS-wide keywords, CSS Cascade 4 §7.3).
+        if (val_lower == "inherit") {
+            if (m_inherit_parent) style.copy_text_decoration_from(*m_inherit_parent);
+        } else if (val_lower == "initial" || val_lower == "unset") {
             style.text_decoration = TextDecoration::None;
             style.text_decoration_style = TextDecorationStyle::Solid;
             style.text_decoration_color_set = false;
@@ -3604,22 +3605,32 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             apply_text_decoration_shorthand(style, val);
         }
     } else if (prop == "text-decoration-line") {
-        if (val_lower == "initial" || val_lower == "unset") {
+        if (val_lower == "inherit") {
+            if (m_inherit_parent) style.text_decoration = m_inherit_parent->text_decoration;
+        } else if (val_lower == "initial" || val_lower == "unset") {
             style.text_decoration = TextDecoration::None;
-        } else if (val_lower != "inherit") {
+        } else {
             parse_text_decoration(val_lower, style.text_decoration);
         }
     } else if (prop == "text-decoration-style") {
-        if (val_lower == "initial" || val_lower == "unset") {
+        if (val_lower == "inherit") {
+            if (m_inherit_parent) style.text_decoration_style = m_inherit_parent->text_decoration_style;
+        } else if (val_lower == "initial" || val_lower == "unset") {
             style.text_decoration_style = TextDecorationStyle::Solid;
-        } else if (val_lower != "inherit") {
+        } else {
             parse_text_decoration_style(val_lower, style.text_decoration_style);
         }
     } else if (prop == "text-decoration-color") {
-        if (val_lower == "initial" || val_lower == "unset" || val_lower == "currentcolor") {
+        if (val_lower == "inherit") {
+            // The parent's colour, or its `currentcolor` (which resolves at paint time).
+            if (m_inherit_parent) {
+                style.text_decoration_color_set = m_inherit_parent->text_decoration_color_set;
+                style.text_decoration_color = m_inherit_parent->text_decoration_color;
+            }
+        } else if (val_lower == "initial" || val_lower == "unset" || val_lower == "currentcolor") {
             style.text_decoration_color_set = false;
             style.text_decoration_color = Color{};
-        } else if (val_lower != "inherit") {
+        } else {
             Color parsed;
             if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
                 style.text_decoration_color_set = true;
@@ -3627,10 +3638,15 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             }
         }
     } else if (prop == "text-decoration-thickness") {
-        if (val_lower == "initial" || val_lower == "unset") {
+        if (val_lower == "inherit") {
+            if (m_inherit_parent) {
+                style.text_decoration_thickness_kind = m_inherit_parent->text_decoration_thickness_kind;
+                style.text_decoration_thickness = m_inherit_parent->text_decoration_thickness;
+            }
+        } else if (val_lower == "initial" || val_lower == "unset") {
             style.text_decoration_thickness_kind = TextDecorationThickness::Auto;
             style.text_decoration_thickness = 0.0f;
-        } else if (val_lower != "inherit") {
+        } else {
             TextDecorationThickness kind;
             float value = 0.0f;
             if (parse_decoration_thickness(val, kind, value)) {
@@ -4262,6 +4278,14 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
 ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
                                                  const ComputedStyle& base) const {
     ComputedStyle style = base;
+    // `inherit` on a generated box takes the element's own value.
+    const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    m_inherit_parent = &base;
+    struct RestoreInheritParent {
+        const StyleResolver* self;
+        const ComputedStyle* saved;
+        ~RestoreInheritParent() { self->m_inherit_parent = saved; }
+    } restore_inherit_parent{this, saved_inherit_parent};
     // The generated box inherits everything from the element it belongs to and
     // starts as an inline box with no content of its own. `content` is set only
     // by the rules that name this pseudo-element.
@@ -4367,6 +4391,16 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             }
         }
     }
+
+    // `inherit` takes its value from the parent. Restored on every return, since
+    // the ancestor walk above recurses into this function.
+    const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    m_inherit_parent = parent_style;
+    struct RestoreInheritParent {
+        const StyleResolver* self;
+        const ComputedStyle* saved;
+        ~RestoreInheritParent() { self->m_inherit_parent = saved; }
+    } restore_inherit_parent{this, saved_inherit_parent};
 
     ComputedStyle style;
     // HTML rendering default, not an unconditional layout-tree exclusion:

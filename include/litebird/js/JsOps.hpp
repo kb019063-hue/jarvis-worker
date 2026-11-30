@@ -375,10 +375,9 @@ struct JsStructuredClone {
                                        // AggregateError); TypedArray element
                                        // type
         std::size_t ref{0};            // TypedArray/DataView: the buffer node
-        std::size_t aux2{0};           // TypedArray/DataView byte offset
+        std::size_t aux2{0};           // Array length; TypedArray/DataView byte offset
         std::size_t aux3{0};           // TypedArray/DataView byte length
         bool length_tracking{false};   // TypedArray
-        std::vector<std::size_t> elements;  // Array
         std::vector<std::pair<std::string, std::size_t>> properties;  // Object, Error
         std::vector<std::pair<std::size_t, std::size_t>> entries;     // Map
         std::vector<std::size_t> values;                              // Set
@@ -447,7 +446,8 @@ struct JsIntrinsics {
     JsObject* set_iterator_proto{nullptr};
     JsObject* string_iterator_proto{nullptr};
     JsObject* regexp_string_iterator_proto{nullptr};
-    JsObject* dom_iterator_proto{nullptr};
+    JsObject* url_search_params_iterator_proto{nullptr};
+    JsObject* form_data_iterator_proto{nullptr};
     JsObject* regexp_proto{nullptr};
     JsObject* date_proto{nullptr};
     JsObject* map_proto{nullptr};

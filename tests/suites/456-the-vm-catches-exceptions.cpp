@@ -35,9 +35,8 @@ TEST(the_bytecode_vm_catches_exceptions) {
     agree("function f(){try{throw 1}catch(e){return e}}try{throw f()}catch(e){e+1}", "2");
     agree("var it={};it[Symbol.iterator]=function(){throw 'iter'};try{var [x]=it}catch(e){e}", "iter");
     agree("function f(){try{}finally{return 2}}f()", "2");
-    // Control-flow unwinding and closures in catch remain refused.
-    for (const char* source : {"while(true){try{throw 1}catch(e){break}}",
-                               "try{throw 3}catch(e){function f(){return e}f()}"}) {
+    // Closures in catch remain refused.
+    for (const char* source : {"try{throw 3}catch(e){function f(){return e}f()}"}) {
         TestPage page;
         bool refused = false;
         try { page.js.eval_bytecode(source); }

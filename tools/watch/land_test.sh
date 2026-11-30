@@ -79,7 +79,9 @@ case "${a[0]:-} ${a[1]:-}" in
     new="$(git -C "$W/origin.git" commit-tree "$(echo "$out" | head -1)" -p refs/heads/main -p "$head" -F "$body")" || exit 1
     git -C "$W/origin.git" update-ref refs/heads/main "$new"
     jq '.state = "MERGED"' "$W/pr$n.json" > "$W/pr$n.new" && mv "$W/pr$n.new" "$W/pr$n.json"
-    echo "$n" >> "$W/merged" ;;
+    echo "$n" >> "$W/merged"
+    # A merge that GitHub made and answered with an error (30 November 2026).
+    if grep -qx "$n" "$W/garble" 2>/dev/null; then echo 'non-200 OK status code: 502 Bad Gateway body: "<html>"' >&2; exit 1; fi ;;
   "api "*)
     case "${a[1]}" in
       */commits/*/check-runs*)
@@ -215,6 +217,16 @@ same "...and what is merged is the head as it is now" "$(git -C "$W/origin.git" 
 world && echo 8 > "$W/refuse"
 try "GitHub refuses the second merge after it said yes: it stops there and says so; main has #7 alone, a tree no run passed on" 4 \
     "STOP: gh pr merge 8 failed" "7" another
+
+# GitHub merges the first and answers "502 Bad Gateway" to the command that
+# asked. On 30 November 2026 `land` stopped there, as for a refusal, with #630
+# on main and #634 not: the lot was landed by hand, the second merge with the
+# text `land` had written for it. It asks what became of the pull request.
+world && echo 7 > "$W/garble"
+try "GitHub merges the first and answers an error: it asks, finds it merged at that head, and goes on" 0 \
+    "answered an error" "7 8" lot
+world && echo 8 > "$W/garble"
+try "...the same of the last one: the lot is on main, and it says so" 0 "answered an error" "7 8" lot
 
 # The end of a watch: `endcheck N` of the watch's own pull request, #9 here.
 endtry() {  # endtry "what the case is" STATUS "words in what it printed"

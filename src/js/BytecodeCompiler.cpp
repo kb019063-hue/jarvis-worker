@@ -42,6 +42,24 @@ static bool supported_catch_pattern(const Pattern& pattern) {
     return true;
 }
 
+// This narrow nested-shadow slice has no expressions in the binding pattern
+// and no identifier references in its source. It therefore cannot read the
+// shadow before initialization; iterator callbacks still run and close as for
+// every other array binding. Holes, rest and defaults are not admitted here.
+static bool safe_single_array_shadow(const Pattern& pattern, const Expr* init) {
+    if (pattern.kind != Pattern::Kind::Array || pattern.elements.size() != 1)
+        return false;
+    const auto& element = pattern.elements.front();
+    if (!element.target || element.target->kind != Pattern::Kind::Identifier ||
+        element.rest || element.default_value)
+        return false;
+    const auto* array = dynamic_cast<const ArrayLiteralExpr*>(init);
+    // OpNewArray's element-count operand is one byte.
+    if (!array || array->elements.size() > 255) return false;
+    return std::all_of(array->elements.begin(), array->elements.end(),
+                       [](const auto& item) { return dynamic_cast<const LiteralExpr*>(item.get()) != nullptr; });
+}
+
 BytecodeCompiler::BytecodeCompiler(std::shared_ptr<BytecodeFunction> function)
     : m_function(function ? function : std::make_shared<BytecodeFunction>("__main__", 0)) {
     // Slot 0 is reserved for function/closure receiver or stack alignment
@@ -389,18 +407,19 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     for (size_t i = 0; i < m_array_catch_names.size(); ++i) {
                         if (name != m_array_catch_names[i]) continue;
                         // The VM has no TDZ. Admit only a single `let` name
-                        // declared as the first statement of a nested block,
-                        // with no initializer or a side-effect-free literal.
-                        // A same-level lexical declaration or any `var`
-                        // remains refused, as do more complex initializers.
+                        // declared first in a nested block: either an ordinary
+                        // binding with a literal or no initializer, or a
+                        // one-name array pattern fed a literal-only array.
+                        // Same-level, var and more complex forms stay refused.
                         const bool no_switch = !m_inlined_switch_depth &&
                             std::none_of(m_loops.begin(), m_loops.end(),
                                          [](const Loop& loop) { return loop.is_switch; });
                         const bool safe_shadow = var_decl->kind == JsDeclKind::Let && no_switch &&
                             m_scope_depth > m_array_catch_body_depths[i] &&
                             m_first_block_declaration == var_decl && var_decl->decls.size() == 1 &&
-                            declarator.target->kind == Pattern::Kind::Identifier &&
-                            (!declarator.init || dynamic_cast<const LiteralExpr*>(declarator.init.get()));
+                            ((declarator.target->kind == Pattern::Kind::Identifier &&
+                              (!declarator.init || dynamic_cast<const LiteralExpr*>(declarator.init.get()))) ||
+                             safe_single_array_shadow(*declarator.target, declarator.init.get()));
                         if (!safe_shadow)
                             throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");
                     }
@@ -440,13 +459,17 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // copy of the finalizer so a finalizer throw replaces the pending one.
         size_t finally_jump = 0;
         if (statement->finalizer) {
-            m_return_handlers.push_back({statement->finalizer.get(), m_locals.size(), m_scope_depth, m_loops.size()});
+            m_return_handlers.push_back({statement->finalizer.get(), m_locals.size(), m_scope_depth, m_loops.size(),
+                                         m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth,
+                                         m_array_catch_depth, m_array_catch_names, m_array_catch_body_depths});
             finally_jump = emit_jump(OpCode::OpTry);
             ++m_protected_depth;
         }
         if (statement->has_handler) {
             const size_t catch_jump = emit_jump(OpCode::OpTry);
-            m_return_handlers.push_back({nullptr, m_locals.size(), m_scope_depth, m_loops.size()});
+            m_return_handlers.push_back({nullptr, m_locals.size(), m_scope_depth, m_loops.size(),
+                                         m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth,
+                                         m_array_catch_depth, m_array_catch_names, m_array_catch_body_depths});
             ++m_protected_depth;
             compile_stmt(statement->block.get());
             --m_protected_depth;
@@ -521,7 +544,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // Assignment to a simple name and a var declaration both update the
         // existing local when there is one, otherwise the VM global.
         compile_binding(each->target->name, JsDeclKind::Var);
-        m_loops.push_back({loop_start, false, {}, {}, false, true, m_locals.size()});
+        m_loops.push_back({loop_start, false, {}, {}, false, true, m_locals.size(), false,
+                           m_protected_depth,
+                           m_is_function || has_empty_script_completion(each->body.get()),
+                           m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth, false});
         compile_stmt(each->body.get());
         for (size_t at : m_loops.back().continues) patch_back_jump(at, loop_start);
         auto breaks = std::move(m_loops.back().breaks);
@@ -541,7 +567,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         begin_scope();
         if (for_stmt->init) compile_stmt(for_stmt->init.get());
         size_t loop_start = m_function->chunk.code.size();
-        m_loops.push_back({loop_start, true, {}, {}});
+        m_loops.push_back({loop_start, true, {}, {}, false, false, m_locals.size(), false,
+                           m_protected_depth,
+                           m_is_function || has_empty_script_completion(for_stmt->body.get()),
+                           m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth, false});
         if (for_stmt->test) compile_expr(for_stmt->test.get());
         else emit_opcode(OpCode::OpTrue);
         size_t exit_jump = emit_jump(OpCode::OpJumpIfFalse);
@@ -564,14 +593,14 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // now: `continue` runs the update before the next test.
         for (size_t at : continues) patch_forward_jump(at, update_start);
         end_scope();
-        // The same order as in `while`: `break` must jump past the back edge,
-        // not to it.
+        // The same order as in `while`: `break` must jump past the exit's
+        // false-condition pop, not into it.
         const std::vector<size_t> breaks = std::move(m_loops.back().breaks);
         m_loops.pop_back();
         emit_loop(loop_start);
-        for (size_t at : breaks) patch_jump(at);
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
+        for (size_t at : breaks) patch_jump(at);
         end_scope();
     } else if (auto switch_stmt = dynamic_cast<const SwitchStmt*>(stmt)) {
         compile_switch(switch_stmt);
@@ -604,7 +633,8 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         size_t loop_start = m_function->chunk.code.size();
         m_loops.push_back({loop_start, false, {}, {}, false, false,
                            m_locals.size(), true, m_protected_depth,
-                           m_is_function || has_empty_script_completion(while_stmt->body.get())});
+                           m_is_function || has_empty_script_completion(while_stmt->body.get()),
+                           m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth, false});
         compile_expr(while_stmt->condition.get());
 
         size_t exit_jump = emit_jump(OpCode::OpJumpIfFalse);
@@ -636,7 +666,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // false. `OpJumpIfFalse` leaves it on the stack, so the exit path has
         // to discard it.
         size_t loop_start = m_function->chunk.code.size();
-        m_loops.push_back({loop_start, true, {}, {}});
+        m_loops.push_back({loop_start, true, {}, {}, false, false, m_locals.size(), false,
+                           m_protected_depth,
+                           m_is_function || has_empty_script_completion(do_stmt->body.get()),
+                           m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth, false});
         compile_stmt(do_stmt->body.get());
         // `continue` in a `do`/`while` goes to the test, which follows.
         const std::vector<size_t> do_continues = m_loops.back().continues;
@@ -654,23 +687,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         emit_byte(static_cast<uint8_t>(back & 0xFF));
         const std::vector<size_t> do_breaks = std::move(m_loops.back().breaks);
         m_loops.pop_back();
-        for (size_t at : do_breaks) patch_jump(at);
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
+        for (size_t at : do_breaks) patch_jump(at);
     } else if (auto break_stmt = dynamic_cast<const BreakStmt*>(stmt)) {
-        // A while entered under the same handlers can be left from a
-        // finalizer without removing a live handler or closing an iterator.
-        // A switch can have skipped case locals, including a switch removed
-        // from the current context while inlining a return's finalizer.
-        const bool no_switch = !m_inlined_switch_depth &&
-            std::none_of(m_loops.begin(), m_loops.end(),
-                         [](const Loop& loop) { return loop.is_switch; });
-        const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
-            m_inlined_finalizer_depth <= 1 && no_switch && !m_loops.empty() &&
-            m_loops.back().is_while && m_loops.back().script_completion_safe &&
-            m_loops.back().handler_depth == m_protected_depth;
-        if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
-            throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
         // ECMA-262 13.8. A labelled `break` is left to the tree-walker: labels
         // reach across statements, which this compiler has no table for, and
         // compiling an unlabelled jump for a labelled `break` would jump to
@@ -681,15 +701,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (m_loops.empty()) {
             throw std::runtime_error("`break` outside a loop or a switch is not supported by the bytecode compiler");
         }
-        // A jump out of a while or for-of body skips block epilogues;
-        // remove the locals those epilogues would otherwise have removed.
-        if (m_loops.back().is_for_of || m_loops.back().is_while) {
-            for (size_t i = m_loops.back().iteration_locals; i < m_locals.size(); ++i)
-                emit_opcode(OpCode::OpPop);
+        if (!can_jump_to_loop(m_loops.size() - 1, true)) {
+            throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
         }
-        // The jump's target is the loop's exit, which is not known yet; the
-        // loop patches it when its body has been compiled.
-        m_loops.back().breaks.push_back(emit_jump(OpCode::OpJump));
+        emit_loop_jump(m_loops.size() - 1, true);
     } else if (auto continue_stmt = dynamic_cast<const ContinueStmt*>(stmt)) {
         if (!continue_stmt->label.empty()) {
             throw std::runtime_error("A labelled continue is not supported by the bytecode compiler");
@@ -705,34 +720,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (target == static_cast<size_t>(-1)) {
             throw std::runtime_error("`continue` outside a loop is not supported by the bytecode compiler");
         }
-        // Switch cases may skip declarations, so their compile-time local
-        // count need not match the runtime stack, even outside this while.
-        const bool no_switch = !m_inlined_switch_depth &&
-            std::none_of(m_loops.begin(), m_loops.end(),
-                         [](const Loop& loop) { return loop.is_switch; });
-        const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
-            m_inlined_finalizer_depth <= 1 && no_switch && target + 1 == m_loops.size() &&
-            m_loops[target].is_while && m_loops[target].script_completion_safe &&
-            m_loops[target].handler_depth == m_protected_depth;
-        if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
+        if (!can_jump_to_loop(target, false)) {
             throw std::runtime_error("A jump from try, catch or finally is not supported by the bytecode compiler");
-        if (m_loops[target].is_for_of ||
-            (m_loops[target].is_while && target + 1 == m_loops.size())) {
-            for (size_t i = m_loops[target].iteration_locals; i < m_locals.size(); ++i)
-                emit_opcode(OpCode::OpPop);
         }
-        // To the loop's test (a `while`) or its update/test (a `for`, a
-        // `do`/`while`). Which way that is decides the opcode: OpLoop carries
-        // a distance backwards, OpJump one forwards, and the loop fills in
-        // whichever it emitted when it knows its target.
-        if (m_loops[target].continue_is_forward) {
-            m_loops[target].continues.push_back(emit_jump(OpCode::OpJump));
-        } else {
-            m_loops[target].continues.push_back(m_function->chunk.code.size());
-            emit_opcode(OpCode::OpLoop);
-            emit_byte(0xFF);
-            emit_byte(0xFF);
-        }
+        emit_loop_jump(target, false);
     } else if (auto ret_stmt = dynamic_cast<const ReturnStmt*>(stmt)) {
         // A catch body has already left its own handler. Active handlers and
         // loops both enclose the return: unwind them in lexical order, so a
@@ -758,14 +749,28 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             auto saved_loops = m_loops;
             const bool had_switch = std::any_of(saved_loops.begin(), saved_loops.end(),
                                                 [](const Loop& loop) { return loop.is_switch; });
+            const bool had_lexical_switch = std::any_of(
+                saved_loops.begin(), saved_loops.end(),
+                [](const Loop& loop) { return loop.is_switch && loop.has_case_lexicals; });
             const int saved_scope = m_scope_depth;
             const int saved_protected = m_protected_depth;
+            const int saved_finalizer = m_finalizer_depth;
+            const int saved_inlined_finalizer = m_inlined_finalizer_depth;
+            const int saved_inlined_switch = m_inlined_switch_depth;
+            const int saved_inlined_lexical_switch = m_inlined_lexical_switch_depth;
+            const int saved_catch = m_catch_depth;
+            const int saved_array_catch = m_array_catch_depth;
+            const auto saved_array_names = m_array_catch_names;
+            const auto saved_array_depths = m_array_catch_body_depths;
             for (size_t i = targets.size(); i-- > 0;) {
                 const ReturnHandler& target = targets[i];
                 // Loops entered after this handler are exited before it. A
                 // throwing close is still protected by this handler and any
                 // others outside it. Other loop/switch contexts have no close.
                 while (m_loops.size() > target.loop_depth) {
+                    const size_t idx = m_loops.size() - 1;
+                    saved_loops[idx].breaks = std::move(m_loops.back().breaks);
+                    saved_loops[idx].continues = std::move(m_loops.back().continues);
                     if (m_loops.back().is_for_of) emit_opcode(OpCode::OpIteratorClose);
                     m_loops.pop_back();
                 }
@@ -781,17 +786,23 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                 m_scope_depth = target.scope_depth;
                 m_return_handlers.resize(i);
                 m_protected_depth = static_cast<int>(i);
+                m_catch_depth = target.catch_depth;
+                m_array_catch_depth = target.array_catch_depth;
+                m_array_catch_names = target.array_catch_names;
+                m_array_catch_body_depths = target.array_catch_body_depths;
                 if (target.body) {
                     // The pending value is a hidden rooted slot while this
                     // finalizer executes; the next unwind sees it as an operand.
                     add_local("");
-                    ++m_finalizer_depth;
-                    ++m_inlined_finalizer_depth;
+                    m_finalizer_depth = target.finalizer_depth + 1;
+                    m_inlined_finalizer_depth = target.inlined_finalizer_depth + 1;
                     if (had_switch) ++m_inlined_switch_depth;
+                    if (had_lexical_switch) ++m_inlined_lexical_switch_depth;
                     compile_stmt(target.body);
+                    if (had_lexical_switch) --m_inlined_lexical_switch_depth;
                     if (had_switch) --m_inlined_switch_depth;
-                    --m_inlined_finalizer_depth;
-                    --m_finalizer_depth;
+                    m_inlined_finalizer_depth = target.inlined_finalizer_depth;
+                    m_finalizer_depth = target.finalizer_depth;
                     // A break/continue emitted in this duplicated finalizer
                     // targets a surviving outer loop. Preserve its fixups when
                     // restoring the compiler's pre-return loop contexts.
@@ -812,6 +823,14 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             m_protected_depth = saved_protected;
             m_locals = saved_locals;
             m_scope_depth = saved_scope;
+            m_finalizer_depth = saved_finalizer;
+            m_inlined_finalizer_depth = saved_inlined_finalizer;
+            m_inlined_switch_depth = saved_inlined_switch;
+            m_inlined_lexical_switch_depth = saved_inlined_lexical_switch;
+            m_catch_depth = saved_catch;
+            m_array_catch_depth = saved_array_catch;
+            m_array_catch_names = saved_array_names;
+            m_array_catch_body_depths = saved_array_depths;
             return;
         }
         // Return leaves every for-of in this function, inside out. Unlike a
@@ -919,7 +938,24 @@ void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
     // A switch is not a loop: a plain `break` ends it, and an unlabelled
     // `continue` inside it targets the enclosing loop (ECMA-262 14.13.4.1),
     // so `continue` skips this context.
-    m_loops.push_back({0, false, {}, {}, true});
+    const bool has_case_lexicals = !stmt->lexical_decls.empty() || !stmt->functions.empty();
+    bool switch_completion_safe = m_is_function;
+    if (!switch_completion_safe) {
+        switch_completion_safe = true;
+        for (const auto& clause : stmt->cases) {
+            for (const auto& s : clause.statements) {
+                if (!has_empty_script_completion(s.get())) {
+                    switch_completion_safe = false;
+                    break;
+                }
+            }
+            if (!switch_completion_safe) break;
+        }
+    }
+    m_loops.push_back({0, false, {}, {}, true, false, m_locals.size(), false,
+                       m_protected_depth, switch_completion_safe,
+                       m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth,
+                       has_case_lexicals});
     for (std::size_t i = 0; i < clause_count; ++i) {
         if (entry_jumps[i] != static_cast<size_t>(-1)) patch_jump(entry_jumps[i]);
         for (const auto& s : stmt->cases[i].statements) compile_stmt(s.get());
@@ -929,6 +965,146 @@ void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
     for (size_t at : breaks) patch_jump(at);
     if (no_clause_exit != static_cast<size_t>(-1)) patch_jump(no_clause_exit);
     end_scope();
+}
+
+bool BytecodeCompiler::can_jump_to_loop(size_t target, bool /*is_break*/) const {
+    const Loop& loop = m_loops[target];
+    const bool unwinds_handlers = m_return_handlers.size() > static_cast<size_t>(loop.handler_depth);
+    const bool exits_finalizer = m_finalizer_depth > loop.finalizer_depth;
+    const bool exits_catch = m_catch_depth > loop.catch_depth;
+    if (!unwinds_handlers && !exits_finalizer && !m_catch_depth) return true;
+    // Switch case lexicals can skip declarations at runtime, making the
+    // compile-time local count disagree with the operand stack when unwinding
+    // locals on a jump or inside an enclosing catch/finalizer.
+    if (m_inlined_lexical_switch_depth > 0) return false;
+    for (const Loop& item : m_loops) {
+        if (item.is_switch && item.has_case_lexicals) return false;
+    }
+    if ((unwinds_handlers || exits_finalizer || exits_catch) && !loop.script_completion_safe) {
+        return false;
+    }
+    return true;
+}
+
+void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
+    const size_t target_handler_depth = static_cast<size_t>(m_loops[target].handler_depth);
+    const size_t target_locals = m_loops[target].iteration_locals;
+    const bool target_continue_forward = m_loops[target].continue_is_forward;
+    const bool target_has_case_lexicals =
+        m_loops[target].is_switch && m_loops[target].has_case_lexicals;
+    if (m_return_handlers.size() > target_handler_depth) {
+        const auto targets = m_return_handlers;
+        const auto saved_locals = m_locals;
+        auto saved_loops = m_loops;
+        const bool had_switch = std::any_of(saved_loops.begin(), saved_loops.end(),
+                                            [](const Loop& item) { return item.is_switch; });
+        const bool had_lexical_switch = std::any_of(
+            saved_loops.begin(), saved_loops.end(),
+            [](const Loop& item) { return item.is_switch && item.has_case_lexicals; });
+        const int saved_scope = m_scope_depth;
+        const int saved_protected = m_protected_depth;
+        const int saved_finalizer = m_finalizer_depth;
+        const int saved_inlined_finalizer = m_inlined_finalizer_depth;
+        const int saved_inlined_switch = m_inlined_switch_depth;
+        const int saved_inlined_lexical_switch = m_inlined_lexical_switch_depth;
+        const int saved_catch = m_catch_depth;
+        const int saved_array_catch = m_array_catch_depth;
+        const auto saved_array_names = m_array_catch_names;
+        const auto saved_array_depths = m_array_catch_body_depths;
+
+        for (size_t i = targets.size(); i-- > target_handler_depth;) {
+            const ReturnHandler& handler = targets[i];
+            while (m_loops.size() > handler.loop_depth) {
+                const size_t idx = m_loops.size() - 1;
+                saved_loops[idx].breaks = std::move(m_loops.back().breaks);
+                saved_loops[idx].continues = std::move(m_loops.back().continues);
+                if (m_loops.back().is_for_of) emit_opcode(OpCode::OpIteratorClose);
+                m_loops.pop_back();
+            }
+            for (size_t j = handler.locals; j < m_locals.size(); ++j) {
+                emit_opcode(OpCode::OpPop);
+            }
+            emit_opcode(OpCode::OpEndTry);
+            m_locals.resize(handler.locals);
+            m_scope_depth = handler.scope_depth;
+            m_return_handlers.resize(i);
+            m_protected_depth = static_cast<int>(i);
+            m_catch_depth = handler.catch_depth;
+            m_array_catch_depth = handler.array_catch_depth;
+            m_array_catch_names = handler.array_catch_names;
+            m_array_catch_body_depths = handler.array_catch_body_depths;
+            if (handler.body) {
+                m_finalizer_depth = handler.finalizer_depth + 1;
+                m_inlined_finalizer_depth = handler.inlined_finalizer_depth;
+                if (had_switch) ++m_inlined_switch_depth;
+                if (had_lexical_switch) ++m_inlined_lexical_switch_depth;
+                compile_stmt(handler.body);
+                if (had_lexical_switch) --m_inlined_lexical_switch_depth;
+                if (had_switch) --m_inlined_switch_depth;
+                m_locals.resize(handler.locals);
+            }
+        }
+        for (size_t i = target_locals; i < m_locals.size(); ++i) {
+            emit_opcode(OpCode::OpPop);
+        }
+        if (is_break) {
+            m_loops[target].breaks.push_back(emit_jump(OpCode::OpJump));
+        } else if (target_continue_forward) {
+            m_loops[target].continues.push_back(emit_jump(OpCode::OpJump));
+        } else {
+            m_loops[target].continues.push_back(m_function->chunk.code.size());
+            emit_opcode(OpCode::OpLoop);
+            emit_byte(0xFF);
+            emit_byte(0xFF);
+        }
+        for (size_t k = 0; k < m_loops.size(); ++k) {
+            saved_loops[k].breaks = m_loops[k].breaks;
+            saved_loops[k].continues = m_loops[k].continues;
+        }
+        m_return_handlers = targets;
+        m_loops = saved_loops;
+        m_protected_depth = saved_protected;
+        m_locals = saved_locals;
+        m_scope_depth = saved_scope;
+        m_finalizer_depth = saved_finalizer;
+        m_inlined_finalizer_depth = saved_inlined_finalizer;
+        m_inlined_switch_depth = saved_inlined_switch;
+        m_inlined_lexical_switch_depth = saved_inlined_lexical_switch;
+        m_catch_depth = saved_catch;
+        m_array_catch_depth = saved_array_catch;
+        m_array_catch_names = saved_array_names;
+        m_array_catch_body_depths = saved_array_depths;
+        return;
+    }
+
+    // No active handlers between this jump and `target`.
+    // A jump out of a loop or block-clean switch skips block epilogues;
+    // remove the locals those epilogues would otherwise have removed.
+    bool has_skipped_switch_locals = false;
+    if (is_break) {
+        has_skipped_switch_locals = target_has_case_lexicals;
+    } else {
+        for (size_t i = target; i < m_loops.size(); ++i) {
+            if (m_loops[i].is_switch && m_loops[i].has_case_lexicals) {
+                has_skipped_switch_locals = true;
+                break;
+            }
+        }
+    }
+    if (!has_skipped_switch_locals) {
+        for (size_t i = target_locals; i < m_locals.size(); ++i)
+            emit_opcode(OpCode::OpPop);
+    }
+    if (is_break) {
+        m_loops[target].breaks.push_back(emit_jump(OpCode::OpJump));
+    } else if (target_continue_forward) {
+        m_loops[target].continues.push_back(emit_jump(OpCode::OpJump));
+    } else {
+        m_loops[target].continues.push_back(m_function->chunk.code.size());
+        emit_opcode(OpCode::OpLoop);
+        emit_byte(0xFF);
+        emit_byte(0xFF);
+    }
 }
 
 // The VM has no closures, default values, `this` or `arguments`; refuse anything

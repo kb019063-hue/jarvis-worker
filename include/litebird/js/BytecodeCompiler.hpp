@@ -68,6 +68,13 @@ private:
     /// which may be earlier than the code written since.
     void patch_forward_jump(size_t at, size_t target);
 
+    /// True when jumping to `m_loops[target]` from the current handler,
+    /// catch, finalizer, or switch context preserves locals and handlers.
+    bool can_jump_to_loop(size_t target, bool is_break) const;
+    /// Unwinds active handlers above `m_loops[target]`, cleans up intervening
+    /// locals, and emits the loop/switch `break` or `continue` jump.
+    void emit_loop_jump(size_t target, bool is_break);
+
     /// One enclosing loop, for `break` and `continue`.
     ///
     /// A loop's exit jump is only known once its body is written, and a
@@ -95,6 +102,10 @@ private:
         bool is_while{false};
         int handler_depth{0};        ///< active handlers when the loop was entered
         bool script_completion_safe{false}; ///< no expression completion in script body
+        int finalizer_depth{0};      ///< active finalizers when the loop was entered
+        int inlined_finalizer_depth{0};
+        int catch_depth{0};          ///< active catch handlers when the loop was entered
+        bool has_case_lexicals{false}; ///< switch has case-body lexical/fn declarations
     };
 
     std::shared_ptr<BytecodeFunction> m_function;
@@ -117,6 +128,7 @@ private:
     // case locals make the compile-time stack size unreliable.
     int m_inlined_finalizer_depth{0};
     int m_inlined_switch_depth{0};
+    int m_inlined_lexical_switch_depth{0};
     // Active runtime handlers, outermost first. A null body denotes catch.
     // Loop depth orders the handlers and iterator closes on a return.
     struct ReturnHandler {
@@ -124,6 +136,12 @@ private:
         size_t locals{0};
         int scope_depth{0};
         size_t loop_depth{0};
+        int finalizer_depth{0};
+        int inlined_finalizer_depth{0};
+        int catch_depth{0};
+        int array_catch_depth{0};
+        std::vector<std::string> array_catch_names;
+        std::vector<int> array_catch_body_depths;
     };
     std::vector<ReturnHandler> m_return_handlers;
     int m_completion_slot{-1};

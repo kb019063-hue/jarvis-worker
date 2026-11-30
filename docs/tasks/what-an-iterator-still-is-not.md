@@ -4,7 +4,7 @@
 
 **Phase 606** ([phase](docs/phases/606-typed-array-iterators.md), [finding](docs/findings/606-typed-array-iterators.md)) gives typed-array iterators the shared `%ArrayIteratorPrototype%`, inherited `next` and iterator helpers; borrowed array iterator methods also use the typed view's internal length and bounds.
 
-**Phase 618** ([phase](docs/phases/618-iterator-next-brands.md), [finding](docs/findings/618-iterator-next-brands.md)) gives Map, Set, String, RegExp String and the shared Web IDL iterator `next` distinct internal brands, preserving cross-realm borrowing. What is left: the symbol-key representation above, `return` on `RegExp String Iterator`, and distinct Web IDL iterator types sharing a prototype and brand.
+**Phase 618** ([phase](docs/phases/618-iterator-next-brands.md), [finding](docs/findings/618-iterator-next-brands.md)) gives Map, Set, String, RegExp String and the shared Web IDL iterator `next` distinct internal brands, preserving cross-realm borrowing. **Phase 630** ([phase](docs/phases/630-web-idl-iterator-brands.md), [finding](docs/findings/630-web-idl-iterator-brands.md)) separates the URLSearchParams and FormData iterator prototypes and brands. What is left: the symbol-key representation above and `return` on `RegExp String Iterator`.
 
 ## Files
 

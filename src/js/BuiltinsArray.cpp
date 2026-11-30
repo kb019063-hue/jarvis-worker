@@ -928,9 +928,9 @@ JsValue iteration_result(const JsValue& value, bool done) {
 namespace {
 
 // An intrinsic brand is independent of an iterator's realm and mutable
-// prototype. Array and typed-array iterators share one brand. The engine's
-// Web IDL iterators currently share a single prototype and brand.
-enum class IteratorBrand { Array, Map, Set, String, RegExpString, Dom, Other };
+// prototype. Array and typed-array iterators share one brand, while each
+// Web IDL iterable interface has its own.
+enum class IteratorBrand { Array, Map, Set, String, RegExpString, UrlSearchParams, FormData, Other };
 
 IteratorBrand iterator_brand(const JsObject* proto) {
     const auto& realm = JsIntrinsics::get();
@@ -939,7 +939,8 @@ IteratorBrand iterator_brand(const JsObject* proto) {
     if (proto == realm.set_iterator_proto) return IteratorBrand::Set;
     if (proto == realm.string_iterator_proto) return IteratorBrand::String;
     if (proto == realm.regexp_string_iterator_proto) return IteratorBrand::RegExpString;
-    if (proto == realm.dom_iterator_proto) return IteratorBrand::Dom;
+    if (proto == realm.url_search_params_iterator_proto) return IteratorBrand::UrlSearchParams;
+    if (proto == realm.form_data_iterator_proto) return IteratorBrand::FormData;
     return IteratorBrand::Other;
 }
 

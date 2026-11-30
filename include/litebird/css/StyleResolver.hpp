@@ -822,6 +822,12 @@ private:
     float m_viewport_height{600.0f};
     // Font size used to resolve em/ex/ch units for the element being resolved.
     mutable float m_em_base{16.0f};
+    // The style `inherit` takes a value from while the element is cascaded:
+    // its parent's, or the element's own style for a pseudo-element. Set and
+    // restored around each resolve (null outside one, where `inherit` keeps
+    // the initial value, as before). Read by the text-decoration longhands,
+    // which do not inherit by default but take the parent's value on `inherit`.
+    mutable const ComputedStyle* m_inherit_parent{nullptr};
     mutable float m_root_font_size{16.0f};
     struct DescPrefixEntry {
         const Node* parent{nullptr};

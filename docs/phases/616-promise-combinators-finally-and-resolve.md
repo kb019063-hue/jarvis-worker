@@ -38,8 +38,8 @@ Auditing `built-ins/Promise` in `test262` (`574 / 732`, 78.4%) against ECMA-262 
   - `built-ins/Promise`: **574 / 732 (78.4%) → 614 / 732 (83.9%)** (`+42` gained; `-2` on `all/capability-resolve-throws-no-close.js` and `allSettled/capability-resolve-throws-no-close.js` where `IfAbruptRejectPromise` now properly leaves an unhandled rejected promise because the test omits `.catch()`, matching Node v22.22.3 default exit code 1). Of the 118 remaining failures, 83 test unimplemented `Promise.allKeyed` / `allSettledKeyed`, 27 exit 1 on unhandled rejections (per CLI convention), 4 need BigInt, 1 needs Proxy, 1 needs `$262`, plus the 2 `capability-resolve-throws-no-close` unhandled rejections.
   - `make test262` (21 default dirs): **15,400 / 15,686 (98.2%)** (up from 15,391).
   - Async directories (`built-ins/Array/fromAsync`, `language/expressions/await`, `language/expressions/async-function`, `built-ins/AsyncGeneratorFunction`, `language/statements/for-await-of`): **1,438 / 1,467 (98.0%)**.
-- **Engine & broader conformance gates (after merging `origin/main` `19ff496f`):**
-  - `make test`: **645 / 645** unit suites + **114 / 114** cross-origin checks.
+- **Engine & broader conformance gates (after merging `origin/main` `4adc2d35`):**
+  - `make test`: **646 / 646** unit suites + **114 / 114** cross-origin checks.
   - `make conformance` (**1,973 / 1,973**), `make js-conformance` (**1,153 / 1,158**, **90 / 90** everyday), `make dom-conformance` (**678 / 678**, **68 / 68** everyday), `make url-conformance` (**1,188 / 1,188**), `make wpt` (**9,570 / 9,824**, 0 unlisted failures), `make diff-trees` (**6,000 / 6,000** corrected parse5 trees), `make verify-promise-iterators` (**34 / 34**), `make verify-bytecode` (**493 / 493** agree, **17 / 17** refused), `verify_promise_subclass.py` (**22 / 22**), `verify_gc_residue.py` (**25 / 25** flat), `verify_gc_stress.py --seeds 1,2` (**31 / 31** cases, **62 / 62** runs, 875 collections), `verify_js_error_terminal.py` (**6 / 6**), `make -j2 fuzz-pages fuzz-pipeline fuzz-media fuzz-color fuzz-brotli` (0 findings), and `check_{numbers,suites,docs,rows,ci_parts}.py` (0 failures).
 
 ### Reproduce

@@ -499,6 +499,9 @@ bool define_array_index_descriptor(JsValue object, const std::string& key, size_
             }
         }
         if (!allowed) return refuse("Cannot redefine property: " + key);
+        // A readonly SameValue request is a true no-op. In particular, do
+        // not replace a NaN with another NaN carrying different payload bits.
+        if (!accessor && !(current.flags & PropertyMap::Writable) && desc.value.present) return true;
     }
     if (exists && !desc.enumerable.present && !desc.configurable.present &&
         !desc.wants_accessor() && !desc.wants_data()) return true;

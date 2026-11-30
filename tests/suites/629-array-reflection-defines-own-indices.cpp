@@ -103,6 +103,17 @@ TEST(array_reflection_validates_descriptors_before_defining_own_indices) {
                             define(a, '0', { value: same(v, -0) ? 0 : -0 }) === false && same(a[0], v);
                     });
                 });
+                check(prefix + 'readonly SameValue NaN preserves the existing payload', function () {
+                    function nan(low) {
+                        var d = new DataView(new ArrayBuffer(8));
+                        d.setUint32(0, low, true); d.setUint32(4, 0x7ff80000, true);
+                        return d.getFloat64(0, true);
+                    }
+                    var a = Object.freeze([nan(1)]), d = new DataView(new ArrayBuffer(8));
+                    if (!define(a, '0', { value: nan(2) })) return false;
+                    d.setFloat64(0, a[0], true);
+                    return d.getUint32(0, true) === 1;
+                });
                 [0, 3, 100000, 4294967294].forEach(function (index) {
                     check(prefix + 'readonly length refuses index ' + index, function () {
                         var a = []; Object.defineProperty(a, 'length', { writable: false });
@@ -173,6 +184,6 @@ TEST(array_reflection_validates_descriptors_before_defining_own_indices) {
         })();
     )JS");
     assert(result.type == JsType::String);
-    if (result.string_val.str() != "ok 470") std::cerr << result.to_string() << '\n';
-    assert(result.string_val.str() == "ok 470");
+    if (result.string_val.str() != "ok 472") std::cerr << result.to_string() << '\n';
+    assert(result.string_val.str() == "ok 472");
 }

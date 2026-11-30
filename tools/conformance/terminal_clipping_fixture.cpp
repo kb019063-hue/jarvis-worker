@@ -183,6 +183,33 @@ int main(int argc, char** argv) {
         TerminalRenderer terminal(5, 4);
         std::cout << terminal.to_ansi_string(commands);
         return 0;
+    } else if (test == "unicode_flags") {
+        // Each adjacent pair of Regional_Indicator characters is one flag
+        // grapheme and occupies two columns. The letters around the two flags
+        // make every boundary and column observable in the decoded grid.
+        DisplayList commands;
+        commands.add(text(0, 0, "A\xF0\x9F\x87\xAC\xF0\x9F\x87\xAD"
+                                "B\xF0\x9F\x87\xBA\xF0\x9F\x87\xB8" "C"));
+        TerminalRenderer terminal(7, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
+    } else if (test == "unicode_flag_run") {
+        // GB12/GB13 pair a run by parity: RI RI / RI RI. In three columns the
+        // first flag fits and the second is dropped whole, leaving one blank.
+        DisplayList commands;
+        commands.add(text(0, 0, "\xF0\x9F\x87\xAC\xF0\x9F\x87\xAD"
+                                "\xF0\x9F\x87\xBA\xF0\x9F\x87\xB8"));
+        TerminalRenderer terminal(3, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
+    } else if (test == "unicode_flag_clipped") {
+        // A two-column flag beginning in the final column is not split: both
+        // indicators and the following X remain outside the five-column row.
+        DisplayList commands;
+        commands.add(text(0, 0, "ABCD\xF0\x9F\x87\xAC\xF0\x9F\x87\xADX"));
+        TerminalRenderer terminal(5, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
     } else if (test == "unicode_control") {
         // ESC, DEL and the C1 CSI become U+FFFD: they are never written to the
         // stream, but a cell still appears where the page asked for one.

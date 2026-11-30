@@ -591,12 +591,13 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
     } else if (auto break_stmt = dynamic_cast<const BreakStmt*>(stmt)) {
         // A while entered under the same handlers can be left from a
         // finalizer without removing a live handler or closing an iterator.
-        // A surrounding switch can have skipped case locals, while inlined
-        // finalizers need outer-loop fixups propagated; refuse both for now.
-        const bool no_switch = std::none_of(m_loops.begin(), m_loops.end(),
-                                            [](const Loop& loop) { return loop.is_switch; });
+        // A switch can have skipped case locals, including a switch removed
+        // from the current context while inlining a return's finalizer.
+        const bool no_switch = !m_inlined_switch_depth &&
+            std::none_of(m_loops.begin(), m_loops.end(),
+                         [](const Loop& loop) { return loop.is_switch; });
         const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
-            !m_inlined_finalizer_depth && no_switch && !m_loops.empty() &&
+            m_inlined_finalizer_depth <= 1 && no_switch && !m_loops.empty() &&
             m_loops.back().is_while && m_loops.back().script_completion_safe &&
             m_loops.back().handler_depth == m_protected_depth;
         if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
@@ -637,10 +638,11 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         }
         // Switch cases may skip declarations, so their compile-time local
         // count need not match the runtime stack, even outside this while.
-        const bool no_switch = std::none_of(m_loops.begin(), m_loops.end(),
-                                            [](const Loop& loop) { return loop.is_switch; });
+        const bool no_switch = !m_inlined_switch_depth &&
+            std::none_of(m_loops.begin(), m_loops.end(),
+                         [](const Loop& loop) { return loop.is_switch; });
         const bool finalizer_while = m_finalizer_depth && !m_catch_depth &&
-            !m_inlined_finalizer_depth && no_switch && target + 1 == m_loops.size() &&
+            m_inlined_finalizer_depth <= 1 && no_switch && target + 1 == m_loops.size() &&
             m_loops[target].is_while && m_loops[target].script_completion_safe &&
             m_loops[target].handler_depth == m_protected_depth;
         if ((m_protected_depth || m_catch_depth || m_finalizer_depth) && !finalizer_while)
@@ -684,7 +686,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             // Inner throws still reach the remaining enclosing handlers.
             const auto targets = m_return_handlers;
             const auto saved_locals = m_locals;
-            const auto saved_loops = m_loops;
+            auto saved_loops = m_loops;
+            const bool had_switch = std::any_of(saved_loops.begin(), saved_loops.end(),
+                                                [](const Loop& loop) { return loop.is_switch; });
             const int saved_scope = m_scope_depth;
             const int saved_protected = m_protected_depth;
             for (size_t i = targets.size(); i-- > 0;) {
@@ -714,9 +718,18 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     add_local("");
                     ++m_finalizer_depth;
                     ++m_inlined_finalizer_depth;
+                    if (had_switch) ++m_inlined_switch_depth;
                     compile_stmt(target.body);
+                    if (had_switch) --m_inlined_switch_depth;
                     --m_inlined_finalizer_depth;
                     --m_finalizer_depth;
+                    // A break/continue emitted in this duplicated finalizer
+                    // targets a surviving outer loop. Preserve its fixups when
+                    // restoring the compiler's pre-return loop contexts.
+                    for (size_t loop = 0; loop < m_loops.size(); ++loop) {
+                        saved_loops[loop].breaks = m_loops[loop].breaks;
+                        saved_loops[loop].continues = m_loops[loop].continues;
+                    }
                     m_locals.resize(target.locals);
                 }
             }

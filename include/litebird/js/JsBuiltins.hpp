@@ -67,8 +67,9 @@ inline constexpr const char* kSymbolMatchKey    = "@@match";
 inline constexpr const char* kSymbolMatchAllKey = "@@matchAll";
 inline constexpr const char* kSymbolReplaceKey  = "@@replace";
 inline constexpr const char* kSymbolSearchKey   = "@@search";
-inline constexpr const char* kSymbolSplitKey    = "@@split";
-inline constexpr const char* kSymbolSpeciesKey  = "@@species";
+inline constexpr const char* kSymbolSplitKey              = "@@split";
+inline constexpr const char* kSymbolSpeciesKey            = "@@species";
+inline constexpr const char* kSymbolIsConcatSpreadableKey = "@@isConcatSpreadable";
 
 /// `SpeciesConstructor(O, defaultConstructor)` — ECMA-262 §7.3.21: the
 /// constructor an object names through `Symbol.species`, or the default when

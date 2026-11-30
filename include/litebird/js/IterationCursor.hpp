@@ -60,8 +60,10 @@ public:
         js_throw_type_error(js_describe_thrown(source) + " is not iterable");
     }
 
-    /// The next value, or undefined once the source is exhausted.
-    JsValue pull(bool for_of = false) {
+    /// The next value, or undefined once the source is exhausted. For an
+    /// elision the iterator step still runs, but the protocol result's value
+    /// property is not read. Built-in array iteration itself reads the index.
+    JsValue pull(bool for_of = false, bool elision = false) {
         m_next_threw = false;
         if (m_done) return JsValue::make_undefined();
         switch (m_mode) {
@@ -93,27 +95,25 @@ public:
                 return JsValue::make_string(piece);
             }
             case Mode::Protocol: {
-                // A `next` that throws is *not* an abrupt completion the
-                // pattern must close the iterator for: 7.4.8 step 7 leaves the
-                // close to the caller only because this step is not reached,
-                // so `[ , ] = iterable` with a throwing `next` calls `return`
-                // zero times, while the same pattern with a throwing *default*
-                // calls it once.
-                JsValue step;
-                bool completed = js_capture_throw([&] { step = js_call(m_next, m_iterator, {}); }, m_thrown);
-                if (!completed) {
+                // A failure of IteratorStepValue (next, result validation,
+                // done or value) marks this iterator done without calling its
+                // return. Enclosing patterns still close their own iterators.
+                // Elisions use IteratorStep: do not read result.value.
+                try {
+                    JsValue step = js_call(m_next, m_iterator, {});
+                    if (!step.is_object_like()) {
+                        if (for_of) js_throw_type_error("Iterator result " + js_describe_thrown(step) + " is not an object");
+                        js_throw_type_error("Iterator result is not an object");
+                    }
+                    if (step.get_property("done").is_truthy()) {
+                        m_done = true;
+                        return JsValue::make_undefined();
+                    }
+                    return elision ? JsValue::make_undefined() : step.get_property("value");
+                } catch (...) {
                     m_next_threw = true;
-                    throw JsThrow{m_thrown};
+                    throw;
                 }
-                if (!step.is_object_like()) {
-                    if (for_of) js_throw_type_error("Iterator result " + js_describe_thrown(step) + " is not an object");
-                    js_throw_type_error("Iterator result is not an object");
-                }
-                if (step.get_property("done").is_truthy()) {
-                    m_done = true;
-                    return JsValue::make_undefined();
-                }
-                return step.get_property("value");
             }
         }
         return JsValue::make_undefined();
@@ -123,7 +123,7 @@ public:
     /// An iterator step failed before a for-of body was entered. The loop
     /// does not invoke return() for a failure in next, done, or value.
     void abandon() { m_done = true; }
-    /// True when the last `pull()` threw from `next` itself; see pull().
+    /// True when the last iterator step failed; see pull().
     bool next_threw() const { return m_next_threw; }
 
     /// Tells an iterator that will not be drained. IteratorClose (ECMA-262
@@ -169,7 +169,6 @@ private:
     size_t m_index{0};
     bool m_done{false};
     bool m_next_threw{false};
-    JsValue m_thrown;
 };
 
 } // namespace litebird

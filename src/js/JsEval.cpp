@@ -2950,7 +2950,7 @@ void JsInterpreter::bind_pattern(const Pattern& pattern, const JsValue& value, c
                             target_ref = resolve_identifier_reference(element.target->name, env);
                         }
                     }
-                    JsValue item = cursor.pull();
+                    JsValue item = cursor.pull(/*for_of=*/false, /*elision=*/!element.target);
                     if (!element.target) continue;       // hole: `[a, , b]`
                     if (item.is_undefined() && element.default_value) {
                         item = element.target->kind == Pattern::Kind::Identifier

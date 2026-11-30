@@ -377,16 +377,26 @@ public:
     /// Legacy read: undefined when the name is not declared.
     JsValue get(const std::string& name) const {
         if (const Binding* b = const_cast<JsEnvironment*>(this)->lookup(name)) return b->value;
-        if (const Binding* g = const_cast<JsEnvironment*>(this)->find_own("globalThis")) {
-            if (g->value.is_object_like() && g->value.object_val) {
-                auto it = g->value.object_val->properties.find(name);
-                if (it != g->value.object_val->properties.end() && !(it->flags & PropertyMap::Accessor)) {
-                    return it->second;
-                }
+        if (m_global_object_value.is_object_like() && m_global_object_value.object_val) {
+            auto it = m_global_object_value.object_val->properties.find(name);
+            if (it != m_global_object_value.object_val->properties.end() && !(it->flags & PropertyMap::Accessor)) {
+                return it->second;
             }
         }
         return JsValue::make_undefined();
     }
+
+    /// The global object this scope is the record of, held for the legacy
+    /// `get` above: a top-level `var` of a script is a property of the global
+    /// object (non-configurable, `hoist_var` makes it), not a binding here,
+    /// so the record alone cannot answer for it. It used to be found through
+    /// the `globalThis` binding's value, which the Web IDL [Global] member
+    /// move takes off the record — the accessor on the object itself is the
+    /// one `delete` can take away, and a binding behind it would come apart
+    /// from the property exactly as `document` did.
+    void set_global_object(JsValue value) { m_global_object_value = std::move(value); }
+    /// What the collector's environment walk marks; see environment_trace.
+    const JsValue& global_object_value() const { return m_global_object_value; }
 
     /// True on a simple `catch (e)` scope (ECMA-262 Annex B.3.5), where
     /// sloppy `eval("var e")` may still hoist without colliding with `e`.
@@ -497,6 +507,7 @@ private:
     /// Each built-in a script's own top-level `let`/`const`/`class` masked,
     /// with the value that has to come back when the declaration goes away.
     std::vector<std::pair<std::string, JsValue>> m_masked;
+    JsValue m_global_object_value;
 };
 
 /// Kept for source compatibility. The interpreter no longer throws this:
@@ -865,6 +876,10 @@ private:
 
     std::shared_ptr<JsEnvironment> m_global_env;
     JsValue m_global_object;
+    /// The page document's script object, held so the collector sees the
+    /// wrapper after the `document` binding left the environment record
+    /// (see the init tail). C++ storage the collector cannot walk.
+    JsValue m_document_object;
     /// Serial number for the private names this interpreter has minted. A class
     /// evaluation takes the next one and every private member it declares is
     /// stored under a key built from it, so a name never means the same slot in

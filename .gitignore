@@ -7,3 +7,6 @@ build-asan/
 build-*/
 conformance.json
 __pycache__/
+# What `npm install` at the root leaves: #621 committed 1,480 files of it on
+# 30 November 2026. The oracles install what they need under build/.
+node_modules/

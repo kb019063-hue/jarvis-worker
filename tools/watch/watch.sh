@@ -748,6 +748,22 @@ between)
   done
   exit $bad ;;
 
+squash)
+  # A pull request whose history must not reach main lands as one commit:
+  # `gh pr merge --squash` gives main the tree a merge would have given, and
+  # none of the pull request's own commits. On 30 November 2026 #621 had
+  # committed 1,480 files of node_modules/ and taken them out again in a
+  # second commit, as it was told: its tree was right, and a merge would
+  # have put 1,601 objects, 17.9 MB of them, into the history of main for
+  # good (2.8 MB packed, where the whole repository was 31).
+  # The lot's branch has merged its head, so that branch must not be what
+  # the watch's own pull request ends with: `endcheck` says no until `full`
+  # with no number has built the branch again.
+  n="${1:?squash N why}"; why="${2:?squash N why}"
+  grep -qx "$n" "$STATE/squash" 2>/dev/null || echo "$n" >> "$STATE/squash"
+  echo "$n $why" >> "$STATE/squash.why"
+  echo "squash: #$n lands as one commit ($why). After it has landed: \`full\` with no number, so that this branch has none of its commits" ;;
+
 endcheck)
   # The checks of the end of a watch, in one place. Until 29 November 2026
   # they were made by hand, and one was missing: whether GitHub will merge
@@ -781,6 +797,12 @@ endcheck)
   esac
   waiting="$(open_ones | awk -v own="$n" '$3 == "fin" && $1 != own { printf "#%s ", $1 }')"
   if [ -z "$waiting" ]; then echo "ok  nothing is finished and waiting"; else no "finished and not taken: $waiting"; fi
+  while read -r m; do
+    [ -n "$m" ] || continue
+    if git merge-base --is-ancestor "origin/pr$m" "$head" 2>/dev/null; then
+      no "the branch has the commits of #$m, which landed as one commit so that they do not reach main: \`full\` with no number builds it again without them"
+    else echo "ok  the branch has none of the commits of #$m, which landed as one commit"; fi
+  done < <(cat "$STATE/squash" 2>/dev/null)
   exit $bad ;;
 
 wait)
@@ -834,8 +856,11 @@ land)
       t="$(git merge-tree --write-tree origin/main "$full" | head -1)"
       [ "$t" = "$want" ] || { echo "STOP before #$n: main with it gives ${t:0:12}, the lot's tree is ${want:0:12}"; exit 7; }
     fi
-    if timeout 60 gh pr merge "$n" --merge --match-head-commit "$full" --body-file "$STATE/land/body$n.txt" > "$STATE/land/merge$n.out" 2>&1; then
-      echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')"
+    # One that `squash N` named lands as one commit, with the tree a merge
+    # would have given and without its own commits (see there).
+    how="--merge"; grep -qx "$n" "$STATE/squash" 2>/dev/null && how="--squash"
+    if timeout 60 gh pr merge "$n" "$how" --match-head-commit "$full" --body-file "$STATE/land/body$n.txt" > "$STATE/land/merge$n.out" 2>&1; then
+      echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')$([ "$how" = "--squash" ] && echo " as one commit")"
     else
       echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/merge$n.out" | tr '\n' ' ')"; exit 4
     fi
@@ -894,7 +919,8 @@ landed)
     read -r st at sha <<< "$(timeout 30 gh pr view "$n" --json state,mergedAt,headRefOid --jq '"\(.state) \(.mergedAt) \(.headRefOid[0:7])"')"
     [ "$st" = "MERGED" ] || { echo "#$n is $st: no note"; continue; }
     merged="$(echo "$at" | sed -E 's/.*T([0-9]+:[0-9]+):.*/\1/')"
-    printf '%s: #%s has landed: merged as it was at `%s`, %s UTC (%s). Your next task begins with the person'"'"'s Continue.\n' "$NAME" "$n" "$sha" "$(echo "$at" | sed -E 's/.*T([0-9]+:[0-9]+):.*/\1/')" "$how" > "$STATE/land/landed$n.md"
+    as="merged as it was at"; grep -qx "$n" "$STATE/squash" 2>/dev/null && as="as one commit (squashed, so that the commits before its last do not reach main), with the tree it had at"
+    printf '%s: #%s has landed: %s `%s`, %s UTC (%s). Your next task begins with the person'"'"'s Continue.\n' "$NAME" "$n" "$as" "$sha" "$(echo "$at" | sed -E 's/.*T([0-9]+:[0-9]+):.*/\1/')" "$how" > "$STATE/land/landed$n.md"
     note "$n" "$STATE/land/landed$n.md"
     names="$names#$n ($(agent_of "$n")), "
   done

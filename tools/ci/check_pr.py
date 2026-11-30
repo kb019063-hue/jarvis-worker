@@ -183,6 +183,13 @@ SHARED = {
 # opened after #390 that #390 "had" its phase, its finding and its suite
 # first. Named bare they claim nothing; a file in them is claimed by name.
 SHARED_DIRECTORIES = ("docs/phases", "docs/findings", "tests/suites")
+# What a tool installed is not the repository's. #621 said it was finished on
+# 30 November 2026 with 1,480 files of `node_modules/` in its head, 358,000
+# lines: jsdom and the 29 packages it needs, installed at the root for a
+# comparison. `git add -A` takes whatever .gitignore does not name, and it
+# did not name that directory (the oracles install theirs under `build/`).
+# Its own run passed, as it would: nothing compiles those files.
+INSTALLED_RE = re.compile(r"(?:^|.*/)(node_modules|\.venv|venv|__pycache__|\.pytest_cache)/")
 # A file there that is named before its number is known: `docs/phases/N-*.md`.
 # The `Files:` line is written when the pull request is opened, and the number
 # is what opening it gives. At 06:09 UTC on 25 November #415 and #421 had both
@@ -763,6 +770,14 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
     if claim["has_claim_lines"] and not claim.get("agent"):
         problems.append((False, "no `Agent:` line: give yourself a name and put it under the three lines "
                                 "(AGENTS.md, \"Working together\")"))
+    installed = sorted(name for name in claim["files"] if INSTALLED_RE.match(name))
+    if installed:
+        where = sorted({INSTALLED_RE.match(name).group(0).rstrip("/") for name in installed})
+        problems.append((True, f"it commits what a tool installed: {', '.join(f'`{name}/`' for name in where[:3])} (`{installed[0]}`"
+                               f"{f' and {len(installed) - 1} more of the files GitHub lists' if len(installed) > 1 else ''}). "
+                               f"That is not the repository's: `git rm -r -q --cached {' '.join(where[:3])}`, commit that "
+                               f"alone (`git commit -m ...`, not `git add -A`: the directory is still there) and push. "
+                               f"`git diff --stat origin/main...HEAD | tail -1` shows how many files a pull request changes"))
     bare = sorted(name for name in claim["files"] if name.rstrip("/") in SHARED_DIRECTORIES)
     if bare:
         problems.append((False, f"its `Files:` line names {', '.join(f'`{name}`' for name in bare)}: every pull request adds a "
@@ -2654,6 +2669,16 @@ def self_test() -> int:
         ("the board and a watch are not claims",
          [bool(NOT_A_CLAIM_RE.match(t)) for t in ("BOARD: hand-overs", "WATCH: 22 November", "WIP: a board", "Board games")],
          [True, True, False, False]),
+        ("what a tool installed is not committed: the pull request has to change",
+         [(blocking, text[:76]) for blocking, text in claim_problems(
+             claim("Task: a row\nFiles: `src/a.cpp`\nPhase and finding: this pull request's number\nAgent: Heron\n",
+                   changed=("src/a.cpp", "node_modules/jsdom/package.json", "node_modules/xmlchars/xmlchars.js")),
+             [], Main({1}, {1}, {1}, {1}, 1, 1))][:1],
+         [(True, "it commits what a tool installed: `node_modules/` (`node_modules/jsdom/packa")]),
+        ("...wherever it is, and a file that only has such a word in its name is not that",
+         [bool(INSTALLED_RE.match(name)) for name in ("tools/x/node_modules/a.js", "tools/__pycache__/a.pyc", "docs/node_modules.md",
+                                                      "src/venv.cpp", "build/jsdom/node_modules/a.js")],
+         [True, True, False, False, True]),
         ("the board is never merged; a watch is, by the landing session, at its end",
          [bool(NEVER_MERGED_RE.match(t)) for t in ("BOARD: hand-overs", "WATCH: 22 November", "Land #140")],
          [True, False, False]),

@@ -911,11 +911,25 @@ JsValue JsInterpreter::make_function(const std::shared_ptr<FunctionNode>& node, 
 /// §10.4.4.2 step 13 is the rest of it: `delete arguments[i]` removes that
 /// index's mapping and leaves every other one. `mapped` is indexed by place, so
 /// an index that is not below the count of simple parameters is never mapped.
-class MappedArguments : public JsExotic {
+class MappedArguments : public JsExotic, public std::enable_shared_from_this<MappedArguments> {
 public:
     MappedArguments(std::shared_ptr<JsEnvironment> env, std::vector<std::string> parameter_names)
         : m_env(std::move(env)), m_names(std::move(parameter_names)) {}
 
+
+    /// The environment is a heap edge, not an external root. Count the
+    /// owned reference only when the exotic itself has exactly one owner:
+    /// another native owner or a copied exotic is conservatively external.
+    /// During marking a reachable arguments object keeps the binding scope,
+    /// its parameter values, and enclosing scopes alive.
+    void trace(Heap& heap) override {
+        if (!m_env) return;
+        if (heap.counting()) {
+            if (weak_from_this().use_count() == 1) heap.count_environment(m_env.get());
+        } else {
+            heap.mark_environment(m_env.get());
+        }
+    }
 
     /// The binding `index` is mapped onto, or null when it is not mapped.
     JsEnvironment::Binding* mapped_binding(size_t index) {

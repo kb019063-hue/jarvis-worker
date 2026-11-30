@@ -23,7 +23,7 @@ TEST(json_reviver_moved_containers_do_not_recover_descendant_sources) {
                         check((array ? 'array' : 'object') + ' move wrapper ' + wrap + ' fixture ' + index, function () {
                             var text = array ? '[1234567890,' + fixture[0] + ',{}]' :
                                 '{"start":1234567890,"from":' + fixture[0] + ',"to":{}}';
-                            var holder, original, phase = 0, before = [], after = [], contexts = [], bad = false;
+                            var holder, original, phase = 0, before = [], after = [], contexts = [], bad = false, collected = false;
                             var start = array ? '0' : 'start', from = array ? '1' : 'from', to = array ? '2' : 'to';
                             var result = JSON.parse(text, function (key, value, context) {
                                 if (!holder && key === start && value === 1234567890) {
@@ -43,7 +43,7 @@ TEST(json_reviver_moved_containers_do_not_recover_descendant_sources) {
                                         }
                                     } else if ('source' in context) bad = true;
                                     if (this === holder && key === from) phase = 1;
-                                    if (phase && typeof gc === 'function') gc();
+                                    if (phase && !collected && typeof gc === 'function') { collected = true; gc(); }
                                 }
                                 return value;
                             });

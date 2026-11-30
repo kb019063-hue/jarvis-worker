@@ -19,8 +19,8 @@ TEST(formdata_non_ascii_names_remain_utf8) {
             capturedBody = body;
             ok('non-ASCII field and filename stay UTF-8',
                 body.indexOf('name="café"; filename="résumé-😀.txt"') !== -1);
-            ok('unpaired surrogate is replaced before serialization',
-                body.indexOf('name="bad\uFFFD"; filename="file\uFFFD.txt"') !== -1);
+            ok('unpaired FormData name becomes U+FFFD', body.indexOf('name="bad�"') !== -1);
+            ok('unpaired File name becomes U+FFFD', body.indexOf('filename="file�.txt"') !== -1);
             ok('multipart does not add a filename* parameter', body.indexOf('filename*=') === -1);
             done = true;
         }, function (error) {

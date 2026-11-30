@@ -44,8 +44,13 @@ const, var and TDZ-sensitive forms remain guarded.
   abrupt step and close, nested cleanup, catch slot restoration, loops,
   return, GC and guarded refusals. Destructuring assignment is checked in the
   tree-walker separately because the VM still refuses it.
-- General, JavaScript, DOM, URL and XML conformance, WPT and tree differential
-  gates pass; WPT is 9570/9824 with all 254 failures listed.
+- Focused `make -j2 asan-suite SUITE=tests/suites/648-catch-shadow-elisions.cpp`
+  passes under ASan/UBSan. An initial parallel engine/sanitizer run exhausted
+  sandbox memory; both were rerun successfully, one at a time.
+- General, JavaScript, DOM, URL and XML conformance, WPT and tree/XML
+  differential gates pass; WPT is 9570/9824 with all 254 failures listed.
+  XML differential checked 4000 documents and 3000 round trips without an
+  unexpected difference.
 
 ## Still open
 

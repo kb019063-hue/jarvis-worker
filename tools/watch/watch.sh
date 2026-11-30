@@ -861,6 +861,13 @@ land)
     how="--merge"; grep -qx "$n" "$STATE/squash" 2>/dev/null && how="--squash"
     if timeout 60 gh pr merge "$n" "$how" --match-head-commit "$full" --body-file "$STATE/land/body$n.txt" > "$STATE/land/merge$n.out" 2>&1; then
       echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')$([ "$how" = "--squash" ] && echo " as one commit")"
+    # An error is not always a refusal. On 30 November 2026, at 14:00:51,
+    # GitHub merged #630 and answered "502 Bad Gateway" to the command.
+    # `land` stopped as for a refusal, with half of the lot on main, a tree
+    # no run had passed on, until #634 was merged by hand. So it asks what
+    # became of the pull request before it stops.
+    elif sleep 3; [ "$(timeout 30 gh pr view "$n" --json state,headRefOid --jq '"\(.state) \(.headRefOid)"' 2>/dev/null)" = "MERGED $full" ]; then
+      echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S'): GitHub answered an error to the merge and had made it ($(tail -1 "$STATE/land/merge$n.out" | cut -c1-80))"
     else
       echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/merge$n.out" | tr '\n' ' ')"; exit 4
     fi

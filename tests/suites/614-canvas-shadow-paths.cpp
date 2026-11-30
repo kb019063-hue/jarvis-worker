@@ -22,6 +22,21 @@ TEST(canvas_shadow_paths_honor_source_alpha_and_put_image_data) {
         S((std::string("k=draw(")+off+",1,0.5);").c_str());
         assert(S("pixel(k,1,1)") == "0,255,0,128");
         assert(S("pixel(k,21,1)") == "255,0,0,128");
+        S((std::string("k=draw(")+off+",0.5,0.5);").c_str());
+        assert(S("pixel(k,1,1)") == "0,255,0,64");
+        assert(S("pixel(k,21,1)") == "255,0,0,64");
+        assert(S("String(k.globalAlpha)") == "0.5");
+        // Image alpha and shadow-colour alpha are independent factors.
+        S((std::string("k=make(")+off+");").c_str());
+        S("var sc=document.createElement('canvas');sc.width=64;sc.height=32;var src=sc.getContext('2d'), image=src.createImageData(1,1);image.data[1]=255;image.data[3]=128;"
+          "src.putImageData(image,1,1);k.shadowColor='rgba(255,0,0,0.5)';k.shadowOffsetX=20;"
+          "k.drawImage(sc,0,0);");
+        assert(S("pixel(k,1,1)") == "0,255,0,128");
+        assert(S("pixel(k,21,1)") == "255,0,0,64");
+        // Filter capture shares the replay path and must retain paint alpha.
+        S((std::string("k=make(")+off+");").c_str());
+        S("k.fillStyle=gradient(k,0.5);k.globalAlpha=0.5;k.filter='opacity(100%)';k.fillRect(1,1,2,2);");
+        assert(S("pixel(k,1,1)") == "0,255,0,64");
         // putImageData is a pixel replacement, not a drawing operation: it
         // ignores shadows, alpha, transform, clipping and compositing.
         S((std::string("k=make(")+off+");").c_str());

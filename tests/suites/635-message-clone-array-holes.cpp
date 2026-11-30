@@ -33,6 +33,22 @@ TEST(message_clone_keeps_array_holes_and_sparse_lengths) {
     run("var changed=new Array(4), reads=0;Object.defineProperty(changed,'1',{enumerable:true,configurable:true,get:function(){reads++;delete changed[2];return 8}});changed[2]=9;got=null;c.port2.postMessage(changed);");
     assert(wait_for("got !== null"));
     assert(run("[got.length,Object.keys(got).join(','),got[1],2 in got,reads].join('|')") == "4|1|8|false|1");
+    // The enumerable key list is captured before getters run. A later key
+    // that becomes non-enumerable still has its value serialized, and one
+    // that becomes enumerable after the snapshot remains absent (Node).
+    run("var attrs=[];Object.defineProperty(attrs,'0',{enumerable:true,get:function(){"
+        "Object.defineProperty(attrs,'later',{enumerable:false});Object.defineProperty(attrs,'hidden',{enumerable:true});return 7}});"
+        "Object.defineProperty(attrs,'later',{configurable:true,enumerable:true,value:9});"
+        "Object.defineProperty(attrs,'hidden',{configurable:true,enumerable:false,value:11});got=null;c.port2.postMessage(attrs);");
+    assert(wait_for("got !== null"));
+    assert(run("[Object.keys(got).join(','),got[0],got.later,'hidden' in got].join('|')") == "0,later|7|9|false");
+    // Defining indices in the receiver must not call an inherited setter.
+    run("var setterSource=new Array(8);setterSource[7]='own';var setterCalls=0;"
+        "Object.defineProperty(Array.prototype,'7',{configurable:true,set:function(v){setterCalls++}});"
+        "got=null;c.port2.postMessage(setterSource);");
+    assert(wait_for("got !== null"));
+    run("delete Array.prototype[7];");
+    assert(run("[got.length,got[7],Object.keys(got).join(','),setterCalls].join('|')") == "8|own|7|0");
     // Non-enumerable indices are omitted, but their length still survives.
     run("var hidden=[];Object.defineProperty(hidden,'0',{value:1,enumerable:false,configurable:true});got=null;c.port2.postMessage(hidden);");
     assert(wait_for("got !== null"));

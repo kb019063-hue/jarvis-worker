@@ -1325,13 +1325,10 @@ private:
         }
         const std::vector<std::string> keys = value.own_keys(/*include_non_enumerable=*/false);
         for (const std::string& key : keys) {
-            // A getter on an earlier key can remove or make this key
-            // non-enumerable before StructuredSerializeInternal visits it.
-            if (array) {
-                if (!value.has_own_property(key)) continue;
-                const auto entry = cell->properties.find(key);
-                if (entry != cell->properties.end() && !(entry->flags & PropertyMap::Enumerable)) continue;
-            }
+            // Enumerable keys were snapshotted above. An earlier getter may
+            // delete a later key, but changing its enumerability does not
+            // remove it from that snapshot (as Node's serializer shows).
+            if (array && !value.has_own_property(key)) continue;
             const JsValue property = value.get_property(key);
             std::size_t child = 0;
             if (!write(property, child)) return false;

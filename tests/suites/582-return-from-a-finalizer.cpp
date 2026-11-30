@@ -46,9 +46,8 @@ TEST(the_bytecode_vm_returns_from_a_finalizer) {
     agree("var s=\"\";var a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"c\";gc();return {}}}};function f(){try{for(var x of a){try{throw {v:3}}finally{return {v:5}}}}finally{gc();s+=\"o\"}}String(f().v+\"/\"+s)", "5/co");
     agree("var s=\"\";function f(){try{return 1}finally{try{throw 2}catch(e){s+=e;return 3}finally{s+=\"i\"}}}String(f()+\"/\"+s)", "3/2i");
     agree("var s=\"\";function f(){try{return 1}finally{try{return 2}catch(e){s+=\"c\"}finally{s+=\"i\"}}}String(f()+\"/\"+s)", "2/i");
-    // Other abrupt completion forms are not implemented here.
-    for (const char* source : {"function f(){while(true){try{return 1}finally{break}}return 2}f()",
-                               "try{}finally{let x=2;var f=function(){return x};f()}"}) {
+    // A closure in a finalizer is not implemented here.
+    for (const char* source : {"try{}finally{let x=2;var f=function(){return x};f()}"}) {
         TestPage page;
         bool refused = false;
         try { page.js.eval_bytecode(source); }

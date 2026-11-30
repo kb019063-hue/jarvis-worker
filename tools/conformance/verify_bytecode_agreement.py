@@ -66,6 +66,30 @@ class Case:
 # Both paths must answer these alike. Each was run on the engine and read
 # before it was written here; none of them is a guess.
 AGREES: list[Case] = [
+    # Phase 601: a finalizer jump replaces a pending return.
+    Case("function f(){while(true){try{return 1}finally{break}}return 2}f()", "original inlined-finalizer refusal"),
+    Case("var s=\"\";function value(){s+=\"v\";return 1}function f(){while(true){try{return value()}finally{s+=\"f\";break}}return 2}String(f()+\"/\"+s)", "return value is evaluated before break"),
+    Case("function f(){var n=0,s=\"\";while(n++<3){try{s+=\"t\";return n}finally{s+=\"f\";continue}}return n+\"/\"+s}String(f())", "continue replaces pending return"),
+    Case("function f(){var n=0,s=\"\";while(n++<4){try{return n}finally{s+=n;if(n<3)continue;break}}return s+\"/\"+n}String(f())", "conditional break and continue"),
+    Case("function f(n){while(true){try{return 7}finally{if(n)break}}return 9}String(f(0)+\"/\"+f(1))", "only some paths replace return"),
+    Case("function f(){var n=0;while(n++<2){try{if(n==1)return 2;return 3}finally{if(n==1)continue;break}}return n}String(f())", "multiple return sites have separate fixups"),
+    Case("function f(){let a=1;while(true){let x=2;try{return 9}finally{let y=3;break}}let z=4;return a+z}String(f())", "lexicals before and after loop"),
+    Case("function f(){let a=4;while(true){{let x=3;try{return 9}finally{{let y=2;break}}}}let z=5;return a+z}String(f())", "nested block locals"),
+    Case("function f(){let n=0;while(n<3){let x=8;n++;try{return n}finally{let z=2;continue}}let y=4;return n+y}String(f())", "continue cleans hidden return and locals"),
+    Case("function f(){var s=\"\";try{while(true){try{return 7}finally{s+=\"i\";break}}s+=\"a\"}finally{s+=\"o\"}return s}String(f())", "outer finalizer remains active"),
+    Case("function f(){var s=\"\";try{while(true){try{return 7}finally{break}}throw \"e\"}catch(e){s+=e}return s}String(f())", "outer catch remains active"),
+    Case("function f(){var n=0,s=\"\";while(n++<3){try{try{return 5}finally{s+=\"i\"}}finally{s+=\"o\";continue}}return s}String(f())", "inner finalizer then continue"),
+    Case("function f(){var n=0,s=\"\";while(n++<2){try{return 7}finally{while(true){s+=\"i\";break}s+=\"a\";continue}}return s}String(f())", "while inside inlined finalizer"),
+    Case("function f(){var n=0,s=\"\";while(n++<2){try{return 7}finally{try{while(true){s+=\"i\";break}}finally{s+=\"o\"}continue}}return s}String(f())", "nested handler inside finalizer"),
+    Case("var s=\"\",a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"c\";return {}}}};function f(){for(var x of a){while(true){try{return 4}finally{s+=\"f\";break}}s+=\"a\";break}return s}String(f())", "enclosing iterator remains open"),
+    Case("var s=\"\",a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"c\";return {}}}};function f(){while(true){try{for(var x of a){return 4}}finally{s+=\"f\";break}}return s}String(f())", "inner iterator closes before finalizer"),
+    Case("function f(){var s=\"\";while(true){try{return missing_name}finally{s+=\"f\";break}}return s}String(f())", "return expression throws before finalizer"),
+    Case("function f(){let a={v:4};while(true){try{return {v:9}}finally{let b={v:2};gc();break}}gc();return a.v}String(f())", "finally local gc and outer root"),
+    Case("function f(){while(true){try{return {v:9}}finally{gc();if(false)break}}}String(f().v)", "finally falls through preserves return root"),
+    Case("function f(){var s=\"\";try{while(true){try{return 7}finally{throw \"x\";break}}}catch(e){s+=e}return s}String(f())", "finalizer throw overrides pending return"),
+    Case("function f(){try{return {v:9}}finally{while(true){let x=4;break}gc()}}String(f().v)", "local while break preserves pending return"),
+    Case("function f(){try{return {v:9}}finally{let n=0;while(n++<3){let x=4;continue}gc()}}String(f().v)", "local while continue preserves pending return"),
+    Case("var s=\"\",a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+=\"c\";throw \"E\"}}};function f(){try{while(true){try{for(var x of a){return 4}}finally{s+=\"f\";break}}}catch(e){s+=e}return s}String(f())", "finalizer break overrides an inner iterator close failure"),
     # Phase 592: while jumps from finalizers without crossing live handlers.
     Case("function f(){let a=1;while(true){let x=2;break}let y=3;return a+y}f()", "ordinary while break cleans lexical locals"),
     Case("function f(){let a=1;while(true){{let x=2;let z=9;break}}let y=3;return a+y}f()", "ordinary while break cleans nested locals"),
@@ -634,7 +658,8 @@ AGREES: list[Case] = [
 # number, and so the day one of them starts working shows up as a failure
 # rather than as silence.
 REFUSES: list[Case] = [
-    Case("function f(){while(true){try{return 1}finally{break}}return 2}f()", "jump from inlined finalizer"),
+    Case("function f(){while(true){try{try{return 1}finally{try{return 2}finally{break}}}finally{}}return 3}String(f())", "nested inlined finalizer jump"),
+    Case("function f(){let a=9;while(true){try{switch(2){case 1:let x=3;case 2:return 1}}finally{break}}let z=4;return a+z}String(f())", "switch removed before inlined finalizer"),
     Case("while(true){try{try{}finally{break}}finally{}}", "jump through live outer finalizer"),
     Case("while(true){try{1}finally{break}}", "script finalizer jump with expression completion"),
     Case("function f(){let a=9;switch(2){case 1:let x=3;case 2:while(true){try{throw 1}finally{break}}}let z=4;return a+z}f()", "finalizer while jump inside switch with skipped local"),

@@ -653,7 +653,21 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
         if (global_var_target) {
             if (m_global_env->has_own(name)) continue;
             if (global_cell) {
-                if (global_cell->properties.find(name) == global_cell->properties.end()) {
+                auto existing = global_cell->properties.find(name);
+                // A member the attached Window interface moved onto this
+                // object takes the name over in Node-shaped global scope,
+                // where no such member stood in front of the declaration —
+                // and §8.1.1.6.1 step 5 has a script `var` replace a
+                // configurable own property whatever kind it is, so the
+                // prelude's `var print` replaces the interface's stub the
+                // same way it replaces any accessor. The entry carries the
+                // FromGlobalInterface bit only while the interface set it;
+                // a var of an engine global or a script's own name keeps the
+                // rule the rest of the table follows.
+                const bool moved_member = existing != global_cell->properties.end() &&
+                    (existing->flags & PropertyMap::FromGlobalInterface);
+                if (moved_member ||
+                    global_cell->properties.find(name) == global_cell->properties.end()) {
                     const uint8_t flags =
                         eval_mode ? static_cast<uint8_t>(PropertyMap::Default)
                                   : static_cast<uint8_t>(PropertyMap::Writable | PropertyMap::Enumerable);
@@ -897,11 +911,25 @@ JsValue JsInterpreter::make_function(const std::shared_ptr<FunctionNode>& node, 
 /// §10.4.4.2 step 13 is the rest of it: `delete arguments[i]` removes that
 /// index's mapping and leaves every other one. `mapped` is indexed by place, so
 /// an index that is not below the count of simple parameters is never mapped.
-class MappedArguments : public JsExotic {
+class MappedArguments : public JsExotic, public std::enable_shared_from_this<MappedArguments> {
 public:
     MappedArguments(std::shared_ptr<JsEnvironment> env, std::vector<std::string> parameter_names)
         : m_env(std::move(env)), m_names(std::move(parameter_names)) {}
 
+
+    /// The environment is a heap edge, not an external root. Count the
+    /// owned reference only when the exotic itself has exactly one owner:
+    /// another native owner or a copied exotic is conservatively external.
+    /// During marking a reachable arguments object keeps the binding scope,
+    /// its parameter values, and enclosing scopes alive.
+    void trace(Heap& heap) override {
+        if (!m_env) return;
+        if (heap.counting()) {
+            if (weak_from_this().use_count() == 1) heap.count_environment(m_env.get());
+        } else {
+            heap.mark_environment(m_env.get());
+        }
+    }
 
     /// The binding `index` is mapped onto, or null when it is not mapped.
     JsEnvironment::Binding* mapped_binding(size_t index) {

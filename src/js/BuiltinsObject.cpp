@@ -1899,6 +1899,19 @@ void install_object_builtins(JsIntrinsics& realm) {
         // `""` when it was made with the empty string.
         return this_symbol().symbol_description();
     });
+    {
+        // §20.4.3.4 Symbol.prototype[Symbol.toPrimitive]: returns the
+        // wrapped Symbol, whether `this` is a primitive Symbol or a Symbol
+        // object, else throws TypeError with the specified message.
+        auto& entry = realm.symbol_proto->properties.entry("@@toPrimitive");
+        entry.second = js_make_method("[Symbol.toPrimitive]", 1, [](Args) -> JsValue {
+            const JsValue& me = JsValue::current_this();
+            if (me.type == JsType::Symbol) return me;
+            if (const JsValue* inner = js_wrapped_primitive(me); inner && inner->type == JsType::Symbol) return *inner;
+            js_throw_type_error("Symbol.prototype [ @@toPrimitive ] requires that 'this' be a Symbol");
+        });
+        entry.flags = PropertyMap::Configurable; // non-writable, non-enumerable, configurable
+    }
     realm.add_global("Symbol", symbol_ctor);
 
     // ---- Reflect ----------------------------------------------------------

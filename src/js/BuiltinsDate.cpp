@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <limits>
@@ -78,7 +79,20 @@ double make_time(double year, double month, double day, double hour, double minu
     }
     year = std::trunc(year); month = std::trunc(month); day = std::trunc(day);
     hour = std::trunc(hour); minute = std::trunc(minute); second = std::trunc(second); ms = std::trunc(ms);
-    double y = year + std::floor(month / 12.0);
+    // MakeDay floors the mathematical quotient before converting it back
+    // to binary64. Floating division can round a negative non-integer up
+    // to an integer first. Use exact integer division in the signed 64-bit
+    // range; larger months retain the existing approximate path.
+    double month_years;
+    if (month >= -0x1p63 && month < 0x1p63) {
+        const int64_t integral_month = static_cast<int64_t>(month);
+        int64_t quotient = integral_month / 12;
+        if (integral_month % 12 < 0) --quotient;
+        month_years = static_cast<double>(quotient);
+    } else {
+        month_years = std::floor(month / 12.0);
+    }
+    double y = year + month_years;
     if (!std::isfinite(y) || std::fabs(y) > 400000) return kNaN;
     // The subtraction month - floor(month / 12) * 12 can overflow or
     // catastrophically cancel for huge finite inputs. fmod keeps the

@@ -73,8 +73,22 @@ TEST(modal_dialog_escape_honors_cancellation_and_restores_focus) {
     const auto frame_png = shell.render_png_frame();
     const auto frame = ImageDecoder::decode_png(frame_png.data(), frame_png.size());
     assert(frame && frame->is_valid());
-    assert(frame->get_pixel_color(sample_x, sample_y) == Color(118, 118, 118));
-    assert(frame->get_pixel_color(sample_x, sample_y + 2) == Color(239, 239, 239));
+    // Font and fractional box metrics can move the top edge by a pixel between
+    // hosts, so look for a single gray stroke followed by the light button face
+    // rather than pinning one antialiased sample to an exact RGB value.
+    auto is_light = [](Color color) {
+        return color.r > 220 && color.g > 220 && color.b > 220;
+    };
+    bool found_one_pixel_stroke = false;
+    for (int dy = -1; dy <= 2; ++dy) {
+        const Color edge = frame->get_pixel_color(sample_x, sample_y + dy);
+        const Color face = frame->get_pixel_color(sample_x, sample_y + dy + 1);
+        if (edge.r < 210 && edge.r == edge.g && edge.g == edge.b && is_light(face)) {
+            found_one_pixel_stroke = true;
+            break;
+        }
+    }
+    assert(found_one_pixel_stroke);
 
     const Rect outside_box = outside->bounding_box();
     const float outside_x = outside_box.x + outside_box.width * 0.5f;

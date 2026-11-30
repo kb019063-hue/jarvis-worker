@@ -39,7 +39,10 @@ Existing general VM closure and TDZ limitations remain.
   boundary. The tree-walker and VM TestPages have separate lifetimes so an
   iterator-prototype mutation in one realm cannot affect the other's setup.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test`: six
-  readings pass.
+  readings pass. Focused `make -j2 asan-suite SUITE=tests/suites/634-catch-destructuring-shadow.cpp` passes under ASan/UBSan.
+- General, JavaScript, DOM, URL and XML conformance, WPT and tree/XML
+  differentials pass. WPT: 9570/9824 pass with all 254 failures listed. XML:
+  4000 differential documents and 3000 round trips, no unexpected differences.
 
 ## Still open
 

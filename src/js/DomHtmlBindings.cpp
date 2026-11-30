@@ -4792,9 +4792,9 @@ void note_svg_view_box_changed(Element& element, const AttributeChange& change) 
         change.namespace_uri || !change.local_name || *change.local_name != "viewBox") return;
     auto* wrapper = static_cast<JsObject*>(element.script_object());
     if (!wrapper) return;
-    auto found = wrapper->properties.find("%svgViewBox");
-    if (found == wrapper->properties.end()) return;
-    auto* state = state_of<SvgAnimatedRectState>(found->second);
+    auto* found = wrapper->find_slot("svgViewBox");
+    if (!found) return;
+    auto* state = state_of<SvgAnimatedRectState>(*found);
     if (state) state->box->loaded = false;
 }
 

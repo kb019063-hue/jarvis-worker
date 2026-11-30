@@ -37,6 +37,9 @@ void JsObject::trace(Heap& heap) {
         heap.mark_value(entry.second);
         if (entry.setter) heap.mark_shared_value(entry.setter);
     }
+    for (auto& entry : slots) {
+        heap.mark_value(entry.second);
+    }
     if (private_slots) {
         for (auto& entry : *private_slots) {
             heap.mark_value(entry.second);
@@ -78,6 +81,7 @@ void JsObject::release_contents() {
     // Private fields are values like any other: they are moved out first too,
     // so a destructor that runs while they are dropped finds this cell empty.
     auto dropped_privates = std::move(private_slots);
+    auto dropped_slots = std::move(slots);
     exotic.reset();
     internal.reset();
     trace_extra = nullptr;

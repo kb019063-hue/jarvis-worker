@@ -2461,6 +2461,15 @@ JsObject* typed_array_prototype_for(int element_type) {
     return realm().protos[element_type];
 }
 
+bool array_buffer_is_transferable(const JsValue& value) {
+    const auto buffer = buffer_of(value);
+    return buffer && !buffer->detached && !buffer->immutable;
+}
+
+bool value_is_array_buffer(const JsValue& value) {
+    return static_cast<bool>(buffer_of(value));
+}
+
 bool array_buffer_transfer(const JsValue& value, JsValue& out) {
     auto buffer = buffer_of(value);
     if (!buffer || buffer->detached || buffer->immutable) return false;

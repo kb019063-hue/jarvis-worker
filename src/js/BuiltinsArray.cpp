@@ -170,7 +170,7 @@ static bool as_array_index(const std::string& key, size_t& out) {
 /// markers. `JsValue.cpp` has the same list; it is private to that file.
 static bool hidden_key(const std::string& key) {
     if (key.size() >= 2 && key[0] == '@' && key[1] == '@') return true;
-    if (!key.empty() && key[0] == '%') return true;
+    // `%` slots are in `JsObject::slots` (row 42), so `%` properties are ordinary.
     return key.size() >= 5 && key[0] == '_' && key[1] == '_' &&
            key[key.size() - 1] == '_' && key[key.size() - 2] == '_';
 }
@@ -928,9 +928,9 @@ JsValue iteration_result(const JsValue& value, bool done) {
 namespace {
 
 // An intrinsic brand is independent of an iterator's realm and mutable
-// prototype. Array and typed-array iterators share one brand. The engine's
-// Web IDL iterators currently share a single prototype and brand.
-enum class IteratorBrand { Array, Map, Set, String, RegExpString, Dom, Other };
+// prototype. Array and typed-array iterators share one brand, while each
+// Web IDL iterable interface has its own.
+enum class IteratorBrand { Array, Map, Set, String, RegExpString, UrlSearchParams, FormData, Other };
 
 IteratorBrand iterator_brand(const JsObject* proto) {
     const auto& realm = JsIntrinsics::get();
@@ -939,7 +939,8 @@ IteratorBrand iterator_brand(const JsObject* proto) {
     if (proto == realm.set_iterator_proto) return IteratorBrand::Set;
     if (proto == realm.string_iterator_proto) return IteratorBrand::String;
     if (proto == realm.regexp_string_iterator_proto) return IteratorBrand::RegExpString;
-    if (proto == realm.dom_iterator_proto) return IteratorBrand::Dom;
+    if (proto == realm.url_search_params_iterator_proto) return IteratorBrand::UrlSearchParams;
+    if (proto == realm.form_data_iterator_proto) return IteratorBrand::FormData;
     return IteratorBrand::Other;
 }
 
@@ -1039,7 +1040,7 @@ void install_array_builtins(JsIntrinsics& realm) {
     if (realm.object_proto) {
         if (auto it = realm.object_proto->properties.find("toString");
             it != realm.object_proto->properties.end()) {
-            ap->properties.entry("%ObjProto_toString%").second = it->second;
+            ap->slots["ObjProto_toString"] = it->second;
         }
     }
 
@@ -1744,9 +1745,9 @@ void install_array_builtins(JsIntrinsics& realm) {
         JsValue join = array.get_property("join");
         if (!join.is_function()) {
             if (JsObject* ap_cell = JsIntrinsics::get().array_proto) {
-                if (auto it = ap_cell->properties.find("%ObjProto_toString%");
-                    it != ap_cell->properties.end() && it->second.is_function()) {
-                    return it->second.call_with_this(array, {});
+                if (auto* slot = ap_cell->find_slot("ObjProto_toString");
+                    slot && slot->is_function()) {
+                    return slot->call_with_this(array, {});
                 }
             }
             return JsValue::make_string(array.is_array() ? "[object Array]" : "[object Object]");

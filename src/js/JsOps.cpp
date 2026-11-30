@@ -1070,19 +1070,6 @@ namespace {
 // packet, not just the objects a script allocated.
 constexpr std::size_t kMaxStructuredCloneNodes = 1'000'000;
 
-bool array_element_key(std::string_view key, std::size_t length) {
-    if (key.empty() || key.size() > 20) return false;
-    if (key.size() > 1 && key.front() == '0') return false;
-    std::size_t index = 0;
-    for (char c : key) {
-        if (c < '0' || c > '9') return false;
-        const std::size_t digit = static_cast<std::size_t>(c - '0');
-        if (index > (std::numeric_limits<std::size_t>::max() - digit) / 10) return false;
-        index = index * 10 + digit;
-    }
-    return index < length;
-}
-
 const char* unsupported_clone_kind(const JsValue& value) {
     if (value.is_function()) return "function";
     if (value.is_symbol()) return "symbol";
@@ -1330,24 +1317,18 @@ private:
         m_seen.emplace(value.identity(), index);
         m_out.nodes[index].kind = array ? JsStructuredClone::Kind::Array : JsStructuredClone::Kind::Object;
 
+        // Array length is independent of the dense element vector. A hole is
+        // an absent own key, not an undefined value (and must not consult the
+        // prototype). Record only enumerable own properties, in key order.
         if (array) {
-            m_out.nodes[index].elements.reserve(cell->array_elements.size());
-            for (std::size_t i = 0; i < cell->array_elements.size(); ++i) {
-                // A hole is written as the undefined it reads as; the receiver
-                // of a message keeps it a hole because `undefined` and a hole
-                // are the same thing to a clone that has no descriptor.
-                JsValue element = value.array_element(i);
-                std::size_t child = 0;
-                if (!write(element, child)) return false;
-                m_out.nodes[index].elements.push_back(child);
-            }
+            m_out.nodes[index].aux2 = static_cast<std::size_t>(value.get_property("length").to_number());
         }
-
-        // Structured cloning observes enumerable own string properties. It
-        // does not carry descriptors or a custom prototype; getters run while
-        // the sender is serializing, as they do for the web algorithm.
-        for (const std::string& key : value.own_keys(/*include_non_enumerable=*/false)) {
-            if (array && array_element_key(key, cell->array_elements.size())) continue;
+        const std::vector<std::string> keys = value.own_keys(/*include_non_enumerable=*/false);
+        for (const std::string& key : keys) {
+            // Enumerable keys were snapshotted above. An earlier getter may
+            // delete a later key, but changing its enumerability does not
+            // remove it from that snapshot (as Node's serializer shows).
+            if (array && !value.has_own_property(key)) continue;
             const JsValue property = value.get_property(key);
             std::size_t child = 0;
             if (!write(property, child)) return false;
@@ -1376,6 +1357,57 @@ bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std
         out.nodes.clear();
         out.root = 0;
         return false;
+    }
+    return true;
+}
+
+bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>& transfer,
+                               JsStructuredClone& out, std::string& error) {
+    out.nodes.clear();
+    out.root = 0;
+    error.clear();
+    // The list is validated before the value is read (§2.7.5's order: Node
+    // v22.22.3 answers `postMessage(Symbol(), [{}])` with the transfer-list
+    // error, not the Symbol error). The wording is structuredClone's, whose
+    // message-wording clause stays its own open item.
+    std::vector<const void*> listed;
+    std::vector<JsValue> sources;
+    for (const JsValue& item : transfer) {
+        // The kind question first, liveness second: `buffer_view_info` says
+        // nothing about a detached buffer, so the kind comes from the
+        // buffer-holder test and a detached buffer's refusal says
+        // "a detached ArrayBuffer" instead of "not an ArrayBuffer".
+        if (!value_is_array_buffer(item)) {
+            error = "a transferable that is not an ArrayBuffer";
+            return false;
+        }
+        if (std::find(listed.begin(), listed.end(), item.identity()) != listed.end()) {
+            error = "a transferable that is listed twice";
+            return false;
+        }
+        listed.push_back(item.identity());
+        if (!array_buffer_is_transferable(item)) {
+            error = "a detached ArrayBuffer";
+            return false;
+        }
+        sources.push_back(item);
+    }
+    StructuredCloneWriter writer(out, error);
+    if (!writer.write(value, out.root)) {
+        // The value refused: nothing has detached, and the sources stay
+        // whole (Node answers a failed `postMessage` with `ab.byteLength`
+        // still 4). The transfer list is simply not honoured.
+        out.nodes.clear();
+        out.root = 0;
+        return false;
+    }
+    // The packet is whole; the sources leave detached (§2.7.5's last step).
+    // Their bytes are already in the packet — the writer read them from the
+    // live buffers — and a view over a transferred buffer points at the one
+    // buffer node, so the receiver's view and buffer stay together.
+    for (const JsValue& source : sources) {
+        JsValue moved;
+        (void)array_buffer_transfer(source, moved);
     }
     return true;
 }
@@ -1467,16 +1499,19 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
             JsObject* destination = values[i].object_val;
             if (!destination) return JsValue::make_undefined();
             if (node.kind == JsStructuredClone::Kind::Array) {
-                for (std::size_t child : node.elements) {
-                    if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
-                    destination->array_elements.push_back(values[child]);
-                }
+                if (node.aux2 > 0xffffffffULL ||
+                    !values[i].set_property("length", JsValue::make_number(static_cast<double>(node.aux2))))
+                    return JsValue::make_undefined();
             }
             for (const auto& [key, child] : node.properties) {
                 if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
-                // Defining, rather than assigning, prevents a cloned "__proto__"
-                // key or an inherited setter from changing the new object's shape.
-                values[i].define_property(key, values[child], PropertyMap::Default);
+                // CreateDataProperty bypasses inherited setters and makes
+                // array indices dense or sparse as appropriate, unlike Set.
+                if (node.kind == JsStructuredClone::Kind::Array) {
+                    if (!values[i].create_data_property(key, values[child])) return JsValue::make_undefined();
+                } else {
+                    values[i].define_property(key, values[child], PropertyMap::Default);
+                }
             }
             continue;
         }
@@ -2037,10 +2072,48 @@ JsIntrinsics::JsIntrinsics() {
     array_proto = make(object_proto);
     array_proto->is_array = true;
     array_proto->klass = ObjectClass::Array;
+    // §20.1.3.7, §19.3.2, §20.4.3 and §20.5.1.2: the wrapper prototypes are
+    // themselves wrapper *objects* — `Number.prototype` is a Number object
+    // whose [[NumberData]] is +0, `Boolean.prototype` a Boolean object whose
+    // [[BooleanData]] is false, `String.prototype` a String object whose
+    // [[StringData]] is "" and `Symbol.prototype` a Symbol object with no
+    // [[SymbolData]]. Without the slot every method they own threw on the
+    // receiver it was invoked on by default: `Number.prototype + 0`, and so
+    // `Number.prototype.toFixed(2)`, `String.prototype.charAt(0)` and
+    // `JSON.stringify(Number.prototype)` were all a TypeError where every
+    // other engine answers 0, "0.00", "" and 0. The slot is what
+    // `js_wrapped_primitive` reads, so the class and the internal value are
+    // both set here, at creation, rather than by any method that reads them.
     string_proto = make(object_proto);
+    string_proto->klass = ObjectClass::String;
+    string_proto->internal = std::make_shared<JsValue>(JsValue::make_string(""));
+    // §22.1.3: a String object's `length` is an own, non-writable,
+    // non-enumerable, non-configurable data property, and §20.4.3 makes
+    // `String.prototype` the one whose value is 0. It is written here because
+    // the character properties of a String object are computed from the slot
+    // and only this one is stored.
+    {
+        auto& length = string_proto->properties.entry("length");
+        length.second = JsValue::make_number(0);
+        length.flags = 0;
+    }
     number_proto = make(object_proto);
+    number_proto->klass = ObjectClass::Number;
+    number_proto->internal = std::make_shared<JsValue>(JsValue::make_number(0));
     boolean_proto = make(object_proto);
+    boolean_proto->klass = ObjectClass::Boolean;
+    boolean_proto->internal = std::make_shared<JsValue>(JsValue::make_boolean(false));
     symbol_proto = make(object_proto);
+    symbol_proto->klass = ObjectClass::Symbol;
+    // §20.5.1.2: `Symbol.prototype` has no [[SymbolData]] — it is not a Symbol
+    // value — and carries `Symbol.toStringTag` so that Object.prototype's
+    // brand answers "[object Symbol]".
+    {
+        auto& tag = symbol_proto->properties.entry("@@toStringTag");
+        tag.second = JsValue::make_string("Symbol");
+        // §20.5.1.2's table: non-writable, non-enumerable, configurable.
+        tag.flags = PropertyMap::Configurable;
+    }
     iterator_proto = make(object_proto);
     async_iterator_proto = make(object_proto);
     array_iterator_proto = make(iterator_proto);
@@ -2048,7 +2121,8 @@ JsIntrinsics::JsIntrinsics() {
     set_iterator_proto = make(iterator_proto);
     string_iterator_proto = make(iterator_proto);
     regexp_string_iterator_proto = make(iterator_proto);
-    dom_iterator_proto = make(iterator_proto);
+    url_search_params_iterator_proto = make(iterator_proto);
+    form_data_iterator_proto = make(iterator_proto);
     regexp_proto = make(object_proto);
     date_proto = make(object_proto);
     map_proto = make(object_proto);
@@ -2065,7 +2139,8 @@ JsIntrinsics::JsIntrinsics() {
                            boolean_proto, symbol_proto, iterator_proto, async_iterator_proto,
                            array_iterator_proto,
                            map_iterator_proto, set_iterator_proto, string_iterator_proto,
-                           regexp_string_iterator_proto, dom_iterator_proto, regexp_proto, date_proto,
+                           regexp_string_iterator_proto, url_search_params_iterator_proto,
+                           form_data_iterator_proto, regexp_proto, date_proto,
                            map_proto, set_proto, weakmap_proto, weakset_proto, promise_proto}) {
         m_roots.push_back(JsValue::make_object(cell));
     }
@@ -2118,10 +2193,13 @@ void JsIntrinsics::install() {
     // After the constructors: the accessor needs realm.error_protos[Error].
     install_error_stack_accessor(*this);
     install_array_builtins(*this);
-    // The two kinds with no built-in interface of their own to install them:
-    // RegExp String Iterator, and the one Web IDL iterators share.
+    // Each Web IDL iterable interface has its own iterator prototype, tag,
+    // and brand. Web IDL's next operation is enumerable (unlike JS built-ins).
     js_install_iterator_prototype(regexp_string_iterator_proto, "RegExp String Iterator");
-    js_install_iterator_prototype(dom_iterator_proto, nullptr);
+    js_install_iterator_prototype(url_search_params_iterator_proto, "URLSearchParams Iterator");
+    js_install_iterator_prototype(form_data_iterator_proto, "FormData Iterator");
+    url_search_params_iterator_proto->properties.entry("next").flags |= PropertyMap::Enumerable;
+    form_data_iterator_proto->properties.entry("next").flags |= PropertyMap::Enumerable;
     install_string_builtins(*this);
     // What js_iterate() compares with: see js_iterates_as_builtin().
     array_iterator_method = js_object_value(array_proto).get_property(kIteratorKey);

@@ -375,10 +375,9 @@ struct JsStructuredClone {
                                        // AggregateError); TypedArray element
                                        // type
         std::size_t ref{0};            // TypedArray/DataView: the buffer node
-        std::size_t aux2{0};           // TypedArray/DataView byte offset
+        std::size_t aux2{0};           // Array length; TypedArray/DataView byte offset
         std::size_t aux3{0};           // TypedArray/DataView byte length
         bool length_tracking{false};   // TypedArray
-        std::vector<std::size_t> elements;  // Array
         std::vector<std::pair<std::string, std::size_t>> properties;  // Object, Error
         std::vector<std::pair<std::size_t, std::size_t>> entries;     // Map
         std::vector<std::size_t> values;                              // Set
@@ -392,6 +391,16 @@ struct JsStructuredClone {
 /// for an unsupported value and fills `error`; a getter invoked while reading
 /// an enumerable own property may still throw its ordinary script exception.
 bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std::string& error);
+
+/// The same packet, sent with a transfer list (HTML §2.7.5): every entry must
+/// be a live `ArrayBuffer` and no buffer may be listed twice, `error` carrying
+/// the DataCloneError reason in the engine's structuredClone wording (a
+/// MessagePort is refused — transferred ports are their own open item). The
+/// list is validated before the value is read, and the sources detach only
+/// once the packet is whole: a failed write leaves them attached, as
+/// Node v22.22.3 answers a failed `postMessage`.
+bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>& transfer,
+                               JsStructuredClone& out, std::string& error);
 
 /// Materializes a packet in the current agent/realm. Packets emitted by
 /// js_write_structured_clone are valid; a malformed packet becomes undefined
@@ -437,7 +446,8 @@ struct JsIntrinsics {
     JsObject* set_iterator_proto{nullptr};
     JsObject* string_iterator_proto{nullptr};
     JsObject* regexp_string_iterator_proto{nullptr};
-    JsObject* dom_iterator_proto{nullptr};
+    JsObject* url_search_params_iterator_proto{nullptr};
+    JsObject* form_data_iterator_proto{nullptr};
     JsObject* regexp_proto{nullptr};
     JsObject* date_proto{nullptr};
     JsObject* map_proto{nullptr};

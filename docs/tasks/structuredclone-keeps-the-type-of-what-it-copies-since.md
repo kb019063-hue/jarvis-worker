@@ -4,7 +4,9 @@
 
 **Phase 605 ([`docs/phases/605-message-packets-carry-the-clone-set.md`](docs/phases/605-message-packets-carry-the-clone-set.md), [finding 605](docs/findings/605-the-packet-was-the-smaller-clone.md)) closed the message-path clause:** the neutral packet `js_write_structured_clone` builds — the one `Worker`, `MessagePort` and window `postMessage` send — carries the same set now (the keyed collections, `RegExp` with `lastIndex` 0, `Date`, the error fold of §2.7.4 step 18 with a non-enumerable own `message` and an own `cause`, `DOMException`, `ArrayBuffer`, and typed arrays and `DataView` over the one cloned buffer), every expected value Node v22.22.3's.
 
-**Still open:** a `Symbol` is a `DataCloneError` in Node (this engine cannot carry one at all), the message wording is the engine's, and a non-empty transfer list on the message path still refuses — ownership handoff is the separate job
+**Phase 635** ([notes](../phases/635-message-clone-array-holes.md), [finding](../findings/635-message-clone-array-holes.md)) preserves sparse array length, holes and own enumerable keys in the cross-agent message packet; the separate same-agent array defect is [tracked here](635-structured-clone-arrays-lose-length-and-properties.md).
+
+**Still open:** the message wording is the engine's, and a failed `structuredClone` still detaches its transfer sources before the value is read (Node keeps them attached — finding 640). The message path's own transfer list is Phase 640's
 
 ## Files
 
@@ -16,4 +18,4 @@
 
 ## Note
 
-Node v22.22.3 is the oracle for every case in the suite; the packet's transfer list is the remaining separate job
+Node v22.22.3 is the oracle for every case in the suite; the message path's transfer list is Phase 640's

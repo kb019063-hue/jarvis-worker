@@ -443,6 +443,128 @@ void ensure_definition_target_is_same_origin(const JsValue& object) {
     }
 }
 
+/// Array [[DefineOwnProperty]] for indices, separate from [[Set]] and from
+/// Arguments' host mapping. Validate the complete current descriptor before
+/// changing dense storage, holes, map entries or length (Phase 629).
+bool define_array_index_descriptor(JsValue object, const std::string& key, size_t index,
+                                   const PropertyDescriptorRecord& desc, bool should_throw) {
+    JsObject* cell = object.object_val.get();
+    auto refuse = [&](const std::string& message) {
+        if (should_throw) js_throw_type_error(message);
+        return false;
+    };
+    size_t old_length = cell->array_elements.size();
+    bool length_writable = !cell->frozen;
+    if (auto entry = cell->properties.find("length"); entry != cell->properties.end()) {
+        old_length = std::max(old_length, static_cast<size_t>(js_to_number(entry->second)));
+        if (!(entry->flags & PropertyMap::Writable)) length_writable = false;
+    }
+    if (index >= old_length && !length_writable) {
+        return refuse("Cannot define property past a read only length");
+    }
+
+    // Reads prefer a dense element to the map; sparse entries need not be
+    // covered by the dense vector at all. Never Get the property here: that
+    // could invoke an own or inherited getter instead of inspecting it.
+    const bool dense = index < cell->array_elements.size() && !object.is_array_hole(index);
+    const auto mapped = cell->properties.find(key);
+    const bool exists = dense || mapped != cell->properties.end();
+    PropertyMap::Entry current;
+    if (dense) {
+        current.second = cell->array_elements[index];
+        current.flags = PropertyMap::Default;
+    } else if (exists) {
+        current = *mapped;
+    }
+    if (cell->sealed || cell->frozen) current.flags &= ~PropertyMap::Configurable;
+    if (cell->frozen) current.flags &= ~PropertyMap::Writable;
+    const bool accessor = exists && (current.flags & PropertyMap::Accessor);
+    if (!exists && !cell->extensible) {
+        return refuse("Cannot define property " + key + ", object is not extensible");
+    }
+    if (exists && !(current.flags & PropertyMap::Configurable)) {
+        bool allowed = !(desc.configurable.present && desc.configurable.value.is_truthy());
+        if (desc.enumerable.present && desc.enumerable.value.is_truthy() !=
+                static_cast<bool>(current.flags & PropertyMap::Enumerable)) allowed = false;
+        if (accessor) {
+            if (desc.wants_data()) allowed = false;
+            if (desc.get.present && !js_same_value(desc.get.value, current.second)) allowed = false;
+            const JsValue setter = current.setter ? *current.setter : JsValue::make_undefined();
+            if (desc.set.present && !js_same_value(desc.set.value, setter)) allowed = false;
+        } else {
+            if (desc.wants_accessor()) allowed = false;
+            if (!(current.flags & PropertyMap::Writable)) {
+                if (desc.writable.present && desc.writable.value.is_truthy()) allowed = false;
+                if (desc.value.present && !js_same_value(desc.value.value, current.second)) allowed = false;
+            }
+        }
+        if (!allowed) return refuse("Cannot redefine property: " + key);
+        // A readonly SameValue request is a true no-op. In particular, do
+        // not replace a NaN with another NaN carrying different payload bits.
+        if (!accessor && !(current.flags & PropertyMap::Writable) && desc.value.present) return true;
+    }
+    if (exists && !desc.enumerable.present && !desc.configurable.present &&
+        !desc.wants_accessor() && !desc.wants_data()) return true;
+
+    const bool next_accessor = desc.wants_accessor() || (accessor && !desc.wants_data());
+    uint8_t flags = exists ? static_cast<uint8_t>(current.flags &
+        (PropertyMap::Enumerable | PropertyMap::Configurable)) : 0;
+    auto apply = [&](const PropertyDescriptorField& field, uint8_t bit) {
+        if (!field.present) return;
+        if (field.value.is_truthy()) flags |= bit;
+        else flags &= ~bit;
+    };
+    apply(desc.enumerable, PropertyMap::Enumerable);
+    apply(desc.configurable, PropertyMap::Configurable);
+    JsValue stored, setter;
+    if (next_accessor) {
+        flags |= PropertyMap::Accessor;
+        stored = desc.get.present ? desc.get.value : accessor ? current.second : JsValue::make_undefined();
+        setter = desc.set.present ? desc.set.value
+               : accessor && current.setter ? *current.setter : JsValue::make_undefined();
+    } else {
+        if (exists && !accessor && (current.flags & PropertyMap::Writable)) flags |= PropertyMap::Writable;
+        apply(desc.writable, PropertyMap::Writable);
+        stored = desc.value.present ? desc.value.value
+               : exists && !accessor ? current.second : JsValue::make_undefined();
+    }
+    if (flags == PropertyMap::Default) {
+        // The normalized descriptor is exactly CreateDataProperty. Reuse
+        // Array methods' dense/sparse storage path, never the setter path.
+        if (!js_create_array_data_property(object, index, stored)) {
+            return refuse("Cannot redefine property: " + key);
+        }
+    } else {
+        // Explicit attributes and accessors belong in the map. Nearby map
+        // properties must cover a dense hole: the existing assignment path
+        // consults their attributes/setters there. Never materialize a huge
+        // gap merely to define a sparse property.
+        const size_t previous = cell->array_elements.size();
+        if (index >= previous && index <= previous + (1u << 16)) {
+            cell->array_elements.resize(index + 1, JsValue::make_undefined());
+            if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
+            for (size_t at = previous; at <= index; ++at) cell->array_holes->set(at);
+        }
+        auto& entry = cell->properties.entry(key);
+        entry.second = stored;
+        entry.flags = flags;
+        entry.setter = next_accessor && setter.is_function() ? std::make_shared<JsValue>(setter) : nullptr;
+        if (dense) {
+            object.set_array_hole(index);
+            cell->array_elements[index] = JsValue::make_undefined();
+        }
+        cell->has_accessors = true;
+    }
+    // Length changes only after the definition succeeded. Preserve its
+    // existing attributes, and do not truncate a sparse logical length.
+    if (index >= old_length) {
+        auto& length = cell->properties.entry("length");
+        length.second = JsValue::make_number(static_cast<double>(index + 1));
+        length.flags = PropertyMap::Writable;
+    }
+    return true;
+}
+
 bool define_parsed_descriptor(JsValue object, const std::string& key,
                               const PropertyDescriptorRecord& parsed, bool should_throw = true) {
     using Field = PropertyDescriptorField;
@@ -476,6 +598,11 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
             return refuse("Cannot redefine an immutable typed-array element");
         }
         return true;
+    }
+
+    size_t own_index = 0;
+    if (cell && cell->is_array && cell->klass != ObjectClass::Arguments && parse_array_index(key, own_index)) {
+        return define_array_index_descriptor(object, key, own_index, parsed, should_throw);
     }
 
     const bool array_length = cell && cell->is_array && key == "length";
@@ -1105,6 +1232,40 @@ struct CloneState {
                    std::string(what) + " could not be cloned.");
 }
 
+/// EnumerableOwnProperties(array, key), without reading values. Array own
+/// string properties include author names that the general enumeration path
+/// hides as slot-like ("%x", "__x__", ...); clone must not drop those names.
+/// Only actual symbol keys are excluded. Dense slots and sparse/map indices
+/// share one numeric ordering, followed by named keys in insertion order.
+std::vector<std::string> clone_array_keys(const JsValue& array) {
+    const JsObject* cell = array.object_val.get();
+    std::vector<std::pair<size_t, std::string>> indices;
+    std::vector<std::string> named;
+    for (size_t i = 0; i < cell->array_elements.size(); ++i) {
+        if (!array.is_array_hole(i)) indices.emplace_back(i, std::to_string(i));
+    }
+    for (const auto& entry : cell->properties) {
+        if (!(entry.flags & PropertyMap::Enumerable)) continue;
+        JsValue symbol;
+        if (js_symbol_from_key(entry.first, symbol)) continue;
+        size_t index = 0;
+        if (parse_array_index(entry.first, index)) {
+            // A dense element is the current own descriptor in preference
+            // to any stale map entry; do not emit that index twice.
+            if (index < cell->array_elements.size() && !array.is_array_hole(index)) continue;
+            indices.emplace_back(index, entry.first);
+        } else {
+            named.push_back(entry.first);
+        }
+    }
+    std::sort(indices.begin(), indices.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::string> keys;
+    keys.reserve(indices.size() + named.size());
+    for (auto& [index, key] : indices) { (void)index; keys.push_back(std::move(key)); }
+    for (auto& key : named) keys.push_back(std::move(key));
+    return keys;
+}
+
 JsValue structured_clone(const JsValue& value, CloneState& state);
 
 JsValue structured_clone(const JsValue& value, CloneState& state) {
@@ -1183,15 +1344,27 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
     }
 
     // --- arrays ------------------------------------------------------------
-    if (cell->is_array) {
+    if (cell->is_array && cell->klass != ObjectClass::Arguments) {
+        // Capture the logical length before any getter runs. A sparse length
+        // names holes, not dense storage to allocate or values to serialize.
+        size_t length = cell->array_elements.size();
+        if (auto entry = cell->properties.find("length"); entry != cell->properties.end()) {
+            length = std::max(length, static_cast<size_t>(js_to_number(entry->second)));
+        }
         JsValue copy = JsValue::make_array();
+        auto& copy_length = copy.object_val->properties.entry("length");
+        copy_length.second = JsValue::make_number(static_cast<double>(length));
+        copy_length.flags = PropertyMap::Writable;
         state.seen.emplace(value.identity(), copy);
-        for (size_t i = 0; i < cell->array_elements.size(); ++i) {
-            // Structured clone keeps a hole a hole (the standard skips the
-            // index rather than writing undefined into it).
-            if (value.is_array_hole(i)) copy.object_val->array_elements.push_back(JsValue::make_undefined());
-            else copy.object_val->array_elements.push_back(structured_clone(cell->array_elements[i], state));
-            if (value.is_array_hole(i)) copy.set_array_hole(i);
+        // Keys/enumerability are snapshotted, but ownership and the value are
+        // read at each key's turn. A deleted own key never reads a prototype.
+        const auto keys = clone_array_keys(value);
+        for (const auto& key : keys) {
+            if (!value.has_own_property(key)) continue;
+            JsValue item = structured_clone(value.get_property(key), state);
+            // Deserialization creates ordinary own data attributes: never
+            // call a destination prototype setter or an author reflection API.
+            if (!js_create_data_property(copy, key, item)) throw_data_clone("an array property");
         }
         return copy;
     }

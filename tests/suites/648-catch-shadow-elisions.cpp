@@ -50,6 +50,12 @@ TEST(the_bytecode_vm_shadows_catch_bindings_with_elisions) {
     agree("var s=\"\",old=Array.prototype[Symbol.iterator];function iter(){return {next:function(){s+=\"n\";return {value:9,done:false}},return:function(){s+=\"r\";throw \"E\"}}}try{throw [1]}catch([a]){Array.prototype[Symbol.iterator]=iter;try{{let [,a]=[2,3];s+=a}}catch(e){s+=e}finally{Array.prototype[Symbol.iterator]=old}s+=\"/\"+a}String(s)", "nnrE/1");
     // shadow gc iterator.
     agree("var s=\"\",old=Array.prototype[Symbol.iterator];function iter(){return {next:function(){gc();s+=\"n\";return {value:{v:9},done:false}},return:function(){gc();s+=\"r\";return {}}}}try{throw [1]}catch([a]){Array.prototype[Symbol.iterator]=iter;try{{let [,a,,]=[2,3];gc();s+=a.v}}finally{Array.prototype[Symbol.iterator]=old}s+=\"/\"+a}String(s)", "nnnr9/1");
+    // exhaustion does not read value.
+    agree("var s=\"\",o={};o[Symbol.iterator]=function(){return {next:function(){var r={done:true};Object.defineProperty(r,\"value\",{get:function(){throw \"V\"}});return r},return:function(){s+=\"r\";return {}}}};var [,x]=o;String(s+\"/\"+x)", "/undefined");
+    // default failure closes iterator.
+    agree("var s=\"\",o={};o[Symbol.iterator]=function(){return {next:function(){return {value:undefined,done:false}},return:function(){s+=\"r\";return {}}}};function fail(){s+=\"f\";throw \"E\"}try{var [x=fail()]=o}catch(e){s+=e}String(s)", "frE");
+    // done fails after shadow initialized.
+    agree("var s=\"\",i=0,old=Array.prototype[Symbol.iterator];function iter(){return {next:function(){i++;var r={value:9};Object.defineProperty(r,\"done\",{get:function(){if(i==2){s+=\"d\";throw \"E\"}return false}});return r},return:function(){s+=\"r\";return {}}}}try{throw [1]}catch([a]){Array.prototype[Symbol.iterator]=iter;try{{let [a,,]=[2,3];s+=a}}catch(e){s+=e}finally{Array.prototype[Symbol.iterator]=old}s+=\"/\"+a}String(s)", "dE/1");
     // No TDZ, rest, nested or multi-name extension is implied.
     for (const char* source : {
         "try{throw [1]}catch([a]){{let [,a=a]=[3];a}}",

@@ -1070,19 +1070,6 @@ namespace {
 // packet, not just the objects a script allocated.
 constexpr std::size_t kMaxStructuredCloneNodes = 1'000'000;
 
-bool array_element_key(std::string_view key, std::size_t length) {
-    if (key.empty() || key.size() > 20) return false;
-    if (key.size() > 1 && key.front() == '0') return false;
-    std::size_t index = 0;
-    for (char c : key) {
-        if (c < '0' || c > '9') return false;
-        const std::size_t digit = static_cast<std::size_t>(c - '0');
-        if (index > (std::numeric_limits<std::size_t>::max() - digit) / 10) return false;
-        index = index * 10 + digit;
-    }
-    return index < length;
-}
-
 const char* unsupported_clone_kind(const JsValue& value) {
     if (value.is_function()) return "function";
     if (value.is_symbol()) return "symbol";
@@ -1330,24 +1317,21 @@ private:
         m_seen.emplace(value.identity(), index);
         m_out.nodes[index].kind = array ? JsStructuredClone::Kind::Array : JsStructuredClone::Kind::Object;
 
+        // Array length is independent of the dense element vector. A hole is
+        // an absent own key, not an undefined value (and must not consult the
+        // prototype). Record only enumerable own properties, in key order.
         if (array) {
-            m_out.nodes[index].elements.reserve(cell->array_elements.size());
-            for (std::size_t i = 0; i < cell->array_elements.size(); ++i) {
-                // A hole is written as the undefined it reads as; the receiver
-                // of a message keeps it a hole because `undefined` and a hole
-                // are the same thing to a clone that has no descriptor.
-                JsValue element = value.array_element(i);
-                std::size_t child = 0;
-                if (!write(element, child)) return false;
-                m_out.nodes[index].elements.push_back(child);
-            }
+            m_out.nodes[index].aux2 = static_cast<std::size_t>(value.get_property("length").to_number());
         }
-
-        // Structured cloning observes enumerable own string properties. It
-        // does not carry descriptors or a custom prototype; getters run while
-        // the sender is serializing, as they do for the web algorithm.
-        for (const std::string& key : value.own_keys(/*include_non_enumerable=*/false)) {
-            if (array && array_element_key(key, cell->array_elements.size())) continue;
+        const std::vector<std::string> keys = value.own_keys(/*include_non_enumerable=*/false);
+        for (const std::string& key : keys) {
+            // A getter on an earlier key can remove or make this key
+            // non-enumerable before StructuredSerializeInternal visits it.
+            if (array) {
+                if (!value.has_own_property(key)) continue;
+                const auto entry = cell->properties.find(key);
+                if (entry != cell->properties.end() && !(entry->flags & PropertyMap::Enumerable)) continue;
+            }
             const JsValue property = value.get_property(key);
             std::size_t child = 0;
             if (!write(property, child)) return false;
@@ -1467,16 +1451,19 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
             JsObject* destination = values[i].object_val;
             if (!destination) return JsValue::make_undefined();
             if (node.kind == JsStructuredClone::Kind::Array) {
-                for (std::size_t child : node.elements) {
-                    if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
-                    destination->array_elements.push_back(values[child]);
-                }
+                if (node.aux2 > 0xffffffffULL ||
+                    !values[i].set_property("length", JsValue::make_number(static_cast<double>(node.aux2))))
+                    return JsValue::make_undefined();
             }
             for (const auto& [key, child] : node.properties) {
                 if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
-                // Defining, rather than assigning, prevents a cloned "__proto__"
-                // key or an inherited setter from changing the new object's shape.
-                values[i].define_property(key, values[child], PropertyMap::Default);
+                // CreateDataProperty bypasses inherited setters and makes
+                // array indices dense or sparse as appropriate, unlike Set.
+                if (node.kind == JsStructuredClone::Kind::Array) {
+                    if (!values[i].create_data_property(key, values[child])) return JsValue::make_undefined();
+                } else {
+                    values[i].define_property(key, values[child], PropertyMap::Default);
+                }
             }
             continue;
         }

@@ -152,6 +152,23 @@ public:
     JsObject* prototype{nullptr};
     PropertyMap properties;
 
+    // Engine-internal slots that must not be reachable as string properties.
+    // See AGENTS.md row 42: `el['%classList'] = 5` must not change
+    // `el.classList`, and `method['%home']` must not change `super`.
+    // `slot`/`set_slot`/`clear_slot` in DomBindings.cpp use this map; the
+    // same map holds `%home`, `%privates`, `%field_keys` etc. on function/
+    // class objects.  Script properties named "%..." are ordinary properties
+    // in `properties` and enumerate normally.
+    std::unordered_map<std::string, JsValue> slots;
+    const JsValue* find_slot(const std::string& name) const {
+        auto it = slots.find(name);
+        return it == slots.end() ? nullptr : &it->second;
+    }
+    JsValue* find_slot(const std::string& name) {
+        auto it = slots.find(name);
+        return it == slots.end() ? nullptr : &it->second;
+    }
+
     /// The private fields, methods and accessors this object carries, keyed by
     /// a name only the class that made them can spell (see PrivateName in
     /// JsParser.hpp). They are not properties: no string-keyed read, write,

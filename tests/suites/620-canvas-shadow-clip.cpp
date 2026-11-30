@@ -40,6 +40,14 @@ TEST(canvas_shadow_and_filter_capture_clip_only_at_output) {
           "k.fillStyle='blue';k.fillRect(2,2,4,4);");
         assert(S("pixel(k,13,3)") == "255,0,0,255");
         assert(S("pixel(k,3,3)") == "0,0,0,0");
+        // The blur kernel sees the un-clipped impulse and its output, rather
+        // than its input, is restricted by the clip.
+        S(std::string("k=ctx(")+off+");");
+        S("rectclip(k,12,0,8,12);k.shadowColor='red';k.shadowOffsetX=10;"
+          "k.shadowBlur=2;k.fillRect(2,2,1,1);");
+        assert(S("pixel(k,12,2)") == "255,0,0,41");
+        assert(S("pixel(k,13,2)") == "255,0,0,25");
+        assert(S("pixel(k,11,2)") == "0,0,0,0");
         // Transforms and save/restore affect geometry and clip independently;
         // the translated source is outside the clip, but its shadow enters.
         S(std::string("k=ctx(")+off+");");

@@ -6269,7 +6269,8 @@ TEST(js_async_promises_and_json) {
     JsValue p_all_2 = Promise::make_resolved(JsValue::make_string("beta"));
     JsValue p_ctor = interp.eval("Promise");
     JsValue all_fn = p_ctor.get_property("all");
-    JsValue all_res = all_fn.call({JsValue::make_array({p_all_1, p_all_2})});
+    // Promise.all requires its constructor receiver (§27.2.4.1 / ctx-non-object.js).
+    JsValue all_res = all_fn.call_with_this(p_ctor, {JsValue::make_array({p_all_1, p_all_2})});
     bool all_passed = false;
     all_res.get_property("then").call_with_this(all_res, {
         JsValue::make_native_function([&all_passed](const std::vector<JsValue>& args) {

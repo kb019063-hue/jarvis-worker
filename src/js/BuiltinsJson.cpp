@@ -332,8 +332,9 @@ JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviv
         // The span is the parse's, and it describes the value the parse put
         // here. A reviver that replaced the slot forward — during an earlier
         // key's visit — leaves the walk reading a value the parse never made,
-        // and its context then says nothing.
-        if (found != sources.end() && strict_equals(found->second.value, value))
+        // and its context then says nothing. SameValue is required here:
+        // replacing -0 with +0 (or the reverse) invalidates the source too.
+        if (found != sources.end() && js_same_value(found->second.value, value))
             source = &found->second;
     }
     if (value.is_object_like() && !value.is_function()) {

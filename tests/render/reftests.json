@@ -1009,6 +1009,68 @@
           ]
       },
     {
+      "name": "a_shaded_border_splits_its_tones_along_the_arc",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.g { position: absolute; left: 30px; top: 30px; width: 40px; height: 40px; border-radius: 20px; border: 6px groove #ff0000 }\n.i { position: absolute; left: 110px; top: 30px; width: 40px; height: 40px; border-radius: 20px; border: 6px inset #ff0000 }\n</style></head><body><div class=\"g\"></div><div class=\"i\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 31,
+          "colour": "#7f0000",
+          "describe": "the groove's straight run: the top edge's outer half is dark, as a groove is carved in"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 34,
+          "colour": "#ff7f7f",
+          "describe": "and its inner half is light"
+        },
+        {
+          "kind": "pixel",
+          "x": 36,
+          "y": 36,
+          "colour": "#7f0000",
+          "describe": "the top-left arc divides the same way: dark outside the middle of the band"
+        },
+        {
+          "kind": "pixel",
+          "x": 38,
+          "y": 38,
+          "colour": "#ff7f7f",
+          "describe": "and light inside it"
+        },
+        {
+          "kind": "pixel",
+          "x": 152,
+          "y": 36,
+          "colour": "#7f0000",
+          "describe": "the inset's top-right arc, on the top edge's side of the diagonal, is dark"
+        },
+        {
+          "kind": "pixel",
+          "x": 154,
+          "y": 40,
+          "colour": "#ff7f7f",
+          "describe": "and on the right edge's side it is light: the corner is divided between the two edges that meet there"
+        },
+        {
+          "kind": "not-colour",
+          "x": 30,
+          "y": 30,
+          "colour": "#7f0000",
+          "describe": "the groove's square corner is outside the outer curve, so neither tone is painted there"
+        },
+        {
+          "kind": "not-colour",
+          "x": 50,
+          "y": 50,
+          "colour": "#ff7f7f",
+          "describe": "the box's inside is not painted over"
+        }
+      ]
+    },
+    {
       "name": "transform_translate_moves_the_ink_and_not_the_layout",
       "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.t { width: 40px; height: 40px; background: #ff0000; transform: translate(20px, 10px) }.n { width: 100px; height: 10px; background: #0000ff }\n</style></head><body><div class=\"t\"></div><div class=\"n\"></div></body></html>",
       "assert": [

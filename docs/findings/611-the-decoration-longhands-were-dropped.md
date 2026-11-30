@@ -39,5 +39,5 @@ font size).
 ## What is still open
 
 The position longhands (`text-decoration-underline-position`, `-offset`) are
-not implemented, and `inherit` is not taken from the parent for the decoration
-longhands; see the phase document, section 5.
+not implemented. The `inherit` gap is closed in Phase 633 (finding 633); see
+the phase document, section 5.

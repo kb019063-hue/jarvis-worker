@@ -450,74 +450,86 @@ static bool walk_present_indices(const JsValue& object, size_t limit, bool chain
 /// that writes into an array a species constructor made needs it first.
 void set_place_or_throw(JsValue object, size_t index, const JsValue& value);
 
-/// CreateDataPropertyOrThrow(O, k, v) — §7.3.6. Not `[[Set]]`: a property the
+/// The array-index CreateDataProperty path, with optional throwing refusal.
+/// Not `[[Set]]`: a property the
 /// constructor made non-writable but *configurable* is replaced here, which is
 /// `map` on `target-array-with-non-writable-property`, while one it made
 /// non-configurable cannot be (`target-array-with-non-configurable-property`,
 /// a TypeError). `set_place_or_throw` is Set with Throw=true and refuses the
 /// first of those, so a method that *defines* its result's places cannot use
 /// it (finding 253).
+bool create_array_data_property(JsValue object, size_t index, const JsValue& value, bool should_throw) {
+    const std::string key = std::to_string(index);
+    JsObject* cell = object.object_val.get();
+    auto refuse = [&](const std::string& message) {
+        if (should_throw) js_throw_type_error(message);
+        return false;
+    };
+    // Any existing property in `properties` (accessor or data) that is
+    // non-configurable refuses replacement, even if it sits over a hole.
+    const auto entry = cell->properties.find(key);
+    if (entry != cell->properties.end() && !(entry->flags & PropertyMap::Configurable)) {
+        return refuse("Cannot redefine property: " + key);
+    }
+    const bool in_dense = index < cell->array_elements.size() && !object.is_array_hole(index);
+    const bool exists = in_dense || entry != cell->properties.end();
+    if (exists && cell->sealed) {
+        return refuse("Cannot redefine property: " + key);
+    }
+    if (!exists && (!cell->extensible || cell->frozen || cell->sealed)) {
+        return refuse("Cannot define property " + key + ", object is not extensible");
+    }
+    if (in_dense && cell->frozen) {
+        return refuse("Cannot redefine property: " + key);
+    }
+    // Check array length writability before growing past current length (§10.4.2.4).
+    size_t length_now = cell->array_elements.size();
+    bool length_writable = !cell->frozen;
+    const auto length_entry = cell->properties.find("length");
+    if (length_entry != cell->properties.end()) {
+        length_now = std::max(length_now, static_cast<size_t>(js_to_number(length_entry->second)));
+        if (!(length_entry->flags & PropertyMap::Writable)) length_writable = false;
+    }
+    if (index < 4294967295ull && index >= length_now && !length_writable) {
+        return refuse("Cannot define property " + key + ", array length is not writable");
+    }
+    // An index >= 2^32 - 1 is an ordinary non-index property on an Array,
+    // and a very sparse index past kMaxDenseGap lives in `properties`.
+    if (index >= 4294967295ull || index > cell->array_elements.size() + 65536) {
+        if (index < 4294967295ull) {
+            const double wanted = static_cast<double>(index + 1);
+            if (length_entry == cell->properties.end()) {
+                PropertyMap::Entry& len_e = cell->properties.entry("length");
+                len_e.second = JsValue::make_number(
+                    std::max(wanted, static_cast<double>(cell->array_elements.size())));
+                len_e.flags = PropertyMap::Writable;
+            } else if (js_to_number(length_entry->second) < wanted) {
+                cell->properties.entry("length").second = JsValue::make_number(wanted);
+            }
+        }
+        object.define_property(key, value, PropertyMap::Default);
+        return true;
+    }
+    if (entry != cell->properties.end()) {
+        cell->properties.erase(key);
+    }
+    const bool is_new_place = index >= cell->array_elements.size();
+    if (is_new_place) {
+        const size_t previous = cell->array_elements.size();
+        cell->array_elements.resize(index + 1, JsValue::make_undefined());
+        if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
+        for (size_t i = previous; i < index; ++i) cell->array_holes->set(i);
+    }
+    cell->array_elements[index] = value;
+    object.clear_array_hole(index);
+    return true;
+}
+
 void create_data_property_or_throw(JsValue object, size_t index, const JsValue& value) {
     const std::string key = std::to_string(index);
     JsObject* cell = object.object_val.get();
     if (cell && cell->is_array) {
-        // Any existing property in `properties` (accessor or data) that is
-        // non-configurable refuses replacement, even if it sits over a hole.
-        const auto entry = cell->properties.find(key);
-        if (entry != cell->properties.end() && !(entry->flags & PropertyMap::Configurable)) {
-            js_throw_type_error("Cannot redefine property: " + key);
-        }
-        const bool in_dense = index < cell->array_elements.size() && !object.is_array_hole(index);
-        const bool exists = in_dense || entry != cell->properties.end();
-        if (exists && cell->sealed) {
-            js_throw_type_error("Cannot redefine property: " + key);
-        }
-        if (!exists && (!cell->extensible || cell->frozen || cell->sealed)) {
-            js_throw_type_error("Cannot define property " + key + ", object is not extensible");
-        }
-        if (in_dense && cell->frozen) {
-            js_throw_type_error("Cannot redefine property: " + key);
-        }
-        // Check array length writability before growing past current length (§10.4.2.4).
-        size_t length_now = cell->array_elements.size();
-        bool length_writable = !cell->frozen;
-        const auto length_entry = cell->properties.find("length");
-        if (length_entry != cell->properties.end()) {
-            length_now = std::max(length_now, static_cast<size_t>(js_to_number(length_entry->second)));
-            if (!(length_entry->flags & PropertyMap::Writable)) length_writable = false;
-        }
-        if (index < 4294967295ull && index >= length_now && !length_writable) {
-            js_throw_type_error("Cannot define property " + key + ", array length is not writable");
-        }
-        // An index >= 2^32 - 1 is an ordinary non-index property on an Array,
-        // and a very sparse index past kMaxDenseGap lives in `properties`.
-        if (index >= 4294967295ull || index > cell->array_elements.size() + 65536) {
-            if (index < 4294967295ull) {
-                const double wanted = static_cast<double>(index + 1);
-                if (length_entry == cell->properties.end()) {
-                    PropertyMap::Entry& len_e = cell->properties.entry("length");
-                    len_e.second = JsValue::make_number(
-                        std::max(wanted, static_cast<double>(cell->array_elements.size())));
-                    len_e.flags = PropertyMap::Writable;
-                } else if (js_to_number(length_entry->second) < wanted) {
-                    cell->properties.entry("length").second = JsValue::make_number(wanted);
-                }
-            }
-            object.define_property(key, value, PropertyMap::Default);
-            return;
-        }
-        if (entry != cell->properties.end()) {
-            cell->properties.erase(key);
-        }
-        const bool is_new_place = index >= cell->array_elements.size();
-        if (is_new_place) {
-            const size_t previous = cell->array_elements.size();
-            cell->array_elements.resize(index + 1, JsValue::make_undefined());
-            if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-            for (size_t i = previous; i < index; ++i) cell->array_holes->set(i);
-        }
-        cell->array_elements[index] = value;
-        object.clear_array_hole(index);
+        (void)create_array_data_property(object, index, value, /*should_throw=*/true);
         return;
     }
     // Not an array: check non-configurable own properties, sealed/frozen/extensible,
@@ -987,6 +999,10 @@ void js_install_iterator_prototype(JsObject* proto, const char* tag) {
         entry.second = JsValue::make_string(tag);
         entry.flags = PropertyMap::Configurable;   // { writable: false, enumerable: false, configurable: true }
     }
+}
+
+bool js_create_array_data_property(JsValue array, size_t index, const JsValue& value) {
+    return create_array_data_property(array, index, value, /*should_throw=*/false);
 }
 
 void install_array_builtins(JsIntrinsics& realm) {

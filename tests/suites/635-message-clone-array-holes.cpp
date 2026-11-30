@@ -22,6 +22,12 @@ TEST(message_clone_keeps_array_holes_and_sparse_lengths) {
     assert(wait_for("got !== null"));
     assert(run("[got.length,Object.keys(got).join(','),0 in got,1 in got,2 in got,3 in got,got[1]===undefined,got[2],got.self===got].join('|')")
            == "4|1,2,self|false|true|true|false|true|7|true");
+    assert(run("(function(){var d=Object.getOwnPropertyDescriptor(got,'1');return [d.value===undefined,d.writable,d.enumerable,d.configurable].join('|')})()") == "true|true|true|true");
+    assert(run("[...got].length") == "4");
+    // Cycles and sharing inside nested arrays survive packet reconstruction.
+    run("var shared={v:42}, outer=new Array(3), inner=new Array(3);outer[1]=inner;outer[2]=shared;inner[0]=outer;inner[2]=shared;got=null;c.port2.postMessage(outer);");
+    assert(wait_for("got !== null"));
+    assert(run("[got.length,0 in got,got[1].length,1 in got[1],got[1][0]===got,got[1][2]===got[2]].join('|')") == "3|false|3|false|true|true");
     // Sparse logical length is distinct from the dense backing vector; the
     // packet must not allocate a billion empty nodes or collapse its length.
     run("var sparse=new Array(1000000000);sparse[999999999]=9; got=null;c.port2.postMessage(sparse);");

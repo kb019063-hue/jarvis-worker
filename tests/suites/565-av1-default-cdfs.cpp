@@ -1,0 +1,145 @@
+// Phase 565, finding 565: normative AV1 tile-default CDFs and contexts.
+//
+// The checksum covers the selected default CDF tables from AV1 v1.0.0
+// Errata 1, §10. The small assertions below also pin down table dimensions
+// and the context-selection rules used by the reduced Profile 0 intra path.
+TEST(av1_default_cdfs_match_normative_tables_and_select_contexts) {
+    using namespace litebird;
+
+    auto cdfs = Av1CdfContext::from_defaults();
+    uint64_t hash = 14695981039346656037ull;
+    size_t value_count = 0;
+    const auto add_row = [&](std::span<uint16_t> row) {
+        assert(row.size() >= 3);
+        assert(row[row.size() - 2] == 32768);
+        assert(row.back() == 0);
+        for (size_t i = 1; i + 2 < row.size(); ++i) {
+            assert(row[i] > row[i - 1]);
+        }
+        for (uint16_t value : row) {
+            hash ^= static_cast<uint8_t>(value & 0xffu);
+            hash *= 1099511628211ull;
+            hash ^= static_cast<uint8_t>(value >> 8u);
+            hash *= 1099511628211ull;
+            ++value_count;
+        }
+    };
+
+    // The order matches the spec's default table declarations. The fixed
+    // digest detects a wrong value, row order, or omitted context anywhere in
+    // the 1,944 selected CDF entries.
+    for (unsigned above = 0; above < 5; ++above) {
+        for (unsigned left = 0; left < 5; ++left) {
+            add_row(cdfs.intra_frame_y_mode(above, left));
+        }
+    }
+    for (unsigned group = 0; group < 4; ++group) add_row(cdfs.y_mode(group));
+    for (unsigned luma_mode = 0; luma_mode < 13; ++luma_mode) {
+        add_row(cdfs.uv_mode(false, luma_mode));
+    }
+    for (unsigned luma_mode = 0; luma_mode < 13; ++luma_mode) {
+        add_row(cdfs.uv_mode(true, luma_mode));
+    }
+    for (unsigned mode = 0; mode < 8; ++mode) add_row(cdfs.angle_delta(mode));
+    add_row(cdfs.intrabc());
+    for (unsigned width : {8u, 16u, 32u, 64u, 128u}) {
+        for (unsigned context = 0; context < 4; ++context) {
+            add_row(cdfs.partition(width, context));
+        }
+    }
+    for (unsigned context = 0; context < 3; ++context) add_row(cdfs.skip(context));
+    for (unsigned width : {8u, 16u, 32u, 64u}) {
+        for (unsigned context = 0; context < 3; ++context) {
+            add_row(cdfs.tx_size(width, context));
+        }
+    }
+    add_row(cdfs.filter_intra_mode());
+    for (unsigned block_size = 0; block_size < 22; ++block_size) {
+        add_row(cdfs.filter_intra(block_size));
+    }
+    for (unsigned q_context = 0; q_context < 4; ++q_context) {
+        for (unsigned tx_size = 0; tx_size < 5; ++tx_size) {
+            for (unsigned context = 0; context < 13; ++context) {
+                add_row(cdfs.txb_skip(q_context, tx_size, context));
+            }
+        }
+    }
+    assert(value_count == 1944);
+    assert(hash == 0x8ec3e730b0c80ea7ull);
+
+    constexpr unsigned kIntraModeContexts[] = {0, 1, 2, 3, 4, 4, 4, 4, 3, 0, 1, 2, 0};
+    for (unsigned mode = 0; mode < 13; ++mode) {
+        unsigned context = 99;
+        assert(Av1CdfContext::intra_mode_context(mode, context));
+        assert(context == kIntraModeContexts[mode]);
+    }
+    unsigned invalid_context = 99;
+    assert(!Av1CdfContext::intra_mode_context(13, invalid_context));
+
+    constexpr unsigned kSizeGroups[] = {
+        0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3,
+        3, 3, 3, 3, 3, 0, 0, 1, 1, 2, 2
+    };
+    for (unsigned block_size = 0; block_size < 22; ++block_size) {
+        unsigned group = 99;
+        assert(Av1CdfContext::block_size_group(block_size, group));
+        assert(group == kSizeGroups[block_size]);
+    }
+    unsigned invalid_group = 99;
+    assert(!Av1CdfContext::block_size_group(22, invalid_group));
+
+    unsigned partition_ctx = 99;
+    assert(Av1CdfContext::partition_context(32, true, 2, true, 3, partition_ctx));
+    assert(partition_ctx == 1); // left*2 + above, with only above narrower
+    assert(Av1CdfContext::partition_context(32, true, 3, true, 2, partition_ctx));
+    assert(partition_ctx == 2);
+    assert(!Av1CdfContext::partition_context(12, true, 1, true, 1, partition_ctx));
+    const auto selected_partition = cdfs.partition_for_block(32, true, 2, true, 3);
+    assert(selected_partition.size() == 11 && selected_partition[0] == 7689);
+    assert(cdfs.partition(12, 0).empty());
+    assert(cdfs.partition(32, 4).empty());
+
+    const auto selected_skip = cdfs.skip_for_neighbors(true, true, true, false);
+    assert(selected_skip.size() == 3 && selected_skip[0] == 16515);
+    assert(Av1CdfContext::skip_context(false, true, true, true) == 1);
+    const auto selected_intra = cdfs.intra_frame_y_mode_for_neighbors(true, 5, true, 2);
+    assert(selected_intra.size() == 14 && selected_intra[0] == 8356);
+    const auto unavailable_intra = cdfs.intra_frame_y_mode_for_neighbors(false, 99, false, 99);
+    assert(unavailable_intra.size() == 14 && unavailable_intra[0] == 15588);
+    const auto selected_y_mode = cdfs.y_mode_for_block_size(6);
+    assert(selected_y_mode.size() == 14 && selected_y_mode[0] == 19770);
+    assert(cdfs.y_mode_for_block_size(22).empty());
+
+    assert(Av1CdfContext::uv_cfl_allowed(false, true, 32));
+    assert(!Av1CdfContext::uv_cfl_allowed(false, true, 64));
+    assert(Av1CdfContext::uv_cfl_allowed(true, true, 64));
+    assert(!Av1CdfContext::uv_cfl_allowed(true, false, 32));
+    assert(!Av1CdfContext::uv_cfl_allowed(false, false, 0));
+    const auto cfl_allowed = cdfs.uv_mode_for_block(false, true, 32, 12);
+    const auto cfl_not_allowed = cdfs.uv_mode_for_block(false, true, 64, 12);
+    assert(cfl_allowed.size() == 15 && cfl_allowed[0] == 3144);
+    assert(cfl_not_allowed.size() == 14 && cfl_not_allowed[0] == 12124);
+    assert(cdfs.uv_mode_for_block(false, false, 0, 0).empty());
+    assert(cdfs.angle_delta_for_mode(1)[0] == 2180); // V_PRED
+    assert(cdfs.angle_delta_for_mode(8)[0] == 3605); // D67_PRED
+    assert(cdfs.angle_delta_for_mode(0).empty());
+    assert(cdfs.angle_delta_for_mode(9).empty());
+
+    auto other_tile = Av1CdfContext::from_defaults();
+    auto mutable_row = cdfs.y_mode(0);
+    auto untouched_row = other_tile.y_mode(0);
+    const uint16_t original_other_tile_value = untouched_row[0];
+    const uint8_t zero_code[] = {0x00};
+    Av1EntropyDecoder entropy;
+    uint8_t symbol = 99;
+    assert(entropy.reset(zero_code, sizeof(zero_code)));
+    assert(entropy.read_symbol(mutable_row, symbol));
+    assert(symbol == 0 && mutable_row[0] != original_other_tile_value);
+    assert(untouched_row[0] == original_other_tile_value);
+
+    assert(cdfs.tx_size(32, 2)[0] == 24302);
+    assert(cdfs.filter_intra(3)[0] == 7866);
+    assert(cdfs.txb_skip(3, 4, 12)[0] == 16384);
+    assert(cdfs.tx_size(128, 0).empty());
+    assert(cdfs.txb_skip(4, 0, 0).empty());
+}

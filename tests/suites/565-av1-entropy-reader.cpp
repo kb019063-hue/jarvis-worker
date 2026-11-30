@@ -49,6 +49,34 @@ TEST(av1_entropy_reader_decodes_q15_symbols_and_updates_cdfs) {
     assert(symbol == 0 && terminating_reader.finish());
     assert(terminating_reader.valid());
 
+    // Independent arithmetic-coded vector: libaom's reference range decoder
+    // (od_ec_decode_cdf_q15, arthenica/libaom commit
+    // 402e264b94fd74bdf66837da216b6251805b4ae4) decodes byte 0x60 as symbol 1
+    // for inverse CDF {24576, 16384, 0}, the inverse of these Q15 thresholds.
+    // AV1's exit rule then requires the reader to accept its trailing marker.
+    const uint8_t independent_ternary_vector[] = {0x60};
+    std::array<uint16_t, 4> ternary_vector_cdf{{8192, 16384, 32768, 0}};
+    litebird::Av1EntropyDecoder independent_vector_reader;
+    assert(independent_vector_reader.reset(independent_ternary_vector,
+                                           sizeof(independent_ternary_vector)));
+    assert(independent_vector_reader.read_symbol(ternary_vector_cdf, symbol, false));
+    assert(symbol == 1);
+    assert(independent_vector_reader.finish());
+
+    // Cross-check the real default-table path as well. With Default_Y_Mode_Cdf
+    // row 0 (inverse CDF {9967, 9279, 8475, 8012, 7167, 6645, 6162, 5350,
+    // 4823, 3540, 3083, 2419, 0}), the same independent libaom reference
+    // decoder returns symbol 3 for this one-byte payload.
+    const uint8_t default_y_mode_vector[] = {0xbf};
+    auto default_cdfs = litebird::Av1CdfContext::from_defaults();
+    auto default_y_mode_cdf = default_cdfs.y_mode(0);
+    litebird::Av1EntropyDecoder default_table_reader;
+    assert(default_table_reader.reset(default_y_mode_vector,
+                                      sizeof(default_y_mode_vector)));
+    assert(default_table_reader.read_symbol(default_y_mode_cdf, symbol, false));
+    assert(symbol == 3);
+    assert(default_table_reader.finish());
+
     const uint8_t bad_padding[] = {0x81};
     litebird::Av1EntropyDecoder padding_reader;
     assert(padding_reader.reset(bad_padding, sizeof(bad_padding)));

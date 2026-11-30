@@ -116,6 +116,10 @@ private:
         const size_t start = m_pos;
         const char first = m_text[m_pos];
         JsValue value = parse_one(first);
+        // Without a reviver nobody consumes source records. In particular,
+        // avoid allocating and copying a second text string for every
+        // primitive even though remember() does not insert it in the map.
+        if (!m_record) return value;
         // An object or an array is not a primitive, so it has no `source`:
         // `JSON.parse('{"a":1}', ...)` gives the reviver `{}` for it and the
         // `{"a":1}` only for the root, which §25.5.1 makes separately. This

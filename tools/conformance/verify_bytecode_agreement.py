@@ -66,6 +66,35 @@ class Case:
 # Both paths must answer these alike. Each was run on the engine and read
 # before it was written here; none of them is a guess.
 AGREES: list[Case] = [
+    # Phase 613: catch array patterns without defaults.
+    Case("try { throw [1]; } catch ([e]) { e; }", "original catch array refusal"),
+    Case("try{throw [1,2]}catch([a,b]){String(a+\"/\"+b)}", "two names"),
+    Case("try{throw [1,2]}catch([,a,b]){String(a+\"/\"+b)}", "holes and undefined"),
+    Case("var s=\"\";try{throw [1]}catch([]){s+=\"ok\"}String(s)", "empty pattern"),
+    Case("try{throw [1,2,3]}catch([a,...r]){String(a+\"/\"+r.join(\"-\"))}", "rest binding"),
+    Case("try{throw [[1,2],3]}catch([[a,b],c]){String(a+\"/\"+b+\"/\"+c)}", "nested pattern"),
+    Case("try{throw \"abc\"}catch([a,,c]){String(a+c)}", "string iterator"),
+    Case("var a=7,s=\"\";try{throw [3]}catch([a]){s+=a}String(s+\"/\"+a)", "outer shadowing restored"),
+    Case("function f(){let a=9,s=\"\";try{throw [3,4]}catch([a,b]){let x=5;s+=a+b+x}let z=6;return s+\"/\"+a+\"/\"+z}String(f())", "local scopes restored"),
+    Case("var a=7,s=\"\";try{throw [3]}catch([a]){a=4;s+=a}String(s+\"/\"+a)", "assignment to catch name"),
+    Case("var s=\"\";try{s+=\"t\"}catch([a]){s+=\"c\"}finally{s+=\"f\"}String(s)", "catch without throw"),
+    Case("var s=\"\";try{try{throw null}catch([a]){s+=\"body\"}}catch(e){s+=e.name}String(s)", "outer handler catches non iterable"),
+    Case("var s=\"\";try{throw [1]}catch([a]){try{throw [2]}catch([b]){s+=a+b}}String(s)", "nested catch bindings"),
+    Case("var s=\"\";try{throw [3]}catch([a]){s+=a}finally{s+=\"f\"}String(s)", "finally after binding"),
+    Case("var s=\"\";function f(){try{throw [3]}catch([a]){return a}finally{s+=\"f\"}}String(f()+\"/\"+s)", "catch return with finally"),
+    Case("function f(){let a={v:9};try{throw [{v:3}]}catch([b]){gc();return a.v+b.v}}String(f())", "binding references and gc"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:3,done:false}},return:function(){s+=\"c\";return {}}}};try{throw it}catch([a]){s+=a}String(s)", "iterator early close"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:3,done:false}},return:function(){s+=\"c\";return {}}}};try{throw it}catch([,a]){s+=a}String(s)", "iterator holes"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:3,done:false}},return:function(){s+=\"c\";throw \"E\"}}};try{try{throw it}catch([a]){s+=\"b\"}finally{s+=\"f\"}}catch(e){s+=e}String(s)", "iterator close throws"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:null,done:false}},return:function(){s+=\"c\";return {}}}};try{try{throw it}catch([[a]]){s+=\"b\"}}catch(e){s+=e.name}String(s)", "nested iterator binding failure"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";throw \"E\"},return:function(){s+=\"c\";return {}}}};try{try{throw it}catch([a]){s+=\"b\"}}catch(e){s+=e}String(s)", "iterator next throws"),
+    Case("var s=\"\";for(var x of [1,2]){try{throw [x]}catch([a]){s+=a}}String(s)", "for of enclosing catch binding"),
+    Case("var s=\"\",n=0;while(n++<3){try{throw [n]}catch([a]){s+=a}}String(s)", "repeated catches"),
+    Case("var n=0,it={};it[Symbol.iterator]=function(){return {next:function(){gc();n++;return {value:{v:n},done:n>2}},return:function(){gc();return {}}}};try{throw it}catch([a,b]){gc();String(a.v+\"/\"+b.v)}", "gc during iteration and close"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:1,done:false}},return:function(){s+=\"r\";return 3}}};try{try{throw it}catch([]){s+=\"b\"}finally{s+=\"f\"}}catch(e){s+=e.name}String(s)", "empty pattern rejects nonobject close result"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:[3],done:false}},return:function(){s+=\"r\";return {}}}};try{throw it}catch([[a]]){s+=a}String(s)", "nested array closes outer iterator"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:null,done:false}},return:function(){s+=\"r\";throw \"C\"}}};try{try{throw it}catch([[a]]){s+=\"b\"}}catch(e){s+=e.name}String(s)", "abrupt binding preserves original error over close error"),
+    Case("var s=\"\",i={};i[Symbol.iterator]=function(){return {next:function(){s+=\"n\";throw \"E\"},return:function(){s+=\"i\";return {}}}};var o={};o[Symbol.iterator]=function(){return {next:function(){s+=\"N\";return {value:i,done:false}},return:function(){s+=\"o\";return {}}}};try{try{throw o}catch([[x]]){s+=\"b\"}}catch(e){s+=e}String(s)", "inner next failure closes only outer cursor"),
     # Phase 601: a finalizer jump replaces a pending return.
     Case("function f(){while(true){try{return 1}finally{break}}return 2}f()", "original inlined-finalizer refusal"),
     Case("var s=\"\";function value(){s+=\"v\";return 1}function f(){while(true){try{return value()}finally{s+=\"f\";break}}return 2}String(f()+\"/\"+s)", "return value is evaluated before break"),
@@ -658,6 +687,14 @@ AGREES: list[Case] = [
 # number, and so the day one of them starts working shows up as a failure
 # rather than as silence.
 REFUSES: list[Case] = [
+    Case("var x=1;try{throw [2]}catch([x]){eval(\"x\")}", "direct eval cannot see catch local"),
+    Case("try{throw [1,2]}catch([a,a]){a}", "duplicate array catch names"),
+    Case("try{throw [1]}catch([a]){let a=3;a}", "catch body lexical redeclaration"),
+    Case("try{throw [1]}catch([a]){var a=3;a}", "catch body var redeclaration"),
+    Case("try{throw [1]}catch([a]){{let a=3;a}}", "conservative nested shadowing refusal"),
+    Case("try{throw []}catch([a=1]){a}", "catch array default and TDZ"),
+    Case("try{throw [[]]}catch([[a=1]]){a}", "nested catch array default"),
+    Case("try{throw {a:1}}catch({a}){a}", "object catch binding"),
     Case("function f(){while(true){try{try{return 1}finally{try{return 2}finally{break}}}finally{}}return 3}String(f())", "nested inlined finalizer jump"),
     Case("function f(){let a=9;while(true){try{switch(2){case 1:let x=3;case 2:return 1}}finally{break}}let z=4;return a+z}String(f())", "switch removed before inlined finalizer"),
     Case("while(true){try{try{}finally{break}}finally{}}", "jump through live outer finalizer"),
@@ -665,7 +702,6 @@ REFUSES: list[Case] = [
     Case("function f(){let a=9;switch(2){case 1:let x=3;case 2:while(true){try{throw 1}finally{break}}}let z=4;return a+z}f()", "finalizer while jump inside switch with skipped local"),
     Case("function f(){let a=9,n=0;while(n++<2){try{throw 1}finally{switch(2){case 1:let x=3;case 2:continue}}}let z=4;return a+z}f()", "continue from finalizer past switch with skipped local"),
     Case("try{}finally{let x=2;var f=function(){return x};f()}", "closure inside finalizer"),
-    Case("try { throw [1]; } catch ([e]) { e; }", "catch pattern"),
     Case("while(true){try{throw 1}catch(e){break}}", "jump from catch"),
     Case("try{throw 3}catch(e){function f(){return e}f()}", "function in catch would capture its binding"),
 ]

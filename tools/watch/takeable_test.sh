@@ -42,6 +42,10 @@ try() {  # try "what the case is" 0|1 "the first words of WHY"; G WAS BACK GS RU
 short="completed/skipped x11, completed/success x7"
 no_run="GitHub reports BLOCKED: the rule on main wants a passed run on its head abc1234, which has: no run at all. It needs a push without the mark"
 G=1 WAS=0 BACK=0 GS=CLEAN   RUNS="$short" try "its own run passed: taken" 0 "green"
+# check_pr.py's `rows N HEAD` names a row of another task that it changes: #609 on 30 November
+python3() { case "$*" in *" rows 7 "*) echo 'the row "Dates have two names" of "Open tasks" is changed and does not name Phase 7' ;; esac; }
+G=1 WAS=0 BACK=0 GS=CLEAN   RUNS="$short" try "its own run passed and it changes a row of another task: not taken, and why" 1 'the row "Dates have two names" of "Open tasks" is changed'
+python3() { :; }
 G=0 WAS=1 BACK=0 GS=CLEAN   RUNS="" try "no rule; its code was green and the head has no run: taken" 0 "its code was green"
 G=0 WAS=0 BACK=1 GS=UNSTABLE RUNS="" try "no rule; it came back with main merged under the mark: taken" 0 "its code was green"
 G=0 WAS=1 BACK=0 GS=BLOCKED RUNS="" try "a rule; its code was green and the head has no run: not taken, and what its agent is told" 1 "$no_run"

@@ -1,0 +1,19 @@
+# All three `text-decoration` lines are painted since Phase 217
+
+**All three `text-decoration` lines are painted since Phase 217** ([`docs/phases/217-three-lines-one-drawn.md`](docs/phases/217-three-lines-one-drawn.md), [finding 221](docs/findings/221-the-third-decoration-had-nowhere-to-go.md)): `line-through` and `overline` were parsed, carried on every `InlineFragment` and reported by `getComputedStyle`, and drawn by nothing — the inline painter asked only `has_underline()`, and finding 77 had recorded it as open since Phase 71. The two lines were skipped because their *y* had no honest source: the underline sat at `rect.height - 0.08em`, a fraction of the line box rather than of the face. `FontRenderer::decoration_lines` now rasterises `'x'` and `'H'` at the pixel size the painter will use and returns the face's x-height and cap height, so `line-through` runs through the x-height, `overline` at the cap height, and the underline half a descent under the baseline. Both text paths call the one helper, including the stand-alone text node that held no decoration at all.
+
+**Phase 611** ([`docs/phases/611-text-decoration-style-colour-thickness.md`](docs/phases/611-text-decoration-style-colour-thickness.md), finding 611) reads `text-decoration-line`, `-style`, `-color` and `-thickness`, and the shorthand's full grammar, and paints each line in the style, colour and thickness the element computed.
+
+**Still open:** `text-underline-position`/`-offset` are unparsed; `inherit` is not taken from the parent for the decoration longhands; decoration does not propagate from a block to inline descendants; adjacent fragments of one line get separate rectangles rather than a merged one; `wavy` is sampled, not curved.
+
+## Files
+
+`src/render/PaintCommand.cpp`, `src/render/FontRenderer.cpp`, `include/litebird/render/FontRenderer.hpp`, `src/css/StyleResolver.cpp`, `include/litebird/css/StyleResolver.hpp`, `src/css/CssParser.cpp`, `src/layout/LayoutBox.cpp`, `tests/test_suite.cpp`
+
+## Described in
+
+[`docs/phases/217-three-lines-one-drawn.md`](docs/phases/217-three-lines-one-drawn.md), [`docs/findings/221-the-third-decoration-had-nowhere-to-go.md`](docs/findings/221-the-third-decoration-had-nowhere-to-go.md), CSS Text Decoration 3 §2, finding 77; [Phase 611](docs/phases/611-text-decoration-style-colour-thickness.md), [finding 611](docs/findings/611-the-decoration-longhands-were-dropped.md)
+
+## Note
+
+The suite counts decoration rectangles in the display list (three, not one) and checks each against its own box's baseline arithmetic and against `decoration_lines`; it fails at `lines.size() == 3` with the painter reverted

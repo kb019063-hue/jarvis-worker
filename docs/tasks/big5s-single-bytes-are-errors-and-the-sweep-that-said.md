@@ -1,0 +1,27 @@
+# Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245
+
+**Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245** ([`docs/phases/245-the-sweep-read-three-decoders-as-one.md`](docs/phases/245-the-sweep-read-three-decoders-as-one.md), [finding 249](docs/findings/249-big5-0x80-is-an-error-and-the-sweep-was-wrong.md)): a byte sweep over `0x80..0xFF` using Node's `TextDecoder` as the reference reported that `decode_big5` wrongly maps `0x80` and `0xFF` to U+FFFD, and a `0x80 -> U+0080` branch was written to match. It was checked against `whatwg/encoding`'s `encoding.bs` and is false: Big5's decoder has **three** steps where the sweep assumed four — ASCII is itself, `0x81..0xFE` is a lead byte, and **everything else returns error**. 0x80 is neither, so U+FFFD is the standard's answer and the engine was right all along. The clause the sweep expected lives in the **neighbouring** decoders: Shift_JIS step 4 says "ASCII byte **or 0x80**", gb18030 step 5 says "If byte is 0x80, then return U+20AC (€)" — **both already correct in this engine**, which is exactly why a sweep across the three manufactures a defect in the one that is right. Two more witnesses agree: the vendored corpus is silent (`big5_errors.html` has eight byte sequences and **no 0x80 at all**, so `make wpt` cannot move and its not moving proves nothing), and the Big5 **encoder** refuses U+0080 (encoder step 2 gives a byte only for an ASCII code point, and U+0080 has no index entry) — a decoder answering it would emit a character this engine cannot write.
+
+**No engine change:** `src/net/TextEncoding.cpp` is untouched and the drafted branch was reverted.
+
+**The sweep exists since Phase 283** (`docs/phases/283-the-encoding-sweep-the-row-asked-for.md`, [finding 288](docs/findings/288-icu-is-wrong-about-three-tables.md)): `tools/conformance/verify_encoding_tables.py` compiles a harness against the two objects that hold the tables and drives every one of them back through `decode_with_encoding` — 27 single-byte tables **both directions**, all 23,940 `kIndexEucKr` pointers, all 19,782 `kIndexBig5` (including the four two-code-point entries), all 11,280 `kIndexJis0208` via Shift_JIS (including 1,880 private-use), and three samples of each of the 207 `kIndexGb18030Ranges` with step 6's gap clause.
+
+**46,315 positions, 0 mismatches**, so the answer to "whether some other decoder disagrees with its own index" is no for every decoder this engine has. A **Node cross-check** compares the same tables against ICU and counts three encodings separately because ICU is the one that is wrong: `koi8-u` pointers 46/62 (table U+045E/U+040E, Node U+255D/U+256C), `windows-1253` byte 0xAA (no pointer, Node accepts it), and **`windows-1255` byte 0xCA** (table U+05BA in the unbroken run U+05B9/U+05BA/U+05BB, Node U+FFFD) — the third found by this tool. Two things that were learned by trying to break it and are now in the tool's docstring: a **0 entry in an index means "no pointer"**, not U+0000 (reading it as a code point produced 150 false mismatches, the same error class as the sweep this row is about), and **an internally consistent corruption is invisible to a check that only reads this engine** — injecting `0x1234` into `kSingleByte` was reported as 0 mismatches by every decoder check *and* by an encoder/table consistency probe, and only the Node cross-check saw it.
+
+**Still open:** the table row that asked for Big5 0x80 to be U+0080 describes correct behaviour and should be struck.
+
+**[Phase 375](docs/phases/375-encoding-tables-held-to-the-standard.md) ([finding 375](docs/findings/375-the-tables-were-only-checked-against-themselves.md)) closed the other half:** `tools/conformance/verify_encoding_index.py` (`make verify-encoding-index`, in CI) fetches `whatwg/encoding`'s own index files at a pinned digest and compares all 91,441 positions — the 27 single-byte tables, every multi-byte index including the 1,192 Big5 pointers the file leaves out, and the 207 gb18030 ranges — so a table generated from a bad revision is now caught against the standard rather than against the decoder that reads it.
+
+**0 mismatches**, and red on three injected defects, one per kind of table. What it does not do: it reads the index files, not the standard's test suite, and it says nothing about the shift_jis encoder, ISO-2022-JP's state machine or the `<meta charset>` prescan.
+
+## Files
+
+`tests/suites/245-big5-single-bytes.cpp`; Phase 283 adds `tools/conformance/verify_encoding_tables.py` (no `src/` change)
+
+## Described in
+
+[`docs/phases/245-the-sweep-read-three-decoders-as-one.md`](docs/phases/245-the-sweep-read-three-decoders-as-one.md), [finding 249](docs/findings/249-big5-0x80-is-an-error-and-the-sweep-was-wrong.md), [Phase 283](docs/phases/283-the-encoding-sweep-the-row-asked-for.md), [finding 288](docs/findings/288-icu-is-wrong-about-three-tables.md), [finding 249](docs/findings/249-big5-0x80-is-an-error-and-the-sweep-was-wrong.md); WHATWG Encoding §11.1.1 (Big5), §12.3.1 (Shift_JIS), §10.2 (gb18030)
+
+## Note
+
+The suite fails in **three** wrong directions, which is what a guard for this mistake needs: the task's own fix (`0x80 -> U+0080`), ICU's answer for 0xFF (`0xFF -> U+F8F8`), and a "unified" dispatcher passing 0x80 through — the first two fail the same assertion, so a check that only covers one is satisfied by the other being absent. **When a corpus has no case for a byte, a green run is silence, not agreement**

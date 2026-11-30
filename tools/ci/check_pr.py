@@ -183,6 +183,13 @@ SHARED = {
 # opened after #390 that #390 "had" its phase, its finding and its suite
 # first. Named bare they claim nothing; a file in them is claimed by name.
 SHARED_DIRECTORIES = ("docs/phases", "docs/findings", "tests/suites")
+# What a tool installed is not the repository's. #621 said it was finished on
+# 30 November 2026 with 1,480 files of `node_modules/` in its head, 358,000
+# lines: jsdom and the 29 packages it needs, installed at the root for a
+# comparison. `git add -A` takes whatever .gitignore does not name, and it
+# did not name that directory (the oracles install theirs under `build/`).
+# Its own run passed, as it would: nothing compiles those files.
+INSTALLED_RE = re.compile(r"(?:^|.*/)(node_modules|\.venv|venv|__pycache__|\.pytest_cache)/")
 # A file there that is named before its number is known: `docs/phases/N-*.md`.
 # The `Files:` line is written when the pull request is opened, and the number
 # is what opening it gives. At 06:09 UTC on 25 November #415 and #421 had both
@@ -763,6 +770,14 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
     if claim["has_claim_lines"] and not claim.get("agent"):
         problems.append((False, "no `Agent:` line: give yourself a name and put it under the three lines "
                                 "(AGENTS.md, \"Working together\")"))
+    installed = sorted(name for name in claim["files"] if INSTALLED_RE.match(name))
+    if installed:
+        where = sorted({INSTALLED_RE.match(name).group(0).rstrip("/") for name in installed})
+        problems.append((True, f"it commits what a tool installed: {', '.join(f'`{name}/`' for name in where[:3])} (`{installed[0]}`"
+                               f"{f' and {len(installed) - 1} more of the files GitHub lists' if len(installed) > 1 else ''}). "
+                               f"That is not the repository's: `git rm -r -q --cached {' '.join(where[:3])}`, commit that "
+                               f"alone (`git commit -m ...`, not `git add -A`: the directory is still there) and push. "
+                               f"`git diff --stat origin/main...HEAD | tail -1` shows how many files a pull request changes"))
     bare = sorted(name for name in claim["files"] if name.rstrip("/") in SHARED_DIRECTORIES)
     if bare:
         problems.append((False, f"its `Files:` line names {', '.join(f'`{name}`' for name in bare)}: every pull request adds a "
@@ -773,7 +788,10 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
     # opened, and was taken into a lot with `docs/phases/387-...`; #387 would
     # have found a second Phase 387 on `main`.
     for name in sorted(claim["files"]):
-        placed = re.match(r"(docs/phases|docs/findings|tests/suites)/(\d+)-", name)
+        # (docs/tasks/ since 30 November 2026: the file of a task that this
+        # pull request finds and leaves open. The files that day's move made
+        # of the rows have no number, and are not asked about.)
+        placed = re.match(r"(docs/phases|docs/findings|tests/suites|docs/tasks)/(\d+)-", name)
         if not placed:
             continue
         mine = claim["finding"] if placed.group(1) == "docs/findings" else claim["phase"]
@@ -1197,22 +1215,25 @@ def rows_of_others(base_text: str, head_text: str, number: int) -> list[str]:
     """
     import check_rows
 
-    def rows(text: str) -> dict[str, str]:
+    def rows(text: str) -> dict[tuple[str, int], str]:
+        """The rows by title, and by which of that title it is: two rows
+        had one title on 30 November 2026, and the second was not looked at."""
         lines, _ = check_rows.mended(text.split("\n"))
         span = check_rows.table_span(lines)
-        found: dict[str, str] = {}
+        found: dict[tuple[str, int], str] = {}
+        seen: dict[str, int] = {}
         for line in (lines[span[0]:span[1]] if span else []):
             title = check_rows.title_of(line)
             if title and not check_rows.is_empty_row(line):
-                found.setdefault(title, line)
+                seen[title] = seen.get(title, 0) + 1
+                found[(title, seen[title])] = line
         return found
 
-    own = re.compile(rf"(?:[Pp]hases?|[Ff]indings?)\s+(?:\d+(?:\s*,\s*|\s+and\s+|\s*/\s*))*{number}\b"
-                     rf"|#{number}\b|docs/(?:phases|findings)/{number}-")
+    own = own_words(number)
     head = rows(head_text)
     problems = []
-    for title, before in rows(base_text).items():
-        after = head.get(title)
+    for (title, which), before in rows(base_text).items():
+        after = head.get((title, which))
         if after is None or after == before or own.search(after):
             continue
         first = next((i for i, (a, b) in enumerate(zip(before, after)) if a != b), min(len(before), len(after)))
@@ -1239,7 +1260,36 @@ def others_rows(number: int, head: str, main_sha: str) -> list[str]:
     after = git("show", f"{head}:AGENTS.md")
     if before is None or before.returncode != 0 or after.returncode != 0:
         return []
-    return rows_of_others(before.stdout, after.stdout, number)
+    return rows_of_others(before.stdout, after.stdout, number) + files_of_others(number, fork, head)
+
+
+def own_words(number: int) -> re.Pattern[str]:
+    """What a text says when it names pull request `number`: its phase, its
+    finding, `#N`, or a write-up `N-...` of docs/phases/ or docs/findings/."""
+    return re.compile(rf"(?:[Pp]hases?|[Ff]indings?)\s+(?:\d+(?:\s*,\s*|\s+and\s+|\s*/\s*))*{number}\b"
+                      rf"|#{number}\b|docs/(?:phases|findings)/{number}-")
+
+
+def files_of_others(number: int, fork: str, head: str) -> list[str]:
+    """The files of docs/tasks/ that a pull request changes and that are not
+    its own task's: `rows_of_others` for the text of a row, which is a file
+    since 30 November 2026. A file it changes names its phase after the
+    change, as a row did; one it takes away is said, whatever it names."""
+    listing = git("diff", "--name-status", "--no-renames", fork, head, "--", "docs/tasks")
+    if listing.returncode != 0:
+        return []
+    own, problems = own_words(number), []
+    for line in listing.stdout.splitlines():
+        status, _tab, name = line.partition("\t")
+        if status == "D":
+            problems.append(f"`{name}` is taken away: the file of a task stays, done or not (the row of a finished task is "
+                            f"struck through, and the landing session moves the row)")
+        elif status == "M" and not own.search(git("show", f"{head}:{name}").stdout):
+            problems.append(f"`{name}` is changed and does not name Phase {number}: a pull request changes the file of its "
+                            f"own task. If this is another task's, put it back (`git checkout origin/main -- {name}`; a "
+                            f"number replaced through every file does this); if it is this task's, write in it what "
+                            f"Phase {number} did, with the link to its write-up")
+    return problems
 
 
 def check_claim(number: int) -> int:
@@ -2619,6 +2669,16 @@ def self_test() -> int:
         ("the board and a watch are not claims",
          [bool(NOT_A_CLAIM_RE.match(t)) for t in ("BOARD: hand-overs", "WATCH: 22 November", "WIP: a board", "Board games")],
          [True, True, False, False]),
+        ("what a tool installed is not committed: the pull request has to change",
+         [(blocking, text[:76]) for blocking, text in claim_problems(
+             claim("Task: a row\nFiles: `src/a.cpp`\nPhase and finding: this pull request's number\nAgent: Heron\n",
+                   changed=("src/a.cpp", "node_modules/jsdom/package.json", "node_modules/xmlchars/xmlchars.js")),
+             [], Main({1}, {1}, {1}, {1}, 1, 1))][:1],
+         [(True, "it commits what a tool installed: `node_modules/` (`node_modules/jsdom/packa")]),
+        ("...wherever it is, and a file that only has such a word in its name is not that",
+         [bool(INSTALLED_RE.match(name)) for name in ("tools/x/node_modules/a.js", "tools/__pycache__/a.pyc", "docs/node_modules.md",
+                                                      "src/venv.cpp", "build/jsdom/node_modules/a.js")],
+         [True, True, False, False, True]),
         ("the board is never merged; a watch is, by the landing session, at its end",
          [bool(NEVER_MERGED_RE.match(t)) for t in ("BOARD: hand-overs", "WATCH: 22 November", "Land #140")],
          [True, False, False]),
@@ -3127,6 +3187,7 @@ def self_test() -> int:
              "| **Slots are properties**: names that begin with `%`. | `src/b.cpp` | §2 | Move them. |\n"
              "| **Radii are kept** since Phases 412 and 475. **Still open:** ellipses. | `src/c.cpp` | §3 | Go on. |\n\n## After\n")
     renamed = table.replace("608", "609")
+    twice = table.replace("\n\n## After\n", "\n| **Dates have two names** since Phase 566: the older text. | `src/a.cpp` | §1 | Go on. |\n\n## After\n")
     finished = table.replace("| **Slots are properties**: names that begin with `%`.",
                              "| ~~**Slots are properties**: names that begin with `%`.~~ **Done in Phase 609** "
                              "([phase](docs/phases/609-slots.md)).")
@@ -3148,6 +3209,16 @@ def self_test() -> int:
          rows_of_others(table, table.replace("Go on. |\n\n## After", "See [the finding](docs/findings/609-x.md). |\n\n## After"), 609), []),
         ("a row that is gone is not this check's", rows_of_others(table, table.replace(table.split("\n")[7] + "\n", ""), 609), []),
         ("a file with no table has no rows to change", rows_of_others("# Rules\n", "# Other rules\n", 609), []),
+        ("the second of two rows with one title is looked at too",
+         [text.split(": where")[0] for text in rows_of_others(twice, twice.replace("the older text", "the older text, cut"), 609)],
+         ['the row "Dates have two names" of "Open tasks" is changed and does not name Phase 609']),
+        ("...and the first of them changed alone is told once",
+         len(rows_of_others(twice, twice.replace("one gained.", "two gained."), 609)), 1),
+        ("a text names a pull request by its phase, its finding, its number or its write-up",
+         [bool(own_words(609).search(text)) for text in ("Done in Phase 609.", "Phases 412, 475 and 609", "finding 609", "see #609",
+                                                         "[phase](docs/phases/609-slots.md)")], [True] * 5),
+        ("...and not by a count, nor by a longer number",
+         [bool(own_words(609).search(text)) for text in ("607 → 609/634", "Phase 6090", "#6091", "docs/tasks/609-x.md")], [False] * 4),
     ]
 
     failed = 0
@@ -3181,6 +3252,14 @@ def main() -> int:
                 return 2
             wait = int(arguments[3])
         return check_landed(int(arguments[1].lstrip("#")), wait)
+    if len(arguments) == 3 and arguments[0] == "rows" and arguments[1].lstrip("#").isdigit():
+        # For the landing session's tools (`takeable` in tools/watch/watch.sh):
+        # what #N at HEAD changes of other tasks' rows, one to a line. No
+        # question is asked of GitHub: HEAD and origin/main are in the clone.
+        problems = others_rows(int(arguments[1].lstrip("#")), arguments[2],
+                               git("rev-parse", "--verify", "--quiet", "origin/main").stdout.strip())
+        print("\n".join(problems), end="\n" if problems else "")
+        return 1 if problems else 0
     if arguments == ["watch"]:
         return show_watch()
     if arguments == ["numbers"]:

@@ -1,0 +1,23 @@
+# An array method no longer copies its receiver, since Phase 129
+
+**An array method no longer copies its receiver, since Phase 129** ([`docs/phases/129-an-array-method-must-not-copy-its-receiver.md`](docs/phases/129-an-array-method-must-not-copy-its-receiver.md), finding 134): `receiver()` used to read index 0 up to `length` before the method looked at an argument, so `{ 0: 9, length: Infinity }` was `std::bad_alloc` or SIGKILL and `{ length: 2**32 }` was an allocation where the standard wants a `RangeError`. test262 `built-ins/Array/prototype` went 1,391 → 1,523 of 1,632, 22 crashes → 0, 132 gained and none lost.
+
+**The length is no longer a count of storage (Phase 288).** The row asked for an audit of the methods that *move* elements; thirteen probes of them against Node found no disagreement in what they *answer*, and the audit's unasked-for case found the defect underneath them all: `a.length = 1e8` allocated 88 bytes per named-but-empty place, so it was OOM-killed, and `a.length = 4294967295` — a legal length — threw `std::bad_alloc` into script. A length may now be held in the array's own entry with the elements covering no more than it. Three defects went with it: the invented `2^26` cap on `new Array`, a `RangeError` invented at 2^24 for a stray index write, and `JSON`/spread/descriptor/`getOwnPropertyNames` all reading the element count as the length. `a.length = 1e7` is 507 ms → 0 ms, `make test` **419**, test262 **15135 → 15139 pass, 0 lost** ([`docs/phases/288-a-length-cannot-be-counted.md`](docs/phases/288-a-length-cannot-be-counted.md), finding 293).
+
+**`reduce` and `reduceRight` walk the places as they reach them since Phase 213** ([`docs/phases/213-reduce-asks-for-each-place.md`](docs/phases/213-reduce-asks-for-each-place.md), finding 217, [`docs/findings/217-reduce-listed-the-places-before-it-walked.md`](docs/findings/217-reduce-listed-the-places-before-it-walked.md)): `reduce` uses `walk_present_indices` and `reduceRight` walks `k` down asking `HasProperty` at each step (`built-ins/Array` 2,726 → 2,745 / 3,083, +19 / -0).
+
+**Array built-ins conformance landed in Phase 595** ([`docs/phases/595-array-builtin-conformance.md`](docs/phases/595-array-builtin-conformance.md), [finding 595](docs/findings/595-array-builtin-conformance.md)): installed `Symbol.isConcatSpreadable` and rewrote `concat` to construct the species result first, check `2^53 - 1`, and handle spreadable non-arrays/sparse arrays; removed duplicate `copyWithin` and `find` registrations; replaced `receiver()` with `this_object()` (`ToObject(this)`) and captured `%Object.prototype.toString%` for `Array.prototype.toString`; fixed `create_data_property_or_throw` non-configurable property/accessor refusal and omitted forced `length` on `flat`/`flatMap` species targets; fixed `walk_present_indices` above `kMaxDenseGap`, `join` length-before-separator and empty-separator holes, and `includes`/`indexOf` `length == 0` early exit and sparse `includes`. `built-ins/Array` **2,858 → 2,930 / 3,083 (95.0%, +72 gained, 0 lost, 2 → 0 timeouts)**; `built-ins/Array/prototype` **2,691 / 2,812 (95.7%)**; `built-ins/Symbol/isConcatSpreadable` **1 / 2**; `make test` **628 / 628** + 114 cross-origin checks.
+
+**Still open:** of the 153 remaining failures in `built-ins/Array`, 133 require `BigInt`/`Proxy`/`$262`, 2 hit the `find`/`findLast` 16-million `kMaxWalkedIndices` bound (waiting on VM speed, as above: an empty 20M loop costs 3.65 s against Node's 13 ms), and 18 sit outside `BuiltinsArray.cpp` (`MappedArguments`, `isConstructor(parseInt)`, `Array.fromAsync` microtask scheduling, `JsValue.cpp` sparse `length` truncation, bound-function constructability); `pop`/`shift`/`splice` at a length near 2^32-1 are slow for that same VM reason; and the methods that *move* elements — `reverse`, `sort`, `splice`, `fill`, `copyWithin`, `shift`, `unshift`, `with`, `toSpliced` — and the iterator objects were not audited for *cost* (only for answers) and some still loop to `length_of`
+
+## Files
+
+`src/js/BuiltinsArray.cpp`, `include/litebird/js/JsBuiltins.hpp` (`kSymbolIsConcatSpreadableKey`), `tests/suites/595-array-builtin-conformance.cpp`
+
+## Described in
+
+[`docs/phases/129-an-array-method-must-not-copy-its-receiver.md`](docs/phases/129-an-array-method-must-not-copy-its-receiver.md), [`docs/findings/134-an-array-method-copied-what-it-could-not-hold.md`](docs/findings/134-an-array-method-copied-what-it-could-not-hold.md), [`docs/phases/595-array-builtin-conformance.md`](docs/phases/595-array-builtin-conformance.md), [`docs/findings/595-array-builtin-conformance.md`](docs/findings/595-array-builtin-conformance.md)
+
+## Note
+
+Adding a method is one `walk_present_indices` call; the crashes were all in the one `receiver()` helper

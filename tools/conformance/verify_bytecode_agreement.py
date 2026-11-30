@@ -90,6 +90,11 @@ AGREES: list[Case] = [
     Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";throw \"E\"},return:function(){s+=\"c\";return {}}}};try{try{throw it}catch([a]){s+=\"b\"}}catch(e){s+=e}String(s)", "iterator next throws"),
     Case("var s=\"\";for(var x of [1,2]){try{throw [x]}catch([a]){s+=a}}String(s)", "for of enclosing catch binding"),
     Case("var s=\"\",n=0;while(n++<3){try{throw [n]}catch([a]){s+=a}}String(s)", "repeated catches"),
+    Case("var n=0,it={};it[Symbol.iterator]=function(){return {next:function(){gc();n++;return {value:{v:n},done:n>2}},return:function(){gc();return {}}}};try{throw it}catch([a,b]){gc();String(a.v+\"/\"+b.v)}", "gc during iteration and close"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:1,done:false}},return:function(){s+=\"r\";return 3}}};try{try{throw it}catch([]){s+=\"b\"}finally{s+=\"f\"}}catch(e){s+=e.name}String(s)", "empty pattern rejects nonobject close result"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:[3],done:false}},return:function(){s+=\"r\";return {}}}};try{throw it}catch([[a]]){s+=a}String(s)", "nested array closes outer iterator"),
+    Case("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:null,done:false}},return:function(){s+=\"r\";throw \"C\"}}};try{try{throw it}catch([[a]]){s+=\"b\"}}catch(e){s+=e.name}String(s)", "abrupt binding preserves original error over close error"),
+    Case("var s=\"\",i={};i[Symbol.iterator]=function(){return {next:function(){s+=\"n\";throw \"E\"},return:function(){s+=\"i\";return {}}}};var o={};o[Symbol.iterator]=function(){return {next:function(){s+=\"N\";return {value:i,done:false}},return:function(){s+=\"o\";return {}}}};try{try{throw o}catch([[x]]){s+=\"b\"}}catch(e){s+=e}String(s)", "inner next failure closes only outer cursor"),
     # Phase 601: a finalizer jump replaces a pending return.
     Case("function f(){while(true){try{return 1}finally{break}}return 2}f()", "original inlined-finalizer refusal"),
     Case("var s=\"\";function value(){s+=\"v\";return 1}function f(){while(true){try{return value()}finally{s+=\"f\";break}}return 2}String(f()+\"/\"+s)", "return value is evaluated before break"),

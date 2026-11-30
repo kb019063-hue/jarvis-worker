@@ -51,6 +51,16 @@ TEST(the_bytecode_vm_binds_a_catch_array) {
     agree("var s=\"\";for(var x of [1,2]){try{throw [x]}catch([a]){s+=a}}String(s)", "12");
     // repeated catches.
     agree("var s=\"\",n=0;while(n++<3){try{throw [n]}catch([a]){s+=a}}String(s)", "123");
+    // gc during iteration and close.
+    agree("var n=0,it={};it[Symbol.iterator]=function(){return {next:function(){gc();n++;return {value:{v:n},done:n>2}},return:function(){gc();return {}}}};try{throw it}catch([a,b]){gc();String(a.v+\"/\"+b.v)}", "1/2");
+    // empty pattern rejects nonobject close result.
+    agree("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:1,done:false}},return:function(){s+=\"r\";return 3}}};try{try{throw it}catch([]){s+=\"b\"}finally{s+=\"f\"}}catch(e){s+=e.name}String(s)", "rfTypeError");
+    // nested array closes outer iterator.
+    agree("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:[3],done:false}},return:function(){s+=\"r\";return {}}}};try{throw it}catch([[a]]){s+=a}String(s)", "nr3");
+    // abrupt binding preserves original error over close error.
+    agree("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:null,done:false}},return:function(){s+=\"r\";throw \"C\"}}};try{try{throw it}catch([[a]]){s+=\"b\"}}catch(e){s+=e.name}String(s)", "nrTypeError");
+    // inner next failure closes only outer cursor.
+    agree("var s=\"\",i={};i[Symbol.iterator]=function(){return {next:function(){s+=\"n\";throw \"E\"},return:function(){s+=\"i\";return {}}}};var o={};o[Symbol.iterator]=function(){return {next:function(){s+=\"N\";return {value:i,done:false}},return:function(){s+=\"o\";return {}}}};try{try{throw o}catch([[x]]){s+=\"b\"}}catch(e){s+=e}String(s)", "NnoE");
     // Defaults, object patterns, closures and catch jumps remain refused.
     for (const char* source : {
         "try{throw []}catch([a=1]){a}",

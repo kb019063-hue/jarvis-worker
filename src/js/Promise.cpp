@@ -215,16 +215,6 @@ JsValue arg_or_undefined(Args args, size_t index) {
     return index < args.size() ? args[index] : JsValue::make_undefined();
 }
 
-std::shared_ptr<PromiseData> this_promise(const char* method) {
-    JsValue me = JsValue::current_this();
-    auto data = Promise::state_of(me);
-    if (!data) {
-        js_throw_type_error(std::string("Method Promise.prototype.") + method +
-                            " called on incompatible receiver " + js_describe_thrown(me));
-    }
-    return data;
-}
-
 /// The pair of functions handed to an executor or a thenable. Only the first
 /// call to either has any effect.
 std::pair<JsValue, JsValue> make_resolving_functions(const std::shared_ptr<PromiseData>& data) {
@@ -267,19 +257,32 @@ std::pair<JsValue, JsValue> make_resolving_functions(const std::shared_ptr<Promi
 // make, and makes it directly: the promise it settles is then the engine's own
 // state, which is the case every script's `new Promise` takes.
 
-JsValue make_capability_executor(JsValue* resolve, JsValue* reject) {
+JsValue make_capability_executor(const std::shared_ptr<PromiseCapability>& capability) {
     // §27.2.1.5.1: the executor notes the first pair of functions it is given
     // and throws on a second, and it is anonymous (no name), length 2, and has
-    // no [[Construct]].
-    JsValue executor = js_make_native("", 2, [resolve, reject](Args args) {
-        if (resolve->is_undefined() && reject->is_undefined()) {
-            *resolve = arg_or_undefined(args, 0);
-            *reject = arg_or_undefined(args, 1);
+    // no [[Construct]]. Keep the capability in a GC-traced holder so calling a
+    // retained executor later neither touches dead stack frames nor loses GC roots.
+    JsValue cap_holder = JsValue::make_object();
+    std::weak_ptr<PromiseCapability> weak_cap = capability;
+    cap_holder.object_val->internal = capability;
+    cap_holder.object_val->trace_extra = [weak_cap](Heap& heap) {
+        if (auto c = weak_cap.lock()) {
+            if (!heap.first_visit(c.get())) return;
+            heap.mark_value(c->promise);
+            heap.mark_value(c->resolve);
+            heap.mark_value(c->reject);
+        }
+    };
+    JsValue executor = js_make_native("", 2, [capability](Args args) {
+        if (capability->resolve.is_undefined() && capability->reject.is_undefined()) {
+            capability->resolve = arg_or_undefined(args, 0);
+            capability->reject = arg_or_undefined(args, 1);
             return JsValue::make_undefined();
         }
         js_throw_type_error("Promise executor has already been invoked with non-undefined arguments");
     });
     executor.function_cell()->not_constructor = true;
+    executor.set_payload_captured({cap_holder});
     return executor;
 }
 
@@ -333,45 +336,33 @@ PromiseCapability Promise::new_capability(const JsValue& constructor) {
         capability.reject = reject_fn;
         return capability;
     }
-    PromiseCapability capability;
-    JsValue executor = make_capability_executor(&capability.resolve, &capability.reject);
+    auto capability = std::make_shared<PromiseCapability>();
+    JsValue executor = make_capability_executor(capability);
     JsValue made = js_construct(constructor, {executor});
     if (!made.is_object_like()) {
         js_throw_type_error("Promise constructor returned a non-object");
     }
-    if (!capability.resolve.is_function() || !capability.reject.is_function()) {
-        if (capability.resolve.is_undefined() && capability.reject.is_undefined()) {
+    if (!capability->resolve.is_function() || !capability->reject.is_function()) {
+        if (capability->resolve.is_undefined() && capability->reject.is_undefined()) {
             js_throw_type_error("Promise constructor did not call the executor");
         }
         js_throw_type_error("Promise resolve or reject function is not callable");
     }
-    capability.promise = made;
-    return capability;
+    capability->promise = made;
+    return *capability;
 }
 
 JsValue Promise::resolve_from(const JsValue& constructor, const JsValue& value) {
-    const JsValue* builtin = JsIntrinsics::get().find_global("Promise");
-    // §27.2.4.7.1, steps 2-3: a value that is already a promise of this very
-    // constructor is the answer itself, not a new promise around it. The
-    // combinators depend on it: `Promise.all` asks `this.resolve` for each
-    // item, and `then` on the answer is what the iteration is watching. Wrapping
-    // a promise here hid a `then` getter that throws -- the failure surfaced a
-    // step later, outside `js_iterate`, so the iterator was never closed.
-    if (Promise::state_of(value)) {
-        JsValue value_constructor;
-        JsValue thrown;
-        if (!js_capture_throw([&] { value_constructor = value.get_property("constructor"); }, thrown)) {
-            js_throw(thrown);
-        }
-        // A plain promise whose `constructor` was deleted, or set to something
-        // that is not a function, is still a promise of %Promise%: its own
-        // prototype is what says so (`not-a-constructor.js`).
-        if (builtin && strict_equals(constructor, *builtin) && !value_constructor.is_function() &&
-            !value_constructor.is_object_like()) {
-            return value;
-        }
+    if (!constructor.is_object_like()) {
+        js_throw_type_error("Promise.resolve called on non-object");
+    }
+    // §27.2.4.7.1, steps 1-2: if IsPromise(x) is true, read x.constructor and
+    // return x untouched only when SameValue(xConstructor, C) holds.
+    if (Promise::is_promise(value)) {
+        JsValue value_constructor = value.get_property("constructor");
         if (strict_equals(value_constructor, constructor)) return value;
     }
+    const JsValue* builtin = JsIntrinsics::get().find_global("Promise");
     if (builtin && strict_equals(constructor, *builtin)) return Promise::make_resolved(value);
     PromiseCapability capability = Promise::new_capability(constructor);
     capability.resolve.call({value});
@@ -380,226 +371,82 @@ JsValue Promise::resolve_from(const JsValue& constructor, const JsValue& value) 
 
 namespace {
 
-// Invoke(nextPromise, "then", ...), not PromiseResolve(nextPromise). A custom
-// resolve can return an object whose `then` getter/call throws; that abrupt
-// completion must reach js_iterate's visitor while it can close the iterator.
-// Keep the native subscription for an unmodified native promise: it gives the
-// pending-promise registry explicit roots for values captured by the reaction.
-void subscribe_combinator_item(const JsValue& next_promise,
-                               std::function<void(bool, const JsValue&)> reaction,
-                               const std::shared_ptr<PromiseData>& result,
-                               JsRootSet keep_alive = nullptr) {
+/// Shared GC-traced state for Promise combinators (`all`, `allSettled`, `any`).
+/// Stored inside a hidden JsObject with `trace_extra` so the collector traces
+/// the capability functions, intrinsic AggregateError constructor, and accumulated
+/// element results without keeping anything alive past settlement.
+struct CombinatorState {
+    std::vector<JsValue> values;
+    size_t remaining{1};  // Starts at 1 so synchronous callbacks cannot finish before loop end.
+    JsValue resolve;
+    JsValue reject;
+    JsValue aggregate_error_ctor;
+};
+
+JsValue make_combinator_state(const PromiseCapability& capability,
+                              JsValue aggregate_error_ctor = JsValue::make_undefined()) {
+    auto state = std::make_shared<CombinatorState>();
+    state->resolve = capability.resolve;
+    state->reject = capability.reject;
+    state->aggregate_error_ctor = std::move(aggregate_error_ctor);
+
+    JsValue holder = JsValue::make_object();
+    JsObject* cell = holder.object_val.get();
+    cell->internal = state;
+    std::weak_ptr<CombinatorState> weak = state;
+    cell->trace_extra = [weak](Heap& heap) {
+        if (auto st = weak.lock()) {
+            if (!heap.first_visit(st.get())) return;
+            heap.mark_value(st->resolve);
+            heap.mark_value(st->reject);
+            heap.mark_value(st->aggregate_error_ctor);
+            for (auto& value : st->values) heap.mark_value(value);
+        }
+    };
+    return holder;
+}
+
+std::shared_ptr<CombinatorState> get_combinator_state(const JsValue& holder) {
+    return std::static_pointer_cast<CombinatorState>(holder.object_val->internal);
+}
+
+// Invoke(nextPromise, "then", « onFulfilled, onRejected »).
+void invoke_then(const JsValue& next_promise, const JsValue& on_fulfilled, const JsValue& on_rejected) {
+    if (next_promise.is_nullish()) {
+        js_throw_type_error("Cannot read properties of " + js_describe_thrown(next_promise) + " (reading 'then')");
+    }
     JsValue then_fn = next_promise.get_property("then");
-    if (!then_fn.is_function()) js_throw_type_error("Promise result has no callable then");
-    const JsValue builtin_then = js_object_value(JsIntrinsics::get().promise_proto).get_property("then");
-    if (auto data = Promise::state_of(next_promise); data && strict_equals(then_fn, builtin_then)) {
-        Promise::subscribe(data, std::move(reaction), std::move(keep_alive));
-        return;
+    if (!then_fn.is_function()) {
+        js_throw_type_error(js_describe_thrown(then_fn) + " is not a function");
     }
-
-    // A user-supplied then() can retain the callbacks indefinitely. Its
-    // native closures are opaque to the collector; keep their captured JS
-    // values in the result's registered reaction until it settles instead.
-    if (keep_alive && result->state == PromiseState::Pending) {
-        const bool first = result->handlers.empty();
-        PromiseHandler roots;
-        roots.native = [](bool, const JsValue&) {};
-        roots.keep_alive = std::move(keep_alive);
-        result->handlers.push_back(std::move(roots));
-        if (first) pending_registry().add(result);
-    }
-    auto called = std::make_shared<bool>(false);
-    auto callback = [called, reaction = std::move(reaction)](bool rejected, Args args) {
-        if (!*called) {
-            *called = true;
-            reaction(rejected, arg_or_undefined(args, 0));
-        }
-        return JsValue::make_undefined();
-    };
-    JsValue fulfilled = js_make_native("", 1, [callback](Args args) { return callback(false, args); });
-    JsValue rejected = js_make_native("", 1, [callback](Args args) { return callback(true, args); });
-    // The resolve/reject element functions have [[Call]], not [[Construct]].
-    // Built-in functions otherwise default to constructible in this engine.
-    fulfilled.function_cell()->not_constructor = true;
-    rejected.function_cell()->not_constructor = true;
-    then_fn.call_with_this(next_promise, {fulfilled, rejected});
+    then_fn.call_with_this(next_promise, {on_fulfilled, on_rejected});
 }
 
-/// Shared by all(), allSettled() and any(): walks the iterable, subscribing to
-/// each element as it is yielded, and settles `result` through `on_item`.
-template <typename OnItem, typename OnEmpty>
-JsValue combine(Args args, const JsValue& default_constructor, OnItem on_item, OnEmpty on_done) {
-    // §27.2.4.1: C is the receiver (the constructor the method was called on),
-    // and the answer is a promise of C's, settled through C's own functions.
-    JsValue constructor = JsValue::current_this();
-    if (!constructor.is_object_like()) constructor = default_constructor;
-    PromiseCapability capability = Promise::new_capability(constructor);
-    // The engine's state behind the answer when it can see it; a subclass's
-    // promise is settled through its capability, and the state is a stand-in.
-    auto result = Promise::state_of(capability.promise);
-    if (!result) result = std::make_shared<PromiseData>();
-    JsValue answer = capability.promise;
-    // The engine settles `result` and then the answer through the capability's
-    // own resolve: for %Promise% they are the same promise.
-    const bool through_capability = Promise::state_of(answer) != result;
-    auto settle_answer = [capability, result, through_capability](bool rejected, const JsValue& value) {
-        if (through_capability) {
-            (rejected ? capability.reject : capability.resolve).call({value});
-        } else if (rejected) {
-            settle(result, PromiseState::Rejected, value);
-        } else {
-            Promise::resolve(result, value);
-        }
-    };
-
-    auto values = std::make_shared<std::vector<JsValue>>();
-    // Starts at 1 so a synchronous custom then() cannot finish the combinator
-    // before the iterator has reported its end.
-    auto remaining = std::make_shared<size_t>(1);
-
-    JsValue thrown;
-    const bool ok = js_capture_throw([&] {
-        JsValue resolve = constructor.get_property("resolve");
-        if (!resolve.is_function()) js_throw_type_error("Promise resolve is not a function");
-        size_t index = 0;
-        js_iterate(js_arg(args, 0), [&](const JsValue& item) {
-            const size_t i = index++;
-            // Resolve before subscribing and before asking for the next item.
-            JsValue next_promise = resolve.call_with_this(constructor, {item});
-            values->push_back(JsValue::make_undefined());
-            ++*remaining;
-            subscribe_combinator_item(next_promise,
-                [result, values, remaining, i, on_item, on_done, settle_answer](bool rejected, const JsValue& value) {
-                    if (result->state != PromiseState::Pending) return;
-                    if (!on_item(result, *values, i, rejected, value)) {
-                        // The combinator is decided: the answer takes it.
-                        if (rejected) settle_answer(true, value);
-                        else settle_answer(false, value);
-                        return;
-                    }
-                    if (--*remaining == 0) on_done(result, *values);
-                }, result, values);
-            return true;
-        });
-    }, thrown);
-    if (!ok) {
-        settle_answer(true, thrown);
-    } else if (--*remaining == 0) {
-        on_done(result, *values);
-    }
-    return answer;
-}
-
-
-/// The realm's own `AggregateError`, which Promise.any rejects with (§27.2.4.7
-/// step 9 makes it with the intrinsic, not through the `AggregateError` a
-/// script may have put on the global). Undefined in a realm that has none,
-/// and then a plain error is made instead, as this engine did before the
-/// constructor existed at all.
 JsValue aggregate_error_constructor() {
     JsIntrinsics& realm = JsIntrinsics::get();
-    // A realm is installed once, so this is the constructor the library put
-    // there unless the script replaced it. `structuredClone` and
-    // `queueMicrotask` are read the same way, and `Promise` is a global too.
     if (const JsValue* found = realm.find_global("AggregateError")) return *found;
     return JsValue::make_undefined();
 }
 
-// §27.2.4.7, Promise.any. It is not `combine`: that one settles as soon as a
-// slot decides the answer, and the whole list of reasons is needed when every
-// promise rejects. A reason can also be `undefined`, which a value slot cannot
-// tell from a promise that has not rejected at all -- the slot starts as
-// undefined -- so the state is kept apart from it. Counting decides: while
-// anything is still pending the answer waits, and the last rejection makes the
-// error, in the order the promises were given.
-struct AnyState {
-    std::shared_ptr<std::vector<JsValue>> values;    // the reason at each index
-    std::shared_ptr<std::vector<bool>> rejected;     // whether it has one
-    std::shared_ptr<size_t> counted;                 // promises seen so far
-    std::shared_ptr<size_t> settled;                 // how many have settled
-    std::shared_ptr<bool> ended;                     // the iterator has ended
-    std::shared_ptr<bool> decided;
-
-    void finish(const std::shared_ptr<PromiseData>& result, size_t index, bool was_rejected,
-                const JsValue& value) {
-        if (*decided) return;
-        if (!was_rejected) {
-            *decided = true;
-            Promise::resolve(result, value);         // the first fulfilment wins
-            return;
-        }
-        // The reason, which can be `undefined` itself: the slot starts as
-        // undefined and cannot tell that apart from "not rejected".
-        if (index < values->size()) {
-            (*values)[index] = value;
-            (*rejected)[index] = true;
-        }
-        ++*settled;
-        // Everything has rejected only when the list is complete too: the
-        // last promise may settle before the iterator has ended, and a
-        // custom `then` may settle one while it is still being built.
-        if (!*ended || *settled < *counted) return;
-        *decided = true;
-        std::vector<JsValue> reasons;
-        reasons.reserve(values->size());
-        for (size_t i = 0; i < values->size(); ++i) {
-            if ((*rejected)[i]) reasons.push_back((*values)[i]);
-        }
-        JsValue aggregate = JsValue::make_undefined();
-        JsValue thrown;
-        const bool built = js_capture_throw([&] {
-            const JsValue ctor = aggregate_error_constructor();
-            if (!ctor.is_function()) {
-                // A realm without the constructor (before Phase 285 there was
-                // none anywhere): the shape it had, a plain error named so.
-                aggregate = js_make_error(JsErrorKind::Error, "All promises were rejected");
-                aggregate.define_property("name", JsValue::make_string("AggregateError"), PropertyMap::Hidden);
-                aggregate.define_property("errors", JsValue::make_array(std::move(reasons)), PropertyMap::Hidden);
-                return;
-            }
-            aggregate = js_construct(ctor, {JsValue::make_array(std::move(reasons)),
-                                            JsValue::make_string("All promises were rejected")});
-        }, thrown);
-        Promise::reject(result, built ? aggregate : thrown);
+JsValue make_aggregate_error(const JsValue& ctor, std::vector<JsValue> errors) {
+    JsValue errors_array = JsValue::make_array(std::move(errors));
+    if (!ctor.is_function()) {
+        JsValue aggregate = js_make_error(JsErrorKind::Error, "All promises were rejected");
+        aggregate.define_property("name", JsValue::make_string("AggregateError"), PropertyMap::Hidden);
+        aggregate.define_property("errors", errors_array, PropertyMap::Hidden);
+        return aggregate;
     }
+    return js_construct(ctor, {errors_array, JsValue::make_string("All promises were rejected")});
+}
 
-    /// The iterator has ended: finish if everything settled while it ran.
-    void complete(const std::shared_ptr<PromiseData>& result) {
-        *ended = true;
-        if (*decided || *settled < *counted) return;
-        if (*counted == 0) {
-            finish(result, 0, true, JsValue::make_undefined());   // nothing to fulfil with
-        } else {
-            // Every promise settled, each one through finish().
-            *decided = true;
-        }
-    }
-};
-
-JsValue promise_any(Args& args) {
-    // §27.2.4.7 steps 1-3: the receiver's capability, and `C.resolve`.
+template <typename SubscribeItem, typename FinishRemaining>
+JsValue run_combinator(Args args, JsValue aggregate_error_ctor,
+                       SubscribeItem subscribe_item, FinishRemaining finish_remaining) {
+    // §27.2.4.{1,2,3,5}: C is `this` and NewPromiseCapability(C) rejects non-constructors.
     JsValue constructor = JsValue::current_this();
-    if (!constructor.is_object_like()) constructor = Promise::create_constructor();
     PromiseCapability capability = Promise::new_capability(constructor);
-    auto result = Promise::state_of(capability.promise);
-    if (!result) result = std::make_shared<PromiseData>();
-    const bool through_capability = Promise::state_of(capability.promise) != result;
-    auto settle_answer = [capability, result, through_capability](bool rejected, const JsValue& value) {
-        if (through_capability) (rejected ? capability.reject : capability.resolve).call({value});
-        else if (rejected) Promise::reject(result, value);
-        else Promise::resolve(result, value);
-    };
-
-    auto state = std::make_shared<AnyState>();
-    state->values = std::make_shared<std::vector<JsValue>>();
-    state->rejected = std::make_shared<std::vector<bool>>();
-    state->counted = std::make_shared<size_t>(0);
-    state->settled = std::make_shared<size_t>(0);
-    state->ended = std::make_shared<bool>(false);
-    state->decided = std::make_shared<bool>(false);
-    // The promise the engine settles. The subscription is given it as well,
-    // which is what keeps the cell alive while the promises settle.
-    const auto engine_result = result;
+    JsValue holder = make_combinator_state(capability, std::move(aggregate_error_ctor));
+    auto state = get_combinator_state(holder);
 
     JsValue thrown;
     const bool ok = js_capture_throw([&] {
@@ -607,33 +454,16 @@ JsValue promise_any(Args& args) {
         if (!resolve.is_function()) js_throw_type_error("Promise resolve is not a function");
         size_t index = 0;
         js_iterate(js_arg(args, 0), [&](const JsValue& item) {
-            // An index is taken before the promise is made: a custom `then`
-            // can settle it inside `subscribe_combinator_item`.
             const size_t i = index++;
             JsValue next_promise = resolve.call_with_this(constructor, {item});
-            state->values->push_back(JsValue::make_undefined());
-            state->rejected->push_back(false);
-            ++*state->counted;
-            subscribe_combinator_item(next_promise,
-                [state, engine_result, i, settle_answer](bool rejected, const JsValue& value) {
-                    if (*state->decided) return;
-                    state->finish(engine_result, i, rejected, value);
-                    // A subclass's promise is a stand-in: it takes the answer.
-                    if (*state->decided && engine_result->state != PromiseState::Pending) {
-                        settle_answer(engine_result->state == PromiseState::Rejected, engine_result->result);
-                    }
-                }, result, state->values);
+            subscribe_item(holder, state, i, next_promise);
             return true;
         });
+        // Runs after js_iterate completes (iteratorRecord.[[Done]] == true) and inside
+        // js_capture_throw so IfAbruptRejectPromise handles capability throws without IteratorClose.
+        finish_remaining(state);
     }, thrown);
-    if (!ok) {
-        settle_answer(true, thrown);
-        return capability.promise;
-    }
-    state->complete(engine_result);
-    if (*state->decided && engine_result->state == PromiseState::Rejected) {
-        settle_answer(true, engine_result->result);
-    }
+    if (!ok) capability.reject.call({thrown});
     return capability.promise;
 }
 
@@ -770,8 +600,10 @@ JsValue Promise::create_promise_instance(std::shared_ptr<PromiseData> data) {
     // registered in `pending_registry`, so a promise held only by native code
     // still keeps them rooted; a settled promise's result has no such need and
     // is counted like any other reference stored in the cell.
-    cell->trace_extra = [cell](Heap& heap) {
-        const auto state = std::static_pointer_cast<PromiseData>(cell->internal);
+    std::weak_ptr<PromiseData> weak_data = data;
+    cell->trace_extra = [weak_data](Heap& heap) {
+        const auto state = weak_data.lock();
+        if (!state) return;
         const PromiseData& data = *state;
         if (!heap.first_visit(state.get())) return;
         heap.mark_value(data.result);
@@ -860,12 +692,10 @@ void install_promise_builtins(JsIntrinsics& realm) {
     });
     ctor.define_property("prototype", js_object_value(pp), 0);
     js_define_hidden(pp, "constructor", ctor);
-    js_define_hidden(pp, "@@toStringTag", JsValue::make_string("Promise"));
+    js_object_value(pp).define_property("@@toStringTag", JsValue::make_string("Promise"), PropertyMap::Configurable);
 
-    // Promise[Symbol.species] (§27.2.4.7): the constructor itself. `then` does
-    // not consult it yet — that is the half of this row still open (see
-    // AGENTS.md) — but the property is the standard's, and a script that reads
-    // it gets a function rather than `undefined`.
+    // Promise[Symbol.species] (§27.2.4.7): returns `this`; consulted by
+    // `Promise.prototype.then` and `Promise.prototype.finally` via SpeciesConstructor.
     {
         JsValue species_getter = js_make_native("get [Symbol.species]", 0, [](Args) { return JsValue::current_this(); });
         species_getter.function_cell()->not_constructor = true;
@@ -897,44 +727,70 @@ void install_promise_builtins(JsIntrinsics& realm) {
         if (!then.is_function()) js_throw_type_error("Promise.prototype.catch: then is not a function");
         return then.call_with_this(me, {JsValue::make_undefined(), js_arg(args, 0)});
     });
-    // §27.2.5.3: `then` twice with the wrappers the standard names
-    // (ThenFinally and CatchFinally). Both wrappers return `valueThunk`'s or
-    // `thenFinally`'s answer, and a non-callable argument makes them the
-    // identity: the original outcome then passes through untouched, and it is
-    // `then` that makes the promise, so a subclass's species is honoured.
-    js_define_method(pp, "finally", 1, [](Args args) {
-        JsValue me = JsValue::current_this();
-        if (!me.is_object_like()) {
-            js_throw_type_error("Method Promise.prototype.finally called on incompatible receiver " +
-                                js_describe_thrown(me));
-        }
-        const JsValue on_finally = js_arg(args, 0);
-        // PromiseResolve(%Promise%, value) for `then`'s first call, which the
-        // standard spells as `then` on the result of ThenFinally.
-        auto make_wrapper = [on_finally](bool fulfilled) {
-            return js_make_native("", 1, [on_finally, fulfilled](Args inner) {
-                const JsValue& value = arg_or_undefined(inner, 0);
-                if (!on_finally.is_function()) return value;
-                JsValue result;
-                JsValue thrown;
-                if (!js_capture_throw([&] { result = on_finally.call({}); }, thrown)) js_throw(thrown);
-                JsValue value_thunk = js_make_native("", 0, [value](Args) { return value; });
-                value_thunk.function_cell()->not_constructor = true;
-                JsValue from_finally = Promise::resolve_from(Promise::create_constructor(), result);
-                if (fulfilled) return from_finally.get_property("then").call_with_this(from_finally, {value_thunk});
-                JsValue thrower = js_make_native("", 0, [value](Args) -> JsValue {
-                    js_throw(value);
-                    return JsValue::make_undefined();
-                });
-                thrower.function_cell()->not_constructor = true;
-                return from_finally.get_property("then").call_with_this(from_finally, {thrower});
-            });
-        };
-        // `onFinally` is read once, as the wrapper closes over it.
-        JsValue then_fn = me.get_property("then");
-        if (!then_fn.is_function()) js_throw_type_error("Promise.prototype.finally: then is not a function");
-        return then_fn.call_with_this(me, {make_wrapper(true), make_wrapper(false)});
-    });
+    // §27.2.5.3: SpeciesConstructor(promise, %Promise%) first; non-callable
+    // onFinally passes straight through to `then(onFinally, onFinally)`;
+    // callable onFinally creates ThenFinally/CatchFinally (not constructors)
+    // that resolve via PromiseResolve(C, result).
+    {
+        JsValue finally_fn = js_make_method("finally", 1, [](Args args) {
+            JsValue me = JsValue::current_this();
+            if (!me.is_object_like()) {
+                js_throw_type_error("Method Promise.prototype.finally called on incompatible receiver " +
+                                    js_describe_thrown(me));
+            }
+            const JsValue& intrinsic_promise = JsValue::current_captured()[0];
+            JsValue constructor = species_constructor(me, intrinsic_promise);
+            if (!js_is_constructor(constructor)) {
+                js_throw_type_error("Symbol.species is not a constructor");
+            }
+            const JsValue on_finally = js_arg(args, 0);
+            JsValue then_finally = on_finally;
+            JsValue catch_finally = on_finally;
+            if (on_finally.is_function()) {
+                auto make_finally_fn = [&](bool fulfilled) {
+                    JsValue fn = js_make_native("", 1, [fulfilled](Args inner) {
+                        const auto& caps = JsValue::current_captured();
+                        const JsValue& ctor = caps[0];
+                        const JsValue& cb = caps[1];
+                        const JsValue& value = arg_or_undefined(inner, 0);
+                        JsValue result = cb.call_with_this(JsValue::make_undefined(), {});
+                        JsValue from_finally = Promise::resolve_from(ctor, result);
+                        JsValue thunk = fulfilled
+                            ? js_make_native("", 0, [](Args) {
+                                  return JsValue::current_captured()[0];
+                              })
+                            : js_make_native("", 0, [](Args) -> JsValue {
+                                  js_throw(JsValue::current_captured()[0]);
+                                  return JsValue::make_undefined();
+                              });
+                        thunk.function_cell()->not_constructor = true;
+                        thunk.set_payload_captured({value});
+                        if (from_finally.is_nullish()) {
+                            js_throw_type_error("Cannot read properties of " +
+                                                js_describe_thrown(from_finally) + " (reading 'then')");
+                        }
+                        JsValue p_then = from_finally.get_property("then");
+                        if (!p_then.is_function()) {
+                            js_throw_type_error(js_describe_thrown(p_then) + " is not a function");
+                        }
+                        return p_then.call_with_this(from_finally, {thunk});
+                    });
+                    fn.function_cell()->not_constructor = true;
+                    fn.set_payload_captured({constructor, on_finally});
+                    return fn;
+                };
+                then_finally = make_finally_fn(true);
+                catch_finally = make_finally_fn(false);
+            }
+            JsValue then_fn = me.get_property("then");
+            if (!then_fn.is_function()) js_throw_type_error("Promise.prototype.finally: then is not a function");
+            return then_fn.call_with_this(me, {then_finally, catch_finally});
+        });
+        finally_fn.set_payload_captured({ctor});
+        auto& entry = pp->properties.entry("finally");
+        entry.second = std::move(finally_fn);
+        entry.flags = PropertyMap::Hidden;
+    }
 
     // ---- Static methods ---------------------------------------------------
     // All four of these are generic in their receiver (§27.2.4): `this` is a
@@ -995,69 +851,114 @@ void install_promise_builtins(JsIntrinsics& realm) {
     });
 
     js_define_method(ctor, "all", 1, [](Args args) {
-        return combine(args, Promise::create_constructor(),
-            [](const std::shared_ptr<PromiseData>& result, std::vector<JsValue>& values, size_t i,
-               bool rejected, const JsValue& value) {
-                if (rejected) {
-                    Promise::reject(result, value);     // the first rejection wins
-                    return false;
-                }
-                values[i] = value;
-                return true;
+        return run_combinator(args, JsValue::make_undefined(),
+            [](const JsValue& holder, const std::shared_ptr<CombinatorState>& state,
+               size_t i, const JsValue& next_promise) {
+                state->values.push_back(JsValue::make_undefined());
+                ++state->remaining;
+                auto already_called = std::make_shared<bool>(false);
+                JsValue resolve_el = js_make_native("", 1, [i, already_called](Args inner) {
+                    if (*already_called) return JsValue::make_undefined();
+                    *already_called = true;
+                    const auto& caps = JsValue::current_captured();
+                    auto st = get_combinator_state(caps[0]);
+                    st->values[i] = arg_or_undefined(inner, 0);
+                    if (--st->remaining == 0) {
+                        return st->resolve.call({JsValue::make_array(st->values)});
+                    }
+                    return JsValue::make_undefined();
+                });
+                resolve_el.function_cell()->not_constructor = true;
+                resolve_el.set_payload_captured({holder});
+                invoke_then(next_promise, resolve_el, state->reject);
             },
-            [](const std::shared_ptr<PromiseData>& result, std::vector<JsValue>& values) {
-                Promise::resolve(result, JsValue::make_array(values));
+            [](const std::shared_ptr<CombinatorState>& state) {
+                if (--state->remaining == 0) {
+                    state->resolve.call({JsValue::make_array(state->values)});
+                }
             });
     });
 
     js_define_method(ctor, "allSettled", 1, [](Args args) {
-        return combine(args, Promise::create_constructor(),
-            [](const std::shared_ptr<PromiseData>&, std::vector<JsValue>& values, size_t i,
-               bool rejected, const JsValue& value) {
-                JsValue entry = JsValue::make_object();
-                entry.set_property("status", JsValue::make_string(rejected ? "rejected" : "fulfilled"));
-                entry.set_property(rejected ? "reason" : "value", value);
-                values[i] = entry;
-                return true;
+        return run_combinator(args, JsValue::make_undefined(),
+            [](const JsValue& holder, const std::shared_ptr<CombinatorState>& state,
+               size_t i, const JsValue& next_promise) {
+                state->values.push_back(JsValue::make_undefined());
+                ++state->remaining;
+                auto already_called = std::make_shared<bool>(false);
+                auto make_handler = [&](bool rejected) {
+                    JsValue fn = js_make_native("", 1, [i, already_called, rejected](Args inner) {
+                        if (*already_called) return JsValue::make_undefined();
+                        *already_called = true;
+                        const auto& caps = JsValue::current_captured();
+                        auto st = get_combinator_state(caps[0]);
+                        JsValue entry = JsValue::make_object();
+                        entry.set_property("status", JsValue::make_string(rejected ? "rejected" : "fulfilled"));
+                        entry.set_property(rejected ? "reason" : "value", arg_or_undefined(inner, 0));
+                        st->values[i] = entry;
+                        if (--st->remaining == 0) {
+                            return st->resolve.call({JsValue::make_array(st->values)});
+                        }
+                        return JsValue::make_undefined();
+                    });
+                    fn.function_cell()->not_constructor = true;
+                    fn.set_payload_captured({holder});
+                    return fn;
+                };
+                invoke_then(next_promise, make_handler(false), make_handler(true));
             },
-            [](const std::shared_ptr<PromiseData>& result, std::vector<JsValue>& values) {
-                Promise::resolve(result, JsValue::make_array(values));
+            [](const std::shared_ptr<CombinatorState>& state) {
+                if (--state->remaining == 0) {
+                    state->resolve.call({JsValue::make_array(state->values)});
+                }
             });
     });
 
-    js_define_method(ctor, "any", 1, [](Args args) {
-        return promise_any(args);
-    });
+    {
+        JsValue any_fn = js_make_method("any", 1, [](Args args) {
+            const JsValue agg_ctor = JsValue::current_captured().empty()
+                ? aggregate_error_constructor()
+                : JsValue::current_captured()[0];
+            return run_combinator(args, agg_ctor,
+                [](const JsValue& holder, const std::shared_ptr<CombinatorState>& state,
+                   size_t i, const JsValue& next_promise) {
+                    state->values.push_back(JsValue::make_undefined());
+                    ++state->remaining;
+                    auto already_called = std::make_shared<bool>(false);
+                    JsValue reject_el = js_make_native("", 1, [i, already_called](Args inner) {
+                        if (*already_called) return JsValue::make_undefined();
+                        *already_called = true;
+                        const auto& caps = JsValue::current_captured();
+                        auto st = get_combinator_state(caps[0]);
+                        st->values[i] = arg_or_undefined(inner, 0);
+                        if (--st->remaining == 0) {
+                            JsValue err = make_aggregate_error(st->aggregate_error_ctor, st->values);
+                            return st->reject.call({err});
+                        }
+                        return JsValue::make_undefined();
+                    });
+                    reject_el.function_cell()->not_constructor = true;
+                    reject_el.set_payload_captured({holder});
+                    invoke_then(next_promise, state->resolve, reject_el);
+                },
+                [](const std::shared_ptr<CombinatorState>& state) {
+                    if (--state->remaining == 0) {
+                        JsValue err = make_aggregate_error(state->aggregate_error_ctor, state->values);
+                        state->reject.call({err});
+                    }
+                });
+        });
+        any_fn.set_payload_captured({aggregate_error_constructor()});
+        ctor.define_property("any", any_fn, PropertyMap::Hidden);
+    }
 
     js_define_method(ctor, "race", 1, [](Args args) {
-        // §27.2.4.5: the first element to settle decides the answer, through
-        // the capability's own functions.
-        JsValue constructor = JsValue::current_this();
-        if (!constructor.is_object_like()) constructor = Promise::create_constructor();
-        PromiseCapability capability = Promise::new_capability(constructor);
-        auto result = Promise::state_of(capability.promise);
-        const bool through_capability = !result;
-        if (through_capability) result = std::make_shared<PromiseData>();
-        auto settle_answer = [capability, result, through_capability](bool rejected, const JsValue& value) {
-            if (through_capability) (rejected ? capability.reject : capability.resolve).call({value});
-            else if (rejected) Promise::reject(result, value);
-            else Promise::resolve(result, value);
-        };
-        JsValue thrown;
-        const bool ok = js_capture_throw([&] {
-            JsValue resolve = constructor.get_property("resolve");
-            if (!resolve.is_function()) js_throw_type_error("Promise resolve is not a function");
-            js_iterate(js_arg(args, 0), [&](const JsValue& item) {
-                JsValue next_promise = resolve.call_with_this(constructor, {item});
-                subscribe_combinator_item(next_promise, [result, settle_answer](bool rejected, const JsValue& value) {
-                    if (result->state != PromiseState::Pending) return;
-                    settle_answer(rejected, value);
-                }, result);
-                return true;
-            });
-        }, thrown);
-        if (!ok) settle_answer(true, thrown);
-        return capability.promise;
+        return run_combinator(args, JsValue::make_undefined(),
+            [](const JsValue&, const std::shared_ptr<CombinatorState>& state,
+               size_t, const JsValue& next_promise) {
+                invoke_then(next_promise, state->resolve, state->reject);
+            },
+            [](const std::shared_ptr<CombinatorState>&) {});
     });
 
     realm.add_global("Promise", ctor);

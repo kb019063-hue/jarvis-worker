@@ -2197,7 +2197,7 @@ static void collect_items(
                     const bool already_matches =
                         (!apply_bg || cur.background_color == bs.background_color) &&
                         (!has_rad || cur.border_radius == bs.border_radius) &&
-                        (!has_dec || cur.text_decoration == bs.text_decoration) &&
+                        (!has_dec || cur.same_text_decoration(bs)) &&
                         (!has_bdr || (cur.border_width == bs.border_width && cur.border_color == bs.border_color));
                     if (already_matches) {
                         continue;
@@ -2209,7 +2209,7 @@ static void collect_items(
                         ComputedStyle merged = cur;
                         if (apply_bg) merged.background_color = bs.background_color;
                         if (has_rad) merged.border_radius = bs.border_radius;
-                        if (has_dec) merged.text_decoration = bs.text_decoration;
+                        if (has_dec) merged.copy_text_decoration_from(bs);
                         if (has_bdr) {
                             merged.border_width = bs.border_width;
                             merged.border_color = bs.border_color;

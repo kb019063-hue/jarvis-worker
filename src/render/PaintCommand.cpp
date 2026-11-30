@@ -3,6 +3,7 @@
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/render/FontRenderer.hpp"
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -59,14 +60,15 @@ PaintRole paint_role(const LayoutBox& box) {
 // Step 1 of Appendix E for one box: its own shadow, background and borders.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// Text decoration: the three lines `text-decoration` can ask for.
+// Text decoration: the three lines `text-decoration` can ask for, each in the
+// style, colour and thickness the element computed.
 //
 // `ComputedStyle` has carried all three bits since Phase 73 and the inline
 // fragment carries the style, but only the underline was ever drawn: a
 // `line-through` — the most-used decoration in the corpus after the link
 // underline — was parsed, reported correctly by `getComputedStyle`, and
-// painted as nothing at all. The information arrived at the painter and was
-// dropped at the last step.
+// painted as nothing at all (Phase 217). The longhands `text-decoration-style`,
+// `-color` and `-thickness` were accepted and then dropped; they are read here.
 //
 // The y of each line is the face's, not a fraction of the line box. The
 // baseline inside a line box is `ascent + leading / 2` (the same expression
@@ -76,7 +78,78 @@ PaintRole paint_role(const LayoutBox& box) {
 // descent below the baseline. The line is inset half a stroke from the
 // fragment's own left edge and stops half a stroke short of its right edge, so
 // the pieces of one word join up instead of leaving gaps.
+//
+// A stroke is drawn from rectangles only. `solid` is one; `double` is two of
+// the stroke's thickness with a gap of one; `dashed` dashes of three strokes
+// with gaps of two; `dotted` round dots of one stroke with gaps of one; and
+// `wavy` one-pixel columns that follow a sine of a stroke's amplitude and a
+// four-stroke period. Those are the UA's choices: CSS leaves them open.
 // ---------------------------------------------------------------------------
+namespace {
+
+// The thickness of every line of one decoration, in px. `auto` and
+// `from-font` are the same UA value: 8% of the font size, at least a pixel,
+// as the underline always was.
+float decoration_thickness(const ComputedStyle& s, float font_size) {
+    switch (s.text_decoration_thickness_kind) {
+    case TextDecorationThickness::Length:
+        return s.text_decoration_thickness;
+    case TextDecorationThickness::FontRelative:
+        return s.text_decoration_thickness * font_size;
+    case TextDecorationThickness::Auto:
+    case TextDecorationThickness::FromFont:
+        break;
+    }
+    return std::max(1.0f, font_size * 0.08f);
+}
+
+// One line of a decoration, from `x` to `x + width`, its top edge at `y`.
+void stroke_decoration_line(TextDecorationStyle style, float x, float width, float y, float t,
+                            const Color& color, DisplayList& list) {
+    auto rect = [&](float rx, float ry, float rw, float rh, float radius) {
+        DrawRectCommand cmd;
+        cmd.rect = Rect(rx, ry, rw, rh);
+        cmd.color = color;
+        cmd.border_radius = radius;
+        list.add(cmd);
+    };
+    switch (style) {
+    case TextDecorationStyle::Solid:
+        rect(x, y, width, t, 0.0f);
+        return;
+    case TextDecorationStyle::Double:
+        rect(x, y, width, t, 0.0f);
+        rect(x, y + 2.0f * t, width, t, 0.0f);
+        return;
+    case TextDecorationStyle::Dashed: {
+        const float dash = 3.0f * t;
+        const float gap = 2.0f * t;
+        for (float p = 0.0f; p < width; p += dash + gap) {
+            rect(x + p, y, std::min(dash, width - p), t, 0.0f);
+        }
+        return;
+    }
+    case TextDecorationStyle::Dotted: {
+        for (float p = 0.0f; p < width; p += 2.0f * t) {
+            const float w = std::min(t, width - p);
+            rect(x + p, y, w, t, std::min(w, t) * 0.5f);
+        }
+        return;
+    }
+    case TextDecorationStyle::Wavy: {
+        const float period = 4.0f * t;
+        const float two_pi = 6.2831853f;
+        for (float p = 0.0f; p < width; p += 1.0f) {
+            const float top = y + 0.5f * t * std::sin(two_pi * p / period);
+            rect(x + p, top, std::min(1.0f, width - p), t, 0.0f);
+        }
+        return;
+    }
+    }
+}
+
+}  // namespace
+
 void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList& list) {
     if (!s.has_text_decoration() || rect.width <= 0.0f) return;
 
@@ -90,18 +163,16 @@ void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList&
     const float leading = std::max(0.0f, font_size * 1.25f - (ascent + descent));
     const float baseline = ascent + leading * 0.5f;
 
-    // The stroke thickness is the one the underline always had; the three
-    // lines are one shape of different y.
-    const float thickness = std::max(1.0f, font_size * 0.08f);
+    // A zero thickness paints nothing. The colour is `currentcolor` unless
+    // the cascade set one.
+    const float thickness = decoration_thickness(s, font_size);
+    if (!(thickness > 0.0f)) return;
     const float x = rect.x + thickness * 0.5f;
     const float width = std::max(0.0f, rect.width - thickness);
+    const Color color = s.decoration_color();
 
     auto line_at = [&](float y) {
-        DrawRectCommand cmd;
-        cmd.rect = Rect(x, rect.y + y, width, thickness);
-        cmd.color = s.color;
-        cmd.border_radius = 0.0f;
-        list.add(cmd);
+        stroke_decoration_line(s.text_decoration_style, x, width, rect.y + y, thickness, color, list);
     };
 
     // The two upper lines sit where the face's own ink says: `overline` at the

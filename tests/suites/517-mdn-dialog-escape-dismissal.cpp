@@ -62,6 +62,20 @@ TEST(modal_dialog_escape_honors_cancellation_and_restores_focus) {
     // visible dropdown affordance collapse.
     assert(animal->bounding_box().width > 0.0f);
     assert(animal->bounding_box().height > 0.0f);
+
+    // The UA box model reserves two border pixels, while Chromium's native
+    // theme paints a one-pixel visible stroke and fills the interior with the
+    // button face. Keep that distinction in the paint list rather than
+    // shrinking the button's layout border.
+    const Rect inside_box = inside->bounding_box();
+    const int sample_x = static_cast<int>(std::floor(inside_box.x + inside_box.width * 0.5f));
+    const int sample_y = static_cast<int>(std::floor(inside_box.y));
+    const auto frame_png = shell.render_png_frame();
+    const auto frame = ImageDecoder::decode_png(frame_png.data(), frame_png.size());
+    assert(frame && frame->is_valid());
+    assert(frame->get_pixel_color(sample_x, sample_y) == Color(118, 118, 118));
+    assert(frame->get_pixel_color(sample_x, sample_y + 2) == Color(239, 239, 239));
+
     const Rect outside_box = outside->bounding_box();
     const float outside_x = outside_box.x + outside_box.width * 0.5f;
     const float outside_y = outside_box.y + outside_box.height * 0.5f;

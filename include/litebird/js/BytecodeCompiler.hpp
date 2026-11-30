@@ -104,9 +104,11 @@ private:
     int m_protected_depth{0};
     int m_catch_depth{0};
     int m_finalizer_depth{0};
-    // A return duplicates its finalizer; outer loop jump fixups cannot yet be
-    // carried through that copy, so jumps there remain refused.
+    // Inlined return finalizers run with a pending return value on the stack.
+    // Keep track of switch contexts removed while unwinding: their skipped
+    // case locals make the compile-time stack size unreliable.
     int m_inlined_finalizer_depth{0};
+    int m_inlined_switch_depth{0};
     // Active runtime handlers, outermost first. A null body denotes catch.
     // Loop depth orders the handlers and iterator closes on a return.
     struct ReturnHandler {

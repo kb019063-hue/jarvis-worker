@@ -719,10 +719,34 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 // part of it the two bands at that corner already painted,
                 // trimmed by the mask to the band. Only the residue is left
                 // for the cap, so a translucent border is not painted twice.
+                //
+                // The styles that shade an edge (`inset`/`outset`) or split
+                // its band in two (`groove`/`ridge`) split their tones along
+                // the arc as well as along the straight runs. The corner is
+                // divided by its diagonal between the two edges that meet
+                // there -- the miter join, so each half takes the tone of the
+                // edge it continues -- and within a half a two-tone band is
+                // divided at half its depth, measured from the corner's
+                // centre, which is where the straight band divides it too.
+                // Other styles keep the horizontal edge's tone over the whole
+                // cap, as before.
+                const auto splits_tones = [](BorderStyle s) {
+                    return s == BorderStyle::Groove || s == BorderStyle::Ridge ||
+                           s == BorderStyle::Inset || s == BorderStyle::Outset;
+                };
                 const auto cap = [&](float cx, float cy, float size, int skip_a, int skip_b,
-                                     Color base, BorderStyle style, bool dark_side) {
-                    if (size <= 0.0f || !border_style_draws(style)) return;
-                    const EdgePaint paint = edge_paint(dark_side, style, base);
+                                     Color h_base, BorderStyle h_style, bool h_dark,
+                                     Color v_base, BorderStyle v_style, bool v_dark,
+                                     float ccx, float ccy) {
+                    if (size <= 0.0f) return;
+                    const EdgePaint h_paint = edge_paint(h_dark, h_style, h_base);
+                    const EdgePaint v_paint = edge_paint(v_dark, v_style, v_base);
+                    const bool split = splits_tones(h_style) || splits_tones(v_style);
+                    if (!split && !border_style_draws(h_style)) return;
+                    // The radius at which a two-tone band divides: halfway
+                    // between the outer curve and the inner one the mask
+                    // bounds the band by.
+                    const float split_r = (size + m_ring_mask.r_in) * 0.5f;
                     const int x0 = static_cast<int>(std::floor(cx));
                     const int y0 = static_cast<int>(std::floor(cy));
                     const int x1 = static_cast<int>(std::ceil(cx + size));
@@ -733,16 +757,49 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             const float fy = static_cast<float>(py) + 0.5f;
                             if (fx < cx || fy < cy || fx > cx + size || fy > cy + size) continue;
                             if (bands[skip_a].contains(fx, fy) || bands[skip_b].contains(fx, fy)) continue;
-                            set_pixel(px, py, paint.full);
+                            Color c;
+                            if (!split) {
+                                c = h_paint.full;
+                            } else {
+                                // Which edge owns this pixel: the nearer of
+                                // the two sides of the corner square, the
+                                // diagonal between them. The centre says
+                                // which side each edge is on.
+                                const float dh = (ccy > cy) ? (fy - cy) : ((cy + size) - fy);
+                                const float dv = (ccx > cx) ? (fx - cx) : ((cx + size) - fx);
+                                const bool horizontal = dh <= dv;
+                                const BorderStyle style = horizontal ? h_style : v_style;
+                                if (!border_style_draws(style)) continue;
+                                const EdgePaint& paint = horizontal ? h_paint : v_paint;
+                                if (style == BorderStyle::Groove || style == BorderStyle::Ridge) {
+                                    const float dx = fx - ccx;
+                                    const float dy = fy - ccy;
+                                    c = (dx * dx + dy * dy > split_r * split_r) ? paint.outer
+                                                                                   : paint.inner;
+                                } else {
+                                    c = paint.full;
+                                }
+                            }
+                            set_pixel(px, py, c);
                         }
                     }
                 };
-                cap(tr.x, tr.y, r_out, 0, 2, top_color, top_style, /*dark_side=*/true);
-                cap(tr.x + tr.width - r_out, tr.y, r_out, 0, 3, top_color, top_style, /*dark_side=*/true);
-                cap(tr.x, tr.y + tr.height - r_out, r_out, 1, 2, bottom_color, bottom_style,
-                    /*dark_side=*/false);
-                cap(tr.x + tr.width - r_out, tr.y + tr.height - r_out, r_out, 1, 3, bottom_color,
-                    bottom_style, /*dark_side=*/false);
+                cap(tr.x, tr.y, r_out, 0, 2,
+                    top_color, top_style, /*dark_side=*/true,
+                    left_color, left_style, /*dark_side=*/true,
+                    tr.x + r_out, tr.y + r_out);
+                cap(tr.x + tr.width - r_out, tr.y, r_out, 0, 3,
+                    top_color, top_style, /*dark_side=*/true,
+                    right_color, right_style, /*dark_side=*/false,
+                    tr.x + tr.width - r_out, tr.y + r_out);
+                cap(tr.x, tr.y + tr.height - r_out, r_out, 1, 2,
+                    bottom_color, bottom_style, /*dark_side=*/false,
+                    left_color, left_style, /*dark_side=*/true,
+                    tr.x + r_out, tr.y + tr.height - r_out);
+                cap(tr.x + tr.width - r_out, tr.y + tr.height - r_out, r_out, 1, 3,
+                    bottom_color, bottom_style, /*dark_side=*/false,
+                    right_color, right_style, /*dark_side=*/false,
+                    tr.x + tr.width - r_out, tr.y + tr.height - r_out);
             }
             m_ring_mask = saved_mask;
 

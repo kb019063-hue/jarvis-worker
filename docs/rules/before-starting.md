@@ -124,9 +124,10 @@ says how a new entry is added.
 - **30 November 2026: one task, claimed twice ten minutes apart.** #629
   (Virel) claimed "Array reflection still defines a plain index through
   Set" at 13:05 and had pushed four commits of the work by 13:18. #632 was
-  opened at 13:15 for the same task, whole, by a chat that had not looked
-  at the list of claims; its `Files:` line named `628-...`, a number it
-  had expected and Goshawk's pull request had. `claim 632` compared files
+  opened at 13:15 for the same task, whole, by a chat that had looked at
+  the list of claims before #629 was in it, ten minutes or more before it
+  claimed; its `Files:` line named `628-...`, a number it had expected
+  and Goshawk's pull request had. `claim 632` compared files
   and numbers: it said to rename the three, and of #629 that it "changes
   src/js/BuiltinsObject.cpp too. Go on". The landing session saw the two
   titles side by side at its next look and wrote to #632, which had
@@ -135,3 +136,14 @@ says how a new entry is added.
   remark and not a refusal: a row is often several pieces of work, and
   two pull requests on two pieces of one row are in order (#622 and #623
   that morning, both on the row of the bytecode VM's oracle).
+  How it went on. The note on #632 was of 13:20. Its chat did not read it:
+  at 13:44 it pushed the whole work in one commit, with a suite of 175
+  lines, and made #632 ready. #629 was at work on its fifth commit. Git
+  merges the two without a conflict, which says nothing of two
+  implementations of one thing. The landing session did not take #632, and
+  wrote to both: the claim that came first holds the task, the later one
+  waits for it, and is closed when the earlier has landed unless the
+  earlier agent says that it should land in its place. Point 4 says so
+  since then. The chat of #632 read the line that sent it back within two
+  minutes, read #629, and wrote there that #629 is the repair to land,
+  with two probes for it.

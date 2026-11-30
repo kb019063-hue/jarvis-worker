@@ -238,7 +238,9 @@ At length: `docs/rules/before-starting.md`.
    be changed by both. **When it says that an earlier claim names the same
    task, read that claim before anything else**: a piece of work is done
    once, and the later claim takes another piece of the task, or another
-   task, under the number it has.
+   task, under the number it has. The landing session does not take the
+   later of two pull requests for one piece of work while the earlier one is
+   at work.
 5. **Push the work as you go.** Commit and push what you have every time it
    builds and its suite passes here, and at least every twenty minutes, with
    `[skip ci]` in the message: a sandbox can end without warning, and what

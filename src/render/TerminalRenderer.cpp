@@ -164,11 +164,14 @@ struct OutlineSides { bool top, right, bottom, left; };
 // The glyphs an outline edge paints per cell, per style. UTF-8 box-drawing
 // characters are width 1 here (the width tables default to 1 outside the
 // ranges they name). A dashed or dotted edge leaves every other cell empty.
+// `dotted` is a middle dot, not the box-drawing quadruple dash: the bitmap
+// backend draws circles for it, and a dash mark made `dotted` look like
+// `dashed` in a terminal.
 const char* outline_glyph_horizontal(BorderStyle style) {
     switch (style) {
         case BorderStyle::Double: return "\u2550";   // ═
         case BorderStyle::Dashed: return "\u2504";   // ┄
-        case BorderStyle::Dotted: return "\u2508";   // ┈
+        case BorderStyle::Dotted: return "\u00b7";   // ·
         default: return "-";                        // also inset/outset/groove/ridge/solid
     }
 }
@@ -176,7 +179,7 @@ const char* outline_glyph_vertical(BorderStyle style) {
     switch (style) {
         case BorderStyle::Double: return "\u2551";   // ║
         case BorderStyle::Dashed: return "\u2506";   // ┆
-        case BorderStyle::Dotted: return "\u250a";   // ┊
+        case BorderStyle::Dotted: return "\u00b7";   // ·
         default: return "|";
     }
 }
@@ -217,11 +220,16 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         }
         return false;
     };
+    // A dashed or dotted edge leaves every other cell empty, counting from
+    // the box's own edge -- the bitmap backend starts its first dash or dot
+    // at the box, so the pattern is fixed to the box and not to the screen
+    // grid. Counting from the absolute column would shift the pattern by a
+    // cell whenever the box sits at an odd column, and again on every scroll.
     if (has_top) {
         const char* glyph = outline_glyph_horizontal(styles.top);
         const bool skip = gap(OutlineSide::Top);
         for (int c = o.visible.first_col; c <= o.visible.last_col; ++c) {
-            if (skip && (c % 2) != 0) continue;
+            if (skip && ((c - o.visible.first_col) % 2) != 0) continue;
             paint(c, static_cast<int>(o.top), glyph, OutlineSide::Top);
         }
     }
@@ -229,7 +237,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         const char* glyph = outline_glyph_horizontal(styles.bottom);
         const bool skip = gap(OutlineSide::Bottom);
         for (int c = o.visible.first_col; c <= o.visible.last_col; ++c) {
-            if (skip && (c % 2) != 0) continue;
+            if (skip && ((c - o.visible.first_col) % 2) != 0) continue;
             paint(c, static_cast<int>(o.bottom), glyph, OutlineSide::Bottom);
         }
     }
@@ -237,7 +245,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         const char* glyph = outline_glyph_vertical(styles.left);
         const bool skip = gap(OutlineSide::Left);
         for (int r = o.visible.first_row; r <= o.visible.last_row; ++r) {
-            if (skip && (r % 2) != 0) continue;
+            if (skip && ((r - o.visible.first_row) % 2) != 0) continue;
             paint(static_cast<int>(o.left), r, glyph, OutlineSide::Left);
         }
     }
@@ -245,7 +253,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         const char* glyph = outline_glyph_vertical(styles.right);
         const bool skip = gap(OutlineSide::Right);
         for (int r = o.visible.first_row; r <= o.visible.last_row; ++r) {
-            if (skip && (r % 2) != 0) continue;
+            if (skip && ((r - o.visible.first_row) % 2) != 0) continue;
             paint(static_cast<int>(o.right), r, glyph, OutlineSide::Right);
         }
     }

@@ -304,6 +304,15 @@ enum class TextDecoration : uint8_t {
     Overline = 1 << 2
 };
 
+/// `text-decoration-style` (CSS Text Decoration 3 §2.2). All five reach the
+/// painter; `wavy` is drawn as a sampled sine, not a curve.
+enum class TextDecorationStyle : uint8_t { Solid, Double, Dotted, Dashed, Wavy };
+
+/// `text-decoration-thickness` (CSS Text Decoration 4 §2.3). `auto` and
+/// `from-font` take the same UA thickness: the face's own underline size is
+/// not read, so `from-font` is not distinguished from `auto` yet.
+enum class TextDecorationThickness : uint8_t { Auto, FromFont, Length, FontRelative };
+
 inline TextDecoration operator|(TextDecoration a, TextDecoration b) {
     return static_cast<TextDecoration>(static_cast<uint8_t>(a) | static_cast<uint8_t>(b));
 }
@@ -434,6 +443,16 @@ struct ComputedStyle {
     /// `dir`-aware line resolves: `Start` follows `direction`, `Left` does not.
     TextAlign text_align{TextAlign::Start};
     TextDecoration text_decoration{TextDecoration::None};
+    TextDecorationStyle text_decoration_style{TextDecorationStyle::Solid};
+    /// `text-decoration-color: currentcolor` (the initial value) is "not set":
+    /// the line is then drawn in whatever `color` the element has at paint
+    /// time, so it is never copied from the cascade's current colour.
+    bool text_decoration_color_set{false};
+    Color text_decoration_color{};
+    TextDecorationThickness text_decoration_thickness_kind{TextDecorationThickness::Auto};
+    /// px for `Length`; a multiple of the element's font size for `FontRelative`
+    /// (`50%` is 0.5, `0.1em` is 0.1). Unused for `Auto` and `FromFont`.
+    float text_decoration_thickness{0.0f};
     Direction direction{Direction::Ltr};
     UnicodeBidi unicode_bidi{UnicodeBidi::Normal};
     WhiteSpace white_space{WhiteSpace::Normal};
@@ -461,6 +480,28 @@ struct ComputedStyle {
     }
     bool has_text_decoration() const {
         return text_decoration != TextDecoration::None;
+    }
+    /// The colour the decoration lines are drawn in.
+    Color decoration_color() const {
+        return text_decoration_color_set ? text_decoration_color : color;
+    }
+    /// Every longhand that decides how a decoration line looks. Two boxes
+    /// whose lines look different must not merge into one fragment.
+    bool same_text_decoration(const ComputedStyle& o) const {
+        return text_decoration == o.text_decoration &&
+               text_decoration_style == o.text_decoration_style &&
+               text_decoration_color_set == o.text_decoration_color_set &&
+               text_decoration_color == o.text_decoration_color &&
+               text_decoration_thickness_kind == o.text_decoration_thickness_kind &&
+               text_decoration_thickness == o.text_decoration_thickness;
+    }
+    void copy_text_decoration_from(const ComputedStyle& o) {
+        text_decoration = o.text_decoration;
+        text_decoration_style = o.text_decoration_style;
+        text_decoration_color_set = o.text_decoration_color_set;
+        text_decoration_color = o.text_decoration_color;
+        text_decoration_thickness_kind = o.text_decoration_thickness_kind;
+        text_decoration_thickness = o.text_decoration_thickness;
     }
 
     // The line height layout should use for this element.
@@ -747,6 +788,13 @@ private:
     void apply_declaration(ComputedStyle& style, const std::string& prop, const std::string& val) const;
     /// Applies a single longhand property (no shorthand expansion).
     void apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& val) const;
+    /// `text-decoration-thickness`: `auto`, `from-font`, a length or a
+    /// percentage/`em` (kind and value). False for anything else.
+    bool parse_decoration_thickness(std::string_view val, TextDecorationThickness& kind, float& value) const;
+    /// `text-decoration`: its line, style, colour and thickness, each in any
+    /// order, the omitted ones reset (CSS Text Decoration 3 §2.1). A value with
+    /// any part it cannot read changes nothing and returns false.
+    bool apply_text_decoration_shorthand(ComputedStyle& style, std::string_view val) const;
     /// Expands CSS shorthands (margin, padding, border, background, font, ...)
     /// into longhand declarations. Returns false when `prop` is not a shorthand.
     bool expand_shorthand(const std::string& prop, const std::string& val,

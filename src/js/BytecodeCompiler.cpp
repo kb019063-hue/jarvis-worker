@@ -49,6 +49,10 @@ BytecodeCompiler::BytecodeCompiler(std::shared_ptr<BytecodeFunction> function)
 }
 
 void BytecodeCompiler::compile_binding(const std::string& name, JsDeclKind kind) {
+    if (kind == JsDeclKind::Var &&
+        std::find(m_array_catch_names.begin(), m_array_catch_names.end(), name) !=
+            m_array_catch_names.end())
+        throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");
     // ECMA-262 14.3.2: a `let`/`const` belongs to the block it is declared
     // in, and `end_scope` pops it when that block ends. A `var` belongs to
     // the enclosing *function*, however deeply it is nested, so it is not a
@@ -378,6 +382,15 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                 throw std::runtime_error(
                     "Destructuring declarations are not supported by the bytecode compiler");
             }
+            if (!m_array_catch_names.empty()) {
+                std::vector<std::string> declared;
+                declarator.target->collect_names(declared);
+                for (const auto& name : declared) {
+                    if (std::find(m_array_catch_names.begin(), m_array_catch_names.end(), name) !=
+                        m_array_catch_names.end())
+                        throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");
+                }
+            }
             // Only a plain name used to be a binding this compiler could
             // place. Array patterns are handled now (with what the source
             // does not have to give, bound as undefined); an object pattern
@@ -399,6 +412,13 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if ((!statement->has_handler && !statement->finalizer) ||
             (statement->param && !supported_catch_pattern(*statement->param))) {
             throw std::runtime_error("This try form is not supported by the bytecode compiler");
+        }
+        if (statement->param && statement->param->kind == Pattern::Kind::Array) {
+            std::vector<std::string> names;
+            statement->param->collect_names(names);
+            std::sort(names.begin(), names.end());
+            if (std::adjacent_find(names.begin(), names.end()) != names.end())
+                throw std::runtime_error("Duplicate array catch bindings are not supported by the bytecode compiler");
         }
         // A finalizer wraps the entire try/catch, including exceptions thrown
         // by the catch. The outer handler is removed before running either
@@ -425,7 +445,18 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             // array patterns consume it and leave one slot per bound name.
             if (statement->param) compile_pattern(*statement->param, JsDeclKind::Let);
             else emit_opcode(OpCode::OpPop);
+            const bool array_catch = statement->param &&
+                statement->param->kind == Pattern::Kind::Array;
+            const size_t saved_array_names = m_array_catch_names.size();
+            if (array_catch) {
+                ++m_array_catch_depth;
+                statement->param->collect_names(m_array_catch_names);
+            }
             compile_stmt(statement->handler.get());
+            if (array_catch) {
+                --m_array_catch_depth;
+                m_array_catch_names.resize(saved_array_names);
+            }
             --m_catch_depth;
             end_scope();
             patch_jump(end_catch);
@@ -1216,6 +1247,9 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         }
     } else if (auto call = dynamic_cast<const CallExpr*>(expr)) {
         if (call->optional) throw std::runtime_error("Optional calls are not supported by the bytecode compiler");
+        const auto* callee_name = dynamic_cast<const IdentifierExpr*>(call->callee.get());
+        if (m_array_catch_depth && callee_name && callee_name->name == "eval")
+            throw std::runtime_error("Direct eval in an array catch is not supported by the bytecode compiler");
         compile_expr(call->callee.get());
         for (const auto& arg : call->args) {
             if (arg->kind == NodeKind::Spread) {

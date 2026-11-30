@@ -21,17 +21,20 @@ to an outer catch or finalizer and preserves abrupt-completion precedence.
 
 Defaults are refused at any depth because a default can observe a catch
 binding before initialization and the VM does not model lexical TDZ. Object
-patterns remain refused. Functions within catch, jumps out of catch, and the
-existing control-flow restrictions remain refused too. The compiler's general
-closure support remains incomplete: for example, an iterator callback that
-captures an outer local is already unsupported semantically and is not fixed
-by this work.
+patterns remain refused. Direct `eval` within the catch body is also refused:
+the VM cannot expose its lexical slots to it. Duplicate catch names and body
+declarations reusing any active catch-array name are refused; the latter guard
+is conservative and includes valid shadowing in a nested block. Functions
+within catch, jumps out of catch, and the existing control-flow restrictions
+remain refused too. General closure support remains incomplete: an iterator
+callback capturing an outer local is already unsupported semantically and is
+not fixed by this work.
 
 ## Verification
 
-- `make verify-bytecode`: **493/493 agree and 12/12 refused**. The original
-  refusal and 27 witnesses were added; three refusal witnesses retain default
-  and object-pattern guards.
+- `make verify-bytecode`: **493/493 agree and 17/17 refused**. The original
+  refusal and 27 witnesses were added; eight refusal witnesses retain default,
+  object-pattern, direct-eval, duplicate and declaration-shadowing guards.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test`: six
   readings pass. All 28 new agreement scripts were also checked against Node
   22 (with `gc` stubbed there).
@@ -45,6 +48,8 @@ by this work.
 
 ## Still open
 
-Defaults, object catch patterns, closures and jumps from catch are refused;
-other existing bytecode restrictions and the VM's general closure and TDZ
-limitations remain. The experimental VM does not execute browser pages.
+Defaults, object catch patterns, direct eval, declarations shadowing an active
+catch-array name, closures and jumps from catch are refused; other existing
+bytecode restrictions and the VM's general closure and TDZ limitations remain.
+The parser also does not generally enforce all early errors. The experimental
+VM does not execute browser pages.

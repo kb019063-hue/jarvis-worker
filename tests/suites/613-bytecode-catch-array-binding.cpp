@@ -63,6 +63,11 @@ TEST(the_bytecode_vm_binds_a_catch_array) {
     agree("var s=\"\",i={};i[Symbol.iterator]=function(){return {next:function(){s+=\"n\";throw \"E\"},return:function(){s+=\"i\";return {}}}};var o={};o[Symbol.iterator]=function(){return {next:function(){s+=\"N\";return {value:i,done:false}},return:function(){s+=\"o\";return {}}}};try{try{throw o}catch([[x]]){s+=\"b\"}}catch(e){s+=e}String(s)", "NnoE");
     // Defaults, object patterns, closures and catch jumps remain refused.
     for (const char* source : {
+        "var x=1;try{throw [2]}catch([x]){eval(\"x\")}",
+        "try{throw [1,2]}catch([a,a]){a}",
+        "try{throw [1]}catch([a]){let a=3;a}",
+        "try{throw [1]}catch([a]){var a=3;a}",
+        "try{throw [1]}catch([a]){{let a=3;a}}",
         "try{throw []}catch([a=1]){a}",
         "try{throw [[]]}catch([[a=1]]){a}",
         "try{throw {a:1}}catch({a}){a}",

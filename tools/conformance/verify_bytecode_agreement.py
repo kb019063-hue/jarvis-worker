@@ -687,6 +687,11 @@ AGREES: list[Case] = [
 # number, and so the day one of them starts working shows up as a failure
 # rather than as silence.
 REFUSES: list[Case] = [
+    Case("var x=1;try{throw [2]}catch([x]){eval(\"x\")}", "direct eval cannot see catch local"),
+    Case("try{throw [1,2]}catch([a,a]){a}", "duplicate array catch names"),
+    Case("try{throw [1]}catch([a]){let a=3;a}", "catch body lexical redeclaration"),
+    Case("try{throw [1]}catch([a]){var a=3;a}", "catch body var redeclaration"),
+    Case("try{throw [1]}catch([a]){{let a=3;a}}", "conservative nested shadowing refusal"),
     Case("try{throw []}catch([a=1]){a}", "catch array default and TDZ"),
     Case("try{throw [[]]}catch([[a=1]]){a}", "nested catch array default"),
     Case("try{throw {a:1}}catch({a}){a}", "object catch binding"),

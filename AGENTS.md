@@ -623,7 +623,9 @@ was when the last watch ended.
 | | | | |
 | **`structuredClone` keeps the type of what it copies since Phase 252** ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
 | | | | |
-| **Same-agent structuredClone arrays lose length and own properties** ([task](docs/tasks/635-structured-clone-arrays-lose-length-and-properties.md)) | | | |
+| ~~**Same-agent structuredClone arrays lose length and own properties**~~ **Done in Phase 639** ([phase](docs/phases/639-structured-clone-array-properties.md), [finding](docs/findings/639-array-clones-copied-storage-instead-of-properties.md)) ([task](docs/tasks/635-structured-clone-arrays-lose-length-and-properties.md)) | | | |
+| | | | |
+| **Same-agent structuredClone detaches transfers before serialization** ([task](docs/tasks/639-structured-clone-transfer-detaches-before-serialization.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |

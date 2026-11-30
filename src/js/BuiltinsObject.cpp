@@ -1232,6 +1232,40 @@ struct CloneState {
                    std::string(what) + " could not be cloned.");
 }
 
+/// EnumerableOwnProperties(array, key), without reading values. Array own
+/// string properties include author names that the general enumeration path
+/// hides as slot-like ("%x", "__x__", ...); clone must not drop those names.
+/// Only actual symbol keys are excluded. Dense slots and sparse/map indices
+/// share one numeric ordering, followed by named keys in insertion order.
+std::vector<std::string> clone_array_keys(const JsValue& array) {
+    const JsObject* cell = array.object_val.get();
+    std::vector<std::pair<size_t, std::string>> indices;
+    std::vector<std::string> named;
+    for (size_t i = 0; i < cell->array_elements.size(); ++i) {
+        if (!array.is_array_hole(i)) indices.emplace_back(i, std::to_string(i));
+    }
+    for (const auto& entry : cell->properties) {
+        if (!(entry.flags & PropertyMap::Enumerable)) continue;
+        JsValue symbol;
+        if (js_symbol_from_key(entry.first, symbol)) continue;
+        size_t index = 0;
+        if (parse_array_index(entry.first, index)) {
+            // A dense element is the current own descriptor in preference
+            // to any stale map entry; do not emit that index twice.
+            if (index < cell->array_elements.size() && !array.is_array_hole(index)) continue;
+            indices.emplace_back(index, entry.first);
+        } else {
+            named.push_back(entry.first);
+        }
+    }
+    std::sort(indices.begin(), indices.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::string> keys;
+    keys.reserve(indices.size() + named.size());
+    for (auto& [index, key] : indices) { (void)index; keys.push_back(std::move(key)); }
+    for (auto& key : named) keys.push_back(std::move(key));
+    return keys;
+}
+
 JsValue structured_clone(const JsValue& value, CloneState& state);
 
 JsValue structured_clone(const JsValue& value, CloneState& state) {
@@ -1310,15 +1344,27 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
     }
 
     // --- arrays ------------------------------------------------------------
-    if (cell->is_array) {
+    if (cell->is_array && cell->klass != ObjectClass::Arguments) {
+        // Capture the logical length before any getter runs. A sparse length
+        // names holes, not dense storage to allocate or values to serialize.
+        size_t length = cell->array_elements.size();
+        if (auto entry = cell->properties.find("length"); entry != cell->properties.end()) {
+            length = std::max(length, static_cast<size_t>(js_to_number(entry->second)));
+        }
         JsValue copy = JsValue::make_array();
+        auto& copy_length = copy.object_val->properties.entry("length");
+        copy_length.second = JsValue::make_number(static_cast<double>(length));
+        copy_length.flags = PropertyMap::Writable;
         state.seen.emplace(value.identity(), copy);
-        for (size_t i = 0; i < cell->array_elements.size(); ++i) {
-            // Structured clone keeps a hole a hole (the standard skips the
-            // index rather than writing undefined into it).
-            if (value.is_array_hole(i)) copy.object_val->array_elements.push_back(JsValue::make_undefined());
-            else copy.object_val->array_elements.push_back(structured_clone(cell->array_elements[i], state));
-            if (value.is_array_hole(i)) copy.set_array_hole(i);
+        // Keys/enumerability are snapshotted, but ownership and the value are
+        // read at each key's turn. A deleted own key never reads a prototype.
+        const auto keys = clone_array_keys(value);
+        for (const auto& key : keys) {
+            if (!value.has_own_property(key)) continue;
+            JsValue item = structured_clone(value.get_property(key), state);
+            // Deserialization creates ordinary own data attributes: never
+            // call a destination prototype setter or an author reflection API.
+            if (!js_create_data_property(copy, key, item)) throw_data_clone("an array property");
         }
         return copy;
     }

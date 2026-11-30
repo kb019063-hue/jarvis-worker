@@ -1166,6 +1166,9 @@ void JsInterpreter::init_language_builtins() {
             js_throw_error(JsErrorKind::SyntaxError, error.what());
         }
     });
+    // §19.2.1.1: eval is callable and has no [[Construct]] — `new eval()` is a
+    // TypeError, as Node v22.22.3 and jsdom both answer (Phase 599's mark).
+    eval_function.mark_not_constructor();
     m_eval_function = eval_function;
     m_global_env->define("eval", eval_function);
 

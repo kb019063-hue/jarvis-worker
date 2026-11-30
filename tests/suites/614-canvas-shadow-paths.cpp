@@ -31,6 +31,11 @@ TEST(canvas_shadow_paths_honor_source_alpha_and_put_image_data) {
         S((std::string("k=make(")+off+");").c_str());
         S("k.shadowColor='red';k.fillStyle=gradient(k,0.5);k.fillRect(1,1,2,2);");
         assert(S("pixel(k,1,1)") == "0,255,0,128");
+        // Blurring consumes source alpha too, not an opaque geometry mask.
+        S((std::string("k=make(")+off+");").c_str());
+        S("k.shadowColor='red';k.shadowOffsetX=20;k.shadowOffsetY=5;k.shadowBlur=2;"
+          "k.fillStyle=gradient(k,0.5);k.fillRect(2,2,1,1);");
+        assert(S("String(k.getImageData(22,7,1,1).data[3])") == "20");
         // Image alpha and shadow-colour alpha are independent factors.
         S((std::string("k=make(")+off+");").c_str());
         S("var sc=document.createElement('canvas');sc.width=64;sc.height=32;var src=sc.getContext('2d'), image=src.createImageData(1,1);image.data[1]=255;image.data[3]=128;"

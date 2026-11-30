@@ -54,13 +54,13 @@ TEST(the_bytecode_vm_jumps_across_live_handlers) {
     agree("function f(){let a=10,s=0;for(let i=0;i<4;i++){let b=20;try{let c=30;try{let d=40;if(i<3)continue;break}finally{let e=5;s+=e}}finally{let g=1;s+=g}}let z=5;return a+z+s}String(f())", "39");
     agree("function f(){let keep={v:7};for(let i=0;i<20;i++){let tmp={x:i};try{try{return {k:i}}finally{let m={y:i};try{return {z:i}}finally{gc();if(i<19)continue;break}}}finally{gc()}}gc();return keep.v}String(f())", "7");
 
-    // Retained boundary refusals: switch case lexicals, script expression completions, labels, closures.
+    // Switch case lexicals now agree; script expression completions, inlined switch-array shadows, and labels remain refused.
+    agree("function f(){switch(2){case 1:let x=3;case 2:try{break}finally{}}}f()", "undefined");
+    agree("function f(){let a=9;while(true){try{switch(2){case 1:let x=3;case 2:return 1}}finally{break}}let z=4;return a+z}String(f())", "13");
     for (const char* source : {
         "while(true){try{1;try{break}finally{}}catch(e){}}",
         "while(true){try{1}finally{break}}",
         "while(true){try{1;throw 2}catch(e){break}}",
-        "function f(){switch(2){case 1:let x=3;case 2:try{break}finally{}}}f()",
-        "function f(){let a=9;while(true){try{switch(2){case 1:let x=3;case 2:return 1}}finally{break}}let z=4;return a+z}String(f())",
         "function f(){try{throw [1]}catch([a]){while(true){try{switch(2){case 1:1;case 2:return 1}}finally{{let [a]=[3];break}}}}}f()",
         "outer:while(true){try{break outer}finally{}}",
     }) {

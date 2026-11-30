@@ -48,13 +48,13 @@ TEST(the_bytecode_vm_jumps_from_catch) {
     agree("function f(){let a={v:9},acc=0;for(var i=0;i<30;i++){try{throw {v:i}}catch(e){let box={x:e.v};gc();acc+=box.x;if(i<29)continue;break}}gc();return String(acc+':'+a.v)}f()", "435:9");
     agree("function g(v){try{throw v+1}catch(e){return e*10}}function f(){let a=9,s=0;for(var i=0;i<3;i++){try{throw i}catch(e){s+=g(e);if(i<2)continue;break}}let b=2;return s+':'+(a+b)}f()", "60:11");
 
-    // Live outer handler jumps now agree; switch case lexicals and unsafe script completions stay refused.
+    // Live outer handler jumps and switch case lexicals now agree; unsafe script completions stay refused.
     agree("function f(){while(true){try{try{throw 1}catch(e){break}}catch(o){}}}f()", "undefined");
     agree("function f(){while(true){try{try{throw 1}catch(e){break}}finally{}}}f()", "undefined");
+    agree("function f(){switch(2){case 1:let x=3;case 2:try{throw 1}catch(e){break}}}f()", "undefined");
+    agree("function f(){for(var i=0;i<2;i++){try{throw 1}catch(e){switch(2){case 1:let x=3;case 2:continue}}}}f()", "undefined");
+    agree("function f(){switch(2){case 1:let x=3;case 2:while(true){try{throw 1}catch(e){break}}}}f()", "undefined");
     for (const char* source : {
-        "function f(){switch(2){case 1:let x=3;case 2:try{throw 1}catch(e){break}}}f()",
-        "function f(){for(var i=0;i<2;i++){try{throw 1}catch(e){switch(2){case 1:let x=3;case 2:continue}}}}f()",
-        "function f(){switch(2){case 1:let x=3;case 2:while(true){try{throw 1}catch(e){break}}}}f()",
         "while(true){try{1;throw 2}catch(e){break}}",
     }) {
         TestPage page;

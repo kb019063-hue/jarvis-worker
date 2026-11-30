@@ -17,6 +17,11 @@ enum class OpCode : uint8_t {
     // Variables & Scope
     OpGetLocal,
     OpSetLocal,
+    OpGetLocalChecked,  // read local slot, throwing ReferenceError if in TDZ
+    OpSetLocalChecked,  // write local slot, enforcing TDZ and const immutability
+    OpMarkTDZ,          // mark local slot uninitialized (TDZ) and mutable
+    OpInitLocal,        // clear TDZ on local slot and mark mutable (`let`)
+    OpInitConstLocal,   // clear TDZ on local slot and mark immutable (`const`)
     OpGetGlobal,
     // The same read, but a name that is not a global of the frame throws a
     // `ReferenceError` instead of pushing `undefined` (ECMA-262 §6.2.5.5,
@@ -106,6 +111,11 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpDup:          return "OP_DUP";
         case OpCode::OpGetLocal:     return "OP_GET_LOCAL";
         case OpCode::OpSetLocal:     return "OP_SET_LOCAL";
+        case OpCode::OpGetLocalChecked: return "OP_GET_LOCAL_CHECKED";
+        case OpCode::OpSetLocalChecked: return "OP_SET_LOCAL_CHECKED";
+        case OpCode::OpMarkTDZ:      return "OP_MARK_TDZ";
+        case OpCode::OpInitLocal:    return "OP_INIT_LOCAL";
+        case OpCode::OpInitConstLocal: return "OP_INIT_CONST_LOCAL";
         case OpCode::OpGetGlobal:        return "OP_GET_GLOBAL";
         case OpCode::OpGetGlobalChecked: return "OP_GET_GLOBAL_CHECKED";
         case OpCode::OpSetGlobal:    return "OP_SET_GLOBAL";

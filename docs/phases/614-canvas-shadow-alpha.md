@@ -48,3 +48,6 @@ page fuzzing. Full sanitizer and deep jobs remain the landing lot's CI gate.
 After the watch ended, `main` was merged locally: all 644 unit suites, the
 focused `asan-suite`, fuzz, both differentials, the conformance corpora and
 WPT passed again on the combined tree; the Skia oracle remained 28/28.
+After a second `main` merge, the same checks passed again: 645/645 unit
+suites, focused `asan-suite`, fuzz, all listed corpora and both differentials,
+and 28/28 Skia alpha probes.

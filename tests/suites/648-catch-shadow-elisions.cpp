@@ -56,6 +56,12 @@ TEST(the_bytecode_vm_shadows_catch_bindings_with_elisions) {
     agree("var s=\"\",o={};o[Symbol.iterator]=function(){return {next:function(){return {value:undefined,done:false}},return:function(){s+=\"r\";return {}}}};function fail(){s+=\"f\";throw \"E\"}try{var [x=fail()]=o}catch(e){s+=e}String(s)", "frE");
     // done fails after shadow initialized.
     agree("var s=\"\",i=0,old=Array.prototype[Symbol.iterator];function iter(){return {next:function(){i++;var r={value:9};Object.defineProperty(r,\"done\",{get:function(){if(i==2){s+=\"d\";throw \"E\"}return false}});return r},return:function(){s+=\"r\";return {}}}}try{throw [1]}catch([a]){Array.prototype[Symbol.iterator]=iter;try{{let [a,,]=[2,3];s+=a}}catch(e){s+=e}finally{Array.prototype[Symbol.iterator]=old}s+=\"/\"+a}String(s)", "dE/1");
+    // Assignment patterns use the same cursor in the tree-walker, while the
+    // bytecode compiler still refuses destructuring assignment.
+    {
+        TestPage page;
+        assert(page.js.eval("var s='',i=0,o={};o[Symbol.iterator]=function(){return {next:function(){i++;var r={done:false};Object.defineProperty(r,'value',{get:function(){s+='v';return i}});return r},return:function(){s+='r';return {}}}};var x;[,x]=o;String(s+'/'+x)").to_string() == "vr/2");
+    }
     // No TDZ, rest, nested or multi-name extension is implied.
     for (const char* source : {
         "try{throw [1]}catch([a]){{let [,a=a]=[3];a}}",

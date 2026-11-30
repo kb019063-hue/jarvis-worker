@@ -77,7 +77,7 @@ side of the diagonal and light on the right edge's.
 ## Checks
 
 ```
-make test                627/627 suites
+make test                627/627 suites (628/628 with main merged in)
 make conformance         1973/1973 DOM trees
 make js-conformance      1153/1158
 make dom-conformance     678/678

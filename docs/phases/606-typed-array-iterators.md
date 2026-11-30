@@ -36,8 +36,11 @@ collection, resize/detach and borrowed Array methods. Node v22.22.3 agrees with
 the checks except that its resizable view iterator resumes after it reported
 done; ECMA-262 §23.1.5.2.1 clears the iterated array on exhaustion.
 
-`make -j2 test` passed 633 suites and 114 cross-origin checks before the final
-method-descriptor assertion, which also passes in the isolated suite.
+`make -j2 test` passed 633 suites and 114 cross-origin checks. After pushing,
+`make -j2 asan-build ASAN_BUILD_ALSO=build-asan/test_suite TEST_OPT='-O0 -g0'`
+and the isolated suite with `ASAN_OPTIONS=detect_leaks=0` passed. `make -j2
+fuzz` passed; `make verify-collection-iterators` passed 33/34 and `make
+gc-oracle` passed. Deep and full sanitizer checks are CI's.
 `make conformance` 1973/1973, JS 1153/1158 plus 90/90 everyday, DOM 678/678,
 URL 1188/1188, XML 1718/1718, and WPT 9570/9824 with zero unlisted failures;
 `make diff-trees` and `PYTHONPATH=/tmp/606-pylibs make diff-xml` passed. The

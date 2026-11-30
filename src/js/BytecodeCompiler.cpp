@@ -386,9 +386,24 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                 std::vector<std::string> declared;
                 declarator.target->collect_names(declared);
                 for (const auto& name : declared) {
-                    if (std::find(m_array_catch_names.begin(), m_array_catch_names.end(), name) !=
-                        m_array_catch_names.end())
-                        throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");
+                    for (size_t i = 0; i < m_array_catch_names.size(); ++i) {
+                        if (name != m_array_catch_names[i]) continue;
+                        // The VM has no TDZ. Admit only a single `let` name
+                        // declared as the first statement of a nested block,
+                        // with no initializer or a side-effect-free literal.
+                        // A same-level lexical declaration or any `var`
+                        // remains refused, as do more complex initializers.
+                        const bool no_switch = !m_inlined_switch_depth &&
+                            std::none_of(m_loops.begin(), m_loops.end(),
+                                         [](const Loop& loop) { return loop.is_switch; });
+                        const bool safe_shadow = var_decl->kind == JsDeclKind::Let && no_switch &&
+                            m_scope_depth > m_array_catch_body_depths[i] &&
+                            m_first_block_declaration == var_decl && var_decl->decls.size() == 1 &&
+                            declarator.target->kind == Pattern::Kind::Identifier &&
+                            (!declarator.init || dynamic_cast<const LiteralExpr*>(declarator.init.get()));
+                        if (!safe_shadow)
+                            throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");
+                    }
                 }
             }
             // Only a plain name used to be a binding this compiler could
@@ -451,11 +466,13 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             if (array_catch) {
                 ++m_array_catch_depth;
                 statement->param->collect_names(m_array_catch_names);
+                m_array_catch_body_depths.resize(m_array_catch_names.size(), m_scope_depth + 1);
             }
             compile_stmt(statement->handler.get());
             if (array_catch) {
                 --m_array_catch_depth;
                 m_array_catch_names.resize(saved_array_names);
+                m_array_catch_body_depths.resize(saved_array_names);
             }
             --m_catch_depth;
             end_scope();
@@ -560,9 +577,13 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         compile_switch(switch_stmt);
     } else if (auto block_stmt = dynamic_cast<const BlockStmt*>(stmt)) {
         begin_scope();
-        for (const auto& s : block_stmt->statements) {
-            compile_stmt(s.get());
+        const auto* saved_first = m_first_block_declaration;
+        for (size_t i = 0; i < block_stmt->statements.size(); ++i) {
+            const auto& child = block_stmt->statements[i];
+            m_first_block_declaration = i == 0 ? dynamic_cast<const VarDeclStmt*>(child.get()) : nullptr;
+            compile_stmt(child.get());
         }
+        m_first_block_declaration = saved_first;
         end_scope();
     } else if (auto if_stmt = dynamic_cast<const IfStmt*>(stmt)) {
         compile_expr(if_stmt->condition.get());

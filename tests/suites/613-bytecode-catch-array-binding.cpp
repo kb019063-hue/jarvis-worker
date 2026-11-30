@@ -67,7 +67,6 @@ TEST(the_bytecode_vm_binds_a_catch_array) {
         "try{throw [1,2]}catch([a,a]){a}",
         "try{throw [1]}catch([a]){let a=3;a}",
         "try{throw [1]}catch([a]){var a=3;a}",
-        "try{throw [1]}catch([a]){{let a=3;a}}",
         "try{throw []}catch([a=1]){a}",
         "try{throw [[]]}catch([[a=1]]){a}",
         "try{throw {a:1}}catch({a}){a}",

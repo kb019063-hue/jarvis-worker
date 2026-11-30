@@ -47,11 +47,11 @@ TEST(the_bytecode_vm_runs_finally) {
         assert(trace == "f");
     }
 
-    // Cross-handler jumps and closures remain refused.
+    // Closures in finalizers remain refused.
     agree("function f(){try{}finally{return 2}}f()", "2");
     agree("while(true){try{}finally{break}}", "undefined");
-    for (const char* source : {"while(true){try{try{}finally{break}}finally{}}",
-                               "try{}finally{let x=2;var f=function(){return x};f()}"}) {
+    agree("while(true){try{try{}finally{break}}finally{}}", "undefined");
+    for (const char* source : {"try{}finally{let x=2;var f=function(){return x};f()}"}) {
         TestPage page;
         bool refused = false;
         try { page.js.eval_bytecode(source); }

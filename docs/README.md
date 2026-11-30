@@ -101,6 +101,14 @@ Each document ends with an index of what moved out of it. The number in a
 filename here is what counts: the index is for a reader, and
 `tools/next_ids.py` reads the filenames.
 
+## The rules at length
+
+**`docs/rules/NAME.md`** — one file for each section of the rules of
+`AGENTS.md`, since 30 November 2026: the section as it stood that day, with
+what happened to bring each rule about. `AGENTS.md` has the rule, in a
+sentence or two; `docs/rules/README.md` lists the files and says how an
+entry is added. They are not read before a task.
+
 ## The other files here
 
 `state.json` holds the durable floors for the two counters. It says what it is

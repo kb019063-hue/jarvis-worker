@@ -45,6 +45,7 @@ SRCS = src/common/Color.cpp \
        src/layout/LayoutTree.cpp \
        src/layout/FloatTableLayout.cpp \
        src/render/PaintCommand.cpp \
+       src/render/AnimatedImage.cpp \
        src/render/ImageDecoder.cpp \
        src/render/AvifContainer.cpp \
        src/render/FontRenderer.cpp \
@@ -861,6 +862,7 @@ asan-unit:
 asan-verify:
 	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD_DIR=build-asan CXXFLAGS="$(ASAN_FLAGS)" verify-media
 	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD_DIR=build-asan CXXFLAGS="$(ASAN_FLAGS)" verify-avif
+	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD_DIR=build-asan CXXFLAGS="$(ASAN_FLAGS)" verify-gif-animation
 	ASAN_OPTIONS=detect_leaks=0 python3 tools/conformance/verify_media_webgl_codecs.py --binary build-asan/litebird
 	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD_DIR=build-asan CXXFLAGS="$(ASAN_FLAGS)" verify-color
 	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD_DIR=build-asan CXXFLAGS="$(ASAN_FLAGS)" verify-brotli BROTLI_VERIFY_FLAGS=--skip-node
@@ -992,6 +994,19 @@ verify-media: $(MEDIA_CHECK_TARGET)
 ## comparison (known unimplemented until an AV1 intra-frame decoder lands).
 verify-avif: $(MEDIA_CHECK_TARGET)
 	@python3 tools/conformance/verify_avif.py --binary $(MEDIA_CHECK_TARGET)
+
+## Verifies animated-GIF playback: an <img> of an animated GIF shows the frame
+## the moment asks for. tools/conformance/verify_gif_animation.py re-decodes
+## every fixture of tests/media/gif/corpus.json with its own pure-Python GIF89a
+## + LZW decoder, must agree with the corpus's composited references before
+## comparing anything, then renders the engine at frozen instants
+## (LITEBIRD_ANIMATION_CLOCK_MS) and compares the painted rectangle exactly:
+## infinite wrap, finite loop counts, one-play streams that hold their last
+## frame, the <= 20 ms -> 100 ms delay normalization, partial-frame compositing,
+## restore-to-background, a file-loaded image, and two <img> of one source in
+## phase. Negative controls run by default (phase 653).
+verify-gif-animation: $(TARGET)
+	@python3 tools/conformance/verify_gif_animation.py --binary $(TARGET)
 
 ## Spec-backed conformance oracle for HTMLMediaElement (<audio>/<video>),
 ## MediaSource/Web Audio, WebCodecs, and WebGL 1/2 (25 cases with KNOWN/FIXED

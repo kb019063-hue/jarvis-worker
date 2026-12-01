@@ -10,6 +10,7 @@
 #include "litebird/js/DomEditing.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/render/BitmapRenderer.hpp"
+#include "litebird/render/AnimatedImage.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/xml/XmlDom.hpp"
 #include <iostream>
@@ -287,6 +288,71 @@ void BrowserShell::rebuild_layout() {
     }
 
     scan_interactive_elements();
+    // An animated image repaints when its next frame begins, not only when
+    // script or input moves something: one timer for the whole page, at the
+    // nearest frame boundary among the animations the tree carries.
+    arm_animation_timer();
+}
+
+void BrowserShell::cancel_animation_timer() {
+    if (m_animation_timer_armed) {
+        EventLoop::default_loop().clear_timer(m_animation_timer_id);
+        m_animation_timer_armed = false;
+    }
+}
+
+void BrowserShell::arm_animation_timer() {
+    cancel_animation_timer();
+    // A frozen clock (the oracles') has no next moment: the render answers
+    // the frozen instant, deterministically.
+    if (animation_elapsed_override_ms() >= 0) return;
+    if (!m_layout_root) return;
+    // Walk the boxes for the animation with the soonest next boundary.
+    int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t earliest_deadline = -1;
+    std::function<void(const std::shared_ptr<LayoutBox>&)> walk =
+        [&](const std::shared_ptr<LayoutBox>& box) {
+            if (!box) return;
+            // The animation lives on the element (in Rare); the box reads it
+            // through its node, so the timer walks elements that animate.
+            Node* box_node = box->node.get();
+            const std::shared_ptr<AnimatedImage> box_animation =
+                box_node && box_node->is_element() ? box_node->as_element()->image_animation() : nullptr;
+            if (box_animation && box_animation->is_animated()) {
+                const AnimatedImage& animation = *box_animation;
+                const int64_t total = animation.total_duration_ms();
+                if (total > 0) {
+                    const bool loops_for_ever = animation.has_loop_extension && animation.loop_count == 0;
+                    const int64_t plays = loops_for_ever ? std::numeric_limits<int64_t>::max()
+                                                         : (animation.has_loop_extension ? animation.loop_count + 1 : 1);
+                    const int64_t elapsed = now_ms - animation.start_ms;
+                    const int64_t whole_runs = elapsed / total;
+                    if (whole_runs < plays) {
+                        // Walk the frame boundaries inside this run: a frame
+                        // change inside a run matters as much as the wrap.
+                        int64_t walked = 0;
+                        for (const int delay : animation.delays_ms) {
+                            walked += delay;
+                            const int64_t boundary = animation.start_ms + whole_runs * total + walked;
+                            if (boundary > now_ms && (earliest_deadline < 0 || boundary < earliest_deadline)) {
+                                earliest_deadline = boundary;
+                            }
+                        }
+                    }
+                }
+            }
+            for (const auto& child : box->children) walk(child);
+        };
+    walk(m_layout_root);
+    if (earliest_deadline < 0) return;
+    const int64_t delay = std::max<int64_t>(1, earliest_deadline - now_ms);
+    m_animation_timer_id = EventLoop::default_loop().set_timeout([this]() {
+        // The tick that runs this rebuilds and repaints as it already does
+        // for every timer; re-arming happens in the rebuild.
+        m_dirty = true;
+    }, static_cast<int>(delay));
+    m_animation_timer_armed = true;
 }
 
 void BrowserShell::relayout() {

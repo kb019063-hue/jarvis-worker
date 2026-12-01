@@ -224,6 +224,20 @@ void Document::store_cached_image(const std::string& resolved_url, std::shared_p
     m_image_cache[resolved_url] = std::move(img);
 }
 
+std::shared_ptr<AnimatedImage> Document::find_cached_animation(const std::string& resolved_url, bool& in_cache) const {
+    auto it = m_animation_cache.find(resolved_url);
+    if (it == m_animation_cache.end()) {
+        in_cache = false;
+        return nullptr;
+    }
+    in_cache = true;
+    return it->second;
+}
+
+void Document::store_cached_animation(const std::string& resolved_url, std::shared_ptr<AnimatedImage> animation) {
+    m_animation_cache[resolved_url] = std::move(animation);
+}
+
 bool Document::allow_external_image_fetch() {
     if (m_external_image_fetches >= kMaxExternalImageFetches) return false;
     ++m_external_image_fetches;
@@ -233,6 +247,7 @@ bool Document::allow_external_image_fetch() {
 void Document::clear_subresource_caches() {
     if (m_stylesheet_cache) m_stylesheet_cache->clear();
     m_image_cache.clear();
+    m_animation_cache.clear();
     m_external_image_fetches = 0;
     m_layout_tree_version = 0;
 }

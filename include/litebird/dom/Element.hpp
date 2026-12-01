@@ -45,6 +45,10 @@ enum class ElementNamespace {
     Other
 };
 
+/// Render-side; defined in litebird/render/AnimatedImage.hpp. Only an `<img>`
+/// whose source decoded as an animation carries one (in Rare).
+struct AnimatedImage;
+
 class Element : public Node {
 public:
     explicit Element(std::string tag_name)
@@ -367,6 +371,18 @@ public:
     bool image_source_cross_origin() const { return m_image_source_cross_origin; }
     void set_image_source_cross_origin(bool cross) const { m_image_source_cross_origin = cross; }
 
+    /// The element's animation, when its image source decoded as one (today
+    /// only an animated GIF). Kept in Rare — almost no `<img>` animates — and
+    /// read by the layout box's paint through the element, so LayoutBox pays
+    /// nothing for it.
+    std::shared_ptr<AnimatedImage> image_animation() const {
+        return m_rare ? m_rare->animation : nullptr;
+    }
+    void set_image_animation(std::shared_ptr<AnimatedImage> animation) const {
+        if (animation) rare().animation = std::move(animation);
+        else if (m_rare) m_rare->animation = nullptr;
+    }
+
     /// Nested frame document hosted by an `<iframe>` / `<frame>`, if active.
     std::shared_ptr<Document> content_document() const {
         return m_rare ? m_rare->content_document.lock() : nullptr;
@@ -417,9 +433,13 @@ public:
         EdgeSizes layout_padding;
         /// Weak reference to nested browsing context Document for `<iframe>` layout/paint.
         std::weak_ptr<Document> content_document;
+        /// The `<img>` element's decoded animation, when its source is one.
+        std::shared_ptr<AnimatedImage> animation;
     };
-    std::unique_ptr<Rare> m_rare;
-    Rare& rare() {
+    /// Mutable so a const method can arm what an element rarely has (the
+    /// pointee is not const even through the const element).
+    mutable std::unique_ptr<Rare> m_rare;
+    Rare& rare() const {
         if (!m_rare) m_rare = std::make_unique<Rare>();
         return *m_rare;
     }

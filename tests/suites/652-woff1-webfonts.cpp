@@ -106,7 +106,17 @@ TEST(woff1_webfonts_decode_safely_and_reach_layout) {
 
     // CSS uses real WOFF bytes, not a .ttf merely mislabeled as WOFF. The
     // independently known Ahem X advance is exactly 1em (4 X at20px=80px).
-    FontRenderer& fr=FontRenderer::instance(); fr.clear_webfonts();
+    FontRenderer& fr=FontRenderer::instance();
+    // clear_webfonts deliberately keeps family ids stable (empty family names
+    // remain). Restore the whole singleton, not merely its active webfonts,
+    // so this standalone suite cannot alter later registry baseline tests.
+    struct RestoreFonts {
+        FontRenderer& target;
+        FontRenderer saved;
+        explicit RestoreFonts(FontRenderer& f) : target(f), saved(std::move(f)) { f=saved; }
+        ~RestoreFonts() { target=std::move(saved); }
+    } restore(fr);
+    fr.clear_webfonts();
     auto url=[](const std::vector<uint8_t>& b){
         std::string s="data:font/woff,";
         const char* hex="0123456789ABCDEF";

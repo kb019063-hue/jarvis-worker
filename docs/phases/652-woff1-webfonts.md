@@ -148,10 +148,60 @@ invalid informational metadata cannot make an otherwise valid font fail.
 The dedicated suite asserts this without allocating or inflating that field.
 The canonical sanitizer target began on the prior pushed tree, then rebuilt
 the changed decoder after `c17c41e` was pushed and ran the final 5,695-check
-suite. The final plain full/standalone runs use that same implementation.
+suite. It was repeated after all engine changes: **5,695 checks**, and the
+sanitizer CLI was relinked before the final isolated fuzz run. The final
+plain full/standalone runs use that same implementation. An earlier partial
+fuzz attempt was stopped because the CLI still predated the last metadata
+change; only the complete final run below is counted.
 
-Isolated fuzz and cost measurements are recorded after completion. Full
-local `make asan`, `make asan-unit` and `make deep` are prohibited; full
+`make -j1 fuzz` ran **alone**, successfully (`build/652-fuzz-final.log`):
+400 parser mutations; 400 layout/render/image runs; 1,927 XML round-trip
+inputs and 600 XML mutations; 2,400 JPEG/GIF/WebP/SVG cases; 5,009 color
+inputs; Brotli's 53 valid, 49 bomb-cap, 6 invalid and 2,000 mutations. **Zero
+findings/crashes**. The first three use the sanitizer CLI; the make target's
+media/color/Brotli helpers use the normal build. This does not claim that
+all helpers ran under sanitizers, or that bounded mutations prove safety.
+The WOFF suite's own 1,200 deterministic mutations run under ASan/UBSan.
+
+## Whole-process cost
+
+Measured **alone** on engine `c17c41e`, using the saved base binary from
+`c3494099` and harness `6f2c10c5`. Reproduce with:
+
+```sh
+python3 tests/font/652-measure-font-cost.py --before build/litebird-before-652 --after build/litebird
+```
+
+Log: `build/652-cost-native.log`. One warmup, then **11** repetitions per
+workload/binary in rotating order. The second base is a byte-identical copy,
+not another build. Both unchanged workloads render 200 text blocks and must
+retain identical RGBA pixels across all three binaries. Times include font
+loading, decoding when applicable, layout, rasterization, PNG writing and
+process startup; they are not isolated inflater throughput.
+
+| Page | Base wall ms / peak RSS KiB | Copy of base | Current |
+| --- | ---: | ---: | ---: |
+| System font | 46.672 / 26,144 | 45.999 / 26,080 | 46.352 / 25,820 |
+| Ahem SFNT data URL | 39.158 / 25,964 | 39.235 / 25,964 | 39.465 / 25,728 |
+| Ahem WOFF data URL | unsupported, not a comparable workload | — | 34.632 / 25,564 |
+
+The unchanged-page differences are small (current −0.7% / +0.8%; identical
+base copy −1.4% / +0.2%); **no meaningful speed gain or regression is
+claimed** from these short runs. The new WOFF workload is cheaper than its
+SFNT data-URL counterpart here because the input is much smaller; this is
+not a claim that decompression is free or WOFF generally faster. Binary size
+is **16,287,248 → 16,302,184 bytes**, **+14,936 bytes** (~0.092%).
+
+The harness compiles a tiny native `clock_gettime`/`wait4` helper before
+measurement. Forking the engine after exec of that helper avoids charging
+the Python PNG reader's inherited resident pages to the engine. Initial
+Python-only RSS attempts imposed a ~35 MiB floor on every child and were
+**discarded**; they are not reported as engine memory measurements. GNU
+`time` is not required. The native measurements above show no added peak
+RSS on these tiny fonts; larger fonts remain bounded by the decoder caps,
+not characterized by this benchmark.
+
+Full local `make asan`, `make asan-unit` and `make deep` are prohibited; full
 sanitizer/deep CI remains required before landing. No shared scoreboard
 expectations, floors, metrics or README suite count is changed. Generated
 corpora, tool dependencies, binaries, native diagnostics and logs stay in

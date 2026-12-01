@@ -50,5 +50,8 @@ and raw CSS WOFF sources with the fontTools SFNT. Four 20px Ahem X must span
 80 pixels and fill 1,600 black pixels; full RGBA parity is required. The saved
 base must fail that check. The cost script alternates base, an identical copy
 of base, and current binary, with one warmup then eleven repetitions per
-workload, retaining logs/artifacts only in `build/`. These are not external
-browser screenshot comparisons.
+workload, retaining logs/artifacts only in `build/`. It compiles the tiny
+`652-measure-process.c` helper for a native monotonic clock and per-engine
+`wait4` peak RSS; this avoids inheriting Python's PNG-buffer memory as an RSS
+floor and does not require GNU time. These are not external browser
+screenshot comparisons.

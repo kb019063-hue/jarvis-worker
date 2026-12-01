@@ -2443,13 +2443,15 @@ JsValue typed_array_view_over(int element_type, const JsValue& buffer,
     return make_view_object(std::move(data), realm().protos[element_type]);
 }
 
-JsValue data_view_over(const JsValue& buffer, std::size_t byte_offset, std::size_t byte_length) {
+JsValue data_view_over(const JsValue& buffer, std::size_t byte_offset, std::size_t byte_length,
+                       bool length_tracking) {
     auto target = buffer_of(buffer);
     if (!target) js_throw_type_error("DataView: the buffer is not an ArrayBuffer");
     auto data = std::make_shared<DataViewData>();
     data->buffer = target;
     data->byte_offset = byte_offset;
     data->byte_length = byte_length;
+    data->length_tracking = length_tracking;
     JsObject* cell = Heap::default_heap().allocate_object();
     cell->prototype = realm().dataview_proto;
     cell->exotic = std::make_shared<DataViewHolder>(data);
@@ -2480,6 +2482,44 @@ bool array_buffer_transfer(const JsValue& value, JsValue& out) {
     buffer->bytes.shrink_to_fit();
     buffer->detached = true;
     out = make_buffer_object(next);
+    return true;
+}
+
+bool array_buffer_create_transfer_placeholder(const JsValue& source, JsValue& out) {
+    const auto source_data = buffer_of(source);
+    if (!source_data || source_data->detached || source_data->immutable) return false;
+
+    auto placeholder = std::make_shared<ArrayBufferData>();
+    // Views are built over this shell during graph serialization, but their
+    // geometry is stored on the view and the shell is not script-visible yet.
+    // Keep its byte storage empty: allocating a second copy the size of a large
+    // transfer would defeat the point of moving it. Getters may still mutate
+    // or resize the source, whose final storage is moved into this shell only
+    // after the graph serializes.
+    placeholder->max_byte_length = source_data->max_byte_length;
+    placeholder->resizable = source_data->resizable;
+    out = make_buffer_object(placeholder);
+    return true;
+}
+
+bool array_buffer_transfer_into(const JsValue& source, const JsValue& placeholder) {
+    const auto source_data = buffer_of(source);
+    const auto target_data = buffer_of(placeholder);
+    if (!source_data || !target_data || source_data == target_data ||
+        source_data->detached || source_data->immutable || target_data->detached || target_data->immutable) {
+        return false;
+    }
+
+    // Views already serialized into the graph hold this placeholder's
+    // ArrayBufferData, so replace that data in place rather than replacing the
+    // placeholder object or creating a second destination buffer.
+    target_data->bytes = std::move(source_data->bytes);
+    target_data->max_byte_length = source_data->max_byte_length;
+    target_data->resizable = source_data->resizable;
+    target_data->immutable = source_data->immutable;
+    target_data->detached = false;
+    source_data->bytes.clear();
+    source_data->detached = true;
     return true;
 }
 

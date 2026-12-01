@@ -110,12 +110,23 @@ JsValue typed_array_view_over(int element_type, const JsValue& buffer,
                               std::size_t byte_offset, std::size_t byte_length,
                               bool length_tracking);
 JsValue data_view_over(const JsValue& buffer, std::size_t byte_offset,
-                       std::size_t byte_length);
+                       std::size_t byte_length, bool length_tracking = false);
 
 /// `ArrayBufferCopyAndDetach` (ECMA-262 §25.1.3.4) with no length argument: the
 /// bytes leave `value` and a fresh buffer holds them, which is what a transfer
 /// does. False when `value` is not a buffer or is already detached.
 bool array_buffer_transfer(const JsValue& value, JsValue& out);
+
+/// Makes an unexposed destination shell for a structured-clone transfer. It
+/// starts with the source's current geometry and resize limit but does not
+/// detach or copy its bytes; the source can still be read and mutated while
+/// the graph is serialized. False for a non-transferable source.
+bool array_buffer_create_transfer_placeholder(const JsValue& source, JsValue& out);
+
+/// After serialization succeeds, moves the source's then-current backing
+/// bytes and resizability into its placeholder and detaches the source. False
+/// if either object is not a live ArrayBuffer or the source is not transferable.
+bool array_buffer_transfer_into(const JsValue& source, const JsValue& placeholder);
 
 /// The prototype each typed-array constructor's instances have, by element
 /// type. Used where a clone has to name the constructor the bytes belong to.

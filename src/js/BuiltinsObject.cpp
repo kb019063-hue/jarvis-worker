@@ -1220,9 +1220,11 @@ std::string object_tag(const JsValue& value) {
 
 struct CloneState {
     std::unordered_map<const void*, JsValue> seen;
-    /// The buffers a transfer list moved out of the object graph, by identity:
-    /// the clone of one is the buffer it was transferred to, not a copy.
+    /// Destination shells reserved for transfer-list buffers, by source
+    /// identity. They are filled and the sources detached only after the graph
+    /// has serialized successfully.
     std::unordered_map<const void*, JsValue> transferred;
+    std::vector<JsValue> transfer_sources;
 };
 
 // The exception the standard names: a DOMException called DataCloneError, so
@@ -1285,8 +1287,9 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
 
     JsObject* cell = value.object_val;
 
-    // A transferred buffer was already moved; every reference to it in the
-    // graph — a view's `buffer` among them — answers the same new buffer.
+    // A transfer-list buffer already has a reserved destination shell. Every
+    // reference to it in the graph — a view's `buffer` among them — points at
+    // that same shell, which is filled from the source after serialization.
     if (const auto moved = state.transferred.find(value.identity()); moved != state.transferred.end()) {
         return moved->second;
     }
@@ -1338,7 +1341,7 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         JsValue copy = (info.kind == 2)
             ? typed_array_view_over(info.element_type, cloned_buffer, info.byte_offset,
                                     info.byte_length, info.length_tracking)
-            : data_view_over(cloned_buffer, info.byte_offset, info.byte_length);
+            : data_view_over(cloned_buffer, info.byte_offset, info.byte_length, info.length_tracking);
         state.seen.emplace(value.identity(), copy);
         return copy;
     }
@@ -1388,25 +1391,51 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
     return copy;
 }
 
-// The transfer list, read the way §2.7.6 (StructuredSerializeWithTransfer)
-// reads it: every entry must be an ArrayBuffer, no buffer may appear twice,
-// and the buffers leave the source graph detached.
-void transfer_buffers(const JsValue& list, CloneState& state) {
+// Read and validate the transfer list in §2.7.6's order, but only reserve
+// destination shells here. StructuredSerializeInternal may still run getters
+// or throw, so source bytes and resizability are captured and detached only
+// after the whole graph has serialized.
+void prepare_transfer_buffers(const JsValue& list, CloneState& state) {
     if (list.is_undefined()) return;
     const std::vector<JsValue> items = array_like_to_vector(list);
     std::vector<const void*> seen;
+    seen.reserve(items.size());
     for (const JsValue& item : items) {
-        BufferViewInfo info;
-        if (!buffer_view_info(item, info) || info.kind != 1) {
+        if (!value_is_array_buffer(item)) {
             throw_data_clone("a transferable that is not an ArrayBuffer");
         }
         if (std::find(seen.begin(), seen.end(), item.identity()) != seen.end()) {
             throw_data_clone("a transferable that is listed twice");
         }
         seen.push_back(item.identity());
-        JsValue moved;
-        if (!array_buffer_transfer(item, moved)) throw_data_clone("a detached ArrayBuffer");
-        state.transferred.emplace(item.identity(), moved);
+        if (!array_buffer_is_transferable(item)) throw_data_clone("a detached ArrayBuffer");
+    }
+
+    // Complete list validation before allocating transfer shells, and before
+    // reading any property of the value being cloned.
+    state.transfer_sources = items;
+    for (const JsValue& item : state.transfer_sources) {
+        JsValue placeholder;
+        if (!array_buffer_create_transfer_placeholder(item, placeholder)) {
+            throw_data_clone("a detached ArrayBuffer");
+        }
+        state.transferred.emplace(item.identity(), std::move(placeholder));
+    }
+}
+
+// Commit the transfers after StructuredSerializeInternal succeeds. Preflight
+// the whole list first, so a getter that detached or made a later source
+// non-transferable cannot leave an earlier list entry moved on this failure.
+void commit_transfer_buffers(CloneState& state) {
+    for (const JsValue& source : state.transfer_sources) {
+        if (!array_buffer_is_transferable(source)) throw_data_clone("a detached ArrayBuffer");
+    }
+    for (const JsValue& source : state.transfer_sources) {
+        const auto destination = state.transferred.find(source.identity());
+        if (destination == state.transferred.end() ||
+            !array_buffer_transfer_into(source, destination->second)) {
+            throw_data_clone("a detached ArrayBuffer");
+        }
     }
 }
 
@@ -2273,13 +2302,16 @@ void install_object_builtins(JsIntrinsics& realm) {
 
     // ---- Miscellaneous globals --------------------------------------------
     // structuredClone(value, { transfer: [...] }) — HTML §2.7.7. The options
-    // bag is read before the value is, as the standard orders it, so a bad
-    // transfer list throws before any getter in the graph runs.
+    // bag and transfer list are read and validated before the value is read,
+    // but source buffers remain attached while the graph's getters and clone
+    // validation run. Transfer data is committed only after that succeeds.
     realm.add_global("structuredClone", js_make_native("structuredClone", 1, [](Args args) {
         CloneState state;
         const JsValue& options = js_arg(args, 1);
-        if (options.is_object_like()) transfer_buffers(options.get_property("transfer"), state);
-        return structured_clone(js_arg(args, 0), state);
+        if (options.is_object_like()) prepare_transfer_buffers(options.get_property("transfer"), state);
+        JsValue clone = structured_clone(js_arg(args, 0), state);
+        commit_transfer_buffers(state);
+        return clone;
     }));
 }
 

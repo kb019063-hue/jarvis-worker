@@ -217,7 +217,8 @@ At length: `docs/rules/before-starting.md`.
    `tests/suites/360-….cpp`, and its title says so when the `WIP:` comes
    off. Those three need not be in the `Files:` line, which is for the files
    of the engine and the tools; a name there that ends in `/` claims every
-   file under it. A change that is not engine work (documents, tooling, CI)
+   file under it, so **name the files, and a directory only when it is new
+   and yours**. A change that is not engine work (documents, tooling, CI)
    takes no number: write `No phase, no finding` and say why.
    `python3 tools/next_ids.py --pr-body` prints the four lines, and
    `python3 tools/ci/check_pr.py claim N` says the claim back, and refuses

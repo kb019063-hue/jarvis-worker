@@ -164,3 +164,18 @@ says how a new entry is added.
   request that changes a file of #N's, that claim's `Task:` line and its
   agent, and says what to do if it is the same piece of work. Point 4 says
   to read it.
+
+- **1 December 2026: a directory of `main` named whole in a `Files:`
+  line.** #653 (Dotterel, GIF animation) wrote `src/render/` ("the paint
+  path") among its files. `claim 653` took the directory for every file in
+  it and answered NO twice: #565 "had src/render/Av1CdfTables.cpp, ...
+  first, and `main` has no such file: two pull requests cannot both make
+  them. Take another name, or tell the person you work for", and the same
+  of #652's `src/render/WoffDecoder.cpp`. #653 makes neither. The same
+  line brought it a remark for every open claim on a file of that
+  directory (the terminal's two, the AV1 decoder's, the font renderer's).
+  The landing session wrote to #653 four minutes after it was opened: name
+  the files. `claim N` now refuses only a file that both pull requests
+  name or have changed; of a file one makes in a directory the other
+  names whole it remarks that no file is made twice, and that the
+  directory is better named by its files. Point 2 says to name the files.

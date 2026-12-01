@@ -887,8 +887,32 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
         # closed it unpushed. #387 landed 45 minutes after that. Whoever
         # lands second merges `main`, which every pull request that `main`
         # has overtaken does anyway.
-        made = [name for name in both if not on_main_file(name)]
-        shared = [name for name in both if name not in made]
+        new = [name for name in both if not on_main_file(name)]
+        # Two pull requests cannot both make one file. A file that one of
+        # them makes in a directory the other names whole is another matter:
+        # nobody makes it twice. On 1 December 2026 #653 wrote `src/render/`
+        # ("the paint path") in its `Files:` line, and `claim 653` answered NO
+        # twice: #565 "had src/render/Av1CdfTables.cpp, ... first, and `main`
+        # has no such file: two pull requests cannot both make them", and the
+        # same of #652's src/render/WoffDecoder.cpp. #653 makes none of them.
+        made = [name for name in new if name in claim["files"] and name in other["files"]]
+        within = [name for name in new if name not in made]
+        shared = [name for name in both if name not in new]
+        theirs_made = [name for name in within if name in other["files"]]
+        mine_made = [name for name in within if name not in other["files"]]
+        if theirs_made:
+            whole = sorted({d for d in claim["files"] if d.endswith("/") and any(n.startswith(d) for n in theirs_made)})
+            problems.append((False, f"#{other['number']}, opened first, makes {', '.join(theirs_made)} (not on `main`) in "
+                                    f"{', '.join(f'`{d}`' for d in whole)}, which your `Files:` line names whole. No file is "
+                                    "made twice. Name the files you change in place of the directory: named whole, it holds "
+                                    "every file in it against every other claim"))
+        if mine_made:
+            whole = sorted({d for d in other["files"] if d.endswith("/") and any(n.startswith(d) for n in mine_made)})
+            problems.append((False, f"#{other['number']}, opened first, names {', '.join(f'`{d}`' for d in whole)} whole in its "
+                                    f"`Files:` line, and {', '.join(mine_made)} of yours (not on `main`) "
+                                    f"{'is' if len(mine_made) == 1 else 'are'} in it. No file is made twice unless "
+                                    f"#{other['number']} makes one of that name: look (`gh pr diff {other['number']} "
+                                    "--name-only`), and go on"))
         if made:
             problems.append((True, f"#{other['number']} had {', '.join(made)} first, and `main` has no such file: "
                                    f"two pull requests cannot both make {'it' if len(made) == 1 else 'them'}. "
@@ -3275,6 +3299,17 @@ def self_test() -> int:
     twin = dict(claim("Task: AGENTS.md row 14's recorded twin (finding 640): a failed `structuredClone` detaches its transfer sources "
                       "before its value is read\nFiles: `src/js/BuiltinsObject.cpp`\nPhase and finding: this pull request's number\n"
                       "Agent: Dotterel\n"), number=643)
+    in_render = lambda name: name in ("src/render/", "src/render/Paint.cpp", "tests/font/")
+    woff = dict(claim("Task: fonts\nFiles: `src/render/Woff.cpp`, `src/render/Paint.cpp`\nPhase and finding: this pull request's number\n"
+                      "Agent: Virel\n"), number=652, phase=652, finding=652)
+    whole = dict(claim("Task: animation\nFiles: `src/render/` (the paint path)\nPhase and finding: this pull request's number\n"
+                       "Agent: Dotterel\n"), number=653, phase=653, finding=653)
+    fixtures = dict(claim("Task: fonts\nFiles: `tests/font/`\nPhase and finding: this pull request's number\nAgent: Virel\n"),
+                    number=652, phase=652, finding=652)
+    two_fonts = dict(claim("Task: other\nFiles: `tests/font/a.woff`, `tests/font/b.woff`\nPhase and finding: this pull request's number\n"
+                           "Agent: Heron\n"), number=660, phase=660, finding=660)
+    whole_and_made = dict(claim("Task: other\nFiles: `src/render/`\nPhase and finding: this pull request's number\nAgent: Heron\n",
+                                changed=("src/render/Woff.cpp",)), number=661, phase=661, finding=661)
     twice = table.replace("\n\n## After\n", "\n| **Dates have two names** since Phase 566: the older text. | `src/a.cpp` | §1 | Go on. |\n\n## After\n")
     finished = table.replace("| **Slots are properties**: names that begin with `%`.",
                              "| ~~**Slots are properties**: names that begin with `%`.~~ **Done in Phase 609** "
@@ -3331,6 +3366,19 @@ def self_test() -> int:
          [text[:66] for blocking, text in claim_problems(twin, [dict(clone, task=None)], Main({1}, {1}, {1}, {1}, 1, 1),
                                                          lambda name: True, rows_table) if "opened" in text],
          ["#642, opened first, changes src/js/BuiltinsObject.cpp too. Go on, "]),
+        ("a file that an earlier pull request makes in a directory this one names whole is not made twice: a remark",
+         [(blocking, text[:100]) for blocking, text in claim_problems(whole, [woff], Main({1}, {1}, {1}, {1}, 1, 1), in_render)],
+         [(False, "#652, opened first, makes src/render/Woff.cpp (not on `main`) in `src/render/`, which your `Files:` "),
+          (False, '#652, opened first, changes src/render/Paint.cpp too. Its task (Virel): "fonts". If that is the piec')]),
+        ("...nor is one that this one makes in a directory the earlier one names whole",
+         claim_problems(two_fonts, [fixtures], Main({1}, {1}, {1}, {1}, 1, 1), in_render),
+         [(False, "#652, opened first, names `tests/font/` whole in its `Files:` line, and tests/font/a.woff, tests/font/b.woff of yours "
+                  "(not on `main`) are in it. No file is made twice unless #652 makes one of that name: look "
+                  "(`gh pr diff 652 --name-only`), and go on")]),
+        ("...and a file that both make is refused still, whatever directory is named with it",
+         [(blocking, text[:60]) for blocking, text in claim_problems(whole_and_made, [woff], Main({1}, {1}, {1}, {1}, 1, 1), in_render)
+          if blocking],
+         [(True, "#652 had src/render/Woff.cpp first, and `main` has no such f")]),
         ("...and without the table nothing is said of tasks",
          [text for blocking, text in claim_problems(later, [first], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: True) if "same task" in text], []),
         ("the second of two rows with one title is looked at too",

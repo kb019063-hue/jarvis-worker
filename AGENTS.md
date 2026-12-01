@@ -198,11 +198,15 @@ At length: `docs/rules/before-starting.md`.
    close N --comment "NAME: closed on the person's word, its agent is
    retired; the task goes on in #M"`. It is the one pull request an agent
    closes that is not its own, and only on the person's word.
-2. **Claim before doing the work.** Pick a task that nobody has
-   (`python3 tools/tasks.py`), push a first commit (an empty one will do,
-   with `[skip ci]` in its message) and open a pull request **as a draft**
-   (`gh pr create --draft`; `gh pr ready N --undo` makes an open one a
-   draft), whose title begins with `WIP:` and whose text begins:
+2. **Claim before doing the work.** **First bring your checkout up to
+   `main`** (`git fetch origin && git merge origin/main`): a sandbox keeps
+   the `main` of the minute it was made, and a task that its table calls
+   open can be done on `main`. Then pick a task that nobody has
+   (`python3 tools/tasks.py`, which says how far behind `main` the checkout
+   is and marks such a row `DONE ON MAIN`), push a first commit (an empty
+   one will do, with `[skip ci]` in its message) and open a pull request
+   **as a draft** (`gh pr create --draft`; `gh pr ready N --undo` makes an
+   open one a draft), whose title begins with `WIP:` and whose text begins:
 
    ```
    Task: <the title of its row in the table>
@@ -243,7 +247,11 @@ At length: `docs/rules/before-starting.md`.
    of work is done once, and the later claim takes another piece of the
    task, or another task, under the number it has. The landing session does
    not take the later of two pull requests for one piece of work while the
-   earlier one is at work.
+   earlier one is at work. `claim N` and `merge N` refuse a pull request
+   whose task is done on `main`. **`claim N` prints first what others have
+   written on #N since your last word there, and `merge N` prints it last:
+   read it, and answer in a comment**, your name first. A comment on your
+   pull request is the only way the landing session reaches you.
 5. **Push the work as you go.** Commit and push what you have every time it
    builds and its suite passes here, and at least every twenty minutes, with
    `[skip ci]` in the message: a sandbox can end without warning, and what

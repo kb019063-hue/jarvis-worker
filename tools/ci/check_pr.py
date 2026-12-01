@@ -658,6 +658,46 @@ def comments_on(number: int) -> list[dict]:
     return comments if isinstance(comments, list) else []
 
 
+def written_since(comments: list[dict], agent: str | None, width: int = 280) -> list[str]:
+    """What others have written on a pull request after its agent's last
+    word there: the last three, each "YYYY-MM-DD HH:MM UTC: how it begins".
+    `comments` as GitHub's REST lists them, oldest first.
+
+    A comment on its pull request is the only way anybody reaches an agent
+    but the person it works for, and until 1 December 2026 nothing showed an
+    agent what stood there. That day the landing session wrote on #655, a
+    minute after it was opened, that its task had been done the day before;
+    four and a half minutes later its agent rewrote the pull request's
+    `Files:` line, for the same task. `claim N` and `merge N`, which every
+    agent runs, said nothing of a comment. An agent's own comment after it,
+    its name first, is the answer: a push is none, since a push says nothing
+    of what was read."""
+    others: list[dict] = []
+    for comment in comments:
+        name = FIRST_WORD_RE.match(comment.get("body") or "")
+        if agent and name and name.group(1) == agent:
+            others = []                                 # its agent has answered what stood before
+        else:
+            others.append(comment)
+    out = []
+    for comment in others[-3:]:
+        text = " ".join((comment.get("body") or "").split())
+        when = comment.get("created_at") or ""
+        out.append(f"{when[:10]} {when[11:16]} UTC: {text[:width]}{' ...' if len(text) > width else ''}")
+    return out
+
+
+def written_note(number: int, agent: str | None) -> list[str]:
+    """The lines `claim N` and `merge N` print for `written_since`."""
+    lines = written_since(comments_on(number), agent)
+    if not lines:
+        return []
+    return [f"!! written on #{number} since your last word there. Read it whole before anything else (`gh pr view {number} "
+            f"--comments`). What asks something of you is answered in a comment on #{number}, your name first; these lines "
+            f"stay until you have written one"] + \
+           [f"       {line}" for line in lines]
+
+
 def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote: bool,
                asked: tuple[int, str, str] | None = None) -> str | None:
     """What to say of a pull request with no push for a long time and no word from its agent.
@@ -784,15 +824,85 @@ def same_task(mine: str | None, theirs: str | None, table: list[str]) -> list[st
     return [check_rows.title_of(table[at]) or "" for at in sorted(both)]
 
 
-def main_table() -> list[str]:
-    """AGENTS.md of `main`, as the clone has it from origin: its lines, or
-    none when it cannot be read (then no two claims are compared by task)."""
-    shown = git("show", "origin/main:AGENTS.md")
+def main_table(ref: str = "origin/main", path: str = "AGENTS.md") -> list[str]:
+    """AGENTS.md of `main` in lines: at `ref`, the commit GitHub says `main`
+    is at when the caller has asked (`main_commit()`), or else as the clone
+    has it from origin. No lines when it cannot be read (then no two claims
+    are compared by task). With `path`, another file of `main`."""
+    shown = git("show", f"{ref}:{path}")
     return shown.stdout.split("\n") if shown.returncode == 0 else []
 
 
+ARCHIVE = "docs/tasks-done.md"
+
+
+def done_on_main(task: str | None, table: list[str], archive: list[str]) -> tuple[list[tuple[str, str]], bool]:
+    """Of the rows a `Task:` line names (check_rows.rows_named: the row's
+    title stands in the line): (title, phase) of each that is finished on
+    `main`, struck through in the table or moved to docs/tasks-done.md, and
+    whether the line names a row that is open as well.
+
+    On 1 December 2026 #655 claimed "Same-agent structuredClone detaches
+    transfers before serialization", which #642 had landed 24 hours before:
+    the third claim of that task in two days, and this time of a task that
+    was done. Its branch had been cut from `main` as it was 47 commits
+    earlier, where the row was open, and `tools/tasks.py` reads the table of
+    the checkout. `claim 655` said "ok  47 commit(s) behind main, and it
+    still merges" and "no earlier open pull request has its numbers or its
+    files": it compared #655 with the open pull requests, and the one that
+    had done the work was open no more."""
+    if not task or not table:
+        return [], False
+    import check_rows
+    named = check_rows.rows_named([task], table)
+    done = [table[at] for at in sorted(named) if check_rows.is_done_row(table[at])]
+    open_too = any(not check_rows.is_done_row(table[at]) for at in named)
+    said = check_rows.plain(task)
+    for row in archive:
+        title = check_rows.title_of(row) if check_rows.is_done_row(row) else None
+        if title and len(check_rows.plain(title)) >= 16 and check_rows.plain(title) in said:
+            done.append(row)
+    found: list[tuple[str, str]] = []
+    for row in done:
+        phase = re.search(r"Done in Phase (\d+)", row)
+        entry = (check_rows.title_of(row) or "", phase.group(1) if phase else "")
+        if entry not in found:
+            found.append(entry)
+    return found, open_too
+
+
+def done_task_problems(claim: dict, table: list[str], archive: list[str]) -> list[tuple[bool, str]]:
+    """What to tell a pull request whose `Task:` line names a row that is
+    finished on `main` (`done_on_main`): (does it have to change, what).
+
+    A refusal, of `claim N` and of `merge N` alike, and with work pushed as
+    without: #655 had 279 lines pushed fifteen minutes after it was opened,
+    for a task done the day before. It is a remark when the line names an
+    open row as well (the title of a finished row can stand in the title of
+    an open one), and nothing for the pull request that finished the row.
+    What a refusal in error costs is a `Task:` line that names the row the
+    work is for, which the rules ask of it anyway."""
+    problems: list[tuple[bool, str]] = []
+    finished, open_too = done_on_main(claim.get("task"), table, archive)
+    for title, phase in finished:
+        if phase and str(claim.get("number")) == phase:
+            continue
+        how = f"done in Phase {phase}" if phase else "done"
+        if open_too:
+            problems.append((False, f"the row \"{title[:70]}\", which your `Task:` line names, is {how} on `main`. The line names "
+                                    f"an open row too: make sure that one is your task"))
+        else:
+            problems.append((True, f"its task is done on `main`: the row \"{title[:70]}\" is struck through there, {how}. If "
+                                   f"your checkout shows it open, the checkout is behind `main`: `git fetch origin && git merge "
+                                   f"origin/main`. A task that is done is not done again: take another (`python3 tools/tasks.py`) "
+                                   f"under this pull request's number, with a new title and `Task:` line. If yours is work that "
+                                   f"the row left open, it wants a row of its own (AGENTS.md, \"The files every pull request "
+                                   f"changes\", point 5): write it, and name it in the `Task:` line"))
+    return problems
+
+
 def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=None,
-                   table: list[str] | None = None) -> list[tuple[bool, str]]:
+                   table: list[str] | None = None, archive: list[str] | None = None) -> list[tuple[bool, str]]:
     """What is wrong with a claim: (does this pull request have to change, what).
 
     `on_main_file(path)` says whether a file is on `main`; the clone is asked
@@ -855,6 +965,7 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
                 problems.append((False, f"{kind} {number}: #{other['number']} says it too. #{other['number']} is the later one, and moves"))
             else:
                 problems.append((True, f"{kind} {number}: #{other['number']} had it first. This one moves"))
+    problems += done_task_problems(claim, table or [], archive or [])
     told = set()
     for other in others:
         for title in same_task(claim.get("task"), other.get("task"), table or []):
@@ -1180,7 +1291,11 @@ def show_claims() -> int:
     print(f"main: phases up to {max(main.phases)}, findings up to {max(main.findings)}")
     changed = {pr["number"]: len(pr.get("files") or []) for pr in prs}
     words = last_words(recent_comments(QUIET_HOURS))
-    table = main_table()
+    try:
+        at = main_commit()
+    except SystemExit:
+        at = "origin/main"
+    table, archive = main_table(at), main_table(at, ARCHIVE)
     for claim in claims:
         pushed_at = commit(claim["head"])["commit"]["committer"]["date"]
         pushed = hours_since(pushed_at)
@@ -1197,7 +1312,7 @@ def show_claims() -> int:
             asked = asked_already(comments_on(claim["number"]), claim.get("agent"), pushed_at)
             quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote), asked)
             print(f"    !! {quiet}")
-        for blocking, problem in claim_problems(claim, claims, main, table=table):
+        for blocking, problem in claim_problems(claim, claims, main, table=table, archive=archive):
             print(f"    {'!!' if blocking else '  '} {problem}")
     for pr in sorted(prs, key=lambda pr: pr["number"]):
         if NOT_A_CLAIM_RE.match(pr["title"]):
@@ -1397,11 +1512,14 @@ def check_claim(number: int) -> int:
         sys.exit(f"#{number} is not an open pull request")
     main = on_main()
     report = Report()
-    for blocking, problem in claim_problems(mine, claims, main, table=main_table()):
+    for line in written_note(number, mine.get("agent")):
+        print(line)
+    at = main_commit()
+    for blocking, problem in claim_problems(mine, claims, main, table=main_table(at), archive=main_table(at, ARCHIVE)):
         (report.no if blocking else report.note)(problem)
-    for blocking, problem in staleness_problems(mine, main_commit()):
+    for blocking, problem in staleness_problems(mine, at):
         (report.no if blocking else report.ok)(problem)
-    for problem in others_rows(number, mine.get("head") or "", main_commit()):
+    for problem in others_rows(number, mine.get("head") or "", at):
         report.no(problem)
     its = next(pr for pr in prs if pr["number"] == number)
     not_a_draft = draft_note(number, its["title"], bool(its.get("isDraft")))
@@ -2500,6 +2618,14 @@ def check_merge(number: int, landing: bool = False) -> int:
     broken = main_run_note()
     if broken:
         report.note(f"!! {broken}")
+    try:
+        at = main_commit()
+        for blocking, problem in done_task_problems(claim_of(pr), main_table(at), main_table(at, ARCHIVE)):
+            (report.no if blocking else report.note)(problem)
+    except SystemExit:
+        pass                    # main's commit could not be asked for: the questions above have said so
+    for line in written_note(number, claim_of(pr).get("agent")):
+        print(line)
     if report.failed:
         print("\nnot ready")
         return 1
@@ -3314,7 +3440,59 @@ def self_test() -> int:
     finished = table.replace("| **Slots are properties**: names that begin with `%`.",
                              "| ~~**Slots are properties**: names that begin with `%`.~~ **Done in Phase 609** "
                              "([phase](docs/phases/609-slots.md)).")
+    done_rows = finished.split("\n")
+    moved = [line for line in done_rows if "Slots are properties" not in line]
+    in_archive = ["# Tasks that are done", "", next(line for line in done_rows if "Slots are properties" in line)]
+    done_body = ("Task: AGENTS.md Open tasks — “Slots are properties”: move them all\nFiles: `src/b.cpp`\n"
+                 "Phase and finding: this pull request's number\nAgent: Avocet\n")
+    late = dict(claim(done_body), number=655, phase=655, finding=655)
+    late_begun = dict(claim(done_body, changed=("src/b.cpp",)), number=655, phase=655, finding=655)
+    beside = dict(claim("Task: Dates have two names: the other one (found under \"Slots are properties\")\nFiles: `src/a.cpp`\n"
+                        "Phase and finding: this pull request's number\nAgent: Heron\n"), number=656, phase=656, finding=656)
+    nobody = Main({1}, {1}, {1}, {1}, 1, 1)
+    def wrote(body: str, when: str) -> dict:
+        return {"body": body, "created_at": when}
+
+    on_655 = [wrote("Avocet: the claim is open.", "2026-12-01T20:19:10Z"),
+              wrote("Lander: **this task is done on `main`.**\n\n#642 landed it.", "2026-12-01T20:20:21Z")]
     cases += [
+        ("what another wrote on a pull request after its agent's last word there is shown, on one line",
+         written_since(on_655, "Avocet"), ["2026-12-01 20:20 UTC: Lander: **this task is done on `main`.** #642 landed it."]),
+        ("...until its agent has written after it", written_since(on_655 + [wrote("Avocet: read.", "2026-12-01T20:41:00Z")], "Avocet"), []),
+        ("...a pull request that names no agent is shown every comment", len(written_since(on_655, None)), 2),
+        ("...a long one is cut", written_since([wrote("x " * 200, "2026-12-01T20:20:21Z")], "Avocet", width=10),
+         ["2026-12-01 20:20 UTC: x x x x x  ..."]),
+        ("...and of many the last three are shown",
+         [line[:21] for line in written_since([wrote(f"Vega: {i}", f"2026-12-01T20:2{i}:00Z") for i in range(5)], "Avocet")],
+         ["2026-12-01 20:22 UTC:", "2026-12-01 20:23 UTC:", "2026-12-01 20:24 UTC:"]),
+        ("a claim of a task whose row is struck through on main is refused, and told the phase",
+         [(blocking, text[:66]) for blocking, text in claim_problems(late, [], nobody, lambda name: True, done_rows)],
+         [(True, 'its task is done on `main`: the row "Slots are properties" is stru')]),
+        ("...and so is one whose row the landing session has moved to docs/tasks-done.md",
+         [(blocking, text[:66]) for blocking, text in claim_problems(late, [], nobody, lambda name: True, moved, in_archive)],
+         [(True, 'its task is done on `main`: the row "Slots are properties" is stru')]),
+        ("...a row that is open is nobody's refusal", claim_problems(late, [], nobody, lambda name: True, table.split("\n"), []), []),
+        ("...a line that names an open row beside the finished one gets a remark",
+         claim_problems(beside, [], nobody, lambda name: True, done_rows),
+         [(False, 'the row "Slots are properties", which your `Task:` line names, is done in Phase 609 on `main`. The line names an '
+                  "open row too: make sure that one is your task")]),
+        ("...with work pushed as without",
+         [(blocking, text[:66]) for blocking, text in claim_problems(late_begun, [], nobody, lambda name: True, done_rows)],
+         [(True, 'its task is done on `main`: the row "Slots are properties" is stru')]),
+        ("...and `merge N` is told the same, of the table and of the file of finished rows",
+         [[blocking for blocking, text in done_task_problems(late_begun, done_rows, [])],
+          [blocking for blocking, text in done_task_problems(late_begun, moved, in_archive)],
+          [blocking for blocking, text in done_task_problems(beside, done_rows, [])],
+          done_task_problems(late_begun, table.split("\n"), []), done_task_problems(late_begun, [], [])],
+         [[True], [True], [False], [], []]),
+        ("...and the pull request that finished the row is not told so",
+         claim_problems(dict(late, number=609, phase=609, finding=609), [], nobody, lambda name: True, done_rows), []),
+        ("the rows a line names that are done, with their phases, and whether an open one is named too",
+         [done_on_main("Slots are properties: all", done_rows, in_archive), done_on_main("Slots are properties: all", moved, in_archive),
+          done_on_main(None, done_rows, in_archive), done_on_main("a row", done_rows, in_archive),
+          done_on_main("Dates have two names, and Slots are properties", done_rows, [])],
+         [([("Slots are properties", "609")], False), ([("Slots are properties", "609")], False), ([], False), ([], False),
+          ([("Slots are properties", "609")], True)]),
         ("a pull request that changes no row changes none of the others'", rows_of_others(table, table, 609), []),
         ("its own row, struck through and with its phase, is its own", rows_of_others(table, finished, 609), []),
         ("a number replaced through the whole file changes another task's row",

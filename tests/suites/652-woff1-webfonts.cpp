@@ -98,7 +98,10 @@ TEST(woff1_webfonts_decode_safely_and_reach_layout) {
     {auto b=packed;for(std::size_t i=0;i<20;++i)std::swap(b[44+i],b[64+i]);std::vector<uint8_t> out;require(decode_woff1(b,out)&&out==oracle);}
     // Metadata is informational: corrupt zlib/XML and enormous metadata
     // original length must not affect font use, or allocate those lengths.
-    {auto b=packed;b[get32(b,24)]^=255;set32(b,32,0xffffffffu);std::vector<uint8_t> out;require(decode_woff1(b,out)&&out==oracle);}
+    for (uint32_t length : {0u, 0xffffffffu}) {
+        auto b=packed;b[get32(b,24)]^=255;set32(b,32,length);
+        std::vector<uint8_t> out;require(decode_woff1(b,out)&&out==oracle);
+    }
     {auto b=packed;set32(b,20,0xffffffffu);std::vector<uint8_t> out;require(decode_woff1(b,out)&&out==oracle);} // version is informational
     // WOFF container decoding is separate from outline support.
     {auto b=packed;set32(b,4,0x4f54544f);std::vector<uint8_t> out;require(decode_woff1(b,out));TrueTypeFont face;require(!face.load_memory(b));}

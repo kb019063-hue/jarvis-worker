@@ -102,7 +102,7 @@ bool decode_woff1(const std::vector<uint8_t>& input, std::vector<uint8_t>& out,
     if (!meta) {
         if (meta_len || meta_original) return false;
     } else {
-        if (meta != cursor || !meta_len || !meta_original || !range(meta, meta_len, input.size())) return false;
+        if (meta != cursor || !meta_len || !range(meta, meta_len, input.size())) return false;
         cursor += meta_len;
     }
     if (!priv) {

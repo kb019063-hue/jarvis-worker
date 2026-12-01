@@ -1,4 +1,5 @@
 #include "litebird/render/FontRenderer.hpp"
+#include "litebird/render/WoffDecoder.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
@@ -459,8 +460,13 @@ bool TrueTypeFont::load_file(const std::string& path) {
 }
 
 bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
-    m_data = std::move(data);
     m_loaded = false;
+    if (data.size() >= 4 && read_u32_be(data, 0) == 0x774f4646u) {
+        std::vector<uint8_t> sfnt;
+        if (!decode_woff1(data, sfnt)) { m_data.clear(); return false; }
+        data = std::move(sfnt);
+    }
+    m_data = std::move(data);
     if (m_data.size() < 32) return false;
 
     const uint32_t sfnt = read_u32_be(m_data, 0);

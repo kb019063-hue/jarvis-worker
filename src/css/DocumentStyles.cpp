@@ -97,13 +97,12 @@ std::string sniff_css_at_charset(std::string_view bytes) {
 constexpr std::size_t kMaxFontFacesPerDocument = 64;
 
 /// Whether the engine can read the format a source claims. A `format()` hint
-/// is a promise about the bytes, and a promise of `woff` or `woff2` is a
-/// promise this engine cannot keep -- it reads TrueType `glyf` outlines and
-/// nothing else -- so such a source is skipped rather than fetched for the
-/// parser to reject. A source that claims nothing is fetched and judged by
-/// what it actually is, which is the common case.
+/// identifies a container/outline format the engine can attempt. WOFF 1 is
+/// unpacked to SFNT before the existing TrueType `glyf` parser; WOFF2 remains
+/// unsupported and is skipped without fetching. A source that claims nothing
+/// is fetched and judged by its bytes, as before.
 bool font_format_is_readable(const std::string& format) {
-    return format.empty() || format == "truetype" || format == "opentype" ||
+    return format.empty() || format == "woff" || format == "truetype" || format == "opentype" ||
            format == "collection" || format == "ttf" || format == "otf";
 }
 

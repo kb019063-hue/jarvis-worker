@@ -27,6 +27,7 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/FontRenderer.hpp"
+#include "litebird/render/WoffDecoder.hpp"
 #include "litebird/text/Bidi.hpp"
 #include "litebird/render/JpegDecoder.hpp"
 #include "litebird/render/GifDecoder.hpp"
@@ -1401,7 +1402,7 @@ TEST(font_face_brings_the_family_the_page_names) {
         "@font-face { font-family: Broken; src: url('data:font/ttf;base64,AAAA') format('truetype'),"
         "                                       url('" + url + "') format('truetype'); }"
         "@font-face { font-family: Local Font; src: local('Ahem'); }"
-        "@font-face { font-family: Woff Only; src: url('" + url + "') format('woff'); }"
+        "@font-face { font-family: Woff2 Only; src: url('" + url + "') format('woff2'); }"
         "</style>"
         "<div id=\"web\" style=\"font-family: 'Page Font'; font-size: 16px\">XXXX</div>"
         "<div id=\"host\" style=\"font-family: Ahem; font-size: 16px\">XXXX</div>"
@@ -1441,11 +1442,11 @@ TEST(font_face_brings_the_family_the_page_names) {
     // `local("Font"), url(font.ttf)`.
     assert(std::fabs(fr.measure_text("XXXX", 16.0f, 400, "Local Font") - 64.0f) < 0.5f);
 
-    // `format()` is a promise about the bytes, and a promise of `woff` is one
-    // this engine cannot keep: it reads TrueType outlines and nothing else.
+    // WOFF 1 is supported since Phase 652; WOFF2 is still an unsupported
+    // container, regardless of the TrueType bytes behind this URL's hint.
     // Such a source is not fetched, so the rule registers no face at all
     // rather than a face that would fail to load the moment it was wanted.
-    assert(fr.family_id_for("Woff Only") == FontRenderer::kDefaultFamily);
+    assert(fr.family_id_for("Woff2 Only") == FontRenderer::kDefaultFamily);
 
     // --- and it reaches layout, not only the renderer --------------------
     // The fragment width is the observable that matters: it is what the line

@@ -24,7 +24,7 @@ not a removed limitation disguised as an expected result.
 Independent **fontTools 4.69.1 / zlib 1.2.13** fixtures, manifest and generator
 live in `tests/font/`. Both raw and compressed containers reconstruct the
 **21,768-byte / 11-table** Ahem SFNT byte-for-byte. The saved base refuses the
-same WOFF fixture. The standalone suite has **5,694** checks including CSS
+same WOFF fixture. The standalone suite has **5,695** checks including CSS
 selection/layout, corruption/bounds and 1,200 deterministic mutations. An
 additional seven-font differential gives **14/14** exact reconstructions.
 Pinned W3C contract, reproducible commands, honest oracle limits and full

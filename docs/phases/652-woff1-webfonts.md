@@ -82,7 +82,7 @@ Phase 652 suite, not in the old monolithic suite.
   each with/without metadata and private blocks. **14/14 exact SFNT
   reconstructions**, from 21,768 to 759,720 reconstructed bytes. These host
   fonts are not committed or assumed present by the regression suite.
-- `tests/suites/652-woff1-webfonts.cpp`: **5,694 checks**. Exact SFNT bytes,
+- `tests/suites/652-woff1-webfonts.cpp`: **5,695 checks**. Exact SFNT bytes,
   glyph ids/advances and equal raster coverage versus the independently
   reconstructed SFNT; every truncation of the compressed container; corrupt
   headers/ranges/padding/duplicates/checksums/zlib/lengths; exact consumption,
@@ -109,20 +109,55 @@ make suite SUITE=tests/suites/652-woff1-webfonts.cpp
 make -j2 asan-suite SUITE=tests/suites/652-woff1-webfonts.cpp
 ```
 
-On implementation `cc36bdb`:
+## Final validation
 
-- `make -j1 test`: **673/673 engine suites** and **114/114 cross-origin checks**.
-- The standalone `make suite` command passes **5,694 checks**, alone.
-- Documentation/suite/number guards and whitespace checks pass.
+Engine implementation `c17c41e`; standalone oracle/cost tools `29e2882`.
+Logs are in ignored `build/652-*.log`:
 
-Canonical sanitizer, browser/differential/render, isolated fuzz, and cost
-measurements are recorded after completion. Full local `make asan`,
-`make asan-unit` and `make deep` are prohibited; full sanitizer/deep CI remains
-required before landing. No shared scoreboard expectations, floors, metrics
-or README suite count is changed. Generated corpora, tool dependencies,
-binaries, native diagnostics and logs stay in ignored build paths. The
-roadmap's own Tier 1/Wave 1 font entries distinguish this completed slice from
-remaining work.
+| Command | Result |
+| --- | --- |
+| `make -j1 test` | **673/673** engine suites; **114/114** cross-origin checks |
+| `make suite SUITE=tests/suites/652-woff1-webfonts.cpp` | **5,695** checks |
+| `make -j2 asan-suite SUITE=tests/suites/652-woff1-webfonts.cpp` | **5,695** checks, no ASan/UBSan report |
+| `make conformance` | **1,973/1,973** |
+| `make js-conformance` | **1,153/1,158**, existing floor, 0 crashes/timeouts |
+| `make dom-conformance` | **678/678** |
+| `make url-conformance` | **1,188/1,188** |
+| `make xml-conformance` | **1,718/1,718**, 261 canonical forms |
+| `make wpt` | **9,570/9,824**, 254 listed failures, 0 unlisted |
+| `make diff-trees` | **6,000/6,000** equal corrected parse5; 4 modes |
+| `make diff-xml` | 4,000 documents, **0 differences** on oracle agreement; **3,000/3,000** round trips |
+| `python3 tools/conformance/render_check.py --binary build/litebird` | **71/73**, 2 known failures, 73 accounted for |
+| `python3 tools/conformance/diff_render.py --before build/litebird-before-652 --after build/litebird` | **73 pages, 0 pixel differences**, tolerance 0 |
+| `python3 tests/font/652-check-w3c-woff.py --decoder build/652-woff-probe` | **291/291** W3C UA container decisions agree |
+| `python3 tests/font/652-check-woff-render.py --binary build/litebird` | raw/compressed/SFNT **exact RGBA parity**, Ahem width **80 px**, black area **1,600 px** |
+
+The W3C checker downloads the upstream archive at the pinned commit into
+ignored build storage. Expected accept/refuse is derived from each test
+page's P/F test glyph, not from Litebird results. This covers containers,
+including CFF-flavored containers, **not CFF glyph rendering** or optional
+metadata presentation. The existing CFF outline refusal remains unchanged.
+The actual CLI PNG check fails on the saved base: SFNT paints the independent
+80 × 20 black area but **both WOFF variants differ**. It passes on the fixed
+binary with exact pixels, reading PNGs through the independent Python reader.
+This is an Ahem/independent-SFNT render check, not an external-browser
+screenshot comparison.
+
+The original-length metadata field is ignored even when zero or enormous:
+invalid informational metadata cannot make an otherwise valid font fail.
+The dedicated suite asserts this without allocating or inflating that field.
+The canonical sanitizer target began on the prior pushed tree, then rebuilt
+the changed decoder after `c17c41e` was pushed and ran the final 5,695-check
+suite. The final plain full/standalone runs use that same implementation.
+
+Isolated fuzz and cost measurements are recorded after completion. Full
+local `make asan`, `make asan-unit` and `make deep` are prohibited; full
+sanitizer/deep CI remains required before landing. No shared scoreboard
+expectations, floors, metrics or README suite count is changed. Generated
+corpora, tool dependencies, binaries, native diagnostics and logs stay in
+ignored build paths. The roadmap's own Tier 1/Wave 1 font entries distinguish
+this completed slice from remaining work; the open WOFF2/CFF follow-up is
+[its own task](../tasks/652-woff2-and-cff-webfonts.md).
 
 ## Still open
 

@@ -11,17 +11,37 @@ beside the same SFNT in the new binary, not called a regression against the
 old binary silently skipping the requested font. Includes process startup.
 """
 import argparse
+import os
 from pathlib import Path
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
-import time
 
 import importlib.util
 spec = importlib.util.spec_from_file_location("woff652render", Path(__file__).with_name("652-check-woff-render.py"))
 render = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(render)
+
+
+def measure_process(helper, command, log):
+    # A native helper forks after exec, avoiding inherited Python PNG-buffer
+    # RSS in the measured child. GNU time is not installed in the sandbox.
+    report = log.with_suffix(".rss")
+    with log.open("wb") as output:
+        with subprocess.Popen([str(helper), str(report), *command], stdout=output,
+                              stderr=subprocess.STDOUT, start_new_session=True) as process:
+            try:
+                process.wait(timeout=60)
+            except BaseException:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                raise
+    if process.returncode:
+        raise RuntimeError(log.read_text(errors="replace"))
+    wall, rss = report.read_text().split()
+    return float(wall), int(rss)
 
 
 def main():
@@ -32,6 +52,8 @@ def main():
     args = parser.parse_args()
     directory = render.ROOT / "build/652-cost"
     directory.mkdir(parents=True, exist_ok=True)
+    helper = directory / "measure-process"
+    subprocess.run(["cc", "-O2", "-Wall", "-Wextra", str(Path(__file__).with_name("652-measure-process.c")), "-o", str(helper)], check=True)
     before = Path(args.before).resolve()
     control = directory / "base-copy"
     shutil.copy2(before, control)
@@ -53,14 +75,9 @@ def main():
             order = labels[iteration % len(labels):] + labels[:iteration % len(labels)]
             for label in order:
                 output = directory / (name + "-" + label + ".png")
-                timing = directory / "rss.txt"
-                start = time.perf_counter()
-                result = subprocess.run(["/usr/bin/time", "-f", "%M", "-o", str(timing), binaries[label], "--render-png", str(output), str(html)], capture_output=True, timeout=60)
-                wall = 1000 * (time.perf_counter() - start)
-                if result.returncode:
-                    raise RuntimeError(result.stderr.decode(errors="replace"))
+                measurement = measure_process(helper, [binaries[label], "--render-png", str(output), str(html)], directory / "process.log")
                 if iteration:  # one warmup per binary and workload
-                    measures[label].append((wall, int(timing.read_text())))
+                    measures[label].append(measurement)
                 images[label] = render.read_png(output).pixels
         if name != "woff" and len(set(images.values())) != 1:
             raise AssertionError(f"unchanged-page pixels differ: {name}")

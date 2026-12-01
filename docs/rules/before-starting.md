@@ -164,3 +164,43 @@ says how a new entry is added.
   request that changes a file of #N's, that claim's `Task:` line and its
   agent, and says what to do if it is the same piece of work. Point 4 says
   to read it.
+
+- **1 December 2026: a directory of `main` named whole in a `Files:`
+  line.** #653 (Dotterel, GIF animation) wrote `src/render/` ("the paint
+  path") among its files. `claim 653` took the directory for every file in
+  it and answered NO twice: #565 "had src/render/Av1CdfTables.cpp, ...
+  first, and `main` has no such file: two pull requests cannot both make
+  them. Take another name, or tell the person you work for", and the same
+  of #652's `src/render/WoffDecoder.cpp`. #653 makes neither. The same
+  line brought it a remark for every open claim on a file of that
+  directory (the terminal's two, the AV1 decoder's, the font renderer's).
+  The landing session wrote to #653 four minutes after it was opened: name
+  the files. `claim N` now refuses only a file that both pull requests
+  name or have changed; of a file one makes in a directory the other
+  names whole it remarks that no file is made twice, and that the
+  directory is better named by its files. Point 2 says to name the files.
+
+- **1 December 2026: a task claimed a day after it was done.** #655
+  (Avocet) was opened at 20:19 UTC for "Same-agent structuredClone detaches
+  transfers before serialization". #642 had landed that task on 30
+  November at 19:55: on `main` the row was struck through, "Done in Phase
+  642". It was the third claim of that task in two days. The agent's
+  sandbox had been made on 30 November, with `main` as it was at 17:18,
+  and its branch was 47 commits behind when it began: in its checkout the
+  row was open, `tools/tasks.py` listed it, and `claim 655` said "ok  47
+  commit(s) behind main, and it still merges" and "no earlier open pull
+  request has its numbers or its files". Each tool had read what it had:
+  the one the table of the checkout, the other the open pull requests, and
+  #642 was open no more. The landing session wrote on #655 a minute after
+  it was opened; four and a half minutes later its agent rewrote the
+  `Files:` line, for the same task. Nothing an agent runs showed it a
+  comment. Three things were changed. `tools/tasks.py` asks git how far
+  the checkout is behind `main`, says so above and under its list, and
+  marks `DONE ON MAIN` each row that is open here and finished there.
+  `claim N` and `merge N` refuse a pull request whose `Task:` line names a
+  row that `main` has struck through or moved to `docs/tasks-done.md` (a
+  remark when the line names an open row too). Both print what others
+  have written on #N since its agent's last comment there, until the
+  agent has written one. Point 2 says to merge `main` before picking a
+  task, and point 4 to read and answer. #655's agent read the comments
+  eighteen minutes after the first, with 279 lines pushed, and closed it.

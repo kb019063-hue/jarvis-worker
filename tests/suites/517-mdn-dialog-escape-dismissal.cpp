@@ -60,7 +60,7 @@ TEST(modal_dialog_escape_honors_cancellation_and_restores_focus) {
     // The native select must contribute its browser-default box even when its
     // selected option is empty; otherwise the dialog's intrinsic width and the
     // visible dropdown affordance collapse.
-    assert(animal->bounding_box().width > 0.0f);
+    assert(std::abs(animal->bounding_box().width - 122.0f) < 0.01f);
     assert(animal->bounding_box().height > 0.0f);
 
     // The UA box model reserves two border pixels, while Chromium's native

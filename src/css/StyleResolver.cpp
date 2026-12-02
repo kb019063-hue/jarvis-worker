@@ -721,6 +721,8 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         button + button {
             margin-left: 5px;
         }
+        /* Match the 122px native select border box at this UI font size:
+           114px content + 4px horizontal padding + 4px border. */
         select {
             font-family: Arial, sans-serif;
             font-size: 13.3333px;
@@ -728,14 +730,14 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             background-color: #ffffff;
             border: 2px solid #101010;
             border-radius: 4px;
-            width: 113px;
+            width: 114px;
             height: 15px;
             padding: 0 2px;
             vertical-align: middle;
             margin-top: 2px;
         }
         dialog label {
-            margin-right: 6px;
+            margin-right: 5px;
         }
         /* HTML §Rendering 15.3.3, the dialog box. This is the standard's own
            rule (the `dialog:not([open])` half of it is the hard-coded display

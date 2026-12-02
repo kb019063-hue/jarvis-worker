@@ -638,7 +638,7 @@ was when the last watch ended.
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
-| **A built-in global is an own property of the global object since Phase 404** ([task](docs/tasks/a-built-in-global-is-an-own-property-of-the-global-object.md)) | | | |
+| ~~**A built-in global is an own property of the global object since Phase 404**~~ **Done in Phase 609** ([phase](docs/phases/609-engine-slots-are-not-properties.md), [finding](docs/findings/609-engine-slots-are-property-table-aliasing.md)) ([task](docs/tasks/a-built-in-global-is-an-own-property-of-the-global-object.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |

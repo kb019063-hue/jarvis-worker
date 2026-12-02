@@ -232,6 +232,8 @@ struct FontFaceRule {
     int weight_min{400};   ///< both ends inclusive; `font-weight: 100 400` is a range
     int weight_max{400};
     bool italic{false};
+    // Normalized inclusive codepoint intervals; default covers all Unicode.
+    std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges{{0, 0x10ffff}};
 };
 
 struct StyleSheet {

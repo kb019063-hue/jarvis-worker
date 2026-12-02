@@ -1382,6 +1382,60 @@ std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
 
 } // namespace
 
+namespace {
+// CSS Fonts 4 unicode-range descriptor, not a general CSS value parser.
+// Reject the entire declaration transactionally; a preceding valid descriptor
+// (or the initial full range) remains intact on syntax/semantic failure.
+bool parse_font_unicode_ranges(std::string_view value,
+                              std::vector<std::pair<uint32_t, uint32_t>>& out) {
+    std::vector<std::pair<uint32_t, uint32_t>> parsed;
+    auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    while (!value.empty()) {
+        const auto comma = value.find(',');
+        const auto token = css_trim_view(value.substr(0, comma));
+        if (token.size() < 3 || (token[0] != 'U' && token[0] != 'u') || token[1] != '+') return false;
+        std::size_t pos = 2, digits = 0;
+        uint32_t first = 0, last = 0;
+        while (pos < token.size() && hex(token[pos]) >= 0) {
+            if (++digits > 6) return false;
+            first = first * 16 + hex(token[pos++]);
+        }
+        last = first;
+        if (pos < token.size() && token[pos] == '?') {
+            while (pos < token.size() && token[pos] == '?') {
+                if (++digits > 6) return false;
+                first *= 16; last = last * 16 + 15; ++pos;
+            }
+        } else if (digits && pos < token.size() && token[pos] == '-') {
+            ++pos; digits = 0; last = 0;
+            while (pos < token.size() && hex(token[pos]) >= 0) {
+                if (++digits > 6) return false;
+                last = last * 16 + hex(token[pos++]);
+            }
+        }
+        if (!digits || pos != token.size() || first > last || last > 0x10ffff) return false;
+        parsed.emplace_back(first, last);
+        if (comma == std::string_view::npos) break;
+        value.remove_prefix(comma + 1);
+        if (css_trim_view(value).empty()) return false;
+    }
+    if (parsed.empty()) return false;
+    std::sort(parsed.begin(), parsed.end());
+    out.clear();
+    for (const auto& interval : parsed) {
+        if (!out.empty() && interval.first <= out.back().second + 1) {
+            out.back().second = std::max(out.back().second, interval.second);
+        } else out.push_back(interval);
+    }
+    return true;
+}
+} // namespace
+
 FontFaceRule CssParser::parse_font_face() {
     FontFaceRule face;
     consume_whitespace_and_comments();
@@ -1405,7 +1459,9 @@ FontFaceRule CssParser::parse_font_face() {
         if (decl.property.empty()) continue;
         const std::string value = std::string(css_trim_view(decl.value));
 
-        if (decl.property == "font-family") {
+        if (decl.property == "unicode-range") {
+            if (!decl.important) parse_font_unicode_ranges(value, face.unicode_ranges);
+        } else if (decl.property == "font-family") {
             face.family = font_face_family_name(value);
         } else if (decl.property == "src") {
             face.sources = parse_font_face_src(value);

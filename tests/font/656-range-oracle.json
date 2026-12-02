@@ -1,0 +1,27 @@
+{
+  "fonttools": "4.69.1",
+  "source_sha256": "b719ecb31c5b21fc573c03f6421c74ac63c271a5a3ff841e34f9705fb94b8448",
+  "fonts": {
+    "656-narrow.ttf": {
+      "sha256": "cd92a2a84062a62c850b9aff0408d158f673db1478c820725f71ff5a77bb1fb6",
+      "units_per_em": 1000,
+      "X_advance_at_20px": 20.0,
+      "Y_advance_at_20px": 20.0,
+      "X_present": true
+    },
+    "656-wide.ttf": {
+      "sha256": "cdc1164b2d39b0d6a513d3e14ebfec92224d58390bc3319c991415d4ad3dfc2f",
+      "units_per_em": 1000,
+      "X_advance_at_20px": 40.0,
+      "Y_advance_at_20px": 40.0,
+      "X_present": true
+    },
+    "656-missing.ttf": {
+      "sha256": "99197bd663af7e21ed113b1c796543dd737cb2a62b2af06781b6bda8b13cb1d7",
+      "units_per_em": 1000,
+      "X_advance_at_20px": null,
+      "Y_advance_at_20px": 60.0,
+      "X_present": false
+    }
+  }
+}

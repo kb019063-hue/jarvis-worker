@@ -1031,6 +1031,18 @@ drafts)
   # twice: a claim that is a draft is not touched.
   timeout 40 gh pr list --state open --limit 100 --json number,title,isDraft \
     --jq '.[] | select((.title | test("^WIP")) and (.isDraft | not)) | .number' | sort -n | while read -r n; do
+    # An agent that finishes takes `WIP:` off and makes its pull request
+    # ready, in one order or the other, seconds apart. On 30 November 2026
+    # #646 was made ready at 19:15:28 with `WIP:` still in its title, and
+    # this made it a draft again 26 seconds later, in the middle of its
+    # agent's last step. One that was made ready less than three minutes ago
+    # is left as it is, and said so: the next look sees what it has become.
+    made=$(timeout 40 gh api --paginate "repos/$R/issues/$n/events?per_page=100" \
+      --jq '.[] | select(.event == "ready_for_review") | .created_at' 2> /dev/null | sort | tail -1)
+    if [ -n "$made" ] && [ $(( $(date -u +%s) - $(date -u -d "$made" +%s) )) -lt 180 ]; then
+      echo "#$n was made ready at ${made:11:8} UTC, less than three minutes ago, and its title still begins with WIP: its agent is at its last step. Left as it is; look again in a minute" >&2
+      continue
+    fi
     if timeout 30 gh pr ready "$n" --undo > "$STATE/land/draft$n.out" 2>&1; then
       printf '%s: #%s is a draft now: I ran `gh pr ready %s --undo`. Every claim is one since 28 November (AGENTS.md, "Before starting", point 2), because GitHub merges a draft for nobody and `WIP:` in a title stops nobody. Nothing else changes for you, and no run was started or stopped. With your last push, when `WIP:` comes off the title: `gh pr ready %s`, then `python3 tools/ci/check_pr.py merge %s` as before.\n' "$NAME" "$n" "$n" "$n" "$n" > "$STATE/land/draft$n.md"
       note "$n" "$STATE/land/draft$n.md"

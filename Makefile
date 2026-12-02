@@ -49,6 +49,7 @@ SRCS = src/common/Color.cpp \
        src/render/ImageDecoder.cpp \
        src/render/AvifContainer.cpp \
        src/render/FontRenderer.cpp \
+       src/render/WoffDecoder.cpp \
        src/render/JpegDecoder.cpp \
        src/render/GifDecoder.cpp \
        src/render/Vp8Decoder.cpp src/render/Vp8Tables.cpp src/render/WebPDecoder.cpp \

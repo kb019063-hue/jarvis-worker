@@ -72,14 +72,12 @@ struct PlacedCell {
     std::size_t colspan{1};
 };
 
-/// CSS 2.1 17.6.2.1, for conflicts between visible cell borders: the wider
-/// border wins; at equal width, `hidden` wins, followed by double > solid >
-/// dashed > dotted > ridge > outset > groove > inset > none. Every cell
-/// touching a shared edge receives the winning width, colour and style, then
-/// paints half. Border-origin precedence (cell > row > table) and hidden-border
-/// suppression are separate, still-unmodeled parts of the table algorithm.
-/// Outer edges resolve against nothing and keep their cell's own border; the
-/// table's own border stays the table's.
+/// CSS 2.1 17.6.2.1 conflict resolution for shared cell and row edges. Width
+/// wins first, then style, then origin (cell over row); the winner's width,
+/// colour and style are handed to the touching cells, which each paint half.
+/// Row borders on shared horizontal edges are suppressed after participating
+/// so the edge is painted once. Outer edges and table/row-group/column origins
+/// are still outside this resolver.
 struct ResolvedBorders {
     std::vector<EdgeSizes> widths;
     std::vector<EdgeColors> colors;
@@ -87,6 +85,7 @@ struct ResolvedBorders {
 };
 
 ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
+                                          const std::vector<std::shared_ptr<LayoutBox>>& row_boxes,
                                           std::size_t row_count,
                                           std::size_t column_count) {
     const std::size_t n = placed.size();
@@ -111,11 +110,16 @@ ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
              : (side == 2) ? edges.bottom
                            : edges.left;
     };
-    auto candidate_wins = [&](float width, BorderStyle style,
-                              float current_width, BorderStyle current_style) {
-        return width > current_width ||
-               (width == current_width && style_priority(style) >= style_priority(current_style));
+    auto candidate_wins = [&](float width, BorderStyle style, int origin,
+                              float current_width, BorderStyle current_style,
+                              int current_origin) {
+        if (width != current_width) return width > current_width;
+        if (style_priority(style) != style_priority(current_style)) {
+            return style_priority(style) > style_priority(current_style);
+        }
+        return origin >= current_origin;
     };
+
 
     std::vector<EdgeSizes> used;
     std::vector<EdgeColors> used_colors;
@@ -136,7 +140,7 @@ ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
                     : (side == 2) ? used[index].bottom
                                   : used[index].left;
         BorderStyle& edge_style = style_ref(used_styles[index], side);
-        if (candidate_wins(width, style, edge, edge_style)) {
+        if (candidate_wins(width, style, 2, edge, edge_style, 2)) {
             edge = width;
             edge_style = style;
             Color& colored = (side == 0) ? used_colors[index].top
@@ -153,6 +157,7 @@ ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
             float winner = 0.0f;
             Color winner_color = Color::black();
             BorderStyle winning_style = BorderStyle::None;
+            int winning_origin = -1;
             std::vector<std::pair<std::size_t, int>> members;
             for (std::size_t i = 0; i < n; ++i) {
                 const auto& entry = placed[i];
@@ -173,10 +178,11 @@ ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
                 } else {
                     continue;
                 }
-                if (candidate_wins(width, style, winner, winning_style)) {
+                if (candidate_wins(width, style, 2, winner, winning_style, winning_origin)) {
                     winner = width;
                     winner_color = color;
                     winning_style = style;
+                    winning_origin = 2;
                 }
             }
             for (const auto& [i, side] : members) relax(i, side, winner, winner_color, winning_style);
@@ -189,6 +195,7 @@ ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
             float winner = 0.0f;
             Color winner_color = Color::black();
             BorderStyle winning_style = BorderStyle::None;
+            int winning_origin = -1;
             std::vector<std::pair<std::size_t, int>> members;
             for (std::size_t i = 0; i < n; ++i) {
                 const auto& entry = placed[i];
@@ -209,12 +216,31 @@ ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
                 } else {
                     continue;
                 }
-                if (candidate_wins(width, style, winner, winning_style)) {
+                if (candidate_wins(width, style, 2, winner, winning_style, winning_origin)) {
                     winner = width;
                     winner_color = color;
                     winning_style = style;
+                    winning_origin = 2;
                 }
             }
+            // A row's bottom/top edge participates below the cell origin in
+            // the precedence order. The row border itself is suppressed after
+            // resolution, so only the shared cell edge paints the winner.
+            const auto consider_row = [&](const std::shared_ptr<LayoutBox>& row, int side) {
+                if (!row) return;
+                const auto& border = row->style->border_width;
+                const float width = side == 2 ? border.bottom : border.top;
+                const BorderStyle style = side == 2
+                    ? row->style->border_style.bottom : row->style->border_style.top;
+                if (candidate_wins(width, style, 1, winner, winning_style, winning_origin)) {
+                    winner = width;
+                    winner_color = row->style->border_color;
+                    winning_style = style;
+                    winning_origin = 1;
+                }
+            };
+            if (b - 1 < row_boxes.size()) consider_row(row_boxes[b - 1], 2);
+            if (b < row_boxes.size()) consider_row(row_boxes[b], 0);
             for (const auto& [i, side] : members) relax(i, side, winner, winner_color, winning_style);
         }
     }
@@ -673,11 +699,28 @@ void LayoutBox::layout_table(float containing_width) {
     // Collapsed tables: resolve the shared edges first (widest wins), handing
     // the winner to every cell on the edge, then each cell paints half.
     if (collapsed) {
-        const ResolvedBorders resolved = resolve_collapsed_borders(placed, row_count, column_count);
+        const ResolvedBorders resolved = resolve_collapsed_borders(placed, row_boxes, row_count, column_count);
         for (std::size_t i = 0; i < placed.size(); ++i) {
             placed[i].box->border_override = resolved.widths[i];
             placed[i].box->border_paint_override = LayoutBox::BorderPaintOverride{
                 resolved.colors[i], resolved.styles[i]};
+        }
+        const auto suppress_row_edge = [](const std::shared_ptr<LayoutBox>& row, bool top) {
+            if (!row) return;
+            if (!row->border_override) row->border_override = row->style->border_width;
+            row->border_paint_override = LayoutBox::BorderPaintOverride{
+                EdgeColors(row->style->border_color), row->style->border_style};
+            if (top) {
+                row->border_override->top = 0.0f;
+                row->border_paint_override.styles.top = BorderStyle::None;
+            } else {
+                row->border_override->bottom = 0.0f;
+                row->border_paint_override.styles.bottom = BorderStyle::None;
+            }
+        };
+        for (std::size_t boundary = 1; boundary < row_count; ++boundary) {
+            if (boundary - 1 < row_boxes.size()) suppress_row_edge(row_boxes[boundary - 1], false);
+            if (boundary < row_boxes.size()) suppress_row_edge(row_boxes[boundary], true);
         }
     }
     for (auto& entry : placed) entry.box->border_scale = collapsed ? 0.5f : 1.0f;

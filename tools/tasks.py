@@ -46,11 +46,20 @@ The rows whose task is done leave the table at the end of a watch, since
 docs/tasks-done.md: 29 of the 101 rows that day, 54 KB. `--done` lists
 them, `--all` lists them under the table's rows, and WORD ... finds a row
 there as it does in the table; such a row has no N.
+
+The table is the checkout's, and a checkout is as old as its last merge of
+`main`. Since 1 December 2026 this tool asks git how far the checkout is
+behind `main` as GitHub has it, says so above the list and under it, and
+marks DONE ON MAIN every row that is open here and finished there
+(`against_main`, below, has what happened). It still prints the
+checkout's table: your own row, changed here, is read here.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -136,17 +145,99 @@ def still_open(row: dict, width: int = 230) -> str:
     return piece if len(piece) <= width else piece[:width].rsplit(" ", 1)[0] + " ..."
 
 
-def listing(found: list[dict], everything: bool) -> list[str]:
+def listing(found: list[dict], everything: bool, gone: dict[int, str] | None = None) -> list[str]:
+    """The open rows, each with its place. `gone` is the places of the rows
+    that are open here and done on `main` (`done_since`), with their phase."""
     out = []
     for place, row in enumerate(found, 1):
         if row["done"] and not everything:
             continue
         mark = "done " if row["done"] else ""
+        if gone and place in gone:
+            out.append(f"{place:>3}  {row['size'] / 1024:4.1f} KB  {done_on_main_mark(gone[place])}: {row['title'][:90]}")
+            continue
         out.append(f"{place:>3}  {row['size'] / 1024:4.1f} KB  {mark}{row['title'][:110]}")
         rest = still_open(row)
         if rest and not row["done"]:
             out.append(f"       {rest}")
     return out
+
+
+def plain(title: str) -> str:
+    """A title's words: no backticks, quotes, asterisks or tildes, small letters."""
+    return " ".join(re.sub(r"[`'\"‘’“”*~]", "", title).lower().split()).rstrip(".")
+
+
+def done_on_main_mark(phase: str) -> str:
+    return "DONE ON MAIN" + (f" in Phase {phase}" if phase else "")
+
+
+def done_since(found: list[dict], on_main: list[dict]) -> dict[int, str]:
+    """The rows that are open here and done on `main`: place here -> the
+    phase that did it ("" when its row does not say). `on_main` is the rows
+    of `main`'s table and of its docs/tasks-done.md. A row is known by its
+    title, as a pull request's `Task:` line knows it; a title that `main`
+    has on an open row as well (a task opened again) is not done."""
+    finished = {}
+    for row in on_main:
+        if row["done"]:
+            phase = re.search(r"Done in Phase (\d+)", row["text"])
+            finished.setdefault(plain(row["title"]), phase.group(1) if phase else "")
+    for row in on_main:
+        if not row["done"]:
+            finished.pop(plain(row["title"]), None)
+    return {place: finished[plain(row["title"])] for place, row in enumerate(found, 1)
+            if not row["done"] and plain(row["title"]) in finished}
+
+
+def behind_words(behind: int, since: str, gone: dict[int, str]) -> list[str]:
+    """What to say above a table that is older than `main`'s."""
+    if not behind:
+        return []
+    out = [f"!! This checkout is {behind} commit(s) behind `main`" + (f": it has `main` as it was on {since} UTC" if since else "")
+           + ", and the table of this checkout is that old."]
+    if gone:
+        out.append(f"!! {len(gone)} task(s) that are open here are DONE ON MAIN: row(s) {', '.join(str(place) for place in sorted(gone))}. "
+                   "A task that is done is not done again.")
+    out.append("!! Before you pick a task: `git fetch origin && git merge origin/main`, and ask again. (A branch with no work on it "
+               "loses nothing by that. A pull request that is finished and waits for a watch is left as it is: AGENTS.md, "
+               "\"Working together\".)")
+    return out
+
+
+def git(*arguments: str, seconds: int = 20) -> str | None:
+    """What a git command prints in this checkout, or None when it fails or
+    takes too long: this tool lists the table with or without git."""
+    try:
+        done = subprocess.run(["git", "-C", str(ROOT), *arguments], capture_output=True, text=True, timeout=seconds,
+                              env=dict(os.environ, TZ="UTC", LC_ALL="C"))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def against_main(found: list[dict]) -> tuple[int, str, dict[int, str]]:
+    """How far this checkout is behind `main` as GitHub has it: the commits
+    of `main` that are not here, the time of the newest that is, and the
+    rows that are open here and done there. (0, "", {}) when it has all of
+    `main`, or when git cannot say.
+
+    On 1 December 2026 an agent whose sandbox had been made the day before
+    listed the open tasks, took row 28, and claimed it (#655). `main` had
+    moved 47 commits since the sandbox was made, and #642 had done that task
+    24 hours before. This tool read the table of the checkout and said
+    nothing of its age; `check_pr.py claim 655` compared the claim with the
+    open pull requests, and #642 was open no more. A sandbox keeps the
+    `main` of the minute it was made, however long the chat rests after."""
+    git("fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    count = (git("rev-list", "--count", "HEAD..origin/main") or "").strip()
+    if not count.isdigit() or int(count) == 0:
+        return 0, "", {}
+    base = (git("merge-base", "HEAD", "origin/main") or "").strip()
+    since = (git("log", "-1", "--format=%cd", "--date=format-local:%d %B at %H:%M", base) or "").strip().lstrip("0") if base else ""
+    on_main = rows(git("show", "origin/main:AGENTS.md") or "", lambda path: None)
+    on_main += done_rows(git("show", f"origin/main:{DONE}") or "", lambda path: None)
+    return int(count), since, done_since(found, on_main)
 
 
 def whole(place: int, row: dict, around: tuple[str, str] = ("", "")) -> list[str]:
@@ -263,6 +354,25 @@ def self_test() -> int:
          [neighbours(in_files, 1), neighbours(in_files, 3), neighbours(in_files, 0)],
          [("", "One that is done"), ("One that is done", ""), ("", "")]),
     ]
+    newer = rows(table.replace("| **A third, which names no remainder** and an escaped \\| bar |",
+                               "| ~~**A third, which names no remainder**~~ **Done in Phase 642** ([phase](docs/phases/642-a.md)) |"))
+    archive = done_rows("# Tasks that are done\n\n| ~~**A first task since Phase 5**~~ Done, and no phase is named. | | | |\n")
+    cases += [
+        ("a row that is open here and struck through on main is done since, with the phase that did it",
+         [done_since(found, newer), done_since(found, found), done_since(newer, newer)], [{3: "642"}, {}, {}]),
+        ("...and so is one that main has moved to the file of finished rows",
+         done_since(found, [row for row in newer if row["title"] != "A first task since Phase 5"] + archive), {1: "", 3: "642"}),
+        ("...but not one that main has open as well, a task opened again", done_since(found, found + archive), {}),
+        ("the list marks such a row in place of what it says is still open",
+         [line[:40] for line in listing(found, False, {3: "642"})][-1], "  3   0.1 KB  DONE ON MAIN in Phase 642:"),
+        ("a checkout that has all of main is told nothing", behind_words(0, "", {}), []),
+        ("one that is behind is told by how much, since when, which rows are done, and what to do",
+         [line[:78] for line in behind_words(54, "30 November at 17:18", {15: "642", 42: "609"})],
+         ["!! This checkout is 54 commit(s) behind `main`: it has `main` as it was on 30 ",
+          "!! 2 task(s) that are open here are DONE ON MAIN: row(s) 15, 42. A task that i",
+          "!! Before you pick a task: `git fetch origin && git merge origin/main`, and as"]),
+        ("...and with no row done there it is still told to merge first", len(behind_words(3, "", {})), 2),
+    ]
     failed = 0
     for name, got, wanted in cases:
         if got == wanted:
@@ -292,21 +402,34 @@ def main(arguments: list[str]) -> int:
     everything = "--all" in arguments
     only_done = arguments == ["--done"]
     words = [a for a in arguments if a not in ("--all", "--done")]
+    behind, since, gone = against_main(found)
+    late = behind_words(behind, since, gone)
     if not words:
-        lines = [] if only_done else listing(found, everything)
+        lines = [] if only_done else listing(found, everything, gone)
         if everything or only_done:
             lines += [f"  -  {row['size'] / 1024:4.1f} KB  done  {row['title'][:110]}" for row in moved]
-        open_ones = sum(1 for r in found if not r["done"])
-        print("\n".join(lines))
+        open_ones = sum(1 for r in found if not r["done"]) - len(gone)
+        print("\n".join(late + [""] * bool(late) + lines))
         print(f"\n{open_ones} open task(s) of {len(found)} rows; {len(moved)} finished row(s) in {DONE}. "
               "`python3 tools/tasks.py N` prints row N whole; `python3 tools/tasks.py WORD ...` finds rows, there as here.")
+        if late:
+            print("\n" + "\n".join(late))
         return 0
+
+    def shown(place: int, row: dict) -> list[str]:
+        """A task whole, and above it that `main` has finished it, when it has."""
+        out = whole(place, row, neighbours(found, place))
+        if place in gone:
+            out = [f"!! {done_on_main_mark(gone[place])}: this task is finished on `main`, and this checkout is {behind} commit(s) "
+                   "behind it. `git fetch origin && git merge origin/main`, and take another.", ""] + out
+        return out
+
     if len(words) == 1 and words[0].isdigit():
         place = int(words[0])
         if not 1 <= place <= len(found):
             print(f"the table has rows 1 to {len(found)}", file=sys.stderr)
             return 1
-        print("\n".join(whole(place, found[place - 1], neighbours(found, place))))
+        print("\n".join(shown(place, found[place - 1])))
         return 0
     hits = [(place, row) for place, row in list(enumerate(found, 1)) + [(0, row) for row in moved]
             if all(word.lower() in row["text"].lower() for word in words)]
@@ -314,10 +437,10 @@ def main(arguments: list[str]) -> int:
         print("no row has " + " and ".join(repr(w) for w in words), file=sys.stderr)
         return 1
     if len(hits) == 1:
-        print("\n".join(whole(*hits[0], neighbours(found, hits[0][0]))))
+        print("\n".join(shown(*hits[0])))
         return 0
     for place, row in hits:
-        mark = "done " if row["done"] else ""
+        mark = done_on_main_mark(gone[place]) + ": " if place in gone else "done " if row["done"] else ""
         print(f"{place or '-':>3}  {row['size'] / 1024:4.1f} KB  {mark}{row['title'][:110]}")
     return 0
 

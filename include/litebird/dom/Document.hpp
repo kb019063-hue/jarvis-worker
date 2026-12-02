@@ -12,6 +12,7 @@
 namespace litebird {
 
 struct ImageData;
+struct AnimatedImage;
 struct StyleSheetCache;
 
 /// Document type information retained from the tokenizer.
@@ -249,6 +250,11 @@ public:
     StyleSheetCache& stylesheet_cache();
     std::shared_ptr<ImageData> find_cached_image(const std::string& resolved_url, bool& in_cache) const;
     void store_cached_image(const std::string& resolved_url, std::shared_ptr<ImageData> img);
+    /// The animation a URL's image carries (multi-frame GIFs today). Two
+    /// `<img>` of one URL share one AnimatedImage — one start instant, so
+    /// they animate in phase, as one download does.
+    std::shared_ptr<AnimatedImage> find_cached_animation(const std::string& resolved_url, bool& in_cache) const;
+    void store_cached_animation(const std::string& resolved_url, std::shared_ptr<AnimatedImage> animation);
     bool allow_external_image_fetch();
     void clear_subresource_caches();
 
@@ -296,6 +302,7 @@ private:
 
     std::unique_ptr<StyleSheetCache> m_stylesheet_cache;
     std::unordered_map<std::string, std::shared_ptr<ImageData>> m_image_cache;
+    std::unordered_map<std::string, std::shared_ptr<AnimatedImage>> m_animation_cache;
     std::size_t m_external_image_fetches{0};
     static constexpr std::size_t kMaxExternalImageFetches = 256;
 

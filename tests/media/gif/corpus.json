@@ -1,0 +1,179 @@
+{
+  "_note": "Animated-GIF fixtures built by tools/conformance/make_gif_corpus.py (pure-Python GIF89a writer, phase 653). gif_base64 is the file bytes; each frame's composited_rgba_base64 is the full-canvas RGBA8 a viewer must show after compositing that frame (and before its disposal). loop_count null means no NETSCAPE extension (one play); 0 means loop forever; N means N more plays after the first. Delays are in hundredths of a second, as stored. verify_gif_animation.py re-decodes every file with its own LZW decoder and must agree with these references before it compares the engine.",
+  "fixtures": [
+    {
+      "name": "two-frames-infinite-loop",
+      "note": "NETSCAPE loop 0: the common looping banner, wraps forever",
+      "width": 4,
+      "height": 2,
+      "loop_count": 0,
+      "has_loop_extension": true,
+      "frames": [
+        {
+          "delay_hundredths": 5,
+          "disposal": 1,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "/wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP8="
+        },
+        {
+          "delay_hundredths": 5,
+          "disposal": 1,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8="
+        }
+      ],
+      "gif_base64": "R0lGODlhBAACAIEAAP8AAAD/AAAA/////yH/C05FVFNDQVBFMi4wAwEAAAAh+QQEBQAAACwAAAAABAACAAACA4RvBQAh+QQEBQAAACwAAAAABAACAAACA4xvBQA7"
+    },
+    {
+      "name": "finite-loop-one-repeat",
+      "note": "NETSCAPE loop 1: plays twice, then holds the last frame",
+      "width": 4,
+      "height": 2,
+      "loop_count": 1,
+      "has_loop_extension": true,
+      "frames": [
+        {
+          "delay_hundredths": 10,
+          "disposal": 1,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "/wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP8="
+        },
+        {
+          "delay_hundredths": 10,
+          "disposal": 1,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8="
+        }
+      ],
+      "gif_base64": "R0lGODlhBAACAIEAAP8AAAD/AAAA/////yH/C05FVFNDQVBFMi4wAwEBAAAh+QQECgAAACwAAAAABAACAAACA4RvBQAh+QQECgAAACwAAAAABAACAAACA4xvBQA7"
+    },
+    {
+      "name": "no-extension-one-play",
+      "note": "no NETSCAPE extension: plays once, holds the last frame",
+      "width": 4,
+      "height": 2,
+      "loop_count": null,
+      "has_loop_extension": false,
+      "frames": [
+        {
+          "delay_hundredths": 5,
+          "disposal": 1,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "/wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP8="
+        },
+        {
+          "delay_hundredths": 5,
+          "disposal": 1,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "AAD//wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8="
+        }
+      ],
+      "gif_base64": "R0lGODlhBAACAIEAAP8AAAD/AAAA/////yH5BAQFAAAALAAAAAAEAAIAAAIDhG8FACH5BAQFAAAALAAAAAAEAAIAAAIDlG8FADs="
+    },
+    {
+      "name": "fast-delay-normalized",
+      "note": "10 ms frames: every browser plays these at the normalized 100 ms",
+      "width": 4,
+      "height": 2,
+      "loop_count": 0,
+      "has_loop_extension": true,
+      "frames": [
+        {
+          "delay_hundredths": 1,
+          "disposal": 1,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "/wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP8="
+        },
+        {
+          "delay_hundredths": 1,
+          "disposal": 1,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8A/wD/AP8="
+        }
+      ],
+      "gif_base64": "R0lGODlhBAACAIEAAP8AAAD/AAAA/////yH/C05FVFNDQVBFMi4wAwEAAAAh+QQEAQAAACwAAAAABAACAAACA4RvBQAh+QQEAQAAACwAAAAABAACAAACA4xvBQA7"
+    },
+    {
+      "name": "partial-frames-do-not-dispose",
+      "note": "a smaller frame composites over what frame one left",
+      "width": 4,
+      "height": 2,
+      "loop_count": 0,
+      "has_loop_extension": true,
+      "frames": [
+        {
+          "delay_hundredths": 5,
+          "disposal": 1,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "/wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP8="
+        },
+        {
+          "delay_hundredths": 5,
+          "disposal": 1,
+          "left": 1,
+          "top": 0,
+          "width": 2,
+          "height": 2,
+          "composited_rgba_base64": "/wAA/wD/AP8A/wD//wAA//8AAP8A/wD/AP8A//8AAP8="
+        }
+      ],
+      "gif_base64": "R0lGODlhBAACAIEAAP8AAAD/AAAA/////yH/C05FVFNDQVBFMi4wAwEAAAAh+QQEBQAAACwAAAAABAACAAACA4RvBQAh+QQEBQAAACwBAAAAAgACAAACAoxTADs="
+    },
+    {
+      "name": "restore-to-background",
+      "note": "disposal 2 clears frame one's rect: the page background shows through",
+      "width": 4,
+      "height": 2,
+      "loop_count": 0,
+      "has_loop_extension": true,
+      "frames": [
+        {
+          "delay_hundredths": 5,
+          "disposal": 2,
+          "left": 0,
+          "top": 0,
+          "width": 4,
+          "height": 2,
+          "composited_rgba_base64": "/wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP8="
+        },
+        {
+          "delay_hundredths": 5,
+          "disposal": 0,
+          "left": 0,
+          "top": 0,
+          "width": 2,
+          "height": 2,
+          "composited_rgba_base64": "AP8A/wD/AP8AAAAAAAAAAAD/AP8A/wD/AAAAAAAAAAA="
+        }
+      ],
+      "gif_base64": "R0lGODlhBAACAIEAAP8AAAD/AAAA/////yH/C05FVFNDQVBFMi4wAwEAAAAh+QQIBQAAACwAAAAABAACAAACA4RvBQAh+QQABQAAACwAAAAAAgACAAACAoxTADs="
+    }
+  ]
+}

@@ -31,7 +31,9 @@ struct InteractiveElement {
 class BrowserShell {
 public:
     BrowserShell(float viewport_w = 800.0f, float viewport_h = 600.0f, int term_cols = 80, int term_rows = 24);
-    ~BrowserShell() = default;
+    /// A pending animation-frame timer holds `this`: not cancelling it here
+    /// would leave the loop a dangling tick after the shell is gone.
+    ~BrowserShell() { cancel_animation_timer(); }
 
     // Navigation API
     bool navigate_to(const std::string& url);
@@ -107,6 +109,14 @@ public:
 private:
     void show_page(const std::string& html, const std::string& content_type = "text/html");
     void rebuild_layout();
+    /// Arms (or re-arms) the one timer that wakes the shell at the next
+    /// frame boundary of any animated image on the page, so an animation
+    /// repaints without script or input driving it. The `tick` that fires it
+    /// rebuilds and repaints as it already does for every timer.
+    void arm_animation_timer();
+    void cancel_animation_timer();
+    uint32_t m_animation_timer_id{0};
+    bool m_animation_timer_armed{false};
     void scan_interactive_elements();
     Rect compute_element_bounds(const std::shared_ptr<Element>& el, const std::shared_ptr<LayoutBox>& box) const;
 

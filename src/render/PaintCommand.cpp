@@ -2,6 +2,8 @@
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/render/FontRenderer.hpp"
+#include "litebird/dom/Element.hpp"
+#include "litebird/render/AnimatedImage.hpp"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -11,6 +13,14 @@
 namespace litebird {
 
 namespace {
+/// The animation of the element a layout box was built for — an `<img>` whose
+/// source decoded as one. It lives on the element (in Rare), so the box reads
+/// it through its node instead of carrying it.
+std::shared_ptr<AnimatedImage> box_animation(const LayoutBox& box) {
+    const Node* node = box.node.get();
+    if (!node || !node->is_element()) return nullptr;
+    return node->as_element()->image_animation();
+}
 /// True when the cell holds something other than white space (CSS 2.1
 /// 17.5.1.2): any element box is content; a text node counts only if it
 /// contains a non-white-space character.
@@ -400,10 +410,14 @@ if (!box->line_boxes.empty()) {
             }
 
             // Fragment image
-            if (frag.box && frag.box->image) {
+            std::shared_ptr<AnimatedImage> frag_animation = frag.box ? box_animation(*frag.box) : nullptr;
+            if (frag.box && (frag.box->image || frag_animation)) {
                 DrawImageCommand img_cmd;
                 img_cmd.rect = frag.rect;
-                img_cmd.image = frag.box->image;
+                // An animated image answers the frame that is showing: the
+                // clock is a pure function of the elapsed time, so a render
+                // is a function of the moment it runs at.
+                img_cmd.image = frag_animation ? frag_animation->current_frame() : frag.box->image;
                 img_cmd.border_radius = fs.border_radius;
                 list.add(img_cmd);
             }
@@ -459,10 +473,11 @@ if (box->box_type == BoxType::TextNode) {
 }
 
 // 4b. Image Node
-if (box->image) {
+std::shared_ptr<AnimatedImage> node_animation = box_animation(*box);
+if (box->image || node_animation) {
     DrawImageCommand cmd;
     cmd.rect = box->dimensions.content;
-    cmd.image = box->image;
+    cmd.image = node_animation ? node_animation->current_frame() : box->image;
     cmd.border_radius = s.border_radius;
     list.add(cmd);
 }

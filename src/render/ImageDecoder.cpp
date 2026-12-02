@@ -1,4 +1,6 @@
 #include "litebird/render/ImageDecoder.hpp"
+
+#include <chrono>
 #include "litebird/render/AvifContainer.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/Deflate.hpp"
@@ -647,6 +649,33 @@ std::shared_ptr<ImageData> ImageDecoder::decode_bytes(
 
 std::shared_ptr<ImageData> ImageDecoder::decode(const std::vector<uint8_t>& data, std::string_view content_type) {
     return decode_bytes(data.data(), data.size(), content_type);
+}
+
+std::shared_ptr<AnimatedImage> ImageDecoder::decode_animation(
+    const uint8_t* data,
+    size_t size,
+    std::string_view content_type
+) {
+    if (!data || size == 0) return nullptr;
+    if (!GifDecoder::is_gif(data, size)) return nullptr; // today only a GIF animates
+    (void)content_type;
+    GifDecodeResult decoded = GifDecoder::decode_frames(data, size);
+    if (!decoded.ok() || decoded.frames.size() <= 1) return nullptr;
+    auto animation = std::make_shared<AnimatedImage>();
+    animation->frames.reserve(decoded.frames.size());
+    animation->delays_ms.reserve(decoded.frames.size());
+    for (const GifFrame& frame : decoded.frames) {
+        animation->frames.push_back(frame.image);
+        // The stream's delay is in hundredths of a second; the normalizer
+        // (<= 20 ms -> 100 ms) is AnimatedImage's to apply.
+        animation->delays_ms.push_back(normalized_frame_delay_ms(frame.delay_ms));
+    }
+    animation->loop_count = decoded.loop_count;
+    animation->has_loop_extension = decoded.has_loop_extension;
+    animation->start_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now().time_since_epoch())
+                              .count();
+    return animation;
 }
 
 std::shared_ptr<ImageData> ImageDecoder::decode_file(const std::string& path) {

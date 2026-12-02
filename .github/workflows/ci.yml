@@ -271,10 +271,12 @@ jobs:
       - name: JPEG, GIF, and SVG differential verification and mutation fuzzing
         # Verifies Baseline/Progressive JPEG and GIF87a/89a decoding pixel-by-pixel
         # against ImageMagick/libjpeg when available, real-world SVG rendering,
+        # animated-GIF playback at frozen instants against the corpus oracle,
         # and runs 1,800 mutated JPEG/GIF/SVG inputs through media_check.
         run: |
           make verify-media
           make verify-avif
+          make verify-gif-animation
           make fuzz-media
       - name: Audio/Video, WebCodecs, and WebGL spec conformance oracle
         # Runs 25 spec-backed cases across HTMLMediaElement (<audio>/<video>),

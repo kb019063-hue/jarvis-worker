@@ -760,6 +760,8 @@ was when the last watch ended.
 | | | | |
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
+| **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
+| | | | |
 | **Missing Latin composites use covered canonical parts (Phase 240, finding 244).** ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
 | | | | |
 | **An inline-block sits on the line since Phase 274** ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |

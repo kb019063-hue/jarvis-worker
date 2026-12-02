@@ -689,7 +689,8 @@ public:
     /// only when the face is first wanted, and only until one parses.
     int register_webfont(std::string family, std::vector<WebfontFetcher> sources,
                          int weight_min = 400, int weight_max = 400,
-                         bool italic = false);
+                         bool italic = false,
+                         std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges = {{0, 0x10ffff}});
 
     /// The path of the face a `font-family` list resolves to, for a caller
     /// that needs the file itself.
@@ -737,6 +738,8 @@ public:
     struct ShapedGlyph {
         uint16_t glyph{0};
         const TrueTypeFont* face{nullptr};
+        // Keep subset faces alive if the bounded registry cache evicts them.
+        std::shared_ptr<const TrueTypeFont> face_owner;
         float advance{0.0f};
         float x_offset{0.0f};
         float y_offset{0.0f};
@@ -932,6 +935,7 @@ private:
         /// first is no use". Empty bytes from one is not failure of the face,
         /// it is an instruction to try the next.
         std::vector<WebfontFetcher> sources;
+        std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges{{0, 0x10ffff}};
     };
 
     /// One family: a name and the faces that carry it, at several weights.
@@ -967,7 +971,9 @@ private:
     /// it. Reported rather than assumed, because "the family had no italic" and
     /// "the family's italic is the one we got" both answer with a face.
     const TrueTypeFont* family_face(int family_id, int weight, bool bold, bool italic = false,
-                                    bool* synthetic_oblique = nullptr) const;
+                                    bool* synthetic_oblique = nullptr,
+                                    uint32_t codepoint = 0x20, bool require_glyph = false) const;
+    const TrueTypeFont* load_family_entry(int family_id, std::size_t index) const;
 
     /// `glyph_advance_px` for a family already resolved, so that `measure_text`
     /// resolves once for the whole string and not once per codepoint. Takes the
@@ -999,8 +1005,11 @@ private:
     int m_generic_serif{kNoFamily};
     int m_generic_sans{kNoFamily};
     int m_generic_mono{kNoFamily};
+    // Negative ids below the public sentinels retain lists that contain
+    // subset webfonts, so a per-character miss can reach the next family.
+    mutable std::unordered_map<int, std::vector<int>> m_family_chains;
     mutable std::unordered_map<std::string, int> m_resolved;    ///< a whole list -> id
-    mutable std::vector<TrueTypeFont> m_family_faces;           ///< grown lazily
+    mutable std::vector<std::shared_ptr<TrueTypeFont>> m_family_faces;           ///< grown lazily
     mutable std::unordered_map<uint64_t, std::size_t> m_family_face_index;
 };
 

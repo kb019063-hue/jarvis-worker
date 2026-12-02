@@ -4958,7 +4958,8 @@ int FontRenderer::register_font_file(const std::string& path) {
 }
 
 int FontRenderer::register_webfont(std::string family, std::vector<WebfontFetcher> sources,
-                                   int weight_min, int weight_max, bool italic) {
+                                   int weight_min, int weight_max, bool italic,
+                                   std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges) {
     const std::string key = family_key(family);
     if (key.empty() || sources.empty()) return kNoFamily;
 
@@ -4976,6 +4977,7 @@ int FontRenderer::register_webfont(std::string family, std::vector<WebfontFetche
     entry.italic = italic;
     entry.webfont = true;
     entry.sources = std::move(sources);
+    entry.unicode_ranges = std::move(unicode_ranges);
 
     const std::size_t index = m_face_entries.size();
     m_face_entries.push_back(std::move(entry));
@@ -5001,13 +5003,15 @@ int FontRenderer::register_webfont(std::string family, std::vector<WebfontFetche
     // A new family, or a family that gained a face, changes what every list
     // mentioning it resolves to.
     m_resolved.clear();
+    m_cache.clear();
     return m_family_by_key[key];
 }
 
 std::vector<FontRenderer::FaceFacts> FontRenderer::family_face_facts(
     std::string_view css_family_list) const {
     std::vector<FaceFacts> facts;
-    const int id = family_id_for(css_family_list);
+    int id = family_id_for(css_family_list);
+    if (const auto chain = m_family_chains.find(id); chain != m_family_chains.end()) id = chain->second.front();
     if (id < 0 || static_cast<std::size_t>(id) >= m_families.size()) return facts;
     for (const std::size_t index : m_families[static_cast<std::size_t>(id)].faces) {
         const FaceEntry& e = m_face_entries[index];
@@ -5017,7 +5021,8 @@ std::vector<FontRenderer::FaceFacts> FontRenderer::family_face_facts(
 }
 
 std::string FontRenderer::face_path(std::string_view css_family_list) const {
-    const int id = family_id_for(css_family_list);
+    int id = family_id_for(css_family_list);
+    if (const auto chain = m_family_chains.find(id); chain != m_family_chains.end()) id = chain->second.front();
     if (id < 0 || static_cast<std::size_t>(id) >= m_families.size()) return {};
     const Family& family = m_families[static_cast<std::size_t>(id)];
     // Upright, regular: `local()` names a family, and the question `@font-face`
@@ -5153,27 +5158,43 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
 }
 
 const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bold, bool italic,
-                                              bool* synthetic_oblique) const {
+                                              bool* synthetic_oblique, uint32_t codepoint,
+                                              bool require_glyph) const {
     if (synthetic_oblique) *synthetic_oblique = false;
-    if (family_id < 0 || static_cast<std::size_t>(family_id) >= m_families.size()) {
+    if (const auto chain = m_family_chains.find(family_id); chain != m_family_chains.end()) {
+        for (int id : chain->second) {
+            if (const auto* face = family_face(id, weight, bold, italic, synthetic_oblique,
+                                               codepoint, require_glyph)) return face;
+        }
         return nullptr;
     }
+    if (family_id < 0 || static_cast<std::size_t>(family_id) >= m_families.size()) return nullptr;
     const Family& family = m_families[static_cast<std::size_t>(family_id)];
-    const std::size_t index = pick_face(family, weight, bold, italic);
-    if (index == static_cast<std::size_t>(-1)) return nullptr;
+    const std::size_t chosen = pick_face(family, weight, bold, italic);
+    if (chosen == static_cast<std::size_t>(-1)) return nullptr;
+    const FaceEntry& style = m_face_entries[chosen];
+    // Match style/weight BEFORE coverage. Only the matching composite face's
+    // members may fill holes; a different weight must not win for its cmap.
+    for (const auto index : family.faces) {
+        const FaceEntry& entry = m_face_entries[index];
+        if (entry.webfont != style.webfont || entry.italic != style.italic ||
+            entry.weight_min != style.weight_min || entry.weight_max != style.weight_max) continue;
+        if (std::none_of(entry.unicode_ranges.begin(), entry.unicode_ranges.end(),
+                         [codepoint](const auto& r) { return codepoint >= r.first && codepoint <= r.second; })) continue;
+        const auto* face = load_family_entry(family_id, index);
+        if (!face || (require_glyph && !face->has_glyph(codepoint))) continue;
+        if (synthetic_oblique) *synthetic_oblique = italic && !entry.italic;
+        return face;
+    }
+    return nullptr;
+}
 
-    // The slant was asked for and the face that answered does not have one of
-    // its own: the caller is to shear it. Reported only on the paths that
-    // return a face, so a caller cannot mistake "nothing loaded" for "shear
-    // nothing".
-    const bool answered_upright = italic && !m_face_entries[index].italic;
-
+const TrueTypeFont* FontRenderer::load_family_entry(int family_id, std::size_t index) const {
     const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(family_id)) << 32) |
                          static_cast<uint64_t>(static_cast<uint32_t>(index));
     const auto seen = m_family_face_index.find(key);
     if (seen != m_family_face_index.end()) {
-        if (synthetic_oblique) *synthetic_oblique = answered_upright;
-        return &m_family_faces[seen->second];
+        return m_family_faces[seen->second].get();
     }
     if (m_family_faces.size() >= kMaxLoadedFamilyFaces) {
         // Drop the lot and start again. A cache that keeps one face and evicts
@@ -5205,11 +5226,11 @@ const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bo
     } else if (!face.load_file(chosen.path)) {
         return nullptr;
     }
-    m_family_faces.push_back(std::move(face));
+    m_cache.clear();
+    m_family_faces.push_back(std::make_shared<TrueTypeFont>(std::move(face)));
     const std::size_t slot = m_family_faces.size() - 1;
     m_family_face_index.emplace(key, slot);
-    if (synthetic_oblique) *synthetic_oblique = answered_upright;
-    return &m_family_faces[slot];
+    return m_family_faces[slot].get();
 }
 
 int FontRenderer::family_id_for(std::string_view css_family_list) const {
@@ -5228,9 +5249,10 @@ int FontRenderer::family_id_for(std::string_view css_family_list) const {
     // perfectly well *be* the default one, and a list must stop there rather
     // than go on to the next entry and take something else.
     bool matched = false;
+    std::vector<int> families;
+    bool has_subsets = false;
 
     const auto consider = [&](std::string candidate) {
-        if (matched) return;
         const std::string key = family_key(candidate);
         if (key.empty()) return;
 
@@ -5261,8 +5283,13 @@ int FontRenderer::family_id_for(std::string_view css_family_list) const {
         // because a page is better served by a real face than by one picked
         // for the sound of its name.
         if (found == kNoFamily) return;
-        result = found;
+        if (!matched) result = found;
         matched = true;
+        if (std::find(families.begin(), families.end(), found) == families.end()) families.push_back(found);
+        for (auto index : m_families[static_cast<std::size_t>(found)].faces) {
+            const auto& ranges = m_face_entries[index].unicode_ranges;
+            if (ranges.size() != 1 || ranges[0] != std::pair<uint32_t, uint32_t>{0, 0x10ffff}) has_subsets = true;
+        }
     };
 
     for (const char c : css_family_list) {
@@ -5273,10 +5300,13 @@ int FontRenderer::family_id_for(std::string_view css_family_list) const {
             continue;
         }
         entry.push_back(c);
-        if (matched) break;
     }
     consider(entry);
 
+    if (has_subsets && families.size() > 1) {
+        result = -3 - static_cast<int>(m_family_chains.size());
+        m_family_chains.emplace(result, std::move(families));
+    }
     m_resolved.emplace(std::string(css_family_list), result);
     return result;
 }
@@ -5302,7 +5332,7 @@ const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, 
     // whole of `font-family`: before it, the primary answered for every element
     // on the page and a `<pre>` was drawn in the same face as a heading.
     bool named_upright = false;
-    if (const TrueTypeFont* named = family_face(family_id, weight, bold, italic, &named_upright)) {
+    if (const TrueTypeFont* named = family_face(family_id, weight, bold, italic, &named_upright, codepoint, true)) {
         if (named->has_glyph(codepoint)) {
             if (synthetic_oblique) *synthetic_oblique = named_upright;
             return named;
@@ -5429,7 +5459,11 @@ float FontRenderer::kerning_in_family(uint32_t left, uint32_t right, float font_
     // family and a fallback was never a pair the font had an opinion about.
     const TrueTypeFont* left_face = face_for(left, font_weight, family_id, italic);
     if (!left_face || !left_face->has_kerning()) return 0.0f;
-    if (!left_face->has_glyph(right)) return 0.0f;
+    std::shared_ptr<const TrueTypeFont> owner;
+    for (const auto& loaded : m_family_faces) {
+        if (loaded.get() == left_face) { owner = loaded; break; }
+    }
+    if (face_for(right, font_weight, family_id, italic) != left_face) return 0.0f;
     const float units = static_cast<float>(left_face->kerning_units(left, right));
     if (units == 0.0f) return 0.0f;
     return units * font_size / static_cast<float>(left_face->units_per_em());
@@ -5470,6 +5504,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
 
     struct FaceRun {
         const TrueTypeFont* face{nullptr};
+        std::shared_ptr<const TrueTypeFont> owner;
         bool shear{false};
         bool is_rtl{false};
         std::vector<uint32_t> cps;
@@ -5482,6 +5517,13 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
     bool cur_shear = false;
     bool cur_rtl = false;
     uint32_t prev_script = 0;
+    bool has_subsets = m_family_chains.contains(family_id);
+    if (!has_subsets && family_id >= 0 && static_cast<std::size_t>(family_id) < m_families.size()) {
+        for (auto index : m_families[static_cast<std::size_t>(family_id)].faces) {
+            const auto& ranges = m_face_entries[index].unicode_ranges;
+            if (ranges.size() != 1 || ranges[0] != std::pair<uint32_t, uint32_t>{0, 0x10ffff}) { has_subsets = true; break; }
+        }
+    }
 
     for (std::size_t k = 0; k < cps.size(); ++k) {
         const uint32_t cp = cps[k];
@@ -5492,7 +5534,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         bool shear = false;
         if (!runs.empty() && cur_face &&
             (is_join_control(cp) ||
-             (sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
+             (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;
         } else {
@@ -5502,6 +5544,9 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         if (runs.empty() || face != cur_face || shear != cur_shear || rtl != cur_rtl) {
             FaceRun fr;
             fr.face = face;
+            for (const auto& loaded : m_family_faces) {
+                if (loaded.get() == face) { fr.owner = loaded; break; }
+            }
             fr.shear = shear;
             fr.is_rtl = rtl;
             runs.push_back(std::move(fr));
@@ -5526,6 +5571,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 ShapedGlyph shaped;
                 shaped.glyph = pg.glyph;
                 shaped.face = fr.face;
+                shaped.face_owner = fr.owner;
                 shaped.shear = fr.shear;
                 shaped.is_mark = pg.is_mark;
                 shaped.cluster = (pg.cluster < fr.byte_offsets.size())

@@ -5459,6 +5459,10 @@ float FontRenderer::kerning_in_family(uint32_t left, uint32_t right, float font_
     // family and a fallback was never a pair the font had an opinion about.
     const TrueTypeFont* left_face = face_for(left, font_weight, family_id, italic);
     if (!left_face || !left_face->has_kerning()) return 0.0f;
+    std::shared_ptr<const TrueTypeFont> owner;
+    for (const auto& loaded : m_family_faces) {
+        if (loaded.get() == left_face) { owner = loaded; break; }
+    }
     if (face_for(right, font_weight, family_id, italic) != left_face) return 0.0f;
     const float units = static_cast<float>(left_face->kerning_units(left, right));
     if (units == 0.0f) return 0.0f;
@@ -5512,6 +5516,14 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
     const TrueTypeFont* cur_face = nullptr;
     bool cur_shear = false;
     bool cur_rtl = false;
+    uint32_t prev_script = 0;
+    bool has_subsets = m_family_chains.contains(family_id);
+    if (!has_subsets && family_id >= 0 && static_cast<std::size_t>(family_id) < m_families.size()) {
+        for (auto index : m_families[static_cast<std::size_t>(family_id)].faces) {
+            const auto& ranges = m_face_entries[index].unicode_ranges;
+            if (ranges.size() != 1 || ranges[0] != std::pair<uint32_t, uint32_t>{0, 0x10ffff}) { has_subsets = true; break; }
+        }
+    }
 
     for (std::size_t k = 0; k < cps.size(); ++k) {
         const uint32_t cp = cps[k];
@@ -5521,7 +5533,8 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         const TrueTypeFont* face = nullptr;
         bool shear = false;
         if (!runs.empty() && cur_face &&
-            is_join_control(cp)) {
+            (is_join_control(cp) ||
+             (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;
         } else {
@@ -5543,6 +5556,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         }
         runs.back().cps.push_back(cp);
         runs.back().byte_offsets.push_back(cp_byte_offsets[k]);
+        prev_script = sc;
     }
 
     for (FaceRun& fr : runs) {

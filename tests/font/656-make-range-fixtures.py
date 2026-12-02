@@ -18,8 +18,12 @@ for label, multiplier in [('narrow', 1), ('wide', 2), ('missing', 3)]:
     upem = font['head'].unitsPerEm
     for glyph, (_, bearing) in list(font['hmtx'].metrics.items()):
         font['hmtx'].metrics[glyph] = (upem * multiplier, bearing)
-    if label == 'missing':
-        for table in font['cmap'].tables:
+    x_glyph, y_glyph = font.getBestCmap()[0x58], font.getBestCmap()[0x59]
+    for table in font['cmap'].tables:
+        if table.isUnicode():
+            table.cmap[0x5d0] = x_glyph
+            table.cmap[0x5d1] = y_glyph
+        if label == 'missing':
             table.cmap.pop(0x58, None)
     path = Path(__file__).with_name('656-' + label + '.ttf')
     font.save(path, reorderTables=False)
@@ -27,6 +31,9 @@ for label, multiplier in [('narrow', 1), ('wide', 2), ('missing', 3)]:
     cmap = check.getBestCmap()
     manifest['fonts'][path.name] = {
         'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+        'bytes': path.stat().st_size,
+        'Hebrew_Alef_advance_at_20px': check['hmtx'][cmap[0x5d0]][0] * 20 / upem,
+        'Hebrew_Bet_advance_at_20px': check['hmtx'][cmap[0x5d1]][0] * 20 / upem,
         'units_per_em': check['head'].unitsPerEm,
         'X_advance_at_20px': None if 0x58 not in cmap else check['hmtx'][cmap[0x58]][0] * 20 / upem,
         'Y_advance_at_20px': check['hmtx'][cmap[0x59]][0] * 20 / upem,

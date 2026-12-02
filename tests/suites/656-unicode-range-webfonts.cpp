@@ -29,6 +29,14 @@ TEST(unicode_range_selects_only_the_matching_composite_font_members) {
     }
     require(parse("unicode-range:U+41;unicode-range:U+58") == Ranges{{0x58,0x58}});
     require(parse("unicode-range:/**/U+58/**/,/**/U+59") == Ranges{{0x58,0x59}});
+    uint32_t seed=656;
+    for (int i=0;i<600;++i) {
+        seed=seed*1664525u+1013904223u;
+        const uint32_t start=seed%0x110000u, end=std::min(0x10ffffu,start+(seed%8192));
+        std::ostringstream css;css << "unicode-range:U+" << std::hex << start << '-' << end;
+        require(parse(css.str())==Ranges{{start,end}});
+        require(parse(css.str()+",U+110000")==all);
+    }
     auto read = [](const char* path) {
         std::ifstream f(path, std::ios::binary | std::ios::ate); assert(f);
         const auto n=f.tellg(); assert(n>0); std::vector<uint8_t> b(static_cast<std::size_t>(n));
@@ -79,6 +87,15 @@ TEST(unicode_range_selects_only_the_matching_composite_font_members) {
     add("Style656",wide,{{0x59,0x59}},bold,700);
     equal(width("Style656, Base656","Y"),20);require(regular==0 && bold==0);
     equal(width("Style656, Base656","Y",700),40);require(bold==1);
+    int hebrew_low=0,hebrew_high=0;
+    add("Rtl656",narrow,all,hebrew_low);add("Rtl656",wide,{{0x5d0,0x5d0}},hebrew_high);
+    equal(width("Rtl656","\xd7\x90\xd7\x91"),60);require(hebrew_low==1 && hebrew_high==1);
+    int supplementary=0;
+    add("Supplement656",invalid,{{0x1f600,0x1f64f}},supplementary);
+    fr.glyph_advance_px(0x1f5ff,20,400,"Supplement656");require(supplementary==0);
+    fr.glyph_advance_px(0x1f600,20,400,"Supplement656");require(supplementary==1);
+    fr.glyph_advance_px(0x1f64f,20,400,"Supplement656");require(supplementary==2);
+    fr.glyph_advance_px(0x1f650,20,400,"Supplement656");require(supplementary==2);
     // Subset owners survive both vector growth and the eight-face cache's
     // eviction while one shaped run is built, and while its caller paints it.
     std::vector<int> loads(12);

@@ -1739,6 +1739,37 @@ def git(*arguments: str) -> subprocess.CompletedProcess[str]:
                           env={**os.environ, **identity})
 
 
+def asks_early(head_state: str, landing: bool = False) -> bool:
+    """Whether `merge N` runs the checks that read documents itself, before
+    CI has: when no run on the head has ended yet (it is going, or none has
+    begun), and it is not the landing session that asks, which reads CI.
+
+    On 1 December 2026 #653 was finished at 21:27 UTC: pushed, `WIP:` off,
+    made ready, in half a minute. Its suite's file had six `TEST(` and four
+    `#include` lines, which tests/suites/README.md forbids and `make test`
+    does not mind. CI's "Documentation shape" said so at 21:32. No watch
+    was on, nothing came from its agent after that, neither a push nor a
+    comment, and the pull request stood finished and red for 25 hours,
+    until the next watch read it.
+    `merge 653`, asked at 21:28, would have said "CI on 1510441: running",
+    which was true. It runs these checks now, on the tree the merge would
+    make, and says what they say while its agent is there to hear it."""
+    return head_state in ("running", "none") and not landing
+
+
+def early_lines(failures: list[str], called: str) -> list[tuple[str, str]]:
+    """What `merge N` says of the checks it ran before CI had (`asks_early`):
+    (`no`, `ok` or `note`, the line). A tree that could not be checked out
+    here is a remark and no refusal: CI will run them."""
+    if failures and all(failure.startswith("could not check out") for failure in failures):
+        return [("note", f"the checks that read documents were not run here ({failures[0]}): CI's `Documentation shape` runs them")]
+    if failures:
+        return [("no", f"on {called}: {failure}") for failure in failures] + [
+            ("note", "CI's `Documentation shape` runs the same checks and will say the same: mend it now, and push")]
+    return [("ok", f"on {called}, the checks that read documents pass, as CI's `Documentation shape` will find: "
+                   + ", ".join(name for name, _arguments in QUICK_CHECKS))]
+
+
 def tree_to_merge(number: int, head: str, main_sha: str, behind: int) -> tuple[str | None, str, str]:
     """(a commit with the tree `gh pr merge` would put on main, what to call it, why there is none).
 
@@ -1888,6 +1919,27 @@ def leans_on(number: int, head: str, main_sha: str) -> str | None:
     return found
 
 
+def telling_lines(output: str, most: int = 4) -> list[str]:
+    """Of what a check printed when it failed, the lines that say why: its
+    first line with FAIL; or, of a check that says `NO  N thing(s) wrong`
+    and lists them under it (check_suites.py), each of those, `most` at
+    most; or else its last line. Each cut to 200 characters.
+
+    Until 2 December 2026 it was the first FAIL line or the last line, and
+    of #653's suite, which had six `TEST(` and four `#include` lines, the
+    last line named the `#include` and nothing named the other."""
+    lines = [line.strip() for line in output.strip().splitlines() if line.strip()] or ["no output"]
+    failed = [line for line in lines if "FAIL" in line]
+    if failed:
+        return [failed[0][:200]]
+    for at, line in enumerate(lines):
+        if re.match(r"NO\b", line) and lines[at + 1:]:
+            under = lines[at + 1:]
+            more = [f"and {len(under) - most} more"] if len(under) > most else []
+            return [text[:200] for text in under[:most]] + more
+    return [lines[-1][:200]]
+
+
 def quick_checks(tree: str, main_sha: str) -> list[str]:
     """The four steps of CI that read documents, run on a commit: what failed.
 
@@ -1909,9 +1961,7 @@ def quick_checks(tree: str, main_sha: str) -> list[str]:
                 run = subprocess.run((sys.executable, *(argument.format(main=main_sha) for argument in arguments)),
                                      cwd=where, capture_output=True, text=True)
                 if run.returncode != 0:
-                    output = (run.stdout + run.stderr).strip().splitlines() or ["no output"]
-                    telling = [line.strip() for line in output if "FAIL" in line] or [output[-1].strip()]
-                    failures.append(f"{name} fails: {telling[0][:200]}")
+                    failures += [f"{name} fails: {line}" for line in telling_lines(run.stdout + run.stderr)]
         finally:
             subprocess.run(("git", "worktree", "remove", "--force", str(where)), cwd=ROOT, capture_output=True)
             subprocess.run(("git", "worktree", "prune"), cwd=ROOT, capture_output=True)
@@ -2563,6 +2613,16 @@ def check_merge(number: int, landing: bool = False) -> int:
             if not failures:
                 report.ok(f"on {called}, the checks that read documents pass: "
                           + ", ".join(name for name, _arguments in QUICK_CHECKS))
+    elif asks_early(head_state, landing):
+        # CI has not said anything of this head yet. What its "Documentation
+        # shape" will say is known here in a quarter of a minute, and the
+        # agent that asks is still at work: in five minutes it may not be.
+        tree, called, why_not = tree_to_merge(number, head, main_sha, behind)
+        if tree is not None:
+            for kind, text in early_lines(quick_checks(tree, main_sha), called):
+                getattr(report, kind)(text)
+    elif head_state == "failed":
+        report.note(f"`python3 tools/ci/run_report.py {number}` says which step of that run failed, and with which lines")
 
     claim = claim_of(pr)
     main = on_main()
@@ -3453,6 +3513,30 @@ def self_test() -> int:
     def wrote(body: str, when: str) -> dict:
         return {"body": body, "created_at": when}
 
+    cases += [
+        ("`merge N` runs the checks that read documents itself while no run on the head has ended",
+         [asks_early("running"), asks_early("none"), asks_early("failed"), asks_early("passed"), asks_early("short"),
+          asks_early("running", landing=True)], [True, True, False, False, False, False]),
+        ("...what they found is a refusal for each, and a word on what CI will say",
+         [(kind, text[:44]) for kind, text in early_lines(["check_suites.py fails: a.cpp: an `#include`"], "the head commit abc1234")],
+         [("no", "on the head commit abc1234: check_suites.py "), ("note", "CI's `Documentation shape` runs the same che")]),
+        ("...ok when they pass, and a remark when the tree could not be checked out here",
+         [[(kind, text[:40]) for kind, text in early_lines([], "the head commit abc1234")],
+          [(kind, text[:40]) for kind, text in early_lines(["could not check out abc1234: no space"], "the head commit abc1234")]],
+         [[("ok", "on the head commit abc1234, the checks t")], [("note", "the checks that read documents were not ")]]),
+        ("of a check that failed, the first line with FAIL says why",
+         telling_lines("  ok    a\n  FAIL  AGENTS.md: a row is gone\n  FAIL  another\ncheck_docs: 2 failure(s)\n"),
+         ["FAIL  AGENTS.md: a row is gone"]),
+        ("...of one that lists what is wrong under a line NO, each of those",
+         telling_lines("  ok    a\n  NO    2 thing(s) wrong with where the suites are:\n        a.cpp: 6 `TEST(name) {`\n"
+                       "        a.cpp: an `#include`\n"), ["a.cpp: 6 `TEST(name) {`", "a.cpp: an `#include`"]),
+        ("...four of them at most, and how many more",
+         telling_lines("  NO    6 thing(s) wrong:\n" + "".join(f"        {i}.cpp: x\n" for i in range(6))),
+         ["0.cpp: x", "1.cpp: x", "2.cpp: x", "3.cpp: x", "and 2 more"]),
+        ("...and of any other its last line",
+         [telling_lines("Traceback\n  File x\nValueError: no\n"), telling_lines(""), telling_lines("NO  it is not so\n")],
+         [["ValueError: no"], ["no output"], ["NO  it is not so"]]),
+    ]
     on_655 = [wrote("Avocet: the claim is open.", "2026-12-01T20:19:10Z"),
               wrote("Lander: **this task is done on `main`.**\n\n#642 landed it.", "2026-12-01T20:20:21Z")]
     cases += [

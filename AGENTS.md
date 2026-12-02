@@ -363,6 +363,10 @@ At length: `docs/rules/done.md`.
   of them: run them here first and push when they pass, not to find out
   whether they do. `make -j2 all && make -j2 test` says in a few minutes
   what CI will say about the unit suites of the plain build.
+  **`python3 tools/ci/check_suites.py` and
+  `python3 tools/ci/check_docs.py --base origin/main` are what CI's
+  "Documentation shape" runs, in a second: run them before the last push.**
+  `merge N` runs them itself while no run on the head has ended.
   (`make xml-conformance` downloads the W3C suite the first time;
   `make diff-xml` needs `pip install lxml`; `make fuzz` needs the sanitizer
   build, and nothing else runs beside it, or beside a timing.)

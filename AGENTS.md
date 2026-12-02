@@ -363,6 +363,10 @@ At length: `docs/rules/done.md`.
   of them: run them here first and push when they pass, not to find out
   whether they do. `make -j2 all && make -j2 test` says in a few minutes
   what CI will say about the unit suites of the plain build.
+  **`python3 tools/ci/check_suites.py` and
+  `python3 tools/ci/check_docs.py --base origin/main` are what CI's
+  "Documentation shape" runs, in a second: run them before the last push.**
+  `merge N` runs them itself while no run on the head has ended.
   (`make xml-conformance` downloads the W3C suite the first time;
   `make diff-xml` needs `pip install lxml`; `make fuzz` needs the sanitizer
   build, and nothing else runs beside it, or beside a timing.)
@@ -637,8 +641,6 @@ was when the last watch ended.
 | **Non-transferred structuredClone buffers lose resizability** ([task](docs/tasks/642-non-transferred-clone-buffers-lose-resizability.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
-| | | | |
-| ~~**A built-in global is an own property of the global object since Phase 404**~~ **Done in Phase 657** ([phase](docs/phases/657-task-18-still-open-is-closed.md), [finding](docs/findings/657-task-18-still-open-was-already-fixed.md)) ([task](docs/tasks/a-built-in-global-is-an-own-property-of-the-global-object.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |

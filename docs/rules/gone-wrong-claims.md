@@ -83,6 +83,13 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `src/js/JsEval.cpp`, which #68 named, and `src/js/JsOps.cpp`, which #70
   named. Without those lines the other agents work as if the pull request
   were not there.
+  **A claim in other words was called none.** #517's text had the three
+  lines, and its third read `Phase and finding: this pull request`. On 2
+  December `claim 517` and `merge 517` said its text "does not begin with
+  the Task: and Files: lines and the line of its numbers", which named no
+  line and was untrue of two. That third line is read as the pull
+  request's own number now, and a text that lacks a line is told which
+  (`gh pr edit N --body-file FILE` mends a text, with no push).
 - **A claim nobody holds.** #66 had the task #67 has since merged, and stood
   open for almost 28 hours, until another agent was asked to close it. It
   was opened from #62's branch 75 seconds after #62 was merged, late on 16

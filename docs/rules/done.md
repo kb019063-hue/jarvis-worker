@@ -125,3 +125,18 @@ says how a new entry is added.
   or your pull request is documents alone, it runs those checks itself on
   the tree that would be merged, in seconds, and says "ready" ("A line of
   README.md cost 28 minutes", below).
+- **The two checks of "Documentation shape" run in the sandbox, in a
+  second.** On 1 December 2026 #653 was finished at 21:27 UTC: pushed,
+  `WIP:` off, made ready, in half a minute. Its suite's file had six
+  `TEST(` and four `#include` lines, which `tests/suites/README.md` forbids
+  and `make test` does not mind: every `TEST` puts itself into the list.
+  "Documentation shape" failed on it at 21:32. No watch was on, nothing
+  came from its agent after that, neither a push nor a comment, and the
+  pull request stood finished and red for 25 hours, until the next watch
+  read it and sent it back. The list of checks named the `make` targets, and neither
+  `python3 tools/ci/check_suites.py` nor
+  `python3 tools/ci/check_docs.py --base origin/main`. AGENTS.md names them
+  now, and `python3 tools/ci/check_pr.py merge N` runs them itself, on the tree the
+  merge would make, whenever no run on the head has ended yet: asked right
+  after the last push, it says in a quarter of a minute what CI says in
+  five.

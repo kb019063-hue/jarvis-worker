@@ -102,13 +102,74 @@ and **114/114 cross-origin checks**; the final standalone suite passes
 preservation had been removed too broadly, splitting Arabic around a space.
 Strict per-character rematching is now limited to families/lists with subset
 ranges; unrestricted RTL behavior and the baseline assertions are preserved.
-No expectation was weakened. Final browser/differential/render gates,
-canonical sanitizer, isolated fuzz and controlled cost measurements remain
-pending; do not read plain green as those gates having completed. Full local
-`make asan`, `make asan-unit` and `make deep` are prohibited; CI owns the
-full sanitizer/deep run before landing. Generated dependencies, corpora,
-binaries and logs stay in ignored build paths. No scoreboard expectations,
-floors, metrics or README suite count are changed.
+No expectation was weakened. The canonical prescribed own-suite sanitizer
+command, run alone after pushing, also passes **2,632 checks**, with no
+ASan/UBSan report. The browser/differential/render gates on that same engine
+implementation completed:
+
+| Gate | Result |
+| --- | --- |
+| `make conformance` | **1,973/1,973** |
+| `make js-conformance` | **1,153/1,158**, existing floor, 0 crashes/timeouts |
+| `make dom-conformance` | **678/678** |
+| `make url-conformance` | **1,188/1,188** |
+| `make xml-conformance` | **1,718/1,718**, 261 canonical forms |
+| `make wpt` | **9,570/9,824**, 254 listed failures, **0 unlisted** |
+| `make diff-trees` | **6,000/6,000** equal corrected parse5 across four modes |
+| `make diff-xml` | 4,000 documents, **0 differences** on oracle agreement; **3,000/3,000** round trips |
+| `python3 tools/conformance/render_check.py --binary build/litebird` | **73/74**, one recorded AVIF failure; all 74 accounted for |
+| `python3 tools/conformance/diff_render.py --before build/litebird-before-656 --after build/litebird` | **74 pages, 0 changed pixels**, tolerance 0 |
+| `python3 tests/font/656-check-range-render.py --binary build/litebird` | **8/8**, known advances/ink; saved base **1/8** |
+
+Logs: ignored `build/656-final-*.log`, `656-test-rtl-fixed.log`,
+`656-suite-expanded.log`, `656-asan-suite.log`, `656-render-*.log`.
+`make -j1 fuzz` also completed **alone**, successfully (`656-fuzz.log`):
+400 parser mutations; 400 layout/render/image runs; 1,927 XML round-trip
+inputs and 600 XML mutations; 2,400 JPEG/GIF/WebP/SVG cases; 5,009 color
+inputs; Brotli's 53 valid, 49 bomb-cap, 6 invalid and 2,000 mutations.
+**Zero findings/crashes.** The first three use the sanitizer CLI; the stock
+make target's media/color/Brotli helper binaries use the normal build.
+This is bounded mutation evidence, not a proof of hostile-input safety.
+The focused ASan/UBSan suite additionally exercises the font-specific range
+boundaries and twelve subsets across cache eviction.
+
+Full local `make asan`, `make asan-unit` and `make deep` are prohibited;
+CI owns the full sanitizer/deep run before landing. Generated dependencies,
+corpora, binaries and logs stay in ignored build paths. No scoreboard
+expectations, floors, metrics or README suite count are changed.
+
+## Cost
+
+Measured **alone** on engine `0ca66d2` against the saved `d95055e` base,
+using the existing Phase 652 native-clock/`wait4` harness unchanged:
+
+```sh
+python3 tests/font/652-measure-font-cost.py --before build/litebird-before-656 --after build/litebird
+```
+
+`build/656-cost.log`: one warmup then **11** rotating repetitions per
+binary/workload. The control is an identical copy of base. These are complete
+process renders (200 text blocks, including startup, font loading, layout,
+rasterization and PNG output), not parser microbenchmarks. The unchanged
+system-font and SFNT cases must have identical RGBA output on all three
+binaries. The harness's additional WOFF timing is current-only even though
+this phase's base already supports WOFF; it is **not** a before/after claim.
+
+| Workload | Base ms / peak RSS KiB | Copy of base | Current |
+| --- | ---: | ---: | ---: |
+| System font | 44.740 / 26,128 | 44.533 / 26,076 | 45.890 / 25,692 |
+| Ahem SFNT | 37.236 / 26,028 | 36.945 / 26,012 | 37.784 / 25,576 |
+| Ahem WOFF (current only) | — | — | 34.861 / 25,444 |
+
+This run shows **+2.6% / +1.5%** wall time on the unchanged workloads;
+the identical-base control is **−0.5% / −0.8%**. These are small whole-process
+changes, not a speed gain, and no meaningful memory reduction is claimed
+from sub-MiB RSS differences. Shared ownership has a real per-shaped-glyph
+storage/reference-count cost; this test does not characterize very long
+retained glyph arrays or large-font memory. Registry cache ownership remains
+capped at eight loaded faces, while returned shaped arrays retain the fonts
+they need until released. Binary size **16,302,272 → 16,318,240 bytes**,
+**+15,968 bytes** (~0.098%). No production code changed after these measurements.
 
 ## Still open
 

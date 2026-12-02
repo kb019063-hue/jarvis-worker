@@ -19,7 +19,10 @@ The eight-entry loaded-family cache now uses shared font owners so an emitted
 shaped glyph remains valid across cache eviction. The wider fallback/cache
 model, repeated failed-source fetches, font-loading lifecycle and bounded
 list-resolution-cache design are separate remaining concerns, not completion
-claims made by the unicode-range fix.
+claims made by the unicode-range fix. The legacy codepoint glyph-cache key
+packs only 13 family-id bits; general list-id expansion should give it full
+identity rather than rely on that limit, and the shaped-glyph cache's folded
+face-pointer identity also deserves independent collision tests.
 
 ## Files
 

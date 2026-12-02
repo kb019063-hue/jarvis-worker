@@ -75,12 +75,15 @@ black ink extent and **1,200-pixel** area come from the independent metrics
 and unchanged Ahem outlines. This is not an external-browser screenshot
 oracle. The same script scores **1/8 on the saved base, 8/8 after**.
 
-`tests/suites/656-unicode-range-webfonts.cpp` passes **226 checks** alone:
+`tests/suites/656-unicode-range-webfonts.cpp` passes **2,632 checks** alone:
 parser syntax/semantic boundaries, transactional descriptor precedence,
 normalized union, independent advances/cmap, lazy fetch counters, overlap,
 source/cmap failure within a composite, next-family fallback, no unrelated
 metric/paint fetch, weight isolation, face ownership across eviction and
-actual CSS layout width (XYXY = 120px).
+actual CSS layout width (XYXY = 120px). Includes 600 seeded valid/invalid
+interval pairs, supplementary-range boundary fetch counters, and Hebrew
+Alef/Bet mapped independently to Ahem glyphs to catch RTL range bypass
+(20px text advances 40 + 20 = 60px).
 
 ```sh
 python3 -m pip install --target build/656-python-deps fonttools==4.69.1 lxml
@@ -93,9 +96,15 @@ make -j2 asan-suite SUITE=tests/suites/656-unicode-range-webfonts.cpp
 
 ## Final gates and cost
 
-Pending: final full plain/browser/differential/render gates, canonical
-sanitizer, isolated fuzz and base/copy-of-base/current cost measurement.
-Do not read standalone green as those gates having completed. Full local
+Implementation `0ca66d2`: `make -j1 test` passes **675/675 engine suites**
+and **114/114 cross-origin checks**; the final standalone suite passes
+**2,632 checks**. The first broad run found the old RTL fallback-run
+preservation had been removed too broadly, splitting Arabic around a space.
+Strict per-character rematching is now limited to families/lists with subset
+ranges; unrestricted RTL behavior and the baseline assertions are preserved.
+No expectation was weakened. Final browser/differential/render gates,
+canonical sanitizer, isolated fuzz and controlled cost measurements remain
+pending; do not read plain green as those gates having completed. Full local
 `make asan`, `make asan-unit` and `make deep` are prohibited; CI owns the
 full sanitizer/deep run before landing. Generated dependencies, corpora,
 binaries and logs stay in ignored build paths. No scoreboard expectations,

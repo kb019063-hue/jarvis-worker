@@ -55,3 +55,30 @@ workload, retaining logs/artifacts only in `build/`. It compiles the tiny
 `wait4` peak RSS; this avoids inheriting Python's PNG-buffer memory as an RSS
 floor and does not require GNU time. These are not external browser
 screenshot comparisons.
+
+## Phase 656 — independent unicode-range face-selection fixtures
+
+`656-make-range-fixtures.py` uses fontTools **4.69.1** to derive three fonts
+from the same public-domain/CC0 Ahem source described above. At 20px their
+advances are **20px** (`656-narrow.ttf`), **40px** (`656-wide.ttf`) and **60px**
+(`656-missing.ttf`); the last font's cmap has **no X**. Their solid square
+outlines are unchanged. Hebrew Alef/Bet are mapped to the X/Y glyphs for RTL
+range-selection tests. `656-range-oracle.json` records independent readback
+metrics/cmap, sizes and hashes. Timestamp recalculation is disabled and
+repeated generation is byte-identical.
+
+```sh
+python3 -m pip install --target build/656-python-deps fonttools==4.69.1
+PYTHONPATH=build/656-python-deps python3 tests/font/656-make-range-fixtures.py
+make suite SUITE=tests/suites/656-unicode-range-webfonts.cpp
+python3 tests/font/656-check-range-render.py --binary build/litebird
+```
+
+The real CLI checker is **1/8 on the saved base → 8/8 after**. It independently
+reads PNG pixels, measuring the ink extent and 1,200 black pixels of three
+20px Ahem glyphs. Three glyphs are intentional: with only two, an incorrect
+second advance would not move visible ink. Single/wildcard/interval ranges,
+overlap order, cmap holes, no-match, descriptor precedence and next-family
+fallback are covered. No external browser screenshot parity is claimed.
+CSS Fonts 4 and pinned upstream WPT cases supply the matching contract;
+see [Phase 656](../../docs/phases/656-unicode-range-webfonts.md).

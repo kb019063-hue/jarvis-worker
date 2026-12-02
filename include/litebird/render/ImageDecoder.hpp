@@ -1,5 +1,7 @@
 #pragma once
 
+#include "litebird/render/AnimatedImage.hpp"
+
 #include "litebird/common/Color.hpp"
 #include "litebird/render/RasterBudget.hpp"
 #include <cstddef>
@@ -43,6 +45,11 @@ class ImageDecoder {
 public:
     static std::shared_ptr<ImageData> decode(const std::vector<uint8_t>& data, std::string_view content_type = {});
     static std::shared_ptr<ImageData> decode_bytes(const uint8_t* data, size_t size, std::string_view content_type = {});
+    /// The animation an image carries, or nullptr: today only a multi-frame
+    /// GIF answers. The returned AnimatedImage keeps the composited canvas of
+    /// every frame; the caller keeps painting `decode_bytes`' answer (the
+    /// first frame) when this is nullptr, which is every still image.
+    static std::shared_ptr<AnimatedImage> decode_animation(const uint8_t* data, size_t size, std::string_view content_type = {});
     static std::shared_ptr<ImageData> decode_file(const std::string& path);
     static std::shared_ptr<ImageData> decode_data_uri(std::string_view data_uri);
 
@@ -74,5 +81,10 @@ class Element;
 /// pixels the layout pass paints, and it must not decode them a second time
 /// under different rules.
 std::shared_ptr<ImageData> load_image_for_element(const Element& element);
+/// The same load, answering the URL's animation (a multi-frame GIF) beside
+/// the pixels; `out_animation` may be null, and is set to nullptr when the
+/// image is still.
+std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& element,
+                                                                std::shared_ptr<AnimatedImage>* out_animation);
 
 } // namespace litebird

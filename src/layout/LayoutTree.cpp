@@ -3,6 +3,7 @@
 #include "litebird/dom/FormState.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/net/DataUrl.hpp"
 #include "litebird/net/ResourceLoader.hpp"
 #include "litebird/render/BitmapRenderer.hpp"
 #include "litebird/render/Canvas2D.hpp"
@@ -444,7 +445,8 @@ void populate_special_element_box(
     const std::string& tag = element->tag_name();
     if (tag == "img") {
         box->box_type = BoxType::ImageNode;
-        std::shared_ptr<ImageData> img_data = load_image_for_element(*element);
+        std::shared_ptr<AnimatedImage> animation;
+        std::shared_ptr<ImageData> img_data = load_image_and_animation_for_element(*element, &animation);
         float resolved_w = box->style->width;
         float resolved_h = box->style->height;
 
@@ -473,6 +475,10 @@ void populate_special_element_box(
             box->style = pool.intern(std::move(updated));
         }
         box->image = img_data;
+        // The animation belongs to the element (and shares through the
+        // document cache); the box reads it through its node at paint time,
+        // so a rebuild finds the same clock instead of restarting it.
+        element->set_image_animation(animation);
     } else if (tag == "canvas") {
         box->box_type = BoxType::ImageNode;
         auto ctx = element->get_or_create_canvas_context_2d();
@@ -649,11 +655,38 @@ void split_inline_box_around_blocks(
 } // namespace
 
 std::shared_ptr<ImageData> load_image_for_element(const Element& element) {
+    return load_image_and_animation_for_element(element, nullptr);
+}
+
+std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& element,
+                                                                std::shared_ptr<AnimatedImage>* out_animation) {
+    if (out_animation) *out_animation = nullptr;
     const std::string src(trim_ascii_sv(element.get_attribute("src")));
     if (src.empty()) return nullptr;
 
     if (starts_with_data_scheme(src)) {
-        return ImageDecoder::decode_data_uri(src);
+        MimeType mime;
+        std::string body;
+        if (!process_data_url(src, mime, body)) return nullptr;
+        const uint8_t* data = reinterpret_cast<const uint8_t*>(body.data());
+        // A data URI is its own bytes and its own cache key — the URI is
+        // immutable, so the animation can be shared like a fetched one, and
+        // a rebuild must find the same AnimatedImage: a fresh decode would
+        // restart the clock on every rebuild.
+        if (std::shared_ptr<Document> doc = element.owner_document()) {
+            if (out_animation) {
+                bool animation_cached = false;
+                *out_animation = doc->find_cached_animation(src, animation_cached);
+                if (!animation_cached) {
+                    *out_animation = ImageDecoder::decode_animation(data, body.size(), mime.essence());
+                    if (*out_animation) doc->store_cached_animation(src, *out_animation);
+                }
+            }
+        } else if (out_animation) {
+            // No document to share through: the animation is this img's own.
+            *out_animation = ImageDecoder::decode_animation(data, body.size(), mime.essence());
+        }
+        return ImageDecoder::decode_bytes(data, body.size(), mime.essence());
     }
 
     std::shared_ptr<Document> doc = element.owner_document();
@@ -687,11 +720,19 @@ std::shared_ptr<ImageData> load_image_for_element(const Element& element) {
     ResourceResponse resp = ResourceLoader::load_for_page(src, ctx);
     std::shared_ptr<ImageData> decoded = nullptr;
     if (resp.success && !resp.body.empty()) {
-        decoded = ImageDecoder::decode_bytes(
-            reinterpret_cast<const uint8_t*>(resp.body.data()),
-            resp.body.size(),
-            resp.content_type
-        );
+        const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());
+        decoded = ImageDecoder::decode_bytes(body_data, resp.body.size(), resp.content_type);
+        if (out_animation) {
+            // The animation of the URL's own bytes, cached beside the pixels:
+            // two `<img>` of one URL share one AnimatedImage and animate in
+            // phase, as one download does.
+            bool animation_cached = false;
+            *out_animation = doc ? doc->find_cached_animation(resolved, animation_cached) : nullptr;
+            if (!animation_cached) {
+                *out_animation = ImageDecoder::decode_animation(body_data, resp.body.size(), resp.content_type);
+                if (doc && *out_animation) doc->store_cached_animation(resolved, *out_animation);
+            }
+        }
         // Whether these pixels may be read back by a script is decided here,
         // once, and carried on the element: a fetch that was not
         // CORS-same-origin taints any canvas it is drawn on (§4.12.5.1), and

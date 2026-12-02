@@ -265,7 +265,11 @@ LOT_RE = re.compile(r"^\w+: (?:\*\*)?(?:the last )?lot of ")
 # start in the same minute cannot take the same one, which the next free
 # pair of `tools/next_ids.py` let them do: in one hour of that morning four
 # pull requests of twelve had to be renumbered after they were finished.
-OWN_NUMBER_RE = re.compile(r"^Phase and finding:\s*(?:this|the) pull request'?s?(?: own)? number\b", re.IGNORECASE)
+# "Phase and finding: this pull request", in #517, is the same claim with one
+# word less. On 2 December 2026 it was called no claim: the text "does not
+# begin with the Task: and Files: lines and the line of its numbers", of a
+# text that had all three, and nothing said which line was meant.
+OWN_NUMBER_RE = re.compile(r"^Phase and finding:\s*(?:this|the) pull request(?:'?s?(?: own)? number\b|[\s.]*$)", re.IGNORECASE)
 OWN_NUMBER_WRITTEN_RE = re.compile(r"^Phase and finding:\s*#?(\d+)\b", re.IGNORECASE)
 # The label that starts every job of CI on a pull request when it is taken
 # off (.github/workflows/ci.yml). Until 25 November 2026 it was also what
@@ -404,10 +408,25 @@ def claim_of(pr: dict) -> dict:
         "agent": agent,
         "files": named | changed,       # what it says it will change, and what it has changed
         "has_claim_lines": task is not None and has_files_line and (numbers is not None or own_number or no_numbers),
+        # Which of the three its first lines have not, by name: "no claim" told
+        # #517 nothing, whose third line alone was not read.
+        "lacks": [name for name, there in (("`Task:`", task is not None), ("`Files:`", has_files_line),
+                                           (f"`Phase and finding: {pr['number']}`", numbers is not None or own_number or no_numbers))
+                  if not there],
         "phase": phase,
         "finding": finding,
         "head": pr.get("headRefOid", ""),
     }
+
+
+def lacking(claim: dict) -> str:
+    """Which of the three lines a text that is no claim has not, for the end
+    of the line that says so."""
+    lacks = claim.get("lacks") or []
+    if not lacks:
+        return ""
+    return (f": among its first 16 lines there is no line {' and none '.join(lacks)}. "
+            f"`gh pr edit {claim['number']} --body-file FILE` mends it, with no push")
 
 
 def claims_nothing(name: str) -> bool:
@@ -913,7 +932,7 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
     problems: list[tuple[bool, str]] = []
     if not claim["has_claim_lines"]:
         problems.append((True, "its text does not begin with the Task: and Files: lines and the line of its numbers "
-                               "(`Phase and finding: this pull request's number`)"))
+                               "(`Phase and finding: this pull request's number`)" + lacking(claim)))
     if claim["has_claim_lines"] and not claim.get("agent"):
         problems.append((False, "no `Agent:` line: give yourself a name and put it under the three lines "
                                 "(AGENTS.md, \"Working together\")"))
@@ -2628,7 +2647,7 @@ def check_merge(number: int, landing: bool = False) -> int:
     main = on_main()
     if not claim["has_claim_lines"]:
         report.no("the text does not begin with the Task: and Files: lines and the line of its numbers "
-                  "(`Phase and finding: this pull request's number`)")
+                  "(`Phase and finding: this pull request's number`)" + lacking(claim))
     for problem in others_rows(number, head, main_sha):
         report.no(problem)
     for kind, mine in (("Phase", claim["phase"]), ("finding", claim["finding"])):
@@ -2951,6 +2970,20 @@ def self_test() -> int:
              claim_of({"number": 633, "title": "WIP: a change", "files": [],
                        "body": "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 633 (this pull request's number)\nAgent: Tern\n"}),)],
          [(True, 633, 633, ["src/a.cpp"])]),
+        ("...and when it says `this pull request` and no more (#517)",
+         [(c["has_claim_lines"], c["phase"], c["lacks"]) for c in (
+             claim_of({"number": 517, "title": "WIP: a change", "files": [],
+                       "body": "Task: a row\n\nWords.\n\nFiles: `src/a.cpp`\nPhase and finding: this pull request\nAgent: Siskin\n"}),
+             claim_of({"number": 517, "title": "WIP: a change", "files": [],
+                       "body": "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: this pull request is the third\n"}))],
+         [(True, 517, []), (False, None, ["`Phase and finding: 517`"])]),
+        ("a text that is no claim is told which of the three lines it has not",
+         [lacking(claim_of({"number": 517, "title": "WIP: a change", "files": [], "body": body})) for body in (
+             "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 517\n", "Task: a row\nPhase and finding: the next one\n", "Words.\n")],
+         ["", ": among its first 16 lines there is no line `Files:` and none `Phase and finding: 517`. "
+              "`gh pr edit 517 --body-file FILE` mends it, with no push",
+          ": among its first 16 lines there is no line `Task:` and none `Files:` and none `Phase and finding: 517`. "
+          "`gh pr edit 517 --body-file FILE` mends it, with no push"]),
         ("...and no claim line when it is another number",
          claim_of({"number": 632, "title": "WIP: a change", "files": [],
                    "body": "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 628\nAgent: Heron\n"})["has_claim_lines"], False),

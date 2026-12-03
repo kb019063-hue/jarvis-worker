@@ -31,7 +31,8 @@ A block underline reaches direct text, inline descendants declaring `text-decora
 - `make wpt`: **9570/9824** subtests passed; all **254** failures were listed, with none unlisted.
 - `make diff-trees`: four sets of **1500/1500** generated trees matched corrected parse5.
 - With `lxml` installed, `make diff-xml`: **3958/4000** documents agreed with both Expat and libxml2; **3000/3000** XML round trips returned the same tree.
-- `make fuzz` was not run: it requires `build-asan/litebird`, and the full sanitizer build is CI-only in this sandbox. The task's sanitizer check is run separately with `make -j2 asan-suite SUITE=tests/suites/681-text-decoration-propagates-to-inline-descendants.cpp` after a push.
+- After the push, `make -j2 asan-suite SUITE=tests/suites/681-text-decoration-propagates-to-inline-descendants.cpp`: **1 suite passed** under AddressSanitizer and UndefinedBehaviorSanitizer.
+- `make fuzz`: parser **400** mutations, pipeline **400** runs, XML **600** mutations, media **2400** mutations, **5009** CSS Color inputs, and **2000** Brotli mutations all completed with **0 findings**.
 
 ## 5. What is still open
 

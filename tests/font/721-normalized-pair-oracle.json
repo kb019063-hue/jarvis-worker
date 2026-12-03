@@ -928,6 +928,19 @@
         "1FFA": 60,
         "1FFC": 60
       }
+    },
+    "literal": {
+      "path": "721-literal.ttf",
+      "sha256": "ce4538a91b3a9f301d794770075e6aece21e86320ab134c5f34b99f41c2f8595",
+      "sentinel": 40.0,
+      "cmap": {
+        "20": 3,
+        "41": 59,
+        "51": 59,
+        "58": 58,
+        "341": 278,
+        "C1": 60
+      }
     }
   },
   "pairs": [
@@ -6762,6 +6775,8 @@
       "name": "named-ordinary",
       "mode": "named",
       "text": "XXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         88,
         88
@@ -6800,6 +6815,8 @@
       "name": "named-direct",
       "mode": "named",
       "text": "ÁXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         193
       ],
@@ -6837,6 +6854,8 @@
       "name": "named-mark-singleton",
       "mode": "named",
       "text": "ÁXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         193
       ],
@@ -6874,6 +6893,8 @@
       "name": "named-grave-singleton",
       "mode": "named",
       "text": "ÀXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         192
       ],
@@ -6911,6 +6932,8 @@
       "name": "named-base-singleton",
       "mode": "named",
       "text": "ǺXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         506
       ],
@@ -6948,6 +6971,8 @@
       "name": "named-both-singletons",
       "mode": "named",
       "text": "ǺXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         506
       ],
@@ -6985,6 +7010,8 @@
       "name": "named-reordering",
       "mode": "named",
       "text": "ẬXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         7852
       ],
@@ -7022,6 +7049,8 @@
       "name": "named-greek-singleton",
       "mode": "named",
       "text": "ᾴXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         8116
       ],
@@ -7059,6 +7088,8 @@
       "name": "named-direct-nested",
       "mode": "named",
       "text": "ǺXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         506
       ],
@@ -7096,6 +7127,8 @@
       "name": "installed-ordinary",
       "mode": "installed",
       "text": "XXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         88,
         88
@@ -7134,6 +7167,8 @@
       "name": "installed-direct",
       "mode": "installed",
       "text": "ÁXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         193
       ],
@@ -7171,6 +7206,8 @@
       "name": "installed-mark-singleton",
       "mode": "installed",
       "text": "ÁXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         193
       ],
@@ -7208,6 +7245,8 @@
       "name": "installed-grave-singleton",
       "mode": "installed",
       "text": "ÀXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         192
       ],
@@ -7245,6 +7284,8 @@
       "name": "installed-base-singleton",
       "mode": "installed",
       "text": "ǺXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         506
       ],
@@ -7282,6 +7323,8 @@
       "name": "installed-both-singletons",
       "mode": "installed",
       "text": "ǺXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         506
       ],
@@ -7319,6 +7362,8 @@
       "name": "installed-reordering",
       "mode": "installed",
       "text": "ẬXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         7852
       ],
@@ -7356,6 +7401,8 @@
       "name": "installed-greek-singleton",
       "mode": "installed",
       "text": "ᾴXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         8116
       ],
@@ -7393,6 +7440,8 @@
       "name": "installed-direct-nested",
       "mode": "installed",
       "text": "ǺXX",
+      "literal": false,
+      "canonical_range": false,
       "nfc": [
         506
       ],
@@ -7420,6 +7469,92 @@
           "x_offset": 0.0,
           "y_offset": 0.0,
           "cluster": 5
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100.0,
+      "black_area": 1200
+    },
+    {
+      "name": "named-literal-pair",
+      "mode": "named",
+      "text": "ÁXX",
+      "literal": true,
+      "canonical_range": false,
+      "nfc": [
+        193
+      ],
+      "rows": [
+        {
+          "font": "literal",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "literal",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1216
+    },
+    {
+      "name": "named-canonical-range",
+      "mode": "named",
+      "text": "ÁXX",
+      "literal": true,
+      "canonical_range": true,
+      "nfc": [
+        193
+      ],
+      "rows": [
+        {
+          "font": "literal",
+          "glyph": 60,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
         }
       ],
       "advance": 100.0,

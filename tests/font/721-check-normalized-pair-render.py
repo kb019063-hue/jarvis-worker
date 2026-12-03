@@ -26,16 +26,22 @@ def main():
     args=parser.parse_args()
     directory=ROOT/'build/721-render';directory.mkdir(parents=True,exist_ok=True)
     definitions=''
-    for label in ['base','composite']:
+    for label in ['base','composite','literal']:
         encoded=base64.b64encode((ROOT/f'tests/font/721-{label}.ttf').read_bytes()).decode()
         definitions+='@font-face{font-family:'+label+';src:url(data:font/ttf;base64,'+encoded+')}'
     passed=0
     for case in cases():
         name,text,expected=case["name"],case["text"],case["ink_extent"]
         families="base,composite" if case["mode"]=="named" else "base"
+        extra=''
+        if case.get('literal'):
+            families='base,literal,composite'
+            if case['canonical_range']:
+                encoded=base64.b64encode((ROOT/'tests/font/721-literal.ttf').read_bytes()).decode()
+                extra='@font-face{font-family:literal;src:url(data:font/ttf;base64,'+encoded+');unicode-range:U+00C1}'
         paths=[] if case["mode"]=="named" else [str(ROOT/"tests/font/721-composite.ttf")]
         html=directory/(name+'.html');png=directory/(name+'.png')
-        html.write_text('<!doctype html><meta charset=utf-8><style>body{margin:30px;background:white}'+definitions+
+        html.write_text('<!doctype html><meta charset=utf-8><style>body{margin:30px;background:white}'+definitions+extra+
                         'div{font:20px '+families+';line-height:60px;color:black}</style><div>'+text+'</div>')
         png.unlink(missing_ok=True)
         subprocess.run([str(Path(args.binary).resolve()),str(len(paths)),*paths,'--render-png',str(png),str(html)],capture_output=True,check=True,timeout=30)

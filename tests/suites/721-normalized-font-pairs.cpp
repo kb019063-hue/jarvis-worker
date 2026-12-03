@@ -4,7 +4,7 @@ TEST(normalized_font_pairs_select_and_emit_the_canonical_glyph) {
     auto require=[&](bool yes){++checks;if(!yes)std::cerr<<"normalized pair check "<<checks<<" failed\n";assert(yes);};
     auto equal=[&](float a,float b){require(std::fabs(a-b)<0.01f);};
     auto read=[](const std::string& path){std::ifstream f(path,std::ios::binary|std::ios::ate);assert(f);auto n=f.tellg();assert(n>0);std::vector<uint8_t>b(static_cast<std::size_t>(n));f.seekg(0);f.read(reinterpret_cast<char*>(b.data()),n);assert(f);return b;};
-    auto base=read("tests/font/721-base.ttf"),composite=read("tests/font/721-composite.ttf");
+    auto base=read("tests/font/721-base.ttf"),composite=read("tests/font/721-composite.ttf"),literal_font=read("tests/font/721-literal.ttf");
     auto bytes=read("tests/font/721-normalized-pair-oracle.json");auto oracle=Json::parse(std::string(bytes.begin(),bytes.end()));
     auto utf8=[](uint32_t cp){std::string out;if(cp<0x80)out+=char(cp);else if(cp<0x800){out+=char(0xc0|(cp>>6));out+=char(0x80|(cp&63));}else if(cp<0x10000){out+=char(0xe0|(cp>>12));out+=char(0x80|((cp>>6)&63));out+=char(0x80|(cp&63));}else{out+=char(0xf0|(cp>>18));out+=char(0x80|((cp>>12)&63));out+=char(0x80|((cp>>6)&63));out+=char(0x80|(cp&63));}return out;};
     FontRenderer& fr=FontRenderer::instance();
@@ -16,10 +16,13 @@ TEST(normalized_font_pairs_select_and_emit_the_canonical_glyph) {
     for(const auto& c:cases.array_elements()){
         const bool installed=c.get_property("mode").to_string()=="installed";
         fr.clear_webfonts();fr.set_fallbacks(installed?std::vector<std::string>{"tests/font/721-composite.ttf"}:std::vector<std::string>{});
-        int base_loads=0,composite_loads=0;
+        int base_loads=0,composite_loads=0,literal_loads=0;
+        const bool literal=c.get_property("literal").is_truthy();
         fr.register_webfont("Base721",{[&]{++base_loads;return base;}});
         if(!installed)fr.register_webfont("Composite721",{[&]{++composite_loads;return composite;}});
-        const std::string families=installed?"Base721":"Base721,Composite721";
+        if(literal)fr.register_webfont("Literal721",{[&]{++literal_loads;return literal_font;}},400,400,false,
+            c.get_property("canonical_range").is_truthy()?std::vector<std::pair<uint32_t,uint32_t>>{{0xc1,0xc1}}:std::vector<std::pair<uint32_t,uint32_t>>{{0,0x10ffff}});
+        const std::string families=installed?"Base721":literal?"Base721,Literal721,Composite721":"Base721,Composite721";
         const auto text=c.get_property("text").to_string();auto actual=fr.shape_text(text,20,400,families,false);auto rows=c.get_property("rows");
         std::cerr<<"normalized case "<<c.get_property("name").to_string()<<"\n";
         require(actual.size()==rows.array_elements().size());
@@ -30,7 +33,8 @@ TEST(normalized_font_pairs_select_and_emit_the_canonical_glyph) {
             equal(g.face->glyph_advance('Q',20),oracle.get_property("fonts").get_property(row.get_property("font").to_string()).get_property("sentinel").to_number());
         }
         equal(fr.measure_text(text,20,400,families),c.get_property("advance").to_number());require(base_loads==1);
-        require(composite_loads==(!installed&&c.get_property("name").to_string()!="named-ordinary"?1:0));
+        require(composite_loads==(!installed&&!literal&&c.get_property("name").to_string()!="named-ordinary"?1:0));
+        require(literal_loads==(literal?1:0));
         fr.clear_webfonts();fr.set_fallbacks({});
         for(const auto& g:actual){require(bool(g.face_owner));equal(fr.get_glyph_shaped(g,20,400).advance,g.advance);}
     }

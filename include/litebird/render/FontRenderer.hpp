@@ -1004,6 +1004,8 @@ private:
     /// asked for and the face that answered is upright: the caller is to shear
     /// it. Reported rather than assumed, because "the family had no italic" and
     /// "the family's italic is the one we got" both answer with a face.
+    // canonical_match reports that only the range-eligible canonical single
+    // character matched; its glyph must be used instead of literal input.
     const TrueTypeFont* family_face(int family_id, int weight, bool bold, bool italic = false,
                                     bool* synthetic_oblique = nullptr,
                                     uint32_t codepoint = 0x20, bool require_glyph = false,

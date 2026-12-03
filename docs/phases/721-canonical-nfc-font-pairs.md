@@ -51,11 +51,11 @@ discovery limits. No new script or emoji presentation policy is introduced.
 
 ## Independent evidence and reproduction
 
-`721-{base,composite}.ttf` derive from the attributed public-domain/CC0 Ahem.
+`721-{base,composite,literal}.ttf` derive from the attributed public-domain/CC0 Ahem.
 The generator uses fontTools **4.69.1**, Python Unicode **14.0.0** NFD/NFC
 and uharfbuzz **0.52.0 / HarfBuzz 12.1.0**. It records actual cmap/metrics,
 versions and hashes, plus **1165 enumerated canonical two-scalar spellings**
-of single characters and 18 explicit named/installed expected-run cases.
+of single characters and 20 explicit named/installed expected-run cases.
 The inventory comes from Python's independent canonical decompositions,
 singleton alternatives and reordering candidates, not the engine's tables.
 It is not claimed to enumerate every Unicode 17 matching unit.
@@ -67,8 +67,12 @@ runs, **not CSS family fallback**. In particular, running HarfBuzz directly
 on `A + U+0341` in a composite-only font can leave .notdef glyphs; such raw
 font-aware normalization is not this CSS branch's oracle. Original literal-
 pair shaping remains covered by earlier font suites and CLI regressions.
-Known 20px square outlines and 20/60px face sentinels distinguish the chosen
-face. Real CLI checks use the independent PNG reader's ink extent/black area,
+A literal-alias font deliberately omits the canonical combining mark but
+contains the original mark and NFC glyph. With an unrestricted range its
+original two glyphs must survive; with a composite-only range the single NFC
+glyph must be used. This catches confusing raw cmap presence with eligibility.
+Known 20px square outlines, a positioned 4px mark, and 20/40/60px face
+sentinels distinguish the chosen face. Real CLI checks use the independent PNG reader's ink extent/black area,
 not browser screenshot parity.
 
 The fixture host uses existing public objects to configure base-only primary
@@ -96,13 +100,15 @@ make -j2 asan-suite SUITE=tests/suites/721-normalized-font-pairs.cpp
 python3 tests/font/721-measure-normalized-pair-cost.py --before build/721-cli-before --reps 31
 ```
 
-Baseline `a284d0f1` / main `bf9005ce`: **6/18** configured CLI cases pass;
+Baseline `a284d0f1` / main `bf9005ce`: **7/20** configured CLI cases pass;
 the standalone suite fails on the first singleton-mark equivalent.
 The suite also checks style/weight before coverage, original versus NFC
 unicode-range eligibility, lazy fetches, owners after registry reset,
 compatibility/exclusion/multi-scalar negatives, larger-cluster/join-context
 exclusions, nominal APIs, synthetic italic, original byte clusters and actual
-CSS layout. Final checks and controlled costs follow when run.
+CSS layout. The normal suite now passes **8910 checks**, including all
+**1165** enumerated canonical pairs; configured real CLI improves
+**7/20 → 20/20**. Sanitizers, regressions and controlled costs follow when run.
 
 ## Still open
 

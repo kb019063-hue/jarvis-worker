@@ -26,6 +26,7 @@ No compatibility normalization or broader segmentation is introduced.
 checks**, including **1165** canonical pair spellings independently generated
 from Python Unicode 14 NFD/NFC, plus exact fontTools/HarfBuzz expected runs,
 style/range/lazy/ownership/byte-cluster/layout checks and negative controls.
+The same **8910 checks pass under canonical ASan/UBSan**, with no report.
 `python3 tests/font/721-build-cli-fixture.py` then
 `python3 tests/font/721-check-normalized-pair-render.py` improves configured
 real CLI ink/area **7/20 → 20/20**. HarfBuzz shapes the independently computed

@@ -108,7 +108,26 @@ compatibility/exclusion/multi-scalar negatives, larger-cluster/join-context
 exclusions, nominal APIs, synthetic italic, original byte clusters and actual
 CSS layout. The normal suite now passes **8910 checks**, including all
 **1165** enumerated canonical pairs; configured real CLI improves
-**7/20 → 20/20**. Sanitizers, regressions and controlled costs follow when run.
+**7/20 → 20/20**. That baseline result was repeated against exact main
+`5bcce9f2` after merging it into this branch at `ac1a6316` (engine change
+`719b7964`, refined tests/representation contract `9978a6f5`). On that merged
+tree:
+
+- **8910 normal + 8910 canonical ASan/UBSan checks**, no sanitizer report.
+- Full plain **750/750 engine suites + 114 cross-origin checks**.
+- HTML **1973/1973**, JS **1153/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with 254 listed
+  failures and zero new. No expectation or floor changes.
+- Differential parse5 **6000** pages, zero corrected differences; XML
+  **4000** documents, zero differences where both references agree;
+  **3000** round trips unchanged.
+- Render assertions **73/75 + 2 recorded failures**, body-origin **41/41**,
+  Canvas PNG readback **45016/45016**.
+- Existing font CLI: Phase 661 **12/12**, Phase 669 **3/3**, Phase 684
+  **11/11**, Phase 686 **14/14**, Phase 707 **14/14**.
+
+Remaining pixel regression, isolated fuzzing and controlled costs follow
+when their runs end.
 
 ## Still open
 

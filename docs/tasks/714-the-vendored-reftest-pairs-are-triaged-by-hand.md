@@ -1,0 +1,70 @@
+# The vendored reftest pairs are triaged by hand
+
+**Reftest pairs from web-platform-tests, graded by pixel agreement since Phase
+714** ([phase](../phases/714-a-corpus-of-pages-nobody-here-wrote.md),
+[finding](../findings/714-the-engine-disagreed-with-itself-on-199-pairs.md)):
+`tools/reftests/vendor.py` pins 856 files of `css/css-color` and
+`css/css-backgrounds` at `d4717eda0cb8`, `tools/reftests/run_reftests.py` paints
+each test and each reference with the same binary and requires the pixels to agree
+(or to part, for `rel="mismatch"`), and `ledger.txt` records the 199 pairs that
+do not. 303 of 502 agree, in 44 seconds, with no network and no reference
+engine. Five of the failing families are read to a cause in the finding: the
+system-colour keywords that `@supports` accepts and `StyleResolver` drops (23),
+`hsl()` refusing to clamp (5), `background-clip`'s initial value clipping one
+pixel short (12), `background-origin` beside it (7), and PNG `iCCP` profiles
+ignored (4).
+
+**Still open:**
+
+- **144 pairs are named and unread.** `make reftests` prints 40 of them and
+  `--explain <test>` says what one pair paints; a fix is worth more than a
+  pattern here, because a `glob:` over a family forgives the pairs it does not
+  understand.
+- **Four `mismatch` pairs is too few.** `css/css-color` and `css/css-backgrounds`
+  contain only four, and they are the corpus's own negative controls; the
+  `discrimination` sample (100 of 120 non-partner couples paint apart) is the
+  substitute, and it is weaker. A set with more `rel="mismatch"` tests —
+  `css/css-masking`, `css/css-text-decor`, `html/rendering` — would strengthen
+  the oracle without touching the engine.
+- **Twenty-odd CSS areas are not vendored.** `css/css-borders`,
+  `css/css-display`, `css/css-flexbox`, `css/css-fonts`, `css/css-text`,
+  `css/css-ui` and the rest are the same shape of test; `vendor.py`'s `SETS` is a
+  list of two and each addition is a `make reftests-write` away. Fonts and text
+  are the areas where the shared-renderer argument is weakest, so they want a
+  look at which of their pairs depend on a downloaded font before they are added.
+- **`animations/`, `hidpi/`, `parsing/` and `crashtests/` are left where they
+  are** (see `tests/wpt-reftests/README.md` for each reason), which is four
+  questions the oracle cannot ask yet; `crashtests/` in particular wants no
+  reference at all and would be cheap.
+- **The `--render-png` contract has no unit suite.** The harness reports a page
+  it cannot decode or that is not a PNG at all, so a writer that starts emitting
+  something else fails loudly — but nothing pins that the *pixels* the writer
+  emits are the pixels the renderer painted, which is what Phase 704's
+  `tests/suites/704-*.cpp` did for `--dump-layout`. An 800×600 page costs
+  1.9 MB of stored deflate to write (`src/net/Deflate.cpp` does not beat "store"
+  at that size), which is also unpinned and worth a look on its own.
+- **Re-vendoring is manual.** `WPT_REF` is an environment default of `master`,
+  and `MANIFEST.txt` records the sha actually read; nothing asks whether the
+  pinned commit is the one the ledger was written against, so a re-vendor must
+  come with a re-write in the same pull request.
+
+## Files
+
+`tools/reftests/vendor.py`, `tools/reftests/pin.py`, `tools/reftests/run_reftests.py`,
+`tests/wpt-reftests/`, `Makefile`, `.github/workflows/ci.yml`
+
+## Described in
+
+`docs/phases/714-a-corpus-of-nobody-here-wrote.md`,
+`docs/findings/714-the-engine-disagreed-with-itself-on-199-pairs.md`,
+`tests/wpt-reftests/README.md`; CSS Color 4 §clamping and §deprecated system
+colours, CSS Backgrounds 3 §3.7 (the painting area), the PNG specification §4.8
+(`iCCP`), and the web-platform-tests reftest harness's own rule for
+`rel=match`.
+
+## Note
+
+`make reftests` needs only `build/litebird`. To look at one pair:
+`python3 tools/reftests/run_reftests.py --explain css-color/hsl-009.html`. To
+add an area: put it in `SETS` in `vendor.py`, run it, and re-write the ledger —
+the pin gate is what makes that the only way in.

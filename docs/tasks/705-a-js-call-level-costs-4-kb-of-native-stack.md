@@ -40,6 +40,27 @@ condition in C++ and a statement costs no JS level; only *depth* costs. A loop
 whose body recurses once per level fails at 2,300 levels, which is the same
 4 KB a level.
 
+**Measured on the next turn (Phase 715): the ceiling scales with the stack, so
+the budget is the binding constraint.** Running the same `d(n)` bisection under
+different `ulimit -s` values, in the shipped binary with no source change:
+
+| `ulimit -s` | deepest `d(n)` that does not throw |
+| ---: | ---: |
+| 8 MiB (default) | 1,750 |
+| 16 MiB | 3,750 |
+| 32 MiB | 4,750 |
+| 64 MiB | 4,750 (no further gain) |
+
+Two things follow. **The guard is not a fixed depth cap** — the same binary
+reaches 2.7× deeper on a bigger stack, so `stack_is_exhausted()` is doing its
+job and the ceiling is set by `limit - kStackReserveBytes`. And **the growth
+is not linear**: 8 → 16 MiB gains 2,000 levels, 16 → 32 MiB gains 1,000, and
+32 → 64 MiB gains none. The per-MiB rate falls from 219 to 234 to 148, so
+above ~4,700 levels a second constraint appears — `kMaxCallDepth` is 20,000 and
+the guard counts ~3.85 increments per JS level, which is ~5,200 levels, in the
+same neighbourhood. A fix that only enlarges the stack will therefore stop
+paying at about 4,750, and the rest has to come from bytes per level.
+
 **What a fix would be.** The three ways, in the order worth trying:
 1. **Fewer native units per level.** `evaluate`'s arms already tail-call into
    `eval_binary`/`eval_call`/`eval_conditional`, and `eval_call` is 696 B by
@@ -65,6 +86,18 @@ expression (`js_check_stack`), which row 63 lists as ~2% of a profile and
 frames are ~8× fatter, so its ceiling is proportionally lower — Phase 691's
 sibling work measured 4,055 B here and the same script's ASan ceiling would be
 about 230).
+
+**What this turn did and did not do.** It re-measured and it established the
+table above; it did **not** land a change, because the two candidates are not
+equivalent in risk. Raising `kStackBudgetBytes` alone cannot help — the budget
+is already the whole stack minus the reserve, and the table shows the process
+limit is what moves. Enlarging the script thread's stack needs the interpreter
+to run off the main thread (`pthread_attr_setstacksize`), which is a
+restructuring of every host that builds a `JsInterpreter` (`src/main.cpp`,
+`tests/test_suite.cpp`, the browser shell) and would change where every thread
+local in `StackLimit.hpp` and `Generator.hpp` is seeded. Cutting bytes per level
+means shrinking `eval_call` (696 B), `evaluate` (392 B) and `invoke_function`
+(392 B), which is a measured, incremental change with a suite per step.
 
 ## Files
 

@@ -16,3 +16,10 @@ matching scenarios against Node: 10/10 agree. This is an audit of existing
 behavior, not an engine fix, so the suite is green on the base; it does not
 claim a previously failing engine test. The task's remaining symbol-key
 representation limitation is unchanged.
+
+Validation: focused `make -j2 asan-suite
+SUITE=tests/suites/665-regexp-iterator-close.cpp` passed. Local `make test`
+passed 683 suites and 114 cross-origin checks; tree conformance 1973/1973,
+JS 1153/1158, DOM 678/678, URL 1188/1188, XML 1718/1718, WPT 9570/9824
+with no unlisted failures. `diff-trees`, `diff-xml`, fuzz, documentation,
+suite shape and number checks passed. Full sanitizer and deep jobs are CI's.

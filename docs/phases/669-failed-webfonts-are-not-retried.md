@@ -72,9 +72,41 @@ The canonical post-push own-suite ASan/UBSan target also passes all **213
 checks**, with no sanitizer report (engine `cdf929a`, harness `0514fed`).
 Logs: ignored `build/669-suite-red.log`, `669-suite.log` and
 `669-asan-suite.log`.
-Pending: full plain/conformance/differential/render; real-CLI HTTP count
-oracle; isolated fuzz; controlled base / identical-base-copy / current wall
-time, peak RSS and exact pixels.
+At test revision **8c0ce87**, the focused plain suite and canonical
+post-push own-suite ASan/UBSan repeat both pass **221 checks**, including
+those fresh supplementary-boundary guards, with no sanitizer report.
+Engine code is unchanged since `cdf929a`. Final logs:
+`build/669-suite-final.log`, `build/669-asan-suite-final.log`.
+
+| Local gate | Result |
+| --- | --- |
+| `make -j1 test` | **697/697** engine suites + **114/114** cross-origin checks |
+| `make conformance` | **1,973/1,973** |
+| `make js-conformance` | **1,153/1,158**, unchanged; 0 crashes/timeouts |
+| `make dom-conformance` | **678/678** |
+| `make url-conformance` | **1,188/1,188** |
+| `make xml-conformance` | **1,718/1,718**; 261 canonical forms |
+| `make wpt` | **9,570/9,824**, 254 listed failures, **0 unlisted** |
+| `make diff-trees` | **6,000/6,000** equal corrected parse5 across four modes |
+| `make diff-xml` | 4,000 documents, **0 disagreement** where independent oracles agree; **3,000/3,000** round trips |
+| `render_check.py --binary build/litebird` | **73/75**, known AVIF and RTL inline-atomic failures, all accounted for |
+| `diff_render.py --before build/litebird-before-669 --after build/litebird` | **75 pages, 0 differences**, tolerance 0 |
+| `661-check-list-render.py --binary build/litebird` | **12/12** independent known ink/area cases |
+| `669-check-failed-font-loading.py --binary build/litebird` | **3/3**, vs saved base **2/3** |
+
+The real-CLI loading oracle serves HTTP with `Cache-Control: no-store` so
+HTTP caching cannot conceal font-renderer retries. On `XYX` with a failed
+404+invalid pair then a valid named fallback, base requests **each failing
+source 11 times**, current **once**. The good font is loaded once in both.
+All three cases require the known ink extent and 1,200 black pixels. A
+fresh process/document can load a newly valid resource under the same URLs;
+ordered 404/invalid/success stops before an unused fourth source. It is a
+source/state+independent-pixel oracle, not an external-browser screenshot.
+
+Logs: ignored `build/669-gate-*.log`, `669-gates-status.log`,
+`669-render-*.log`, `669-list-render.log`, `669-loading-{red,green}.log`.
+Isolated fuzz and controlled base / identical-base-copy / current cost
+measurements remain pending.
 
 ```sh
 make -j2 suite SUITE=tests/suites/669-failed-webfonts-are-not-retried.cpp

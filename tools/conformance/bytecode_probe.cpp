@@ -20,12 +20,14 @@
 //     ast value <text>     the tree-walker's answer
 //     vm value <text>      the bytecode VM's answer
 //     ast threw <message>  the tree-walker threw
-//     vm threw <message>   the VM threw (or refused to compile)
+//     vm threw <message>   the VM threw while running
+//     vm compile-error <message>   bytecode compilation failed
 //
-// A separate process per path would lose the point: the two have to be given
-// the same global object and the same built-ins to be comparable at all.
+// Each path uses a fresh interpreter over the same document; script globals
+// from the first path must not leak into the second.
 
 #include "litebird/js/JsInterpreter.hpp"
+#include "litebird/js/JsOps.hpp"   // JsScriptScope, as in eval_ast
 
 #include <cstdio>
 #include <fstream>
@@ -97,7 +99,14 @@ int main(int argc, char** argv) {
     {
         JsInterpreter interpreter(doc);
         try {
-            const std::string answer = interpreter.eval(source).to_string();
+            // eval_ast reports uncaught errors and returns undefined. The
+            // oracle needs the completion itself, but must retain eval_ast's
+            // script checkpoint before converting a successful value to text.
+            JsValue result = [&] {
+                JsScriptScope script_scope;
+                return interpreter.run(source);
+            }();
+            const std::string answer = result.to_string();
             std::cout << "ast value " << one_line(answer) << "\n";
         } catch (const JsThrow& thrown) {
             std::cout << "ast threw " << one_line(thrown.value.to_string()) << "\n";
@@ -111,6 +120,22 @@ int main(int argc, char** argv) {
     // Then the VM, on a fresh interpreter of its own.
     {
         JsInterpreter interpreter(doc);
+        // Compiler errors and runtime throws need distinct tags. Otherwise a
+        // user-thrown string containing "not supported by the bytecode
+        // compiler" can masquerade as a refusal. eval_bytecode recompiles;
+        // the preliminary compilation has no script side effects.
+        try {
+            interpreter.compile_to_bytecode(source);
+        } catch (const JsThrow& thrown) {
+            std::cout << "vm threw " << one_line(thrown.value.to_string()) << "\n";
+            return 0;
+        } catch (const JsStackOverflow&) {
+            std::cout << "vm threw RangeError: Maximum call stack size exceeded\n";
+            return 0;
+        } catch (const std::exception& error) {
+            std::cout << "vm compile-error " << one_line(error.what()) << "\n";
+            return 0;
+        }
         try {
             const std::string answer = interpreter.eval_bytecode(source).to_string();
             std::cout << "vm value " << one_line(answer) << "\n";

@@ -215,6 +215,7 @@ verify-text-codec: $(TARGET)
 ## Compare the bytecode VM's answer with the tree-walker's, case by case.
 .PHONY: verify-bytecode
 verify-bytecode: $(BUILD_DIR)/bytecode_probe
+	@python3 tools/conformance/test_bytecode_probe.py $(BUILD_DIR)/bytecode_probe
 	@python3 tools/conformance/verify_bytecode_agreement.py $(BUILD_DIR)/bytecode_probe
 
 $(BUILD_DIR)/bytecode_probe: $(OBJS) tools/conformance/bytecode_probe.cpp

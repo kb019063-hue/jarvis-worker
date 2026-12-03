@@ -628,7 +628,7 @@ was when the last watch ended.
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
-| **Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245** ([task](docs/tasks/big5s-single-bytes-are-errors-and-the-sweep-that-said.md)) | | | |
+| ~~**Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245**~~ **Done in Phase 245** ([phase](docs/phases/245-the-sweep-read-three-decoders-as-one.md), [finding](docs/findings/249-big5-0x80-is-an-error-and-the-sweep-was-wrong.md)) ([task](docs/tasks/big5s-single-bytes-are-errors-and-the-sweep-that-said.md)) | | | |
 | | | | |
 | **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
 | | | | |

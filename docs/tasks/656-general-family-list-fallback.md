@@ -47,13 +47,24 @@ a configured real CLI entry point improve **4/14 → 14/14**. See
 [phase](../phases/693-installed-variation-sequence-fallback.md) and
 [finding](../findings/693-installed-variation-support-was-never-asked.md).
 
+**Phase 707 (finding 707)** matches an isolated base + one nonzero-CCC mark
+against ordered named families before nominal per-codepoint fallback. The
+selected style/weight's physical member must cover the whole pair or a direct
+canonical composite, with matching original-pair or composite unicode-range
+eligibility before fetching. Existing source failure memoization, owners and
+nominal APIs are preserved. Independent fontTools/NFC/HarfBuzz expected runs
+and real CLI ink/area improve **3/14 → 14/14**. See
+[phase](../phases/707-named-combining-pair-matching.md) and
+[finding](../findings/707-a-base-cmap-hit-split-the-combining-pair.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
-General grapheme-cluster and normalization-aware family matching and
-shaping-run coverage beyond per-codepoint cmap remain open. A base/mark
-sequence may still split across fonts when the appropriate matching unit is
-the cluster. Add independent reference-shaper/cmap checks for combining
-sequences, default ignorables and script-specific fallback. Do not call
-named-family variation matching complete cluster fallback.
+Complete UAX #29/multi-mark matching, general canonical equivalence beyond
+direct composition pairs, aggregation across composite subset members,
+installed whole-cluster discovery and shaping-run coverage beyond nominal
+cmap remain open. Other base/mark sequences can still split across fonts.
+Add independent reference-shaper/cmap checks for broader combining sequences,
+default ignorables and script-specific fallback. Neither named pair nor
+variation matching is complete cluster fallback.
 
 **Phase 669 (finding 669)** retains all-source failure for a registered
 webfont entry, so later glyph/metrics/paint lookups do not restart its

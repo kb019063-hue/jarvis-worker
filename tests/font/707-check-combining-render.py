@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real CLI variation glyph selection via independently known ink/area.
+"""Real CLI combining-pair selection via independently known ink/area.
 
 Not an external-browser screenshot oracle. FontTools fixes the advances and
 outlines; the PNG reader is independent of the engine's renderer/writer.

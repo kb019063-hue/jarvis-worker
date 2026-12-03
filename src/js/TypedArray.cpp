@@ -1255,6 +1255,33 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     constructor.define_property("prototype", proto_value, 0);
     js_define_hidden(proto, "constructor", constructor);
 
+    // §23.2.3.38 (%TypedArray%.prototype[@@toStringTag], the get accessor):
+    // TypedArrayName(this), or undefined for a receiver that is not a view. It
+    // is *one* accessor on the shared prototype and not a data property on each
+    // constructor's, so a view's brand is its own [[TypedArrayName]] — a
+    // subclass included — and the prototype of one constructor is not itself a
+    // view and answers nothing. A data property would also be replaceable by a
+    // write, where the accessor has no setter: `new Uint8Array(1)[
+    // Symbol.toStringTag] = 'x'` is silent in sloppy mode and a TypeError in
+    // strict, and the brand does not change.
+    {
+        // Named as `Function.prototype.toString` spells a symbol key
+        // ("[Symbol.toStringTag]", not the engine's "@@toStringTag"), because
+        // that name is what a script reads back: the getter's own `name` and
+        // the source text are the same string. Iterator.prototype's tag is
+        // written the same way.
+        JsValue tag_get = js_make_method("get [Symbol.toStringTag]", 0, [](Args) {
+            const auto data = view_of(JsValue::current_this());
+            if (!data) return JsValue::make_undefined();
+            return JsValue::make_string(element_name(data->type));
+        });
+        auto& entry = proto->properties.entry("@@toStringTag");
+        entry.second = std::move(tag_get);
+        entry.setter.reset();
+        entry.flags = PropertyMap::Configurable | PropertyMap::Accessor;
+        proto->has_accessors = true;
+    }
+
     define_proto_accessor(proto, "buffer", [](Args) {
         auto data = view_of(JsValue::current_this());
         if (!data)
@@ -2149,7 +2176,6 @@ void install_one(JsEnvironment& global, ElementType type) {
     constructor.define_property("prototype", proto_value, 0);
     constructor.define_property("BYTES_PER_ELEMENT", JsValue::make_number(element_size(type)), 0);
     js_define_hidden(proto, "constructor", constructor);
-    js_define_hidden(proto, "@@toStringTag", JsValue::make_string(name));
     proto_value.define_property("BYTES_PER_ELEMENT", JsValue::make_number(element_size(type)), 0);
 
     if (type == ElementType::Uint8) {
@@ -2447,6 +2473,15 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out) {
         return true;
     }
     return false;
+}
+
+const char* js_typed_array_name(const JsValue& value) {
+    // The [[TypedArrayName]] §20.1.3.6 step 16 answers a view's brand with —
+    // the same string §23.2.3.38's accessor gives — or null for anything that
+    // is not a view at all. One table, `element_name`, so the brand and the
+    // accessor cannot drift apart.
+    const auto view = view_of(value);
+    return view ? element_name(view->type) : nullptr;
 }
 
 JsValue typed_array_view_over(int element_type, const JsValue& buffer,

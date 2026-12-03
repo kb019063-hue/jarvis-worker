@@ -6,7 +6,9 @@
 
 **Phase 633** ([`docs/phases/633-text-decoration-inherit.md`](docs/phases/633-text-decoration-inherit.md), finding 633) takes `inherit` from the parent for the decoration longhands and the shorthand.
 
-**Still open:** `text-underline-position`/`-offset` are unparsed; decoration does not propagate from a block to inline descendants; adjacent fragments of one line get separate rectangles rather than a merged one; `wavy` is sampled, not curved.
+**Phase 663** ([`docs/phases/663-text-underline-position-offset.md`](docs/phases/663-text-underline-position-offset.md), finding 663) reads `text-underline-position` and `text-underline-offset`, inherits them, and paints the underline at their zero position and offset.
+
+**Still open:** decoration does not propagate from a block to inline descendants; adjacent fragments of one line get separate rectangles rather than a merged one; `wavy` is sampled, not curved.
 
 ## Files
 

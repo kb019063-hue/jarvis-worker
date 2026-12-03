@@ -313,6 +313,20 @@ enum class TextDecorationStyle : uint8_t { Solid, Double, Dotted, Dashed, Wavy }
 /// not read, so `from-font` is not distinguished from `auto` yet.
 enum class TextDecorationThickness : uint8_t { Auto, FromFont, Length, FontRelative };
 
+/// `text-underline-position` (CSS Text Decoration 4 §3.1). `auto` and
+/// `from-font` put the underline half a descent below the baseline: `from-font`
+/// does not read the face's own `post` metrics here, so it is `auto`. `under`
+/// puts it at the bottom of the descent, under the descenders. `left` and
+/// `right` select a side only in vertical writing modes; in horizontal text they
+/// mean `auto`, and are accepted and not stored.
+enum class UnderlinePosition : uint8_t { Auto, FromFont, Under };
+
+/// `text-underline-offset` (CSS Text Decoration 4 §3.3): `auto`, a length, or a
+/// percentage of the element's own 1em. `FontRelative` keeps the factor (`20%`
+/// is 0.2), multiplied by the element's font size at paint time. Positive moves
+/// the underline down, away from the text.
+enum class UnderlineOffset : uint8_t { Auto, Length, FontRelative };
+
 inline TextDecoration operator|(TextDecoration a, TextDecoration b) {
     return static_cast<TextDecoration>(static_cast<uint8_t>(a) | static_cast<uint8_t>(b));
 }
@@ -453,6 +467,11 @@ struct ComputedStyle {
     /// px for `Length`; a multiple of the element's font size for `FontRelative`
     /// (`50%` is 0.5, `0.1em` is 0.1). Unused for `Auto` and `FromFont`.
     float text_decoration_thickness{0.0f};
+    /// Inherited (CSS Text Decoration 4 §3.1, §3.3), but not part of the
+    /// `text-decoration` shorthand, so the shorthand never resets them.
+    UnderlinePosition text_underline_position{UnderlinePosition::Auto};
+    UnderlineOffset text_underline_offset_kind{UnderlineOffset::Auto};
+    float text_underline_offset{0.0f};
     Direction direction{Direction::Ltr};
     UnicodeBidi unicode_bidi{UnicodeBidi::Normal};
     WhiteSpace white_space{WhiteSpace::Normal};
@@ -493,7 +512,10 @@ struct ComputedStyle {
                text_decoration_color_set == o.text_decoration_color_set &&
                text_decoration_color == o.text_decoration_color &&
                text_decoration_thickness_kind == o.text_decoration_thickness_kind &&
-               text_decoration_thickness == o.text_decoration_thickness;
+               text_decoration_thickness == o.text_decoration_thickness &&
+               text_underline_position == o.text_underline_position &&
+               text_underline_offset_kind == o.text_underline_offset_kind &&
+               text_underline_offset == o.text_underline_offset;
     }
     void copy_text_decoration_from(const ComputedStyle& o) {
         text_decoration = o.text_decoration;
@@ -791,6 +813,9 @@ private:
     /// `text-decoration-thickness`: `auto`, `from-font`, a length or a
     /// percentage/`em` (kind and value). False for anything else.
     bool parse_decoration_thickness(std::string_view val, TextDecorationThickness& kind, float& value) const;
+    /// `text-underline-offset`: `auto`, a length, or a percentage/`em` of the
+    /// element's font size (kind and value). False for anything else.
+    bool parse_underline_offset(std::string_view val, UnderlineOffset& kind, float& value) const;
     /// `text-decoration`: its line, style, colour and thickness, each in any
     /// order, the omitted ones reset (CSS Text Decoration 3 §2.1). A value with
     /// any part it cannot read changes nothing and returns false.

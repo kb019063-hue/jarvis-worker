@@ -87,7 +87,7 @@ const std::unordered_set<std::string>& known_properties() {
         "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
         "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
         "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
-        "text-shadow", "text-transform", "text-underline-offset", "top", "touch-action", "transform",
+        "text-shadow", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
         "transform-box", "transform-origin", "transform-style", "transition", "transition-delay",
         "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
         "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",

@@ -289,6 +289,8 @@ say7 "one is sent back before all that stands in its way was asked: nothing is p
 say7 "\`why\` says what the landing session has against it, and what \`merge N\` has" 0 "NO  a file is added under no number" 1 why 7
 say7 "...and then it is sent back, in #7 and on the board" 0 "" 2 sendback 7 "a reason"
 same "...and is left alone while its head is that one" "$(cat "$W/state/sentback" 2>/dev/null)" "7 ${H7:0:7}"
+say7 "...of which \`why\` then says first that it went back at this head, and not that it is taken (#710, 3 December)" 0 \
+    "the landing session does not take #7 at ${H7:0:7}: it was sent back at this head (" 2 why 7
 unset CHECK_PR
 
 # Whether GitHub will merge the watch's own pull request after `land last`

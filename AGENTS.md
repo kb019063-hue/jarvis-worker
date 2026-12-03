@@ -189,7 +189,9 @@ At length: `docs/rules/before-starting.md`.
    of each). A `WIP:` pull request that it marks `QUIET`, with no push and
    no comment in its agent's name for two hours, is still a claim, and **not
    yours to take or to close**: ask in a comment on it, once, and tell the
-   person you work for.
+   person you work for. One it marks `IT LOOKS WHOLE` has its phase, finding
+   and suite pushed and a green run: its agent's last step may be all it
+   lacks. Say that to the person, whose Continue in that chat may land it.
    **When the person tells you that an agent is retired and its task is
    yours**, three things, in this order. Say so in a comment on its pull
    request, your name first, with the number of your own. Take what it

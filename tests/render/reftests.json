@@ -2916,6 +2916,59 @@
         }
       ],
       "note": "Width takes precedence before origin; this exact-pixel check also prevents either border from being painted as an extra band."
+    },
+    {
+      "name": "bidi_rtl_reorders_inline_atomic_boxes",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:60px;height:20px;direction:rtl;unicode-bidi:embed;font-size:0;line-height:20px;background:#eeeeee}.box{display:inline-block;width:10px;height:10px;vertical-align:top}.red{background:#ff0000}.green{background:#00ff00}.blue{background:#0000ff}</style></head><body><div class=\"line\"><i class=\"box red\"></i><i class=\"box green\"></i><i class=\"box blue\"></i></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 30,
+          "height": 10,
+          "colour": "#eeeeee",
+          "describe": "the unused inline space is on the left of an RTL line"
+        },
+        {
+          "kind": "rect",
+          "x": 30,
+          "y": 0,
+          "width": 10,
+          "height": 10,
+          "colour": "#0000ff",
+          "describe": "the last logical inline atomic box is visually first in the RTL run"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "the middle inline box remains in the middle"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 10,
+          "height": 10,
+          "colour": "#ff0000",
+          "describe": "the first logical inline atomic box is visually last in the RTL run"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 10,
+          "width": 60,
+          "height": 10,
+          "colour": "#eeeeee",
+          "describe": "all three boxes fit on exactly one 20px line"
+        }
+      ],
+      "known_failure": "CSS 2.1 \u00a79.2.2 and the Unicode Bidirectional Algorithm require inline atomic boxes in an RTL embedding to paint in visual order (blue, green, red from left to right); Litebird right-aligns them but leaves their logical order unchanged.",
+      "note": "Colored inline-blocks make visual run order exactly measurable without relying on font glyph shapes or system font metrics. The independent PNG reader checks the complete box positions with exact equality."
     }
   ]
 }

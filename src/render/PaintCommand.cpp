@@ -187,13 +187,25 @@ void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList&
 
     // The two upper lines sit where the face's own ink says: `overline` at the
     // capital height and `line-through` through the x-height, both measured
-    // from the glyphs this renderer draws. The underline is the usual half a
-    // descent below the baseline — every face's `post` table puts it there and
-    // `text-underline-position` is not implemented, so this is `auto`.
+    // from the glyphs this renderer draws.
     const auto [x_height, cap_height] = fonts.decoration_lines(font_size, weight, family, italic);
     if (s.has_overline()) line_at(std::max(0.0f, baseline - cap_height));
     if (s.has_line_through()) line_at(std::max(0.0f, baseline - x_height));
-    if (s.has_underline()) line_at(baseline + descent * 0.5f);
+    if (s.has_underline()) {
+        // The underline's zero position (CSS Text Decoration 4 §3.1): half a
+        // descent below the baseline for `auto` and `from-font` (the face's
+        // `post` metrics are not read), and the bottom of the descent for
+        // `under`. Then `text-underline-offset` moves it, positive downward.
+        const float zero = s.text_underline_position == UnderlinePosition::Under ? baseline + descent
+                                                                                : baseline + descent * 0.5f;
+        float offset = 0.0f;
+        if (s.text_underline_offset_kind == UnderlineOffset::Length) {
+            offset = s.text_underline_offset;
+        } else if (s.text_underline_offset_kind == UnderlineOffset::FontRelative) {
+            offset = s.text_underline_offset * font_size;
+        }
+        line_at(zero + offset);
+    }
 }
 
 void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {

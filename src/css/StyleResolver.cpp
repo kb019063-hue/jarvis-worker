@@ -151,6 +151,44 @@ bool parse_text_decoration(std::string_view val_lower, TextDecoration& out) {
     return true;
 }
 
+// `text-underline-position` (CSS Text Decoration 4 §3.1): `auto`, or a set of
+// `from-font` / `under` and `left` / `right` in any order, at most one of each
+// pair. `left` or `right` alone means `auto`. Anything else is refused.
+bool parse_underline_position(std::string_view val, UnderlinePosition& out) {
+    std::string low(css_trim_view(val));
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (low == "auto") { out = UnderlinePosition::Auto; return true; }
+    bool from_font = false;
+    bool under = false;
+    bool side = false;
+    std::size_t words = 0;
+    std::size_t at = 0;
+    while (at < low.size()) {
+        while (at < low.size() && std::isspace(static_cast<unsigned char>(low[at]))) ++at;
+        if (at >= low.size()) break;
+        std::size_t end = at;
+        while (end < low.size() && !std::isspace(static_cast<unsigned char>(low[end]))) ++end;
+        const std::string_view word(low.data() + at, end - at);
+        at = end;
+        ++words;
+        if (word == "from-font") {
+            if (from_font || under) return false;
+            from_font = true;
+        } else if (word == "under") {
+            if (from_font || under) return false;
+            under = true;
+        } else if (word == "left" || word == "right") {
+            if (side) return false;
+            side = true;
+        } else {
+            return false;
+        }
+    }
+    if (words == 0 || words > 2) return false;
+    out = under ? UnderlinePosition::Under : from_font ? UnderlinePosition::FromFont : UnderlinePosition::Auto;
+    return true;
+}
+
 // `text-decoration-style` keyword (CSS Text Decoration 3 §2.2).
 bool parse_text_decoration_style(std::string_view val_lower, TextDecorationStyle& out) {
     std::string_view t = css_trim_view(val_lower);
@@ -443,6 +481,9 @@ std::size_t ComputedStyle::hash() const {
                     (text_decoration_color_set ? 1u : 0u));
     hash_color(h, text_decoration_color);
     hash_combine(h, hash_float(text_decoration_thickness));
+    hash_combine(h, (static_cast<std::size_t>(text_underline_position) << 4) |
+                    static_cast<std::size_t>(text_underline_offset_kind));
+    hash_combine(h, hash_float(text_underline_offset));
     hash_combine(h, (static_cast<std::size_t>(white_space) << 8) |
                     (static_cast<std::size_t>(vertical_align) << 4) |
                     static_cast<std::size_t>(visibility));
@@ -672,6 +713,10 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.line_height_number = key->line_height_number;
     s.text_align = key->text_align;
     s.copy_text_decoration_from(*key);
+    // Inherited, but not a longhand of the shorthand, so not in the copy above.
+    s.text_underline_position = key->text_underline_position;
+    s.text_underline_offset_kind = key->text_underline_offset_kind;
+    s.text_underline_offset = key->text_underline_offset;
     // The text box's bidirectional context is the element that holds the
     // text: `direction` inherits by CSS, and `unicode-bidi` travels with it
     // here because the wrap the line pass puts around this text is chosen
@@ -2758,6 +2803,43 @@ void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& p
     apply_longhand(style, prop, resolved_val);
 }
 
+bool StyleResolver::parse_underline_offset(std::string_view val, UnderlineOffset& kind, float& value) const {
+    const std::string_view t = css_trim_view(val);
+    std::string low(t);
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (low == "auto") { kind = UnderlineOffset::Auto; value = 0.0f; return true; }
+
+    // Unlike the thickness, an offset may be negative (inward). `20%` is 0.2 of
+    // the element's font size, `0.1em` is 0.1 of it.
+    const bool percent = !low.empty() && low.back() == '%';
+    const bool em = low.size() > 2 && low.ends_with("em") && !low.ends_with("rem");
+    if (percent || em) {
+        const std::string number = low.substr(0, low.size() - (percent ? 1 : 2));
+        try {
+            std::size_t consumed = 0;
+            const float parsed = std::stof(number, &consumed);
+            if (consumed != number.size() || !std::isfinite(parsed)) return false;
+            kind = UnderlineOffset::FontRelative;
+            value = percent ? parsed / 100.0f : parsed;
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    // -1e30 is the "not a length" default; a real length is always finite.
+    constexpr float kNotALength = -1.0e30f;
+    const float px = parse_length(t, kNotALength);
+    if (!std::isfinite(px) || px == kNotALength) return false;
+    // A bare number is a length only when it is zero (CSS Values 4 §6.1). The
+    // length parser reads a unitless number as pixels, so refuse it here.
+    const bool unitless = !low.empty() && !std::isalpha(static_cast<unsigned char>(low.back())) && low.back() != '%';
+    if (unitless && px != 0.0f) return false;
+    kind = UnderlineOffset::Length;
+    value = px;
+    return true;
+}
+
 bool StyleResolver::parse_decoration_thickness(std::string_view val, TextDecorationThickness& kind,
                                               float& value) const {
     const std::string_view t = css_trim_view(val);
@@ -3654,6 +3736,33 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_decoration_thickness = value;
             }
         }
+    } else if (prop == "text-underline-position") {
+        // Inherited: `unset` is `inherit`; `initial` is `auto`.
+        if (val_lower == "inherit" || val_lower == "unset") {
+            if (m_inherit_parent) style.text_underline_position = m_inherit_parent->text_underline_position;
+        } else if (val_lower == "initial") {
+            style.text_underline_position = UnderlinePosition::Auto;
+        } else {
+            UnderlinePosition position;
+            if (parse_underline_position(val, position)) style.text_underline_position = position;
+        }
+    } else if (prop == "text-underline-offset") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            if (m_inherit_parent) {
+                style.text_underline_offset_kind = m_inherit_parent->text_underline_offset_kind;
+                style.text_underline_offset = m_inherit_parent->text_underline_offset;
+            }
+        } else if (val_lower == "initial") {
+            style.text_underline_offset_kind = UnderlineOffset::Auto;
+            style.text_underline_offset = 0.0f;
+        } else {
+            UnderlineOffset kind;
+            float value = 0.0f;
+            if (parse_underline_offset(val, kind, value)) {
+                style.text_underline_offset_kind = kind;
+                style.text_underline_offset = value;
+            }
+        }
     } else if (prop == "white-space") {
         if (val_lower == "initial") {
             style.white_space = WhiteSpace::Normal;
@@ -4422,6 +4531,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_kerning = parent_style->font_kerning;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
+        style.text_underline_position = parent_style->text_underline_position;
+        style.text_underline_offset_kind = parent_style->text_underline_offset_kind;
+        style.text_underline_offset = parent_style->text_underline_offset;
         style.direction = parent_style->direction;
         style.white_space = parent_style->white_space;
         style.visibility = parent_style->visibility;

@@ -403,8 +403,13 @@ start)
   # was put into a lot that way; it was out again thirty seconds later,
   # before anything was written to it.
   if [ -n "$BOARD" ]; then
-    timeout 90 gh pr view "$BOARD" --json comments --jq '.comments[].body | split("\n")[0]' 2>/dev/null \
-      | sed -nE 's/^[A-Za-z]+: #([0-9]+) is yours again \(head ([0-9a-f]{7})[0-9a-f]*\).*/\1 \2/p' > "$STATE/sentback.board"
+    # sentback.when has the hour of each of those lines beside it ("N SHORTSHA
+    # 2026-12-03T02:27:18Z"), for `cands`, which says after half an hour
+    # what the rule says of a pull request that went back and got no answer.
+    timeout 90 gh pr view "$BOARD" --json comments --jq '.comments[] | "\(.createdAt) \(.body | split("\n")[0])"' 2>/dev/null \
+      | sed -nE 's/^([0-9TZ:-]+) [A-Za-z]+: #([0-9]+) is yours again \(head ([0-9a-f]{7})[0-9a-f]*\).*/\2 \3 \1/p' > "$STATE/sentback.when.board"
+    cut -d' ' -f1,2 "$STATE/sentback.when.board" > "$STATE/sentback.board"
+    cat "$STATE/sentback.when.board" "$STATE/sentback.when" 2>/dev/null | awk '!seen[$0]++' > "$STATE/sentback.when.new" && mv "$STATE/sentback.when.new" "$STATE/sentback.when"
     [ -s "$STATE/sentback.board" ] || echo "note: no line of the board says a pull request was sent back (or the board could not be read)" >&2
     cat "$STATE/sentback.board" "$STATE/sentback" 2>/dev/null | awk '!seen[$0]++' > "$STATE/sentback.new" && mv "$STATE/sentback.new" "$STATE/sentback"
   fi
@@ -463,7 +468,26 @@ cands)
       continue
     fi
     [ "$wip" = "fin" ] || continue
-    grep -q "^$n ${full:0:7}$" "$STATE/sentback" 2>/dev/null && continue   # sent back, and has not moved
+    if grep -q "^$n ${full:0:7}$" "$STATE/sentback" 2>/dev/null; then   # sent back, and has not moved
+      # Left alone, and not for ever. Half an hour with no answer means its
+      # agent's turn ended before the watch did: it is carried then, if what
+      # it lacks needs no judgement, or it waits for the person (docs/rules/
+      # working-together.md, point 4). On 3 December 2026 #673 went back at
+      # 02:27 UTC for the name of one file, a `git mv`, and this passed over
+      # it in silence through two watches. The landing session told the
+      # person, twice, that a Continue in its chat would land it; it landed
+      # twelve hours later, when the person had done that. Said once in a
+      # watch for each head.
+      when="$(grep "^$n ${full:0:7} " "$STATE/sentback.when" 2>/dev/null | tail -1 | cut -d' ' -f3)"
+      if [ -n "$when" ] && [ ! -e "$STATE/land/back$n.${full:0:7}.said" ]; then
+        mins=$(( ( $(date -u +%s) - $(date -u -d "$when" +%s) ) / 60 ))
+        if [ "$mins" -ge 30 ]; then
+          echo "#$n ${full:0:7}: sent back $((mins / 60)) h $((mins % 60)) min ago, and its head has not moved: its agent's turn has ended. Does what it lacks need no judgement (a name, a number, a row)? Then it is carried, in this branch, and that is said in #$n. If it does, it waits for the person, and the report at the end says so (docs/rules/working-together.md, point 4: \"what it cannot land goes back\", and \"Carried\")" >&2
+          mkdir -p "$STATE/land"; : > "$STATE/land/back$n.${full:0:7}.said"
+        fi
+      fi
+      continue
+    fi
     grep -qx "$n" "$STATE/ignore" 2>/dev/null && continue                     # nobody's: left alone
     if echo "$clashes" | grep -q "^#$n: "; then
       echo "#$n ${full:0:7}: not taken, it has a number to change: $(echo "$clashes" | grep "^#$n: " | head -1 | cut -d' ' -f2-)" >&2; continue
@@ -1056,7 +1080,8 @@ sendback)
   fi
   printf '%s: #%s is yours again (head %s): %s\n' "$NAME" "$n" "${full:0:7}" "$why" > "$STATE/land/back$n.md"
   note "$n" "$STATE/land/back$n.md"; [ -n "$BOARD" ] && note "$BOARD" "$STATE/land/back$n.md"
-  echo "$n ${full:0:7}" >> "$STATE/sentback" ;;
+  echo "$n ${full:0:7}" >> "$STATE/sentback"
+  echo "$n ${full:0:7} $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$STATE/sentback.when" ;;
 
 off)
   # The end of a watch. The hour is taken away first: a `cands` or a `lot`

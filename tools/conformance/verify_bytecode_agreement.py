@@ -18,10 +18,10 @@ checker, no caller. A subsystem nothing calls cannot fail, and so it did not.
 
 So this harness is the first half of the work rather than a side effect of it.
 It runs every case through `tools/conformance/bytecode_probe`, which evaluates
-the same script twice -- once in `JsInterpreter::eval` and once in
-`JsInterpreter::eval_bytecode` -- and requires the two answers to be equal.
-Equality is on the answer as JavaScript sees it (`String(value)`), because that
-is the only thing both paths can be asked for without a shared object graph.
+the same script twice -- once in `JsInterpreter::run` with an eval-style script
+checkpoint and once in `JsInterpreter::eval_bytecode` -- and requires the two
+completions to be equal. Values and uncaught thrown values are compared as
+JavaScript sees them (`String(value)`); compiler errors have a distinct tag.
 
 The corpus is split in two, deliberately:
 
@@ -66,6 +66,32 @@ class Case:
 # Both paths must answer these alike. Each was run on the engine and read
 # before it was written here; none of them is a guess.
 AGREES: list[Case] = [
+    # Phase 703: uncaught script throws are now compared as throws.
+    Case("try{throw [1]}catch([a]){{const a=3;a=4}}", "const plain assignment uncaught"),
+    Case("try{throw [1]}catch([a]){{const [a]=[3];a=4}}", "const array assignment uncaught"),
+    Case("try{throw [1]}catch([a]){{const [,a]=[3,4];a=5}}", "const elision assignment uncaught"),
+    Case("try{throw [1]}catch([a]){{const [...a]=[3];a=4}}", "const rest assignment uncaught"),
+    Case("throw undefined", "throw undefined"),
+    Case("throw null", "throw null"),
+    Case("throw false", "throw boolean"),
+    Case("throw 42", "throw integer"),
+    Case("throw \"failure\"", "throw string"),
+    Case("throw \"\"", "throw empty string"),
+    Case("throw \"line1\\nline2\"", "throw multiline"),
+    Case("throw new TypeError(\"boom\")", "throw error"),
+    Case("throw new ReferenceError(\"missing\")", "throw reference error"),
+    Case("throw {x:1}", "throw plain object"),
+    Case("throw {toString:function(){return \"custom\"}}", "throw custom tostring"),
+    Case("try{throw \"x\"}catch(e){throw e+\"y\"}", "nested catch rethrows"),
+    Case("try{throw \"x\"}finally{throw \"y\"}", "finalizer overrides throw"),
+    Case("try{throw \"x\"}finally{3}", "finalizer preserves throw"),
+    Case("function f(){throw \"from f\"}f()", "throw through function"),
+    Case("var it={};it[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){return {}}}};var [x]=it;throw x", "throw after iterator close"),
+    Case("throw \"not supported by the bytecode compiler\"", "runtime throw resembles compiler refusal"),
+    Case("throw \"Switch compiled via AST interpreter\"", "runtime throw resembles alternate refusal"),
+    Case("throw \"vm value 99\"", "runtime throw contains probe status"),
+    Case("undefined", "successful undefined"),
+    Case("\"TypeError: boom\"", "successful text resembles error"),
     # Phase 692: direct script completion, not eval delegated to the AST.
     Case("1;try{}finally{}", "empty try finally replaces prior value"),
     Case("1;try{}finally{2}", "empty try with finalizer expression"),
@@ -1011,7 +1037,7 @@ REFUSES: list[Case] = [
 
 
 def run_probe(probe: str, source: str) -> dict[str, str]:
-    """The two answers, as {'ast': ..., 'vm': ...}, each 'ok:<value>' or 'err:<message>'."""
+    """The two answers: ok:<value>, err:<throw>, or VM compile:<message>."""
     finished = subprocess.run(
         [probe, "-e", source],
         capture_output=True,
@@ -1023,9 +1049,13 @@ def run_probe(probe: str, source: str) -> dict[str, str]:
     for line in finished.stdout.splitlines():
         read = parse_line(line)
         if read is not None:
+            if read[0] in answers:
+                raise RuntimeError(f"the probe returned duplicate {read[0]} answers")
             answers[read[0]] = read[1]
-    if finished.returncode != 0 and not answers:
+    if finished.returncode != 0:
         raise RuntimeError(f"the probe exited {finished.returncode}: {finished.stderr.strip()}")
+    if set(answers) != {"ast", "vm"}:
+        raise RuntimeError(f"the probe returned incomplete answers: {answers!r}")
     return answers
 
 
@@ -1036,7 +1066,9 @@ def is_refusal(answer: str) -> bool:
     comes out of the VM is a disagreement to be looked at, not a refusal to be
     counted, so the list is explicit rather than a substring guess.
     """
-    text = answer[len("err:"):] if answer.startswith("err:") else answer
+    if not answer.startswith("compile:"):
+        return False
+    text = answer[len("compile:"):]
     return any(
         marker in text
         for marker in (
@@ -1049,9 +1081,11 @@ def is_refusal(answer: str) -> bool:
 
 
 def described(answer: str) -> str:
-    """'err:Function-scoped var is not supported...' -> 'refused: Function-scoped var ...'."""
+    """Describe a value, runtime throw, or compilation error for humans."""
     if answer.startswith("ok:"):
         return answer[len("ok:"):]
+    if answer.startswith("compile:"):
+        return "compile error: " + answer[len("compile:"):]
     return "threw: " + answer[len("err:"):]
 
 
@@ -1071,8 +1105,11 @@ def main(argv: list[str]) -> int:
                 "ast", "err:RangeError: Maximum call stack size exceeded"),
             "vm value 42": ("vm", "ok:42"),
             "ast value ": ("ast", "ok:"),
-            "vm threw Function-scoped var is not supported": (
-                "vm", "err:Function-scoped var is not supported"),
+            "vm compile-error Function-scoped var is not supported": (
+                "vm", "compile:Function-scoped var is not supported"),
+            "vm threw not supported by the bytecode compiler": (
+                "vm", "err:not supported by the bytecode compiler"),
+            "ast compile-error not supported by the bytecode compiler": None,
             # The bug this form exists to stop: a message that carries the other
             # side's word must not be read as that side's answer.
             "vm threw the ast value 99 was wrong": ("vm", "err:the ast value 99 was wrong"),
@@ -1083,7 +1120,12 @@ def main(argv: list[str]) -> int:
             if got != expected:
                 print(f"self-test: {line!r} read as {got!r}, expected {expected!r}")
                 return 1
-        print(f"verify_bytecode_agreement: self-test ok ({len(lines)} readings)")
+        if not is_refusal("compile:This form is not supported by the bytecode compiler") or \
+           is_refusal("err:This form is not supported by the bytecode compiler") or \
+           is_refusal("compile:unrelated compilation failure"):
+            print("self-test: compiler refusal and runtime throw classification failed")
+            return 1
+        print(f"verify_bytecode_agreement: self-test ok ({len(lines)} readings and refusal classification)")
         return 0
 
     if args.list:
@@ -1126,7 +1168,7 @@ def main(argv: list[str]) -> int:
         # then read a refusal as a disagreement. The forms are listed rather
         # than guessed, and a message that is none of them is a disagreement --
         # which is the safe way round.
-        if vm.startswith("err:") and is_refusal(vm):
+        if is_refusal(vm):
             still_refused += 1
             if args.dump:
                 print(f"  refused  {case.source:56s} {described(vm)}")
@@ -1167,6 +1209,8 @@ def parse_line(line: str) -> tuple[str, str] | None:
         return (side, "ok:" + text)
     if status == "threw":
         return (side, "err:" + text)
+    if status == "compile-error" and side == "vm":
+        return (side, "compile:" + text)
     return None
 
 

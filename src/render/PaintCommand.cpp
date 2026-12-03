@@ -529,6 +529,44 @@ void emit_contents(const std::shared_ptr<LayoutBox>& box, DisplayList& list, Top
 
 // 3. Inline Formatting Context Lines (if this box established an IFC)
 if (!box->line_boxes.empty()) {
+    // Block decorations propagate to in-flow descendants even though
+    // text-decoration is not inherited. This line-box owner and its in-flow
+    // block ancestors share one ordered list, so collect it once rather than
+    // walking the layout tree for every fragment. Equality here is paint
+    // equality, not just equality of decoration longhands: `currentcolor` and
+    // font metrics come from the element that originated the line.
+    auto same_rendered_decoration = [](const ComputedStyle& a, const ComputedStyle& b) {
+        return a.same_text_decoration(b) && a.decoration_color() == b.decoration_color() &&
+               a.font_size == b.font_size && a.font_weight == b.font_weight &&
+               a.font_family == b.font_family && a.font_style == b.font_style;
+    };
+    std::vector<SharedComputedStyle> block_decorations;
+    for (auto origin_box = box; origin_box; origin_box = origin_box->parent.lock()) {
+        const ComputedStyle& origin_style = *origin_box->style;
+        const bool is_inline_or_text = origin_box->box_type == BoxType::InlineNode ||
+                                       origin_box->box_type == BoxType::TextNode ||
+                                       origin_box->box_type == BoxType::ImageNode;
+        const bool boundary = origin_style.is_floated() || origin_style.is_out_of_flow() ||
+                              origin_style.is_inline_block();
+        if ((!is_inline_or_text || boundary) && origin_style.is_visible() &&
+            origin_style.has_text_decoration()) {
+            block_decorations.push_back(origin_box->style);
+        }
+        // Floats, out-of-flow boxes and atomic inline-level boxes start their
+        // own propagation scope. Keep a boundary's decoration for its contents.
+        if (boundary) break;
+    }
+    std::reverse(block_decorations.begin(), block_decorations.end());
+    std::vector<SharedComputedStyle> distinct_block_decorations;
+    for (const auto& origin : block_decorations) {
+        const bool duplicate = std::any_of(
+            distinct_block_decorations.begin(), distinct_block_decorations.end(),
+            [&](const SharedComputedStyle& earlier) {
+                return same_rendered_decoration(*earlier, *origin);
+            });
+        if (!duplicate) distinct_block_decorations.push_back(origin);
+    }
+
     for (const auto& line : box->line_boxes) {
         LineDecorationRun decoration;
         for (const auto& frag : line.fragments) {
@@ -627,6 +665,15 @@ if (!box->line_boxes.empty()) {
                 list.add(img_cmd);
             }
 
+            // Use each ancestor's original style so a child declaration cannot
+            // erase its line or overwrite its colour, thickness, or position.
+            // The line run above paints a fragment's own decoration; skip an
+            // equivalent block origin so it is not painted twice.
+            for (const auto& origin : distinct_block_decorations) {
+                if (!same_rendered_decoration(fs, *origin)) {
+                    emit_text_decoration(*origin, frag.rect, list);
+                }
+            }
         }
         decoration.flush(list);
     }

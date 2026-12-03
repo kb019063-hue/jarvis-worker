@@ -79,8 +79,10 @@ phase, measured from its first content.
 
 ## 5. What is still open
 
-- A decoration on a block is not propagated to its inline children; Phase 681's
-  claim has it.
+- Block-to-inline propagation was still open when Phase 683 was written and
+  merged; Phase 681 now resolves it. For descendants whose own fragment style
+  has no decoration, Phase 681 currently emits the block origin per text
+  fragment rather than folding that origin into this line-run mechanism.
 - `wavy` is sampled in 1px columns, not curved.
 - Found in passing and not fixed: a whitespace-only text node between two inline
   elements of a block is dropped by `LayoutTree.cpp`, so

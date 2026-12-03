@@ -31,11 +31,13 @@ join a run only between content, so leading and trailing spacing is not
 decorated. A run is cut where the decoration or colour changes, where a
 fragment carries none, at an atomic inline, and at an invisible fragment.
 
-## Found, not fixed
+## Follow-up
 
-- **A decoration on a block is not propagated to its inline children** (for
-  example `<div style="text-decoration:underline"><span>CD</span></div>`). That
-  is the other open piece of the same row, and it is not in this change.
+- **Block-to-inline propagation** was the other open piece of the row when
+  Phase 683 landed. Phase 681 resolves propagation through in-flow descendants
+  and its `none`, distinct-decoration, and boundary cases. Block-origin lines
+  that reach otherwise undecorated descendants are still emitted per text
+  fragment rather than folded into `LineDecorationRun`.
 - **A whitespace-only text node between two inline elements of a block is
   dropped.** `LayoutTree.cpp`, in the text-node path, returns without a box when
   the text is all whitespace and its parent is not inline. A block's own

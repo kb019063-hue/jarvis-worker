@@ -139,4 +139,6 @@ says how a new entry is added.
   now, and `python3 tools/ci/check_pr.py merge N` runs them itself, on the tree the
   merge would make, whenever no run on the head has ended yet: asked right
   after the last push, it says in a quarter of a minute what CI says in
-  five.
+  five. (Not while a run is going in which "Documentation shape" has
+  passed: `merge 659` ran them once more on 3 December, nine minutes after
+  that job had passed on its head for the second time.)

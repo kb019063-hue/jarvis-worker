@@ -1782,10 +1782,26 @@ def git(*arguments: str) -> subprocess.CompletedProcess[str]:
                           env={**os.environ, **identity})
 
 
-def asks_early(head_state: str, landing: bool = False) -> bool:
+# The job of CI that runs the checks which read documents (QUICK_CHECKS).
+DOCUMENTS_JOB = "Documentation shape"
+
+
+def job_passed(sha: str, name: str) -> bool:
+    """Whether the newest job of that name on a commit has ended and passed."""
+    runs = gh_json("api", f"{REPO}/commits/{sha}/check-runs?per_page=100").get("check_runs", [])
+    newest = max((run for run in runs if run.get("name") == name), key=lambda run: run.get("started_at") or "", default=None)
+    return newest is not None and (newest.get("conclusion") or "").lower() == "success"
+
+
+def asks_early(head_state: str, landing: bool = False, documents_passed: bool = False) -> bool:
     """Whether `merge N` runs the checks that read documents itself, before
     CI has: when no run on the head has ended yet (it is going, or none has
     begun), and it is not the landing session that asks, which reads CI.
+    Not when the run that is going has passed those checks already
+    (`documents_passed`): on 3 December 2026 `merge 659`, asked at 02:08
+    UTC while the last job of its run was going, ran them once more, a
+    quarter of a minute, and said what CI's "Documentation shape" "will
+    find". That job had passed on that head at 01:54 and again at 01:59.
 
     On 1 December 2026 #653 was finished at 21:27 UTC: pushed, `WIP:` off,
     made ready, in half a minute. Its suite's file had six `TEST(` and four
@@ -1797,7 +1813,7 @@ def asks_early(head_state: str, landing: bool = False) -> bool:
     `merge 653`, asked at 21:28, would have said "CI on 1510441: running",
     which was true. It runs these checks now, on the tree the merge would
     make, and says what they say while its agent is there to hear it."""
-    return head_state in ("running", "none") and not landing
+    return head_state in ("running", "none") and not landing and not documents_passed
 
 
 def early_lines(failures: list[str], called: str) -> list[tuple[str, str]]:
@@ -2656,7 +2672,7 @@ def check_merge(number: int, landing: bool = False) -> int:
             if not failures:
                 report.ok(f"on {called}, the checks that read documents pass: "
                           + ", ".join(name for name, _arguments in QUICK_CHECKS))
-    elif asks_early(head_state, landing):
+    elif asks_early(head_state, landing, head_state == "running" and not landing and job_passed(head, DOCUMENTS_JOB)):
         # CI has not said anything of this head yet. What its "Documentation
         # shape" will say is known here in a quarter of a minute, and the
         # agent that asks is still at work: in five minutes it may not be.
@@ -3590,6 +3606,8 @@ def self_test() -> int:
         ("`merge N` runs the checks that read documents itself while no run on the head has ended",
          [asks_early("running"), asks_early("none"), asks_early("failed"), asks_early("passed"), asks_early("short"),
           asks_early("running", landing=True)], [True, True, False, False, False, False]),
+        ("...and not while a run is going that has passed them already (#659)",
+         [asks_early("running", documents_passed=True), asks_early("running", documents_passed=False)], [False, True]),
         ("...what they found is a refusal for each, and a word on what CI will say",
          [(kind, text[:44]) for kind, text in early_lines(["check_suites.py fails: a.cpp: an `#include`"], "the head commit abc1234")],
          [("no", "on the head commit abc1234: check_suites.py "), ("note", "CI's `Documentation shape` runs the same che")]),

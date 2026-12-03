@@ -365,7 +365,8 @@
    "hex": "485454502f312e312031303020436f6e74696e75650d0a0d0a"
   },
   "expect": {
-   "verdict": "reject"
+   "verdict": "reject",
+   "reason": "Missing final HTTP response"
   }
  },
  {
@@ -501,8 +502,7 @@
   "expect": {
    "status": 200,
    "ok": true
-  },
-  "known": "docs/tasks/688-informational-responses-are-treated-as-final.md"
+  }
  },
  {
   "name": "xhr-200",
@@ -559,8 +559,7 @@
   "expect": {
    "status": 200,
    "text": "NETFUZZ-MARKER"
-  },
-  "known": "docs/tasks/688-informational-responses-are-treated-as-final.md"
+  }
  },
  {
   "name": "xhr-informational-then-close-throws",
@@ -570,8 +569,7 @@
   },
   "expect": {
    "throw": "NetworkError"
-  },
-  "known": "docs/tasks/688-informational-responses-are-treated-as-final.md"
+  }
  },
  {
   "name": "cookie-basic",
@@ -585,5 +583,84 @@
    "second": 200
   },
   "page": "cookie"
+ },
+ {
+  "name": "xhr-informational-coalesced",
+  "surface": "xhr",
+  "response": {
+   "parts_hex": [
+    "485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e3120323030204f4b0d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2031340d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a4e455446555a5a2d4d41524b4552"
+   ]
+  },
+  "expect": {
+   "status": 200,
+   "text": "NETFUZZ-MARKER"
+  }
+ },
+ {
+  "name": "xhr-informational-with-cl-body",
+  "surface": "xhr",
+  "response": {
+   "parts_hex": [
+    "485454502f312e312031303020436f6e74696e75650d0a436f6e74656e742d4c656e6774683a20350d0a0d0a68656c6c6f485454502f312e3120323030204f4b0d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2031340d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a4e455446555a5a2d4d41524b4552"
+   ]
+  },
+  "expect": {
+   "status": 200,
+   "text": "NETFUZZ-MARKER"
+  }
+ },
+ {
+  "name": "xhr-informational-chunked-body",
+  "surface": "xhr",
+  "response": {
+   "parts_hex": [
+    "485454502f312e312031303020436f6e74696e75650d0a5472616e736665722d456e636f64696e673a206368756e6b65640d0a0d0a350d0a68656c6c6f0d0a300d0a0d0a485454502f312e3120323030204f4b0d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2031340d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a4e455446555a5a2d4d41524b4552"
+   ]
+  },
+  "expect": {
+   "status": 200,
+   "text": "NETFUZZ-MARKER"
+  }
+ },
+ {
+  "name": "xhr-informational-double",
+  "surface": "xhr",
+  "response": {
+   "parts_hex": [
+    "485454502f312e312031303020436f6e74696e75650d0a0d0a",
+    "485454502f312e312031303020436f6e74696e75650d0a0d0a",
+    "485454502f312e3120323030204f4b0d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2031340d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a4e455446555a5a2d4d41524b4552"
+   ]
+  },
+  "expect": {
+   "status": 200,
+   "text": "NETFUZZ-MARKER"
+  }
+ },
+ {
+  "name": "nav-informational-cap",
+  "surface": "nav",
+  "response": {
+   "parts_hex": [
+    "485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e312031303020436f6e74696e75650d0a0d0a485454502f312e3120323030204f4b0d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2031340d0a436f6e6e656374696f6e3a20636c6f73650d0a0d0a4e455446555a5a2d4d41524b4552"
+   ]
+  },
+  "expect": {
+   "verdict": "reject",
+   "reason": "Too many HTTP informational responses"
+  },
+  "requests_expect": 1
+ },
+ {
+  "name": "nav-informational-cl-truncated",
+  "surface": "nav",
+  "response": {
+   "hex": "485454502f312e312031303020436f6e74696e75650d0a436f6e74656e742d4c656e6774683a20350d0a0d0a6865"
+  },
+  "expect": {
+   "verdict": "reject",
+   "reason": "Truncated HTTP response body"
+  }
  }
 ]

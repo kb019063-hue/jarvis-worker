@@ -8,6 +8,11 @@ bool Av1TileEntropyDecoder::reset(std::span<const uint8_t> tile_data,
     update_cdf_ = !disable_cdf_update;
     finished_ = false;
     has_consumed_symbols_ = false;
+    has_decoded_block_prefix_ = false;
+    has_decoded_dc_coefficient_ = false;
+    block_skip_ = 0;
+    txb_skip_present_ = false;
+    txb_all_zero_ = 0;
     valid_ = entropy_.reset(tile_data.data(), tile_data.size());
     return valid_;
 }
@@ -51,6 +56,23 @@ bool Av1TileEntropyDecoder::read_literal(unsigned bit_count, uint32_t& value) {
     if (!valid_ || finished_) return fail();
     if (!entropy_.read_literal(bit_count, value)) return fail();
     has_consumed_symbols_ = true;
+    return true;
+}
+
+bool Av1TileEntropyDecoder::read_coefficient_golomb(uint32_t& value) {
+    uint8_t bit = 0;
+    unsigned unary_length = 0;
+    do {
+        if (!read_bit(bit)) return false;
+        if (++unary_length > 20) return fail();
+    } while (bit == 0);
+
+    uint32_t decoded = 1;
+    for (unsigned i = 1; i < unary_length; ++i) {
+        if (!read_bit(bit)) return false;
+        decoded = (decoded << 1u) | bit;
+    }
+    value = decoded - 1u;
     return true;
 }
 
@@ -166,7 +188,75 @@ Av1TileEntropyDecoder::PrefixStatus Av1TileEntropyDecoder::decode_4x4_intra_bloc
         decoded.txb_skip_present = true;
     }
     prefix = decoded;
+    has_decoded_block_prefix_ = true;
+    block_skip_ = decoded.skip;
+    txb_skip_present_ = decoded.txb_skip_present;
+    txb_all_zero_ = decoded.txb_all_zero;
     return PrefixStatus::Decoded;
+}
+
+Av1TileEntropyDecoder::CoefficientStatus
+Av1TileEntropyDecoder::decode_4x4_luma_dc_coefficient(int32_t& coefficient) {
+    if (!valid_ || finished_ || !has_decoded_block_prefix_ ||
+        has_decoded_dc_coefficient_) {
+        return CoefficientStatus::InvalidState;
+    }
+    has_decoded_dc_coefficient_ = true;
+
+    if (block_skip_ != 0 || (txb_skip_present_ && txb_all_zero_ != 0)) {
+        coefficient = 0;
+        return CoefficientStatus::AllZero;
+    }
+    if (!txb_skip_present_) return CoefficientStatus::InvalidState;
+
+    uint8_t eob_symbol = 0;
+    if (!read_cdf(cdfs_.eob_pt_16_luma_2d(), eob_symbol)) {
+        return CoefficientStatus::InvalidState;
+    }
+    if (eob_symbol != 0) {
+        // This slice only decodes EOB=1 (the DC coefficient at scan index 0).
+        // The EOB symbol has already advanced the range decoder; do not permit
+        // callers to mistake the remaining AC syntax for a tile exit.
+        valid_ = false;
+        return CoefficientStatus::Unsupported;
+    }
+
+    uint8_t base_symbol = 0;
+    if (!read_cdf(cdfs_.coeff_base_eob_4x4_luma(0), base_symbol)) {
+        return CoefficientStatus::InvalidState;
+    }
+    uint32_t level = static_cast<uint32_t>(base_symbol) + 1u;
+
+    // For EOB at the DC position, get_br_ctx_eob() is context 0. The base
+    // alphabet represents levels 1..3; larger magnitudes continue in groups
+    // of BR_CDF_SIZE - 1 (three) with symbol 3 as the continuation marker.
+    if (level > 2u) {
+        constexpr unsigned kBrSymbols = 4;
+        constexpr unsigned kCoeffBaseRange = 4u * (kBrSymbols - 1u);
+        for (unsigned consumed = 0; consumed < kCoeffBaseRange;
+             consumed += kBrSymbols - 1u) {
+            uint8_t br_symbol = 0;
+            if (!read_cdf(cdfs_.coeff_br_4x4_luma_dc(), br_symbol)) {
+                return CoefficientStatus::InvalidState;
+            }
+            level += br_symbol;
+            if (br_symbol < kBrSymbols - 1u) break;
+        }
+    }
+
+    // AV1 switches to an unsigned exponential-Golomb suffix at this bound.
+    constexpr uint32_t kMaxBaseBrRange = 4u * (4u - 1u) + 2u + 1u;
+    if (level >= kMaxBaseBrRange) {
+        uint32_t golomb = 0;
+        if (!read_coefficient_golomb(golomb)) return CoefficientStatus::InvalidState;
+        level += golomb;
+    }
+
+    uint8_t sign = 0;
+    if (!read_cdf(cdfs_.dc_sign_luma(0), sign)) return CoefficientStatus::InvalidState;
+    const int32_t signed_level = static_cast<int32_t>(level);
+    coefficient = sign != 0 ? -signed_level : signed_level;
+    return CoefficientStatus::Decoded;
 }
 
 bool Av1TileEntropyDecoder::finish() {

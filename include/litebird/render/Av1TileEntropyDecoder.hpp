@@ -11,15 +11,23 @@
 namespace litebird {
 
 /// Tile-bounded bridge between AV1's arithmetic symbol reader and tile-local
-/// default CDF state. It exposes context-selected symbols and one tightly
-/// restricted 4x4 intra-block prefix; all other tile parsing, neighbor state,
-/// prediction, and reconstruction remain with the caller.
+/// default CDF state. It exposes context-selected symbols, one tightly
+/// restricted 4x4 intra-block prefix, and a single-DC coefficient branch; all
+/// other tile parsing, neighbor state, prediction, and reconstruction remain
+/// with the caller.
 class Av1TileEntropyDecoder {
 public:
     enum class PrefixStatus : uint8_t {
         Decoded,       ///< The supported block prefix was consumed.
         Unsupported,   ///< The frame is outside this deliberately narrow syntax path.
         InvalidState,  ///< The tile reader is invalid or has already consumed symbols.
+    };
+
+    enum class CoefficientStatus : uint8_t {
+        Decoded,       ///< One signed, quantized DC level was decoded.
+        AllZero,       ///< The block or transform unit carries no coefficients.
+        Unsupported,   ///< A multi-position EOB was consumed; reset before reuse.
+        InvalidState,  ///< No decoded prefix, failed entropy input, or repeated use.
     };
 
     struct Intra4x4BlockPrefix {
@@ -75,13 +83,19 @@ public:
     /// 4x4 block. The frame edge forces one 4x4 block, so no
     /// partition symbol precedes the skip flag and keyframe luma intra mode;
     /// the optional filter-intra fields and first luma txb_skip are also read.
-    /// Coefficient levels and later tile syntax remain unread. Use the frame's
-    /// CDF-update flag when resetting and call before direct symbol reads;
-    /// reset_from_tile() supplies that flag automatically.
+    /// Use the frame's CDF-update flag when resetting and call before direct
+    /// symbol reads; reset_from_tile() supplies that flag automatically.
     PrefixStatus decode_4x4_intra_block_prefix(
         const Av1Decoder::SequenceHeader& sequence,
         const Av1Decoder::FrameHeader& frame,
         Intra4x4BlockPrefix& prefix);
+
+    /// Decode the transform-coefficient syntax after a successful prefix. The
+    /// supported nonzero case is a 4x4 luma transform with EOB at scan index 0;
+    /// the all-zero cases return without consuming more symbols. If the EOB
+    /// token selects more than one coefficient, Unsupported is returned after
+    /// consuming that token and the tile reader is invalidated (reset to reuse).
+    CoefficientStatus decode_4x4_luma_dc_coefficient(int32_t& coefficient);
 
     /// Validate AV1's symbol-decoder exit marker and tile padding.
     bool finish();
@@ -89,6 +103,7 @@ public:
 
 private:
     bool read_cdf(std::span<uint16_t> cdf, uint8_t& symbol);
+    bool read_coefficient_golomb(uint32_t& value);
     bool fail();
 
     Av1EntropyDecoder entropy_;
@@ -97,6 +112,11 @@ private:
     bool valid_ = false;
     bool finished_ = false;
     bool has_consumed_symbols_ = false;
+    bool has_decoded_block_prefix_ = false;
+    bool has_decoded_dc_coefficient_ = false;
+    uint8_t block_skip_ = 0;
+    bool txb_skip_present_ = false;
+    uint8_t txb_all_zero_ = 0;
 };
 
 } // namespace litebird

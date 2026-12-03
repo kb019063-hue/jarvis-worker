@@ -133,9 +133,9 @@ TEST(av1_reduced_frame_header_and_tile_group_bounds_are_inspected) {
 
     // The inspected tile span can initialize tile-local entropy/CDF state.
     // For this tightly gated 4x4 lossless frame, consume the first block's
-    // skip and keyframe luma-mode symbols, optional filter-intra syntax, and
-    // first luma txb_skip flag. Coefficient levels, later tile syntax, and
-    // pixels remain undecoded.
+    // skip and keyframe luma-mode symbols, optional filter-intra syntax,
+    // txb_skip, and its single DC coefficient. Multi-coefficient blocks,
+    // later tile syntax, and pixel reconstruction remain unsupported.
     litebird::Av1TileEntropyDecoder tile_entropy;
     assert(tile_entropy.reset_from_tile(item, combined.frame, combined.tiles[0]));
     assert(tile_entropy.valid());
@@ -163,7 +163,15 @@ TEST(av1_reduced_frame_header_and_tile_group_bounds_are_inspected) {
     assert(block_prefix.use_filter_intra == 0);
     assert(block_prefix.filter_intra_mode == 0);
     assert(block_prefix.txb_skip_present);
-    assert(block_prefix.txb_all_zero == 0); // coded coefficients follow
+    assert(block_prefix.txb_all_zero == 0);
+    int32_t dc_coefficient = 99;
+    assert(tile_entropy.decode_4x4_luma_dc_coefficient(dc_coefficient) ==
+           litebird::Av1TileEntropyDecoder::CoefficientStatus::Decoded);
+    assert(dc_coefficient == 1); // EOB=1, base level 1, positive sign
+    int32_t repeated_dc = 123;
+    assert(tile_entropy.decode_4x4_luma_dc_coefficient(repeated_dc) ==
+           litebird::Av1TileEntropyDecoder::CoefficientStatus::InvalidState);
+    assert(repeated_dc == 123);
     assert(tile_entropy.decode_4x4_intra_block_prefix(
                combined.sequence, combined.frame, block_prefix) ==
            litebird::Av1TileEntropyDecoder::PrefixStatus::InvalidState);
@@ -193,6 +201,85 @@ TEST(av1_reduced_frame_header_and_tile_group_bounds_are_inspected) {
            disabled_prefix.filter_intra_mode == block_prefix.filter_intra_mode &&
            disabled_prefix.txb_skip_present == block_prefix.txb_skip_present &&
            disabled_prefix.txb_all_zero == block_prefix.txb_all_zero);
+    int32_t disabled_dc_coefficient = 99;
+    assert(cdf_updates_disabled_tile.decode_4x4_luma_dc_coefficient(
+               disabled_dc_coefficient) ==
+           litebird::Av1TileEntropyDecoder::CoefficientStatus::Decoded);
+    assert(disabled_dc_coefficient == dc_coefficient);
+
+    // Deterministic single-byte changes within the same tile form focused
+    // arithmetic vectors for the adjacent coefficient branches.
+    const auto with_first_tile_byte = [&](uint8_t byte) {
+        auto variant = item;
+        variant.payload[combined.tiles[0].payload_offset] = byte;
+        return variant;
+    };
+    auto high_level_item = with_first_tile_byte(0x12);
+    litebird::Av1TileEntropyDecoder high_level_tile;
+    assert(high_level_tile.reset_from_tile(high_level_item, combined.frame,
+                                           combined.tiles[0]));
+    litebird::Av1TileEntropyDecoder::Intra4x4BlockPrefix high_level_prefix;
+    assert(high_level_tile.decode_4x4_intra_block_prefix(
+               combined.sequence, combined.frame, high_level_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::Decoded);
+    assert(high_level_prefix.txb_all_zero == 0);
+    int32_t high_level_dc = 0;
+    assert(high_level_tile.decode_4x4_luma_dc_coefficient(high_level_dc) ==
+           litebird::Av1TileEntropyDecoder::CoefficientStatus::Decoded);
+    assert(high_level_dc == 9); // coefficient base-range symbols are consumed
+
+    auto negative_item = with_first_tile_byte(0x39);
+    litebird::Av1TileEntropyDecoder negative_tile;
+    assert(negative_tile.reset_from_tile(negative_item, combined.frame,
+                                         combined.tiles[0]));
+    litebird::Av1TileEntropyDecoder::Intra4x4BlockPrefix negative_prefix;
+    assert(negative_tile.decode_4x4_intra_block_prefix(
+               combined.sequence, combined.frame, negative_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::Decoded);
+    int32_t negative_dc = 0;
+    assert(negative_tile.decode_4x4_luma_dc_coefficient(negative_dc) ==
+           litebird::Av1TileEntropyDecoder::CoefficientStatus::Decoded);
+    assert(negative_dc == -2);
+
+    auto all_zero_item = with_first_tile_byte(0x11);
+    litebird::Av1TileEntropyDecoder all_zero_tile;
+    assert(all_zero_tile.reset_from_tile(all_zero_item, combined.frame,
+                                         combined.tiles[0]));
+    litebird::Av1TileEntropyDecoder::Intra4x4BlockPrefix all_zero_prefix;
+    assert(all_zero_tile.decode_4x4_intra_block_prefix(
+               combined.sequence, combined.frame, all_zero_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::Decoded);
+    assert(all_zero_prefix.skip == 0 && all_zero_prefix.txb_all_zero == 1);
+    int32_t all_zero_dc = 99;
+    assert(all_zero_tile.decode_4x4_luma_dc_coefficient(all_zero_dc) ==
+           litebird::Av1TileEntropyDecoder::CoefficientStatus::AllZero);
+    assert(all_zero_dc == 0);
+
+    auto multi_eob_item = with_first_tile_byte(0x01);
+    litebird::Av1TileEntropyDecoder multi_eob_tile;
+    assert(multi_eob_tile.reset_from_tile(multi_eob_item, combined.frame,
+                                          combined.tiles[0]));
+    litebird::Av1TileEntropyDecoder::Intra4x4BlockPrefix multi_eob_prefix;
+    assert(multi_eob_tile.decode_4x4_intra_block_prefix(
+               combined.sequence, combined.frame, multi_eob_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::Decoded);
+    assert(multi_eob_prefix.txb_all_zero == 0);
+    int32_t unsupported_dc = 123;
+    assert(multi_eob_tile.decode_4x4_luma_dc_coefficient(unsupported_dc) ==
+           litebird::Av1TileEntropyDecoder::CoefficientStatus::Unsupported);
+    assert(unsupported_dc == 123 && !multi_eob_tile.valid());
+    // The refusal boundary is recoverable: a fresh tile resets the decoder.
+    litebird::Av1TileEntropyDecoder::Intra4x4BlockPrefix reset_prefix;
+    assert(multi_eob_tile.reset_from_tile(item, combined.frame,
+                                          combined.tiles[0]));
+    assert(multi_eob_tile.valid());
+    assert(multi_eob_tile.decode_4x4_intra_block_prefix(
+               combined.sequence, combined.frame, reset_prefix) ==
+           litebird::Av1TileEntropyDecoder::PrefixStatus::Decoded);
+    int32_t reset_dc = 0;
+    assert(multi_eob_tile.decode_4x4_luma_dc_coefficient(reset_dc) ==
+           litebird::Av1TileEntropyDecoder::CoefficientStatus::Decoded);
+    assert(reset_dc == dc_coefficient);
 
     const auto split = av1_split_frame_obu(item, combined);
     auto split_item = item;

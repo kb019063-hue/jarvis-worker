@@ -7,12 +7,11 @@
 namespace litebird {
 
 /// Mutable tile-local copies of the AV1 default CDFs used by the intra-frame
-/// block/mode path and the first coefficient-presence decision. The values
+/// block/mode path and a restricted 4x4 luma DC coefficient path. The values
 /// come from the normative AV1 v1.0.0 Errata 1 §10 tables; each returned span
 /// includes its trailing adaptation counter and can be passed to
 /// Av1EntropyDecoder::read_symbol(). Use a distinct context for each tile.
-/// This is an intentionally partial CDF set: coefficient magnitude/EOB tables
-/// are added with their decoder path.
+/// Coefficient tables cover q-context 0, 4x4 luma, and the single-DC EOB path.
 class Av1CdfContext {
 public:
     /// Create fresh mutable tile-local state from the normative defaults.
@@ -67,6 +66,15 @@ public:
     std::span<uint16_t> txb_skip(unsigned q_context, unsigned tx_size,
                                  unsigned context);
 
+    /// q-context 0, luma, 4x4 2D-transform EOB-point alphabet.
+    std::span<uint16_t> eob_pt_16_luma_2d();
+    /// EOB coefficient context 0..3 for q-context 0, 4x4 luma.
+    std::span<uint16_t> coeff_base_eob_4x4_luma(unsigned context);
+    /// DC coefficient base-range context 0, q-context 0, 4x4 luma.
+    std::span<uint16_t> coeff_br_4x4_luma_dc();
+    /// DC sign context 0..2 for q-context 0, luma.
+    std::span<uint16_t> dc_sign_luma(unsigned context);
+
 private:
     Av1CdfContext() = default;
 
@@ -89,6 +97,10 @@ private:
     std::array<uint16_t, 6> filter_intra_mode_{};
     std::array<uint16_t, 22 * 3> filter_intra_{};
     std::array<uint16_t, 4 * 5 * 13 * 3> txb_skip_{};
+    std::array<uint16_t, 6> eob_pt_16_luma_2d_{};
+    std::array<uint16_t, 4 * 4> coeff_base_eob_4x4_luma_{};
+    std::array<uint16_t, 5> coeff_br_4x4_luma_dc_{};
+    std::array<uint16_t, 3 * 3> dc_sign_luma_{};
 };
 
 } // namespace litebird

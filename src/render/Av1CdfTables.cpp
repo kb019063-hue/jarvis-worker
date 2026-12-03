@@ -532,6 +532,25 @@ constexpr uint16_t kDefaultTxbSkipCdf[4][5][13][3] =
     }
 };
 
+// AV1 v1.0.0 Errata 1 §10 coefficient tables, q-context 0 only. The decoder
+// reaches these rows for a lossless 4x4 luma block with a single DC coefficient.
+constexpr uint16_t kDefaultEobPt16Luma2d[6] = {
+    840, 1039, 1980, 4895, 32768, 0
+};
+constexpr uint16_t kDefaultDcSignLuma[3][3] = {
+    { 16000, 32768, 0 }, // 128 * 125
+    { 13056, 32768, 0 }, // 128 * 102
+    { 18816, 32768, 0 }  // 128 * 147
+};
+constexpr uint16_t kDefaultCoeffBaseEob4x4Luma[4][4] = {
+    { 17837, 29055, 32768, 0 },
+    { 29600, 31446, 32768, 0 },
+    { 30844, 31878, 32768, 0 },
+    { 24926, 28948, 32768, 0 }
+};
+constexpr uint16_t kDefaultCoeffBr4x4LumaDc[5] = {
+    14298, 20718, 24174, 32768, 0
+};
 
 template <typename Source, std::size_t N>
 void copy_table(const Source& source, std::array<uint16_t, N>& destination) {
@@ -637,6 +656,10 @@ Av1CdfContext Av1CdfContext::from_defaults() {
     copy_table(kDefaultFilterIntraCdf, out.filter_intra_);
 
     copy_table(kDefaultTxbSkipCdf, out.txb_skip_);
+    copy_table(kDefaultEobPt16Luma2d, out.eob_pt_16_luma_2d_);
+    copy_table(kDefaultCoeffBaseEob4x4Luma, out.coeff_base_eob_4x4_luma_);
+    copy_table(kDefaultCoeffBr4x4LumaDc, out.coeff_br_4x4_luma_dc_);
+    copy_table(kDefaultDcSignLuma, out.dc_sign_luma_);
 
     return out;
 }
@@ -752,6 +775,22 @@ std::span<uint16_t> Av1CdfContext::txb_skip(unsigned q_context, unsigned tx_size
     if (q_context >= 4 || tx_size >= 5 || context >= 13) return {};
     const std::size_t row = (q_context * 5u + tx_size) * 13u + context;
     return cdf_row(txb_skip_, row, 4u * 5u * 13u, 3);
+}
+
+std::span<uint16_t> Av1CdfContext::eob_pt_16_luma_2d() {
+    return {eob_pt_16_luma_2d_.data(), eob_pt_16_luma_2d_.size()};
+}
+
+std::span<uint16_t> Av1CdfContext::coeff_base_eob_4x4_luma(unsigned context) {
+    return cdf_row(coeff_base_eob_4x4_luma_, context, 4, 4);
+}
+
+std::span<uint16_t> Av1CdfContext::coeff_br_4x4_luma_dc() {
+    return {coeff_br_4x4_luma_dc_.data(), coeff_br_4x4_luma_dc_.size()};
+}
+
+std::span<uint16_t> Av1CdfContext::dc_sign_luma(unsigned context) {
+    return cdf_row(dc_sign_luma_, context, 3, 3);
 }
 
 } // namespace litebird

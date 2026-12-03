@@ -25,9 +25,9 @@ TEST(av1_default_cdfs_match_normative_tables_and_select_contexts) {
         }
     };
 
-    // The order matches the spec's default table declarations. The fixed
+    // The order matches the selected spec table declarations. The fixed
     // digest detects a wrong value, row order, or omitted context anywhere in
-    // the 1,944 selected CDF entries.
+    // the default CDF entries covered by this implementation.
     for (unsigned above = 0; above < 5; ++above) {
         for (unsigned left = 0; left < 5; ++left) {
             add_row(cdfs.intra_frame_y_mode(above, left));
@@ -64,8 +64,16 @@ TEST(av1_default_cdfs_match_normative_tables_and_select_contexts) {
             }
         }
     }
-    assert(value_count == 1944);
-    assert(hash == 0x8ec3e730b0c80ea7ull);
+    add_row(cdfs.eob_pt_16_luma_2d());
+    for (unsigned context = 0; context < 4; ++context) {
+        add_row(cdfs.coeff_base_eob_4x4_luma(context));
+    }
+    add_row(cdfs.coeff_br_4x4_luma_dc());
+    for (unsigned context = 0; context < 3; ++context) {
+        add_row(cdfs.dc_sign_luma(context));
+    }
+    assert(value_count == 1980);
+    assert(hash == 0x01c4f90479b4e920ull);
 
     constexpr unsigned kIntraModeContexts[] = {0, 1, 2, 3, 4, 4, 4, 4, 3, 0, 1, 2, 0};
     for (unsigned mode = 0; mode < 13; ++mode) {
@@ -142,4 +150,13 @@ TEST(av1_default_cdfs_match_normative_tables_and_select_contexts) {
     assert(cdfs.txb_skip(3, 4, 12)[0] == 16384);
     assert(cdfs.tx_size(128, 0).empty());
     assert(cdfs.txb_skip(4, 0, 0).empty());
+    assert(cdfs.eob_pt_16_luma_2d().size() == 6);
+    assert(cdfs.eob_pt_16_luma_2d()[0] == 840);
+    assert(cdfs.coeff_base_eob_4x4_luma(0)[0] == 17837);
+    assert(cdfs.coeff_base_eob_4x4_luma(3)[0] == 24926);
+    assert(cdfs.coeff_base_eob_4x4_luma(4).empty());
+    assert(cdfs.coeff_br_4x4_luma_dc().size() == 5);
+    assert(cdfs.coeff_br_4x4_luma_dc()[0] == 14298);
+    assert(cdfs.dc_sign_luma(0)[0] == 16000);
+    assert(cdfs.dc_sign_luma(3).empty());
 }

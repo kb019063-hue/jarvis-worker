@@ -251,3 +251,35 @@ supplementary base/mark and Å + acute → Ǻ. This is only isolated named base 
 one nonzero-CCC mark matching with direct canonical composition, not full NFC,
 UAX #29 segmentation or installed whole-cluster fallback. See
 [Phase 707](../../docs/phases/707-named-combining-pair-matching.md).
+
+## Phase 718: installed isolated combining-pair fallback
+
+`718-second.ttf` derives from the public-domain/CC0 Ahem source attributed
+above via `707-whole.ttf`; the other three 707 fixtures are reused unchanged.
+Its disjoint PUA base + acute and 4em sentinel/advance exercise two installed
+faces loaded during one string. `718-make-installed-pair-oracle.py` uses
+fontTools 4.69.1, Python Unicode 14.0.0 NFC and uharfbuzz 0.52.0 / HarfBuzz
+12.1.0, reads back cmap/metrics and records hashes, versions and exact expected
+run glyph/advance/offset/byte-cluster rows. Face decisions are explicit policy
+contracts, not HarfBuzz CSS matching. Repeated generation is byte-identical.
+
+```sh
+python3 -m pip install --target build/718-python-deps fonttools==4.69.1 uharfbuzz==0.52.0
+PYTHONPATH=build/718-python-deps python3 tests/font/718-make-installed-pair-oracle.py
+make -j2 all
+make suite SUITE=tests/suites/718-installed-combining-pairs.cpp
+python3 tests/font/718-build-cli-fixture.py
+python3 tests/font/718-check-installed-pair-render.py
+# Alone; save the baseline fixture host before changing engine objects:
+python3 tests/font/718-measure-installed-pair-cost.py --before build/718-cli-before --reps 31
+```
+
+The CLI fixture configures existing primary objects with the base-only font
+and uses public `set_fallbacks`, then invokes the unmodified real application
+entry point (symbol renamed). No system font installation or production
+test switch is needed. Known square ink/black area include raised GPOS marks;
+this is not browser screenshot parity or proof of default OS discovery.
+Configured CLI improves **4/15 → 15/15**; the explicit base/trap list avoids
+conflating the legacy single-family RTL continuation heuristic. Larger
+clusters and full normalization remain open. See
+[Phase 718](../../docs/phases/718-installed-combining-pair-fallback.md).

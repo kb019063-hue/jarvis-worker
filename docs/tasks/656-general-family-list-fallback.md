@@ -57,10 +57,19 @@ and real CLI ink/area improve **3/14 → 14/14**. See
 [phase](../phases/707-named-combining-pair-matching.md) and
 [finding](../findings/707-a-base-cmap-hit-split-the-combining-pair.md).
 
+**Phase 718 (finding 718)** adopts optional installed fallback for the same
+isolated base + one nonzero-CCC mark slice after named pair matching misses.
+The requested primary, loaded and remaining discovered faces are searched
+for whole-pair or direct canonical-composite support before nominal fallback,
+with discovery order, the 24 valid-face cap and retained owners preserved.
+Independent fontTools/NFC/HarfBuzz expected runs and configured real CLI
+ink/area improve **4/15 → 15/15**. See [phase](../phases/718-installed-combining-pair-fallback.md) and
+[finding](../findings/718-installed-base-coverage-hid-combining-support.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/multi-mark matching, general canonical equivalence beyond
 direct composition pairs, aggregation across composite subset members,
-installed whole-cluster discovery and shaping-run coverage beyond nominal
+installed matching for larger clusters and shaping-run coverage beyond nominal
 cmap remain open. Other base/mark sequences can still split across fonts.
 Add independent reference-shaper/cmap checks for broader combining sequences,
 default ignorables and script-specific fallback. Neither named pair nor

@@ -5486,11 +5486,18 @@ const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, 
 }
 
 const TrueTypeFont* FontRenderer::installed_face(uint32_t codepoint, bool bold,
-                                                 uint32_t variation_selector) const {
+                                                 uint32_t variation_selector,
+                                                 uint32_t combining_mark,
+                                                 uint32_t canonical_composite) const {
     const TrueTypeFont* primary = (bold && m_bold.is_loaded())
                                       ? &m_bold
                                       : (m_regular.is_loaded() ? &m_regular : nullptr);
-    const auto supports = [codepoint, variation_selector](const TrueTypeFont& face) {
+    const auto supports = [codepoint, variation_selector, combining_mark,
+                           canonical_composite](const TrueTypeFont& face) {
+        if (combining_mark) {
+            return (face.has_glyph(codepoint) && face.has_glyph(combining_mark)) ||
+                   (canonical_composite && face.has_glyph(canonical_composite));
+        }
         return variation_selector ? face.variation_glyph_index(codepoint, variation_selector) != 0
                                   : face.has_glyph(codepoint);
     };
@@ -5513,7 +5520,7 @@ const TrueTypeFont* FontRenderer::installed_face(uint32_t codepoint, bool bold,
     }
     // A failed pair search must proceed to ordinary named/base matching,
     // rather than prematurely drawing the primary's nominal glyph.
-    return variation_selector ? nullptr : primary;
+    return (variation_selector || combining_mark) ? nullptr : primary;
 }
 
 std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int font_weight,
@@ -5693,8 +5700,16 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             // Bounded slice: an isolated base + one nonzero-CCC mark. Do not
             // greedily match a prefix of a multi-mark/selector/joined cluster.
             const int weight = std::clamp(font_weight, 1, 1000);
+            const uint32_t composite = compose_pair(cp, cps[k + 1]);
             face = family_face(family_id, weight, weight >= 600, italic, &shear,
-                               cp, true, 0, cps[k + 1], compose_pair(cp, cps[k + 1]));
+                               cp, true, 0, cps[k + 1], composite);
+            if (!face) {
+                // CSS Fonts permits installed fallback for combining clusters.
+                // Use the same bounded pair as named matching, before accepting
+                // a named/primary nominal base that would split off the mark.
+                face = installed_face(cp, weight >= 600, 0, cps[k + 1], composite);
+                if (face) shear = italic;
+            }
             if (face) combining_pair_end = k + 2;
         }
         // CSS Fonts cluster matching: try the whole base+selector in the

@@ -65,12 +65,17 @@
 #   tools/watch/watch.sh table           the lots that landed in this watch, as the table its own pull
 #                                        request ends with: when each run began and passed, when it
 #                                        was merged, whose pull requests, the run and its length
+#   tools/watch/watch.sh why N           everything that stands in #N's way at its head: what the
+#                                        landing session refuses, and what `check_pr.py merge N` says
+#                                        NO to. `sendback` wants it asked first
 #   tools/watch/watch.sh sendback N "why, and what to do"   the line that sends #N back, in #N and
 #                                        on the board; #N is then left alone until its head moves.
 #                                        Status 3 and nothing posted when #N's head is not the one
-#                                        that was read here (origin/prN); `anyway` as a third word
-#                                        posts all the same
-#   tools/watch/watch.sh note N FILE     comment FILE on #N, print the comment's id
+#                                        that was read here (origin/prN), or `why N` was not asked
+#                                        at it; `anyway` as a third word posts all the same
+#   tools/watch/watch.sh note N FILE     comment FILE on #N, print the comment's id. Status 3 and
+#                                        nothing posted when #N is open and was not read at its head
+#                                        (tools/watch/readpr.sh N)
 #   tools/watch/watch.sh drafts          every claim under WIP: that is no draft is made one, with a
 #                                        note on it that says so and what its agent does at the end
 #   tools/watch/watch.sh ready N         #N is finished (no WIP: in its title) and still a draft:
@@ -1043,6 +1048,10 @@ sendback)
     echo "sendback: nothing is posted. #$n is at ${full:0:7} now, and what was read here is ${was:-nothing}: read it again (\`plan $n\` fetches it and says whether it still conflicts), or give \`anyway\` as a third word" >&2
     exit 3
   fi
+  if [ "$(cat "$STATE/why/$n" 2>/dev/null)" != "$full" ] && [ "${3:-}" != "anyway" ]; then
+    echo "sendback: nothing is posted. What stands in #$n's way at ${full:0:7} was not asked: \`tools/watch/watch.sh why $n\` says all of it, the landing session's side and \`merge $n\`'s, and one line then says everything (or give \`anyway\` as a third word)" >&2
+    exit 3
+  fi
   printf '%s: #%s is yours again (head %s): %s\n' "$NAME" "$n" "${full:0:7}" "$why" > "$STATE/land/back$n.md"
   note "$n" "$STATE/land/back$n.md"; [ -n "$BOARD" ] && note "$BOARD" "$STATE/land/back$n.md"
   echo "$n ${full:0:7}" >> "$STATE/sentback" ;;
@@ -1061,7 +1070,41 @@ notits)
   echo "notits: #$n at $sha is taken though its own run failed ($(runs_of "$(git rev-parse "origin/pr$n")"))" ;;
 
 note)
+  # A line written by hand on a pull request is written when what is in it
+  # has been read at the head it has (tools/watch/readpr.sh N), as a pull
+  # request is read before it is taken. On 3 December 2026 the first line on
+  # #677, the later of two claims for one piece of work, told it to take
+  # another task or to close. It had the whole work in it, 736 lines, and
+  # nothing here had looked. (Not asked of the board, nor of a pull request
+  # that is no longer open.)
+  if [ "$1" != "$BOARD" ] && [ -z "${WATCH_UNREAD:-}" ]; then
+    h="$(timeout 30 gh pr view "$1" --json headRefOid,state --jq 'select(.state == "OPEN") | .headRefOid')"
+    if [ -n "$h" ] && [ "$(cat "$STATE/read/$1" 2>/dev/null)" != "$h" ]; then
+      echo "note: nothing is posted. #$1 is at ${h:0:7} and was not read at that head: \`tools/watch/readpr.sh $1\` first" >&2
+      exit 3
+    fi
+  fi
   note "$1" "$2" ;;
+
+why)
+  # Everything that stands in #N's way at the head it has, from both that
+  # know: `takeable` (what the landing session refuses) and `check_pr.py
+  # merge N` (what its agent is told). `sendback` wants it asked at that
+  # head. On 3 December 2026 #673 was sent back at 02:24 UTC for the eight
+  # TEST in its suite, on the word of `merge 673` and of CI, and at 02:27 for
+  # the name of its task's file, which `takeable` had refused all along and
+  # nobody had asked. Its agent answered the first within a minute and was
+  # gone before the second, and #673 did not land in that watch.
+  n="${1:?why N}"
+  fetch_pr "$n" || { echo "why: could not fetch #$n"; exit 9; }
+  full="$(git rev-parse "origin/pr$n")"
+  if takeable "$n" "$full"; then echo "the landing session takes #$n at ${full:0:7}: $WHY"
+  else echo "the landing session does not take #$n at ${full:0:7}: $WHY"; fi
+  said="$(timeout 150 python3 "${CHECK_PR:-tools/ci/check_pr.py}" merge "$n" 2>&1)"
+  echo "$said" | grep -q -E "^(ok|NO)  " || { echo "why: \`check_pr.py merge $n\` could not be asked: $(echo "$said" | tail -1 | cut -c1-200)"; exit 9; }
+  if echo "$said" | grep -q -E "^NO  "; then echo "\`check_pr.py merge $n\` says:"; echo "$said" | grep -E "^NO  " | cut -c1-600
+  else echo "\`check_pr.py merge $n\` says NO to nothing"; fi
+  mkdir -p "$STATE/why"; echo "$full" > "$STATE/why/$n" ;;
 
 rule)
   python3 tools/watch/rule.py ;;

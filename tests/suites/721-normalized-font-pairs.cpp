@@ -40,11 +40,13 @@ TEST(normalized_font_pairs_select_and_emit_the_canonical_glyph) {
     }
     // Unicode-derived canonical pair inventory, independently generated from
     // Python's Unicode 14 NFD/NFC, includes direct and non-direct spellings.
-    // Compare original-pair matching with explicitly shaping the NFC scalar.
-    fr.clear_webfonts();fr.set_fallbacks({});fr.register_webfont("Composite721",{[&]{return composite;}});
+    // Restrict each face to the independently expected NFC scalar: sharing
+    // one square glyph across cmap entries must not hide a wrong NFC result.
+    fr.clear_webfonts();fr.set_fallbacks({});
     auto pairs=oracle.get_property("pairs");std::size_t pair_count=0;
     for(const auto& entry:pairs.array_elements()){
         const auto& p=entry.array_elements();const uint32_t a=p[0].to_number(),b=p[1].to_number(),cp=p[2].to_number();
+        fr.clear_webfonts();fr.register_webfont("Composite721",{[&]{return composite;}},400,400,false,{{cp,cp}});
         auto actual=fr.shape_text(utf8(a)+utf8(b),20,400,"Composite721",false);
         auto normalized=fr.shape_text(utf8(cp),20,400,"Composite721",false);
         if(actual.size()!=1||actual[0].advance!=60)std::cerr<<"canonical inventory "<<a<<" + "<<b<<" -> "<<cp<<"\n";

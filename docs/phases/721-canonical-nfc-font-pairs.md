@@ -58,6 +58,8 @@ versions and hashes, plus **1165 enumerated canonical two-scalar spellings**
 of single characters and 20 explicit named/installed expected-run cases.
 The inventory comes from Python's independent canonical decompositions,
 singleton alternatives and reordering candidates, not the engine's tables.
+Each inventory face is restricted to the independently expected NFC scalar,
+so the shared square glyph cannot hide a wrong normalization result.
 It is not claimed to enumerate every Unicode 17 matching unit.
 
 Expected CSS face decisions are explicit contracts. For the canonical branch,

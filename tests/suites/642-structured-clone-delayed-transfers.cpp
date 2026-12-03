@@ -1,7 +1,8 @@
 // Phase 642, finding 642: reserve transfer identities before serialization,
 // capture bytes/detach afterward. First 64 checks agree with Node v22.22.3.
-// Four further checks follow pinned HTML 30f7046075a1: Node differs on late
-// detached-entry validation and a fixed view made out of bounds by a getter.
+// Four further checks followed pinned HTML 30f7046075a1 where Node differs;
+// Phase 670 moved the three late-validation ones to Node v22.22.3's early
+// preflight (finding 670), and the fixed-view-slots one stays pinned.
 TEST(structured_clone_transfers_only_after_successful_serialization) {
     {
         TestPage page;
@@ -95,10 +96,13 @@ TEST(structured_clone_transfers_only_after_successful_serialization) {
     var failures = [], checks = 0;
     function check(name, fn) {checks++;try{if(fn()!==true)failures.push(name+': wrong result');}catch(e){failures.push(name+': unexpected '+e.name);}}
     function error(fn) {try{fn();return '';}catch(e){return e.name;}}
-    // Pinned HTML StructuredSerializeWithTransfer, not Node's early preflight.
-    check('detached unused transfer fails after value serialization',function(){var b=new ArrayBuffer(4),log=[];structuredClone(b,{transfer:[b]});var name=error(function(){structuredClone({get x(){log.push('get');return 1;}},{transfer:[b]});});return name==='DataCloneError'&&log.join(',')==='get';});
-    check('later detached entry does not roll back earlier completed transfer',function(){var a=new ArrayBuffer(4),b=new ArrayBuffer(4),log=[];structuredClone(b,{transfer:[b]});var name=error(function(){structuredClone({get x(){log.push('get');return 1;}},{transfer:[a,b]});});return name==='DataCloneError'&&log.join(',')==='get'&&a.byteLength===0;});
-    check('getter detaches listed buffer, later transfer fails sequentially',function(){var a=new ArrayBuffer(4),b=new ArrayBuffer(4);var name=error(function(){structuredClone({get x(){structuredClone(b,{transfer:[b]});return 1;}},{transfer:[a,b]});});return name==='DataCloneError'&&a.byteLength===0&&b.byteLength===0;});
+    // Node v22.22.3's early preflight (finding 670): the list is validated
+    // before the graph is read, and a getter that detaches its own source
+    // leaves the outer clone whole. The person's word moved these three from
+    // 642's pinned-HTML shape; the fixed-view check below stays pinned.
+    check('detached unused transfer fails before the graph is read',function(){var b=new ArrayBuffer(4),log=[];structuredClone(b,{transfer:[b]});var name=error(function(){structuredClone({get x(){log.push('get');return 1;}},{transfer:[b]});});return name==='DataCloneError'&&log.length===0;});
+    check('a later detached entry is refused before the graph, leaving the earlier attached',function(){var a=new ArrayBuffer(4),b=new ArrayBuffer(4),log=[];structuredClone(b,{transfer:[b]});var name=error(function(){structuredClone({get x(){log.push('get');return 1;}},{transfer:[a,b]});});return name==='DataCloneError'&&log.length===0&&a.byteLength===4&&b.byteLength===0;});
+    check('a getter that detaches its own transfer source is a no-op and the rest still move',function(){var a=new ArrayBuffer(4),b=new ArrayBuffer(4);var c=structuredClone({get x(){structuredClone(b,{transfer:[b]});return 1;}},{transfer:[a,b]});return c.x===1&&a.byteLength===0&&b.byteLength===0;});
     // Deserialize restores internal slots, rather than calling constructors
     // that reject a view made out of bounds by a later serialization getter.
     check('late shrink preserves fixed view slots until buffer grows again',function(){var b=new ArrayBuffer(8,{maxByteLength:16}),v=new Uint8Array(b,4,4);var c=structuredClone([v,{get x(){b.resize(2);return 1;}}],{transfer:[b]});if(c[0].length!==0||c[0].buffer.byteLength!==2)return false;c[0].buffer.resize(8);return b.byteLength===0&&c[0].byteOffset===4&&c[0].length===4;});

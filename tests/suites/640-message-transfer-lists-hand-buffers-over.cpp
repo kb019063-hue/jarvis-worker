@@ -80,33 +80,33 @@ TEST(a_message_transfer_list_hands_its_buffers_over) {
                 received.v[0] === 42 && received.v[7] === 9;
         });
 
-        // The refusals, each in the engine's structuredClone wording.
+        // The refusals, each in Node v22.22.3's own words (finding 670).
         check('duplicate entry is a DataCloneError', function () {
             var d = new ArrayBuffer(2);
-            return postError(mc.port1, d, [d, d]).indexOf('listed twice') !== -1;
+            return postError(mc.port1, d, [d, d]).indexOf('duplicate ArrayBuffer') !== -1;
         });
         check('a non-ArrayBuffer entry is a DataCloneError', function () {
-            return postError(mc.port1, {}, [{}]).indexOf('not an ArrayBuffer') !== -1;
+            return postError(mc.port1, {}, [{}]).indexOf('Found invalid value in transferList.') !== -1;
         });
         check('a typed array is not an ArrayBuffer', function () {
             var b = new ArrayBuffer(4);
-            return postError(mc.port1, {}, [new Uint8Array(b)]).indexOf('not an ArrayBuffer') !== -1;
+            return postError(mc.port1, {}, [new Uint8Array(b)]).indexOf('Found invalid value in transferList.') !== -1;
         });
         check('a detached buffer says so', function () {
             var x = new ArrayBuffer(2);
             x.transfer();
-            return postError(mc.port1, {}, [x]).indexOf('a detached ArrayBuffer') !== -1;
+            return postError(mc.port1, {}, [x]).indexOf('Cannot transfer object of unsupported type.') !== -1;
         });
         check('a MessagePort is refused', function () {
             var other = new MessageChannel();
-            return postError(mc.port1, {}, [other.port1]).indexOf('not an ArrayBuffer') !== -1;
+            return postError(mc.port1, {}, [other.port1]).indexOf('Found invalid value in transferList.') !== -1;
         });
         check('a non-iterable list is a TypeError', function () {
             return postError(mc.port1, {}, 5).indexOf('TypeError') === 0;
         });
         // §2.7.5's order: the list is validated before the value is read.
         check('the transfer error precedes the value error', function () {
-            return postError(mc.port1, Symbol('s'), [{}]).indexOf('not an ArrayBuffer') !== -1;
+            return postError(mc.port1, Symbol('s'), [{}]).indexOf('Found invalid value in transferList.') !== -1;
         });
         // A failed postMessage leaves the source attached: nothing detaches
         // until the packet is whole.
@@ -157,7 +157,7 @@ TEST(a_message_transfer_list_hands_its_buffers_over) {
                    "var badList = new ArrayBuffer(2);"
                    "try { worker.postMessage(badList, [badList, badList]); return 'no throw'; }"
                    "catch (e) { return e.name + ': ' + e.message; }"
-                   "})()").to_string().find("listed twice") != std::string::npos);
+                   "})()").to_string().find("duplicate ArrayBuffer") != std::string::npos);
 
     // ------------------------------------------------------------------
     // 3. self.postMessage inside a worker hands its buffer to the owner

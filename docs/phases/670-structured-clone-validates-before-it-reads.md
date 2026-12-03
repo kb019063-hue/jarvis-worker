@@ -29,6 +29,10 @@ happened yet.
     have detached its own source mid-clone; Node answers that a no-op and
     nothing else (measured: the outer clone succeeds), so a detached source is
     skipped rather than refused.
+- `tests/suites/640-message-transfer-lists-hand-buffers-over.cpp`: its wording
+  assertions pinned the engine's words on the message path; they follow Node's
+  now, as the oracle has them. Nothing else in the tree pinned them, and
+  642's attach-on-failure checks already held the shape this change keeps.
 - `src/js/JsOps.cpp`: the message path's three reasons were structuredClone's
   own words by Phase 640's hand, "whose message-wording clause stays its own
   open item" — the comment said so. They are now Node's words too, so both
@@ -54,6 +58,21 @@ The suite is `tests/suites/670-failed-structured-clone-keeps-its-sources-attache
 11 checks: eight fail on `main` at `fbbad18`, and the three that pass there
 record what was already right (the whole clone, the Symbol, the list-beats-graph
 order).
+
+## The fork 642 pinned, and the person's word
+
+Suite 642's last four checks follow pinned HTML 30f7046075a1 where Node
+v22.22.3 differs: late detached-entry validation, no rollback of a completed
+transfer, and a sequential failure when a getter detaches a listed source. Row
+13's open clause sides with Node and finding 640 ("Node keeps them attached"),
+so this change flips those three edges to the early preflight. The person,
+asked which of the two documents governs, said to take the recommendation:
+Node's — because it is V8's, and therefore the real browsers', and because an
+operation that fails with a source detached is the side effect §1 of finding
+640 rules out. The three checks in `tests/suites/642-structured-clone-delayed-transfers.cpp`
+are updated with the reasoning in their comment, and finding 642's doc says so.
+The fourth pinned check — fixed views made out of bounds by a later getter — is
+not in the fork and stays.
 
 ## Left open, and rowed
 

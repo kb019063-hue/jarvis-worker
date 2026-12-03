@@ -1419,8 +1419,9 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
 }
 
 // Web IDL converts the whole sequence before StructuredSerializeWithTransfer
-// checks kind/duplicates. Reserve identities without capturing bytes: getters
-// in the value graph may still mutate or resize these buffers.
+// checks kind, liveness and duplicates, all of it before the value is read.
+// Reserve identities without capturing bytes: getters in the value graph may
+// still mutate or resize these buffers.
 void reserve_transfer_buffers(const JsValue& list, CloneState& state) {
     if (list.is_undefined()) return;
     if (!list.is_object_like()) js_throw_type_error("transfer must be a sequence of objects");

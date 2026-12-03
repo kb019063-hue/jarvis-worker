@@ -26,6 +26,11 @@ state = sys.argv[1]
 raw = open(f"{state}/body.raw").read()
 marks = json.load(open(f"{state}/marks.json"))
 lines = []
+# "N SHORTSHA" for each pull request the watch sent back, at the head it had then.
+try:
+    sent_back = set(open(f"{state}/sentback").read().split("\n"))
+except OSError:
+    sent_back = set()
 for pr in sorted(json.load(open(f"{state}/open.json")), key=lambda p: p["number"]):
     title = pr["title"]
     if title.startswith(("WATCH:", "BOARD:")):
@@ -34,7 +39,9 @@ for pr in sorted(json.load(open(f"{state}/open.json")), key=lambda p: p["number"
     who = f" ({agent.group(1)})" if agent else " (no name given)"
     wip = title.startswith("WIP")
     what = ("`WIP:`, a draft" if wip and pr["isDraft"] else "`WIP:`, **no draft**" if wip
-            else "no `WIP:`, a draft" if pr["isDraft"] else "finished, not taken")
+            else "no `WIP:`, a draft" if pr["isDraft"]
+            else "finished, sent back at this head, and its agent's" if f"{pr['number']} {pr['headRefOid'][:7]}" in sent_back
+            else "finished, not taken")
     lines.append(f"- #{pr['number']} `{pr['headRefOid'][:7]}` {re.sub(r'^WIP:? *', '', title)}{who}: {what}")
 lines.append("- #219, the board, which is never merged.")
 marks["OPEN"] = "\n".join(lines)

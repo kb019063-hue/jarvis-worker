@@ -780,3 +780,11 @@ was when the last watch ended.
 | **A postMessage serialization refusal is wrapped where Node's is plain** ([task](docs/tasks/670-a-postmessage-serialization-refusal-is-wrapped-where-nodes-is-plain.md)) | | | |
 | | | | |
 | **A clone refusal quotes the engine's description of a function where Node's quotes V8's** ([task](docs/tasks/670-a-clone-refusal-quotes-the-engine-s-description-of-a-function.md)) | | | |
+| | | | |
+| ~~**Fuzzing expansion — a mock-server network fuzzer since Phase 688**~~ **Done in Phase 688** ([phase](docs/phases/688-a-mock-server-network-fuzzer.md), [finding](docs/findings/688-the-wire-side-was-never-fuzzed.md)) ([task](docs/tasks/688-a-mock-server-network-fuzzer.md)) | | | |
+| | | | |
+| **A fetch network error rejects with the engine's own string, not a TypeError** ([task](docs/tasks/688-fetch-network-error-is-a-bare-string.md)) | `src/net/Fetch.cpp` | | |
+| | | | |
+| **An informational response is treated as the final one, in fetch and sync XHR** ([task](docs/tasks/688-informational-responses-are-treated-as-final.md)) | `src/net/ResourceLoader.cpp` | | |
+| | | | |
+| **The network fuzzer is not yet a make target or a sanitizer-run part** ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | `Makefile`, `.github/workflows/ci.yml` | | |

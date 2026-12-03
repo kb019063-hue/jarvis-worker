@@ -696,7 +696,7 @@ was when the last watch ended.
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
-| **A keyword CSS property checks its grammar since Phase 235** ([task](docs/tasks/a-keyword-css-property-checks-its-grammar-since-phase-235.md)) | | | |
+| ~~**A keyword CSS property checks its grammar since Phase 235**~~ **Done in Phase 674** ([phase](docs/phases/674-keyword-grammars-in-stylesheets.md), [finding](docs/findings/674-stylesheet-keyword-values-bypassed-the-shared-grammar.md)) ([task](docs/tasks/a-keyword-css-property-checks-its-grammar-since-phase-235.md)) | | | |
 | | | | |
 | **An outline is painted since Phase 202** ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
 | | | | |

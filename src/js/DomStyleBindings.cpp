@@ -22,6 +22,7 @@
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/common/Color.hpp"
 #include "litebird/css/DocumentStyles.hpp"
+#include "litebird/css/CssParser.hpp"
 #include "litebird/css/GridGrammar.hpp"
 #include "litebird/text/Bidi.hpp"
 #include "litebird/js/Promise.hpp"
@@ -352,6 +353,8 @@ enum class ValueKind { Any, Length, LengthOrAuto, LengthOrNone, Color, BorderWid
 
 struct PropertyRule {
     ValueKind kind;
+    /// Additional keywords for mixed grammars (for example, `font-weight`);
+    /// `ValueKind::Keyword` uses the shared CSS parser table.
     std::vector<const char*> keywords;
 };
 
@@ -388,32 +391,25 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         for (const char* name : {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"}) {
             rules[name] = {ValueKind::BorderStyle, {}};
         }
-        rules["outline-style"] = {ValueKind::Keyword,
-                                  {"none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset",
-                                   "outset", "auto"}};
-        rules["display"] = {ValueKind::Keyword,
-                            {"block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "none",
-                             "contents", "table", "inline-table", "table-row", "table-cell", "table-row-group",
-                             "table-header-group", "table-footer-group", "table-column", "table-column-group",
-                             "table-caption", "list-item", "flow-root", "run-in", "ruby"}};
-        rules["position"] = {ValueKind::Keyword, {"static", "relative", "absolute", "fixed", "sticky"}};
-        rules["visibility"] = {ValueKind::Keyword, {"visible", "hidden", "collapse"}};
-        rules["float"] = {ValueKind::Keyword, {"left", "right", "none", "inline-start", "inline-end"}};
-        rules["clear"] = {ValueKind::Keyword, {"left", "right", "both", "none", "inline-start", "inline-end"}};
-        rules["box-sizing"] = {ValueKind::Keyword, {"content-box", "border-box"}};
+        rules["outline-style"] = {ValueKind::Keyword, {}};
+        rules["display"] = {ValueKind::Keyword, {}};
+        rules["position"] = {ValueKind::Keyword, {}};
+        rules["visibility"] = {ValueKind::Keyword, {}};
+        rules["float"] = {ValueKind::Keyword, {}};
+        rules["clear"] = {ValueKind::Keyword, {}};
+        rules["box-sizing"] = {ValueKind::Keyword, {}};
         for (const char* name : {"overflow-x", "overflow-y"}) {
-            rules[name] = {ValueKind::Keyword, {"visible", "hidden", "scroll", "auto", "clip"}};
+            rules[name] = {ValueKind::Keyword, {}};
         }
-        rules["flex-direction"] = {ValueKind::Keyword, {"row", "row-reverse", "column", "column-reverse"}};
-        rules["flex-wrap"] = {ValueKind::Keyword, {"nowrap", "wrap", "wrap-reverse"}};
-        rules["list-style-position"] = {ValueKind::Keyword, {"inside", "outside"}};
-        rules["text-align"] = {ValueKind::Keyword,
-                               {"left", "right", "center", "justify", "start", "end", "match-parent", "-webkit-center"}};
-        rules["font-style"] = {ValueKind::Keyword, {"normal", "italic", "oblique"}};
-        rules["text-transform"] = {ValueKind::Keyword, {"none", "capitalize", "uppercase", "lowercase", "full-width"}};
+        rules["flex-direction"] = {ValueKind::Keyword, {}};
+        rules["flex-wrap"] = {ValueKind::Keyword, {}};
+        rules["list-style-position"] = {ValueKind::Keyword, {}};
+        rules["text-align"] = {ValueKind::Keyword, {}};
+        rules["font-style"] = {ValueKind::Keyword, {}};
+        rules["text-transform"] = {ValueKind::Keyword, {}};
         rules["opacity"] = {ValueKind::Number, {}};
-        rules["flex-direction"] = {ValueKind::Keyword, {"row", "row-reverse", "column", "column-reverse"}};
-        rules["flex-wrap"] = {ValueKind::Keyword, {"nowrap", "wrap", "wrap-reverse"}};
+        rules["flex-direction"] = {ValueKind::Keyword, {}};
+        rules["flex-wrap"] = {ValueKind::Keyword, {}};
         rules["flex-grow"] = {ValueKind::Number, {}};
         rules["flex-shrink"] = {ValueKind::Number, {}};
         rules["z-index"] = {ValueKind::Integer, {"auto"}};
@@ -422,84 +418,48 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
                                                     "xx-large", "xxx-large", "smaller", "larger"}};
         rules["line-height"] = {ValueKind::LineHeight, {"normal"}};
 
-        // Keyword properties that had no rule at all. With no rule,
-        // `canonicalize_css_value` treats the declaration as free text: it is
-        // stored and `getPropertyValue` hands it back, so
-        // `setProperty("table-layout", "totallybogusvalue")` looked accepted and
-        // a browser would have dropped the declaration. The set of values is
-        // CSS's; a value outside it is not a declaration this engine should
-        // keep, because nothing downstream can use it.
-        rules["table-layout"] = {ValueKind::Keyword, {"auto", "fixed"}};
-        rules["border-collapse"] = {ValueKind::Keyword, {"separate", "collapse"}};
-        rules["empty-cells"] = {ValueKind::Keyword, {"show", "hide"}};
-        rules["caption-side"] = {ValueKind::Keyword, {"top", "bottom", "block-start", "block-end", "inline-start",
-                                                      "inline-end"}};
-        rules["writing-mode"] = {ValueKind::Keyword, {"horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl",
-                                                      "sideways-lr", "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"}};
-        rules["direction"] = {ValueKind::Keyword, {"ltr", "rtl"}};
-        rules["unicode-bidi"] = {ValueKind::Keyword, {"normal", "embed", "isolate", "bidi-override",
-                                                      "isolate-override", "plaintext"}};
-        rules["mix-blend-mode"] = {ValueKind::Keyword, {"normal", "multiply", "screen", "overlay", "darken",
-                                                        "lighten", "color-dodge", "color-burn", "hard-light",
-                                                        "soft-light", "difference", "exclusion", "hue",
-                                                        "saturation", "color", "luminosity", "plus-lighter"}};
-        rules["isolation"] = {ValueKind::Keyword, {"auto", "isolate"}};
-        rules["object-fit"] = {ValueKind::Keyword, {"fill", "contain", "cover", "none", "scale-down"}};
-        rules["white-space"] = {ValueKind::Keyword, {"normal", "pre", "nowrap", "pre-wrap", "pre-line",
-                                                     "break-spaces"}};
-        rules["word-break"] = {ValueKind::Keyword, {"normal", "break-all", "keep-all", "break-word"}};
-        rules["overflow-wrap"] = {ValueKind::Keyword, {"normal", "break-word", "anywhere"}};
-        rules["hyphens"] = {ValueKind::Keyword, {"none", "manual", "auto"}};
-        rules["vertical-align"] = {ValueKind::Keyword, {"baseline", "sub", "super", "text-top", "text-bottom",
-                                                       "middle", "top", "bottom"}};
-        rules["pointer-events"] = {ValueKind::Keyword, {"auto", "none", "visiblePainted", "visibleFill",
-                                                        "visibleStroke", "visible", "painted", "fill", "stroke",
-                                                        "all", "bounding-box"}};
-        rules["user-select"] = {ValueKind::Keyword, {"auto", "text", "none", "contain", "all"}};
-        rules["resize"] = {ValueKind::Keyword, {"none", "both", "horizontal", "vertical", "block", "inline"}};
-        rules["list-style-type"] = {ValueKind::Keyword, {"none", "disc", "circle", "square", "decimal",
-                                                         "decimal-leading-zero", "lower-roman", "upper-roman",
-                                                         "lower-alpha", "upper-alpha", "lower-latin",
-                                                         "upper-latin", "lower-greek", "georgian", "armenian",
-                                                         "disclosure-open", "disclosure-closed"}};
-        rules["background-repeat"] = {ValueKind::Keyword, {"repeat", "repeat-x", "repeat-y", "no-repeat", "space",
-                                                           "round"}};
-        rules["background-attachment"] = {ValueKind::Keyword, {"scroll", "fixed", "local"}};
-        rules["background-clip"] = {ValueKind::Keyword, {"border-box", "padding-box", "content-box", "text"}};
-        rules["background-origin"] = {ValueKind::Keyword, {"border-box", "padding-box", "content-box"}};
-        rules["appearance"] = {ValueKind::Keyword, {"none", "auto", "button", "textfield", "menulist", "checkbox",
-                                                    "radio", "searchfield", "textarea", "listbox"}};
+        // Additional keyword-only properties that previously had no rule at
+        // all (Phase 235). Their allowed values live in the shared checker in
+        // CssParser.cpp, used by both CSSOM and stylesheet parsing.
+        rules["table-layout"] = {ValueKind::Keyword, {}};
+        rules["border-collapse"] = {ValueKind::Keyword, {}};
+        rules["empty-cells"] = {ValueKind::Keyword, {}};
+        rules["caption-side"] = {ValueKind::Keyword, {}};
+        rules["writing-mode"] = {ValueKind::Keyword, {}};
+        rules["direction"] = {ValueKind::Keyword, {}};
+        rules["unicode-bidi"] = {ValueKind::Keyword, {}};
+        rules["mix-blend-mode"] = {ValueKind::Keyword, {}};
+        rules["isolation"] = {ValueKind::Keyword, {}};
+        rules["object-fit"] = {ValueKind::Keyword, {}};
+        rules["white-space"] = {ValueKind::Keyword, {}};
+        rules["word-break"] = {ValueKind::Keyword, {}};
+        rules["overflow-wrap"] = {ValueKind::Keyword, {}};
+        rules["hyphens"] = {ValueKind::Keyword, {}};
+        rules["vertical-align"] = {ValueKind::Keyword, {}};
+        rules["pointer-events"] = {ValueKind::Keyword, {}};
+        rules["user-select"] = {ValueKind::Keyword, {}};
+        rules["resize"] = {ValueKind::Keyword, {}};
+        rules["list-style-type"] = {ValueKind::Keyword, {}};
+        rules["background-repeat"] = {ValueKind::Keyword, {}};
+        rules["background-attachment"] = {ValueKind::Keyword, {}};
+        rules["background-clip"] = {ValueKind::Keyword, {}};
+        rules["background-origin"] = {ValueKind::Keyword, {}};
+        rules["appearance"] = {ValueKind::Keyword, {}};
         // `font-weight: 700` is as valid as `bold`, so the rule is a keyword
         // *or* a number: `Number` is what the switch below falls through to
         // when no keyword matches, and the keywords are tried first.
         rules["font-weight"] = {ValueKind::Number, {"normal", "bold", "bolder", "lighter"}};
-        rules["touch-action"] = {ValueKind::Keyword, {"auto", "none", "manipulation", "pan-x", "pan-y",
-                                                      "pan-left", "pan-right", "pan-up", "pan-down",
-                                                      "pinch-zoom"}};
-        rules["scroll-behavior"] = {ValueKind::Keyword, {"auto", "smooth"}};
-        rules["image-rendering"] = {ValueKind::Keyword, {"auto", "smooth", "high-quality", "crisp-edges",
-                                                         "pixelated"}};
-        rules["justify-content"] = {ValueKind::Keyword, {"normal", "flex-start", "flex-end", "center",
-                                                         "space-between", "space-around", "space-evenly",
-                                                         "stretch", "start", "end", "left", "right"}};
-        rules["align-items"] = {ValueKind::Keyword, {"normal", "stretch", "flex-start", "flex-end", "center",
-                                                     "baseline", "start", "end", "self-start", "self-end"}};
-        rules["align-self"] = {ValueKind::Keyword, {"auto", "normal", "stretch", "flex-start", "flex-end", "center",
-                                                    "baseline", "start", "end", "self-start", "self-end"}};
-        rules["align-content"] = {ValueKind::Keyword, {"normal", "flex-start", "flex-end", "center",
-                                                       "space-between", "space-around", "space-evenly", "stretch",
-                                                       "start", "end", "baseline"}};
-        rules["justify-items"] = {ValueKind::Keyword, {"normal", "stretch", "start", "end", "center", "left",
-                                                       "right", "baseline", "self-start", "self-end"}};
+        rules["touch-action"] = {ValueKind::Keyword, {}};
+        rules["scroll-behavior"] = {ValueKind::Keyword, {}};
+        rules["image-rendering"] = {ValueKind::Keyword, {}};
+        rules["justify-content"] = {ValueKind::Keyword, {}};
+        rules["align-items"] = {ValueKind::Keyword, {}};
+        rules["align-self"] = {ValueKind::Keyword, {}};
+        rules["align-content"] = {ValueKind::Keyword, {}};
+        rules["justify-items"] = {ValueKind::Keyword, {}};
         // `will-change` has no rule here: its grammar is a comma-separated
         // list of custom idents (Phase 244), checked in normalize_value.
-        rules["cursor"] = {ValueKind::Keyword, {"auto", "default", "none", "context-menu", "help", "pointer",
-                                                "progress", "wait", "cell", "crosshair", "text", "vertical-text",
-                                                "alias", "copy", "move", "no-drop", "not-allowed", "grab",
-                                                "grabbing", "e-resize", "n-resize", "ne-resize", "nw-resize",
-                                                "s-resize", "se-resize", "sw-resize", "w-resize", "ew-resize",
-                                                "ns-resize", "nesw-resize", "nwse-resize", "col-resize",
-                                                "row-resize", "all-scroll", "zoom-in", "zoom-out"}};
+        rules["cursor"] = {ValueKind::Keyword, {}};
         return rules;
     }();
     return s_rules;
@@ -1152,6 +1112,11 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     const PropertyRule& rule = found->second;
     if (is_global_keyword(lower) || is_function_value(lower, "var")) {
         out = is_global_keyword(lower) ? lower : value;
+        return true;
+    }
+    if (rule.kind == ValueKind::Keyword) {
+        if (!css_keyword_value_is_valid(property, lower)) return false;
+        out = lower;
         return true;
     }
     for (const char* keyword : rule.keywords) {
@@ -2715,6 +2680,12 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
     return out;
 }
 
+void filter_invalid_keyword_declarations(std::vector<RawDeclaration>& declarations) {
+    declarations.erase(std::remove_if(declarations.begin(), declarations.end(), [](const RawDeclaration& declaration) {
+        return !css_keyword_value_is_valid(declaration.name, declaration.value);
+    }), declarations.end());
+}
+
 void apply_declarations(Block& block, const std::string& text, bool inline_mode = false) {
     for (const auto& declaration : parse_declarations(text)) {
         if (!is_css_property(declaration.name)) continue;
@@ -2959,6 +2930,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         if (!SelectorList::parse(prelude, rule->selector)) continue;
         rule->selector_text = prelude;
         rule->declarations = parse_declarations(body);
+        filter_invalid_keyword_declarations(rule->declarations);
         out.push_back(std::move(rule));
     }
 }
@@ -3004,6 +2976,7 @@ void parse_keyframe_blocks(const std::string& css, std::size_t& at, std::vector<
         frame->kind = SheetRule::Kind::Keyframe;
         frame->key_text = trim(prelude);
         frame->declarations = parse_declarations(body);
+        filter_invalid_keyword_declarations(frame->declarations);
         if (!frame->key_text.empty()) out.push_back(std::move(frame));
     }
 }

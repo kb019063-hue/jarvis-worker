@@ -1211,14 +1211,13 @@ std::string object_tag(const JsValue& value) {
         }
         if (cell->is_array) return "Array";
     }
-    // §20.1.3.6 step 16's builtinTag for a typed array is its
-    // [[TypedArrayName]], and Node v22.22.3 has it the same way: a tag on the
-    // view or on `%TypedArray%.prototype` — its own accessor answers undefined,
-    // but a script may replace that entry — names the view, and with no tag
-    // anywhere above it the slot does. Asking the slot *before* the tag would
-    // take a brand a script can still install away from it; asking it here
-    // gives a view its name in every case but the one a script has overridden.
-    if (const char* typed_array_name = js_typed_array_name(value)) return typed_array_name;
+    // A typed array's name is its @@toStringTag, the accessor on
+    // %TypedArray%.prototype (§23.2.3.38), and nothing else. §20.1.3.6's
+    // builtinTag for a view is "Object": a view is not on the list of
+    // objects with an internal slot that names a builtinTag. So with the
+    // accessor deleted, a view answers "[object Object]", which is what
+    // Node v22.22.3 answers (measured in Phase 711). The engine used to ask
+    // the slot here as a fallback and kept naming the view, which is wrong.
     return "Object";
 }
 

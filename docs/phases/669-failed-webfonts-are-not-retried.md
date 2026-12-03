@@ -53,15 +53,19 @@ parser output generates the expected advance or call order.
 
 ## Validation
 
-Pending: baseline red, focused green, post-push canonical own-suite
-ASan/UBSan; full plain/conformance/differential/render; isolated fuzz;
-controlled base / identical-base-copy / current wall time, peak RSS and
-exact pixel parity.
+At implementation **cdf929a**, the focused standalone suite passes **213
+checks**. On saved base **59916d1**, the same suite fails at **check 9**:
+a second character has repeated the failed entry's source callbacks instead
+of retaining the trace `[1,2,3]`. No baseline test/expected output is changed.
+Pending: post-push canonical own-suite ASan/UBSan; full plain/conformance /
+differential/render; real-CLI HTTP count oracle; isolated fuzz; controlled
+base / identical-base-copy / current wall time, peak RSS and exact pixels.
 
 ```sh
 make -j2 suite SUITE=tests/suites/669-failed-webfonts-are-not-retried.cpp
 make -j2 asan-suite SUITE=tests/suites/669-failed-webfonts-are-not-retried.cpp
 python3 tests/font/661-check-list-render.py --binary build/litebird
+python3 tests/font/669-check-failed-font-loading.py --binary build/litebird
 python3 tests/font/669-measure-failed-font-cost.py --before build/litebird-before-669
 ```
 

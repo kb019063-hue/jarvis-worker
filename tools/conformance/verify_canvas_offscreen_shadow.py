@@ -18,11 +18,14 @@ var cases=[
  [-3,3,7,4,5,0,1,1,0], [-8,-7,5,5,10,9,1,1,0],
  [-4,3,-4,4,10,0,1,1,0], [-8,3,4,4,10,0,1,1,1],
  [0,0,4,4,8,0,1,1,0], [100000,3,4,4,-99990,0,1,1,0],
- [-8,3,4,4,5,0,1,1,0], [-8,3,4,4,10,0,0,1,0]
+ [-8,3,4,4,5,0,1,1,0], [-8,3,4,4,10,0,0,1,0],
+ [-8,3,4,4,10,0,0.5,1,0], [-8,3,4,4,10,0,1,1,2],
+ [-3,3,7,4,5,0,0.5,0.5,2], [-8,-8,4,4,10,10,1,1,2]
 ];
 var out=[];
 for(var off=0;off<2;off++) for(var j=0;j<cases.length;j++){
- var t=cases[j],g=ctx(off); if(t[8]){g.beginPath();g.rect(4,0,2,16);g.clip();}
+ var t=cases[j],g=ctx(off); if(t[8]===2){g.fillStyle='lime';g.fillRect(0,0,20,16);}
+ if(t[8]===1){g.beginPath();g.rect(4,0,2,16);g.clip();}
  g.shadowColor='red';g.shadowOffsetX=t[4];g.shadowOffsetY=t[5];g.globalAlpha=t[6];
  g.fillStyle=t[7]===0.5?'rgba(0,0,255,0.5)':'blue';g.fillRect(t[0],t[1],t[2],t[3]);
  out.push(Array.from(g.getImageData(0,0,20,16).data));

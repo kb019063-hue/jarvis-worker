@@ -609,6 +609,35 @@ render-conformance: $(TARGET)
 	@python3 tools/conformance/render_check.py --binary $(TARGET) --suite tests/render/body-origin.json --no-self-test
 	@python3 tools/conformance/canvas_to_data_url.py --binary $(TARGET)
 
+## The same question, asked with pages nobody here wrote. A reftest states no
+## expectation: a page and its reference must paint the same pixels
+## (`<link rel="match">`), or must not (`rel="mismatch"`), and this binary paints
+## both halves. So the check is two renderings of one engine against each other —
+## no reference implementation to install, no font to have in common, and no
+## number for this repository to have guessed. 537 pairs of the
+## web-platform-tests `css/css-color` and `css/css-backgrounds` directories are
+## vendored in tests/wpt-reftests at one upstream commit; the run begins by
+## hashing every page against the blob ids `MANIFEST.txt` lists, in both
+## directions, so a test cannot be edited into passing and a page added by hand
+## is refused too (`tools/reference/diff_reference.py` cannot say this of its own
+## corpus, which is written here). `tests/wpt-reftests/README.md` says what was
+## left out and why. `ledger.txt` is the debt — the list of pairs it paints
+## apart — and it is checked as a list and not as a number, so fixing one pair and
+## breaking another cannot pass, and a pair that has stopped failing cannot keep
+## its line. Six controls, `--self-test`, prove the
+## comparison sees a difference of one step in one channel and that a pair with no
+## reference to compare is not counted as agreement; the run does not start until
+## they pass, and `--self-test` runs them alone.
+## `make reftests-write` refreshes tests/wpt-reftests/ledger.txt, the list of
+## pairs this engine paints apart, from a run — which is the only way a line
+## enters or leaves it, as `make reference-diff-write` is for the layout ledger.
+.PHONY: reftests reftests-write
+reftests: $(TARGET)
+	@python3 tools/reftests/run_reftests.py --binary $(TARGET)
+
+reftests-write: $(TARGET)
+	@python3 tools/reftests/run_reftests.py --binary $(TARGET) --write
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

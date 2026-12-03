@@ -4,6 +4,6 @@ Litebird's existing pixel tests checked text and inline layout placement but did
 
 The new exact-pixel reftest checks the complete colored region and records the standards-required visual order. It is a known failure because the renderer does not yet reorder these atomic inline boxes; current output is not being used as the reference.
 
-Verification: `python3 tools/conformance/render_check.py --binary build/litebird --filter bidi_rtl_reorders_inline_atomic_boxes --verbose` reports **0/1 matching, 1 known failure accounted for**, with pixel equality enforced through the independent PNG decoder.
+Verification: the focused render command reports **0/1 matching, 1 known failure accounted for**; `make render-conformance` passes with **73/75** pages matching and all accounted cases labeled; body-origin and canvas checks pass (**41/41**, **45,016/45,016**). `make test` passes **682/682** engine suites and **114/114** cross-origin checks. Full conformance, XML differential, and fuzz checks complete with the known corpus totals documented in Phase 660. Pixel equality is enforced through the harness's independent PNG decoder.
 
 Still open: implement bidi reordering for inline atomic items and remove the known-failure marker once the expected exact pixels pass. Text shaping in mixed-direction runs and bidi-aware line wrapping are not covered by this finding.

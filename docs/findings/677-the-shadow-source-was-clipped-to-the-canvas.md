@@ -59,6 +59,31 @@ outside the second square. No magic constants; a dropped, shifted or
 double-counted source pixel disagrees somewhere in 576. The red run's
 abort at `alphaAt(0,0)` is the clipped world saying the shadow is not there.
 
+**The offset clamp was the second clip, and an independent oracle caught
+it.** The first cut of this phase — pushed, CI-green — clamped
+`shadowOffsetX` to `±(m_width + m_height + reach)` before finding the
+source band, to bound the arithmetic. The bound was a lie about the world:
+a shape at x = 100000 with `shadowOffsetX = -99990` aims its shadow straight
+at a 20-wide bitmap and lands it at x = 10..13, and the clamp refused the
+source and lost the shadow. Dunlin, working the neighbouring PR #676,
+compared this engine against Skia — a translate, a fill, a stroke and a
+`drawImage` at a time, both canvas kinds — and found 42/44 with both
+failures being exactly that case; the comparison was offered before the
+landing session would take the head, which is what an oracle is for. The
+mend replaces the clamp with the observation that makes it unnecessary: the
+source band is `[-ox - reach, m_width - ox + reach)` — canvas + 2 × reach
+wide **wherever the offset puts it** — so bounding every walk and buffer by
+the band bounds the work for any offset, and distant geometry plus distant
+offset cancel instead of being refused. The band never needs to contain the
+canvas, so the walks run over canvas ∪ band as three ranges per axis and
+skip the gap that is neither paintable nor a source; the mend's own first
+draft got that union/intersection backwards in `fill_rect` and painted the
+whole canvas (the 391 suite, again), and forgot that a filter capture with
+a transparent shadow must keep the canvas-clipped walk (the 406 suite,
+again). Two pre-existing suites caught two fresh mistakes in one day; the
+new huge-offset suite pins the Skia case sharp and blurred, equalled to its
+translated twin, on `HTMLCanvasElement` and `OffscreenCanvas`.
+
 **What remains open on row 62 is not shadow machinery:** the seven text
 properties are still `undefined`, and that is a bindings gap, not a
 pipeline one.

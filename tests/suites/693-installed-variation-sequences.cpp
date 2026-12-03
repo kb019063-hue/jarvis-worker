@@ -47,9 +47,10 @@ TEST(installed_variation_fallback_preserves_order_and_owned_faces) {
     // Primary sequence support beats all discovered faces, even when an
     // earlier named family supports the base. A missing primary sequence
     // must not block later installed support. Preserve italic synthesis.
+    std::vector<FontRenderer::ShapedGlyph> g;
     if(primary){
     require(primary->load_memory(variant));fr.set_fallbacks({path_for("default")});
-    auto g=fr.shape_text(pair,20,400,"Plain693",true);require(g.size()==1);require(g[0].face==primary);require(!g[0].face_owner);require(g[0].shear);equal(g[0].advance,40);
+    g=fr.shape_text(pair,20,400,"Plain693",true);require(g.size()==1);require(g[0].face==primary);require(!g[0].face_owner);require(g[0].shear);equal(g[0].advance,40);
     require(primary->load_memory(plain));fr.set_fallbacks({path_for("default")});
     g=fr.shape_text(pair,20,400,"Plain693",true);require(g.size()==1 && g[0].face_owner);require(g[0].shear);equal(g[0].advance,60);
     auto* bold_primary=const_cast<TrueTypeFont*>(fr.face_for('X',700));

@@ -18,6 +18,19 @@ The packet view writer also read the public `view.buffer` property instead of
 the native backing-buffer slot; its DataView node did not carry
 length-tracking state.
 
+## Pinned standards audit
+
+Audited the relevant algorithms in WHATWG HTML at commit
+[`30f7046075a1c19999caef3a52388f64d96acad7`](https://github.com/whatwg/html/blob/30f7046075a1c19999caef3a52388f64d96acad7/source):
+
+- In [`StructuredSerializeInternal`'s ArrayBuffer branch](https://github.com/whatwg/html/blob/30f7046075a1c19999caef3a52388f64d96acad7/source#L10765-L10784), a non-shared, non-detached buffer is copied by its internal byte length. If it has `[[ArrayBufferMaxByteLength]]`, the record is `ResizableArrayBuffer` and carries that exact slot; otherwise it is `ArrayBuffer`. The slot-presence test is significant: a resizable buffer remains resizable even when its maximum equals its current byte length.
+- In [`StructuredSerializeInternal`'s view branch](https://github.com/whatwg/html/blob/30f7046075a1c19999caef3a52388f64d96acad7/source#L10797-L10824), out-of-bounds views fail; the view's native `[[ViewedArrayBuffer]]` is recursively serialized using the same memory map; and the record carries its byte offset and byte length, plus array length for typed arrays. Those view slots may be `auto` for length-tracking views, so copying only their currently computed lengths would be wrong. The implementation's `length_tracking` flag preserves that distinction for typed arrays and DataViews.
+- The [`StructuredDeserialize` ArrayBuffer cases](https://github.com/whatwg/html/blob/30f7046075a1c19999caef3a52388f64d96acad7/source#L11210-L11235) reconstruct a new buffer from the saved byte data and byte length, adding the saved maximum for `ResizableArrayBuffer`. Its [view case](https://github.com/whatwg/html/blob/30f7046075a1c19999caef3a52388f64d96acad7/source#L11238-L11257) recursively deserializes the same buffer record and restores the saved view slots. The shared memory map is what preserves aliases and cycles.
+
+The MessageChannel path is the empty-transfer-list case of [StructuredSerializeWithTransfer](https://github.com/whatwg/html/blob/30f7046075a1c19999caef3a52388f64d96acad7/source#L11466) and [StructuredDeserializeWithTransfer](https://github.com/whatwg/html/blob/30f7046075a1c19999caef3a52388f64d96acad7/source#L11624). This repair is limited to that non-transferred copy path. It does not alter Phase 642's transfer ordering or claim to complete other packet transfer semantics.
+
+The traversal order explains the getter tests: the bytes and resize metadata are captured when the backing ArrayBuffer is serialized. An earlier property getter's mutation is therefore present in the record; a later getter cannot change a byte block already copied.
+
 ## What changed
 
 - `BufferViewInfo` now carries the backing buffer's `resizable` flag and
@@ -69,8 +82,9 @@ complete other message transfer-list semantics or unsupported clone types.
 
 - After pushing the suite, `make -j2 asan-suite SUITE=tests/suites/659-non-transferred-clone-buffer-resizability.cpp`
   passes it alone under ASan/UBSan.
-- `python3 tools/ci/check_suites.py` recognizes **293** standalone suite
-  files and **377** registrations; `git diff --check` passes.
+- `python3 tools/ci/check_suites.py` recognizes **294** standalone suite
+  files and **377** registrations after merging current `main`; `git diff --check`
+  passes.
 
 ## What is still open
 

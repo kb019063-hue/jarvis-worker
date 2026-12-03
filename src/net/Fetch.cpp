@@ -748,7 +748,8 @@ JsValue ResponseObject::create_js_instance(
     int status,
     const std::string& status_text,
     const std::unordered_map<std::string, std::string>& headers,
-    const std::string& url
+    const std::string& url,
+    const std::string& type
 ) {
     auto self = std::make_shared<ResponseObject>();
     self->body = body;
@@ -756,6 +757,7 @@ JsValue ResponseObject::create_js_instance(
     self->status_text = status_text;
     self->ok = (status >= 200 && status < 300);
     self->url = url;
+    self->type = type;
     self->headers = std::make_shared<HeadersObject>();
     for (const auto& [k, v] : headers) {
         self->headers->set(k, v);
@@ -771,6 +773,7 @@ JsValue ResponseObject::create_js_instance(
     inst.set_property("statusText", JsValue::make_string(self->status_text));
     inst.set_property("ok", JsValue::make_boolean(self->ok));
     inst.set_property("url", JsValue::make_string(self->url));
+    inst.set_property("type", JsValue::make_string(self->type));
     inst.set_property("headers", HeadersObject::create_js_instance(self->headers));
 
     inst.set_property("text", JsValue::make_native_function([body](const std::vector<JsValue>&) {
@@ -797,7 +800,7 @@ JsValue ResponseObject::create_js_instance(
 
     inst.set_property("clone", JsValue::make_native_function([self](const std::vector<JsValue>&) {
         return ResponseObject::create_js_instance(
-            self->body, self->status, self->status_text, self->headers->map, self->url
+            self->body, self->status, self->status_text, self->headers->map, self->url, self->type
         );
     }));
 
@@ -1419,14 +1422,21 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
             const auto visible_headers = filter_response_headers_for_script(
                 resp, req_context.mode, req_context.include_credentials
             );
+            // WHATWG Fetch Response type states: basic for same-origin, cors for cross-origin CORS.
+            std::string response_type = "basic";
+            if (resp.cross_origin) {
+                if (req_context.mode == RequestMode::Cors) response_type = "cors";
+                else if (req_context.mode == RequestMode::NoCors) response_type = "opaque";
+                else response_type = "basic";
+            }
             JsValue res_obj = ResponseObject::create_js_instance(
                 resp.body, resp.status_code, st, visible_headers,
-                resp.url.empty() ? url : resp.url
+                resp.url.empty() ? url : resp.url,
+                response_type
             );
             Promise::resolve(pdata, res_obj);
         } else {
-            std::string err = resp.error_message.empty() ? "Network request failed" : resp.error_message;
-            Promise::reject(pdata, JsValue::make_string(err));
+            Promise::reject(pdata, make_type_error_value("Network request failed"));
         }
     });
 

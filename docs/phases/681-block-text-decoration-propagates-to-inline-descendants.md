@@ -10,7 +10,7 @@ The result was that a child's `none` (or an undecorated inline child) appeared t
 
 ## 2. What changed
 
-`PaintCommand::emit_contents` now collects visible decoration origins from the current inline-formatting-context owner and its block ancestors, outermost first. It does this once per formatting context. Each fragment is painted with the original style of every applicable block decoration, followed by the fragment's own decoration. The fragment style is not overwritten, so a descendant can add a differently coloured or styled line without erasing its ancestor's line. Duplicate suppression compares the rendered color (including `currentcolor`) and font metrics as well as the decoration longhands, so only equivalent duplicate origins are suppressed; a decoration already present on the fragment is not painted twice.
+`PaintCommand::emit_contents` now collects visible decoration origins from the current inline-formatting-context owner and its block ancestors, outermost first. It does this once per formatting context. Each applicable block origin is painted using its original style, so a descendant cannot erase the line or overwrite its colour, thickness, or position. The fragment style is not overwritten, so a child can add a distinct line. The `LineDecorationRun` introduced by Phase 683 paints fragment-style decorations across a line; when one is equivalent to a block origin, the block origin is suppressed for that fragment so it is not painted twice. Duplicate suppression compares rendered color (including `currentcolor`) and font metrics as well as the decoration longhands.
 
 A float, an absolutely or fixed-positioned box, and an atomic inline-block begin a separate propagation scope. The boundary's own decoration can still reach its own contents; decorations outside that boundary cannot.
 
@@ -23,7 +23,8 @@ A block underline reaches direct text, inline descendants declaring `text-decora
 ## 4. How it was verified
 
 - `make -j2 all && make -j2 test`: **701 engine suites passed**; the cross-origin Window/Location and MessageChannel suite reported **114 checks, 0 failures**.
-- `python3 tools/ci/one_suite.py ./build/test_suite tests/suites/681-text-decoration-propagates-to-inline-descendants.cpp`: **1 suite passed**. The related suites 217, 611, 633, and 663 also each passed alone.
+- `python3 tools/ci/one_suite.py ./build/test_suite` passed suites 681 and 683 alone; related suites 217, 611, 633, and 663 also each passed alone.
+- After integrating Phase 683 from current `main`, `make -j2 test`: **704 engine suites passed**, plus **114 cross-origin checks, 0 failures**.
 - `make render-conformance`: **73/75** render pages matched (the two recorded known failures), **41/41** body-origin pages, and **45016/45016** canvas `toDataURL` checks.
 - `make conformance`: **1973/1973** HTML tree-construction cases.
 - `make js-conformance`: **1153/1158 (99.6%)**; `make dom-conformance`: **678/678**; `make url-conformance`: **1188/1188**.
@@ -36,4 +37,4 @@ A block underline reaches direct text, inline descendants declaring `text-decora
 
 ## 5. What is still open
 
-Adjacent fragments of one decorated line still produce separate rectangles rather than one merged run. `wavy` decoration is still sampled rather than drawn as a curve. Those pieces remain outside this phase.
+The line-run behavior from Phase 683 applies to decorations already present on fragment styles. A block-origin decoration that reaches otherwise undecorated descendants is still emitted per text fragment; folding propagated origins into line runs was outside this phase. `wavy` decoration is still sampled rather than drawn as a curve.

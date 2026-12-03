@@ -258,6 +258,11 @@ world && (cd "$W/clone" && "$script" land last > /dev/null 2>&1) && own_pr
 endtry "...the branch was not pushed: no" 1 "NO  the branch on GitHub is at"
 ended && printf '{"number":10,"state":"OPEN","headRefOid":"%s","title":"A finished one","isDraft":false,"mergeStateStatus":"CLEAN"}\n' "$LOT" > "$W/pr10.json"
 endtry "...a pull request is finished and was not taken: no" 1 "NO  finished and not taken: #10"
+echo "10 ${LOT:0:7}" >> "$W/state/sentback"
+endtry "...it was sent back and its head has not moved since: its agent's, and nothing waits (#673, 3 December)" 0 \
+    "ok  nothing is finished and waiting (#10: sent back"
+echo "10 0000000" > "$W/state/sentback"
+endtry "...it was sent back at another head, and has moved since: no" 1 "NO  finished and not taken: #10"
 
 echo "$((cases - failed))/$cases pass"
 [ "$failed" -eq 0 ]

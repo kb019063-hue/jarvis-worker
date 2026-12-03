@@ -16,4 +16,4 @@ CSS Text Decoration 3 §2: decorations are propagated to in-flow descendants eve
 
 ## Resolution
 
-Phase 681 paints applicable block-origin decorations from their original computed styles, in ancestor order, without overwriting a descendant's own style. The standalone regression suite checks direct text, a child's `none`, a distinct child decoration, nested blocks, and float, absolute-positioned, and inline-block boundaries. The adjacent-fragment merge and curved `wavy` line remain open parts of the task.
+Phase 681 paints applicable block-origin decorations from their original computed styles, in ancestor order, without overwriting a descendant's own style. The standalone regression suite checks direct text, a child's `none`, a distinct child decoration, nested blocks, and float, absolute-positioned, and inline-block boundaries. Phase 683 separately merges decorations already present on fragment styles across adjacent fragments and intervening spaces. Folding propagated block origins into those runs remains open; `wavy` is sampled rather than drawn as a curve.

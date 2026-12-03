@@ -60,6 +60,20 @@ def main(probe: str) -> int:
     if checkpoint != {'ast': 'ok:2', 'vm': 'ok:2'}:
         raise AssertionError(f'unexpected checkpoint results: {checkpoint!r}')
 
+    # An uncaught object is stringified after the checkpoint on both paths.
+    abrupt = oracle.run_probe(probe,
+        'var o={x:1,toString:function(){return String(this.x)}};'
+        'queueMicrotask(function(){o.x=7});throw o')
+    if abrupt != {'ast': 'err:7', 'vm': 'err:7'}:
+        raise AssertionError(f'unexpected abrupt checkpoint results: {abrupt!r}')
+
+    # The thrown object is not otherwise reachable when the queued gc runs.
+    collected = oracle.run_probe(probe,
+        'queueMicrotask(function(){gc()});'
+        'throw {x:123,toString:function(){return String(this.x)}}')
+    if collected != {'ast': 'err:123', 'vm': 'err:123'}:
+        raise AssertionError(f'thrown object did not survive gc: {collected!r}')
+
     # Check the *whole* refusal loop with a real user throw containing the
     # compiler's words. It must fail the gate, rather than count that as refused.
     old_agrees, old_refuses = oracle.AGREES, oracle.REFUSES

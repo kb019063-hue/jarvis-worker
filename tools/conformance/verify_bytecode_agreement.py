@@ -66,6 +66,19 @@ class Case:
 # Both paths must answer these alike. Each was run on the engine and read
 # before it was written here; none of them is a guess.
 AGREES: list[Case] = [
+    # Phase 727: uncaught throws complete their outer checkpoint.
+    Case("var v=1;Promise.resolve().then(function(){v=2});throw {toString:function(){return String(v)}}", "promise mutates thrown global"),
+    Case("var o={x:1,toString:function(){return String(this.x)}};queueMicrotask(function(){o.x=7});throw o", "queue mutates thrown object"),
+    Case("var o={s:'',toString:function(){return this.s}};queueMicrotask(function(){o.s+='a'});queueMicrotask(function(){o.s+='b'});throw o", "jobs FIFO before thrown conversion"),
+    Case("var o={s:'',toString:function(){return this.s}};queueMicrotask(function(){o.s+='a';queueMicrotask(function(){o.s+='c'})});queueMicrotask(function(){o.s+='b'});throw o", "nested microtask after throw"),
+    Case("var o={s:'',toString:function(){return this.s}};Promise.resolve().then(function(){o.s+='a'}).then(function(){o.s+='c'});queueMicrotask(function(){o.s+='b'});throw o", "promise chain after throw"),
+    Case("var x=1;queueMicrotask(function(){x=2});throw x", "primitive throw snapshot"),
+    Case("var e=new TypeError('before');queueMicrotask(function(){e.message='after'});throw e", "thrown error property update"),
+    Case("var o={x:1,toString:function(){return String(this.x)}};function job(){o.x=5};try{throw o}catch(e){queueMicrotask(job);throw e}", "catch rethrow object"),
+    Case("var o={x:1,toString:function(){return String(this.x)}};function job(){o.x=5};try{throw 'old'}finally{queueMicrotask(job);throw o}", "finally throw replaces completion"),
+    Case("var o={x:1,toString:function(){return String(this.x)}};function job(){o.x=5};try{throw o}finally{queueMicrotask(job)}", "finally schedules job"),
+    Case("var o={s:'',toString:function(){return this.s}};Promise.reject('x').catch(function(x){o.s=x});throw o", "rejected promise handles throw"),
+    Case("var x=1;var o={v:0,toString:function(){return String(this.v)}};queueMicrotask(function(){o.v=x});x=9;throw o", "callback sees latest global"),
     # Phase 713: host checkpoint runs queued jobs before result conversion.
     Case("var v=1,o={toString:function(){return String(v)}};Promise.resolve().then(function(){v=2});o", "promise mutation"),
     Case("var o={x:1,toString:function(){return String(this.x)}};queueMicrotask(function(){o.x=7});o", "queue microtask"),

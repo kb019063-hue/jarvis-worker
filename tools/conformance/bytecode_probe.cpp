@@ -28,6 +28,7 @@
 
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsOps.hpp"   // JsScriptScope, as in eval_ast
+#include "litebird/js/Heap.hpp"
 
 #include <cstdio>
 #include <fstream>
@@ -38,6 +39,17 @@
 using namespace litebird;
 
 namespace {
+
+// A completion held outside the interpreter must survive a checkpoint's gc.
+struct CompletionRoot {
+    JsValue value = JsValue::make_undefined();
+    CompletionRoot() {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            roots.push_back(&value);
+        });
+    }
+    ~CompletionRoot() { Heap::default_heap().remove_root_provider(this); }
+};
 
 /// Reads the script: stdin, a file, or an argument. Returns false if there is
 /// nothing to read.
@@ -99,14 +111,25 @@ int main(int argc, char** argv) {
     {
         JsInterpreter interpreter(doc);
         try {
-            // eval_ast reports uncaught errors and returns undefined. The
-            // oracle needs the completion itself, but must retain eval_ast's
-            // script checkpoint before converting a successful value to text.
-            JsValue result = [&] {
+            // Catch inside the scope, as eval_ast does, so its checkpoint
+            // runs even on an uncaught script error. Preserve the error and
+            // root its thrown value until after that checkpoint.
+            CompletionRoot result;
+            std::exception_ptr pending;
+            {
                 JsScriptScope script_scope;
-                return interpreter.run(source);
-            }();
-            const std::string answer = result.to_string();
+                try {
+                    result.value = interpreter.run(source);
+                } catch (const JsThrow& thrown) {
+                    result.value = thrown.value;
+                    pending = std::current_exception();
+                } catch (const std::exception& error) {
+                    if (js_is_internal_unwind(error)) throw;
+                    pending = std::current_exception();
+                }
+            }
+            if (pending) std::rethrow_exception(pending);
+            const std::string answer = result.value.to_string();
             std::cout << "ast value " << one_line(answer) << "\n";
         } catch (const JsThrow& thrown) {
             std::cout << "ast threw " << one_line(thrown.value.to_string()) << "\n";

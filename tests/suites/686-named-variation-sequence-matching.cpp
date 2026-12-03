@@ -41,16 +41,17 @@ TEST(named_fonts_match_variation_sequences_before_base_characters) {
     // Base range, not selector range, gates loading. Weight/style selection
     // precedes sequence coverage; matching composite members remain newest first.
     for(int mode=0;mode<5;++mode){
-        fr.clear_webfonts();int trap=0,variant=0,plain=0;
+        fr.clear_webfonts();int trap=0,variant=0,plain=0,first_variant=0,later=0;
         fr.register_webfont("trap",{[&]{++trap;return fonts[1];}},400,400,false,{{0xfe0f,0xfe0f}});
-        fr.register_webfont("first",{[&]{++variant;return fonts[1];}},mode==0?700:400,mode==0?700:400,mode==1);
+        fr.register_webfont("first",{[&]{++variant;++first_variant;return fonts[1];}},mode==0?700:400,mode==0?700:400,mode==1);
         fr.register_webfont("first",{[&]{++plain;return fonts[0];}},400,400,false);
-        if(mode==2)fr.register_webfont("first",{[&]{++variant;return fonts[1];}},400,400,false,{{0x58,0x58}});
-        fr.register_webfont("later",{[&]{++variant;return fonts[1];}});
+        if(mode==2)fr.register_webfont("first",{[&]{++variant;++first_variant;return fonts[1];}},400,400,false,{{0x58,0x58}});
+        fr.register_webfont("later",{[&]{++variant;++later;return fonts[1];}});
         auto g=fr.shape_text("X\xef\xb8\x8fXX",20,400,"trap,first,later",mode==3);
         require(g.size()==3);equal(g[0].advance,40);equal(g[1].advance,20);require(trap==0);
         require(g[0].shear==(mode==3));require(g[0].cluster==0 && g[1].cluster==4);
         require(variant==1);require(plain==(mode==2?0:1));
+        require(first_variant==(mode<2?0:1));require(later==(mode<2?1:0));
     }
     std::string definitions;
     for(int i=0;i<2;++i){std::string data="data:font/ttf,";const char* hex="0123456789ABCDEF";for(auto b:fonts[i]){data+='%';data+=hex[b>>4];data+=hex[b&15];}definitions+="@font-face{font-family:"+labels[i]+";src:url('"+data+"')}";}

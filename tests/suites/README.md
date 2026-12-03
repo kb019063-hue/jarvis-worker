@@ -16,7 +16,11 @@ TEST(a_sentence_that_says_what_must_be_true) {
   `218-text-decoration-lines.cpp`. The phase is yours alone
   (`python3 tools/ci/check_pr.py claim N`), so the name is too.
 - **One `TEST(name)` in a file**, at the start of a line. Two suites are two
-  files. `make test` runs it: `TEST` puts the suite into a list, and `main()`
+  files, and what would be eight small tests elsewhere is eight blocks
+  (`{ ... }`) in the one `TEST`. A second `TEST` in a file does not compile
+  (since 3 December 2026): the compiler says `redefinition of 'struct
+  ...::a_file_of_tests_suites_is_ONE_TEST__two_suites_are_two_files'` at its
+  line. `make test` runs it: `TEST` puts the suite into a list, and `main()`
   runs the suites of this directory first, in the order of their file names,
   and then its own list. The suite count is the files here plus the
   `RUN_TEST` lines of `tests/test_suite.cpp`.

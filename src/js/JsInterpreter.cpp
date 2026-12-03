@@ -584,9 +584,26 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
         m_vm.set_global(binding.name, binding.value);
     }
     auto fn = compile_to_bytecode(source);
-    JsValue result = m_vm.interpret(fn);
-    for (const auto& [k, v] : m_vm.globals()) {
-        m_global_env->define(k, v);
+    JsValue result = JsValue::make_undefined();
+    // The result may be an otherwise unreachable object; queued callbacks
+    // can collect it before control returns to the host.
+    struct ResultRoot {
+        JsValue& value;
+        explicit ResultRoot(JsValue& v) : value(v) {
+            Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+                roots.push_back(&value);
+            });
+        }
+        ~ResultRoot() { Heap::default_heap().remove_root_provider(this); }
+    } result_root(result);
+    {
+        JsScriptScope script_scope;
+        result = m_vm.interpret(fn);
+        // Microtasks can execute tree-walker functions, so publish VM globals
+        // before the outermost script checkpoint drains their queue.
+        for (const auto& [k, v] : m_vm.globals()) {
+            m_global_env->define(k, v);
+        }
     }
     return result;
 }

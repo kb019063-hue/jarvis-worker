@@ -80,7 +80,7 @@ not in the fork and stays.
 'postMessage' on 'MessagePort': …` — where Node's is the plain string (the
 wrapping is right for the DOM-level refusals like a bad target origin, wrong
 for the serializer's). Phase 670 swapped the reasons inside the wrap and left
-the wrap itself: a row of its own, `docs/tasks/a-postmessage-serialization-refusal-is-wrapped-where-nodes-is-plain.md`.
+the wrap itself: a row of its own, `docs/tasks/670-a-postmessage-serialization-refusal-is-wrapped-where-nodes-is-plain.md`.
 
 The clone's description of a function is the second row: the engine answers
 `a function could not be cloned.` where Node answers `function(){} could not be
@@ -88,7 +88,7 @@ cloned.` — Node's is V8's description of the function, and the engine's
 `Function.prototype.toString` formats differently (`function () {}`) and
 synthesises without the body, so matching it needs retained source or a
 V8-shaped description, which is its own piece of work
-(`docs/tasks/a-clone-refusal-quotes-the-engine-s-description-of-a-function.md`).
+(`docs/tasks/670-a-clone-refusal-quotes-the-engine-s-description-of-a-function.md`).
 The Symbol already matches (`Symbol()` both). The per-entry check order in
 `JsOps.cpp` (duplicate before liveness) cannot differ from Node's in any
 reachable case — a dead entry is refused at its own position before a later

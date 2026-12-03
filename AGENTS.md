@@ -777,5 +777,5 @@ was when the last watch ended.
 | **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
-| **A postMessage serialization refusal is wrapped where Node's is plain** ([task](docs/tasks/a-postmessage-serialization-refusal-is-wrapped-where-nodes-is-plain.md)) | | | |
-| **A clone refusal quotes the engine's description of a function where Node's quotes V8's** ([task](docs/tasks/a-clone-refusal-quotes-the-engine-s-description-of-a-function.md)) | | | |
+| **A postMessage serialization refusal is wrapped where Node's is plain** ([task](docs/tasks/670-a-postmessage-serialization-refusal-is-wrapped-where-nodes-is-plain.md)) | | | |
+| **A clone refusal quotes the engine's description of a function where Node's quotes V8's** ([task](docs/tasks/670-a-clone-refusal-quotes-the-engine-s-description-of-a-function.md)) | | | |

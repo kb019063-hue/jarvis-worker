@@ -20,6 +20,10 @@ public:
     explicit BytecodeCompiler(std::shared_ptr<BytecodeFunction> function = nullptr);
 
     std::shared_ptr<BytecodeFunction> compile(const BlockStmt* program);
+    /// Writes the script's empty completion (`undefined`) into the completion
+    /// slot: what a loop, a switch, an `if` arm or a `try` leaves where it
+    /// wrote nothing (ECMA-262 14.6.3, 14.7.4, 14.12.11, 14.15.3).
+    void emit_empty_completion();
 
 private:
     void compile_stmt(const Stmt* stmt);

@@ -463,21 +463,17 @@ std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* pro
     return m_function;
 }
 
+void BytecodeCompiler::emit_empty_completion() {
+    if (m_completion_slot < 0) return;
+    emit_opcode(OpCode::OpSetLiteralSlot);
+    emit_byte(static_cast<uint8_t>(m_completion_slot));
+    emit_byte(0);   // undefined
+}
+
 void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
     if (!stmt) return;
     js_check_stack();
 
-    // The tree-walker clears the script completion on entering a loop or
-    // switch, including one nested inside a try.
-    if (m_completion_slot >= 0 &&
-        (dynamic_cast<const ForEachStmt*>(stmt) || dynamic_cast<const ForStmt*>(stmt) ||
-         dynamic_cast<const WhileStmt*>(stmt) || dynamic_cast<const DoWhileStmt*>(stmt) ||
-         dynamic_cast<const SwitchStmt*>(stmt))) {
-        emit_opcode(OpCode::OpUndefined);
-        emit_opcode(OpCode::OpSetLocal);
-        emit_byte(static_cast<uint8_t>(m_completion_slot));
-        emit_opcode(OpCode::OpPop);
-    }
     if (auto expr_stmt = dynamic_cast<const ExprStmt*>(stmt)) {
         compile_expr(expr_stmt->expression.get());
         if (m_completion_slot >= 0) {
@@ -559,6 +555,19 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             if (std::adjacent_find(names.begin(), names.end()) != names.end())
                 throw std::runtime_error("Duplicate array catch bindings are not supported by the bytecode compiler");
         }
+        // 14.15.3's UpdateEmpty(C, undefined) needs the arm's completion kept
+        // aside while the finalizer runs: the finalizer's own value is thrown
+        // away, and the arm's — `try { 2 } finally { 3 }` is 2, `try { }
+        // finally { }` is `undefined` — is what the statement answers. The
+        // save slot lives for the whole try, so it is declared in an outer
+        // scope that `end_scope` below closes.
+        begin_scope();
+        size_t saved_slot = static_cast<size_t>(-1);
+        if (statement->finalizer && m_completion_slot >= 0) {
+            emit_opcode(OpCode::OpUndefined);
+            saved_slot = m_locals.size();
+            add_local("");
+        }
         // A finalizer wraps the entire try/catch, including exceptions thrown
         // by the catch. The outer handler is removed before running either
         // copy of the finalizer so a finalizer throw replaces the pending one.
@@ -576,6 +585,11 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                                          m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth,
                                          m_array_catch_depth, m_array_catch_names, m_array_catch_body_depths});
             ++m_protected_depth;
+            // 14.15.3: a block whose statements can throw contributes nothing
+            // to the try's completion, so the arm's answer is what it wrote
+            // and `undefined` otherwise: `5; try { } catch (e) { 2 }` is
+            // `undefined`, not 5 and not 2. (Node agrees on both.)
+            emit_empty_completion();
             compile_stmt(statement->block.get());
             --m_protected_depth;
             m_return_handlers.pop_back();
@@ -584,6 +598,11 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             patch_jump(catch_jump);
             begin_scope();
             ++m_catch_depth;
+            // The catch arm answers for the try: `try { throw 1 } catch (e) {
+            // }` is `undefined`, not the 1 the script held (§14.15.3). Its
+            // slot is settled before the binding runs, which leaves the stack
+            // as the binding expects it.
+            emit_empty_completion();
             // The thrown value is on the stack. Identifiers keep that slot;
             // array patterns consume it and leave one slot per bound name.
             if (statement->param) compile_pattern(*statement->param, JsDeclKind::Let);
@@ -612,8 +631,21 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             m_return_handlers.pop_back();
             --m_protected_depth;
             emit_opcode(OpCode::OpEndTry);
+            // Keep the arm's completion, then hide the slot from the finalizer:
+            // its own value is thrown away when it completes normally
+            // (`try { 1 } finally { 2 }` is 1), and `undefined` is what an arm
+            // that wrote nothing answers.
+            if (saved_slot != static_cast<size_t>(-1)) {
+                emit_opcode(OpCode::OpGetLocal);
+                emit_byte(static_cast<uint8_t>(m_completion_slot));
+                emit_opcode(OpCode::OpSetLocal);
+                emit_byte(static_cast<uint8_t>(saved_slot));
+                emit_opcode(OpCode::OpPop);
+            }
             ++m_finalizer_depth;
+            emit_empty_completion();
             compile_stmt(statement->finalizer.get());
+            emit_empty_completion();
             --m_finalizer_depth;
             const size_t end_finally = emit_jump(OpCode::OpJump);
             patch_jump(finally_jump);
@@ -630,8 +662,18 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             emit_opcode(OpCode::OpThrow);
             end_scope();  // unreachable at runtime, restores compiler locals
             patch_jump(end_finally);
+            // The arm's completion is the try's answer (14.15.3).
+            if (saved_slot != static_cast<size_t>(-1)) {
+                emit_opcode(OpCode::OpGetLocal);
+                emit_byte(static_cast<uint8_t>(saved_slot));
+                emit_opcode(OpCode::OpSetLocal);
+                emit_byte(static_cast<uint8_t>(m_completion_slot));
+                emit_opcode(OpCode::OpPop);
+            }
         }
+        end_scope();
     } else if (auto each = dynamic_cast<const ForEachStmt*>(stmt)) {
+        emit_empty_completion();
         // The VM has no per-iteration lexical environments or assignment
         // reference machinery for patterns. Refuse those forms rather than
         // quietly give let/const or a property target the wrong lifetime.
@@ -664,6 +706,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // A break skips those two pops, but must still close the iterator.
         for (size_t at : breaks) patch_jump(at);
         emit_opcode(OpCode::OpIteratorClose);
+        emit_empty_completion();
     } else if (auto for_stmt = dynamic_cast<const ForStmt*>(stmt)) {
         if (!for_stmt->per_iteration_names.empty()) {
             throw std::runtime_error("Per-iteration loop bindings are not supported by the bytecode compiler");
@@ -671,6 +714,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // for (init; test; update) body  ==>  { init; while (test) { body; update; } }
         begin_scope();
         if (for_stmt->init) compile_stmt(for_stmt->init.get());
+        emit_empty_completion();
         size_t loop_start = m_function->chunk.code.size();
         m_loops.push_back({loop_start, true, {}, {}, false, false, m_locals.size(), false,
                            m_protected_depth,
@@ -706,6 +750,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
         for (size_t at : breaks) patch_jump(at);
+        emit_empty_completion();
         end_scope();
     } else if (auto switch_stmt = dynamic_cast<const SwitchStmt*>(stmt)) {
         compile_switch(switch_stmt);
@@ -720,6 +765,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         m_first_block_declaration = saved_first;
         end_scope();
     } else if (auto if_stmt = dynamic_cast<const IfStmt*>(stmt)) {
+        // 14.6.2: an arm that wrote nothing answers `undefined`, and the
+        // statement does not keep the value before the `if`.
+        emit_empty_completion();
         compile_expr(if_stmt->condition.get());
         size_t then_jump = emit_jump(OpCode::OpJumpIfFalse);
         emit_opcode(OpCode::OpPop);
@@ -734,7 +782,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             compile_stmt(if_stmt->else_branch.get());
         }
         patch_jump(else_jump);
+        emit_empty_completion();
     } else if (auto while_stmt = dynamic_cast<const WhileStmt*>(stmt)) {
+        emit_empty_completion();
         size_t loop_start = m_function->chunk.code.size();
         m_loops.push_back({loop_start, false, {}, {}, false, false,
                            m_locals.size(), true, m_protected_depth,
@@ -757,7 +807,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         emit_loop(loop_start);
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop); // only the false-test path has a condition
+        // 14.7.4: what the loop wrote stands; one that wrote nothing answers
+        // `undefined`. A loop statement clears its own answer where it ends.
         for (size_t at : breaks) patch_jump(at);
+        emit_empty_completion();
     } else if (auto do_stmt = dynamic_cast<const DoWhileStmt*>(stmt)) {
         // `do body while (test)` (ECMA-262 14.6.2): the body runs first, then
         // the test decides whether to go round again. Two jumps are patched
@@ -770,6 +823,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // loop jump when it is true, and by the OpPop after `exit` when it is
         // false. `OpJumpIfFalse` leaves it on the stack, so the exit path has
         // to discard it.
+        emit_empty_completion();
         size_t loop_start = m_function->chunk.code.size();
         m_loops.push_back({loop_start, true, {}, {}, false, false, m_locals.size(), false,
                            m_protected_depth,
@@ -795,6 +849,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
         for (size_t at : do_breaks) patch_jump(at);
+        emit_empty_completion();
     } else if (auto break_stmt = dynamic_cast<const BreakStmt*>(stmt)) {
         // ECMA-262 13.8. A labelled `break` is left to the tree-walker: labels
         // reach across statements, which this compiler has no table for, and
@@ -964,6 +1019,8 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
 }
 
 void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
+    // 14.12.11: the case block answers for itself, from the switch's start.
+    emit_empty_completion();
     // ECMA-262 14.13.4: the discriminant is evaluated once in the enclosing
     // scope, before entering the switch's single lexical environment. All
     // case-level lexical bindings and functions are instantiated at switch
@@ -1043,13 +1100,17 @@ void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
         emit_opcode(OpCode::OpPop);            // the condition, no-match path
     }
 
-    // No clause matched.
+    // No clause matched. 14.12.11's UpdateEmpty settles the case block to
+    // `undefined` here, on this path only: the value the script held before
+    // the switch is not the switch's answer, and the clauses that did match
+    // keep what they wrote.
     if (!has_lexicals) emit_opcode(OpCode::OpPop); // the discriminant
     size_t no_clause_exit = static_cast<size_t>(-1);
     if (default_index >= 0) {
-        entry_jumps[static_cast<size_t>(default_index)] = emit_jump(OpCode::OpJump);
+        entry_jumps[static_cast<std::size_t>(default_index)] = emit_jump(OpCode::OpJump);
     } else {
-        no_clause_exit = emit_jump(OpCode::OpJump);
+        emit_empty_completion();
+        no_clause_exit = emit_jump(OpCode::OpJump);   // the Exit after the clauses
     }
 
     // A switch is not a loop: a plain `break` ends it, and an unlabelled

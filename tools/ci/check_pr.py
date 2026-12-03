@@ -1055,8 +1055,24 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
         mine = claim["finding"] if placed.group(1) == "docs/findings" else claim["phase"]
         written = main.written_findings if placed.group(1) == "docs/findings" else main.written_phases
         number = int(placed.group(2))
-        if mine is None or number == mine or number in written:
-            continue        # its own, or a write-up or suite `main` has, changed here
+        if mine is None or number == mine:
+            continue        # its own
+        # Another number's. Either `main` has the file, and this pull request
+        # changes it (a suite, a write-up, the file of the task it takes), or
+        # it adds a file under a number that is not its own. `main` is asked
+        # for the file. Until 3 December 2026 the question was whether a
+        # phase (a finding) of that number is written on `main`, and that
+        # day it answered wrongly both ways. #694 named
+        # `tests/suites/688-fetch-network-error-is-a-type-error.cpp`, a file
+        # of its own under #688's number: Phase 688 is written, and nothing
+        # was said. #728 named
+        # `docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md`,
+        # the file of the task it had taken, which #705 had found and left
+        # open with no phase of its own: "rename it (`docs/tasks/728-...`)",
+        # a NO to its agent for a file of `main`. (A pattern, `565-*.cpp`,
+        # names no one file: it goes by the number, as before.)
+        if on_main_file(name) or (re.search(r"[*?\[]", name) and number in written):
+            continue
         problems.append((True, f"`{name}` is called by {number}, and this pull request's number is {mine}: "
                                f"rename it (`{placed.group(1)}/{mine}-...`)"))
     others = [c for c in claims if c["number"] != claim["number"]]
@@ -3086,8 +3102,29 @@ def self_test() -> int:
          [text for blocking, text in claim_problems(
              dict(claim("Task: a row\nFiles: `docs/phases/387-a-number.md`, `docs/findings/393-the-text.md`, `tests/suites/1-old.cpp`\n"
                         "Phase and finding: this pull request's number\nAgent: Merlin\n"), number=393, phase=393, finding=393),
-             [], Main({1}, {1}, {1}, {1}, 1, 1)) if blocking],
+             [], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: name == "tests/suites/1-old.cpp") if blocking],
          ["`docs/phases/387-a-number.md` is called by 387, and this pull request's number is 393: rename it (`docs/phases/393-...`)"]),
+        ("...and the file of the task it takes is main's to keep its name, though no phase of that number is written (#728)",
+         [text for blocking, text in claim_problems(
+             dict(claim("Task: a row\nFiles: src/js/JsEval.cpp, docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md, "
+                        "tests/suites/728-a-js-call-reaches-node-depth.cpp\n"
+                        "Phase and finding: this pull request's number\nAgent: Merlin\n"), number=728, phase=728, finding=728),
+             [], Main({1}, {1}, {1}, {1}, 1, 1),
+             lambda name: name in ("src/js/JsEval.cpp", "docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md")) if blocking],
+         []),
+        ("...and a file main has not is refused, though a phase of that number is written (#694)",
+         [text for blocking, text in claim_problems(
+             dict(claim("Task: a row\nFiles: src/net/Fetch.cpp, tests/suites/688-fetch-network-error-is-a-type-error.cpp\n"
+                        "Phase and finding: this pull request's number\nAgent: Merlin\n"), number=694, phase=694, finding=694),
+             [], Main({688}, {688}, {688}, {688}, 688, 688), lambda name: name == "src/net/Fetch.cpp") if blocking],
+         ["`tests/suites/688-fetch-network-error-is-a-type-error.cpp` is called by 688, and this pull request's number is 694: "
+          "rename it (`tests/suites/694-...`)"]),
+        ("...and a pattern names no one file: it goes by the number",
+         [text for blocking, text in claim_problems(
+             dict(claim("Task: a row\nFiles: tests/suites/565-*.cpp, tests/suites/566-*.cpp\n"
+                        "Phase and finding: this pull request's number\nAgent: Merlin\n"), number=900, phase=900, finding=900),
+             [], Main({565}, {565}, {565}, {565}, 565, 565), lambda name: False) if blocking],
+         ["`tests/suites/566-*.cpp` is called by 566, and this pull request's number is 900: rename it (`tests/suites/900-...`)"]),
         ("a claim with no push and no word from its agent for two hours is called quiet",
          (quiet_note("WIP: a row", 0, 21.3, "Rowan", False) or "")[:112],
          "QUIET: no push for 21.3 h (nothing in it but its claim), and no comment in Rowan's name anywhere in the last 2 h"),

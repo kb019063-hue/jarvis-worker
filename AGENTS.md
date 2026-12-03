@@ -74,6 +74,10 @@ own.
      the three of "Before starting";
    - **your name is the first word of every reply to the person**, every
      time: the person has many chats, and finds yours by it.
+   A name in `tools/ci/retired.txt` is the name of a chat the person has
+   retired. It is never free again, and a pull request under it is not
+   taken and not merged: `check_pr.py claim N` says NO to it. If it says
+   that to you, stop, and tell the person so first thing in your reply.
 2. **Leave the suite count of `README.md` alone.** Add your suite; do not
    touch the number: the landing session refreshes it at the end of a watch.
    If your branch already changed it and now conflicts there, take `main`'s
@@ -200,6 +204,8 @@ At length: `docs/rules/before-starting.md`.
    close N --comment "NAME: closed on the person's word, its agent is
    retired; the task goes on in #M"`. It is the one pull request an agent
    closes that is not its own, and only on the person's word.
+   A fourth, since 3 December 2026: add its name to `tools/ci/retired.txt`
+   in your own pull request, one line: the name, the day, what was open.
 2. **Claim before doing the work.** **First bring your checkout up to
    `main`** (`git fetch origin && git merge origin/main`): a sandbox keeps
    the `main` of the minute it was made, and a task that its table calls

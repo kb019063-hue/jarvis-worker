@@ -251,7 +251,14 @@ from_main_alone() {  # from_main_alone ASIS HEAD MAIN: the files in conflict, on
   rm -rf "$d"; return $bad
 }
 takeable() {  # takeable N FULLSHA; says why in $WHY
-  local runs wrong
+  local runs wrong was
+  # Its `Agent:` line has the name of a chat the person has retired
+  # (tools/ci/retired.txt, as main has it). Finished and green, it is still
+  # not taken, and nothing is posted on it: the person is told. On 3 December
+  # 2026 the person retired two chats, one of which had opened a pull request
+  # under a new name twelve hours before; nothing here knew either name.
+  was="$(retired_name "$1")"
+  [ -z "$was" ] || { WHY="its \`Agent:\` line names $was on the person's word (tools/ci/retired.txt): it is not taken, and the person is told"; return 1; }
   # What it adds where every pull request adds its own files is called by its
   # own number. #393 was taken on 25 November with a phase, a finding and a
   # suite called 387-..., which is #387's number; its agent renamed them two
@@ -358,6 +365,12 @@ wip_off_at() {  # wip_off_at N -> HH:MM:SS (UTC; with the day when it was not to
 # none, which the board's line and the table then say (#536 and #544 on 28
 # November; #533 that day gave its name in a sentence, and stood as "-").
 agent_of() { timeout 30 gh pr view "$1" --json body --jq '([.body | match("(?m)^Agent: *(\\w+)") | .captures[0].string] | first) // "no name given"' 2>/dev/null; }
+
+retired_name() {  # retired_name N -> "NAME, retired on DAY" when #N's `Agent:` line has a name of tools/ci/retired.txt on main
+  local name; name="$(agent_of "$1")"
+  git show origin/main:tools/ci/retired.txt 2>/dev/null \
+    | awk -v n="$name" 'tolower($1) == tolower(n) && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { print $1 ", retired on " $2; exit }'
+}
 
 beat() {  # beat [due]: write the look into the status comment of the board; `due`: only when the last is a minute old
   # A watch counts as none 30 minutes after its last look (AGENTS.md,

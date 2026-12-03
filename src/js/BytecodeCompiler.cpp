@@ -625,6 +625,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             end_scope();
             patch_jump(end_catch);
         } else {
+            // A try/finally without a catch is its own completion boundary,
+            // just like the try arm above. An empty block must not inherit a
+            // preceding statement's value before we save it for the finalizer.
+            emit_empty_completion();
             compile_stmt(statement->block.get());
         }
         if (statement->finalizer) {
@@ -706,7 +710,6 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         // A break skips those two pops, but must still close the iterator.
         for (size_t at : breaks) patch_jump(at);
         emit_opcode(OpCode::OpIteratorClose);
-        emit_empty_completion();
     } else if (auto for_stmt = dynamic_cast<const ForStmt*>(stmt)) {
         if (!for_stmt->per_iteration_names.empty()) {
             throw std::runtime_error("Per-iteration loop bindings are not supported by the bytecode compiler");
@@ -750,7 +753,6 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
         for (size_t at : breaks) patch_jump(at);
-        emit_empty_completion();
         end_scope();
     } else if (auto switch_stmt = dynamic_cast<const SwitchStmt*>(stmt)) {
         compile_switch(switch_stmt);
@@ -782,7 +784,6 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             compile_stmt(if_stmt->else_branch.get());
         }
         patch_jump(else_jump);
-        emit_empty_completion();
     } else if (auto while_stmt = dynamic_cast<const WhileStmt*>(stmt)) {
         emit_empty_completion();
         size_t loop_start = m_function->chunk.code.size();
@@ -808,9 +809,8 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop); // only the false-test path has a condition
         // 14.7.4: what the loop wrote stands; one that wrote nothing answers
-        // `undefined`. A loop statement clears its own answer where it ends.
+        // `undefined`, from the clear emitted before entering the loop.
         for (size_t at : breaks) patch_jump(at);
-        emit_empty_completion();
     } else if (auto do_stmt = dynamic_cast<const DoWhileStmt*>(stmt)) {
         // `do body while (test)` (ECMA-262 14.6.2): the body runs first, then
         // the test decides whether to go round again. Two jumps are patched
@@ -849,7 +849,6 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         patch_jump(exit_jump);
         emit_opcode(OpCode::OpPop);
         for (size_t at : do_breaks) patch_jump(at);
-        emit_empty_completion();
     } else if (auto break_stmt = dynamic_cast<const BreakStmt*>(stmt)) {
         // ECMA-262 13.8. A labelled `break` is left to the tree-walker: labels
         // reach across statements, which this compiler has no table for, and

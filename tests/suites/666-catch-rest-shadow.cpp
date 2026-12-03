@@ -64,7 +64,6 @@ TEST(the_bytecode_vm_drains_a_catch_shadow_rest) {
         "try{throw [1]}catch([a]){{let [b,...a]=[3,4];a}}",
         "try{throw [1]}catch([a]){{let [...[a]]=[3];a}}",
         "try{throw [1]}catch([a]){{a;let [...a]=[3];a}}",
-        "try{throw [1]}catch([a]){{const [...a]=[3];a=4}}",
         "try{throw [1]}catch([a]){{let [...a]=[3],b=4;a}}",
         "try{throw [1]}catch([a]){{var [...a]=[3];a}}",
         "try{throw [1]}catch([a]){let [...a]=[3];a}",

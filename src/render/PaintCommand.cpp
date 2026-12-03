@@ -321,6 +321,33 @@ void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList&
 
 void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
     const ComputedStyle& s = *box->style;
+    bool native_button = false;
+    if (box->node && box->node->is_element()) {
+        const auto& element = box->node->as_element();
+        if (element && !element->is_foreign()) {
+            if (element->tag_name() == "button") {
+                native_button = true;
+            } else if (element->tag_name() == "input") {
+                std::string type = element->get_attribute("type");
+                std::transform(type.begin(), type.end(), type.begin(), [](unsigned char ch) {
+                    return static_cast<char>(std::tolower(ch));
+                });
+                native_button = type == "button" || type == "submit" || type == "reset";
+            }
+        }
+    }
+    const EdgeSizes& border = box->dimensions.border;
+    // Chromium's native button has a two-pixel CSS border for box sizing, but
+    // its theme paints a one-pixel visible stroke and lets the button face fill
+    // the remaining pixel. Only use that paint treatment while the UA chrome
+    // is intact; author-supplied background/border styling stays on the normal
+    // CSS box path.
+    const bool native_button_chrome = native_button &&
+        s.background_color == Color(239, 239, 239) &&
+        s.border_color == Color(118, 118, 118) &&
+        s.border_radius == 2.0f && !s.background_gradient &&
+        border.top == 2.0f && border.right == 2.0f &&
+        border.bottom == 2.0f && border.left == 2.0f;
     if (!s.is_visible()) return;
 
     // CSS 2.1 §17.3: table columns and column groups contribute only
@@ -367,9 +394,17 @@ if (!skip_cell_chrome && s.box_shadow.has_shadow &&
 // 1. Background (solid color, then background-image gradient on top)
 if (!skip_cell_chrome && !box->background_propagated && !s.background_color.is_transparent()) {
     DrawRectCommand cmd;
-    cmd.rect = box->dimensions.padding_box();
+    if (native_button_chrome) {
+        const Rect border_box = box->dimensions.border_box();
+        cmd.rect = Rect(border_box.x + 1.0f, border_box.y + 1.0f,
+                        std::max(0.0f, border_box.width - 2.0f),
+                        std::max(0.0f, border_box.height - 2.0f));
+        cmd.border_radius = std::max(0.0f, s.border_radius - 1.0f);
+    } else {
+        cmd.rect = box->dimensions.padding_box();
+        cmd.border_radius = s.border_radius;
+    }
     cmd.color = s.background_color;
-    cmd.border_radius = s.border_radius;
     list.add(cmd);
 }
 if (!skip_cell_chrome && !box->background_propagated && s.background_gradient) {
@@ -391,7 +426,7 @@ const auto& bw = box->dimensions.border;
 if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left > 0)) {
     DrawBorderCommand cmd;
     cmd.rect = box->dimensions.border_box();
-    cmd.width = bw;
+    cmd.width = native_button_chrome ? EdgeSizes(1.0f) : bw;
     cmd.color = s.border_color;
     cmd.border_radius = s.border_radius;
     cmd.styles = s.border_style;
@@ -400,6 +435,24 @@ if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left
         cmd.styles = box->border_paint_override.styles;
     }
     list.add(cmd);
+}
+
+// A closed native select paints its disclosure chevron as part of the control,
+// not as page text. Keep it in the display list so a modal backdrop and paint
+// order affect it exactly as they affect the rest of the widget.
+if (!skip_cell_chrome && box->node && box->node->is_element()) {
+    const auto& element = box->node->as_element();
+    if (element && !element->is_foreign() && element->tag_name() == "select") {
+        DrawTextCommand arrow;
+        arrow.position = Point(box->dimensions.border_box().right() - 14.0f,
+                               box->dimensions.border_box().y +
+                                   std::max(0.0f, (box->dimensions.border_box().height - 12.0f) * 0.5f - 1.0f));
+        arrow.text = "∨";
+        arrow.color = Color(20, 20, 20, 255);
+        arrow.font_size = 12.0f;
+        arrow.font_family = s.font_family;
+        list.add(std::move(arrow));
+    }
 }
 
 // 3. Outline. CSS 2.1 §16.3: a ring outside the border box that takes no room
@@ -446,6 +499,81 @@ struct TopLayer {
 void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
 void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
 
+namespace {
+
+// ---------------------------------------------------------------------------
+// One line's decoration, drawn as one run across the fragments that carry it.
+// CSS Text Decoration 4 §2 draws a line across all the text of its box, spaces
+// included, except the spacing at the beginning and end of the line. A run is
+// cut where the decoration changes, where a fragment carries none, where an
+// atomic inline sits, or where the line ends; so a dash or a wave continues
+// across the fragments rather than restarting in each one.
+// ---------------------------------------------------------------------------
+class LineDecorationRun {
+public:
+    void visit(const InlineFragment& frag, DisplayList& list) {
+        const bool atomic = frag.box && frag.box->style->is_inline_block();
+        const bool decorated = !atomic && frag.style->is_visible() && frag.style->has_text_decoration();
+        if (!decorated) {
+            flush(list);
+            return;
+        }
+        if (open_ && continues(frag)) {
+            extend(frag);
+            return;
+        }
+        flush(list);
+        // A run never starts on a space: leading spacing is not decorated.
+        if (frag.is_space) return;
+        start(frag);
+    }
+
+    void flush(DisplayList& list) {
+        if (!open_) return;
+        open_ = false;
+        emit_text_decoration(*style_, Rect(start_x_, top_, content_end_ - start_x_, height_), list);
+    }
+
+private:
+    // Two fragments make one run when the decoration looks the same on both,
+    // the lines are the same, and the second begins where the first ends.
+    // Decorations that agree in every longhand and the colour and font that
+    // place them, so the first fragment's style draws the whole run.
+    bool continues(const InlineFragment& frag) const {
+        const ComputedStyle& a = *style_;
+        const ComputedStyle& b = *frag.style;
+        return a.same_text_decoration(b) && a.decoration_color() == b.decoration_color() &&
+               a.font_size == b.font_size && a.font_weight == b.font_weight &&
+               a.font_family == b.font_family && a.font_style == b.font_style &&
+               std::fabs(frag.rect.y - top_) < 0.01f && std::fabs(frag.rect.x - last_end_) <= 0.5f;
+    }
+
+    void start(const InlineFragment& frag) {
+        open_ = true;
+        style_ = frag.style;
+        top_ = frag.rect.y;
+        height_ = frag.rect.height;
+        start_x_ = frag.rect.x;
+        last_end_ = content_end_ = frag.rect.x + frag.rect.width;
+    }
+
+    void extend(const InlineFragment& frag) {
+        last_end_ = frag.rect.x + frag.rect.width;
+        // Trailing spacing is not part of the run until content follows it.
+        if (!frag.is_space) content_end_ = last_end_;
+    }
+
+    bool open_{false};
+    SharedComputedStyle style_;
+    float top_{0.0f};
+    float height_{0.0f};
+    float start_x_{0.0f};
+    float content_end_{0.0f};
+    float last_end_{0.0f};
+};
+
+}  // namespace
+
 // ---------------------------------------------------------------------------
 // The box's own ink: its inline formatting context, or its text, or an image.
 // ---------------------------------------------------------------------------
@@ -454,8 +582,48 @@ void emit_contents(const std::shared_ptr<LayoutBox>& box, DisplayList& list, Top
 
 // 3. Inline Formatting Context Lines (if this box established an IFC)
 if (!box->line_boxes.empty()) {
+    // Block decorations propagate to in-flow descendants even though
+    // text-decoration is not inherited. This line-box owner and its in-flow
+    // block ancestors share one ordered list, so collect it once rather than
+    // walking the layout tree for every fragment. Equality here is paint
+    // equality, not just equality of decoration longhands: `currentcolor` and
+    // font metrics come from the element that originated the line.
+    auto same_rendered_decoration = [](const ComputedStyle& a, const ComputedStyle& b) {
+        return a.same_text_decoration(b) && a.decoration_color() == b.decoration_color() &&
+               a.font_size == b.font_size && a.font_weight == b.font_weight &&
+               a.font_family == b.font_family && a.font_style == b.font_style;
+    };
+    std::vector<SharedComputedStyle> block_decorations;
+    for (auto origin_box = box; origin_box; origin_box = origin_box->parent.lock()) {
+        const ComputedStyle& origin_style = *origin_box->style;
+        const bool is_inline_or_text = origin_box->box_type == BoxType::InlineNode ||
+                                       origin_box->box_type == BoxType::TextNode ||
+                                       origin_box->box_type == BoxType::ImageNode;
+        const bool boundary = origin_style.is_floated() || origin_style.is_out_of_flow() ||
+                              origin_style.is_inline_block();
+        if ((!is_inline_or_text || boundary) && origin_style.is_visible() &&
+            origin_style.has_text_decoration()) {
+            block_decorations.push_back(origin_box->style);
+        }
+        // Floats, out-of-flow boxes and atomic inline-level boxes start their
+        // own propagation scope. Keep a boundary's decoration for its contents.
+        if (boundary) break;
+    }
+    std::reverse(block_decorations.begin(), block_decorations.end());
+    std::vector<SharedComputedStyle> distinct_block_decorations;
+    for (const auto& origin : block_decorations) {
+        const bool duplicate = std::any_of(
+            distinct_block_decorations.begin(), distinct_block_decorations.end(),
+            [&](const SharedComputedStyle& earlier) {
+                return same_rendered_decoration(*earlier, *origin);
+            });
+        if (!duplicate) distinct_block_decorations.push_back(origin);
+    }
+
     for (const auto& line : box->line_boxes) {
+        LineDecorationRun decoration;
         for (const auto& frag : line.fragments) {
+            decoration.visit(frag, list);
             if (frag.is_space) {
                 // Transparent margin/padding spacers carry empty text and paint nothing.
                 // Real word-separating spaces inside a styled inline box paint its
@@ -550,10 +718,17 @@ if (!box->line_boxes.empty()) {
                 list.add(img_cmd);
             }
 
-            // Text decoration (e.g. <a> link underline). The underline used to
-            // be the only one drawn, at `rect.height - 0.08em`.
-            emit_text_decoration(fs, frag.rect, list);
+            // Use each ancestor's original style so a child declaration cannot
+            // erase its line or overwrite its colour, thickness, or position.
+            // The line run above paints a fragment's own decoration; skip an
+            // equivalent block origin so it is not painted twice.
+            for (const auto& origin : distinct_block_decorations) {
+                if (!same_rendered_decoration(fs, *origin)) {
+                    emit_text_decoration(*origin, frag.rect, list);
+                }
+            }
         }
+        decoration.flush(list);
     }
     return; // All inline children and text runs handled by IFC
 }

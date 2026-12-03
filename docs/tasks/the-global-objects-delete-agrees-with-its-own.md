@@ -6,7 +6,7 @@
 
 **A test asserting two things that cannot both be true is a red flag in the shape of a green tick.** Red on three engines, each a different assertion: as it was (`:49`), descriptor fixed but `[[Delete]]` still refusing (`:49`), and `true` without removing the binding (`:50`).
 
-**Still open:** a sloppy implicit global (`zz = 3`) still reports `configurable: false`, because the name is created at `src/js/JsEval.cpp:2439` through the same `define` a built-in uses — `define_script_global` is written and waiting for that one call site, which the open #421 owns.
+**Closed in Phase 690** ([finding 690](docs/findings/690-the-implicit-global-was-already-configurable.md)): the open clause said a sloppy implicit global (`zz = 3`) still reported `configurable: false`. It does not on `main`: #421 has landed, the creation site (`src/js/JsEval.cpp`, around `define_script_global`) uses the binding table, and `tests/suites/431-global-configurable.cpp` asserts `true,true,true` for writable, enumerable and configurable and that `delete globalThis.zzImplicit` is `true`. Measured in this phase against Node v22.22.3: an implicit global at top level and one made inside a function both report `configurable=true writable=true enumerable=true`, a property assigned through `globalThis` the same, and `delete` removes each. The declared `var` stays `configurable=false` as §9.1.1.4 requires.
 
 ## Files
 

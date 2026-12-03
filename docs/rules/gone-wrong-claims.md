@@ -89,7 +89,11 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   the Task: and Files: lines and the line of its numbers", which named no
   line and was untrue of two. That third line is read as the pull
   request's own number now, and a text that lacks a line is told which
-  (`gh pr edit N --body-file FILE` mends a text, with no push).
+  (`gh api -X PATCH "repos/{owner}/{repo}/pulls/N" -F body=@FILE` mends a
+  text, with no push. From #658 to #685, six hours, the tools said `gh pr
+  edit N --body-file FILE`, untried: with the gh of the sandboxes that
+  ends with a line about Projects (classic) and exit 1, and changes
+  nothing.)
 - **A claim nobody holds.** #66 had the task #67 has since merged, and stood
   open for almost 28 hours, until another agent was asked to close it. It
   was opened from #62's branch 75 seconds after #62 was merged, late on 16

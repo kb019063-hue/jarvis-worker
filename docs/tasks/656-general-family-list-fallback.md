@@ -18,12 +18,33 @@ installed names/generics, lazy fetches, cache aliases and actual layout.
 See [phase](../phases/661-the-next-named-font-is-a-fallback.md) and
 [finding](../findings/661-the-next-font-family-was-never-tried.md).
 
-**Still open:** grapheme-cluster/variation-sequence fallback and shaping-run
-coverage beyond per-codepoint cmap matching. A base/mark sequence may still
-split across fonts when the appropriate unit of matching is the cluster.
-Add independent reference-shaper/cmap checks for combining sequences,
-variation selectors, default ignorables and script-specific fallback. Do not
-call general single-character list traversal complete cluster fallback.
+**Phase 684 (finding 684)** adds bounded cmap14 default/non-default UVS
+lookup and consumes supported selectors while shaping **within a selected
+face**, preserving normalization, advances and source clusters. Selectors
+stay with their previous face rather than triggering independent matching.
+Independent fontTools/HarfBuzz six-field checks improve **5/15 → 15/15**;
+real CLI known ink/area **4/11 → 11/11**. See
+[phase](../phases/684-cmap14-variation-glyph-selection.md) and
+[finding](../findings/684-the-variation-cmap-was-never-read.md).
+
+**Phase 686 (finding 686)** adds named-family/composite matching for
+FE0E/FE0F pairs before nominal base fallback, including non-default UVS-only
+bases without ordinary cmap coverage. Style/weight still precedes coverage;
+base unicode-range gates lazy loads; default UVS checks the nominal glyph.
+Other selectors do not change selection, per CSS Fonts, but may shape in the
+selected face. Independent fontTools/HarfBuzz expected-run checks and real
+CLI known ink/area improve **6/14 → 14/14**. See
+[phase](../phases/686-named-variation-sequence-matching.md) and
+[finding](../findings/686-base-coverage-hid-later-variation-fonts.md).
+
+**Still open:** installed-font sequence discovery when no named family
+supports an FE0E/FE0F pair; this slice uses nominal base fallback instead.
+General grapheme-cluster and normalization-aware family matching and
+shaping-run coverage beyond per-codepoint cmap remain open. A base/mark
+sequence may still split across fonts when the appropriate matching unit is
+the cluster. Add independent reference-shaper/cmap checks for combining
+sequences, default ignorables and script-specific fallback. Do not call
+named-family variation matching complete cluster fallback.
 
 **Phase 669 (finding 669)** retains all-source failure for a registered
 webfont entry, so later glyph/metrics/paint lookups do not restart its

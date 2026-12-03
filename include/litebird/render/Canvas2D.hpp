@@ -12,6 +12,9 @@
 #include <memory>
 #include <string>
 #include <algorithm>
+#include <cstdint>
+#include <map>
+#include <utility>
 
 namespace litebird {
 
@@ -403,6 +406,61 @@ private:
     int m_capture_depth{0};
     std::vector<uint32_t> m_captured_pixels;
     std::vector<uint8_t> m_captured_coverage;
+    /// Pixels the primitive drew **outside** the canvas while a shadow capture
+    /// was alive (Phase 677): a shape wholly or partly off-canvas is still the
+    /// source of a shadow that its offset can carry back inside — however far
+    /// away it was drawn — so a capture with a visible shadow keeps what the
+    /// painters enumerated beyond the bitmap instead of dropping it at the
+    /// canvas edge. Only the pixel's alpha survives — the blur source is alpha
+    /// alone (the shadow's colour is `shadow_color`'s, Phase 557) — composited
+    /// source-over when two shapes paint the same off-canvas pixel, exactly as
+    /// `set_pixel_safe` would have composited them on the bitmap. Filters
+    /// replay from the canvas-sized buffer above and read none of this. Keyed
+    /// by the exact (y, x) pair: a shadow's source may sit anywhere the
+    /// primitive's coordinates reach, so the key must not truncate.
+    struct CapturedOffPixel {
+        long long x;
+        long long y;
+        uint8_t alpha;
+    };
+    std::map<std::pair<long long, long long>, CapturedOffPixel> m_captured_off_pixels;
+    /// Records one primitive pixel that landed outside the bitmap: folds the
+    /// paint alpha, the coverage and the global alpha into the pixel's alpha
+    /// (as `set_pixel_safe` does on-canvas), composites it over any earlier
+    /// record for the same pixel, and extends the capture's bounding box.
+    /// Pixels outside the shadow-relevant region are refused — their shadow
+    /// can never reach the bitmap — which is what keeps the store bounded. A
+    /// no-op outside a live shadow capture.
+    void record_captured_off_pixel(long long x, long long y, const Color& c, uint8_t coverage);
+    /// The bounding box of every pixel the capture has taken, extended
+    /// coordinates included (inclusive; empty while max < min). `paint_shadow`
+    /// blurs exactly this box expanded by the blur's reach, instead of the
+    /// whole canvas. Coordinates are 64-bit: a source may sit anywhere the
+    /// primitive's coordinates reach.
+    long long m_capture_min_x{0};
+    long long m_capture_min_y{0};
+    long long m_capture_max_x{-1};
+    long long m_capture_max_y{-1};
+    /// The shadow-relevant region for the painter loops (Phase 677): the band
+    /// of *source* pixels whose blurred, offset shadow can meet the canvas —
+    /// `[-ox - reach, m_width - ox + reach)` horizontally and the same
+    /// vertically, with the **true** offsets (a shape at x = 100000 with an
+    /// offset of -99990 casts its shadow onto the bitmap, so no offset is
+    /// clamped away; the found-by-Skia case this replaced clamped the offset
+    /// and lost exactly that shadow). The band is always
+    /// `m_width + 2 * reach` wide, whatever the offset, so every walk clipped
+    /// to it stays bounded. It may lie entirely off the canvas and need not
+    /// contain it: pixels on-canvas are walked for the primitive itself
+    /// regardless, and pixels neither on-canvas nor in the band are neither
+    /// paintable nor sources. Answered empty when `shadowColor` is
+    /// transparent; callers decide for themselves whether a capture is alive
+    /// before using the answer.
+    void shadow_relevant_region(long long& rx_lo, long long& rx_hi, long long& ry_lo,
+                                long long& ry_hi) const;
+    /// The blur's reach in pixels: three standard deviations of the capped
+    /// sigma (the truncation `make_gaussian_kernel` uses), the same value the
+    /// painters pad the geometry with and `paint_shadow` pads the box with.
+    int shadow_blur_reach() const;
     void replay_captured();
     /// True when a `filter` is set, which is what makes a primitive capture its
     /// own pixels: a filter is applied to the drawing **as a whole**, so it
@@ -462,11 +520,14 @@ private:
         /// need not know which of the three the style is.
         const std::shared_ptr<CanvasPattern>& pattern = nullptr
     );
-    /// Draws the shadow a primitive would cast, before the primitive is drawn:
+    /// Paints the captured primitive's shadow, before the primitive is drawn:
     /// §4.12.5.1 says shadows are composited under their shapes, not over them.
-    /// `coverage` is the shape's own coverage mask and it is blurred, offset and
-    /// tinted here. A no-op when `shadow_color` is fully transparent.
-    void paint_shadow(const std::vector<uint8_t>& coverage);
+    /// The blur source is the capture itself — the canvas-sized pixel buffer
+    /// plus the off-canvas overflow — blurred over the captured bounding box
+    /// expanded by the blur's reach (bounding-box sized, not canvas-sized,
+    /// Phase 677), then offset by the **true** offsets and tinted. A no-op
+    /// when `shadow_color` is fully transparent.
+    void paint_shadow();
     /// The direction text is laid out in, resolved from `direction` and, for
     /// `inherit`, the document's root element. §4.12.5.1's `direction` is what
     /// chooses between "start" = left and "start" = right, which is the one
@@ -505,7 +566,9 @@ private:
         std::vector<uint8_t>& out_mask
     ) const;
     void stroke_paths(const std::vector<SubPath>& paths);
-    void set_pixel_safe(int x, int y, Color c, uint8_t coverage = 255);
+    /// Coordinates are 64-bit: a shadow capture walks pixels beyond the
+    /// bitmap, as far as the primitive's own coordinates reach.
+    void set_pixel_safe(long long x, long long y, Color c, uint8_t coverage = 255);
 };
 
 } // namespace litebird

@@ -35,6 +35,11 @@ public:
     int16_t descent() const { return m_descent; }
 
     uint16_t glyph_index(uint32_t codepoint) const;
+
+    /// A supported cmap14 Unicode variation sequence in this face. Default
+    /// UVS entries return the ordinary cmap glyph; non-default entries return
+    /// the variant. Zero means unsupported (not permission to change family).
+    uint16_t variation_glyph_index(uint32_t codepoint, uint32_t selector) const;
     float glyph_advance(uint32_t codepoint, float font_size_px) const;
 
     /// The `kern` table's adjustment between two codepoints, in font units:
@@ -193,6 +198,8 @@ private:
     uint16_t m_num_glyphs{0};
     uint16_t m_num_hmetrics{0};
 
+    bool load_variation_cmap(uint32_t offset, uint32_t available);
+    uint32_t m_variation_cmap{0}; ///< validated optional format 14, relative to m_data
     uint32_t m_cmap_subtable{0};
     uint16_t m_cmap_format{0};
     uint32_t m_loca_offset{0};
@@ -998,7 +1005,8 @@ private:
     /// "the family's italic is the one we got" both answer with a face.
     const TrueTypeFont* family_face(int family_id, int weight, bool bold, bool italic = false,
                                     bool* synthetic_oblique = nullptr,
-                                    uint32_t codepoint = 0x20, bool require_glyph = false) const;
+                                    uint32_t codepoint = 0x20, bool require_glyph = false,
+                                    uint32_t variation_selector = 0) const;
     const TrueTypeFont* load_family_entry(int family_id, std::size_t index) const;
 
     /// `glyph_advance_px` for a family already resolved, so that `measure_text`

@@ -653,6 +653,16 @@ JsValue VM::run(size_t stop_depth) {
                 frame->set_const(slot, false);
                 break;
             }
+            case OpCode::OpSetLiteralSlot: {
+                uint8_t slot = read_byte();
+                uint8_t tag = read_byte();
+                JsValue value = tag == 1   ? JsValue::make_null()
+                              : tag == 2   ? JsValue::make_boolean(true)
+                              : tag == 3   ? JsValue::make_boolean(false)
+                                           : JsValue::make_undefined();
+                m_stack[frame->slots_offset + slot] = std::move(value);
+                break;
+            }
             case OpCode::OpInitLocal: {
                 uint8_t slot = read_byte();
                 frame->set_tdz(slot, false);

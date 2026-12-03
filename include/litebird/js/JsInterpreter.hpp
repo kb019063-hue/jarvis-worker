@@ -654,6 +654,13 @@ private:
         const std::string* label{nullptr};   // target of a labelled break/continue in flight
         JsValue completion;                  // value of the last expression statement
         bool track_completion : 1{false};
+        // ECMA-262 §8.2: is the value above *empty* (no expression statement
+        // has completed in the statement being run) rather than a value some
+        // later empty completion must not erase? A block's last statement, an
+        // `if`, a loop that never ran and every `try` arm all end in
+        // UpdateEmpty(slot, undefined) — 14.2.2, 14.6, 14.7, 14.8, 14.13,
+        // 14.15 — and the sticky "last value" this replaces answered for them.
+        bool completion_empty : 1{false};
         bool is_async_generator_body : 1{false};
     };
 
@@ -788,6 +795,13 @@ private:
     Flow exec(const Stmt* stmt, const EnvPtr& env, Frame& frame);
     Flow exec_list(const std::vector<std::unique_ptr<Stmt>>& list, const EnvPtr& env, Frame& frame);
     Flow exec_block(const BlockStmt* block, const EnvPtr& env, Frame& frame);
+    /// ECMA-262's UpdateEmpty(C, undefined) at the end of a statement form
+    /// that carries one of its own (§14.6, 14.7.4, 14.11.2, 14.12.11,
+    /// 14.15.3): the construct's own statements left nothing, so it answers
+    /// `undefined` rather than the value the statement before it held.
+    void settle_construct_completion(Frame& frame, bool wrote_a_value);
+    Flow exec_list_impl(const std::vector<std::unique_ptr<Stmt>>& list, const EnvPtr& env,
+                        Frame& frame, bool is_clause);
     Flow exec_labeled(const Stmt* stmt, const EnvPtr& env, Frame& frame,
                       std::vector<const std::string*>& labels);
     Flow exec_for(const ForStmt* stmt, const EnvPtr& env, Frame& frame,

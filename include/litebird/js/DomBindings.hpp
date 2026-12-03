@@ -68,6 +68,7 @@ using Args = const std::vector<JsValue>&;
 struct Realm;
 class Iface;
 
+
 // ---------------------------------------------------------------------------
 // Interfaces
 // ---------------------------------------------------------------------------
@@ -877,6 +878,8 @@ void after_click(Realm& realm, Activation& activation, const JsValue& event, boo
 std::shared_ptr<JsExotic> element_exotic(Realm& realm, Element& element);
 /// Focus, as `element.focus()` and `blur()` do it.
 void focus_element(Realm& realm, Element* element, const std::shared_ptr<Document>& blur_in = nullptr);
+/// Run HTML's dialog close steps without dispatching an author-overridable method.
+void close_dialog(Realm& realm, Element& dialog, const JsValue& return_value);
 bool is_focusable(const Element& element);
 /// form.reset() and form.requestSubmit(submitter).
 void reset_form(Realm& realm, Element& form);
@@ -898,6 +901,12 @@ void navigate(Realm& realm, const Url& target, bool replace = false);
 /// The same for an address given by a script (`location.href = x`): it is
 /// read against the page's own. A SyntaxError when it is not a URL.
 void navigate_to(Realm& realm, const JsValue& address, bool replace = false);
+/// Form submission navigation: updates history to `target` and, for http(s),
+/// fetches the resource with `method`/`body`/`content_type` in the background.
+/// For a child browsing context the navigation is handed to the iframe loader
+/// with the same method and body.
+void navigate_form(Realm& realm, const Url& target, const std::string& method, const std::string& body,
+                   const std::string& content_type, bool replace = false);
 /// DOMContentLoaded, readystatechange and load, in that order.
 void fire_load_events(Realm& realm);
 JsValue window_of(Realm& realm);
@@ -918,6 +927,8 @@ JsValue iframe_content_window(Realm& caller_realm, Element& iframe);
 JsValue iframe_content_document(Realm& caller_realm, Element& iframe);
 Realm* browsing_realm_of(const Document& document);
 bool same_effective_origin(const Realm& a, const Realm& b);
+void register_interpreter_for_realm(uint64_t realm_id, void* interp);
+void* find_interpreter_for_realm(uint64_t realm_id);
 
 // --- DomObserverBindings.cpp ------------------------------------------------------
 void register_observer_interfaces();

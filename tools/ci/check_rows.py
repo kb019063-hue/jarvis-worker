@@ -517,17 +517,55 @@ def lines_changed(old: list[str], diff: str) -> set[str]:
     return wanted
 
 
+def lines_added(diff: str) -> set[str]:
+    """The lines a `git diff` put in."""
+    return {line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")}
+
+
+def left_at(ref: str) -> str:
+    """The commit at which `ref` left this branch.
+
+    For a pull request this branch has merged as it is (a member of the lot)
+    HEAD has every commit of `ref`, so `git merge-base HEAD ref` is `ref`
+    itself, and asked from there `ref` changed nothing. The question is then
+    asked of the branch as it was before that merge."""
+    head = _git("rev-parse", ref).strip()
+    base = _git("merge-base", "HEAD", ref).strip()
+    if base != head:
+        return base
+    for line in _git("rev-list", "--first-parent", "--merges", "--parents", "-n", "400", "HEAD").splitlines():
+        commit, first, *others = line.split()
+        if head in others:
+            return _git("merge-base", first, ref).strip()
+    return base
+
+
 def rows_a_ref_holds(ref: str, lines: list[str]) -> set[int]:
     """Indexes, in `lines`, of the rows that `ref` changed since it left this
-    branch, and of the rows it put something beside."""
-    base = _git("merge-base", "HEAD", ref).strip()
+    branch, of the rows it put something beside, and of the rows it put in.
+
+    The last are in `lines` only when this branch has merged `ref`: a member
+    of the lot. Until 3 December 2026 a member held nothing but the rows its
+    `Task:` line names, because its changes were asked for from its own head
+    (`left_at`). That evening #675 had added its row as the last line of the
+    file, with no line end; `--write` gave the line its end; #675 landed as it
+    was, and GitHub would not merge the watch's own pull request: from `main`
+    as it was before the lot, `main` had the row without a line end and that
+    branch had it with one."""
+    base = left_at(ref)
     old = _git("show", f"{base}:{DOCUMENT}").split("\n")
-    wanted = lines_changed(old, _git("diff", "--unified=0", base, ref, "--", DOCUMENT))
+    diff = _git("diff", "--unified=0", base, ref, "--", DOCUMENT)
+    wanted = lines_changed(old, diff) | lines_added(diff)
     # A row whose text is in a file is held by the pull request that changes
     # the file: it is at work on that task, and strikes the row when it is done.
     files = set(_git("diff", "--name-only", base, ref, "--", TASKS).split())
     return {i for i, line in enumerate(lines)
             if line.startswith("|") and not is_empty_row(line) and (line in wanted or task_file(line) in files)}
+
+
+def last_line_is_held(lines: list[str], held: set[int]) -> bool:
+    """Whether the last line of the file is a row that a pull request holds."""
+    return bool(lines) and lines[-1] != "" and (len(lines) - 1) in held
 
 
 def open_pull_requests() -> list[dict]:
@@ -620,6 +658,12 @@ def self_test() -> int:
         ("a changed line holds itself and its neighbours", lines_changed(old, "@@ -3 +3 @@\n-three\n+3"), {"two", "three", "four"}),
         ("an insertion holds the lines it stands between", lines_changed(old, "@@ -2,0 +3 @@\n+new"), {"two", "three"}),
         ("a removal of two holds four", lines_changed(old, "@@ -2,2 +1,0 @@\n-two\n-three"), {"one", "two", "three", "four"}),
+        ("the lines a diff put in are held where the branch has them (#675's row, 3 December)",
+         lines_added("--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -2,0 +3,2 @@\n+| | | | |\n+| **new** | f | d | n |\n-| gone |"),
+         {"| | | | |", "| **new** | f | d | n |"}),
+        ("a file whose last line is a row that is held is not given its line end", last_line_is_held(table, {10}), True),
+        ("one whose last row is nobody's is given it", last_line_is_held(table, {9}), False),
+        ("a file that ends with a newline has no such line", last_line_is_held(table + [""], {10}), False),
         ("a row whose title is struck through is finished", [is_done_row(row) for row in (a, b, c, EMPTY_ROW)], [False, True, False, False]),
         ("a finished row goes, and the empty row under it with it", retired(done), (head + [a, EMPTY_ROW, c], [b], 0)),
         ("...the one above it when it was the last row", retired(head + [a, EMPTY_ROW, b]), (head + [a], [b], 0)),
@@ -768,13 +812,19 @@ def main(arguments: list[str]) -> int:
     # after it; every check passed, and the next pull request to add a row
     # there would have changed that last line too, and met every other one
     # that did.
+    # Not while an open pull request holds that last line: one that this
+    # branch has merged as it is brings the line to `main` without its end,
+    # and the two then differ in a line both put in (`rows_a_ref_holds`).
+    # The end is written by the first watch after it has landed.
     unended = bool(out) and out[-1] != ""
-    if unended:
+    waits = unended and last_line_is_held(lines, held)
+    if unended and not waits:
         out = out + [""]
-    if added or joined or unended:
+    if added or joined or (unended and not waits):
         path.write_text("\n".join(out), encoding="utf-8")
     print(f"check_rows: {added} empty row(s) put in; {left} place(s) left alone beside a row that an open pull request holds"
-          + ("; the file did not end with a newline, and does now" if unended else ""))
+          + ("; the file does not end with a newline, and is left so while an open pull request holds its last line" if waits
+             else "; the file did not end with a newline, and does now" if unended else ""))
     return 0
 
 

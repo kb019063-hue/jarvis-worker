@@ -5,6 +5,12 @@
 
 namespace litebird {
 
+/// Whether `value` satisfies the keyword-only property grammars shared by
+/// stylesheet parsing and CSSStyleDeclaration. Properties without one of
+/// these grammars are left to their own value parser. CSS-wide keywords and
+/// var() are accepted for resolution by the cascade.
+bool css_keyword_value_is_valid(std::string_view property, std::string_view value);
+
 class CssParser {
 public:
     static StyleSheet parse(std::string_view css);

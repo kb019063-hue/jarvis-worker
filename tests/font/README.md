@@ -145,3 +145,58 @@ requires exact pixel parity in all four workloads. It measures whole-process
 startup/layout/PNG output with data URLs, not network latency. See
 [Phase 669](../../docs/phases/669-failed-webfonts-are-not-retried.md) for
 measured results and the remaining asynchronous/successful-eviction gaps.
+
+## Phase 684 — cmap14 variation glyphs within a selected face
+
+`684-make-variation-fixture.py` reuses the public-domain/CC0 Ahem above with
+fontTools **4.69.1**, writing/read-checking format 4/12 ordinary cmaps and a
+format 14 UVS table. Ordinary glyph advances are 20px; the two variants are
+40px/60px at 20px, with unchanged solid 20px-square outlines. It also runs
+**uharfbuzz 0.52.0 (HarfBuzz 12.1.0)** and records exact six-field glyph /
+advance / offset / cluster rows, mappings and hashes in
+`684-variation-oracle.json`. Repeated generation is byte-identical.
+
+```sh
+python3 -m pip install --target build/684-python-deps fonttools==4.69.1 uharfbuzz==0.52.0
+PYTHONPATH=build/684-python-deps python3 tests/font/684-make-variation-fixture.py
+make all
+# Work around the existing shaping-probe target's omitted WOFF dependencies:
+g++ -std=c++20 -O2 -Iinclude tools/shaping/probe.cpp \
+  build/render/FontRenderer.o build/js/StringUnicodeTables.o \
+  build/render/WoffDecoder.o build/net/Deflate.o -o build/shaping-probe
+PYTHONPATH=build/684-python-deps python3 tests/font/684-check-variation-shaping.py --live-harfbuzz
+python3 tests/font/684-check-variation-render.py --binary build/litebird
+make suite SUITE=tests/suites/684-cmap14-variation-glyphs.cpp
+# Alone, with a saved base and identical-base-copy control:
+python3 tests/font/684-measure-variation-cost.py --before build/litebird-before-684
+```
+
+The six-field differential improves **5/15 → 15/15**; independent real CLI
+known ink/area improves **4/11 → 11/11**. Both include positive/negative
+selector controls, supplementary base/selectors, normalization and RTL. No
+external-browser screenshot parity is claimed. The standalone suite also
+checks malformed optional tables while adjacent SFNT bytes remain present,
+reload reset, no independent selector-subset fetch, UTF-8 byte clusters and
+actual CSS layout. It restores the singleton. The cost harness labels the
+intentional variant-output change separately; other workloads require exact
+RGBA parity. See [Phase 684](../../docs/phases/684-cmap14-variation-glyph-selection.md).
+Cross-family variation/grapheme matching and broader script/emoji policy
+remain open; this is within-selected-face glyph selection, not that fallback.
+
+## Phase 686: named-family variation sequence matching
+
+`686-{plain,variant,default}.ttf` are derivatives of the same public-domain /
+CC0 Ahem source attributed above. `686-make-sequence-fixtures.py` regenerates
+all three and `686-sequence-oracle.json` using fontTools 4.69.1 and uharfbuzz
+0.52.0 / HarfBuzz 12.1.0 (`pip install --target build/686-python-deps ...`;
+run with `PYTHONPATH=build/686-python-deps`). Hashes, versions, read-back UVS
+coverage, per-face sentinel advances and exact expected-run shaping are
+committed. Expected family choices are explicit CSS matching contracts;
+HarfBuzz only shapes each chosen run, not browser font-family fallback.
+`686-check-sequence-render.py --binary build/litebird` checks independent known
+square-ink extents and areas through the real HTML/CSS/PNG CLI (14 cases).
+`686-measure-sequence-cost.py --before BASE --after build/litebird` measures
+isolated native process time/RSS with a rotating identical-base control.
+Only FE0E/FE0F change family selection; other selectors stay in their chosen
+face. Installed-font sequence discovery and general grapheme matching remain
+open. See [Phase 686](../../docs/phases/686-named-variation-sequence-matching.md).

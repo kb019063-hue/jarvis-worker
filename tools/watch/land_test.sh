@@ -258,6 +258,67 @@ world && (cd "$W/clone" && "$script" land last > /dev/null 2>&1) && own_pr
 endtry "...the branch was not pushed: no" 1 "NO  the branch on GitHub is at"
 ended && printf '{"number":10,"state":"OPEN","headRefOid":"%s","title":"A finished one","isDraft":false,"mergeStateStatus":"CLEAN"}\n' "$LOT" > "$W/pr10.json"
 endtry "...a pull request is finished and was not taken: no" 1 "NO  finished and not taken: #10"
+echo "10 ${LOT:0:7}" >> "$W/state/sentback"
+endtry "...it was sent back and its head has not moved since: its agent's, and nothing waits (#673, 3 December)" 0 \
+    "ok  nothing is finished and waiting (#10: sent back"
+echo "10 0000000" > "$W/state/sentback"
+endtry "...it was sent back at another head, and has moved since: no" 1 "NO  finished and not taken: #10"
+
+# A line written by hand on a pull request (`note`), and the line that sends
+# one back (`sendback`): each wants the pull request looked at first, at the
+# head it has.
+say7() {  # say7 "what the case is" STATUS "words in what it printed" COMMENTS-ON-7 COMMAND...
+  local what="$1" want="$2" words="$3" posted="$4" out rc n; shift 4
+  out="$(cd "$W/clone" && "$script" "$@" 2>&1)"; rc=$?
+  n="$(grep -c '^pr comment 7 ' "$W/calls")"
+  cases=$((cases + 1))
+  if [ "$rc" = "$want" ] && [[ "$out" == *"$words"* ]] && [ "$n" = "$posted" ]; then echo "  [ok  ] $what"
+  else
+    echo "  [FAIL] $what"; echo "         wanted status $want, $posted comment(s) on #7 so far, and the words '$words'"
+    echo "         got    status $rc, $n comment(s), and:"; echo "$out" | sed 's/^/           /'
+    failed=$((failed + 1))
+  fi
+}
+world; echo "a line" > "$W/line.md"; H7="$(git -C "$W/clone" rev-parse origin/pr7)"
+printf 'print("ok  the title has no WIP:")\nprint("NO  a file is added under no number")\nprint("not ready")\n' > "$W/check_pr.py"
+export CHECK_PR="$W/check_pr.py"
+say7 "a line by hand on a pull request that was not read: nothing is posted (#677, 3 December)" 3 "was not read at that head" 0 note 7 "$W/line.md"
+mkdir -p "$W/state/read"; echo "$H7" > "$W/state/read/7"
+say7 "...read at its head: posted" 0 "#7 " 1 note 7 "$W/line.md"
+say7 "one is sent back before all that stands in its way was asked: nothing is posted (#673, 3 December)" 3 "was not asked" 1 sendback 7 "a reason"
+say7 "\`why\` says what the landing session has against it, and what \`merge N\` has" 0 "NO  a file is added under no number" 1 why 7
+say7 "...and then it is sent back, in #7 and on the board" 0 "" 2 sendback 7 "a reason"
+same "...and is left alone while its head is that one" "$(cat "$W/state/sentback" 2>/dev/null)" "7 ${H7:0:7}"
+unset CHECK_PR
+
+# Whether GitHub will merge the watch's own pull request after `land last`
+# (`alone`, which `full` asks of every lot): the head and main then have two
+# merge bases, and GitHub merges from main as it was before the lot alone.
+alonetry() {  # alonetry "what the case is" STATUS "words in what it printed"
+  local out rc
+  out="$(cd "$W/clone" && "$script" alone 2>&1)"; rc=$?
+  cases=$((cases + 1))
+  if [ "$rc" = "$2" ] && [[ "$out" == *"$3"* ]]; then echo "  [ok  ] $1"
+  else
+    echo "  [FAIL] $1"; echo "         wanted status $2 and the words '$3'"
+    echo "         got    status $rc, and:"; echo "$out" | sed 's/^/           /'
+    failed=$((failed + 1))
+  fi
+}
+top() {  # top FILE TEXT: one commit on top of the lot that writes TEXT into FILE; the lot's run passes on it
+  echo "$2" > "$W/clone/$1"; git -C "$W/clone" add -A; git -C "$W/clone" commit -q -m "on top of the lot: $1"
+  LOT="$(git -C "$W/clone" rev-parse HEAD)"; echo "$LOT" > "$W/state/lot.head"; checks "$LOT" whole
+}
+world && top src/base.txt "base, and a line of the watch's"
+alonetry "what the watch puts on top of a lot changes a file that no member changed: from main alone it merges" 0 ""
+world && top src/7.txt "7, and its line end"
+alonetry "...it changes a line that a member put in (#675's row, 3 December): from main alone it does not, and the file is named" 1 \
+    "do not merge: src/7.txt"
+try "...\`land last\` of that lot: nothing merged, and what to do" 8 "STOP, nothing merged: landed as the last lot" "" before last
+try "...\`land\` of it: both merged, and main has the lot's tree" 0 "its tree is the lot's" "7 8" lot
+world && top src/7.txt "7, and its line end" && (cd "$W/clone" && "$script" alone > /dev/null 2>&1; "$script" build 7 8 > /dev/null 2>&1) \
+  && LOT="$(cat "$W/state/lot.head")" && checks "$LOT" whole
+try "...the lot built again without that commit: \`land last\` lands it" 0 "its tree is the lot's" "7 8" lot last
 
 echo "$((cases - failed))/$cases pass"
 [ "$failed" -eq 0 ]

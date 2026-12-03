@@ -87,7 +87,9 @@ TEST(text_decoration_inherit_takes_the_parents_value) {
         const auto inherited = rects_of(
             "<div style=\"text-decoration:underline\"><div style=\"text-decoration:overline\">"
             "<span style=\"text-decoration-line:inherit\">MM</span></div></div>");
-        assert(direct.size() == 1);
+        // The inner overline is the explicitly inherited value; the outer
+        // block's underline is independently propagated through the span.
+        assert(direct.size() == 2);
         assert(same(inherited, direct));
     }
     {
@@ -97,18 +99,20 @@ TEST(text_decoration_inherit_takes_the_parents_value) {
         assert(none.empty());
     }
 
-    // --- controls: what does not change -----------------------------------
+    // --- controls: propagation is separate from inheritance ---------------
     {
-        // Undeclared, the longhand is the initial value: no inheritance by default.
+        // The child's computed value is still `none` by default, but the
+        // ancestor's block decoration propagates to its in-flow text.
         const auto undeclared = rects_of(
             "<div style=\"text-decoration:underline\"><span>MM</span></div>");
-        assert(undeclared.empty());
-        // `initial` and `unset` (not inherited, so `unset` is `initial`) take none.
+        assert(undeclared.size() == 1);
+        // `initial` and `unset` reset the child's value; neither cancels the
+        // decoration propagated from the ancestor block.
         const auto initial = rects_of(
             "<div style=\"text-decoration:underline\"><span style=\"text-decoration-line:initial\">MM</span></div>");
-        assert(initial.empty());
+        assert(initial.size() == 1);
         const auto unset = rects_of(
             "<div style=\"text-decoration:underline\"><span style=\"text-decoration:unset\">MM</span></div>");
-        assert(unset.empty());
+        assert(unset.size() == 1);
     }
 }

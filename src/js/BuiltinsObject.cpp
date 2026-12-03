@@ -1211,6 +1211,14 @@ std::string object_tag(const JsValue& value) {
         }
         if (cell->is_array) return "Array";
     }
+    // §20.1.3.6 step 16's builtinTag for a typed array is its
+    // [[TypedArrayName]], and Node v22.22.3 has it the same way: a tag on the
+    // view or on `%TypedArray%.prototype` — its own accessor answers undefined,
+    // but a script may replace that entry — names the view, and with no tag
+    // anywhere above it the slot does. Asking the slot *before* the tag would
+    // take a brand a script can still install away from it; asking it here
+    // gives a view its name in every case but the one a script has overridden.
+    if (const char* typed_array_name = js_typed_array_name(value)) return typed_array_name;
     return "Object";
 }
 
@@ -1246,6 +1254,12 @@ struct CloneState {
 [[noreturn]] void throw_data_clone(const char* what) {
     dom::throw_dom(dom::current_realm(), "DataCloneError",
                    std::string(what) + " could not be cloned.");
+}
+
+// The transfer-list refusals answer in Node v22.22.3's own words and carry no
+// "could not be cloned." suffix: they name the list, not the value (finding 670).
+[[noreturn]] void throw_data_clone_plain(const char* what) {
+    dom::throw_dom(dom::current_realm(), "DataCloneError", what);
 }
 
 /// EnumerableOwnProperties(array, key), without reading values. Array own
@@ -1405,8 +1419,9 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
 }
 
 // Web IDL converts the whole sequence before StructuredSerializeWithTransfer
-// checks kind/duplicates. Reserve identities without capturing bytes: getters
-// in the value graph may still mutate or resize these buffers.
+// checks kind, liveness and duplicates, all of it before the value is read.
+// Reserve identities without capturing bytes: getters in the value graph may
+// still mutate or resize these buffers.
 void reserve_transfer_buffers(const JsValue& list, CloneState& state) {
     if (list.is_undefined()) return;
     if (!list.is_object_like()) js_throw_type_error("transfer must be a sequence of objects");
@@ -1425,23 +1440,32 @@ void reserve_transfer_buffers(const JsValue& list, CloneState& state) {
         if (!item.is_object_like()) js_throw_type_error("transfer entry is not an object");
         state.transfer_sources.push_back(item);
     }
+    // Node v22.22.3 answers each entry kind first, liveness second and
+    // duplicate third, and all of it before any getter in the graph runs.
     for (const JsValue& item : state.transfer_sources) {
         if (!value_is_array_buffer(item)) {
-            throw_data_clone("a transferable that is not an ArrayBuffer");
+            throw_data_clone_plain("Found invalid value in transferList.");
+        }
+        if (!array_buffer_is_transferable(item)) {
+            throw_data_clone_plain("Cannot transfer object of unsupported type.");
         }
         if (state.transferred.contains(item.identity())) {
-            throw_data_clone("a transferable that is listed twice");
+            throw_data_clone_plain("Transfer list contains duplicate ArrayBuffer");
         }
         state.transferred.emplace(item.identity(), array_buffer_from_bytes({}));
     }
 }
 
-void finish_transfer_buffers(CloneState& state) {
-    // This is intentionally sequential, not an all-or-nothing transaction.
-    // A later transfer can fail after an earlier one detached successfully.
+void detach_transfer_buffers(CloneState& state) {
+    // The list validated and the clone is whole, so nothing here can fail on a
+    // live source, and a call that failed has left every source attached (Node
+    // keeps them attached). A getter in the graph may have detached its own
+    // source mid-clone; Node answers that a no-op and nothing else, so it is
+    // skipped rather than refused.
     for (const auto& source : state.transfer_sources) {
+        if (!array_buffer_is_transferable(source)) continue;
         if (!array_buffer_transfer_into(source, state.transferred.at(source.identity()))) {
-            throw_data_clone("a detached or non-transferable ArrayBuffer");
+            throw_data_clone_plain("Cannot transfer object of unsupported type.");
         }
     }
 }
@@ -2319,7 +2343,7 @@ void install_object_builtins(JsIntrinsics& realm) {
         }
         if (options.is_object_like()) reserve_transfer_buffers(options.get_property("transfer"), state);
         JsValue copy = structured_clone(js_arg(args, 0), state);
-        finish_transfer_buffers(state);
+        detach_transfer_buffers(state);
         return copy;
     }));
 }

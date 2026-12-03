@@ -76,6 +76,9 @@ JsInterpreter::JsInterpreter(std::shared_ptr<Document> doc)
     : m_realm(create_realm()), m_alive(std::make_shared<std::atomic<bool>>(true)),
       m_global_env(std::make_shared<JsEnvironment>()), m_document(std::move(doc)),
       m_history(std::make_shared<History>()), m_vm(m_document) {
+    if (m_realm && m_realm->dom_realm) {
+        dom::register_interpreter_for_realm(static_cast<dom::Realm*>(m_realm->dom_realm)->id, this);
+    }
     Heap::EnvironmentTracer tracer;
     tracer.enter = &environment_enter;
     tracer.trace = &environment_trace;
@@ -131,6 +134,9 @@ JsInterpreter::~JsInterpreter() {
     m_generators.clear();
     // The DOM side of the realm lets go of its objects; functions made for
     // it stay callable and do nothing.
+    if (m_realm && m_realm->dom_realm) {
+        dom::register_interpreter_for_realm(static_cast<dom::Realm*>(m_realm->dom_realm)->id, nullptr);
+    }
     dom::shutdown_realm(*m_realm);
     Heap::default_heap().remove_root_provider(this);
 }

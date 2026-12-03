@@ -17,9 +17,12 @@ TEST(the_bytecode_vm_catches_exceptions) {
     agree("var o={};Object.defineProperty(o,'x',{get:function(){try{throw 5}catch(e){return e}}});try{o.x+2}catch(e){99}", "7");
     agree("var a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){throw 7}}};try{for(var x of a){throw 4}}catch(e){e}", "4");
     agree("try{try{throw 1}catch(e){throw e+2}}catch(x){x}", "3");
-    agree("try{1;throw 2}catch(e){}", "1");
+    // 14.15.3: the catch arm answers for the try, and it wrote nothing.
+    agree("try{1;throw 2}catch(e){}", "undefined");
     agree("try{throw 1}catch(e){e+2};", "3");
-    agree("5;try{}catch(e){}", "5");
+    // A catch arm that never runs contributes nothing, so the try answers
+    // the (empty) completion of its block: `undefined`, not the 5 before it.
+    agree("5;try{}catch(e){}", "undefined");
     agree("try{1;while(false){}}catch(e){}", "undefined");
     agree("try{throw 1}catch(e){let x=e; x+2}", "3");
     agree("function f(){try{throw 3}catch(e){return e+1}}String(f())", "4");

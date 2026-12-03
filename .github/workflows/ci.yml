@@ -299,16 +299,17 @@ jobs:
           make verify-brotli BROTLI_VERIFY_FLAGS=--skip-node
           make fuzz-brotli BROTLI_VERIFY_FLAGS=--skip-node
       - name: Mock-server network fuzzing
-        # Serves 51 curated + 150 seeded-mutated hostile responses — status
+        # Serves 57 curated + 150 seeded-mutated hostile responses — status
         # lines, headers, chunked framing, encodings, redirects, drips — from a
         # loopback mock server to the real CLI (tools/fuzz/fuzz_network.py),
         # grading the exit code, the stated reason, the rendered body, and
         # every request the engine sends against finding 17's well-formedness.
         # Four planted faults must be caught failing before the corpus runs;
         # KNOWN cases are rows of docs/tasks/ and report without failing.
-        # The make-target half of the wiring is the row
-        # docs/tasks/688-wire-fuzz-network-into-make-and-ci.md.
-        run: python3 tools/fuzz/fuzz_network.py --binary build/litebird --timeout 10
+        # The make target (`make fuzz-network`, a part of `make fuzz` and of
+        # `make asan-fuzz`) is the one place the invocation lives: this step
+        # gives it to the target, so the two halves say one thing.
+        run: make fuzz-network
       - name: Collection at a safe point changes nothing a program can see
         # The negative control first (three cases the harness must be caught
         # failing on), then 28 corpus cases at three seeds, then the 678 DOM

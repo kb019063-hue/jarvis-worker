@@ -194,7 +194,7 @@ DEEP_RANDOM ?= 300
 DEEP_ASAN_RANDOM ?= 150
 DEEP_ASAN_DEPTH ?= 10000
 
-.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-brotli fuzz-brotli verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
+.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
 
 all: $(TARGET)
 
@@ -772,19 +772,20 @@ diff-trees: $(TARGET)
 	@$(DIFF_TREES) --extras --fragments
 	@$(DIFF_TREES) --extras --fragments --no-scripting
 
-## Parser, layout, bitmap-renderer, and image-header mutation fuzzing, and
-## the same for XML: documents of the W3C suite (when `make xml-conformance`
-## has downloaded it) with bytes changed, cut short and pasted over, read as
-## bytes and through XMLHttpRequest, DOMParser and XMLSerializer.
+## Parser, layout, bitmap-renderer, image-header, colour, Brotli and mock-server
+## network mutation fuzzing, and the same for XML: documents of the W3C suite
+## (when `make xml-conformance` has downloaded it) with bytes changed, cut
+## short and pasted over, read as bytes and through XMLHttpRequest, DOMParser
+## and XMLSerializer.
 ##
-## Six parts that share nothing but the binaries they are given: each makes
+## Seven parts that share nothing but the binaries they are given: each makes
 ## its inputs from a seed of its own and keeps what it writes in a directory
 ## of its own. `make fuzz` runs them one after another, in this order, as it
 ## always has. `make -j4 fuzz` runs four at a time: until 25 November 2026
-## the six were six lines of one recipe, so CI's job for them, which has
-## four cores, used one of them for 193 to 266 seconds, and was the second
+## the first six were six lines of one recipe, so CI's job for them, which
+## has four cores, used one of them for 193 to 266 seconds, and was the second
 ## longest job of a run.
-FUZZ_PARTS := fuzz-pages fuzz-pipeline fuzz-xml fuzz-media fuzz-color fuzz-brotli
+FUZZ_PARTS := fuzz-pages fuzz-pipeline fuzz-xml fuzz-media fuzz-color fuzz-brotli fuzz-network
 .PHONY: fuzz $(FUZZ_PARTS)
 fuzz: $(FUZZ_PARTS)
 
@@ -953,9 +954,9 @@ asan-xml-generated:
 	ASAN_OPTIONS=detect_leaks=0 python3 tools/fuzz/diff_xml.py --binary build-asan/litebird --count $(XML_ASAN_DIFF_COUNT) --timeout 120 --expat-only
 	ASAN_OPTIONS=detect_leaks=0 python3 tools/fuzz/xml_roundtrip.py --binary build-asan/litebird --count $(XML_ASAN_ROUNDTRIP_COUNT) --timeout 900
 
-## The fuzz smoke run: mutated pages, XML documents, media, colours and Brotli
-## streams. With `make -j` its six parts run side by side (see `fuzz`), so
-## what each prints is kept together and shown when it ends
+## The fuzz smoke run: mutated pages, XML documents, media, colours, Brotli
+## streams and the wire. With `make -j` its seven parts run side by side (see
+## `fuzz`), so what each prints is kept together and shown when it ends
 ## (--output-sync), and one that fails does not stop the others
 ## (--keep-going): the step then names every part that failed, not the
 ## first.
@@ -1112,12 +1113,24 @@ verify-gc-stress-full: $(BINARY)
 fuzz-brotli: $(BROTLI_CHECK_TARGET)
 	@python3 tools/conformance/verify_brotli.py --binary $(BROTLI_CHECK_TARGET) --fuzz 2000 $(BROTLI_VERIFY_FLAGS)
 
+## Mock-server fuzzing of what a hostile HTTP server sends back: status lines,
+## headers, framing, encodings, redirects and drips, served by a loopback
+## server to the real CLI and graded on the exit code, the stated reason, the
+## rendered body and every request the engine sends (tools/fuzz/fuzz_network.py,
+## Phase 688). The iterations, seed and timeout are the fuzzer's own unless
+## FUZZ_NETWORK_FLAGS carries them, the way BROTLI_VERIFY_FLAGS does for
+## fuzz-brotli. Against a sanitizer build this is where a parse bug in a hostile
+## response is caught, which is why it is a part of `make fuzz` and of
+## `make asan-fuzz` and not only a step of CI.
+fuzz-network: $(TARGET)
+	@python3 tools/fuzz/fuzz_network.py --binary $(TARGET) $(FUZZ_NETWORK_FLAGS)
+
 clean:
 	rm -rf build build-asan build-tsan
 
 help:
 	@echo "Promise iterator check: make verify-promise-iterators (34 async cases, 3-second limit)"
-	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, clean"
+	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, fuzz-network, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, clean"
 	@echo "One suite alone: make suite SUITE=NAME (the word in TEST), or SUITE=tests/suites/N-yours.cpp; make asan-suite SUITE=... in the sanitizer build"
 	@echo "Not on a machine with less than 8 GB, a sandbox: asan, asan-unit, deep, and the suites' binary of a sanitizer build with CI's flags. CI runs them before every merge (tools/ci/enough_memory.sh)"
 	@echo "Parts of asan-core, which CI runs as jobs side by side: asan-build, asan-unit, asan-verify, asan-js, asan-dom, asan-xml, asan-wpt, asan-xml-generated, asan-fuzz"

@@ -59,7 +59,10 @@ time. Primary configuration ensures host system coverage cannot mask the
 installed search. It neither installs fonts into system directories nor adds
 a production CLI/environment test switch. Bitmap-only hosts still exercise
 installed fixtures. The independent PNG reader checks absolute ink extent
-and black area, including raised marks; this is a configured real CLI, not
+and black area, including raised marks. An explicit base/trap family list
+keeps the legacy single-family RTL continuation out of the expected-run
+contract; the trap is mark-only and is not fetched for these pairs.
+This is a configured real CLI, not
 an assertion about default OS discovery or browser screenshot parity.
 
 ```sh
@@ -110,7 +113,47 @@ also run on bitmap-only hosts. Documentation-only head `8dfbbbc7`:
 - Byte-identical fixture regeneration, Python compilation, documentation /
   suite shape and `git diff --check` pass.
 
-Isolated fuzzing and controlled costs follow when their runs end.
+- Isolated `make -j1 fuzz`: zero findings, **400** parser mutations,
+  **400** pipeline runs, **1927** original XML documents / **600** mutations,
+  **2400** media cases, **5009** colors; Brotli **53** valid / **49** cap /
+  **6** invalid / **2000** mutations. Parser/pipeline/XML use the sanitizer
+  CLI; stock media/color/Brotli checks use normal probes. This is generic
+  regression fuzzing, not a new font-specific mutation campaign.
+- `make check-numbers` passes; the published suite count is left to the
+  landing session as required.
+
+### Controlled cost
+
+With the machine otherwise idle, after all other gates finished:
+
+```sh
+python3 tests/font/718-measure-installed-pair-cost.py --before build/718-cli-before --after build/718-cli --reps 31
+```
+
+Native child-process medians, **31 rotating repetitions plus one warmup**,
+baseline `e15fc11` / main `bca81807`, an identical baseline copy, and engine
+`295727db` (documentation-only head `c99df690`). Each font workload has 200
+text elements. The first four require exact RGBA equality; the final two
+intentionally change the selected face and are not identical work. The
+missing-pair workload supplies 24 valid base-only installed faces.
+
+| Workload | Base ms / RSS KiB | Identical copy ms / RSS KiB | Current ms / RSS KiB |
+| --- | ---: | ---: | ---: |
+| System control | 41.959 / 26340 | 42.944 / 26368 | 42.469 / 26120 |
+| Ordinary named text | 42.795 / 25644 | 44.352 / 25616 | 41.197 / 25360 |
+| Named pair support | 41.296 / 25844 | 41.791 / 25800 | 42.046 / 25536 |
+| Missing pair, 24 faces | 42.719 / 26216 | 41.427 / 26192 | 42.933 / 25920 |
+| Installed whole pair | 41.278 / 25880 | 39.997 / 25796 | 42.311 / 25572 |
+| Installed canonical composite | 40.990 / 25808 | 40.111 / 25836 | 40.638 / 25520 |
+
+Current wall time ranges **-3.7% to +2.5%** against baseline; identical-copy
+drift reaches **3.6%**. This does not establish a speed/RSS improvement or
+exclude a small regression. Newly successful installed matches and pair
+misses do real extra coverage work: remaining faces can be loaded once, and
+already-loaded faces are scanned on later misses. No new cache hides it.
+Production binary size is **16,494,528 → 16,494,536 bytes** on this compiler;
+the configured CLI host remains **16,511,944 bytes**. These are observations,
+not general code-size or memory gains. No floor or expectation is lowered.
 
 ## Still open
 

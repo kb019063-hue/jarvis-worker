@@ -62,7 +62,8 @@ isolated base + one nonzero-CCC mark slice after named pair matching misses.
 The requested primary, loaded and remaining discovered faces are searched
 for whole-pair or direct canonical-composite support before nominal fallback,
 with discovery order, the 24 valid-face cap and retained owners preserved.
-See [phase](../phases/718-installed-combining-pair-fallback.md) and
+Independent fontTools/NFC/HarfBuzz expected runs and configured real CLI
+ink/area improve **4/15 → 15/15**. See [phase](../phases/718-installed-combining-pair-fallback.md) and
 [finding](../findings/718-installed-base-coverage-hid-combining-support.md).
 
 **Still open:** platform font discovery beyond the current directories/cap.

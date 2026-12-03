@@ -279,5 +279,7 @@ and uses public `set_fallbacks`, then invokes the unmodified real application
 entry point (symbol renamed). No system font installation or production
 test switch is needed. Known square ink/black area include raised GPOS marks;
 this is not browser screenshot parity or proof of default OS discovery.
-Larger clusters and full normalization remain open. See
+Configured CLI improves **4/15 → 15/15**; the explicit base/trap list avoids
+conflating the legacy single-family RTL continuation heuristic. Larger
+clusters and full normalization remain open. See
 [Phase 718](../../docs/phases/718-installed-combining-pair-fallback.md).

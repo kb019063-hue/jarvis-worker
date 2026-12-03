@@ -786,10 +786,4 @@ was when the last watch ended.
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
 | | | | |
-| ~~**A clone refusal quotes the engine's description of a function where Node's quotes V8's**~~ **Done in Phase 695** ([phase](docs/phases/695-structured-clone-function-description.md), [finding](docs/findings/695-structured-clone-function-description.md)) ([task](docs/tasks/670-a-clone-refusal-quotes-the-engine-s-description-of-a-function.md)) | | | |
-| | | | |
-| ~~**A fetch network error rejects with the engine's own string, not a TypeError**~~ **Done in Phase 694** ([phase](docs/phases/694-fetch-network-error-is-a-type-error.md), [finding](docs/findings/694-fetch-network-error-is-a-type-error.md)) ([task](docs/tasks/688-fetch-network-error-is-a-bare-string.md)) | `src/net/Fetch.cpp` | | |
-| | | | |
-| ~~**An informational response is treated as the final one, in fetch and sync XHR**~~ **Done in Phase 696** ([phase](docs/phases/696-informational-responses-precede-the-final-one.md)) ([task](docs/tasks/688-informational-responses-are-treated-as-final.md)) | | | |
-| | | | |
 | **The network fuzzer is not yet a make target or a sanitizer-run part** ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | `Makefile`, `.github/workflows/ci.yml` | | |

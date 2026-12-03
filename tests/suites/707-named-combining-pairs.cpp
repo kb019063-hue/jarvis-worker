@@ -54,6 +54,21 @@ TEST(named_combining_pairs_use_complete_or_canonically_equivalent_faces) {
         equal(g[0].advance,mode==3?40:60);require(g[0].cluster==0);require(trap==0);
         require(first==((mode==2||mode==3||mode==5)?1:0));require(later==((mode==2||mode==3)?0:1));
     }
+    // A failed winning entry advances through src fallbacks before the next
+    // physical member/family. Failures stay memoized across repeated shapes.
+    for (bool recover : {false, true}) {
+        fr.clear_webfonts(); int bad=0, good=0, later=0;
+        std::vector<FontRenderer::WebfontFetcher> sources;
+        sources.push_back([&]{++bad;return std::vector<uint8_t>{0,1,2};});
+        if (recover) sources.push_back([&]{++good;return fonts[1];});
+        fr.register_webfont("failed", std::move(sources));
+        fr.register_webfont("later", {[&]{++later;return fonts[2];}});
+        for (int repeat=0;repeat<2;++repeat) {
+            auto g=fr.shape_text(pair,20,400,"failed,later",false);
+            require(g.size()==1); equal(g[0].advance,recover?40:60);
+        }
+        require(bad==1);require(good==(recover?1:0));require(later==(recover?0:1));
+    }
     fr.clear_webfonts();fr.register_webfont("base",{[&]{return fonts[0];}});fr.register_webfont("composite",{[&]{return fonts[2];}});
     // Do not greedily match a two-codepoint prefix of a larger cluster, or
     // treat a leading mark / join-control context as this pair slice.

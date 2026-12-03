@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run alone: rotating base / identical-base / current variation-font cost."""
+"""Run alone: rotating base / identical-base / current combining-pair font cost."""
 import argparse
 import base64
 import importlib.util

@@ -50,6 +50,11 @@ bool typed_array_bytes(const JsValue& value, std::string& out);
 /// A fixed-length `ArrayBuffer` holding a copy of `bytes` in the current realm.
 JsValue array_buffer_from_bytes(const std::string& bytes);
 
+/// An ArrayBuffer copy with the source's fixed/resizable metadata. For a fixed
+/// buffer, max_byte_length is ignored and equals the copied byte length.
+JsValue array_buffer_from_bytes(const std::string& bytes, bool resizable,
+                                std::size_t max_byte_length);
+
 /// A `Uint8Array` over a copy of `bytes`: the object `new Uint8Array([...])`
 /// makes. This is what `TextEncoder.prototype.encode` answers with, and what a
 /// future `Response` body and `ImageData` want, so it lives beside the
@@ -70,15 +75,18 @@ bool typed_array_write(const JsValue& view, const uint8_t* bytes, std::size_t co
 /// `kind` is 0 for none, 1 for an `ArrayBuffer`, 2 for a typed-array view and
 /// 3 for a `DataView`. `element_type` is the view's index into
 /// `%TypedArray%`'s constructors (0 is Int8, 1 Uint8 … 7 Float64), and
-/// `byte_offset`/`byte_length`/`length_tracking` are the view's window. A
-/// detached buffer answers false: there are no bytes to copy, and the
-/// standard's structured clone throws for one.
+/// `byte_offset`/`byte_length`/`length_tracking` are the view's window.
+/// `resizable` and `max_byte_length` describe the buffer itself or a view's
+/// native backing buffer. A detached buffer or out-of-bounds view answers
+/// false: there are no valid bytes/slots to clone.
 struct BufferViewInfo {
     int kind{0};
     int element_type{0};
     std::size_t byte_offset{0};
     std::size_t byte_length{0};
     bool length_tracking{false};
+    bool resizable{false};
+    std::size_t max_byte_length{0};
     JsValue buffer; // the native [[ViewedArrayBuffer]], never an author Get
 };
 bool buffer_view_info(const JsValue& value, BufferViewInfo& out);

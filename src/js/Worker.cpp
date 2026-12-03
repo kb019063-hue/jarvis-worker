@@ -1109,9 +1109,11 @@ WorkerOptions parse_worker_options(const std::vector<JsValue>& args) {
     return options;
 }
 
-[[noreturn]] void throw_data_clone_error(std::string_view receiver, const std::string& reason) {
-    dom::throw_dom(dom::current_realm(), "DataCloneError",
-                   "Failed to execute 'postMessage' on '" + std::string(receiver) + "': " + reason);
+// The writer's own refusals are the serializer's and go through bare, as
+// Node v22.22.3's do (finding 691). The wrap this used to carry belongs to
+// the DOM's refusals alone; no DOM-level refusal goes through here.
+[[noreturn]] void throw_data_clone_error(const std::string& reason) {
+    dom::throw_dom(dom::current_realm(), "DataCloneError", reason);
     std::abort(); // throw_dom always throws; keeps the noreturn contract explicit.
 }
 
@@ -1125,12 +1127,11 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(const JsValue& value,
-                                                           const std::vector<JsValue>& transfer,
-                                                           std::string_view receiver) {
+                                                           const std::vector<JsValue>& transfer) {
     auto packet = std::make_shared<JsStructuredClone>();
     std::string error;
     if (!js_write_structured_clone(value, transfer, *packet, error)) {
-        throw_data_clone_error(receiver, error.empty() ? "The value could not be cloned." : error);
+        throw_data_clone_error(error.empty() ? "The value could not be cloned." : error);
     }
     return packet;
 }
@@ -1885,7 +1886,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
         if (args.empty() || m_terminated.load(std::memory_order_acquire)) {
             return JsValue::make_undefined();
         }
-        auto message = clone_message_or_throw(args[0], args.size() > 1 ? message_transfer_list(args[1]) : std::vector<JsValue>{}, "WorkerGlobalScope");
+        auto message = clone_message_or_throw(args[0], args.size() > 1 ? message_transfer_list(args[1]) : std::vector<JsValue>{});
 
         post_to_owner([weak_self = weak_from_this(), message = std::move(message)]() {
             auto worker = weak_self.lock();
@@ -2049,7 +2050,7 @@ JsValue WorkerObject::attach_js_instance(const std::shared_ptr<WorkerObject>& wo
 
     inst.set_property("postMessage", JsValue::make_native_function([worker](const std::vector<JsValue>& msg_args) {
         if (msg_args.empty()) return JsValue::make_undefined();
-        worker->post_message(clone_message_or_throw(msg_args[0], msg_args.size() > 1 ? message_transfer_list(msg_args[1]) : std::vector<JsValue>{}, "Worker"));
+        worker->post_message(clone_message_or_throw(msg_args[0], msg_args.size() > 1 ? message_transfer_list(msg_args[1]) : std::vector<JsValue>{}));
         return JsValue::make_undefined();
     }));
 

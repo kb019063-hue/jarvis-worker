@@ -1,0 +1,27 @@
+# WebSocket binary frames, `permessage-deflate`, typed event delivery, and HTTP CONNECT tunneling for `wss://` are done.
+
+**WebSocket binary frames, `permessage-deflate`, typed event delivery, and HTTP CONNECT tunneling for `wss://` are done.** Phase 90 landed authenticated `wss://` TLS (OpenSSL 3 CA/SNI/DNS+IP SAN), Fetch `Origin` & mixed-content enforcement, relative URL resolution, live JS accessors, synchronous validation, CSPRNG keys/masks, RFC 6455/3629 framing/UTF-8 checks, `poll()` + wake-pipe I/O, and exit thread join; Phase 117 added upgrade cookies (`ws` matched as `http`, `wss` as `https`, `Set-Cookie` on `101` stored); Phase 161 (`docs/phases/161-websocket-binary-frames.md`, finding 166) landed binary frame exposure (`send(ArrayBuffer | TypedArray | DataView | Blob | File)`, live `binaryType` `"blob"`/`"arraybuffer"`, `new Blob([BufferSource])`).
+
+**Phase 169 (`docs/phases/169-websocket-permessage-deflate.md`, finding 174)** landed RFC 7692 `permessage-deflate`: zero-dependency streaming `Deflate::DeflateStream` / `Deflate::InflateStream` (`window_bits` 9..15 enforcement, context takeover & reset, stored-block fallback, decompression-bomb cap), `Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits` offer + fail-closed §7.1 validation reflected on `ws.extensions`, I/O-thread compression/decompression for text/binary/fragmented frames (`RSV1=1`, control frames `RSV1=0`), `1009` on >16 MiB bombs, `1002` on invalid `RSV1`/DEFLATE, and `1007` on post-inflate invalid UTF-8 (`make security-websocket`, 38/38 including 3 `wss://` Python `zlib` checks; `websocket_permessage_deflate_rfc7692`).
+
+**Phase 187** ([`docs/phases/187-websocket-message-and-close-events.md`](docs/phases/187-websocket-message-and-close-events.md), finding 191) gives `message` callbacks a real `MessageEvent` and `close` callbacks a `CloseEvent`, with trusted target/currentTarget state. The interface constructors already existed; WebSocket delivery had bypassed them and built plain objects. Worker message delivery and WebSocket `open`/`error` events were not changed by Phase 187.
+
+**Phase 205** ([`docs/phases/205-websocket-open-and-error-events.md`](docs/phases/205-websocket-open-and-error-events.md), finding 209) constructs trusted generic `Event` instances for WebSocket `open` and `error` callbacks, with target/currentTarget, AT_TARGET phase and a one-target composed path during dispatch; the existing `error.message` diagnostic expando is preserved.
+
+**Phase 242** ([`docs/phases/242-websocket-connect-tunneling.md`](docs/phases/242-websocket-connect-tunneling.md), finding 246) routes `wss://` through an HTTP CONNECT tunnel selected from `HTTPS_PROXY` / `https_proxy` (falling back to `ALL_PROXY` / `all_proxy`), honors host/domain/port `NO_PROXY` / `no_proxy` bypasses, and starts the existing target-host-verified TLS handshake only after a valid 2xx response; invalid proxy configuration and refusals such as 407 fail closed.
+
+**Phase 492** ([`docs/phases/492-http-https-websocket-proxy-routing-and-digest-407.md`](docs/phases/492-http-https-websocket-proxy-routing-and-digest-407.md), [finding 492](docs/findings/492-http-https-websocket-proxy-routing-and-digest-407.md)) extends `CONNECT` tunneling to plain `ws://` via `HTTP_PROXY` / `http_proxy` (or `ALL_PROXY` / `all_proxy`, ignoring `HTTPS_PROXY`) and `NO_PROXY` / `no_proxy`, and adds a bounded 3-attempt Basic/Digest `407` retry loop (`stale=true`, `nextnonce`, credential/nonce erasure on refusal) shared via `ResourceLoader::resolve_proxy_connect_407` / `note_proxy_connect_success` (`make security-websocket`, 64/64; `tests/suites/492-http-websocket-proxy-routing.cpp`).
+
+**Still open:** `WebSocket.prototype` remains tracked in the host-constructor row above, and TLS directly to an `https://` proxy remains out of scope
+
+## Files
+
+`src/net/WebSocket.cpp`, `include/litebird/net/WebSocket.hpp`, `src/net/Deflate.cpp`, `include/litebird/net/Deflate.hpp`, `tools/security/verify_websocket.py`, `tests/suites/242-websocket-connect-tunneling.cpp`, `tests/suites/492-http-websocket-proxy-routing.cpp`
+
+## Described in
+
+Phase 90 / finding 96 (`docs/phases/90-websocket-tls-fetch-policy-and-frames.md`, `docs/findings/96-websocket-tls-origin-and-framing.md`), Phase 117 / finding 122 (`docs/phases/117-cookies-on-the-websocket-upgrade.md`, `docs/findings/122-a-websocket-had-no-cookies.md`), Phase 161 / finding 166 (`docs/phases/161-websocket-binary-frames.md`, `docs/findings/166-websocket-discarded-binary-frame-type.md`), Phase 169 / finding 174 (`docs/phases/169-websocket-permessage-deflate.md`, `docs/findings/174-websocket-rejected-permessage-deflate.md`), Phase 187 / finding 191 (`docs/phases/187-websocket-message-and-close-events.md`, `docs/findings/191-websocket-events-were-plain-objects.md`), Phase 205 / finding 209 (`docs/phases/205-websocket-open-and-error-events.md`, `docs/findings/209-websocket-open-and-error-events-were-plain-objects.md`), Phase 242 / finding 246 (`docs/phases/242-websocket-connect-tunneling.md`, `docs/findings/246-websocket-could-not-use-a-proxy.md`), Phase 492 / finding 492 (`docs/phases/492-http-https-websocket-proxy-routing-and-digest-407.md`, `docs/findings/492-http-https-websocket-proxy-routing-and-digest-407.md`)
+
+## Note
+
+Binary frames, `permessage-deflate`, typed `message`/`close`/`open`/`error` event delivery, and `ws://`/`wss://` HTTP CONNECT tunneling + proxy `407` auth are done; TLS directly to an `https://` proxy remains out of scope

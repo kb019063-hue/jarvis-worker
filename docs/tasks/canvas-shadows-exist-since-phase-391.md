@@ -10,15 +10,19 @@
 
 **Phase 620** ([notes](docs/phases/620-clip-shadows-after-drawing.md), [finding 620](docs/findings/620-shadow-source-was-clipped-too-soon.md)) defers the clip until captured shadows, filters, and source pixels are replayed, avoiding double clip coverage and allowing shadows from outside a clip to land inside.
 
-**Still open:** capture and blur buffers are canvas-sized, not bounding-box-sized; shapes outside the canvas cannot cast an offset shadow back inside; the seven text properties (`letterSpacing`, `wordSpacing`, `direction`, `fontKerning`, `fontStretch`, `fontVariantCaps`, `textRendering`) are still `undefined`.
+**Phase 677** ([notes](docs/phases/677-canvas-shadow-off-canvas-sources-and-bounding-box-blur.md), [finding 677](docs/findings/677-the-shadow-source-was-clipped-to-the-canvas.md)) closes the last two engine items: `set_pixel_safe`'s bounds-return branch now records off-canvas pixels beside the capture (`m_captured_off_pixels`, keyed `(y << 32 | x)`, alpha only, source-over on re-record), the painter loops walk each primitive's own extent clipped to the shadow-relevant region (`min(0, −ox) − reach … max(w, w − ox) + reach`, reach = three sigma, offsets clamped before rounding), and `paint_shadow` blurs the capture's bounding box expanded by that reach on a transparent-padded plane instead of a canvas-sized one. A shape hanging off the corner casts the shadow of its off-canvas pixels; a wholly off-canvas shape casts its offset shadow inside; the blur is bit-identical to the canvas-sized one (the equality suite compares the off-canvas shadow to its translated on-canvas twin across all 576 pixels). Filters are untouched — they replay canvas-sized and read none of the overflow.
+
+**Oracle:** `tests/suites/677-*.cpp` (five files): fully off-canvas square casts opaque shadow inside (both directions); partially off-canvas square's `(28,28)` shadow pixel fed by source `(32,32)` one past the edge; off-canvas == translated on-canvas (blur 2, zero mismatches outside the source square); Phase 557 impulse values (41/25/15/5) re-pinned with the source in two canvas corners; a stroked square's off-canvas edges casting back inside through the rasteriser's span flush. Red check: stashing `Canvas2D.cpp`/`Canvas2D.hpp` aborts the first suite at `alphaAt(0,0) == "255"`. `make test`: 701 engine suites and 114 cross-origin checks pass; js 1153/1158, DOM 678/678, WPT 9570/9824, test262 15416/15686.
+
+**Still open:** the seven text properties (`letterSpacing`, `wordSpacing`, `direction`, `fontKerning`, `fontStretch`, `fontVariantCaps`, `textRendering`) are still `undefined`.
 
 ## Files
 
-`src/render/Canvas2D.cpp`, `include/litebird/render/Canvas2D.hpp`, `include/litebird/render/ImageFilter.hpp`, `src/render/ImageFilter.cpp`, `tests/suites/391-canvas-shadows.cpp`, `tests/suites/557-canvas-shadow-blur-gaussian.cpp`
+`src/render/Canvas2D.cpp`, `include/litebird/render/Canvas2D.hpp`, `include/litebird/render/ImageFilter.hpp`, `src/render/ImageFilter.cpp`, `tests/suites/391-canvas-shadows.cpp`, `tests/suites/557-canvas-shadow-blur-gaussian.cpp`, `tests/suites/677-canvas-shadow-casts-from-outside-the-canvas.cpp`, `tests/suites/677-canvas-shadow-partially-offcanvas-shape.cpp`, `tests/suites/677-canvas-shadow-offcanvas-matches-translated.cpp`, `tests/suites/677-canvas-shadow-blur-reach-at-canvas-edge.cpp`, `tests/suites/677-canvas-shadow-stroke-outside-casts-inside.cpp`
 
 ## Described in
 
-[`docs/phases/391-canvas-shadows.md`](docs/phases/391-canvas-shadows.md), [`docs/findings/391-nothing-cast-a-shadow.md`](docs/findings/391-nothing-cast-a-shadow.md); Phase 557: [`docs/phases/557-canvas-shadow-blur-gaussian.md`](docs/phases/557-canvas-shadow-blur-gaussian.md), [`docs/findings/557-shadow-blur-was-a-box.md`](docs/findings/557-shadow-blur-was-a-box.md); HTML §4.12.5.1
+[`docs/phases/391-canvas-shadows.md`](docs/phases/391-canvas-shadows.md), [`docs/findings/391-nothing-cast-a-shadow.md`](docs/findings/391-nothing-cast-a-shadow.md); Phase 557: [`docs/phases/557-canvas-shadow-blur-gaussian.md`](docs/phases/557-canvas-shadow-blur-gaussian.md), [`docs/findings/557-shadow-blur-was-a-box.md`](docs/findings/557-shadow-blur-was-a-box.md); Phase 677: [`docs/phases/677-canvas-shadow-off-canvas-sources-and-bounding-box-blur.md`](docs/phases/677-canvas-shadow-off-canvas-sources-and-bounding-box-blur.md), [`docs/findings/677-the-shadow-source-was-clipped-to-the-canvas.md`](docs/findings/677-the-shadow-source-was-clipped-to-the-canvas.md); HTML §4.12.5.1
 
 ## Note
 

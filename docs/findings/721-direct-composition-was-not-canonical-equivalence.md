@@ -32,6 +32,10 @@ The same **8910 checks pass under canonical ASan/UBSan**, with no report.
 real CLI ink/area **7/20 → 20/20**. HarfBuzz shapes the independently computed
 single NFC character for the canonical CSS branch, not the original unsupported
 alias sequence; it is not a CSS family matcher.
+Full regressions pass (750 suites), existing strict pixels remain identical
+across 116 pages, and isolated fuzzing reports no findings. The 31-repeat
+rotating baseline/copy/current costs show no material unchanged-work regression;
+no speedup is claimed, especially for the deliberately changed alias pixels.
 See [Phase 721](../phases/721-canonical-nfc-font-pairs.md) for pinned versions,
 reproduction, final sanitizer/regression results and controlled costs.
 

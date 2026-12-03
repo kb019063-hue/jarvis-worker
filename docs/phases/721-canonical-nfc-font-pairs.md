@@ -126,10 +126,42 @@ tree:
 - Render assertions **73/75 + 2 recorded failures**, body-origin **41/41**,
   Canvas PNG readback **45016/45016**.
 - Existing font CLI: Phase 661 **12/12**, Phase 669 **3/3**, Phase 684
-  **11/11**, Phase 686 **14/14**, Phase 707 **14/14**.
+  **11/11**, Phase 686 **14/14**, Phase 707 **14/14**, Phase 693 **14/14**,
+  Phase 718 **15/15**.
+- Exact-main/current strict pixel comparison: **75 render + 41 body-origin
+  pages, zero differing RGBA pixels**, tolerance zero, no errors.
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents plus **600** mutations, **2400** media,
+  **5009** colors, and Brotli **53** valid / **49** cap / **6** invalid /
+  **2000** mutations, no findings.
 
-Remaining pixel regression, isolated fuzzing and controlled costs follow
-when their runs end.
+## Controlled costs
+
+Run alone after fuzzing: 200-block pages, one warmup and **31 measured
+repetitions**, rotating exact-main configured host / identical copied host /
+current host. Native child-process median wall milliseconds; current median
+peak RSS in KiB. Both hosts link their respective tree's objects. The first
+four cases assert byte-identical decoded pixels; the last three assert
+intentionally different pixels and therefore do not represent identical work.
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 39.869 | 39.248 | 39.461 | 26100 |
+| Ordinary text | 39.129 | 38.930 | 39.226 | 25356 |
+| Direct pair | 37.966 | 38.171 | 38.170 | 25532 |
+| Not single NFC | 40.563 | 39.005 | 39.743 | 25556 |
+| Named alias (changed work) | 40.260 | 39.549 | 38.414 | 25536 |
+| Installed alias (changed work) | 39.816 | 39.875 | 39.780 | 25548 |
+| Reordering (changed work) | 39.331 | 39.596 | 39.478 | 25508 |
+
+Unchanged-work medians vary about **−2.0% to +0.5%**, versus up to **3.8%**
+identical-copy drift. **No speedup is claimed.** The normalization fallback
+uses bounded stack storage, no new allocation or persistent cache. Main CLI
+binary **16552848 → 16553264 bytes (+416)**; configured host **16562064 →
+16566576 (+4512)**, including its linked test setup. Peak RSS remains about
+25–26 MiB; small process-layout differences are not a memory-saving claim.
+The persisted harness reproduces the measurements; individual times are not
+performance floors.
 
 ## Still open
 

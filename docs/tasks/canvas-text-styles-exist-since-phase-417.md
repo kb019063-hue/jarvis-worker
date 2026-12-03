@@ -4,15 +4,17 @@
 
 **The near-regression:** the shaper's `visual_rtl` defaults to `true` and orders Hebrew/Arabic runs already — routing `direction` into it turns that **off** for every page that never set `direction`, which is all of them; written, measured (the Hebrew box moved 20px) and reverted.
 
-**Still open:** `fontStretch`/`fontVariantCaps` are stored and select no face; `textRendering` does nothing; `ex` is half an em, not `sxHeight`; a ligature takes one spacing, not one per character.
+**Phase 717** ([notes](docs/phases/717-canvas-ex-is-x-height-and-text-rendering-lives.md), [finding 717](docs/findings/717-the-ex-was-half-an-em-and-text-rendering-was-furniture.md)) closes two of the four items: `ex` resolves through `FontRenderer::decoration_lines`'s measured x-height instead of half an em — the spacing parser against `ctx.font` (27px of this face's 48px em, 53 at 96px), the filter parser against the referencing element's computed style (`FilterEnvironment` gains family/weight/slant; `blur(1ex)` on a 48px `sans-serif` element is `blur(27px)`) — and `textRendering` is live: an explicit `fontKerning` wins in both directions, and an `auto` one follows `textRendering`, whose `optimizeSpeed` unkerns (AV at 40px: 52.168 kerned, 54.7266 unkerned; the drawn ink box reaches two pixels farther).
+
+**Still open:** `fontStretch`/`fontVariantCaps` are stored and select no face; a ligature takes one spacing, not one per character; `optimizeSpeed`'s ligature half waits for a shaper parameter (the canvas layer cannot gate GSUB without breaking combining marks).
 
 ## Files
 
-`src/render/Canvas2D.cpp`, `include/litebird/render/Canvas2D.hpp`, `src/js/DomHtmlBindings.cpp`, `tests/suites/417-canvas-text-properties.cpp`
+`src/render/Canvas2D.cpp`, `include/litebird/render/Canvas2D.hpp`, `src/js/DomHtmlBindings.cpp`, `tests/suites/417-canvas-text-properties.cpp`, `tests/suites/717-canvas-spacing-ex-is-the-x-height.cpp`, `tests/suites/717-canvas-filter-ex-is-the-element-fonts-x-height.cpp`, `tests/suites/717-canvas-text-rendering-gates-kerning.cpp`
 
 ## Described in
 
-[`docs/phases/417-canvas-text-properties.md`](docs/phases/417-canvas-text-properties.md), [`docs/findings/417-the-spacing-nobody-could-ask-for.md`](docs/findings/417-the-spacing-nobody-could-ask-for.md); HTML §4.12.5.1.5
+[`docs/phases/417-canvas-text-properties.md`](docs/phases/417-canvas-text-properties.md), [`docs/findings/417-the-spacing-nobody-could-ask-for.md`](docs/findings/417-the-spacing-nobody-could-ask-for.md); Phase 717: [`docs/phases/717-canvas-ex-is-x-height-and-text-rendering-lives.md`](docs/phases/717-canvas-ex-is-x-height-and-text-rendering-lives.md), [`docs/findings/717-the-ex-was-half-an-em-and-text-rendering-was-furniture.md`](docs/findings/717-the-ex-was-half-an-em-and-text-rendering-was-furniture.md); HTML §4.12.5.1.5
 
 ## Note
 

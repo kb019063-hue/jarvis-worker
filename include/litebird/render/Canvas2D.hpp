@@ -113,6 +113,12 @@ struct FilterEnvironment {
     Color used_color{Color::black()};
     float font_size{16.0f};
     float root_font_size{16.0f};
+    /// The referencing element's font family, weight and slant, so an `ex`
+    /// resolves against the font's x-height rather than half an em. Empty
+    /// family and the defaults mean the engine's default face.
+    std::string font_family;
+    int font_weight{400};
+    bool font_italic{false};
 };
 
 class CanvasRenderingContext2D {

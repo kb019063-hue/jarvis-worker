@@ -34,6 +34,12 @@ contract and the disagreements, exact focused commands and broader results
 are documented in
 [Phase 642](../phases/642-structured-clone-delayed-transfers.md).
 
+**Since 642:** Phase 670 moved the three late-validation pins (detached unused
+entry, later detached entry, getter detaching its own source) to Node v22.22.3's
+early preflight, on the person's word and the open clause of the row this task
+came from; the fixed-view-slots check stays pinned. See
+`docs/findings/670-a-failed-clone-left-its-transfer-sources-detached.md`.
+
 ## Still open
 
 [Non-transfer clone resizability](../tasks/642-non-transferred-clone-buffers-lose-resizability.md)

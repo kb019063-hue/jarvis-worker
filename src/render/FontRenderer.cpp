@@ -66,6 +66,16 @@ static const uint8_t FALLBACK_FONT_8X8[96][8] = {
     {0x76,0xdc,0x00,0x00,0x00,0x00,0x00,0x00}
 };
 
+bool is_variation_selector(uint32_t cp) {
+    return (cp >= 0x180Bu && cp <= 0x180Du) || cp == 0x180Fu ||
+           (cp >= 0xFE00u && cp <= 0xFE0Fu) || (cp >= 0xE0100u && cp <= 0xE01EFu);
+}
+
+uint32_t read_u24_be(const std::vector<uint8_t>& d, std::size_t off) {
+    if (off + 3 > d.size()) return 0;
+    return (uint32_t(d[off]) << 16) | (uint32_t(d[off + 1]) << 8) | d[off + 2];
+}
+
 uint16_t read_u16_be(const std::vector<uint8_t>& d, std::size_t off) {
     if (off + 2 > d.size()) return 0;
     return static_cast<uint16_t>((static_cast<uint16_t>(d[off]) << 8) | d[off + 1]);
@@ -461,6 +471,7 @@ bool TrueTypeFont::load_file(const std::string& path) {
 
 bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     m_loaded = false;
+    m_variation_cmap = 0;
     if (data.size() >= 4 && read_u32_be(data, 0) == 0x774f4646u) {
         std::vector<uint8_t> sfnt;
         if (!decode_woff1(data, sfnt)) { m_data.clear(); return false; }
@@ -586,23 +597,27 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     uint16_t best_fmt = 0;
     for (uint16_t i = 0; i < num_cmap_tables; ++i) {
         const std::size_t rec = cmap_off + 4u + static_cast<std::size_t>(i) * 8u;
-        if (rec + 8 > m_data.size()) break;
+        if (rec + 8 > static_cast<std::size_t>(cmap_off) + cmap_len) break;
         const uint16_t pid = read_u16_be(m_data, rec);
         const uint16_t eid = read_u16_be(m_data, rec + 2);
         const uint32_t rel = read_u32_be(m_data, rec + 4);
-        if (rel >= cmap_len) continue;
+        if (rel > cmap_len || cmap_len - rel < 4u ||
+            uint64_t(cmap_off) + rel > 0xffffffffu) continue;
         const uint32_t sub = cmap_off + rel;
-        if (sub + 4 > m_data.size()) continue;
         const uint16_t fmt = read_u16_be(m_data, sub);
+        // Format 14 supplements the ordinary cmap, rather than replacing it.
+        // Scan all records even after finding format 12: UVS often follows it.
+        if (pid == 0 && eid == 5 && fmt == 14 && !m_variation_cmap) {
+            load_variation_cmap(sub, cmap_len - rel);
+        }
 
         const bool is_unicode = (pid == 0) || (pid == 3 && (eid == 1 || eid == 10));
         if (!is_unicode) continue;
-        if (fmt == 12 && sub + 16 <= m_data.size()) {
+        if (fmt == 12 && best_fmt != 12 && cmap_len - rel >= 16u) {
             best_sub = sub;
             best_fmt = 12;
-            break;
         }
-        if (fmt == 4 && best_fmt == 0 && sub + 14 <= m_data.size()) {
+        if (fmt == 4 && best_fmt == 0 && cmap_len - rel >= 14u) {
             best_sub = sub;
             best_fmt = 4;
         }
@@ -616,6 +631,94 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
         m_ascii_glyphs[cp] = glyph_index(cp);
     }
     return true;
+}
+
+bool TrueTypeFont::load_variation_cmap(uint32_t offset, uint32_t available) {
+    if (available < 10u) return false;
+    const std::size_t base = offset;
+    const uint32_t length = read_u32_be(m_data, base + 2u);
+    const uint32_t count = read_u32_be(m_data, base + 6u);
+    if (length < 10u || length > available || count > 260u ||
+        count > (length - 10u) / 11u) return false;
+    const std::size_t header = 10u + std::size_t(count) * 11u;
+    auto scalar_range = [](uint32_t first, uint32_t last) {
+        return last <= 0x10ffffu && !(first <= 0xdfffu && last >= 0xd800u);
+    };
+    // Exact aliases can share an array. Reject partial overlaps, so hostile
+    // records cannot make us rescan a large mapping array hundreds of times.
+    // At most two descriptors per legal selector; never one per mapping.
+    struct CheckedArray { uint32_t start, end; unsigned kind; };
+    std::vector<CheckedArray> checked;
+    checked.reserve(std::size_t(count) * 2u);
+    uint32_t previous_selector = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const std::size_t record = base + 10u + std::size_t(i) * 11u;
+        const uint32_t selector = read_u24_be(m_data, record);
+        if (!is_variation_selector(selector) || (i && selector <= previous_selector)) return false;
+        previous_selector = selector;
+        for (unsigned kind = 0; kind < 2; ++kind) {
+            const uint32_t rel = read_u32_be(m_data, record + 3u + 4u * kind);
+            if (!rel) continue;
+            if (rel < header || rel > length || length - rel < 4u) return false;
+            const uint32_t n = read_u32_be(m_data, base + rel);
+            const uint32_t stride = kind ? 5u : 4u;
+            if (n > (length - rel - 4u) / stride) return false;
+            const uint32_t end = rel + 4u + n * stride;
+            bool alias = false;
+            for (const auto& have : checked) {
+                if (have.start == rel && have.end == end && have.kind == kind) { alias = true; break; }
+                if (rel < have.end && have.start < end) return false;
+            }
+            if (alias) continue;
+            checked.push_back({rel, end, kind});
+            uint32_t previous_end = 0;
+            for (uint32_t j = 0; j < n; ++j) {
+                const std::size_t item = base + rel + 4u + std::size_t(j) * stride;
+                const uint32_t first = read_u24_be(m_data, item);
+                const uint32_t last = first + (kind ? 0u : m_data[item + 3u]);
+                if (!scalar_range(first, last) || (j && first <= previous_end)) return false;
+                if (kind && read_u16_be(m_data, item + 3u) >= m_num_glyphs) return false;
+                previous_end = last;
+            }
+        }
+    }
+    // Publish only after the complete optional table has passed bounded checks.
+    // No expanded Unicode mapping or per-glyph allocation is needed.
+    m_variation_cmap = offset;
+    return true;
+}
+
+uint16_t TrueTypeFont::variation_glyph_index(uint32_t codepoint, uint32_t selector) const {
+    if (!m_loaded || !m_variation_cmap || !is_variation_selector(selector) ||
+        codepoint > 0x10ffffu || (codepoint >= 0xd800u && codepoint <= 0xdfffu)) return 0;
+    const std::size_t base = m_variation_cmap;
+    uint32_t lo = 0, hi = read_u32_be(m_data, base + 6u);
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2u;
+        const std::size_t record = base + 10u + std::size_t(mid) * 11u;
+        const uint32_t vs = read_u24_be(m_data, record);
+        if (selector < vs) { hi = mid; continue; }
+        if (selector > vs) { lo = mid + 1u; continue; }
+        // A supported default UVS uses the ordinary cmap; explicit UVS
+        // mappings supply their own glyph. No match means unsupported.
+        for (unsigned kind : {0u, 1u}) {
+            const uint32_t rel = read_u32_be(m_data, record + 3u + 4u * kind);
+            if (!rel) continue;
+            uint32_t left = 0, right = read_u32_be(m_data, base + rel);
+            const uint32_t stride = kind ? 5u : 4u;
+            while (left < right) {
+                const uint32_t middle = left + (right - left) / 2u;
+                const std::size_t item = base + rel + 4u + std::size_t(middle) * stride;
+                const uint32_t first = read_u24_be(m_data, item);
+                const uint32_t last = first + (kind ? 0u : m_data[item + 3u]);
+                if (codepoint < first) right = middle;
+                else if (codepoint > last) left = middle + 1u;
+                else return kind ? read_u16_be(m_data, item + 3u) : glyph_index(codepoint);
+            }
+        }
+        return 0;
+    }
+    return 0;
 }
 
 uint16_t TrueTypeFont::glyph_index(uint32_t codepoint) const {
@@ -3251,11 +3354,6 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         if (ccc == 132u) return 131u;
         return ccc;
     };
-    auto is_variation_selector = [](uint32_t cp) -> bool {
-        return (cp >= 0x180Bu && cp <= 0x180Du) || cp == 0x180Fu ||
-               (cp >= 0xFE00u && cp <= 0xFE0Fu) ||
-               (cp >= 0xE0100u && cp <= 0xE01EFu);
-    };
     // Cluster mark predicate (`_hb_ot_shape_normalize` cluster boundary):
     // nonzero-CCC marks plus non-Brahmic `CCC == 0` combining/enclosing marks
     // (`U+034F` CGJ, Cyrillic enclosing signs, Thaana vowels, Thai/Lao `Mn`
@@ -3595,6 +3693,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         uint32_t script;
         uint8_t hangul_feat{0};
         uint32_t cluster{0};
+        uint16_t variation_glyph{0};
     };
     auto is_zero_width_hangul_char = [&](uint32_t cp) -> bool {
         const uint16_t gid = glyph_index(cp);
@@ -3836,11 +3935,27 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     // original codepoint when leaf glyphs are absent.
     std::vector<PreSlot> input;
     input.reserve(pre.size());
+    auto append_variation_cluster = [&](std::size_t start, std::size_t end) {
+        for (std::size_t j = start; j < end; ++j) {
+            PreSlot slot = pre[j];
+            if (j + 1u < end && !is_variation_selector(slot.cp) &&
+                is_variation_selector(pre[j + 1u].cp)) {
+                const uint16_t gid = variation_glyph_index(slot.cp, pre[j + 1u].cp);
+                if (gid) {
+                    slot.variation_glyph = gid;
+                    ++j; // A supported selector is consumed; unsupported ones stay ignorable.
+                }
+            }
+            input.push_back(slot);
+        }
+    };
     for (std::size_t i = 0; i < pre.size();) {
         const uint32_t script = pre[i].script;
         if (script == kTagDev2) {
-            input.push_back(pre[i]);
-            ++i;
+            std::size_t end = i + 1u;
+            while (end < pre.size() && pre[end].script == script) ++end;
+            append_variation_cluster(i, end);
+            i = end;
             continue;
         }
         std::size_t end = i + 1u;
@@ -3851,9 +3966,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             ++end;
         }
         if (has_vs) {
-            for (std::size_t j = i; j < end; ++j) {
-                input.push_back(pre[j]);
-            }
+            append_variation_cluster(i, end);
         } else if (end - i == 1u || script == kTagHang) {
             for (std::size_t j = i; j < end; ++j) {
                 const PreSlot slot = pre[j];
@@ -4009,6 +4122,8 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     std::vector<uint8_t> codepoint_cgj_blocks;
     std::vector<uint8_t> codepoint_hangul_feats;
     std::vector<uint32_t> codepoint_clusters;
+    std::vector<uint16_t> codepoint_variation_glyphs;
+    codepoint_variation_glyphs.reserve(input.size());
     codepoints.reserve(input.size());
     codepoint_prop_cps.reserve(input.size());
     scripts.reserve(input.size());
@@ -4039,6 +4154,9 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             if (candidate != 0u && glyph_index(candidate) != 0) {
                 codepoints[starter] = candidate;
                 codepoint_prop_cps[starter] = candidate;
+                // Recomposition replaces the mapped glyph too (including a
+                // UVS-selected mark); the new composite uses its ordinary cmap.
+                codepoint_variation_glyphs[starter] = 0;
                 if (codepoint_clusters[starter] != input[i].cluster) {
                     const uint32_t old_ic = input[i].cluster;
                     uint32_t cmin = old_ic;
@@ -4078,6 +4196,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             codepoint_cgj_blocks.push_back(cgj_blocks_gsub[i]);
             codepoint_hangul_feats.push_back(input[i].hangul_feat);
             codepoint_clusters.push_back(input[i].cluster);
+            codepoint_variation_glyphs.push_back(input[i].variation_glyph);
             last_class = cls;
         }
     }
@@ -4116,7 +4235,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             const uint32_t cp = codepoints[i];
             const uint32_t prop_cp = codepoint_prop_cps[i];
             ShapingGlyph sg;
-            sg.glyph = glyph_index(cp);
+            sg.glyph = codepoint_variation_glyphs[i] ? codepoint_variation_glyphs[i] : glyph_index(cp);
             sg.cluster = codepoint_clusters[i];
             sg.feature_mask = feat_masks[i - run_start];
             if (is_default_ignorable(prop_cp)) {
@@ -5542,7 +5661,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         const TrueTypeFont* face = nullptr;
         bool shear = false;
         if (!runs.empty() && cur_face &&
-            (is_join_control(cp) ||
+            (is_join_control(cp) || is_variation_selector(cp) ||
              (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;
@@ -5598,7 +5717,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             std::vector<std::pair<uint32_t, uint32_t>> vis;
             vis.reserve(fr.cps.size());
             for (std::size_t idx = 0; idx < fr.cps.size(); ++idx) {
-                if (!is_join_control(fr.cps[idx])) {
+                if (!is_join_control(fr.cps[idx]) && !is_variation_selector(fr.cps[idx])) {
                     vis.emplace_back(fr.cps[idx], fr.byte_offsets[idx]);
                 }
             }

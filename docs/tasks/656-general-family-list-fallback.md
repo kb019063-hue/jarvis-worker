@@ -18,8 +18,20 @@ installed names/generics, lazy fetches, cache aliases and actual layout.
 See [phase](../phases/661-the-next-named-font-is-a-fallback.md) and
 [finding](../findings/661-the-next-font-family-was-never-tried.md).
 
-**Still open:** grapheme-cluster/variation-sequence fallback and shaping-run
-coverage beyond per-codepoint cmap matching. A base/mark sequence may still
+**Phase 684 (finding 684)** adds bounded cmap14 default/non-default UVS
+lookup and consumes supported selectors while shaping **within a selected
+face**, preserving normalization, advances and source clusters. Selectors
+stay with their previous face rather than triggering independent matching.
+Independent fontTools/HarfBuzz six-field checks improve **5/15 → 15/15**;
+real CLI known ink/area **4/11 → 11/11**. See
+[phase](../phases/684-cmap14-variation-glyph-selection.md) and
+[finding](../findings/684-the-variation-cmap-was-never-read.md).
+
+**Still open:** grapheme-cluster/variation-sequence **family matching** and
+shaping-run coverage beyond per-codepoint cmap matching. Format14 glyph
+selection within a chosen face does not select a later named family when
+the first supports the base but not its variation sequence. A UVS-only base
+without ordinary cmap coverage does not make that family eligible either. A base/mark sequence may still
 split across fonts when the appropriate unit of matching is the cluster.
 Add independent reference-shaper/cmap checks for combining sequences,
 variation selectors, default ignorables and script-specific fallback. Do not

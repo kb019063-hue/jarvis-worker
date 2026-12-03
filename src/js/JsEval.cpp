@@ -4115,7 +4115,13 @@ JsValue JsInterpreter::eval_unary(const UnaryExpr* expr, const EnvPtr& env) {
                             return JsValue::make_boolean(true);
                         }
                     }
-                    if (owner && owner == m_global_env.get() && m_global_env->is_configurable_binding(*b)) {
+                    // The global environment holds two kinds of name, and only
+                    // one of them is a property of the global object: a
+                    // top-level `let`/`const`/`class` is a declarative binding
+                    // that no delete can reach, and the table says so
+                    // (`is_lexical`), exactly as it does for the property form.
+                    if (owner && owner == m_global_env.get() &&
+                        m_global_env->is_configurable_binding(*b)) {
                         owner->remove_own(name);
                         // The property has to go with the binding, or the name
                         // would still be found on the global object by

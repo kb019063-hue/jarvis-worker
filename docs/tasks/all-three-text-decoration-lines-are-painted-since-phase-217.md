@@ -8,15 +8,17 @@
 
 **Phase 663** ([`docs/phases/663-text-underline-position-offset.md`](docs/phases/663-text-underline-position-offset.md), finding 663) reads `text-underline-position` and `text-underline-offset`, inherits them, and paints the underline at their zero position and offset.
 
-**Still open:** decoration does not propagate from a block to inline descendants; adjacent fragments of one line get separate rectangles rather than a merged one; `wavy` is sampled, not curved.
+**Phase 681** ([`docs/phases/681-block-text-decoration-propagates-to-inline-descendants.md`](docs/phases/681-block-text-decoration-propagates-to-inline-descendants.md), finding 681) propagates a block's decoration through in-flow inline descendants and nested blocks while preserving the originating style. A descendant's `none`, `initial`, or `unset` does not cancel that line; floats, out-of-flow boxes, and atomic inline-blocks form propagation boundaries.
+
+**Still open:** adjacent fragments of one line get separate rectangles rather than a merged one; `wavy` is sampled, not curved.
 
 ## Files
 
-`src/render/PaintCommand.cpp`, `src/render/FontRenderer.cpp`, `include/litebird/render/FontRenderer.hpp`, `src/css/StyleResolver.cpp`, `include/litebird/css/StyleResolver.hpp`, `src/css/CssParser.cpp`, `src/layout/LayoutBox.cpp`, `tests/test_suite.cpp`
+`src/render/PaintCommand.cpp`, `src/render/FontRenderer.cpp`, `include/litebird/render/FontRenderer.hpp`, `src/css/StyleResolver.cpp`, `include/litebird/css/StyleResolver.hpp`, `src/css/CssParser.cpp`, `src/layout/LayoutBox.cpp`, `tests/test_suite.cpp`, `tests/suites/633-text-decoration-inherit.cpp`, `tests/suites/681-text-decoration-propagates-to-inline-descendants.cpp`
 
 ## Described in
 
-[`docs/phases/217-three-lines-one-drawn.md`](docs/phases/217-three-lines-one-drawn.md), [`docs/findings/221-the-third-decoration-had-nowhere-to-go.md`](docs/findings/221-the-third-decoration-had-nowhere-to-go.md), CSS Text Decoration 3 §2, finding 77; [Phase 611](docs/phases/611-text-decoration-style-colour-thickness.md), [finding 611](docs/findings/611-the-decoration-longhands-were-dropped.md)
+[`docs/phases/217-three-lines-one-drawn.md`](docs/phases/217-three-lines-one-drawn.md), [`docs/findings/221-the-third-decoration-had-nowhere-to-go.md`](docs/findings/221-the-third-decoration-had-nowhere-to-go.md), CSS Text Decoration 3 §2, finding 77; [Phase 611](docs/phases/611-text-decoration-style-colour-thickness.md), [finding 611](docs/findings/611-the-decoration-longhands-were-dropped.md); [Phase 681](docs/phases/681-block-text-decoration-propagates-to-inline-descendants.md), [finding 681](docs/findings/681-block-decoration-did-not-reach-inline-text.md)
 
 ## Note
 

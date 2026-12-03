@@ -14,20 +14,23 @@ Install the independent oracle with `npm install --prefix build/canvas-oracle
 python3 tools/conformance/verify_canvas_offscreen_shadow.py`. Skia is not a
 browser. On this phase's base, **16/64** cases agree and the command exits 1:
 the failures are the existing loss of off-canvas sources, not normalized away.
-The standalone suite tests in-canvas source, output clipping, overlap and
-alpha in both canvas types and passes on the base.
+The standalone suite tests off-canvas shadows, clipping, overlapping source,
+alpha, large offsets and buffer reset in both canvas types; it fails on the
+pre-677 base and passes with Phase 677.
 
 At #677 head `0f0d50f`, building its Canvas2D source and passing that executable
 with `--binary`, **62/64** cases agree; the two failing cases are the same
 distant rectangle with a compensating large offset, once per canvas type.
-This was reported to #677 and the landing watch held that head. No claim is
-made that #677 has been fixed or merged. The oracle is a diagnostic, not a CI
-check that expects a broken answer: it returns nonzero for any difference.
+This was reported to #677 and the landing watch held that head. Phase 677
+fixed the large-offset issue and merged; after merging main, **64/64** cases
+agree. The oracle is a diagnostic, not a CI check that expects a broken
+answer: it returns nonzero for any difference.
 
 Validation: `make -j2 asan-suite
-SUITE=tests/suites/676-offcanvas-sharp-rect-shadow.cpp` passed; forcing the
-clip into the capture instead of output made the focused suite fail at the
-shadow pixel, and restoring it passed. Local `make test` passed 699 suites
+SUITE=tests/suites/676-offcanvas-sharp-rect-shadow.cpp` passed on the pre-merge
+in-canvas suite; after merging Phase 677 the off-canvas suite also passes
+normally. Before the merge, forcing the clip into the capture instead of output
+made that earlier suite fail at the shadow pixel. Local `make test` passed 699 suites
 and 114 cross-origin checks; tree conformance 1973/1973, JS 1153/1158, DOM
 678/678, URL 1188/1188, XML 1718/1718, WPT 9570/9824 with no unlisted
 failures. Differential trees, differential XML, fuzz, render conformance,

@@ -21,6 +21,117 @@ std::shared_ptr<AnimatedImage> box_animation(const LayoutBox& box) {
     if (!node || !node->is_element()) return nullptr;
     return node->as_element()->image_animation();
 }
+
+/// The `url()` background image the box's element had loaded at layout time
+/// (Phase 662): decoded pixels in the element's Rare slot, read through the
+/// box's node so the box carries none of it.
+std::shared_ptr<ImageData> box_background_image(const LayoutBox& box) {
+    const Node* node = box.node.get();
+    if (!node || !node->is_element()) return nullptr;
+    return node->as_element()->background_image();
+}
+
+/// One tile's rectangle for a `url()` background (CSS Backgrounds 3): the
+/// tile size from `background-size`, the offset from `background-position`
+/// (a percentage of the free space, or a px length), and the repetition
+/// `background-repeat` asks for. The caller clips to the background area.
+void emit_background_tiles(DisplayList& list, const Rect& area, const ComputedStyle& s,
+                           const std::shared_ptr<ImageData>& image) {
+    if (!image || !image->is_valid() || area.width <= 0.0f || area.height <= 0.0f) return;
+    const float natural_w = static_cast<float>(image->width);
+    const float natural_h = static_cast<float>(image->height);
+
+    // The drawn tile size.
+    float tile_w = natural_w;
+    float tile_h = natural_h;
+    switch (s.background_size_mode) {
+        case BackgroundSizeMode::Auto:
+            break;
+        case BackgroundSizeMode::Cover: {
+            const float k = std::max(area.width / natural_w, area.height / natural_h);
+            tile_w = natural_w * k;
+            tile_h = natural_h * k;
+            break;
+        }
+        case BackgroundSizeMode::Contain: {
+            const float k = std::min(area.width / natural_w, area.height / natural_h);
+            tile_w = natural_w * k;
+            tile_h = natural_h * k;
+            break;
+        }
+        case BackgroundSizeMode::Explicit: {
+            // A percentage is that share of the area; `auto` (or an omitted
+            // second value) keeps the image's aspect ratio.
+            const auto resolve = [](const BackgroundComponent& c, float area_size, float natural,
+                                    const BackgroundComponent* other, float other_natural) -> float {
+                if (c.auto_size) {
+                    if (other && !other->auto_size) {
+                        const float o = other->percent ? other->value * area_size / 100.0f : other->value;
+                        if (o > 0.0f && other_natural > 0.0f) return natural * (o / other_natural);
+                    }
+                    return natural;
+                }
+                return c.percent ? c.value * area_size / 100.0f : c.value;
+            };
+            const bool w_auto = s.background_size_w.auto_size;
+            const bool h_auto = s.background_size_h.auto_size;
+            tile_w = w_auto ? resolve(s.background_size_w, area.width, natural_w,
+                                      h_auto ? nullptr : &s.background_size_h, natural_h)
+                            : resolve(s.background_size_w, area.width, natural_w, nullptr, natural_h);
+            tile_h = h_auto ? resolve(s.background_size_h, area.height, natural_h,
+                                      w_auto ? nullptr : &s.background_size_w, natural_w)
+                            : resolve(s.background_size_h, area.height, natural_h, nullptr, natural_h);
+            break;
+        }
+    }
+    if (tile_w <= 0.0f || tile_h <= 0.0f) return;
+
+    // The offset of the first tile: a percentage of the free space (the
+    // keyword positions are 0% / 50% / 100%), or a px length.
+    const auto offset = [](const BackgroundComponent& c, float free) -> float {
+        return c.percent ? free * c.value / 100.0f : c.value;
+    };
+    const float origin_x = area.x + offset(s.background_position_x, area.width - tile_w);
+    const float origin_y = area.y + offset(s.background_position_y, area.height - tile_h);
+
+    // Repetition: tiles stand at origin + k * tile in each repeated axis,
+    // for every k that puts one inside the area (CSS Backgrounds 3 §3.4 —
+    // the first tile is the positioned one, and the tiling extends backwards
+    // and forwards from it).
+    const bool repeat_x = s.background_repeat == BackgroundRepeat::Repeat ||
+                          s.background_repeat == BackgroundRepeat::RepeatX;
+    const bool repeat_y = s.background_repeat == BackgroundRepeat::Repeat ||
+                          s.background_repeat == BackgroundRepeat::RepeatY;
+    auto first_below = [](float origin, float tile, float area_min) -> float {
+        if (tile <= 0.0f || origin >= area_min) return origin;
+        const float steps = std::floor((area_min - origin) / tile);
+        return origin + steps * tile;
+    };
+    const float start_x = repeat_x ? first_below(origin_x, tile_w, area.x) : origin_x;
+    const float start_y = repeat_y ? first_below(origin_y, tile_h, area.y) : origin_y;
+
+    list.add(PushClipCommand{area, s.border_radius});
+    // The guards bound a degenerate tile (an image of one pixel under
+    // `cover` on a huge area) to a finite number of commands.
+    float ty = start_y;
+    int guard_y = 0;
+    while (ty < area.y + area.height && guard_y++ < 4096) {
+        float tx = start_x;
+        int guard_x = 0;
+        while (tx < area.x + area.width && guard_x++ < 4096) {
+            DrawImageCommand cmd;
+            cmd.rect = Rect(tx, ty, tile_w, tile_h);
+            cmd.image = image;
+            list.add(cmd);
+            if (!repeat_x) break;
+            tx += tile_w;
+        }
+        if (!repeat_y) break;
+        ty += tile_h;
+    }
+    list.add(PopClipCommand{});
+}
+
 /// True when the cell holds something other than white space (CSS 2.1
 /// 17.5.1.2): any element box is content; a text node counts only if it
 /// contains a non-white-space character.
@@ -268,6 +379,11 @@ if (!skip_cell_chrome && !box->background_propagated && s.background_gradient) {
     cmd.border_radius = s.border_radius;
     cmd.gradient = s.background_gradient;
     list.add(cmd);
+}
+// 1b. A `url()` background image (Phase 662): tiles of the decoded bitmap,
+// clipped to the background area, over the color and under the borders.
+if (!skip_cell_chrome && !box->background_propagated && !s.background_image_url.empty()) {
+    emit_background_tiles(list, box->dimensions.padding_box(), s, box_background_image(*box));
 }
 
 // 2. Borders

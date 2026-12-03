@@ -49,6 +49,10 @@ enum class ElementNamespace {
 /// whose source decoded as an animation carries one (in Rare).
 struct AnimatedImage;
 
+/// Render-side; defined in litebird/render/ImageDecoder.hpp. An element whose
+/// style names a `url()` background image carries its decoded pixels (in Rare).
+struct ImageData;
+
 class Element : public Node {
 public:
     explicit Element(std::string tag_name)
@@ -383,6 +387,17 @@ public:
         else if (m_rare) m_rare->animation = nullptr;
     }
 
+    /// The element's decoded `url()` background image (Phase 662), loaded at
+    /// layout time from the style's URL and read by the painter through the
+    /// box's node — the same shape as the animation above.
+    std::shared_ptr<ImageData> background_image() const {
+        return m_rare ? m_rare->background_image : nullptr;
+    }
+    void set_background_image(std::shared_ptr<ImageData> image) const {
+        if (image) rare().background_image = std::move(image);
+        else if (m_rare) m_rare->background_image = nullptr;
+    }
+
     /// Nested frame document hosted by an `<iframe>` / `<frame>`, if active.
     std::shared_ptr<Document> content_document() const {
         return m_rare ? m_rare->content_document.lock() : nullptr;
@@ -435,6 +450,9 @@ public:
         std::weak_ptr<Document> content_document;
         /// The `<img>` element's decoded animation, when its source is one.
         std::shared_ptr<AnimatedImage> animation;
+        /// The element's decoded `url()` background image, when its style
+        /// names one and it decoded (Phase 662).
+        std::shared_ptr<ImageData> background_image;
     };
     /// Mutable so a const method can arm what an element rarely has (the
     /// pointee is not const even through the const element).

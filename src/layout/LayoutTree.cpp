@@ -654,6 +654,74 @@ void split_inline_box_around_blocks(
 
 } // namespace
 
+/// The element's decoded `url()` background image, for the style it was
+/// resolved with (Phase 662). A data URI is its own bytes; anything else is
+/// resolved against the document and shares the document's image cache with
+/// `<img>` of the same URL — one download, one decode. The answer lands in
+/// the element's Rare slot, which the painter reads through the box's node.
+std::shared_ptr<ImageData> load_background_image_for_element(const Element& element,
+                                                             const ComputedStyle& style) {
+    const std::string& url_spec = style.background_image_url;
+    if (!style.has_background_image || url_spec.empty()) return nullptr;
+
+    std::shared_ptr<Document> doc = element.owner_document();
+    if (starts_with_data_scheme(url_spec)) {
+        MimeType mime;
+        std::string body;
+        if (!process_data_url(url_spec, mime, body)) return nullptr;
+        const uint8_t* data = reinterpret_cast<const uint8_t*>(body.data());
+        // A data URI is its own immutable cache key: two elements of one URI
+        // share the decode, the way `<img>` of one URL does.
+        if (doc) {
+            bool in_cache = false;
+            auto cached = doc->find_cached_image(url_spec, in_cache);
+            if (in_cache) {
+                element.set_background_image(cached);
+                return cached;
+            }
+            auto image = ImageDecoder::decode_bytes(data, body.size(), mime.essence());
+            if (image) doc->store_cached_image(url_spec, image);
+            element.set_background_image(image);
+            return image;
+        }
+        auto image = ImageDecoder::decode_bytes(data, body.size(), mime.essence());
+        element.set_background_image(image);
+        return image;
+    }
+
+    if (!doc) return nullptr;
+    ResourceRequestContext ctx;
+    RequestMode mode = RequestMode::NoCors;
+    bool creds = false;
+    if (element.has_attribute("crossorigin")) {
+        mode = RequestMode::Cors;
+        std::string co(trim_ascii_sv(element.get_attribute("crossorigin")));
+        for (char& ch : co) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+        if (co == "use-credentials") creds = true;
+    }
+    ctx = DocumentStyles::request_context(*doc, mode, creds);
+    const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, url_spec);
+    if (resolved.empty()) return nullptr;
+
+    bool in_cache = false;
+    auto cached = doc->find_cached_image(resolved, in_cache);
+    if (in_cache) {
+        element.set_background_image(cached);
+        return cached;
+    }
+    if (!doc->allow_external_image_fetch()) return nullptr;
+
+    ResourceResponse resp = ResourceLoader::load_for_page(url_spec, ctx);
+    std::shared_ptr<ImageData> image;
+    if (resp.success && !resp.body.empty()) {
+        const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());
+        image = ImageDecoder::decode_bytes(body_data, resp.body.size(), resp.content_type);
+        if (image) doc->store_cached_image(resolved, image);
+    }
+    element.set_background_image(image);
+    return image;
+}
+
 std::shared_ptr<ImageData> load_image_for_element(const Element& element) {
     return load_image_and_animation_for_element(element, nullptr);
 }
@@ -861,6 +929,14 @@ void LayoutTree::build_boxes(
             box = LayoutBox::create_block(element, style);
         } else {
             box = LayoutBox::create_inline(element, style);
+        }
+
+        // A `url()` background image loads at layout time (Phase 662): the
+        // style carries the URL as written, the decoded pixels land in the
+        // element's Rare slot, and the painter tiles them. The cost is one
+        // empty-string check for every element that names no image.
+        if (style->has_background_image && !style->background_image_url.empty()) {
+            load_background_image_for_element(*element, *style);
         }
 
         // Synthesize visual content for void/form controls (<input>, <select>, dirty <textarea>).

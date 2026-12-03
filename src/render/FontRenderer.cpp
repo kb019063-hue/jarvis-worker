@@ -5453,9 +5453,6 @@ const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, 
     if (synthetic_oblique) *synthetic_oblique = false;
     const int weight = std::clamp(font_weight, 1, 1000);
     const bool bold = weight >= 600;
-    const TrueTypeFont* primary = (bold && m_bold.is_loaded())
-                                      ? &m_bold
-                                      : (m_regular.is_loaded() ? &m_regular : nullptr);
 
     // The element named a family, and the family has the glyph. This is the
     // whole of `font-family`: before it, the primary answered for every element
@@ -5468,50 +5465,41 @@ const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, 
         }
     }
 
-    // Past here the faces are the host's own regular and bold primaries and
-    // whatever discovery found; none of them is the element's italic, so a
-    // slant that was asked for is one this has to make. One slanted word in
-    // the middle of an italic sentence reads as a mistake, so the whole run is
-    // sheared rather than only the part the family covered.
-    if (primary && primary->has_glyph(codepoint)) {
-        if (synthetic_oblique) *synthetic_oblique = italic;
-        return primary;
+    // Installed fallbacks have no named slant selection; synthesize it as
+    // before. One-codepoint callers retain nominal coverage and .notdef.
+    if (synthetic_oblique) *synthetic_oblique = italic;
+    return installed_face(codepoint, bold);
+}
+
+const TrueTypeFont* FontRenderer::installed_face(uint32_t codepoint, bool bold,
+                                                 uint32_t variation_selector) const {
+    const TrueTypeFont* primary = (bold && m_bold.is_loaded())
+                                      ? &m_bold
+                                      : (m_regular.is_loaded() ? &m_regular : nullptr);
+    const auto supports = [codepoint, variation_selector](const TrueTypeFont& face) {
+        return variation_selector ? face.variation_glyph_index(codepoint, variation_selector) != 0
+                                  : face.has_glyph(codepoint);
+    };
+    if (primary && supports(*primary)) return primary;
+    for (const auto& face : m_fallbacks) {
+        if (supports(*face)) return face.get();
     }
 
-    // Already loaded as a result of an earlier miss.
-    for (const TrueTypeFont& face : m_fallbacks) {
-        if (face.has_glyph(codepoint)) {
-            if (synthetic_oblique) *synthetic_oblique = italic;
-            return &face;
-        }
-    }
-
-    // Not covered by anything loaded yet. Load more of what discovery found,
-    // one at a time, and stop at the first that covers it: a page that never
-    // leaves Latin never pays for the CJK faces on the host.
+    // Discovery order and the valid-face cap are shared with nominal fallback.
+    // Stop on full sequence coverage, not merely a cmap entry for its base.
     std::error_code ec;
     while (m_next_fallback < m_fallback_paths.size() &&
            m_fallbacks.size() < kMaxFallbackFaces) {
         const std::string& path = m_fallback_paths[m_next_fallback++];
         if (!std::filesystem::is_regular_file(path, ec)) continue;
-        TrueTypeFont face;
-        if (!face.load_file(path)) continue;
-        // A shaped glyph's cache entry names the face by its address, and this
-        // vector reallocates: every entry that named a face by address is stale
-        // the moment one is added. Rare enough to pay for by emptying it.
-        m_cache.clear();
+        auto face = std::make_shared<TrueTypeFont>();
+        if (!face->load_file(path)) continue;
         m_fallbacks.push_back(std::move(face));
-        if (m_fallbacks.back().has_glyph(codepoint)) {
-            if (synthetic_oblique) *synthetic_oblique = italic;
-            return &m_fallbacks.back();
-        }
+        if (supports(*m_fallbacks.back())) return m_fallbacks.back().get();
     }
-
-    // No face covers it. The primary draws its `.notdef` (or nothing), which
-    // is what happened to every such codepoint before fallback existed. A
-    // `.notdef` box is as slanted as the rest of the line has to be.
-    if (synthetic_oblique) *synthetic_oblique = italic;
-    return primary;
+    // A failed pair search must proceed to ordinary named/base matching,
+    // rather than prematurely drawing the primary's nominal glyph.
+    return variation_selector ? nullptr : primary;
 }
 
 std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int font_weight,
@@ -5675,6 +5663,10 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             const int weight = std::clamp(font_weight, 1, 1000);
             face = family_face(family_id, weight, weight >= 600, italic, &shear,
                                cp, true, selector);
+            if (!face) {
+                face = installed_face(cp, weight >= 600, selector);
+                if (face) shear = italic;
+            }
         }
         // A sequence-selected face overrides the legacy RTL run heuristic.
         if (!face && !runs.empty() && cur_face &&
@@ -5691,6 +5683,11 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             fr.face = face;
             for (const auto& loaded : m_family_faces) {
                 if (loaded.get() == face) { fr.owner = loaded; break; }
+            }
+            if (!fr.owner) {
+                for (const auto& loaded : m_fallbacks) {
+                    if (loaded.get() == face) { fr.owner = loaded; break; }
+                }
             }
             fr.shear = shear;
             fr.is_rtl = rtl;

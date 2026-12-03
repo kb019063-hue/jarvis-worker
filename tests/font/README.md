@@ -200,3 +200,25 @@ isolated native process time/RSS with a rotating identical-base control.
 Only FE0E/FE0F change family selection; other selectors stay in their chosen
 face. Installed-font sequence discovery and general grapheme matching remain
 open. See [Phase 686](../../docs/phases/686-named-variation-sequence-matching.md).
+
+## Phase 693: installed variation sequence fallback
+
+`693-second.ttf` is another derivative of the public-domain/CC0 Ahem source
+attributed above, generated from `686-default.ttf`. Its disjoint PUA sequence
+and 4em advance exercise loading a second installed face during one string.
+`693-make-installed-oracle.py` uses fontTools 4.69.1 and uharfbuzz 0.52.0 /
+HarfBuzz 12.1.0 to read back coverage/metrics and shape explicitly expected
+runs, not to implement CSS fallback. It also reuses the three 686 fixtures;
+all file hashes are in `693-installed-oracle.json`.
+
+After `make all`, run `python3 tests/font/693-build-cli-fixture.py`, then
+`python3 tests/font/693-check-installed-render.py`. The test host configures
+the existing public fallback-path API and invokes the unmodified application
+entry point (its symbol renamed at compile time). It neither modifies system
+fonts nor adds a production test-only switch. Fourteen known-ink/area cases
+exercise real HTML/CSS/layout/paint/PNG output, not browser screenshot parity.
+`693-measure-installed-cost.py --before build/693-cli-before --after build/693-cli`
+measures isolated native base/copy/current time and RSS; preserve the before
+fixture host before modifying engine objects. Canonical own sanitizer tests
+live in `tests/suites/693-installed-variation-sequences.cpp`. See
+[Phase 693](../../docs/phases/693-installed-variation-sequence-fallback.md).

@@ -37,8 +37,17 @@ CLI known ink/area improve **6/14 → 14/14**. See
 [phase](../phases/686-named-variation-sequence-matching.md) and
 [finding](../findings/686-base-coverage-hid-later-variation-fonts.md).
 
-**Still open:** installed-font sequence discovery when no named family
-supports an FE0E/FE0F pair; this slice uses nominal base fallback instead.
+**Phase 693 (finding 693)** searches the requested primary, loaded and lazily
+discovered installed faces for FE0E/FE0F support after named sequence misses,
+before nominal base fallback. It preserves discovery order and the 24 valid
+active-face cap. Stable shared owners retain emitted installed glyphs across
+further loads and fallback-list resets; the old vector could invalidate
+face-run pointers on growth. Independent fontTools/HarfBuzz expected runs and
+a configured real CLI entry point improve **4/14 → 14/14**. See
+[phase](../phases/693-installed-variation-sequence-fallback.md) and
+[finding](../findings/693-installed-variation-support-was-never-asked.md).
+
+**Still open:** platform font discovery beyond the current directories/cap.
 General grapheme-cluster and normalization-aware family matching and
 shaping-run coverage beyond per-codepoint cmap remain open. A base/mark
 sequence may still split across fonts when the appropriate matching unit is

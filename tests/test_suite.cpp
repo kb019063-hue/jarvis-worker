@@ -33,6 +33,10 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/render/GifDecoder.hpp"
 #include "litebird/render/WebPDecoder.hpp"
 #include "litebird/render/AvifContainer.hpp"
+#include "litebird/render/Av1Decoder.hpp"
+#include "litebird/render/Av1EntropyDecoder.hpp"
+#include "litebird/render/Av1CdfTables.hpp"
+#include "litebird/render/Av1TileEntropyDecoder.hpp"
 #include "litebird/net/Brotli.hpp"
 #include "litebird/net/Deflate.hpp"
 #include "litebird/shell/WebBrowserServer.hpp"
@@ -13761,7 +13765,7 @@ TEST(table_layout_columns_and_rows) {
     using namespace litebird;
 
     std::string html = R"(
-        <table id="t" style="width: 300px">
+        <table id="t" style="width: 300px; border-spacing: 0">
             <tr>
                 <td id="c11">aa</td>
                 <td id="c12">bbbb</td>
@@ -16020,7 +16024,7 @@ TEST(table_colspan_and_rowspan_geometry) {
 
     // colspan: the wide cell covers the columns of the cells below it.
     auto span_root = build_doc(
-        "<table id='t' style='width: 300px'>"
+        "<table id='t' style='width: 300px; border-spacing: 0'>"
         "  <tr><td id='wide' colspan='2'>A</td><td id='third'>B</td></tr>"
         "  <tr><td id='c1'>C</td><td id='c2'>D</td><td id='c3'>E</td></tr>"
         "</table>");
@@ -16043,7 +16047,7 @@ TEST(table_colspan_and_rowspan_geometry) {
     // rowspan: the tall cell covers both rows, so its height is their sum and
     // the following row still starts below the whole block.
     auto row_root = build_doc(
-        "<table id='rt' style='width: 200px'>"
+        "<table id='rt' style='width: 200px; border-spacing: 0'>"
         "  <tr><td id='tall' rowspan='2'>X</td><td id='y'>Y</td></tr>"
         "  <tr><td id='z'>Z</td></tr>"
         "  <tr><td id='w'>W</td><td id='v'>V</td></tr>"
@@ -16064,7 +16068,7 @@ TEST(table_colspan_and_rowspan_geometry) {
 
     // rowspan="0" means "to the end of the row group".
     auto zero_root = build_doc(
-        "<table id='zt' style='width: 200px'>"
+        "<table id='zt' style='width: 200px; border-spacing: 0'>"
         "  <tr><td id='all' rowspan='0'>A</td><td>B</td></tr>"
         "  <tr><td>C</td></tr>"
         "  <tr><td>D</td></tr>"
@@ -16076,7 +16080,7 @@ TEST(table_colspan_and_rowspan_geometry) {
 
     // A colspan larger than the grid is clamped rather than allocating columns.
     auto clamp_root = build_doc(
-        "<table id='ct' style='width: 200px'>"
+        "<table id='ct' style='width: 200px; border-spacing: 0'>"
         "  <tr><td id='huge' colspan='99'>A</td></tr>"
         "  <tr><td id='plain'>B</td></tr>"
         "</table>");

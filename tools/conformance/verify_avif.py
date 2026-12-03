@@ -9,7 +9,8 @@ This oracle checks Litebird's AVIF path (`media_check --probe-avif`,
   1. Independent pure-Python ISO-BMFF box parser (ISO/IEC 14496-12 + 23000-22 +
      AVIF) and AV1 OBU bitstream walker (AV1 §5.3) cross-check every field
      reported by `AvifContainer::parse` (`ispe`, `pixi`, `av1C`, `colr`, item
-     type/id, and byte-exact AV1 OBU payload).
+     type/id, and byte-exact AV1 OBU payload); the C++ reduced-still sequence,
+     frame dimensions, and complete tile-range inspection are checked too.
   2. Pixel-level picture decoding oracle compares `ImageDecoder::decode`
      (`media_check --decode-avif`) against ground-truth 8-bit sRGB RGBA pixels
      from libheif/ImageMagick (stored in `tests/media/avif/corpus.json` and
@@ -474,6 +475,53 @@ def check_container_agreement(name: str, binary: str, avif_bytes: bytes, tmpdir:
         want_colr = f"1 nclx=1 {prim} {tr} {mat} {fr}"
         if kv.get("colr") != want_colr:
             raise AssertionError(f"{name}: colr mismatch: got '{kv.get('colr')}', expected '{want_colr}'")
+
+    if kv.get("av1_status") != "ok":
+        raise AssertionError(f"{name}: AV1 still-sequence inspection failed: {kv.get('av1_status')} ({kv})")
+    if int(kv.get("av1_obus", "-1")) != len(obus):
+        raise AssertionError(f"{name}: C++ OBU count differs from independent AV1 walker: {kv.get('av1_obus')} vs {len(obus)}")
+    coded_frame_obus = sum(1 for obu_type, _ in obus if obu_type in (OBU_FRAME_HEADER, OBU_FRAME))
+    if int(kv.get("av1_frame_obus", "-1")) != coded_frame_obus or kv.get("av1_coded_frame") != "1":
+        raise AssertionError(f"{name}: C++ coded-frame OBU classification differs from independent walker ({kv})")
+    if kv.get("av1_still_picture") != "1" or kv.get("av1_reduced_still") != "1":
+        raise AssertionError(f"{name}: AV1 sequence is not a reduced still-picture header ({kv})")
+    if ref["ispe"] is not None:
+        want_frame_size = f"{ref['ispe'][0]} {ref['ispe'][1]}"
+        if kv.get("av1_frame_size") != want_frame_size:
+            raise AssertionError(f"{name}: AV1 reduced frame size differs from ispe: {kv.get('av1_frame_size')} vs {want_frame_size}")
+        try:
+            tile_cols, tile_rows = map(int, kv.get("av1_tile_grid", "").split())
+            tile_count = int(kv.get("av1_tiles", "-1"))
+            tile_groups = int(kv.get("av1_tile_groups", "-1"))
+            tile_data_bytes = int(kv.get("av1_tile_data_bytes", "-1"))
+            header_bits = int(kv.get("av1_frame_header_bits", "-1"))
+            header_bytes = int(kv.get("av1_frame_header_bytes", "-1"))
+        except ValueError as exc:
+            raise AssertionError(f"{name}: invalid AV1 frame/tile inspection fields ({kv})") from exc
+        if (tile_cols <= 0 or tile_rows <= 0 or tile_count != tile_cols * tile_rows or
+                tile_groups <= 0 or tile_data_bytes <= 0 or header_bits <= 0 or header_bytes <= 0):
+            raise AssertionError(f"{name}: AV1 frame/tile inspection is incomplete or inconsistent ({kv})")
+
+    if ref["av1c"] is not None:
+        a = ref["av1c"]
+        bit_depth = 12 if a["high_bd"] and a["twelve_bit"] else 10 if a["high_bd"] else 8
+        expected_fields = {
+            "av1_seq_profile": a["profile"],
+            "av1_seq_level": a["level"],
+            "av1_bit_depth": bit_depth,
+            "av1_mono": a["mono"],
+            "av1_csp": a["csp"],
+        }
+        for key, expected in expected_fields.items():
+            if int(kv.get(key, "-1")) != expected:
+                raise AssertionError(f"{name}: {key} mismatch: got {kv.get(key)}, expected {expected}")
+        expected_subsampling = f"{a['sub_x']} {a['sub_y']}"
+        if kv.get("av1_subsampling") != expected_subsampling:
+            raise AssertionError(f"{name}: sequence-header subsampling mismatch: got {kv.get('av1_subsampling')}, expected {expected_subsampling}")
+        if ref["ispe"] is not None:
+            max_frame = [int(v) for v in kv.get("av1_max_frame", "").split()]
+            if len(max_frame) != 2 or max_frame[0] < ref["ispe"][0] or max_frame[1] < ref["ispe"][1]:
+                raise AssertionError(f"{name}: AV1 sequence maximum frame size is smaller than ispe: {kv.get('av1_max_frame')} vs {ref['ispe']}")
 
     got_payload = open(payload_path, "rb").read()
     if got_payload != ref["payload"]:

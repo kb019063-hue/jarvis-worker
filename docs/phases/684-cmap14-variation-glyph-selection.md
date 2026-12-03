@@ -93,9 +93,10 @@ WOFF's dependencies. This was discovered, not fixed in passing: the new
 [tooling task](../tasks/684-shaping-probe-woff-link.md) records the failure.
 The explicit adapter link above succeeds against saved base and current.
 
-## Results so far
+## Results
 
-Engine **ff8e7469**, saved base **71a15c5**:
+Final engine **5b53987d**, saved base **71a15c5** (initial implementation
+`ff8e7469`, then bounded array-alias validation):
 
 - Exact six-field glyph/advance/offset/cluster comparison **5/15 → 15/15**,
   with both committed oracle and a live HarfBuzz rerun agreeing.
@@ -105,7 +106,7 @@ Engine **ff8e7469**, saved base **71a15c5**:
   non-default, supplementary base and selectors (including last selector),
   unknown/unmapped/repeated selectors, precomposed text and RTL. This is not
   an external-browser screenshot comparison.
-- Standalone suite **540 checks**: the complete HarfBuzz manifest, direct UVS
+- Standalone suite **547 checks**: the complete HarfBuzz manifest, direct UVS
   lookup, malformed counts/offsets/selector order/scalar ranges/glyph IDs,
   truncated lengths through the record header while surrounding SFNT bytes
   remain present, reload reset, selected-face no-fetch trap, shaped bitmap
@@ -113,9 +114,10 @@ Engine **ff8e7469**, saved base **71a15c5**:
   fully restored after the suite.
 
 Logs: ignored `build/684-{suite,shaping-red,shaping-green,render-red,render-green}.log`.
-The canonical post-push own-suite ASan/UBSan target passes all **540 checks**
-on the same engine, with no sanitizer report (`build/684-asan-suite.log`).
-The full local regression run passes on that same engine:
+The canonical post-push own-suite ASan/UBSan target passes all **547 checks**
+on the final engine, with no sanitizer report
+(`build/684-asan-suite-final.log`; rebuilt plain `684-suite-final.log`).
+The full local regression table below was also repeated after that refinement:
 
 | Gate | Result |
 | --- | --- |
@@ -136,21 +138,67 @@ The full local regression run passes on that same engine:
 Logs: ignored `build/684-gate-*.log`, `684-gates-status.log`,
 `684-render-{check,diff,final}.log`, `684-shaping-final.log`,
 `684-list-render.log` and `684-loading.log`. No baseline suite, expected
-corpus result or floor changed. A final array-alias/overlap work bound adds
+corpus result or floor changed. The array-alias/overlap work bound adds
 seven focused checks (valid exact sharing and in-bounds partial overlap),
-and its rebuilt focused plain suite passes **547 checks**. Final
-sanitizer/broad/fuzz repeats remain pending on that refinement.
-The first isolated fuzz run passed on `ff8e7469`, but it is not reported as
-the final refined engine's run. Controlled costs remain pending. Full local `make asan`, `make asan-unit` and `make deep` are
+bringing the initial 540 to final **547**.
+
+The existing `tools/shaping/compare.py` diagnostic on host DejaVu Sans gives
+**13 covered exact matches / 0 mismatches / 1 unsupported Devanagari case**
+on both base and current (same placements too). Both exit 1 for the retained
+unsupported case; that is not called 14/14. Logs/reports:
+`build/684-existing-shaping-{base,current}.{log,json}`.
+
+Final `make -j1 fuzz` ran **alone** on `5b53987d` and completed with **zero
+findings/crashes** (`build/684-fuzz-final.log`): 400 parser mutations; 400
+pipeline runs; 1,927 XML round-trip inputs and 600 XML mutations; 2,400 media
+cases; 5,009 color inputs; Brotli 53 valid / 49 bomb-cap / 6 invalid / 2,000
+mutations. Parser/pipeline/XML use the sanitizer CLI; stock media/color /
+Brotli helpers are plain. These generic fuzzers are not a font-specific
+mutation fuzzer: malformed cmap14 cases are covered by the canonical own
+sanitizer suite. Bounded fuzzing is not proof of input safety. The earlier
+run on `ff8e7469` is retained separately as `684-fuzz-initial.log`, not used
+as the refined engine's final result. Full local `make asan`, `make asan-unit` and `make deep` are
 prohibited; full CI remains required before landing.
 
 ## Cost and remaining limits
 
-Pending controlled before / identical-before-copy / current native wall and
-peak RSS, with exact pixel controls and the intentional variant-output
-change separately labelled. The parser stores one optional byte offset,
-but the current normalization slots and mapped-glyph vector add temporary
-per-codepoint storage; no claim of zero shaping cost is made.
+Measured **alone** on final engine **5b53987d**, saved base **71a15c5**,
+using the committed `ff8e7469` harness and the existing native Phase 652
+monotonic-clock / `wait4` helper. One warmup then **11 rotating repetitions**
+of base, an identical base copy, and current; median whole-process time and
+per-child peak RSS. Each workload lays out 200 blocks, with font loading,
+process startup, layout, rasterization and PNG output included. It is not a
+shaping-only microbenchmark. The first three require **exact full RGBA
+parity**; variant output **must change** to the independently verified glyph
+and advance. Log: ignored `build/684-cost.log`.
+
+```sh
+python3 tests/font/684-measure-variation-cost.py --before build/litebird-before-684 --after build/litebird
+```
+
+| Workload | Base ms / peak RSS KiB | Identical base copy | Current |
+| --- | ---: | ---: | ---: |
+| System font, no UVS | 44.129 / 26,920 | 43.503 / 26,872 | 43.882 / 26,664 |
+| Variation font, ordinary text | 38.153 / 26,024 | 38.321 / 26,064 | 38.058 / 25,860 |
+| Supported default UVS, unchanged pixels | 39.936 / 26,140 | 39.805 / 26,148 | 38.620 / 25,928 |
+| Non-default UVS, intentionally changed pixels | 46.744 / 26,080 | 40.307 / 26,076 | 37.989 / 25,932 |
+
+The unchanged controls are **−0.6%, −0.2%, −3.3%** vs base, with
+identical-base controls **−1.4%, +0.4%, −0.3%**. No general speed gain is
+claimed from these small whole-process differences. The variant case has
+changed glyph/advance work **and** large identical-base drift (**−13.8%**),
+so its apparent **−18.7%** is not interpreted as a speed gain. No meaningful
+RSS reduction is claimed; these small cases do not erase known storage costs.
+
+The parser retains one optional offset. Validation temporarily holds at most
+520 array descriptors (6,240 payload bytes with this layout). Normalization
+slots grow from 20 to 24 bytes here (replicated field-layout probe,
+`build/684-slot-layout.log`), plus a mapped-glyph vector of 2 bytes per
+normalized codepoint and its allocation; those are real transient
+shaping costs even when the whole-process RSS happens to be lower. No
+per-mapping expansion or persistent UVS cache is added. Binary **16,373,736
+→ 16,378,448 bytes**, **+4,712 bytes** (~0.029%). No production code changed
+after this measured engine.
 
 Cross-family variation-sequence and grapheme fallback; eligibility of
 UVS-only base characters; complete UAX #29 / script-specific matching;

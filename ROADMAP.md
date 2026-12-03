@@ -192,7 +192,7 @@ because the last third of it has no oracle to converge on.
 | 37 | **WPT everywhere** — extend the vendored runner beyond `dom/nodes`+`domparsing` to `html/`, `url/`, `fetch/`, `encoding/`, `css-*`, same "listed failures" protocol. **`encoding/` landed in Phase 47** (16 files, 2,543 subtests). | M |
 | 38 | **Render conformance** — reftest / screenshot-diff harness against a reference engine. A home-grown pixel oracle measures 109 pages in two corpora (Phases 120, 122, 134, 151, 152, 170, 180, 193, 211, 218, 229, 238, 264, 275, 376, 423 and 498; 67/68 in the original corpus with 1 known failure — AVIF); Chromium checks all 41 body-origin reference pages and the scroll fixture. A two-binary comparison of that corpus is recorded in Phase 170, and Phase 207 adds `make diff-render` for arbitrary two-build screenshot diffs, but full-corpus reference-engine comparison, vendored WPT reftests, glyph shape and a general screenshot diff against a reference engine are still missing. | L |
 | 39 | **Interop dashboard + CI benches** — extend `bench-css`: JS, layout, memory, network fixtures. | M |
-| 40 | **Fuzzing expansion** — layout/render fuzzers (parser/XML ones exist) + a mock-server network fuzzer. | M |
+| 40 | ~~**Fuzzing expansion** — layout/render fuzzers (parser/XML ones exist) + a mock-server network fuzzer~~ (Phase 688). | M |
 
 ## Deliberate non-goals
 

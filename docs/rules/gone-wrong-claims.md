@@ -233,3 +233,19 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   ("Before starting", point 1). And **what an agent has found goes
   into its pull request as it goes** (point 5): the commits, and a
   comment for what cannot be committed yet.
+- **Work that was whole, and called work in progress.** #646 had its
+  change, its suite, its phase and its finding pushed on 30 November at
+  19:15, and its run passed on that head; #649 had the same at 20:21. Both
+  stayed drafts under `WIP:`. (#646's agent had made it ready two seconds
+  after that push, with `WIP:` still on, and 26 seconds later the landing
+  session's `drafts` made it a draft again: its own mistake, written in
+  #641.) The
+  turn of each chat ended there, and for two days the list called both
+  "work in progress", as it called #565, which was that. On 2 December
+  the landing session told the person of four quiet chats, and not which
+  of them a Continue would land. #646 was made ready on 3 December at
+  00:09, with no push, and landed thirteen minutes later, 81 commits of
+  `main` behind and none the worse. The list now marks such a claim `IT LOOKS WHOLE`
+  (its three files are pushed and CI passed on its head) and says to tell
+  the person so. It is still its agent's to call finished: nobody else
+  takes `WIP:` off.

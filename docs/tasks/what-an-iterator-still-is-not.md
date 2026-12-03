@@ -4,7 +4,7 @@
 
 **Phase 606** ([phase](docs/phases/606-typed-array-iterators.md), [finding](docs/findings/606-typed-array-iterators.md)) gives typed-array iterators the shared `%ArrayIteratorPrototype%`, inherited `next` and iterator helpers; borrowed array iterator methods also use the typed view's internal length and bounds.
 
-**Phase 618** ([phase](docs/phases/618-iterator-next-brands.md), [finding](docs/findings/618-iterator-next-brands.md)) gives Map, Set, String, RegExp String and the shared Web IDL iterator `next` distinct internal brands, preserving cross-realm borrowing. **Phase 630** ([phase](docs/phases/630-web-idl-iterator-brands.md), [finding](docs/findings/630-web-idl-iterator-brands.md)) separates the URLSearchParams and FormData iterator prototypes and brands. What is left: the symbol-key representation above and `return` on `RegExp String Iterator`.
+**Phase 618** ([phase](docs/phases/618-iterator-next-brands.md), [finding](docs/findings/618-iterator-next-brands.md)) gives Map, Set, String, RegExp String and the shared Web IDL iterator `next` distinct internal brands, preserving cross-realm borrowing. **Phase 630** ([phase](docs/phases/630-web-idl-iterator-brands.md), [finding](docs/findings/630-web-idl-iterator-brands.md)) separates the URLSearchParams and FormData iterator prototypes and brands. **Phase 665** ([phase](../phases/665-regexp-string-iterator-return.md), [finding](../findings/665-regexp-iterator-return-is-not-required.md)) audits the previously listed `return` on RegExp String Iterator: no built-in `return` is required; the standard and Node specify/observe its absence. IteratorClose still invokes a user-supplied method. What remains open is the symbol-key representation above.
 
 ## Files
 

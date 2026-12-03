@@ -107,6 +107,21 @@ TEST(failed_webfonts_stay_failed_until_a_fresh_registration) {
     require(slanted == 1 && bold == 0);
     equal(fr.measure_text("XXX",20,700,"Styled669, Good669"),180);
     require(bold == 1);
+    // Check BOTH supplementary range boundaries before failure can mask an
+    // incorrect range match. Each endpoint is the first eligible lookup of
+    // an independent entry, and later in-range lookups retain that failure.
+    for (uint32_t endpoint : {0x1f600u, 0x1f64fu}) {
+        int attempts = 0;
+        const std::string name = "SupplementRange669_" + std::to_string(endpoint);
+        const int id = add(name,invalid,attempts,400,false,{{0x1f600,0x1f64f}});
+        fr.face_for(0x1f5ff,400,id); require(attempts == 0);
+        fr.face_for(0x1f650,400,id); require(attempts == 0);
+        fr.face_for(endpoint,400,id); require(attempts == 1);
+        fr.face_for(endpoint == 0x1f600u ? 0x1f64fu : 0x1f600u,400,id);
+        require(attempts == 1);
+        // Remove the callbacks before their local counter goes out of scope.
+        fr.clear_webfonts();
+    }
 
     // Fill all eight loaded-face slots in an otherwise fresh registry. A
     // failed ninth load must not evict those successes. Failure state must

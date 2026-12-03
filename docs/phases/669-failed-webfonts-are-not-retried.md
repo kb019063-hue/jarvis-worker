@@ -31,8 +31,8 @@ parsed successfully. The same eight-entry batch policy and shared face
 owners remain. This preserves cached faces when the new load fails. It
 also briefly holds the newly parsed face beside the eight existing ones;
 it does not promise a strict eight-face peak during a successful load.
-Installed-file failures are not negatively cached: unlike immutable
-registered source closures, files may appear/change without re-registration.
+Installed-file failures are not negatively cached: they are outside this
+webfont loading state, and files may appear/change without re-registration.
 
 ## Independent contract and fixtures
 
@@ -56,10 +56,25 @@ parser output generates the expected advance or call order.
 At implementation **cdf929a**, the focused standalone suite passes **213
 checks**. On saved base **59916d1**, the same suite fails at **check 9**:
 a second character has repeated the failed entry's source callbacks instead
-of retaining the trace `[1,2,3]`. No baseline test/expected output is changed.
-Pending: post-push canonical own-suite ASan/UBSan; full plain/conformance /
-differential/render; real-CLI HTTP count oracle; isolated fuzz; controlled
-base / identical-base-copy / current wall time, peak RSS and exact pixels.
+of retaining the trace `[1,2,3]`.
+
+The first full plain run exposed a historical assertion in suite 656: after
+one invalid font's first supplementary lookup, it **expected a second
+fetch** for the other range endpoint (`supplementary == 2`). That asserted
+the retry behavior being removed, rather than glyph/range correctness.
+Phase 669 changes those two expected counts to **1**, with an inline reason.
+The own suite additionally checks **both outside boundaries before the
+first failure**, each endpoint as the first eligible lookup of an
+independent registration, and no retry on the other endpoint. Those
+pre-failure guards ensure terminal state cannot hide broken range matching.
+No corpus/floor or expected glyph/layout result changes.
+The canonical post-push own-suite ASan/UBSan target also passes all **213
+checks**, with no sanitizer report (engine `cdf929a`, harness `0514fed`).
+Logs: ignored `build/669-suite-red.log`, `669-suite.log` and
+`669-asan-suite.log`.
+Pending: full plain/conformance/differential/render; real-CLI HTTP count
+oracle; isolated fuzz; controlled base / identical-base-copy / current wall
+time, peak RSS and exact pixels.
 
 ```sh
 make -j2 suite SUITE=tests/suites/669-failed-webfonts-are-not-retried.cpp

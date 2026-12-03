@@ -777,6 +777,6 @@ was when the last watch ended.
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
 | | | | |
-| **A postMessage serialization refusal is wrapped where Node's is plain** ([task](docs/tasks/670-a-postmessage-serialization-refusal-is-wrapped-where-nodes-is-plain.md)) | | | |
+| ~~**A postMessage serialization refusal is wrapped where Node's is plain**~~ **Done in Phase 691** ([task](docs/tasks/670-a-postmessage-serialization-refusal-is-wrapped-where-nodes-is-plain.md)) | | | |
 | | | | |
 | **A clone refusal quotes the engine's description of a function where Node's quotes V8's** ([task](docs/tasks/670-a-clone-refusal-quotes-the-engine-s-description-of-a-function.md)) | | | |

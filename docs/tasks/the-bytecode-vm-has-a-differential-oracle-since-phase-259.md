@@ -86,6 +86,8 @@
 
 **Phase 703** ([phase](../phases/703-bytecode-oracle-exceptions.md), [finding](../findings/703-bytecode-oracle-exceptions.md)) exposes uncaught tree-walker exceptions with the eval-style script checkpoint and distinguishes compiler errors from runtime throws. Twenty-five independently Node-checked scripts bring the oracle to **774 agree, 56 refuse**; real-probe integration tests check the protocol and refusal gate. The VM still misses the script microtask checkpoint, and stringification is a lossy comparison. `tests/suites/703-bytecode-oracle-exceptions.cpp` checks raw throw propagation and the AST checkpoint.
 
+**Phase 713** ([phase](../phases/713-bytecode-checkpoint.md), [finding](../findings/713-bytecode-checkpoint.md)) adds the normal-completion host script microtask checkpoint to `eval_bytecode`, keeping its result rooted during queued work. Twelve new Node-checked cases bring the oracle to **786 agree, 56 refuse**, and the Phase 703 checkpoint witness now agrees. An uncaught exception still bypasses the checkpoint and VM-global synchronization; other guarded compiler forms remain open. `tests/suites/713-bytecode-checkpoint.cpp` checks nesting, subsequent reads and GC.
+
 ## Files
 
 `src/js/BytecodeCompiler.cpp`, `include/litebird/js/BytecodeCompiler.hpp`, `tools/conformance/bytecode_probe.cpp`, `tools/conformance/verify_bytecode_agreement.py`, `tests/suites/259-bytecode-agrees-with-the-tree-walker.cpp`, `Makefile`, `src/js/VM.cpp`, `include/litebird/js/OpCode.hpp`, `tests/suites/273-the-vm-says-what-type.cpp`, `tests/suites/291-the-vm-switches-on-a-discriminant.cpp`, `tests/suites/384-the-vm-spreads-an-object.cpp`, `tests/suites/397-the-vm-calls-a-tagged-template.cpp`

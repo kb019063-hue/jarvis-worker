@@ -511,8 +511,8 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                         // The VM has no TDZ. Admit only a single `let` name
                         // declared first in a nested block: either an ordinary
                         // binding with a literal or no initializer, or a
-                        // one-name array pattern (possibly with elisions)
-                        // fed a literal-only array.
+                        // one-name array pattern (possibly with elisions or
+                        // an identifier rest) fed a literal-only array.
                         // Same-level, var and more complex forms stay refused.
                         const bool no_switch = !m_inlined_switch_depth &&
                             std::none_of(m_loops.begin(), m_loops.end(),

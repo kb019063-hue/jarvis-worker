@@ -7,7 +7,13 @@ East_Asian_Width property, with the rule every terminal has converged on:
 
     width 0:  a combining mark (Mn, Me) or a zero-width space/joiner
     width 2:  East_Asian_Width W or F, plus the emoji that terminals widened
-    width 1:  everything else
+    width 1:  everything else, including East_Asian_Width A (ambiguous)
+
+The ambiguous class is listed at width 1 even though 1 is the default: the
+table is the renderer's statement of the rule, and a class that is only
+implicit in "everything else" is a class no reader of the table can see. It
+also keeps `terminal_width_of` answering from the table for a Greek letter or
+a Cyrillic one, rather than from the fallback.
 
 Sources, in this order:
   - `--ucd` EastAsianWidth.txt and UnicodeData.txt, if a directory is given
@@ -18,9 +24,8 @@ Sources, in this order:
   - and Python's `unicodedata.east_asian_width` always runs as a cross-check,
     with every disagreement printed.
 
-The generated file holds the *wide* and *zero-width* ranges only; width 1 is
-the default and needs no table. That is two small tables rather than an
-entry per code point.
+The generated file holds the *wide*, *ambiguous* and *zero-width* ranges; the
+remaining code points take the default width of one and are not listed.
 """
 
 import argparse
@@ -50,7 +55,7 @@ def from_unicodedata():
     `Cn` above the last assigned code point) so the omission is visible rather
     than silent.
     """
-    wide, zero = set(), set()
+    wide, ambiguous, zero = set(), set(), set()
     for cp in range(MAX_CP + 1):
         if 0xD800 <= cp <= 0xDFFF:
             continue
@@ -59,8 +64,11 @@ def from_unicodedata():
         if category in ("Mn", "Me"):
             zero.add(cp)
             continue
-        if unicodedata.east_asian_width(ch) in ("W", "F"):
+        ea = unicodedata.east_asian_width(ch)
+        if ea in ("W", "F"):
             wide.add(cp)
+        elif ea == "A":
+            ambiguous.add(cp)
     zero.update({0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF})
     # Unassigned code points in the CJK blocks are wide (UAX #11): a font may
     # well have a glyph there, and guessing 1 would put every column after it
@@ -69,7 +77,7 @@ def from_unicodedata():
         for cp in range(lo, hi + 1):
             if unicodedata.category(chr(cp)) == "Cn":
                 wide.add(cp)
-    return merge(wide), merge(zero)
+    return merge(wide), merge(ambiguous), merge(zero)
 
 
 def merge(points):
@@ -92,20 +100,23 @@ def main():
     if args.ucd:
         ranges = from_ucd(args.ucd)
     else:
-        wide_ranges, zero_ranges = from_unicodedata()
-        ranges = [[lo, hi, "w"] for lo, hi in wide_ranges] + [[lo, hi, "z"] for lo, hi in zero_ranges]
+        wide_ranges, ambiguous_ranges, zero_ranges = from_unicodedata()
+        ranges = ([[lo, hi, "w"] for lo, hi in wide_ranges]
+                  + [[lo, hi, "a"] for lo, hi in ambiguous_ranges]
+                  + [[lo, hi, "z"] for lo, hi in zero_ranges])
 
     # Cross-check against Python's own tables. Python 3.11 here ships Unicode
     # 14.0, so a disagreement is expected exactly where the six versions since
     # then added or moved a character; those are counted and printed, and only
     # a disagreement on a code point *both* know is treated as an error.
-    known = {"w": 0, "z": 0}
+    known = {"w": 0, "a": 0, "z": 0}
     agree = 0
     disagreements = []
     wide_set = set()
+    ambiguous_set = set()
     zero_set = set()
     for lo, hi, cls in ranges:
-        target = wide_set if cls == "w" else zero_set
+        target = wide_set if cls == "w" else (ambiguous_set if cls == "a" else zero_set)
         target.update(range(lo, hi + 1))
     for cp in range(MAX_CP + 1):
         if 0xD800 <= cp <= 0xDFFF:
@@ -116,12 +127,16 @@ def main():
             continue  # unassigned in 14.0: nothing to compare
         # The rule this table encodes: a combining mark takes no columns
         # whatever its East_Asian_Width says (U+3099 is a mark *and* wide),
-        # then W/F take two, then everything else takes one.
-        ours = "z" if cp in zero_set else ("w" if cp in wide_set else "n")
+        # then W/F take two, then A takes one, then everything else takes one.
+        ours = ("z" if cp in zero_set else
+                "w" if cp in wide_set else
+                "a" if cp in ambiguous_set else "n")
         if py_cat in ("Mn", "Me") or cp in {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF}:
             theirs = "z"
         elif py in ("W", "F"):
             theirs = "w"
+        elif py == "A":
+            theirs = "a"
         else:
             theirs = "n"
         if ours == theirs:
@@ -144,13 +159,15 @@ namespace litebird {{
 struct TerminalWidthRange {{
     uint32_t first;
     uint32_t last;
-    uint8_t width;  // 0 or 2: width 1 is the default and has no entry
+    uint8_t width;  // 0, 1 or 2: 1 is also the default for what is not listed
 }};
 
 /// UAX #11's East_Asian_Width, as a terminal reads it: `W` and `F` take two
-/// columns, a combining mark or a zero-width joiner takes none, everything
-/// else takes one. Generated by `tools/gen_terminal_width_tables.py`; the
-/// comment there says where the data came from.
+/// columns, a combining mark or a zero-width joiner takes none, the ambiguous
+/// class `A` takes one like the default, and everything else takes one. The
+/// ambiguous runs are listed so the class is in the table. Generated by
+/// `tools/gen_terminal_width_tables.py`; the comment there says where the
+/// data came from.
 extern const TerminalWidthRange kTerminalWidthRanges[];
 extern const unsigned kTerminalWidthRangeCount;
 
@@ -161,19 +178,26 @@ int terminal_width_of(uint32_t cp);
 """)
 
     wide = [(lo, hi) for lo, hi, c in ranges if c == "w"]
+    ambiguous = [(lo, hi) for lo, hi, c in ranges if c == "a"]
     zero = [(lo, hi) for lo, hi, c in ranges if c == "z"]
     with open(args.out, "w", encoding="utf-8") as f:
         f.write("// Generated by tools/gen_terminal_width_tables.py -- do not edit.\n")
         f.write("// East_Asian_Width W/F take two columns; Mn/Me and the zero-width\n")
-        f.write("// joiners take none. Everything else takes one and is not listed.\n")
+        f.write("// joiners take none; the ambiguous class A takes one. Code points\n")
+        f.write("// not listed take the default width of one.\n")
         f.write('#include "litebird/render/TerminalWidthTables.hpp"\n\n')
         f.write("namespace litebird {\n\n")
         f.write("const TerminalWidthRange kTerminalWidthRanges[] = {\n")
-        for lo, hi in sorted(wide + zero):
-            width = 2 if (lo, hi) in wide else 0
+        for lo, hi in sorted(wide + ambiguous + zero):
+            if (lo, hi) in wide:
+                width = 2
+            elif (lo, hi) in ambiguous:
+                width = 1
+            else:
+                width = 0
             f.write(f"    {{0x{lo:04X}, 0x{hi:04X}, {width}}},\n")
         f.write("};\n\n")
-        f.write(f"const unsigned kTerminalWidthRangeCount = {len(wide) + len(zero)};\n\n")
+        f.write(f"const unsigned kTerminalWidthRangeCount = {len(wide) + len(ambiguous) + len(zero)};\n\n")
         f.write("""int terminal_width_of(uint32_t cp) {
     // A binary search over the runs: the table is sorted and disjoint.
     int lo = 0, hi = static_cast<int>(kTerminalWidthRangeCount) - 1;
@@ -189,7 +213,8 @@ int terminal_width_of(uint32_t cp);
 
 } // namespace litebird
 """)
-    print(f"wrote {args.out}: {len(wide)} wide runs, {len(zero)} zero-width runs")
+    print(f"wrote {args.out}: {len(wide)} wide runs, {len(ambiguous)} ambiguous runs, "
+          f"{len(zero)} zero-width runs")
     return 0
 
 

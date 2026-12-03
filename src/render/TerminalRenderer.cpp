@@ -1,4 +1,5 @@
 #include "litebird/render/TerminalRenderer.hpp"
+#include "litebird/render/TerminalGraphemeTables.hpp"
 #include "litebird/render/TerminalWidthTables.hpp"
 #include <algorithm>
 #include <cmath>
@@ -75,27 +76,51 @@ size_t decode_cluster_codepoint(std::string_view bytes, size_t at, uint32_t& cp)
     return need + 1;
 }
 
-bool is_regional_indicator(uint32_t cp) {
-    return cp >= 0x1F1E6 && cp <= 0x1F1FF;
+/// Whether `cp` is an Extended_Pictographic: one that may follow a zero-width
+/// joiner under GB10. The ZWJ-follow table holds the pictographs and the marks
+/// that join them; the Extend table holds the marks, so the difference is the
+/// pictographs themselves.
+bool zwj_follows_extpict(uint32_t cp) {
+    return terminal_zwj_follows(cp) && !terminal_gcb_extend(cp);
+}
+
+/// The Hangul jamo join matrix GB11 induces: L joins L and V, V joins V and T,
+/// T joins T.
+bool hangul_joins(int previous_class, int next_class) {
+    return (previous_class == 1 && next_class == 1) ||
+           (previous_class == 1 && next_class == 2) ||
+           (previous_class == 2 && next_class == 2) ||
+           (previous_class == 2 && next_class == 3) ||
+           (previous_class == 3 && next_class == 3);
 }
 
 /// Whether `next` extends the cluster `previous` belongs to, in the terms of
-/// UAX #29 that this renderer needs: a combining mark joins what it follows,
-/// a zero-width joiner joins the character after it (an emoji sequence), and a
-/// variation selector joins. Regional indicators are handled by the caller:
+/// UAX #29 that this renderer needs. Every class comes from the generated
+/// Grapheme_Cluster_Break tables (Phase 628): Extend joins what it follows
+/// (GB7, and the joiner itself by GB8), a Control breaks the cluster on both
+/// sides (GB4/GB5/GB6), a zero-width joiner lets an Extended_Pictographic
+/// follow it when the joiner is itself glued to a preceding ExtPict (GB10),
+/// Hangul jamo join by their classes (GB11), and a Prepend never breaks
+/// before what follows (GB9). Regional indicators are handled by the caller:
 /// GB12/GB13 need the parity of the whole preceding RI run, not only these two
-/// code points.
+/// code points. CR and LF cannot reach this function -- the sanitizer
+/// replaces them with U+FFFD before the walk -- so GB3 has no case here.
 ///
-/// The full annex also joins Hangul jamo by their own classes and Indic
-/// conjuncts by their syllabic category; a renderer that only has to decide a
-/// column count is served by the marks it can see in the character data, and
-/// what it does not join it draws as separate cells rather than merging them.
-bool extends_cluster(uint32_t previous, uint32_t next) {
-    if (next == 0xFE0E || next == 0xFE0F) return true;          // variation selectors
-    if (terminal_width_of(next) == 0) return true;  // a mark, or a zero-width format character
-    if (next == 0x200D) return true;                            // ZWJ: the next one joins
-    if (previous == 0x200D) return true;                        // ... and then the next one
-    if (next >= 0x1F3FB && next <= 0x1F3FF) return true;        // skin-tone modifier
+/// `previous_is_glued_zwj` says whether `previous` is a zero-width joiner
+/// that is itself glued to a preceding Extended_Pictographic; the caller
+/// tracks it as it walks, because GB10 needs the character before the joiner
+/// and this function only sees two.
+bool extends_cluster(uint32_t previous, uint32_t next, bool previous_is_glued_zwj) {
+    if (terminal_gcb_control(previous)) return false;  // GB4/GB5/GB6: break after a Control
+    if (terminal_gcb_control(next)) return false;      // GB5/GB6: break before a Control
+    if (terminal_gcb_extend(next)) return true;        // GB7, and GB8 for the joiner itself
+    if (previous == 0x200D && previous_is_glued_zwj && zwj_follows_extpict(next)) return true;  // GB10
+    const int previous_hangul = terminal_hangul_class(previous);
+    if (previous_hangul != 0) {
+        const int next_hangul = terminal_hangul_class(next);
+        if (next_hangul != 0 && hangul_joins(previous_hangul, next_hangul)) return true;  // GB11
+    }
+    if (terminal_gcb_prepend(previous)) return true;  // GB9
     return false;
 }
 
@@ -476,25 +501,33 @@ void TerminalRenderer::execute_command(const PaintCommand& cmd) {
                 // only `0x20..0x7e`; it is still enforced, one character at a
                 // time instead of one byte (Phase 241).
                 if (is_forbidden_in_terminal(first)) first = 0xFFFD;
-                if (is_regional_indicator(first)) ++regional_indicator_run;
+                if (terminal_is_regional_indicator(first)) ++regional_indicator_run;
                 else regional_indicator_run = 0;
                 uint32_t previous = first;
                 std::string cluster = utf8_encode(first);
                 at += lead;
-                // Everything that joins this character joins its cell. GB12
+                // Everything that joins this character joins its cell, by the
+                // full UAX #29 Grapheme_Cluster_Break classes (Phase 628). GB12
                 // and GB13 pair regional indicators according to the parity of
                 // their uninterrupted run: RI RI / RI RI, never one unlimited
                 // cluster. The run survives a boundary between pairs so the
                 // third and fourth indicators pair with each other.
+                // Whether `previous` is a zero-width joiner glued to a
+                // preceding ExtPict: the state GB10 needs, tracked here
+                // because the decision needs the character before the joiner.
+                // A cluster's first character is never one.
+                bool previous_is_glued_zwj = false;
                 while (at < arg.text.size()) {
                     uint32_t next = 0;
                     const size_t size = decode_cluster_codepoint(arg.text, at, next);
                     if (is_forbidden_in_terminal(next)) break;  // a control byte ends the cluster
-                    const bool regional_pair = is_regional_indicator(previous) &&
-                        is_regional_indicator(next) && (regional_indicator_run % 2 == 1);
-                    if (!regional_pair && !extends_cluster(previous, next)) break;
+                    const bool regional_pair = terminal_is_regional_indicator(previous) &&
+                        terminal_is_regional_indicator(next) && (regional_indicator_run % 2 == 1);
+                    if (!regional_pair && !extends_cluster(previous, next, previous_is_glued_zwj)) break;
                     cluster.append(utf8_encode(next));
-                    if (is_regional_indicator(next)) ++regional_indicator_run;
+                    if (next == 0x200D) previous_is_glued_zwj = zwj_follows_extpict(previous);
+                    else previous_is_glued_zwj = false;
+                    if (terminal_is_regional_indicator(next)) ++regional_indicator_run;
                     else regional_indicator_run = 0;
                     previous = next;
                     at += size;
@@ -566,10 +599,10 @@ int TerminalRenderer::cluster_width(const std::string& cluster) {
     // into a flag emoji and terminals give that completed grapheme two columns.
     // The parser only puts two adjacent RIs in one cluster; checking the pair
     // here also makes the public width rule answer independently of the parser.
-    if (is_regional_indicator(base) && at < cluster.size()) {
+    if (terminal_is_regional_indicator(base) && at < cluster.size()) {
         uint32_t second = 0;
         decode_cluster_codepoint(cluster, at, second);
-        if (is_regional_indicator(second)) return 2;
+        if (terminal_is_regional_indicator(second)) return 2;
     }
     // A cluster whose first code point is a mark takes no columns of its own;
     // one that starts with a joiner is malformed and still draws something.

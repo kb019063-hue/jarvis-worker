@@ -103,10 +103,17 @@ make -j2 asan-suite SUITE=tests/suites/661-font-family-list-fallback.cpp
 
 ## Final checks and cost
 
-Pending: final standalone/full plain, canonical sanitizer,
-browser/differential/render regression, isolated fuzz and controlled
-base/copy-of-base/current cost. Do not read focused CLI green as those gates
-having passed. Full local `make asan`, `make asan-unit` and `make deep` are
+Engine implementation `e8291f5`: the rebuilt standalone suite passes
+**316 checks**. `make -j1 test` passes **683/683 engine suites** and
+**114/114 cross-origin checks**. An initial fixture-generation mistake kept
+Ahem's typographic family name even after changing its legacy name, so the
+direct installed-family check failed; the generator now sets/readbacks both
+name forms. This was a test-data error, not worked around in the registry.
+The suite was rebuilt after the seeded probes were added, then the full
+plain regression repeated successfully. No production code changed after
+`e8291f5`. Canonical sanitizer, browser/differential/render regression,
+isolated fuzz and controlled cost remain pending; plain green alone is not
+those gates having passed. Full local `make asan`, `make asan-unit` and `make deep` are
 prohibited; full sanitizer/deep CI remains required before landing.
 Generated binaries/dependencies/logs stay under ignored build paths. No
 scoreboard expectations, floors, metrics or README suite count are changed.

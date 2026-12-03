@@ -72,7 +72,7 @@ TEST(font_family_lists_keep_each_named_character_fallback_and_full_cache_identit
         const auto& order=orders[trial%orders.size()];std::string list,text;float expected=0;
         for(int id:order){if(!list.empty())list+=',';list+=names[id];}
         for(int j=0;j<12;++j){
-            seed=seed*1664525u+1013904223u;const uint32_t cp=seed%4;
+            seed=seed*1664525u+1013904223u;const uint32_t cp=(seed>>16)%4;
             text+=cp==3?"\xF0\x9F\x98\x80":std::string(1,char('X'+cp));
             for(int id:order){
                 const bool covers=(id==0&&(cp==0||cp==3))||(id==1&&cp==1)||(id==2&&cp<3);

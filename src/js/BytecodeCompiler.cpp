@@ -45,13 +45,16 @@ static bool supported_catch_pattern(const Pattern& pattern) {
 // This narrow nested-shadow slice has no expressions in the binding pattern
 // and no identifier references in its source. It therefore cannot read the
 // shadow before initialization; iterator callbacks still run and close as for
-// every other array binding. Elisions may surround the one identifier; rest,
-// defaults, nested patterns and additional bindings remain refused.
+// every other array binding. Elisions may surround the one identifier, or
+// precede it when it is a rest target. Defaults, nested patterns and
+// additional bindings remain refused.
 static bool safe_single_array_shadow(const Pattern& pattern, const Expr* init) {
     if (pattern.kind != Pattern::Kind::Array) return false;
     size_t names = 0;
-    for (const auto& element : pattern.elements) {
-        if (element.rest || element.default_value) return false;
+    for (size_t i = 0; i < pattern.elements.size(); ++i) {
+        const auto& element = pattern.elements[i];
+        if (element.default_value) return false;
+        if (element.rest && (i + 1 != pattern.elements.size() || !element.target)) return false;
         if (!element.target) continue;
         if (element.target->kind != Pattern::Kind::Identifier || ++names > 1) return false;
     }
@@ -508,8 +511,8 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                         // The VM has no TDZ. Admit only a single `let` name
                         // declared first in a nested block: either an ordinary
                         // binding with a literal or no initializer, or a
-                        // one-name array pattern (possibly with elisions)
-                        // fed a literal-only array.
+                        // one-name array pattern (possibly with elisions or
+                        // an identifier rest) fed a literal-only array.
                         // Same-level, var and more complex forms stay refused.
                         const bool no_switch = !m_inlined_switch_depth &&
                             std::none_of(m_loops.begin(), m_loops.end(),

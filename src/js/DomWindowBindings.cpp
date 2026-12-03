@@ -648,10 +648,17 @@ void setup_location(Iface& I) {
 // port object itself stays rooted by the task; ports themselves are not yet
 // transferred across agents.
 
-[[noreturn]] void throw_message_data_clone(Realm& realm, std::string_view receiver,
-                                           const std::string& reason) {
-    throw_dom(realm, "DataCloneError",
-              "Failed to execute 'postMessage' on '" + std::string(receiver) + "': " + reason);
+// The writer's own refusals — a bad entry in the transfer list, a value the
+// clone has no representation for — are the serializer's, and Node v22.22.3
+// hands each through bare, with no "Failed to execute 'postMessage' on …"
+// in front of it (probed: `port.postMessage(function () {})` answers
+// "function(){} could not be cloned.", `postMessage({}, [{}])` "Found invalid
+// value in transferList."). The wrap belongs to the DOM's own refusals — a
+// bad target origin, a closed port — so finding 691 takes it off the
+// serializer's and leaves it there (finding 670 swapped these reasons into
+// Node's words, which is what made the wrap the one thing left).
+[[noreturn]] void throw_message_data_clone(Realm& realm, const std::string& reason) {
+    throw_dom(realm, "DataCloneError", reason);
     std::abort(); // throw_dom always throws; makes the noreturn contract explicit.
 }
 
@@ -665,13 +672,11 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(Realm& realm, const JsValue& value,
-                                                           const std::vector<JsValue>& transfer,
-                                                           std::string_view receiver) {
+                                                           const std::vector<JsValue>& transfer) {
     auto packet = std::make_shared<JsStructuredClone>();
     std::string error;
     if (!js_write_structured_clone(value, transfer, *packet, error)) {
-        throw_message_data_clone(realm, receiver,
-                                 error.empty() ? "The value could not be cloned." : error);
+        throw_message_data_clone(realm, error.empty() ? "The value could not be cloned." : error);
     }
     return packet;
 }
@@ -777,7 +782,7 @@ void setup_message_port(Iface& I) {
         if (source.closed) return undefined();
         std::shared_ptr<MessagePortState> peer = source.peer.lock();
         if (!peer || peer->closed) return undefined();
-        peer->pending.push_back(clone_message_or_throw(realm, args[0], transfer, "MessagePort"));
+        peer->pending.push_back(clone_message_or_throw(realm, args[0], transfer));
         // addEventListener follows MessagePort's explicit-start path:
         // onmessage assignment starts a port, while listeners need start().
         queue_message_port_delivery(peer);
@@ -1839,7 +1844,7 @@ void setup_window(Iface& I) {
             }
             required_origin = parsed_target.origin();
         }
-        auto message = clone_message_or_throw(sender_wr, args[0], message_transfer_list(transfer), "Window");
+        auto message = clone_message_or_throw(sender_wr, args[0], message_transfer_list(transfer));
         const uint64_t target_id = target_wr.id;
         const uint64_t sender_id = sender_wr.id;
         const std::string sender_origin = effective_origin_string(sender_wr);

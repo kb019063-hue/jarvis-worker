@@ -184,12 +184,15 @@ TEST(a_message_packet_carries_the_whole_clone_set) {
                    "catch (e) { return e.name + '|' + e.message; }"
                    "})()").to_string() == "handed over");
     // The writer's refusals name the kind, as the message path has said
-    // since Phase 66.
+    // since Phase 66, and go through bare: the "Failed to execute
+    // 'postMessage' on 'MessagePort'" wrap is the DOM's and belonged to
+    // refusals this one never was (Phase 691, finding 691 — Node v22.22.3
+    // hands the serializer's own sentence through unwrapped).
     assert(js.eval("(function(){"
                    "var ch = new MessageChannel(); ch.port1.onmessage = function () {}; "
                    "try { ch.port2.postMessage(new Map([['k', function () {}]])); return 'no throw'; } "
-                   "catch (e) { return e.message; }"
-                   "})()").to_string() == "Failed to execute 'postMessage' on 'MessagePort': A function could not be cloned.");
+                   "catch (e) { return e.name + '|' + e.message; }"
+                   "})()").to_string() == "DataCloneError|A function could not be cloned.");
 
     // ------------------------------------------------------------------
     // 5. The window's own path: window.postMessage shares the writer

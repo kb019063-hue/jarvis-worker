@@ -70,7 +70,7 @@ for label in ['base','composite']:
 # is absent. A composite-only unicode-range must still force the NFC branch.
 f=TTFont(HERE/'707-whole.ttf',recalcTimestamp=False);old=f.getBestCmap()
 literal_mapping={0x20:old[0x20],ord('A'):old[ord('A')],ord('Q'):old[ord('Q')],ord('X'):old[ord('X')],
-                 0x341:old[0x301],0xc1:f.getGlyphOrder()[60]}
+                 0x341:old[0x301],0xc1:TTFont(source,recalcTimestamp=False).getBestCmap()[ord('Z')]}
 for t in f['cmap'].tables:
     t.ensureDecompiled()
     if t.format in (4,12):t.cmap=literal_mapping.copy()

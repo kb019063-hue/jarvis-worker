@@ -283,3 +283,41 @@ Configured CLI improves **4/15 → 15/15**; the explicit base/trap list avoids
 conflating the legacy single-family RTL continuation heuristic. Larger
 clusters and full normalization remain open. See
 [Phase 718](../../docs/phases/718-installed-combining-pair-fallback.md).
+
+## Phase 721: canonical single-NFC font-pair equivalence
+
+`721-{base,composite,literal}.ttf` derive from the public-domain/CC0 Ahem
+attributed above (`literal` via `707-whole.ttf`). The generator uses fontTools
+4.69.1, Python Unicode 14.0.0 NFD/NFC and uharfbuzz 0.52.0 / HarfBuzz 12.1.0.
+It records actual cmap/metrics, hashes, versions, **1165 enumerated canonical
+pair spellings** and **20** named/installed expected-run cases. The inventory
+is generated from independent Python Unicode decompositions, singleton aliases
+and reordering candidates, not the engine's tables; it is not claimed to
+exhaust Unicode 17 matching units. Regeneration is byte-identical.
+
+For CSS's canonical-equivalent branch, Python computes the single NFC scalar
+and HarfBuzz shapes that scalar, with clusters mapped back to original bytes.
+HarfBuzz does not implement CSS fallback; its font-aware normalization on the
+original unsupported aliases may retain .notdef glyphs instead. The literal
+fixture contains the original alias mark but not its canonical combining mark:
+unrestricted matching must preserve its two glyphs, while a composite-only
+unicode-range must use the supported NFC glyph. Known square ink/area, a
+positioned mark and 20/40/60px sentinels provide independent witnesses.
+
+```sh
+python3 -m pip install --target build/721-python-deps fonttools==4.69.1 uharfbuzz==0.52.0
+PYTHONPATH=build/721-python-deps python3 tests/font/721-make-normalized-pair-oracle.py
+make -j2 all
+make suite SUITE=tests/suites/721-normalized-font-pairs.cpp
+python3 tests/font/721-build-cli-fixture.py
+python3 tests/font/721-check-normalized-pair-render.py
+# Alone, with a configured baseline host saved before engine edits:
+python3 tests/font/721-measure-normalized-pair-cost.py --before build/721-cli-before --reps 31
+```
+
+The configured host invokes the unmodified real CLI entry point, with existing
+public primary/fallback objects set to fixtures; no system font installation
+or production test switch. Configured CLI **7/20 → 20/20**, not browser
+screenshot parity or default OS discovery. Larger matching units, full UAX #29
+and wider shaping/loading policy remain open. See
+[Phase 721](../../docs/phases/721-canonical-nfc-font-pairs.md).

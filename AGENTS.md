@@ -759,7 +759,7 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **The shaping-probe make target omits its WOFF dependencies (discovered in Phase 684)** ([task](docs/tasks/684-shaping-probe-woff-link.md)) | | | |
+| ~~**The shaping-probe make target omits its WOFF dependencies (discovered in Phase 684)**~~ **Done in Phase 689** ([phase](docs/phases/689-shaping-probe-links-woff.md), [finding](docs/findings/689-the-probe-link-had-no-woff-decoder.md)) ([task](docs/tasks/684-shaping-probe-woff-link.md)) | | | |
 | | | | |
 | **Missing Latin composites use covered canonical parts (Phase 240, finding 244).** ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
 | | | | |

@@ -1370,8 +1370,8 @@ bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>&
     error.clear();
     // The list is validated before the value is read (§2.7.5's order: Node
     // v22.22.3 answers `postMessage(Symbol(), [{}])` with the transfer-list
-    // error, not the Symbol error). The wording is structuredClone's, whose
-    // message-wording clause stays its own open item.
+    // error, not the Symbol error). Both paths answer in Node v22.22.3's own
+    // words (finding 670).
     std::vector<const void*> listed;
     std::vector<JsValue> sources;
     for (const JsValue& item : transfer) {
@@ -1380,16 +1380,16 @@ bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>&
         // buffer-holder test and a detached buffer's refusal says
         // "a detached ArrayBuffer" instead of "not an ArrayBuffer".
         if (!value_is_array_buffer(item)) {
-            error = "a transferable that is not an ArrayBuffer";
+            error = "Found invalid value in transferList.";
             return false;
         }
         if (std::find(listed.begin(), listed.end(), item.identity()) != listed.end()) {
-            error = "a transferable that is listed twice";
+            error = "Transfer list contains duplicate ArrayBuffer";
             return false;
         }
         listed.push_back(item.identity());
         if (!array_buffer_is_transferable(item)) {
-            error = "a detached ArrayBuffer";
+            error = "Cannot transfer object of unsupported type.";
             return false;
         }
         sources.push_back(item);

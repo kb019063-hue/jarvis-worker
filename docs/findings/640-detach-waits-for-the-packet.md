@@ -1,7 +1,8 @@
 # Finding 640 — the detach waits for the packet
 
-Phase 640. Status: **fixed for the message path; the structuredClone twin is
-recorded, not fixed (its file is open pull request #639's).**
+Phase 640. Status: **fixed for the message path here; the structuredClone twin
+was recorded and is fixed in Phase 670 (finding 670) — #639 merged for the
+array graph and left this open.**
 
 ## 1. An operation that fails must not have side effects
 

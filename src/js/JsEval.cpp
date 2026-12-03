@@ -690,6 +690,9 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
     frame.track_completion = true;
     Flow flow = exec_list(program.statements, body, frame);
     if (flow == Flow::Return) return std::move(frame.return_value);
+    // UpdateEmpty(completion, undefined) on the finished script: a program
+    // whose last statement left no value answers `undefined`.
+    if (frame.completion_empty) return JsValue::make_undefined();
     return std::move(frame.completion);
 }
 
@@ -3071,10 +3074,62 @@ void JsInterpreter::bind_pattern(const Pattern& pattern, const JsValue& value, c
 // Statements
 // ---------------------------------------------------------------------------
 
+namespace {
+// A `switch` clause is a StatementList whose completion is settled by the
+// clause, then by the switch (§14.12.11), not by §13.2.2's UpdateEmpty(result,
+// sl): a clause starts from the clause before it but nothing after a statement
+// in it may reinstate the switch's earlier slot. `exec_list` is one statement
+// short of that, which is why the clause has its own loop.
+// Statement forms that pass UpdateEmpty(C, undefined) to the slot themselves
+// (§14.6 if, 14.7 loops, 14.11 with, 14.12 switch, 14.15 try). A block, a
+// label and an `;` do not: they carry forward what they were given.
+bool stmt_owns_completion(const Stmt* stmt) {
+    if (!stmt) return false;
+    switch (stmt->kind) {
+        case NodeKind::If:
+        case NodeKind::While:
+        case NodeKind::DoWhile:
+        case NodeKind::For:
+        case NodeKind::ForEach:
+        case NodeKind::With:
+        case NodeKind::Switch:
+        case NodeKind::Try:
+            return true;
+        default:
+            return false;
+    }
+}
+} // namespace
+
 JsInterpreter::Flow JsInterpreter::exec_list(const std::vector<std::unique_ptr<Stmt>>& list,
                                              const EnvPtr& env, Frame& frame) {
+    return exec_list_impl(list, env, frame, /*is_clause=*/false);
+}
+
+JsInterpreter::Flow JsInterpreter::exec_list_impl(const std::vector<std::unique_ptr<Stmt>>& list, const EnvPtr& env,
+                                   Frame& frame, bool is_clause) {
     for (const auto& stmt : list) {
+        // ECMA-262 §13.2.2: each statement's completion is UpdateEmpty(result,
+        // sl), where sl is what the statements before it left. An empty
+        // completion therefore takes the earlier value — `1; { }` is 1 — and
+        // so does an abrupt one that carries nothing: a `break` after a value
+        // carries that value out (`label: { 2; break label }` is 2). A
+        // statement that answers `undefined` of its own has already written
+        // `undefined` and is not empty, which is what separates the two.
+        const bool before_empty = frame.completion_empty;
+        const JsValue before_value = frame.completion;
         Flow flow = exec(stmt.get(), env, frame);
+        // A construct with an UpdateEmpty of its own settles the slot itself —
+        // `1; switch (5) { case 1: 2 }` is `undefined`, not 1 — so its answer
+        // stands even when it is empty. It also stops the list from restoring
+        // an older value over it: `label: { 2; switch (1) { } }` is `undefined`
+        // because the switch wrote `undefined` and a `break` here would carry
+        // that out, not the 2 the block left.
+        const bool owns_slot = stmt_owns_completion(stmt.get());
+        if (!is_clause && frame.track_completion && frame.completion_empty && !owns_slot) {
+            frame.completion_empty = before_empty;
+            frame.completion = before_value;
+        }
         if (flow != Flow::Normal) return flow;
     }
     return Flow::Normal;
@@ -3130,6 +3185,24 @@ void JsInterpreter::gc_stress_point() {
     heap.collect_garbage();
 }
 
+// ECMA-262 gives several statement forms an UpdateEmpty(C, undefined) of their
+// own — a loop that did not run (§14.7.4), an `if` arm (§14.6), a `try`
+// (§14.15.3), a case block (§14.12.11) — so those answer `undefined` where a
+// block or a label would keep the earlier value: `1; { }` and `1; label: {}`
+// are 1, `1; if (true) { }` and `1; try { } finally { }` are `undefined`.
+// `wrote_a_value` is false when the construct's own statements settled
+// nothing, which is the only case the standard folds to `undefined`; a body
+// that ended in `2` keeps that 2 even if the slot started empty.
+void JsInterpreter::settle_construct_completion(Frame& frame, bool wrote_a_value) {
+    if (!frame.track_completion) return;
+    if (wrote_a_value) {
+        frame.completion_empty = false;
+        return;
+    }
+    frame.completion_empty = false;
+    frame.completion = JsValue::make_undefined();
+}
+
 JsInterpreter::Flow JsInterpreter::exec(const Stmt* stmt, const EnvPtr& env, Frame& frame) {
     // Statements nest too (`if (a) if (b) ...`, an `else if` ladder, blocks in
     // blocks), with no expression in between for evaluate()'s guard to catch.
@@ -3138,20 +3211,39 @@ JsInterpreter::Flow JsInterpreter::exec(const Stmt* stmt, const EnvPtr& env, Fra
     switch (stmt->kind) {
         case NodeKind::ExprStmt: {
             JsValue value = evaluate(static_cast<const ExprStmt*>(stmt)->expression.get(), env);
-            if (frame.track_completion) frame.completion = std::move(value);
+            if (frame.track_completion) {
+                frame.completion = std::move(value);
+                frame.completion_empty = false;
+            }
             return Flow::Normal;
         }
         case NodeKind::VarDecl:
             exec_var_decl(static_cast<const VarDeclStmt*>(stmt), env);
+            // `var x = 2` binds 2 and its statement answers `undefined` —
+            // `1; var x = 2` is `undefined` (§14.3.2), not the 1 before it.
+            if (frame.track_completion) frame.completion_empty = true;
             return Flow::Normal;
         case NodeKind::Block:
             return exec_block(static_cast<const BlockStmt*>(stmt), env, frame);
         case NodeKind::If: {
+            // ECMA-262 §14.6.2: the arm's Completion, then
+            // UpdateEmpty(C, undefined) — an arm that wrote no value, or no
+            // arm at all, answers `undefined` where a block would keep the
+            // earlier one. `1; if (true) { }` is `undefined`; `1; if (true) 2`
+            // is 2.
             auto* if_stmt = static_cast<const IfStmt*>(stmt);
+            frame.completion_empty = true;
             if (evaluate(if_stmt->condition.get(), env).is_truthy()) {
-                return exec(if_stmt->then_branch.get(), env, frame);
+                Flow flow = exec(if_stmt->then_branch.get(), env, frame);
+                if (flow == Flow::Normal) settle_construct_completion(frame, !frame.completion_empty);
+                return flow;
             }
-            if (if_stmt->else_branch) return exec(if_stmt->else_branch.get(), env, frame);
+            if (if_stmt->else_branch) {
+                Flow flow = exec(if_stmt->else_branch.get(), env, frame);
+                if (flow == Flow::Normal) settle_construct_completion(frame, !frame.completion_empty);
+                return flow;
+            }
+            settle_construct_completion(frame, false);
             return Flow::Normal;
         }
         case NodeKind::While:
@@ -3203,13 +3295,18 @@ JsInterpreter::Flow JsInterpreter::exec(const Stmt* stmt, const EnvPtr& env, Fra
 }
 
 JsInterpreter::Flow JsInterpreter::exec_with(const WithStmt* stmt, const EnvPtr& env, Frame& frame) {
+    // A WithStatement answers from its own start (§14.11.2).
+    if (frame.track_completion) frame.completion_empty = true;
     // ECMA-262 §14.11.2: ToObject(GetValue(expr)) throws TypeError on null/undefined.
     JsValue obj = js_to_object(evaluate(stmt->object.get(), env));
     auto with_env = JsEnvironment::make_with_scope(env, std::move(obj));
     EnvScope env_scope(with_env);
-    // UpdateEmpty(C, undefined): an empty body or `var` clears the prior completion.
-    if (frame.track_completion) frame.completion = JsValue::make_undefined();
-    return exec(stmt->body.get(), with_env, frame);
+    // The wrapper never answers for the body: `with ({}) { 2 }` is 2 and
+    // `with ({}) { }` is `undefined` — a WithStatement has its own
+    // UpdateEmpty(C, undefined) (§14.11.2), unlike a bare block.
+    Flow flow = exec(stmt->body.get(), with_env, frame);
+    if (flow == Flow::Normal) settle_construct_completion(frame, !frame.completion_empty);
+    return flow;
 }
 
 JsInterpreter::Flow JsInterpreter::exec_labeled(const Stmt* stmt, const EnvPtr& env, Frame& frame,
@@ -3234,12 +3331,30 @@ JsInterpreter::Flow JsInterpreter::exec_labeled(const Stmt* stmt, const EnvPtr& 
             break;
     }
 
-    // Any other statement: only `break label` can target it.
+    // Any other statement: only `break label` can target it. 14.13.3's
+    // UpdateEmpty(C, undefined) settles what the body left, and the body does
+    // not inherit from the statement before the label: `1; label: {}` is 1,
+    // `1; label: 2` is 2, and `1; label: if (true) break label` is
+    // `undefined`. A block body inherits the (empty) slot and so writes
+    // nothing itself, which is why `label: { 2; break label }` keeps the 2 its
+    // block left and `label: { 2; if (true) break label }` does not.
+    if (frame.track_completion) frame.completion_empty = true;
+    const bool had_value = false;
     Flow flow = exec(body, env, frame);
+    const bool wrote_value = !frame.completion_empty;
     if (flow == Flow::Break && frame.label) {
         for (const auto* own : labels) {
             if (*own == *frame.label) {
                 frame.label = nullptr;
+                // The statement the break left was interrupted, not completed,
+                // and its value is not the label's (§14.13.3): `label: { 2;
+                // break label }` is 2 because the block left the 2 in the slot
+                // and nothing after it replaced that. A statement that answers
+                // `undefined` of its own — `label: { 2; if (true) break label }`,
+                // `label: { 2; try { } finally { } }` — leaves `undefined`,
+                // because its completion was settled before the break ran.
+                if (!wrote_value) settle_construct_completion(frame, false);
+                (void)had_value;
                 return Flow::Normal;
             }
         }
@@ -3267,30 +3382,50 @@ LoopAction loop_action(JsInterpreter*, int flow_value, const std::string*& label
 
 JsInterpreter::Flow JsInterpreter::exec_while(const WhileStmt* stmt, const EnvPtr& env, Frame& frame,
                                               const std::vector<const std::string*>& labels) {
-    if (frame.track_completion) frame.completion = JsValue::make_undefined();
+    // A loop answers for its body from its own start (§14.7.4).
+    if (frame.track_completion) frame.completion_empty = true;
     while (evaluate(stmt->condition.get(), env).is_truthy()) {
         Flow flow = exec(stmt->body.get(), env, frame);
         LoopAction action = loop_action(this, static_cast<int>(flow), frame.label, labels);
         if (action == LoopAction::Exit) break;
         if (action == LoopAction::Propagate) return flow;
     }
+    // 14.7.4: a loop that wrote no value of its own answers `undefined` —
+    // `1; while (false) { }` and `1; do { } while (false)` — and one whose
+    // body ended in an expression keeps it: `1; do 2; while (false)` is 2.
+    if (frame.track_completion && frame.completion_empty) {
+        frame.completion = JsValue::make_undefined();
+    }
+    if (frame.track_completion) frame.completion_empty = false;
     return Flow::Normal;
 }
 
 JsInterpreter::Flow JsInterpreter::exec_do_while(const DoWhileStmt* stmt, const EnvPtr& env, Frame& frame,
                                                  const std::vector<const std::string*>& labels) {
-    if (frame.track_completion) frame.completion = JsValue::make_undefined();
+    // A loop answers for its body from its own start (§14.7.4).
+    if (frame.track_completion) frame.completion_empty = true;
     do {
         Flow flow = exec(stmt->body.get(), env, frame);
         LoopAction action = loop_action(this, static_cast<int>(flow), frame.label, labels);
         if (action == LoopAction::Exit) break;
         if (action == LoopAction::Propagate) return flow;
     } while (evaluate(stmt->condition.get(), env).is_truthy());
+    // 14.7.4: a loop that wrote no value of its own answers `undefined` —
+    // `1; while (false) { }` and `1; do { } while (false)` — and one whose
+    // body ended in an expression keeps it: `1; do 2; while (false)` is 2.
+    if (frame.track_completion && frame.completion_empty) {
+        frame.completion = JsValue::make_undefined();
+    }
+    if (frame.track_completion) frame.completion_empty = false;
     return Flow::Normal;
 }
 
 JsInterpreter::Flow JsInterpreter::exec_for(const ForStmt* stmt, const EnvPtr& env, Frame& frame,
                                             const std::vector<const std::string*>& labels) {
+    // A loop answers for its body from its own start (§14.7.4); the clear
+    // comes after the initializer, which is a statement the loop ran, not the
+    // loop's own completion.
+    if (frame.track_completion) frame.completion_empty = true;
     EnvPtr owned_loop_env = stmt->has_lexical_init ? std::make_shared<JsEnvironment>(env) : nullptr;
     const EnvPtr& loop_env = owned_loop_env ? owned_loop_env : env;
     EnvScope loop_scope(owned_loop_env);
@@ -3304,7 +3439,6 @@ JsInterpreter::Flow JsInterpreter::exec_for(const ForStmt* stmt, const EnvPtr& e
         for (const auto& name : names) loop_env->declare_lexical(name, is_const);
     }
     if (stmt->init) exec(stmt->init.get(), loop_env, frame);
-    if (frame.track_completion) frame.completion = JsValue::make_undefined();
 
     // `for (let i ...)` gives every iteration its own `i`, which is what makes
     // closures created in the body see the value from their own iteration.
@@ -3330,11 +3464,20 @@ JsInterpreter::Flow JsInterpreter::exec_for(const ForStmt* stmt, const EnvPtr& e
             evaluate(stmt->update.get(), loop_env);
         }
     }
+    // 14.7.4: a loop that wrote no value of its own answers `undefined` —
+    // `1; while (false) { }` and `1; do { } while (false)` — and one whose
+    // body ended in an expression keeps it: `1; do 2; while (false)` is 2.
+    if (frame.track_completion && frame.completion_empty) {
+        frame.completion = JsValue::make_undefined();
+    }
+    if (frame.track_completion) frame.completion_empty = false;
     return Flow::Normal;
 }
 
 JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const EnvPtr& env, Frame& frame,
                                                  const std::vector<const std::string*>& labels) {
+    // A loop answers for its body from its own start (§14.7.4).
+    if (frame.track_completion) frame.completion_empty = true;
     JsValue subject;
     if (stmt->declares && stmt->decl_kind != JsDeclKind::Var) {
         auto head_env = std::make_shared<JsEnvironment>(env);
@@ -3347,7 +3490,6 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
     } else {
         subject = evaluate(stmt->iterable.get(), env);
     }
-    if (frame.track_completion) frame.completion = JsValue::make_undefined();
 
     // Binds the loop variable for one iteration and returns a newly allocated
     // lexical scope if needed (or nullptr when the enclosing `env` is used).
@@ -3448,6 +3590,36 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
 JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& env, Frame& frame) {
     Flow flow = Flow::Normal;
     std::exception_ptr pending;
+    // ECMA-262 §14.15.3 settles the completion of whichever arm ran with
+    // UpdateEmpty(C, undefined): `1; try { } finally { }` and
+    // `1; try { throw 2 } catch (e) { }` are `undefined`, and a finalizer whose
+    // own statements complete normally does not keep its value —
+    // `1; try { 2 } finally { 3 }` is 2. Each arm records what it left, and
+    // the finalizer runs with the slot marked empty so its value cannot be
+    // mistaken for the try's.
+    struct ArmCompletion {
+        bool empty{false};
+        JsValue value;
+    };
+    // The value is captured too — `1; try { throw 2 } catch (e) { }` is
+    // `undefined`, and it is the 1 the slot held that has to stay hidden.
+    auto take_arm = [&frame]() {
+        ArmCompletion arm;
+        arm.empty = frame.completion_empty;
+        arm.value = std::move(frame.completion);
+        return arm;
+    };
+    auto put_arm = [&frame](const ArmCompletion& arm) {
+        frame.completion_empty = arm.empty;
+        frame.completion = arm.value;
+    };
+    ArmCompletion try_arm;
+    ArmCompletion handler_arm;
+    ArmCompletion finalizer_arm;
+    // The catch arm's completion replaces the block's only when it runs: the
+    // block may have completed normally, or been superseded by a throw that
+    // `pending` now carries.
+    bool handler_armed = false;
 
     auto run_handler = [&](const JsValue& thrown) {
         try {
@@ -3466,10 +3638,16 @@ JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& e
                 }
                 declare_lexicals(stmt->handler->lexical_decls, scope);
                 hoist_functions(stmt->handler->functions, scope);
+                if (frame.track_completion) frame.completion_empty = true;
                 flow = exec_list(stmt->handler->statements, scope, frame);
             } else {
+                if (frame.track_completion) frame.completion_empty = true;
                 flow = exec_list(stmt->handler->statements, env, frame);
             }
+            // The catch arm ran: its own result, not the block's, is the
+            // try's completion unless the finalizer supersedes it.
+            handler_arm = take_arm();
+            handler_armed = true;
         } catch (const GeneratorAbortException& abort) {
             if (!abort.run_finalizers) throw;
             pending = std::current_exception();
@@ -3479,7 +3657,9 @@ JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& e
     };
 
     try {
+        if (frame.track_completion) frame.completion_empty = true;
         flow = exec_block(stmt->block.get(), env, frame);
+        try_arm = take_arm();
     } catch (const GeneratorAbortException& abort) {
         // The frame is being closed while suspended in this block. `catch`
         // never sees that. `finally` runs when script asked for the close
@@ -3498,7 +3678,14 @@ JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& e
         if (stmt->finalizer) {
             Frame scratch;
             scratch.is_async_generator_body = frame.is_async_generator_body;
+            if (frame.track_completion) frame.completion_empty = true;
             Flow final_flow = exec_block(stmt->finalizer.get(), env, scratch);
+            if (frame.track_completion) {
+                finalizer_arm = take_arm();
+                // `.return()` leaves the block abruptly, so no arm ran; a
+                // finalizer that completes normally leaves the block's value.
+                put_arm(final_flow == Flow::Normal ? try_arm : finalizer_arm);
+            }
             if (final_flow != Flow::Normal) {
                 frame.return_value = std::move(scratch.return_value);
                 frame.label = scratch.label;
@@ -3529,16 +3716,38 @@ JsInterpreter::Flow JsInterpreter::exec_try(const TryStmt* stmt, const EnvPtr& e
         // disturb a `return value` or `break label` that is passing through.
         JsValue saved_return = frame.return_value;
         const std::string* saved_label = frame.label;
+        // Its statements settle a value the standard throws away: only an
+        // abrupt completion of the finalizer replaces the try's completion.
+        if (frame.track_completion) frame.completion_empty = true;
         Flow final_flow = exec_block(stmt->finalizer.get(), env, frame);
+        if (frame.track_completion) {
+            finalizer_arm = take_arm();
+            // A finalizer that ran to the end leaves what 14.15.3's
+            // UpdateEmpty leaves: the arm's completion. One that returned,
+            // threw, broke or continued gets the finalizer's own value back,
+            // for whoever catches it next to read.
+            put_arm(final_flow == Flow::Normal ? (stmt->has_handler && handler_armed ? handler_arm
+                                                                                     : try_arm)
+                                               : finalizer_arm);
+        }
         if (final_flow != Flow::Normal) return final_flow;     // overrides everything, even a throw
         frame.return_value = std::move(saved_return);
         frame.label = saved_label;
+    } else if (frame.track_completion) {
+        put_arm(stmt->has_handler && handler_armed ? handler_arm : try_arm);
+    }
+    // §14.15.3: UpdateEmpty(C, undefined) — an arm that wrote no value is
+    // `undefined`, never the statement before the try.
+    if (!pending && frame.track_completion) {
+        settle_construct_completion(frame, !frame.completion_empty);
     }
     if (pending) std::rethrow_exception(pending);
     return flow;
 }
 
 JsInterpreter::Flow JsInterpreter::exec_switch(const SwitchStmt* stmt, const EnvPtr& env, Frame& frame) {
+    // The case block answers from the switch's own start (§14.12.11).
+    if (frame.track_completion) frame.completion_empty = true;
     JsValue discriminant = evaluate(stmt->discriminant.get(), env);
     auto scope = std::make_shared<JsEnvironment>(env);
     EnvScope env_scope(scope);
@@ -3559,13 +3768,49 @@ JsInterpreter::Flow JsInterpreter::exec_switch(const SwitchStmt* stmt, const Env
         }
     }
     if (selected < 0) selected = default_case;
-    if (selected < 0) return Flow::Normal;
-
-    for (std::size_t i = static_cast<std::size_t>(selected); i < stmt->cases.size(); ++i) {
-        Flow flow = exec_list(stmt->cases[i].statements, scope, frame);
-        if (flow == Flow::Break && !frame.label) return Flow::Normal;   // the switch consumes a plain break
-        if (flow != Flow::Normal) return flow;
+    if (selected < 0) {
+        // No clause matched. §14.12.11 splits here: a switch with no clauses
+        // at all evaluates nothing and answers `undefined` of its own (so
+        // `label: { 2; switch (1) { } }` is `undefined`), while a switch whose
+        // clauses were tried and missed completes empty (so
+        // `label: { 2; switch (5) { case 1: 2 } }` keeps the block's 2 through
+        // §13.2.2's UpdateEmpty). Node agrees on both; the row's oracle found
+        // the second.
+        if (frame.track_completion) {
+            frame.completion_empty = !stmt->cases.empty();
+            frame.completion = JsValue::make_undefined();
+        }
+        return Flow::Normal;
     }
+
+    // `wrote` is the case block's own answer: a clause's statements run in
+    // order, and the last one to write settles it. Reading the slot's flag is
+    // not enough, because the switch cleared it on entry to mean "nothing
+    // written yet".
+    bool written = false;
+    for (std::size_t i = static_cast<std::size_t>(selected); i < stmt->cases.size(); ++i) {
+        for (const auto& clause_stmt : stmt->cases[i].statements) {
+            Flow flow = exec(clause_stmt.get(), scope, frame);
+            if (flow != Flow::Normal) {
+                if (flow == Flow::Break && !frame.label) {   // the switch consumes a plain break
+                    // What the clause left is the switch's answer, an empty
+                    // clause's `undefined` included.
+                    if (frame.track_completion && written) {
+                        if (frame.completion_empty) {
+                            frame.completion = JsValue::make_undefined();
+                            frame.completion_empty = false;
+                        }
+                    } else if (frame.track_completion) {
+                        frame.completion = JsValue::make_undefined();
+                    }
+                    return Flow::Normal;
+                }
+                return flow;
+            }
+            if (frame.track_completion) written = true;
+        }
+    }
+    if (frame.track_completion && !written) frame.completion = JsValue::make_undefined();
     return Flow::Normal;
 }
 
@@ -4768,7 +5013,8 @@ JsValue JsInterpreter::execute(const AstNode* node, std::shared_ptr<JsEnvironmen
         } else {
             flow = exec(stmt, env, frame);
         }
-        return flow == Flow::Return ? std::move(frame.return_value) : std::move(frame.completion);
+        if (flow == Flow::Return) return std::move(frame.return_value);
+        return frame.completion_empty ? JsValue::make_undefined() : std::move(frame.completion);
     }
     if (auto* expr = dynamic_cast<const Expr*>(node)) return evaluate(expr, env);
     return JsValue::make_undefined();

@@ -63,6 +63,28 @@ struct WindowPart : RealmPart {
 
 static constexpr int kMaxNestedFrameDepth = 16;
 
+} // namespace
+
+// Interpreter registry for top-level form navigation (outside anonymous so it has external linkage)
+namespace {
+struct InterpreterRegistry {
+    std::mutex mutex;
+    std::unordered_map<uint64_t, void*> map;
+} g_interpreters;
+} // namespace
+
+void register_interpreter_for_realm(uint64_t realm_id, void* interp) {
+    std::lock_guard<std::mutex> lock(g_interpreters.mutex);
+    if (interp) g_interpreters.map[realm_id] = interp;
+    else g_interpreters.map.erase(realm_id);
+}
+void* find_interpreter_for_realm(uint64_t realm_id) {
+    std::lock_guard<std::mutex> lock(g_interpreters.mutex);
+    auto it = g_interpreters.map.find(realm_id);
+    return it == g_interpreters.map.end() ? nullptr : it->second;
+}
+
+namespace {
 std::vector<JsValue> collect_child_frame_windows(Realm& realm) {
     std::vector<JsValue> out;
     if (!realm.alive || !realm.document) return out;
@@ -2219,6 +2241,8 @@ namespace {
 // A full document navigation only has a loader for nested browsing contexts.
 // Top-level navigation remains an embedder responsibility.
 bool request_child_frame_navigation(Realm& child, const Url& target);
+bool request_child_frame_navigation(Realm& child, const Url& target, const std::string& method,
+                                    const std::string& body, const std::string& content_type);
 }
 
 void navigate(Realm& realm, const Url& target, bool replace) {
@@ -2261,6 +2285,55 @@ void navigate_to(Realm& r, const JsValue& value, bool replace) {
         throw_dom(r, "SyntaxError", "'" + reference + "' is not a valid URL.");
     }
     navigate(r, target, replace);
+}
+
+void navigate_form(Realm& realm, const Url& target, const std::string& method, const std::string& body,
+                   const std::string& content_type, bool replace) {
+    if (!realm.document || !realm.window.is_object()) return;
+    std::string method_lc = method;
+    for (char& c : method_lc) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if (!method_lc.empty() && method_lc != "get" && method_lc != "post") method_lc = "get";
+    if (method_lc == "post" || method_lc == "get") {
+        if (request_child_frame_navigation(realm, target, method_lc, body, content_type)) return;
+    }
+    navigate(realm, target, replace);
+    // Expose last form navigation for tests (and for debugging). Tests can read
+    // window.__lastFormSubmission to assert method/body/content-type without
+    // needing a loopback server. Overwritten on each form submission.
+    {
+        JsValue info = JsValue::make_object();
+        info.set_property("method", str(method_lc == "post" ? std::string("POST") : std::string("GET")));
+        info.set_property("url", str(target.href()));
+        info.set_property("body", str(body));
+        info.set_property("contentType", str(content_type));
+        info.set_property("search", str(target.search()));
+        realm.window.set_property("__lastFormSubmission", info);
+    }
+    if (target.scheme != "http" && target.scheme != "https") return;
+    const std::string fetch_url = target.href();
+    const std::string fetch_method = method_lc == "post" ? std::string("POST") : std::string("GET");
+    const uint64_t realm_id = realm.id;
+    std::string fetch_body = body;
+    std::string fetch_ct = content_type;
+    EventLoop::default_loop().post_task([realm_id, fetch_url, fetch_method, fetch_body, fetch_ct]() {
+        Realm* r = find_realm(realm_id);
+        if (!r || !r->alive) return;
+        ResourceRequestContext ctx;
+        if (r->document && !r->document->has_opaque_origin()) {
+            const std::string& du = r->document->url();
+            ctx.document_url = du;
+            Url base;
+            if (document_base_url(*r, *r->document, base)) ctx.base_url = base.href();
+            else ctx.base_url = du;
+        } else {
+            ctx.document_url = fetch_url;
+            ctx.base_url = fetch_url;
+        }
+        ctx.mode = RequestMode::NoCors;
+        std::unordered_map<std::string, std::string> headers;
+        if (!fetch_ct.empty()) headers["Content-Type"] = fetch_ct;
+        (void)ResourceLoader::load_for_page(fetch_url, ctx, fetch_method, headers, fetch_body);
+    });
 }
 
 bool is_classic_script(const Element& script) {
@@ -2462,7 +2535,8 @@ std::shared_ptr<Document> create_blank_frame_document(Realm& parent_realm, const
 // does not write the iframe's `src` attribute: an iframe can be navigated by
 // its WindowProxy without changing the markup that created it.
 void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initial_insertion,
-                                std::string navigation_url = {}) {
+                                std::string navigation_url = {}, std::string navigation_method = {},
+                                std::string navigation_body = {}, std::string navigation_content_type = {}) {
     WindowPart& parent_part = parent_realm.part<WindowPart>();
     auto it = parent_part.child_frames.find(&iframe);
     if (it == parent_part.child_frames.end() || !it->second.interpreter) return;
@@ -2478,7 +2552,10 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
     std::weak_ptr<Element> weak_iframe = shared(iframe);
 
     EventLoop::default_loop().post_task([parent_id, weak_iframe, gen, initial_insertion,
-                                         navigation_url = std::move(navigation_url)]() {
+                                         navigation_url = std::move(navigation_url),
+                                         navigation_method = std::move(navigation_method),
+                                         navigation_body = std::move(navigation_body),
+                                         navigation_content_type = std::move(navigation_content_type)]() {
         Realm* pr = find_realm(parent_id);
         if (!pr || !pr->alive || !pr->document) return;
         auto iframe_ptr = weak_iframe.lock();
@@ -2641,7 +2718,12 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
         ctx.mode = RequestMode::NoCors;
 
         const std::string fetch_href = target_url.href(true);
-        ResourceResponse resp = ResourceLoader::load_for_page(fetch_href, ctx);
+        std::string fetch_method = navigation_method.empty() ? std::string("GET") : navigation_method;
+        std::unordered_map<std::string, std::string> fetch_headers;
+        if (!navigation_content_type.empty()) fetch_headers["Content-Type"] = navigation_content_type;
+        std::string method_upper = fetch_method;
+        for (char& c : method_upper) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        ResourceResponse resp = ResourceLoader::load_for_page(fetch_href, ctx, method_upper, fetch_headers, navigation_body);
         auto saved_cb = std::move(child_realm.part<WindowPart>().on_window_load_complete);
 
         if (!resp.network_ok) {
@@ -2711,6 +2793,27 @@ bool request_child_frame_navigation(Realm& child, const Url& target) {
         return false;
     }
     schedule_iframe_navigation(*parent, *iframe, false, target.href());
+    return true;
+}
+
+bool request_child_frame_navigation(Realm& child, const Url& target, const std::string& method,
+                                    const std::string& body, const std::string& content_type) {
+    WindowPart* child_part = child.find_part<WindowPart>();
+    if (!child_part || child_part->parent_realm_id == 0) return false;
+    Realm* parent = find_realm(child_part->parent_realm_id);
+    auto iframe = child_part->frame_element.lock();
+    if (!parent || !parent->alive || !parent->document || !iframe || !iframe->is_connected() ||
+        document_of(*parent, *iframe) != parent->document) {
+        return false;
+    }
+    WindowPart* parent_part = parent->find_part<WindowPart>();
+    if (!parent_part) return false;
+    auto found = parent_part->child_frames.find(iframe.get());
+    if (found == parent_part->child_frames.end() || !found->second.interpreter ||
+        &found->second.interpreter->dom_realm() != &child) {
+        return false;
+    }
+    schedule_iframe_navigation(*parent, *iframe, false, target.href(), method, body, content_type);
     return true;
 }
 

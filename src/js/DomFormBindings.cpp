@@ -7,6 +7,7 @@
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/JsBuiltins.hpp"
+#include "litebird/net/UrlParser.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -555,6 +556,85 @@ void reset_form(Realm& realm, Element& form) {
     for (const auto& control : forms::form_controls(form)) forms::reset_control(*control);
 }
 
+namespace {
+std::string submit_method(Element& form, Element* submitter) {
+    auto normalize = [](const std::string& raw) -> std::string {
+        std::string v = ascii_lower(strip_ascii_space(raw));
+        if (v == "get" || v == "post" || v == "dialog") return v;
+        return "";
+    };
+    if (submitter) {
+        const std::string* a = submitter->attribute("formmethod");
+        if (a) {
+            std::string n = normalize(*a);
+            if (!n.empty()) return n;
+            // present but invalid -> get per spec
+            if (!strip_ascii_space(*a).empty()) return "get";
+        }
+    }
+    const std::string* a = form.attribute("method");
+    if (!a) return "get";
+    std::string n = normalize(*a);
+    if (n == "post" || n == "dialog") return n;
+    return "get";
+}
+std::string submit_enctype(Element& form, Element* submitter) {
+    auto normalize = [](const std::string& raw) -> std::string {
+        std::string v = ascii_lower(strip_ascii_space(raw));
+        if (v == "application/x-www-form-urlencoded" || v == "multipart/form-data" || v == "text/plain") return v;
+        return "";
+    };
+    if (submitter) {
+        const std::string* a = submitter->attribute("formenctype");
+        if (a) {
+            std::string n = normalize(*a);
+            if (!n.empty()) return n;
+        }
+    }
+    const std::string* a = form.attribute("enctype");
+    if (!a) return "application/x-www-form-urlencoded";
+    std::string n = normalize(*a);
+    return n.empty() ? "application/x-www-form-urlencoded" : n;
+}
+std::string submit_action(Realm& realm, Element& form, Element* submitter) {
+    if (submitter) {
+        const std::string* a = submitter->attribute("formaction");
+        if (a) {
+            if (a->empty()) {
+                auto doc = document_of(realm, form);
+                return doc ? doc->url() : std::string("about:blank");
+            }
+            return resolve_url(realm, *submitter, *a);
+        }
+    }
+    return action_url(realm, form, "action");
+}
+JsValue build_form_data_for_submit(Realm& realm, Element& form, Element* submitter) {
+    auto state = std::make_shared<FormDataState>();
+    JsValue object = realm.make("FormData", state, nullptr);
+    for (const auto& e : forms::entry_list(form, submitter)) {
+        if (e.is_file) {
+            state->entries.emplace_back(e.name, make_file(realm, "", "", "application/octet-stream"));
+        } else {
+            state->entries.emplace_back(e.name, str(e.value));
+        }
+    }
+    JsValue ev = make_event(realm, "FormDataEvent", "formdata", true, false, {{"formData", object}});
+    dispatch(realm, wrap(realm, form), ev, true);
+    return object;
+}
+std::string text_plain_body(const std::vector<std::pair<std::string, std::string>>& pairs) {
+    std::string out;
+    for (const auto& p : pairs) {
+        out += p.first;
+        out += "=";
+        out += p.second;
+        out += "\r\n";
+    }
+    return out;
+}
+} // namespace
+
 void submit_form(Realm& realm, Element& form, Element* submitter, bool validate) {
     auto keep = shared(form);
     std::shared_ptr<Element> keep_submitter = submitter ? shared(*submitter) : nullptr;
@@ -572,8 +652,95 @@ void submit_form(Realm& realm, Element& form, Element* submitter, bool validate)
     }
     JsValue event = make_event(realm, "SubmitEvent", "submit", true, true,
                                {{"submitter", submitter ? wrap(realm, *submitter) : null()}});
-    dispatch(realm, wrap(realm, form), event, true);
-    // A submission that was not cancelled would load another page.
+    const bool not_cancelled = dispatch(realm, wrap(realm, form), event, true);
+    if (!not_cancelled) return;
+    const std::string method = submit_method(form, submitter);
+    if (method == "dialog") {
+        // Find nearest ancestor <dialog> and close it with returnValue.
+        // Minimal: dispatch close on dialog if present; no navigation.
+        Element* at = form.parent() ? static_cast<Element*>(form.parent().get()) : nullptr;
+        while (at) {
+            if (!at->is_foreign() && at->tag_name() == "dialog") {
+                std::string return_value;
+                if (submitter) {
+                    const std::string* v = submitter->attribute("value");
+                    if (v) return_value = *v;
+                }
+                // Set returnValue property if the dialog has a wrapper.
+                JsValue dlg_obj = wrap(realm, *at);
+                if (dlg_obj.is_object()) {
+                    // The dialog's returnValue is a string property on the element wrapper.
+                    // We set it via the element's attribute for visibility, but also as a JS property.
+                    // The native dialog implementation (if any) would use a slot; we fall back to attribute.
+                    at->set_attribute("returnvalue", return_value);
+                    // Also set JS property if exotic holds it (best effort).
+                    dlg_obj.set_property("returnValue", str(return_value));
+                }
+                fire(realm, *at, "close", false, false);
+                break;
+            }
+            auto parent = at->parent();
+            at = parent && parent->is_element() ? static_cast<Element*>(parent.get()) : nullptr;
+        }
+        return;
+    }
+    const std::string action = submit_action(realm, form, submitter);
+    // Build FormData (fires formdata event, allowing script mutation).
+    JsValue form_data = build_form_data_for_submit(realm, form, submitter);
+    FormDataState* fd_state = state_of<FormDataState>(form_data);
+    if (!fd_state) return;
+    // Convert FormData entries to string pairs for urlencoded / text/plain.
+    auto to_pairs = [&]() -> std::vector<std::pair<std::string, std::string>> {
+        std::vector<std::pair<std::string, std::string>> pairs;
+        pairs.reserve(fd_state->entries.size());
+        for (const auto& e : fd_state->entries) {
+            std::string value_str;
+            if (is_blob(e.second)) {
+                std::string fn = file_name(e.second);
+                // For urlencoded/text the File's value is its filename (empty for placeholder).
+                value_str = fn;
+                // The placeholder file we create for an empty input has empty name; keep empty.
+            } else {
+                value_str = to_str(e.second);
+            }
+            pairs.emplace_back(e.first, value_str);
+        }
+        return pairs;
+    };
+    if (method == "get") {
+        Url target;
+        if (!parse_url(realm, form, action, target)) return;
+        std::vector<std::pair<std::string, std::string>> pairs = to_pairs();
+        std::string query = serialize_urlencoded(pairs);
+        target.query = query;
+        target.has_query = !query.empty();
+        navigate_form(realm, target, "get", "", "");
+        return;
+    }
+    // POST
+    const std::string enctype = submit_enctype(form, submitter);
+    Url target;
+    if (!parse_url(realm, form, action, target)) return;
+    if (enctype == "multipart/form-data") {
+        std::string body, ct;
+        // Reuse the existing multipart serializer (handles Files correctly).
+        if (!form_data_body_init(form_data, body, ct)) return;
+        navigate_form(realm, target, "post", body, ct);
+        return;
+    }
+    if (enctype == "text/plain") {
+        std::vector<std::pair<std::string, std::string>> pairs = to_pairs();
+        std::string body = text_plain_body(pairs);
+        navigate_form(realm, target, "post", body, "text/plain");
+        return;
+    }
+    // default: application/x-www-form-urlencoded
+    {
+        std::vector<std::pair<std::string, std::string>> pairs = to_pairs();
+        std::string body = serialize_urlencoded(pairs);
+        navigate_form(realm, target, "post", body, "application/x-www-form-urlencoded");
+        return;
+    }
 }
 
 // ---------------------------------------------------------------------------

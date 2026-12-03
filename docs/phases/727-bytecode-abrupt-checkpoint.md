@@ -38,6 +38,9 @@ also checks GC of an otherwise unreachable thrown object. The focused engine
 suite checks host exception values and global visibility, nested scopes,
 compiler refusals, native exceptions and collection while a throw is pending.
 `make -j2 all test` passes **750 engine suites and 114 cross-origin checks**.
+The focused ASan/UBSan suite, general/JS/DOM/URL/XML conformance, tree/XML
+differential checks and serial fuzz pass. WPT has 9570/9824 passing, with
+254 listed failures and none unexpected.
 
 ## Still open
 

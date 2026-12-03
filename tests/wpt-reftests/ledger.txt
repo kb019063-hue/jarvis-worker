@@ -159,9 +159,6 @@ css-color/deprecated-sameas-021.html -> css-color/deprecated-sameas-Canvas-ref.h
 css-color/deprecated-sameas-022.html -> css-color/deprecated-sameas-ButtonBorder-ref.html
 css-color/deprecated-sameas-023.html -> css-color/deprecated-sameas-CanvasText-ref.html
 css-color/filters-under-will-change-opacity.html -> css-color/composited-filters-under-opacity-ref.html
-css-color/hsl-009.html -> css-color/hsl-009-ref.html
-css-color/hsl-010.html -> css-color/hsl-010-ref.html
-css-color/hsl-011.html -> css-color/hsl-011-ref.html
 css-color/hsl-clamp-negative-saturation.html -> css-color/hsl-clamp-negative-saturation-ref.html
 css-color/hsla-clamp-negative-saturation.html -> css-color/hsla-clamp-negative-saturation-ref.html
 css-color/oklab-l-almost-1.html -> css-color/oklab-l-almost-1-ref.html

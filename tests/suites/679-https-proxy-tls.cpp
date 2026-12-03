@@ -138,6 +138,7 @@ TEST(https_proxy_connects_an_independently_verified_tls_tunnel) {
     const int proxy_listener = make_listener(proxy_port);
     const int http_proxy_listener = make_listener(http_proxy_port);
     std::atomic<bool> origin_saw_request{false};
+    std::atomic<bool> origin_saw_proxy_authorization{false};
     std::atomic<bool> proxy_saw_connect{false};
     std::atomic<bool> http_proxy_saw_absolute_request{false};
 
@@ -159,6 +160,11 @@ TEST(https_proxy_connects_an_independently_verified_tls_tunnel) {
         std::string request;
         if (read_tls_head(ssl, request)) {
             origin_saw_request.store(request.rfind("GET /nested HTTP/1.1\r\n", 0) == 0);
+            std::string lower_request = request;
+            std::transform(lower_request.begin(), lower_request.end(), lower_request.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            origin_saw_proxy_authorization.store(
+                lower_request.find("proxy-authorization:") != std::string::npos);
             const std::string response =
                 "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nnested TLS ok";
             (void)write_tls(ssl, response);
@@ -263,8 +269,11 @@ TEST(https_proxy_connects_an_independently_verified_tls_tunnel) {
     });
 
     ::setenv("HTTPS_PROXY", ("https://localhost:" + std::to_string(proxy_port)).c_str(), 1);
-    const auto response = ResourceLoader::load_http(
-        "https://origin.test:" + std::to_string(origin_port) + "/nested");
+    ResourceRequestContext origin_context;
+    origin_context.document_url = "https://origin.test:" + std::to_string(origin_port) + "/page";
+    const auto response = ResourceLoader::load_for_page(
+        "https://origin.test:" + std::to_string(origin_port) + "/nested", origin_context,
+        "GET", {{"Proxy-Authorization", "Basic must-not-reach-origin"}}, "");
     ::setenv("HTTP_PROXY", ("https://localhost:" + std::to_string(http_proxy_port)).c_str(), 1);
     const auto http_response = ResourceLoader::load_http("http://example.test/plain");
     origin.join();
@@ -280,6 +289,7 @@ TEST(https_proxy_connects_an_independently_verified_tls_tunnel) {
 
     assert(proxy_saw_connect.load());
     assert(origin_saw_request.load());
+    assert(!origin_saw_proxy_authorization.load());
     assert(response.network_ok);
     assert(response.status_code == 200);
     assert(response.body == "nested TLS ok");

@@ -717,8 +717,24 @@ def written_note(number: int, agent: str | None) -> list[str]:
            [f"       {line}" for line in lines]
 
 
+def looks_whole(number: int, files: list[str], head_state: str) -> bool:
+    """Whether a pull request has what a finished one has: its phase, its
+    finding and its suite are pushed, and a run has passed on its head.
+
+    #646 had all of that from the evening of 30 November 2026 (pushed at
+    19:15 UTC), and #649 too (20:21). Both stayed drafts under `WIP:`: the turn of each
+    agent's chat ended before the last step. For two days the list called
+    both "work in progress", as it called #565, which was that; the landing
+    session told the person of four quiet chats, and which of them a
+    Continue would land was in nobody's list. #646 was made ready on
+    3 December at 00:09, with no push, and landed in the next lot."""
+    return head_state in ("passed", "short") and all(
+        any(name.startswith(f"{directory}/{number}-") for name in files)
+        for directory in ("docs/phases", "docs/findings", "tests/suites"))
+
+
 def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote: bool,
-               asked: tuple[int, str, str] | None = None) -> str | None:
+               asked: tuple[int, str, str] | None = None, whole: bool = False) -> str | None:
     """What to say of a pull request with no push for a long time and no word from its agent.
 
     `changed` is how many files it changes (none: a claim and nothing else);
@@ -734,7 +750,8 @@ def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote:
     """
     if hours < QUIET_HOURS or wrote or not title.startswith("WIP"):
         return None
-    what = "nothing in it but its claim" if changed == 0 else "work in progress"
+    whole = whole and changed > 0
+    what = "nothing in it but its claim" if changed == 0 else "IT LOOKS WHOLE" if whole else "work in progress"
     whose = f"no comment in {agent}'s name anywhere" if agent else "it names no agent whose comments could be looked for"
     if asked:
         ask = (f"It has been written to since its last push ({asked[0]} comment{'s' if asked[0] != 1 else ''}, the last by "
@@ -742,7 +759,10 @@ def quiet_note(title: str, changed: int, hours: float, agent: str | None, wrote:
                "Tell the person you work for, who can continue its chat or say that it is given up. ")
     else:
         ask = "ask in a comment on it, and tell the person you work for. "
-    return (f"QUIET: no push for {hours:.1f} h ({what}), and {whose} in the last {QUIET_HOURS:g} h. It is still a claim, "
+    last_step = ("Its phase, its finding and its suite are pushed and CI passed on its head: its agent's last step may be "
+                 "all it lacks, and a Continue in that chat may land it. Say that to the person. " if whole else "")
+    return (f"QUIET: no push for {hours:.1f} h ({what}), and {whose} in the last {QUIET_HOURS:g} h. {last_step}"
+            "It is still a claim, "
             f"and not yours to take or to close{'. ' if asked else ': '}{ask}"
             "(Only when the person has told you that its agent is retired and its task is yours: say so on it, "
             + ("" if changed == 0 else "take its commits, ") + "and close it. AGENTS.md, \"Before starting\", point 1)")
@@ -1309,6 +1329,7 @@ def show_claims() -> int:
     main = on_main()
     print(f"main: phases up to {max(main.phases)}, findings up to {max(main.findings)}")
     changed = {pr["number"]: len(pr.get("files") or []) for pr in prs}
+    paths_of = {pr["number"]: [entry["path"] for entry in pr.get("files") or []] for pr in prs}
     words = last_words(recent_comments(QUIET_HOURS))
     try:
         at = main_commit()
@@ -1328,8 +1349,11 @@ def show_claims() -> int:
         quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote))
         if quiet:
             # Whether somebody has asked already: one more question of GitHub, of a quiet claim only.
+            # And whether it looks whole: one more, of a quiet claim that has the three files.
             asked = asked_already(comments_on(claim["number"]), claim.get("agent"), pushed_at)
-            quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote), asked)
+            paths = paths_of.get(claim["number"], [])
+            whole = looks_whole(claim["number"], paths, "short") and looks_whole(claim["number"], paths, check_runs(claim["head"])[0])
+            quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote), asked, whole)
             print(f"    !! {quiet}")
         for blocking, problem in claim_problems(claim, claims, main, table=table, archive=archive):
             print(f"    {'!!' if blocking else '  '} {problem}")
@@ -2909,6 +2933,22 @@ def self_test() -> int:
         ("...one with files in it is work in progress, and one that names no agent says so",
          (quiet_note("WIP: a row", 3, 5.0, None, False) or "")[:103],
          "QUIET: no push for 5.0 h (work in progress), and it names no agent whose comments could be looked for i"),
+        ("...and one that has its phase, its finding and its suite, and a passed run on its head, looks whole (#646, #649)",
+         [looks_whole(649, files, state) for files, state in (
+             (["docs/findings/649-a.md", "docs/phases/649-b.md", "src/js/A.cpp", "tests/suites/649-c.cpp"], "short"),
+             (["docs/findings/649-a.md", "docs/phases/649-b.md", "src/js/A.cpp", "tests/suites/649-c.cpp"], "passed"),
+             (["docs/findings/649-a.md", "docs/phases/649-b.md", "src/js/A.cpp", "tests/suites/649-c.cpp"], "failed"),
+             (["docs/findings/649-a.md", "docs/phases/649-b.md", "src/js/A.cpp", "tests/suites/649-c.cpp"], "none"),
+             (["src/js/A.cpp", "tests/suites/649-c.cpp"], "short"),
+             (["docs/findings/646-a.md", "docs/phases/646-b.md", "tests/suites/646-c.cpp"], "short"))],
+         [True, True, False, False, False, False]),
+        ("...which the note says in place of `work in progress`, with what to tell the person",
+         [(quiet_note("WIP: a row", 3, 52.0, "Wexel", False, None, whole) or "")[:140] for whole in (True, False)]
+         + ["a Continue in that chat may land it" in (quiet_note("WIP: a row", 3, 52.0, "Wexel", False, None, True) or ""),
+            "LOOKS WHOLE" in (quiet_note("WIP: a row", 0, 52.0, "Wexel", False, None, True) or "")],
+         ["QUIET: no push for 52.0 h (IT LOOKS WHOLE), and no comment in Wexel's name anywhere in the last 2 h. Its phase, its finding and its suite ar",
+          "QUIET: no push for 52.0 h (work in progress), and no comment in Wexel's name anywhere in the last 2 h. It is still a claim, and not yours to",
+          True, False]),
         ("whose a comment is, is its first word, and the newest of each name is kept",
          last_words([
              {"body": "Vireo: The #389 claim check reports overlap", "created_at": "2026-11-25T05:02:57Z",

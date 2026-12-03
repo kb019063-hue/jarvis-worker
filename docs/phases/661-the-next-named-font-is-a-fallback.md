@@ -133,10 +133,61 @@ differential / pixel gates also completed on that same engine:
 | `python3 tests/font/661-check-list-render.py --binary build/litebird` | **12/12**, final fixtures; same-script saved base **1/12** |
 
 Logs are ignored `build/661-gate-*.log`, `661-suite-current.log`,
-`661-asan-suite.log` and `661-render-*.log`. Isolated fuzz and controlled
-cost measurements remain pending. Full local `make asan`, `make asan-unit`
-and `make deep` are prohibited; full sanitizer/deep CI remains required
-before landing.
+`661-asan-suite.log` and `661-render-*.log`.
+
+`make -j1 fuzz` completed **alone**, successfully (`build/661-fuzz.log`):
+400 parser mutations; 400 layout/render/image runs; 1,927 XML round-trip
+inputs and 600 XML mutations; 2,400 JPEG/GIF/WebP/SVG cases; 5,009 color
+inputs; Brotli's 53 valid, 49 bomb-cap, 6 invalid and 2,000 mutations.
+**Zero findings/crashes.** The first three use the sanitizer CLI; stock make
+media/color/Brotli helpers use the normal build. Bounded mutation evidence
+is not proof of input safety. The focused own-suite range/list/cache cases
+run under ASan/UBSan too.
+
+Full local `make asan`, `make asan-unit` and `make deep` are prohibited;
+full sanitizer/deep CI remains required before landing.
+
+## Controlled whole-process cost
+
+Measured **alone**, engine `e8291f5` vs saved base `5532856`, using harness
+`9a2f58a` and the existing Phase 652 native monotonic-clock/`wait4` helper.
+One warmup, then **11 rotating repetitions** per binary/workload, with an
+identical copy of base as a noise control. Both scripts include complete
+process startup, font loading, layout, glyph rasterization and PNG output;
+these are not isolated hash-table or font-matching microbenchmarks.
+
+```sh
+python3 tests/font/661-measure-list-cost.py --before build/litebird-before-661 --after build/litebird
+python3 tests/font/652-measure-font-cost.py --before build/litebird-before-661 --after build/litebird
+```
+
+Logs: `661-cost-list.log`, `661-cost-system.log` in ignored build storage.
+Each workload renders 200 text blocks. Unchanged cases require exact RGBA
+parity across all three binaries; the named-fallback case **must change**
+from base's incorrect installed fallback to the requested named fonts.
+
+| Workload | Base ms / peak RSS KiB | Copy of base | Current |
+| --- | ---: | ---: | ---: |
+| Named list, first covers all | 42.935 / 26,012 | 41.628 / 26,184 | 44.148 / 26,016 |
+| Named fallback (intentionally different output) | 42.414 / 26,012 | 43.026 / 26,072 | 46.677 / 26,024 |
+| System font | 44.918 / 26,020 | 44.403 / 26,084 | 45.017 / 26,016 |
+| Ahem SFNT | 39.345 / 26,004 | 38.673 / 25,944 | 38.171 / 25,884 |
+| Ahem WOFF (current only) | — | — | 35.049 / 25,852 |
+
+Unchanged first-list/system/SFNT times are **+2.8% / +0.2% / −3.0%** vs
+base, with identical-base control **−3.0% / −1.1% / −1.7%**. These small
+whole-process differences do not establish a speed gain. Corrected named
+fallback is **+10.1%** on this workload, which now loads/uses three requested
+fonts and paints different glyphs; it must not be sold as identical work.
+No meaningful RSS change is claimed from these small-page measurements.
+The structured key is larger than the former 64-bit key and private lists
+are now retained for ordinary multi-family requests: those are real memory
+costs, not eliminated by flat RSS here. The 4,096-glyph and eight-loaded-face
+caps are unchanged; long-lived list-resolution storage remains unbounded
+as documented in the follow-up.
+
+Binary **16,336,112 → 16,336,928 bytes**, **+816 bytes** (~0.005%). No
+production code changed after the measured implementation.
 Generated binaries/dependencies/logs stay under ignored build paths. No
 scoreboard expectations, floors, metrics or README suite count are changed.
 

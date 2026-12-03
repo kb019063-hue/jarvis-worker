@@ -27,10 +27,10 @@ agree. The oracle is a diagnostic, not a CI check that expects a broken
 answer: it returns nonzero for any difference.
 
 Validation: `make -j2 asan-suite
-SUITE=tests/suites/676-offcanvas-sharp-rect-shadow.cpp` passed on the pre-merge
-in-canvas suite; after merging Phase 677 the off-canvas suite also passes
-normally. Before the merge, forcing the clip into the capture instead of output
-made that earlier suite fail at the shadow pixel. Local `make test` passed 699 suites
+SUITE=tests/suites/676-offcanvas-sharp-rect-shadow.cpp` passed on the merged
+off-canvas suite. Before the merge, forcing the clip into the capture instead
+of output made an earlier in-canvas suite fail at the shadow pixel. After the
+merge, local `make test` passed 718 suites
 and 114 cross-origin checks; tree conformance 1973/1973, JS 1153/1158, DOM
 678/678, URL 1188/1188, XML 1718/1718, WPT 9570/9824 with no unlisted
 failures. Differential trees, differential XML, fuzz, render conformance,

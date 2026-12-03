@@ -86,5 +86,5 @@ between `<b>a</b><span> </span><i>b</i>`, where the space already sits in its ow
 ## Files
 
 `src/layout/LayoutTree.cpp`, `tests/suites/698-a-space-between-inline-siblings-is-kept.cpp`,
-`docs/tasks/a-whitespace-only-text-node-between-inline-siblings-is-dropped.md`,
+`docs/tasks/698-a-whitespace-only-text-node-between-inline-siblings-is-dropped.md`,
 `docs/findings/698-the-space-was-dropped-by-the-block-that-held-it.md`, `AGENTS.md`

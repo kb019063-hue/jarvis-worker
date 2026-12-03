@@ -1,4 +1,4 @@
-// Phase 688, finding 688: fetch network errors reject with TypeError, Response.type is basic/cors.
+// Phase 694, finding 694: fetch network errors reject with TypeError, Response.type is basic/cors.
 //
 // tools/fuzz/fuzz_network.py measures fetch('/case') against a hostile server that
 // answers GARBAGE or a truncated body: the rejection must be TypeError("Network

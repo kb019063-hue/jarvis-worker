@@ -3,6 +3,7 @@
 #include "litebird/dom/Selector.hpp"
 #include <cctype>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace litebird {
@@ -141,6 +142,99 @@ void register_layer_name(std::vector<std::string>& layers, const std::string& na
 }
 
 } // namespace
+
+bool css_keyword_value_is_valid(std::string_view property, std::string_view value) {
+    using Keywords = std::unordered_set<std::string_view>;
+    static const std::unordered_map<std::string_view, Keywords> s_keyword_values = [] {
+        std::unordered_map<std::string_view, Keywords> values;
+        const auto add = [&](std::string_view name, std::initializer_list<std::string_view> keywords) {
+            values.emplace(name, Keywords(keywords.begin(), keywords.end()));
+        };
+        add("outline-style", {"none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge",
+                               "inset", "outset", "auto"});
+        add("display", {"block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "none",
+                         "contents", "table", "inline-table", "table-row", "table-cell", "table-row-group",
+                         "table-header-group", "table-footer-group", "table-column", "table-column-group",
+                         "table-caption", "list-item", "flow-root", "run-in", "ruby"});
+        add("position", {"static", "relative", "absolute", "fixed", "sticky"});
+        add("visibility", {"visible", "hidden", "collapse"});
+        add("float", {"left", "right", "none", "inline-start", "inline-end"});
+        add("clear", {"left", "right", "both", "none", "inline-start", "inline-end"});
+        add("box-sizing", {"content-box", "border-box"});
+        const Keywords overflow = {"visible", "hidden", "scroll", "auto", "clip"};
+        values.emplace("overflow-x", overflow);
+        values.emplace("overflow-y", overflow);
+        add("flex-direction", {"row", "row-reverse", "column", "column-reverse"});
+        add("flex-wrap", {"nowrap", "wrap", "wrap-reverse"});
+        add("list-style-position", {"inside", "outside"});
+        add("text-align", {"left", "right", "center", "justify", "start", "end", "match-parent", "-webkit-center"});
+        add("font-style", {"normal", "italic", "oblique"});
+        add("text-transform", {"none", "capitalize", "uppercase", "lowercase", "full-width"});
+        add("table-layout", {"auto", "fixed"});
+        add("border-collapse", {"separate", "collapse"});
+        add("empty-cells", {"show", "hide"});
+        add("caption-side", {"top", "bottom", "block-start", "block-end", "inline-start", "inline-end"});
+        add("writing-mode", {"horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr",
+                              "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"});
+        add("direction", {"ltr", "rtl"});
+        add("unicode-bidi", {"normal", "embed", "isolate", "bidi-override", "isolate-override", "plaintext"});
+        add("mix-blend-mode", {"normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge",
+                                "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue",
+                                "saturation", "color", "luminosity", "plus-lighter"});
+        add("isolation", {"auto", "isolate"});
+        add("object-fit", {"fill", "contain", "cover", "none", "scale-down"});
+        add("white-space", {"normal", "pre", "nowrap", "pre-wrap", "pre-line", "break-spaces"});
+        add("word-break", {"normal", "break-all", "keep-all", "break-word"});
+        add("overflow-wrap", {"normal", "break-word", "anywhere"});
+        add("hyphens", {"none", "manual", "auto"});
+        add("vertical-align", {"baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom"});
+        add("pointer-events", {"auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted",
+                                "fill", "stroke", "all", "bounding-box"});
+        add("user-select", {"auto", "text", "none", "contain", "all"});
+        add("resize", {"none", "both", "horizontal", "vertical", "block", "inline"});
+        add("list-style-type", {"none", "disc", "circle", "square", "decimal", "decimal-leading-zero", "lower-roman",
+                                 "upper-roman", "lower-alpha", "upper-alpha", "lower-latin", "upper-latin", "lower-greek",
+                                 "georgian", "armenian", "disclosure-open", "disclosure-closed"});
+        add("background-repeat", {"repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round"});
+        add("background-attachment", {"scroll", "fixed", "local"});
+        add("background-clip", {"border-box", "padding-box", "content-box", "text"});
+        add("background-origin", {"border-box", "padding-box", "content-box"});
+        add("appearance", {"none", "auto", "button", "textfield", "menulist", "checkbox", "radio", "searchfield",
+                            "textarea", "listbox"});
+        add("touch-action", {"auto", "none", "manipulation", "pan-x", "pan-y", "pan-left", "pan-right", "pan-up",
+                             "pan-down", "pinch-zoom"});
+        add("scroll-behavior", {"auto", "smooth"});
+        add("image-rendering", {"auto", "smooth", "high-quality", "crisp-edges", "pixelated"});
+        add("justify-content", {"normal", "flex-start", "flex-end", "center", "space-between", "space-around",
+                                "space-evenly", "stretch", "start", "end", "left", "right"});
+        add("align-items", {"normal", "stretch", "flex-start", "flex-end", "center", "baseline", "start", "end",
+                            "self-start", "self-end"});
+        add("align-self", {"auto", "normal", "stretch", "flex-start", "flex-end", "center", "baseline", "start", "end",
+                           "self-start", "self-end"});
+        add("align-content", {"normal", "flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly",
+                              "stretch", "start", "end", "baseline"});
+        add("justify-items", {"normal", "stretch", "start", "end", "center", "left", "right", "baseline", "self-start",
+                              "self-end"});
+        add("cursor", {"auto", "default", "none", "context-menu", "help", "pointer", "progress", "wait", "cell", "crosshair",
+                       "text", "vertical-text", "alias", "copy", "move", "no-drop", "not-allowed", "grab", "grabbing",
+                       "e-resize", "n-resize", "ne-resize", "nw-resize", "s-resize", "se-resize", "sw-resize", "w-resize",
+                       "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "col-resize", "row-resize", "all-scroll",
+                       "zoom-in", "zoom-out"});
+        return values;
+    }();
+
+    const std::string name = ascii_lower(css_trim_view(property));
+    const auto found = s_keyword_values.find(name);
+    if (found == s_keyword_values.end()) return true;
+
+    const std::string lower = ascii_lower(css_trim_view(value));
+    if (lower.empty()) return false;
+    if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
+        return true;
+    }
+    if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+    return found->second.count(lower) != 0;
+}
 
 CssParser::CssParser(std::string_view css) : m_css(css) {}
 
@@ -307,6 +401,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all"
     };
     if (!supported_props.count(prop)) return false;
+    if (!css_keyword_value_is_valid(prop, val)) return false;
 
     if (prop == "display") {
         // Strip !important if present
@@ -631,7 +726,7 @@ Rule CssParser::parse_rule() {
             break;
         }
         Declaration d = parse_declaration();
-        if (!d.property.empty()) {
+        if (!d.property.empty() && css_keyword_value_is_valid(d.property, d.value)) {
             rule.declarations.push_back(std::move(d));
         }
     }
@@ -1524,7 +1619,7 @@ KeyframesRule CssParser::parse_keyframes() {
                     break;
                 }
                 Declaration d = parse_declaration();
-                if (!d.property.empty()) {
+                if (!d.property.empty() && css_keyword_value_is_valid(d.property, d.value)) {
                     kf.declarations.push_back(std::move(d));
                 }
             }

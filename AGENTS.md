@@ -620,6 +620,7 @@ was when the last watch ended.
 | | | | |
 | **`FormData` bodies reach the wire as `multipart/form-data` since Phase 488** ([task](docs/tasks/formdata-bodies-reach-the-wire-as-multipart-form-data-since.md)) | | | |
 | | | | |
+| **Form submission — GET/POST navigation, file upload, `multipart/form-data`, downloads since Phase 673** ([task](docs/tasks/form-submission.md)) | `src/js/DomFormBindings.cpp`, `src/js/DomWindowBindings.cpp`, `include/litebird/js/DomBindings.hpp`, `src/js/JsInterpreter.cpp` | [`docs/phases/673-form-submission-navigation.md`](docs/phases/673-form-submission-navigation.md) |  |
 | **General ES-module semantics and transferable messaging remain open.** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) | | | |
 | | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |

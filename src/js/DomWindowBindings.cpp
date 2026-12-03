@@ -2296,10 +2296,27 @@ void navigate_form(Realm& realm, const Url& target, const std::string& method, c
     if (method_lc == "post" || method_lc == "get") {
         if (request_child_frame_navigation(realm, target, method_lc, body, content_type)) return;
     }
-    navigate(realm, target, replace);
-    // Expose last form navigation for tests (and for debugging). Tests can read
-    // window.__lastFormSubmission to assert method/body/content-type without
-    // needing a loopback server. Overwritten on each form submission.
+    // Top-level history update (navigate() only handles same-document fragments for top-level)
+    {
+        const std::string old_url = realm.document->url();
+        Url current;
+        if (!Url::parse(old_url, nullptr, current)) return;
+        const std::string new_url = target.href();
+        if (new_url != current.href()) {
+            WindowPart& part = realm.part<WindowPart>();
+            if (part.history.empty()) part.history.push_back({old_url, null()});
+            if (replace) part.history[part.history_index] = {new_url, null()};
+            else {
+                part.history.resize(part.history_index + 1);
+                part.history.push_back({new_url, null()});
+                part.history_index = part.history.size() - 1;
+            }
+            realm.document->set_url(new_url);
+            Realm* r = &realm;
+            EventLoop::default_loop().post_task([r, old_url, new_url]() { fire_history_events(*r, null(), true, old_url, new_url); });
+        }
+    }
+    // Expose last form navigation for tests
     {
         JsValue info = JsValue::make_object();
         info.set_property("method", str(method_lc == "post" ? std::string("POST") : std::string("GET")));

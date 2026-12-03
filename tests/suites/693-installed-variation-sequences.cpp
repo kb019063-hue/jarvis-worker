@@ -12,7 +12,8 @@ TEST(installed_variation_fallback_preserves_order_and_owned_faces) {
     fr.clear_webfonts();fr.set_fallbacks({});
     // Deterministic primary fixture, without adding a production test API.
     // These returned objects are non-const members; the cast is test-only.
-    auto* primary=const_cast<TrueTypeFont*>(fr.face_for('X',400));require(primary!=nullptr);require(primary->load_memory(plain));
+    auto* primary=const_cast<TrueTypeFont*>(fr.face_for('X',400));
+    require(primary || !fr.has_truetype_font());if(primary)require(primary->load_memory(plain));
     const std::string pair="X\xef\xb8\x8f",families="Plain693,Trap693";
     auto path_for=[&](const std::string& label){return "tests/font/"+oracle.get_property("fonts").get_property(label).get_property("path").to_string();};
     auto cases=oracle.get_property("cases");
@@ -46,6 +47,7 @@ TEST(installed_variation_fallback_preserves_order_and_owned_faces) {
     // Primary sequence support beats all discovered faces, even when an
     // earlier named family supports the base. A missing primary sequence
     // must not block later installed support. Preserve italic synthesis.
+    if(primary){
     require(primary->load_memory(variant));fr.set_fallbacks({path_for("default")});
     auto g=fr.shape_text(pair,20,400,"Plain693",true);require(g.size()==1);require(g[0].face==primary);require(!g[0].face_owner);require(g[0].shear);equal(g[0].advance,40);
     require(primary->load_memory(plain));fr.set_fallbacks({path_for("default")});
@@ -56,6 +58,8 @@ TEST(installed_variation_fallback_preserves_order_and_owned_faces) {
         g=fr.shape_text(pair,20,700,"Plain693",false);require(g.size()==1 && g[0].face==bold_primary);equal(g[0].advance,40);
         g=fr.shape_text(pair,20,400,"Plain693",false);require(g.size()==1 && g[0].face!=bold_primary);equal(g[0].advance,60);
     }
+    }
+    // Installed fixtures still run on hosts without any primary system font.
     // Already-loaded nominal coverage is not enough for the next sequence.
     fr.set_fallbacks({path_for("second"),path_for("variant")});
     require(fr.face_for(0xe004,400)!=nullptr);

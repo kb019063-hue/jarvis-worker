@@ -610,9 +610,12 @@ def _jsonable(value):
     return value
 
 
-def save_artifact(name: str, index: int, resp: bytes, verdict: dict) -> Path:
+def save_artifact(name: str, index: int, resp, verdict: dict) -> Path:
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    (ARTIFACTS / f"{index:04d}-{name}.response.bin").write_bytes(resp)
+    # A part-list fixture (a drip, an informational-then-final response) is
+    # written with the same separator the requests file uses.
+    data = (b"\r\n===PART===\r\n".join(resp) if isinstance(resp, list) else resp)
+    (ARTIFACTS / f"{index:04d}-{name}.response.bin").write_bytes(data)
     (ARTIFACTS / f"{index:04d}-{name}.verdict.json").write_text(
         json.dumps(_jsonable({k: v for k, v in verdict.items() if k != "requests"}), indent=1))
     (ARTIFACTS / f"{index:04d}-{name}.requests.bin").write_bytes(

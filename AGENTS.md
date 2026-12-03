@@ -776,6 +776,6 @@ was when the last watch ended.
 | | | | |
 | **A fetch network error rejects with the engine's own string, not a TypeError** ([task](docs/tasks/688-fetch-network-error-is-a-bare-string.md)) | `src/net/Fetch.cpp` | | |
 | | | | |
-| **An informational response is treated as the final one, in fetch and sync XHR** ([task](docs/tasks/688-informational-responses-are-treated-as-final.md)) | `src/net/ResourceLoader.cpp` | | |
+| ~~**An informational response is treated as the final one, in fetch and sync XHR**~~ **Done in Phase 696** ([phase](docs/phases/696-informational-responses-precede-the-final-one.md)) ([task](docs/tasks/688-informational-responses-are-treated-as-final.md)) | | | |
 | | | | |
 | **The network fuzzer is not yet a make target or a sanitizer-run part** ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | `Makefile`, `.github/workflows/ci.yml` | | |

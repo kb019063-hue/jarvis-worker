@@ -398,6 +398,10 @@ constexpr std::size_t kMaxIdleConnectionsPerKey = 4;
 constexpr std::size_t kMaxTotalIdleConnections = 32;
 constexpr int kDefaultKeepAliveTimeoutSeconds = 30;
 constexpr int kMaxKeepAliveTimeoutSeconds = 60;
+// RFC 9110 §15: a run of 1xx responses precedes the final response on the
+// same connection. The bomb guard on that run is this count; the connection's
+// 16 MiB wire cap (total_wire_bytes) guards its bytes.
+constexpr int kMaxInformationalResponses = 10;
 
 struct HttpConnection {
     bool is_tls{false};
@@ -4382,7 +4386,20 @@ ResourceResponse ResourceLoader::load_http_single_hop(
     bool bodyless_status = false;
     const bool allow_stale_retry = is_idempotent_http_method(req_method);
 
-    for (int attempt = 0; attempt < 2; ++attempt) {
+    // RFC 9110 §15: an informational (1xx) response precedes the final
+    // response on the same connection and is not the answer. `carried_head`
+    // holds the bytes beyond an informational response's framing — the
+    // beginning of the next head — and the connection stays open across the
+    // rounds. The two attempts stay the stale-connection retry; the
+    // informational rounds ride on top of the bound.
+    std::string carried_head;
+    bool awaiting_final = false;
+    int informational_responses_seen = 0;
+    std::size_t total_wire_bytes = 0;
+    bool final_response_read = false;
+    HttpConnection conn;
+    bool conn_open = false;
+    for (int attempt = 0; attempt < 2 + kMaxInformationalResponses + 1; ++attempt) {
         resp.status_code = 0;
         resp.status_text.clear();
         resp.content_type.clear();
@@ -4393,36 +4410,77 @@ ResourceResponse ResourceLoader::load_http_single_hop(
         resp.error_message.clear();
         body_part.clear();
 
-        HttpConnection conn;
-        const bool from_pool = (attempt == 0) && http_connection_pool().acquire(pool_key, conn);
-        if (!from_pool) {
-            if (!dial_connection(conn, resp)) {
+        // An informational round reuses the connection the 1xx arrived on:
+        // nothing is dialled and nothing is sent, because the request went
+        // out with the head that was answered. The carried bytes can be
+        // empty — the 1xx head may end exactly at the buffer's end with the
+        // final response still in flight — so this flag, not the buffer,
+        // says the round is a continuation.
+        const bool carrying = awaiting_final;
+        bool from_pool = false;
+        if (!carrying) {
+            if (!conn_open) {
+                from_pool = (attempt == 0) && http_connection_pool().acquire(pool_key, conn);
+                if (!from_pool) {
+                    if (!dial_connection(conn, resp)) {
+                        return resp;
+                    }
+                }
+                conn_open = true;
+            }
+            if (!send_all(conn)) {
+                close_http_connection(conn, false);
+                conn_open = false;
+                if (from_pool && allow_stale_retry) continue;
+                resp.error_message = use_tls ? "Failed to write HTTPS request" : "Failed to send HTTP request";
                 return resp;
             }
-        }
-
-        if (!send_all(conn)) {
-            close_http_connection(conn, false);
-            if (from_pool && allow_stale_retry) continue;
-            resp.error_message = use_tls ? "Failed to write HTTPS request" : "Failed to send HTTP request";
-            return resp;
+            total_wire_bytes = 0;
         }
 
         std::string raw_head;
-        std::size_t total_wire_bytes = 0;
+        if (carrying) raw_head = std::move(carried_head);
         std::size_t header_end = std::string::npos;
         std::size_t header_separator_size = 4;
         bool retry_stale = false;
 
         while (true) {
+            // The search runs before the read: an informational response's
+            // leftover bytes can already hold the whole next head, and a
+            // server that closes after its last part would otherwise turn
+            // that complete head into "missing header terminator".
+            header_end = raw_head.find("\r\n\r\n");
+            header_separator_size = 4;
+            if (header_end == std::string::npos) {
+                header_end = raw_head.find("\n\n");
+                header_separator_size = 2;
+            }
+            if (header_end != std::string::npos) {
+                if (header_end + header_separator_size > MaxHttpHeaderBytes) {
+                    close_http_connection(conn, false);
+                    conn_open = false;
+                    resp.error_message = proto_label + " response headers exceed 64 KiB size limit";
+                    return resp;
+                }
+                break;
+            }
+            if (raw_head.size() > MaxHttpHeaderBytes) {
+                close_http_connection(conn, false);
+                conn_open = false;
+                resp.error_message = proto_label + " response headers exceed 64 KiB size limit";
+                return resp;
+            }
+
             const ReadStatus st = read_some(conn, raw_head, total_wire_bytes);
             if (st == ReadStatus::Oversized) {
                 close_http_connection(conn, false);
+                conn_open = false;
                 resp.error_message = proto_label + " response exceeds 16 MiB size limit";
                 return resp;
             }
             if (st == ReadStatus::Error) {
                 close_http_connection(conn, false);
+                conn_open = false;
                 if (from_pool && allow_stale_retry && total_wire_bytes == 0) {
                     retry_stale = true;
                     break;
@@ -4432,34 +4490,28 @@ ResourceResponse ResourceLoader::load_http_single_hop(
             }
             if (st == ReadStatus::Eof) {
                 close_http_connection(conn, false);
+                conn_open = false;
                 if (raw_head.empty()) {
                     if (from_pool && allow_stale_retry) {
                         retry_stale = true;
                         break;
                     }
-                    resp.error_message = "Empty HTTP response";
+                    // A connection that ends after informational responses
+                    // never answered: the run ended without a final response.
+                    resp.error_message = informational_responses_seen > 0
+                        ? "Missing final HTTP response"
+                        : "Empty HTTP response";
                     return resp;
                 }
                 resp.error_message = "Malformed HTTP response: missing header terminator";
                 return resp;
             }
-
-            header_end = raw_head.find("\r\n\r\n");
-            header_separator_size = 4;
-            if (header_end == std::string::npos) {
-                header_end = raw_head.find("\n\n");
-                header_separator_size = 2;
-            }
-            if ((header_end == std::string::npos && raw_head.size() > MaxHttpHeaderBytes) ||
-                (header_end != std::string::npos && header_end + header_separator_size > MaxHttpHeaderBytes)) {
-                close_http_connection(conn, false);
-                resp.error_message = proto_label + " response headers exceed 64 KiB size limit";
-                return resp;
-            }
-            if (header_end != std::string::npos) break;
         }
 
-        if (retry_stale) continue;
+        if (retry_stale) {
+            conn_open = false;
+            continue;
+        }
 
         const std::size_t header_total_bytes = header_end + header_separator_size;
         const std::string header_part = raw_head.substr(0, header_end);
@@ -4583,6 +4635,75 @@ ResourceResponse ResourceLoader::load_http_single_hop(
                 }
                 has_content_length = true;
             }
+        }
+
+        if (resp.status_code >= 100 && resp.status_code < 200) {
+            // RFC 9110 §15: an informational response precedes the final one
+            // and says nothing about the request's answer. Consume what it
+            // frames and discard it; the bytes beyond its framing begin the
+            // next response head on this same connection.
+            if (is_chunked) {
+                IncrementalChunkDecoder chunk_decoder;
+                std::size_t parse_pos = 0;
+                while (true) {
+                    if (!chunk_decoder.feed(wire_body, parse_pos, MaxHttpResponseBytes, MaxHttpHeaderBytes)) {
+                        close_http_connection(conn, false);
+                        conn_open = false;
+                        resp.error_message = "Malformed or oversized HTTP chunked response body";
+                        return resp;
+                    }
+                    if (chunk_decoder.state == IncrementalChunkDecoder::State::Done) {
+                        wire_body.erase(0, parse_pos);
+                        break;
+                    }
+                    if (parse_pos >= 4096) {
+                        wire_body.erase(0, parse_pos);
+                        parse_pos = 0;
+                    }
+                    const ReadStatus st = read_some(conn, wire_body, total_wire_bytes);
+                    if (st == ReadStatus::Oversized) {
+                        close_http_connection(conn, false);
+                        conn_open = false;
+                        resp.error_message = proto_label + " response exceeds 16 MiB size limit";
+                        return resp;
+                    }
+                    if (st == ReadStatus::Eof || st == ReadStatus::Error) {
+                        close_http_connection(conn, false);
+                        conn_open = false;
+                        resp.error_message = "Malformed or oversized HTTP chunked response body";
+                        return resp;
+                    }
+                }
+            } else if (has_content_length) {
+                while (wire_body.size() < declared_size) {
+                    const ReadStatus st = read_some(conn, wire_body, total_wire_bytes);
+                    if (st == ReadStatus::Oversized) {
+                        close_http_connection(conn, false);
+                        conn_open = false;
+                        resp.error_message = proto_label + " response exceeds 16 MiB size limit";
+                        return resp;
+                    }
+                    if (st == ReadStatus::Eof || st == ReadStatus::Error) {
+                        close_http_connection(conn, false);
+                        conn_open = false;
+                        resp.error_message = (st == ReadStatus::Eof)
+                            ? "Truncated HTTP response body"
+                            : (use_tls ? "Failed while reading HTTPS response" : "Failed while reading HTTP response");
+                        return resp;
+                    }
+                }
+                wire_body.erase(0, std::min(declared_size, wire_body.size()));
+            }
+            // A bodyless 1xx frames nothing: wire_body already holds the
+            // bytes behind its header terminator.
+            if (++informational_responses_seen > kMaxInformationalResponses) {
+                close_http_connection(conn, false);
+                resp.error_message = "Too many HTTP informational responses";
+                return resp;
+            }
+            carried_head = std::move(wire_body);
+            awaiting_final = true;
+            continue;
         }
 
         if (bodyless_status) {
@@ -4725,7 +4846,17 @@ ResourceResponse ResourceLoader::load_http_single_hop(
         } else {
             close_http_connection(conn, /*graceful_tls_shutdown=*/true);
         }
+        final_response_read = true;
         break;
+    }
+
+    // Unreachable while the informational cap and the attempt bound hold: the
+    // eleventh informational response refuses above, and one stale retry plus
+    // ten informational rounds plus the final response fit the bound. Kept so
+    // a future edit cannot fall out of the loop with a response never read.
+    if (!final_response_read) {
+        resp.error_message = "Missing final HTTP response";
+        return resp;
     }
 
     if (!bodyless_status && !body_part.empty()) {

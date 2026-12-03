@@ -1,5 +1,7 @@
 #include "litebird/render/Av1TileEntropyDecoder.hpp"
 
+#include <algorithm>
+
 namespace litebird {
 
 bool Av1TileEntropyDecoder::reset(std::span<const uint8_t> tile_data,
@@ -9,7 +11,7 @@ bool Av1TileEntropyDecoder::reset(std::span<const uint8_t> tile_data,
     finished_ = false;
     has_consumed_symbols_ = false;
     has_decoded_block_prefix_ = false;
-    has_decoded_dc_coefficient_ = false;
+    has_decoded_txb_ = false;
     block_skip_ = 0;
     txb_skip_present_ = false;
     txb_all_zero_ = 0;
@@ -196,66 +198,172 @@ Av1TileEntropyDecoder::PrefixStatus Av1TileEntropyDecoder::decode_4x4_intra_bloc
 }
 
 Av1TileEntropyDecoder::CoefficientStatus
-Av1TileEntropyDecoder::decode_4x4_luma_dc_coefficient(int32_t& coefficient) {
-    if (!valid_ || finished_ || !has_decoded_block_prefix_ ||
-        has_decoded_dc_coefficient_) {
+Av1TileEntropyDecoder::decode_4x4_luma_txb(std::array<int32_t, 16>& coefficients) {
+    if (!valid_ || finished_ || !has_decoded_block_prefix_ || has_decoded_txb_) {
         return CoefficientStatus::InvalidState;
     }
-    has_decoded_dc_coefficient_ = true;
+    has_decoded_txb_ = true;
 
+    coefficients.fill(0);
     if (block_skip_ != 0 || (txb_skip_present_ && txb_all_zero_ != 0)) {
-        coefficient = 0;
         return CoefficientStatus::AllZero;
     }
     if (!txb_skip_present_) return CoefficientStatus::InvalidState;
+
+    // A lossless 4x4 luma transform is TX_4X4 with the DCT_DCT (2D) scan:
+    // scan index to raster position, as in the spec's Default_Scan_4x4.
+    static constexpr std::array<uint8_t, 16> kScan4x4 = {
+        0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15};
+
+    // get_lower_levels_ctx_2d/get_br_ctx* neighbor grid: a coefficient's
+    // context draws on decoded levels to its right and below only, so reverse
+    // scan order keeps every lookup in already-decoded territory.
+    std::array<uint8_t, 16> levels{};
+    const auto level_at = [&levels](int row, int col) -> unsigned {
+        if (row < 0 || row > 3 || col < 0 || col > 3) return 0;
+        return levels[static_cast<std::size_t>(row * 4 + col)];
+    };
 
     uint8_t eob_symbol = 0;
     if (!read_cdf(cdfs_.eob_pt_16_luma_2d(), eob_symbol)) {
         return CoefficientStatus::InvalidState;
     }
-    if (eob_symbol != 0) {
-        // This slice only decodes EOB=1 (the DC coefficient at scan index 0).
-        // The EOB symbol has already advanced the range decoder; do not permit
-        // callers to mistake the remaining AC syntax for a tile exit.
-        valid_ = false;
-        return CoefficientStatus::Unsupported;
-    }
-
-    uint8_t base_symbol = 0;
-    if (!read_cdf(cdfs_.coeff_base_eob_4x4_luma(0), base_symbol)) {
-        return CoefficientStatus::InvalidState;
-    }
-    uint32_t level = static_cast<uint32_t>(base_symbol) + 1u;
-
-    // For EOB at the DC position, get_br_ctx_eob() is context 0. The base
-    // alphabet represents levels 1..3; larger magnitudes continue in groups
-    // of BR_CDF_SIZE - 1 (three) with symbol 3 as the continuation marker.
-    if (level > 2u) {
-        constexpr unsigned kBrSymbols = 4;
-        constexpr unsigned kCoeffBaseRange = 4u * (kBrSymbols - 1u);
-        for (unsigned consumed = 0; consumed < kCoeffBaseRange;
-             consumed += kBrSymbols - 1u) {
-            uint8_t br_symbol = 0;
-            if (!read_cdf(cdfs_.coeff_br_4x4_luma_dc(), br_symbol)) {
-                return CoefficientStatus::InvalidState;
-            }
-            level += br_symbol;
-            if (br_symbol < kBrSymbols - 1u) break;
+    // eobPt = symbol + 1 selects groups starting at 1, 2, 3, 5, 9; groups 3+
+    // carry extra bits, the first as a symbol and the rest as literal bits.
+    const unsigned eob_pt = static_cast<unsigned>(eob_symbol) + 1u;
+    unsigned eob = eob_pt < 2u ? eob_pt : (1u << (eob_pt - 2u)) + 1u;
+    if (eob_pt >= 3u) {
+        const unsigned top_shift = eob_pt - 3u;
+        uint8_t extra_symbol = 0;
+        if (!read_cdf(cdfs_.eob_extra_4x4_luma(top_shift), extra_symbol)) {
+            return CoefficientStatus::InvalidState;
+        }
+        if (extra_symbol != 0) eob += 1u << top_shift;
+        for (unsigned i = 1; i < eob_pt - 2u; ++i) {
+            uint8_t bit = 0;
+            if (!read_bit(bit)) return CoefficientStatus::InvalidState;
+            if (bit != 0) eob += 1u << (eob_pt - 3u - i);
         }
     }
 
-    // AV1 switches to an unsigned exponential-Golomb suffix at this bound.
-    constexpr uint32_t kMaxBaseBrRange = 4u * (4u - 1u) + 2u + 1u;
-    if (level >= kMaxBaseBrRange) {
-        uint32_t golomb = 0;
-        if (!read_coefficient_golomb(golomb)) return CoefficientStatus::InvalidState;
-        level += golomb;
+    const unsigned eob_last = eob - 1u; // scan index of the last nonzero
+    const auto read_br = [this](unsigned br_ctx, unsigned& level) -> bool {
+        // Base-range continuation: four symbols of 0..3, 3 marks the next.
+        for (unsigned consumed = 0; consumed < 12; consumed += 3) {
+            uint8_t br_symbol = 0;
+            if (!read_cdf(cdfs_.coeff_br_4x4_luma(br_ctx), br_symbol)) {
+                return false;
+            }
+            level += br_symbol;
+            if (br_symbol < 3) break;
+        }
+        return true;
+    };
+
+    // The EOB coefficient (scan index eob-1) is nonzero and uses its own
+    // position-bin and base-range contexts.
+    {
+        const unsigned pos = kScan4x4[eob_last];
+        unsigned base_ctx = 0;
+        if (eob_last != 0) {
+            base_ctx = eob_last <= 2u ? 1u : (eob_last <= 4u ? 2u : 3u);
+        }
+        uint8_t base_symbol = 0;
+        if (!read_cdf(cdfs_.coeff_base_eob_4x4_luma(base_ctx), base_symbol)) {
+            return CoefficientStatus::InvalidState;
+        }
+        unsigned level = static_cast<unsigned>(base_symbol) + 1u;
+        if (level > 2u) {
+            const unsigned row = pos >> 2u, col = pos & 3u;
+            const unsigned br_ctx =
+                pos == 0 ? 0u : ((row < 2u && col < 2u) ? 7u : 14u);
+            if (!read_br(br_ctx, level)) return CoefficientStatus::InvalidState;
+        }
+        levels[pos] = static_cast<uint8_t>(level);
     }
 
-    uint8_t sign = 0;
-    if (!read_cdf(cdfs_.dc_sign_luma(0), sign)) return CoefficientStatus::InvalidState;
-    const int32_t signed_level = static_cast<int32_t>(level);
-    coefficient = sign != 0 ? -signed_level : signed_level;
+    if (eob > 1u) {
+        // Positions below the EOB may be zero; their base alphabet is 0..3.
+        for (unsigned c = eob_last; c-- > 1;) {
+            const unsigned pos = kScan4x4[c];
+            const unsigned row = pos >> 2u, col = pos & 3u;
+            // Five neighbors (right, below, below-right, two-right, two-below)
+            // capped at 3 and binned, over the 4x4 nz-map offset.
+            static constexpr std::array<uint8_t, 16> kNzMapOffset4x4 = {
+                0, 1, 6, 6, 1, 6, 6, 21, 6, 6, 21, 21, 6, 21, 21, 21};
+            const unsigned mag =
+                std::min(level_at(static_cast<int>(row), static_cast<int>(col) + 1), 3u) +
+                std::min(level_at(static_cast<int>(row) + 1, static_cast<int>(col)), 3u) +
+                std::min(level_at(static_cast<int>(row) + 1, static_cast<int>(col) + 1), 3u) +
+                std::min(level_at(static_cast<int>(row), static_cast<int>(col) + 2), 3u) +
+                std::min(level_at(static_cast<int>(row) + 2, static_cast<int>(col)), 3u);
+            const unsigned base_ctx =
+                std::min((mag + 1u) >> 1u, 4u) + kNzMapOffset4x4[pos];
+            uint8_t base_symbol = 0;
+            if (!read_cdf(cdfs_.coeff_base_4x4_luma(base_ctx), base_symbol)) {
+                return CoefficientStatus::InvalidState;
+            }
+            unsigned level = base_symbol;
+            if (level > 2u) {
+                const unsigned br_mag =
+                    std::min(level_at(static_cast<int>(row), static_cast<int>(col) + 1), 15u) +
+                    std::min(level_at(static_cast<int>(row) + 1, static_cast<int>(col)), 15u) +
+                    std::min(level_at(static_cast<int>(row) + 1, static_cast<int>(col) + 1), 15u);
+                const unsigned br_ctx =
+                    ((row | col) < 2u ? 7u : 14u) +
+                    std::min((br_mag + 1u) >> 1u, 6u);
+                if (!read_br(br_ctx, level)) {
+                    return CoefficientStatus::InvalidState;
+                }
+            }
+            levels[pos] = static_cast<uint8_t>(level);
+        }
+
+        // The DC base context is 0 for the 2D class; its base-range context
+        // draws on the same three neighbors without the quadrant offset.
+        unsigned level = 0;
+        {
+            uint8_t base_symbol = 0;
+            if (!read_cdf(cdfs_.coeff_base_4x4_luma(0), base_symbol)) {
+                return CoefficientStatus::InvalidState;
+            }
+            level = base_symbol;
+            if (level > 2u) {
+                const unsigned br_mag =
+                    std::min(level_at(0, 1), 15u) + std::min(level_at(1, 0), 15u) +
+                    std::min(level_at(1, 1), 15u);
+                if (!read_br(std::min((br_mag + 1u) >> 1u, 6u), level)) {
+                    return CoefficientStatus::InvalidState;
+                }
+            }
+            levels[0] = static_cast<uint8_t>(level);
+        }
+    }
+
+    // Signs run forward over the decoded range; DC uses its context-selected
+    // alphabet and the exp-Golomb suffix for level 15+ follows each sign.
+    for (unsigned c = 0; c < eob; ++c) {
+        const unsigned pos = kScan4x4[c];
+        unsigned level = levels[pos];
+        if (level == 0) continue;
+        uint8_t sign = 0;
+        if (c == 0) {
+            if (!read_cdf(cdfs_.dc_sign_luma(0), sign)) {
+                return CoefficientStatus::InvalidState;
+            }
+        } else if (!read_bit(sign)) {
+            return CoefficientStatus::InvalidState;
+        }
+        if (level >= 15u) {
+            uint32_t golomb = 0;
+            if (!read_coefficient_golomb(golomb)) {
+                return CoefficientStatus::InvalidState;
+            }
+            level += golomb;
+        }
+        const int32_t signed_level = static_cast<int32_t>(level);
+        coefficients[pos] = sign != 0 ? -signed_level : signed_level;
+    }
     return CoefficientStatus::Decoded;
 }
 

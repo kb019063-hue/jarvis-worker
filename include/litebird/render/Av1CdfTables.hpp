@@ -7,11 +7,13 @@
 namespace litebird {
 
 /// Mutable tile-local copies of the AV1 default CDFs used by the intra-frame
-/// block/mode path and a restricted 4x4 luma DC coefficient path. The values
-/// come from the normative AV1 v1.0.0 Errata 1 §10 tables; each returned span
-/// includes its trailing adaptation counter and can be passed to
+/// block/mode path and the 4x4 luma transform-block coefficient path. The
+/// values come from the normative AV1 v1.0.0 Errata 1 §10 tables; each returned
+/// span includes its trailing adaptation counter and can be passed to
 /// Av1EntropyDecoder::read_symbol(). Use a distinct context for each tile.
-/// Coefficient tables cover q-context 0, 4x4 luma, and the single-DC EOB path.
+/// Coefficient tables cover q-context 0 (base_q_idx <= 20, hence lossless),
+/// txSzCtx 0 (TX_4X4), luma, and every context the 4x4 2D coefficient scan
+/// can reach.
 class Av1CdfContext {
 public:
     /// Create fresh mutable tile-local state from the normative defaults.
@@ -68,10 +70,14 @@ public:
 
     /// q-context 0, luma, 4x4 2D-transform EOB-point alphabet.
     std::span<uint16_t> eob_pt_16_luma_2d();
+    /// EOB-extra context 0..2 (eobPt 3..5) for q-context 0, 4x4 luma.
+    std::span<uint16_t> eob_extra_4x4_luma(unsigned context);
     /// EOB coefficient context 0..3 for q-context 0, 4x4 luma.
     std::span<uint16_t> coeff_base_eob_4x4_luma(unsigned context);
-    /// DC coefficient base-range context 0, q-context 0, 4x4 luma.
-    std::span<uint16_t> coeff_br_4x4_luma_dc();
+    /// Coefficient-base 2D nz-map context 0..25 for q-context 0, 4x4 luma.
+    std::span<uint16_t> coeff_base_4x4_luma(unsigned context);
+    /// Coefficient base-range context 0..20 for q-context 0, 4x4 luma.
+    std::span<uint16_t> coeff_br_4x4_luma(unsigned context);
     /// DC sign context 0..2 for q-context 0, luma.
     std::span<uint16_t> dc_sign_luma(unsigned context);
 
@@ -98,8 +104,10 @@ private:
     std::array<uint16_t, 22 * 3> filter_intra_{};
     std::array<uint16_t, 4 * 5 * 13 * 3> txb_skip_{};
     std::array<uint16_t, 6> eob_pt_16_luma_2d_{};
+    std::array<uint16_t, 3 * 3> eob_extra_4x4_luma_{};
     std::array<uint16_t, 4 * 4> coeff_base_eob_4x4_luma_{};
-    std::array<uint16_t, 5> coeff_br_4x4_luma_dc_{};
+    std::array<uint16_t, 26 * 5> coeff_base_4x4_luma_{};
+    std::array<uint16_t, 21 * 5> coeff_br_4x4_luma_{};
     std::array<uint16_t, 3 * 3> dc_sign_luma_{};
 };
 

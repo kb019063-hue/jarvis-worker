@@ -65,15 +65,23 @@ TEST(av1_default_cdfs_match_normative_tables_and_select_contexts) {
         }
     }
     add_row(cdfs.eob_pt_16_luma_2d());
+    for (unsigned context = 0; context < 3; ++context) {
+        add_row(cdfs.eob_extra_4x4_luma(context));
+    }
     for (unsigned context = 0; context < 4; ++context) {
         add_row(cdfs.coeff_base_eob_4x4_luma(context));
     }
-    add_row(cdfs.coeff_br_4x4_luma_dc());
+    for (unsigned context = 0; context < 26; ++context) {
+        add_row(cdfs.coeff_base_4x4_luma(context));
+    }
+    for (unsigned context = 0; context < 21; ++context) {
+        add_row(cdfs.coeff_br_4x4_luma(context));
+    }
     for (unsigned context = 0; context < 3; ++context) {
         add_row(cdfs.dc_sign_luma(context));
     }
-    assert(value_count == 1980);
-    assert(hash == 0x01c4f90479b4e920ull);
+    assert(value_count == 2219);
+    assert(hash == 0xc55727a1010fbe86ull);
 
     constexpr unsigned kIntraModeContexts[] = {0, 1, 2, 3, 4, 4, 4, 4, 3, 0, 1, 2, 0};
     for (unsigned mode = 0; mode < 13; ++mode) {
@@ -152,11 +160,19 @@ TEST(av1_default_cdfs_match_normative_tables_and_select_contexts) {
     assert(cdfs.txb_skip(4, 0, 0).empty());
     assert(cdfs.eob_pt_16_luma_2d().size() == 6);
     assert(cdfs.eob_pt_16_luma_2d()[0] == 840);
+    assert(cdfs.eob_extra_4x4_luma(0)[0] == 16961);
+    assert(cdfs.eob_extra_4x4_luma(2)[0] == 7621);
+    assert(cdfs.eob_extra_4x4_luma(3).empty());
     assert(cdfs.coeff_base_eob_4x4_luma(0)[0] == 17837);
     assert(cdfs.coeff_base_eob_4x4_luma(3)[0] == 24926);
     assert(cdfs.coeff_base_eob_4x4_luma(4).empty());
-    assert(cdfs.coeff_br_4x4_luma_dc().size() == 5);
-    assert(cdfs.coeff_br_4x4_luma_dc()[0] == 14298);
+    assert(cdfs.coeff_base_4x4_luma(0)[0] == 4034);
+    assert(cdfs.coeff_base_4x4_luma(25)[0] == 2833);
+    assert(cdfs.coeff_base_4x4_luma(26).empty());
+    assert(cdfs.coeff_br_4x4_luma(0).size() == 5);
+    assert(cdfs.coeff_br_4x4_luma(0)[0] == 14298);
+    assert(cdfs.coeff_br_4x4_luma(20)[0] == 3034);
+    assert(cdfs.coeff_br_4x4_luma(21).empty());
     assert(cdfs.dc_sign_luma(0)[0] == 16000);
     assert(cdfs.dc_sign_luma(3).empty());
 }

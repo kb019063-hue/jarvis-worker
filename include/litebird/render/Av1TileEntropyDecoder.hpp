@@ -4,6 +4,7 @@
 #include "litebird/render/Av1Decoder.hpp"
 #include "litebird/render/Av1EntropyDecoder.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -12,9 +13,9 @@ namespace litebird {
 
 /// Tile-bounded bridge between AV1's arithmetic symbol reader and tile-local
 /// default CDF state. It exposes context-selected symbols, one tightly
-/// restricted 4x4 intra-block prefix, and a single-DC coefficient branch; all
-/// other tile parsing, neighbor state, prediction, and reconstruction remain
-/// with the caller.
+/// restricted 4x4 intra-block prefix, and the 4x4 luma transform-block
+/// coefficient path; neighbor state for later blocks, prediction, inverse
+/// transforms, and reconstruction remain with the caller.
 class Av1TileEntropyDecoder {
 public:
     enum class PrefixStatus : uint8_t {
@@ -24,9 +25,8 @@ public:
     };
 
     enum class CoefficientStatus : uint8_t {
-        Decoded,       ///< One signed, quantized DC level was decoded.
+        Decoded,       ///< The transform block's signed, quantized levels were decoded.
         AllZero,       ///< The block or transform unit carries no coefficients.
-        Unsupported,   ///< A multi-position EOB was consumed; reset before reuse.
         InvalidState,  ///< No decoded prefix, failed entropy input, or repeated use.
     };
 
@@ -90,12 +90,14 @@ public:
         const Av1Decoder::FrameHeader& frame,
         Intra4x4BlockPrefix& prefix);
 
-    /// Decode the transform-coefficient syntax after a successful prefix. The
-    /// supported nonzero case is a 4x4 luma transform with EOB at scan index 0;
-    /// the all-zero cases return without consuming more symbols. If the EOB
-    /// token selects more than one coefficient, Unsupported is returned after
-    /// consuming that token and the tile reader is invalidated (reset to reuse).
-    CoefficientStatus decode_4x4_luma_dc_coefficient(int32_t& coefficient);
+    /// Decode the transform-coefficient syntax of one 4x4 luma transform block
+    /// after a successful prefix: the EOB point and its extra bits, then every
+    /// coefficient's base level, base-range (BR) continuations, sign, and any
+    /// exp-Golomb suffix. Coefficients come back in raster order with the DC
+    /// level at [0]; scan positions at or beyond the EOB stay zero. The
+    /// all-zero cases fill zeros and consume nothing. Dequantization, inverse
+    /// transforms, and intra prediction are not performed here.
+    CoefficientStatus decode_4x4_luma_txb(std::array<int32_t, 16>& coefficients);
 
     /// Validate AV1's symbol-decoder exit marker and tile padding.
     bool finish();
@@ -113,7 +115,7 @@ private:
     bool finished_ = false;
     bool has_consumed_symbols_ = false;
     bool has_decoded_block_prefix_ = false;
-    bool has_decoded_dc_coefficient_ = false;
+    bool has_decoded_txb_ = false;
     uint8_t block_skip_ = 0;
     bool txb_skip_present_ = false;
     uint8_t txb_all_zero_ = 0;

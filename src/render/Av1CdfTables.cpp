@@ -532,8 +532,10 @@ constexpr uint16_t kDefaultTxbSkipCdf[4][5][13][3] =
     }
 };
 
-// AV1 v1.0.0 Errata 1 §10 coefficient tables, q-context 0 only. The decoder
-// reaches these rows for a lossless 4x4 luma block with a single DC coefficient.
+// AV1 v1.0.0 Errata 1 §10 coefficient tables, q-context 0 only (base_q_idx
+// <= 20 covers lossless, where the sole transform is 4x4 with txSzCtx 0 and
+// the DCT_DCT scan). The rows cover every context the 4x4 luma 2D coefficient
+// scan can reach.
 constexpr uint16_t kDefaultEobPt16Luma2d[6] = {
     840, 1039, 1980, 4895, 32768, 0
 };
@@ -548,8 +550,64 @@ constexpr uint16_t kDefaultCoeffBaseEob4x4Luma[4][4] = {
     { 30844, 31878, 32768, 0 },
     { 24926, 28948, 32768, 0 }
 };
-constexpr uint16_t kDefaultCoeffBr4x4LumaDc[5] = {
-    14298, 20718, 24174, 32768, 0
+// Default_Eob_Extra_Cdf[0][0][0][0..2] (q-context 0, txSzCtx 0 = TX_4X4, luma)
+constexpr uint16_t kDefaultEobExtra4x4Luma[3][3] = {
+    { 16961, 32768, 0 },
+    { 17223, 32768, 0 },
+    { 7621, 32768, 0 }
+};
+// Default_Coeff_Base_Cdf[0][0][0][0..25] (q-context 0, txSzCtx 0 = TX_4X4, luma, 2D contexts)
+constexpr uint16_t kDefaultCoeffBase4x4Luma[26][5] = {
+    { 4034, 8930, 12727, 32768, 0 },
+    { 18082, 29741, 31877, 32768, 0 },
+    { 12596, 26124, 30493, 32768, 0 },
+    { 9446, 21118, 27005, 32768, 0 },
+    { 6308, 15141, 21279, 32768, 0 },
+    { 2463, 6357, 9783, 32768, 0 },
+    { 20667, 30546, 31929, 32768, 0 },
+    { 13043, 26123, 30134, 32768, 0 },
+    { 8151, 18757, 24778, 32768, 0 },
+    { 5255, 12839, 18632, 32768, 0 },
+    { 2820, 7206, 11161, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 8192, 16384, 24576, 32768, 0 },
+    { 15736, 27553, 30604, 32768, 0 },
+    { 11210, 23794, 28787, 32768, 0 },
+    { 5947, 13874, 19701, 32768, 0 },
+    { 4215, 9323, 13891, 32768, 0 },
+    { 2833, 6462, 10059, 32768, 0 }
+};
+// Default_Coeff_Br_Cdf[0][0][0][0..20] (q-context 0, txSzCtx 0 = TX_4X4, luma)
+constexpr uint16_t kDefaultCoeffBr4x4Luma[21][5] = {
+    { 14298, 20718, 24174, 32768, 0 },
+    { 12536, 19601, 23789, 32768, 0 },
+    { 8712, 15051, 19503, 32768, 0 },
+    { 6170, 11327, 15434, 32768, 0 },
+    { 4742, 8926, 12538, 32768, 0 },
+    { 3803, 7317, 10546, 32768, 0 },
+    { 1696, 3317, 4871, 32768, 0 },
+    { 14392, 19951, 22756, 32768, 0 },
+    { 15978, 23218, 26818, 32768, 0 },
+    { 12187, 19474, 23889, 32768, 0 },
+    { 9176, 15640, 20259, 32768, 0 },
+    { 7068, 12655, 17028, 32768, 0 },
+    { 5656, 10442, 14472, 32768, 0 },
+    { 2580, 4992, 7244, 32768, 0 },
+    { 12136, 18049, 21426, 32768, 0 },
+    { 13784, 20721, 24481, 32768, 0 },
+    { 10836, 17621, 21900, 32768, 0 },
+    { 8372, 14444, 18847, 32768, 0 },
+    { 6523, 11779, 16000, 32768, 0 },
+    { 5337, 9898, 13760, 32768, 0 },
+    { 3034, 5860, 8462, 32768, 0 }
 };
 
 template <typename Source, std::size_t N>
@@ -657,8 +715,10 @@ Av1CdfContext Av1CdfContext::from_defaults() {
 
     copy_table(kDefaultTxbSkipCdf, out.txb_skip_);
     copy_table(kDefaultEobPt16Luma2d, out.eob_pt_16_luma_2d_);
+    copy_table(kDefaultEobExtra4x4Luma, out.eob_extra_4x4_luma_);
     copy_table(kDefaultCoeffBaseEob4x4Luma, out.coeff_base_eob_4x4_luma_);
-    copy_table(kDefaultCoeffBr4x4LumaDc, out.coeff_br_4x4_luma_dc_);
+    copy_table(kDefaultCoeffBase4x4Luma, out.coeff_base_4x4_luma_);
+    copy_table(kDefaultCoeffBr4x4Luma, out.coeff_br_4x4_luma_);
     copy_table(kDefaultDcSignLuma, out.dc_sign_luma_);
 
     return out;
@@ -781,12 +841,20 @@ std::span<uint16_t> Av1CdfContext::eob_pt_16_luma_2d() {
     return {eob_pt_16_luma_2d_.data(), eob_pt_16_luma_2d_.size()};
 }
 
+std::span<uint16_t> Av1CdfContext::eob_extra_4x4_luma(unsigned context) {
+    return cdf_row(eob_extra_4x4_luma_, context, 3, 3);
+}
+
 std::span<uint16_t> Av1CdfContext::coeff_base_eob_4x4_luma(unsigned context) {
     return cdf_row(coeff_base_eob_4x4_luma_, context, 4, 4);
 }
 
-std::span<uint16_t> Av1CdfContext::coeff_br_4x4_luma_dc() {
-    return {coeff_br_4x4_luma_dc_.data(), coeff_br_4x4_luma_dc_.size()};
+std::span<uint16_t> Av1CdfContext::coeff_base_4x4_luma(unsigned context) {
+    return cdf_row(coeff_base_4x4_luma_, context, 26, 5);
+}
+
+std::span<uint16_t> Av1CdfContext::coeff_br_4x4_luma(unsigned context) {
+    return cdf_row(coeff_br_4x4_luma_, context, 21, 5);
 }
 
 std::span<uint16_t> Av1CdfContext::dc_sign_luma(unsigned context) {

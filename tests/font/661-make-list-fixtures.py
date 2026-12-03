@@ -44,8 +44,9 @@ for label, multiplier, points in [
     check = TTFont(path, recalcTimestamp=False, checkChecksums=2)
     result = check.getBestCmap()
     assert set(result) == set(points)
+    assert check['name'].getDebugName(16) == family
     manifest['fonts'][path.name] = {
-        'family': family, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+        'family': check['name'].getDebugName(16), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
         'bytes': path.stat().st_size, 'units_per_em': check['head'].unitsPerEm,
         'advance_at_20px': {f'U+{cp:04X}':check['hmtx'][glyph][0]*20/upem for cp,glyph in sorted(result.items())},
     }

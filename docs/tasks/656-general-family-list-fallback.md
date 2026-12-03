@@ -6,28 +6,38 @@ the remaining named families, so `OnlyX, Base` can draw Y from Base without
 fetching OnlyX. The rule's descriptor is intersected with cmap, members are
 tried newest first, and the supported style/weight matching precedes coverage.
 
-**Still open:** lists with no restricted webfonts retain the older
-collapse-to-first-family representation and then use host fallback on a cmap
-miss; they do not consistently try each remaining CSS family. Generalize
-list resolution without breaking stable family IDs/introspection or the
-existing RTL fallback-run preservation. Add independent cmap/advance fixtures
-and real CLI ink/layout checks for multiple named families, generics, missing
-characters, combining sequences and variation selectors. Per-codepoint face
-selection alone is not full grapheme/variation-sequence fallback.
+**Phase 661 (finding 661)** repairs the general single-codepoint list slice:
+all known named families and mapped generics are retained in a private
+ordered list, style/weight is selected before cmap, and a miss proceeds to
+the next named family before installed fallback. Public family introspection
+keeps the first stable family id. Exact glyph-cache keys replace the old
+13-bit family-id and 16-bit folded-pointer identities. Independent fontTools
+cmap/advance fixtures and real CLI pixels improve **1/12 → 12/12**; the
+standalone suite checks all six list orders, supplementary/RTL characters,
+installed names/generics, lazy fetches, cache aliases and actual layout.
+See [phase](../phases/661-the-next-named-font-is-a-fallback.md) and
+[finding](../findings/661-the-next-font-family-was-never-tried.md).
 
-The eight-entry loaded-family cache now uses shared font owners so an emitted
-shaped glyph remains valid across cache eviction. The wider fallback/cache
-model, repeated failed-source fetches, font-loading lifecycle and bounded
-list-resolution-cache design are separate remaining concerns, not completion
-claims made by the unicode-range fix. The legacy codepoint glyph-cache key
-packs only 13 family-id bits; general list-id expansion should give it full
-identity rather than rely on that limit, and the shaped-glyph cache's folded
-face-pointer identity also deserves independent collision tests.
+**Still open:** grapheme-cluster/variation-sequence fallback and shaping-run
+coverage beyond per-codepoint cmap matching. A base/mark sequence may still
+split across fonts when the appropriate unit of matching is the cluster.
+Add independent reference-shaper/cmap checks for combining sequences,
+variation selectors, default ignorables and script-specific fallback. Do not
+call general single-character list traversal complete cluster fallback.
+
+The wider fallback/cache model, repeated failed-source fetches, font-loading
+lifecycle and bounded list-resolution storage remain open. The eight-entry
+loaded-family cache uses shared owners so emitted shaped glyphs survive
+cache eviction. Phase 661 fixes exact glyph-key identities, not every cache
+lifetime or resource bound. Single-unrestricted-family installed RTL fallback
+retains the existing common-space/run heuristic; explicit lists honor their
+named order per character.
 
 ## Files
 
 `src/render/FontRenderer.cpp`, `include/litebird/render/FontRenderer.hpp`,
-`tests/font/`, `tests/suites/656-unicode-range-webfonts.cpp`, `ROADMAP.md`.
+`tests/font/`, `tests/suites/656-unicode-range-webfonts.cpp`,
+`tests/suites/661-font-family-list-fallback.cpp`, `ROADMAP.md`.
 
 ## Described in
 

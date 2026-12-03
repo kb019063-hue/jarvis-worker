@@ -446,6 +446,81 @@ struct TopLayer {
 void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
 void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top);
 
+namespace {
+
+// ---------------------------------------------------------------------------
+// One line's decoration, drawn as one run across the fragments that carry it.
+// CSS Text Decoration 4 §2 draws a line across all the text of its box, spaces
+// included, except the spacing at the beginning and end of the line. A run is
+// cut where the decoration changes, where a fragment carries none, where an
+// atomic inline sits, or where the line ends; so a dash or a wave continues
+// across the fragments rather than restarting in each one.
+// ---------------------------------------------------------------------------
+class LineDecorationRun {
+public:
+    void visit(const InlineFragment& frag, DisplayList& list) {
+        const bool atomic = frag.box && frag.box->style->is_inline_block();
+        const bool decorated = !atomic && frag.style->is_visible() && frag.style->has_text_decoration();
+        if (!decorated) {
+            flush(list);
+            return;
+        }
+        if (open_ && continues(frag)) {
+            extend(frag);
+            return;
+        }
+        flush(list);
+        // A run never starts on a space: leading spacing is not decorated.
+        if (frag.is_space) return;
+        start(frag);
+    }
+
+    void flush(DisplayList& list) {
+        if (!open_) return;
+        open_ = false;
+        emit_text_decoration(*style_, Rect(start_x_, top_, content_end_ - start_x_, height_), list);
+    }
+
+private:
+    // Two fragments make one run when the decoration looks the same on both,
+    // the lines are the same, and the second begins where the first ends.
+    // Decorations that agree in every longhand and the colour and font that
+    // place them, so the first fragment's style draws the whole run.
+    bool continues(const InlineFragment& frag) const {
+        const ComputedStyle& a = *style_;
+        const ComputedStyle& b = *frag.style;
+        return a.same_text_decoration(b) && a.decoration_color() == b.decoration_color() &&
+               a.font_size == b.font_size && a.font_weight == b.font_weight &&
+               a.font_family == b.font_family && a.font_style == b.font_style &&
+               std::fabs(frag.rect.y - top_) < 0.01f && std::fabs(frag.rect.x - last_end_) <= 0.5f;
+    }
+
+    void start(const InlineFragment& frag) {
+        open_ = true;
+        style_ = frag.style;
+        top_ = frag.rect.y;
+        height_ = frag.rect.height;
+        start_x_ = frag.rect.x;
+        last_end_ = content_end_ = frag.rect.x + frag.rect.width;
+    }
+
+    void extend(const InlineFragment& frag) {
+        last_end_ = frag.rect.x + frag.rect.width;
+        // Trailing spacing is not part of the run until content follows it.
+        if (!frag.is_space) content_end_ = last_end_;
+    }
+
+    bool open_{false};
+    SharedComputedStyle style_;
+    float top_{0.0f};
+    float height_{0.0f};
+    float start_x_{0.0f};
+    float content_end_{0.0f};
+    float last_end_{0.0f};
+};
+
+}  // namespace
+
 // ---------------------------------------------------------------------------
 // The box's own ink: its inline formatting context, or its text, or an image.
 // ---------------------------------------------------------------------------
@@ -455,7 +530,9 @@ void emit_contents(const std::shared_ptr<LayoutBox>& box, DisplayList& list, Top
 // 3. Inline Formatting Context Lines (if this box established an IFC)
 if (!box->line_boxes.empty()) {
     for (const auto& line : box->line_boxes) {
+        LineDecorationRun decoration;
         for (const auto& frag : line.fragments) {
+            decoration.visit(frag, list);
             if (frag.is_space) {
                 // Transparent margin/padding spacers carry empty text and paint nothing.
                 // Real word-separating spaces inside a styled inline box paint its
@@ -550,10 +627,8 @@ if (!box->line_boxes.empty()) {
                 list.add(img_cmd);
             }
 
-            // Text decoration (e.g. <a> link underline). The underline used to
-            // be the only one drawn, at `rect.height - 0.08em`.
-            emit_text_decoration(fs, frag.rect, list);
         }
+        decoration.flush(list);
     }
     return; // All inline children and text runs handled by IFC
 }

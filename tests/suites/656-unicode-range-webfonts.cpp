@@ -94,8 +94,10 @@ TEST(unicode_range_selects_only_the_matching_composite_font_members) {
     add("Supplement656",invalid,{{0x1f600,0x1f64f}},supplementary);
     fr.glyph_advance_px(0x1f5ff,20,400,"Supplement656");require(supplementary==0);
     fr.glyph_advance_px(0x1f600,20,400,"Supplement656");require(supplementary==1);
-    fr.glyph_advance_px(0x1f64f,20,400,"Supplement656");require(supplementary==2);
-    fr.glyph_advance_px(0x1f650,20,400,"Supplement656");require(supplementary==2);
+    // Phase 669: the registration failed on its first in-range character;
+    // a second character must not restart that failed source list.
+    fr.glyph_advance_px(0x1f64f,20,400,"Supplement656");require(supplementary==1);
+    fr.glyph_advance_px(0x1f650,20,400,"Supplement656");require(supplementary==1);
     // Subset owners survive both vector growth and the eight-face cache's
     // eviction while one shaped run is built, and while its caller paints it.
     std::vector<int> loads(12);

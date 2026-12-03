@@ -25,8 +25,19 @@ Add independent reference-shaper/cmap checks for combining sequences,
 variation selectors, default ignorables and script-specific fallback. Do not
 call general single-character list traversal complete cluster fallback.
 
-The wider fallback/cache model, repeated failed-source fetches, font-loading
-lifecycle and bounded list-resolution storage remain open. The eight-entry
+**Phase 669 (finding 669)** retains all-source failure for a registered
+webfont entry, so later glyph/metrics/paint lookups do not restart its
+failed source list. Failure does not evict successfully loaded faces; new
+registrations and clearing/re-registering start fresh. The marker is scoped
+to the entry, not shared by URL, family, glyph, style or range. Source order
+and later-family/composite fallback stay intact. See
+[phase](../phases/669-failed-webfonts-are-not-retried.md) and
+[finding](../findings/669-font-failures-were-forgotten-between-glyphs.md).
+
+The wider fallback/cache model, asynchronous font loading, script-visible
+loading/retry APIs, repeated successful-source fetches after eviction,
+installed-file failures and bounded list-resolution storage remain open.
+The eight-entry
 loaded-family cache uses shared owners so emitted shaped glyphs survive
 cache eviction. Phase 661 fixes exact glyph-key identities, not every cache
 lifetime or resource bound. Single-unrestricted-family installed RTL fallback

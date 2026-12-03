@@ -62,9 +62,9 @@ matrix of 89 scripts, the tree-walker disagreed on 54 and the VM on 12.
 ## How it was verified
 
     $ python3 tools/conformance/verify_bytecode_agreement.py build/bytecode_probe
-    agreement: 673 case(s) both paths must answer alike
-      673/673 agree
-      48/48 still refused, 0 no longer refused
+    agreement: 697 case(s) both paths must answer alike
+      697/697 agree
+      56/56 still refused, 0 no longer refused
 
 Before this phase the same run failed 23 cases, five of them on the tree-walker
 side. An 89-script matrix of statement completions (`eval('1;if(false){2}')` and

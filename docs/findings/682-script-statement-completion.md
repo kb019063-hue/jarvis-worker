@@ -43,9 +43,9 @@ without disturbing the VM's stack.
 ## How it was verified
 
     $ python3 tools/conformance/verify_bytecode_agreement.py build/bytecode_probe
-    agreement: 673 case(s) both paths must answer alike
-      673/673 agree
-      48/48 still refused, 0 no longer refused
+    agreement: 697 case(s) both paths must answer alike
+      697/697 agree
+      56/56 still refused, 0 no longer refused
 
 and 89 statement-completion scripts in `build/probe/cases.txt` answered by both
 the engine and Node v22.22.3 (`python3 build/probe/drive.py`) agree on every

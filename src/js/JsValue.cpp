@@ -2056,17 +2056,22 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 // the cell rather than the map (Phase 428).
                 if (obj->sealed && next < previous) return false;
                 // What `Object.defineProperty` made of an index is in the
-                // property map (has_own_property). A shorter array has lost
-                // the indices past its new end, those included; and one of
-                // them that is not configurable cannot be lost, so the array
-                // ends just after the last such one and the write is refused,
-                // as the standard's ArraySetLength has it.
+                // property map (has_own_property), and so is a plain data
+                // index written past the dense storage (`a[4294967294] = 1`):
+                // the sparse ones are the map's whether or not any accessor or
+                // attribute is there. A shorter array has lost the indices past
+                // its new end, those included; and one of them that is not
+                // configurable cannot be lost, so the array ends just after the
+                // last such one and the write is refused, as the standard's
+                // ArraySetLength has it. Phase 680: this sweep used to run only
+                // when `has_accessors` was set, and skipped every non-hole entry,
+                // so a plain sparse index survived the shrink. Node deletes it.
                 bool refused = false;
-                if (obj->has_accessors && next < previous) {
+                if (next < previous) {
                     std::vector<std::string> lost;
                     for (const auto& entry : obj->properties) {
                         size_t at = 0;
-                        if (!parse_array_index(entry.first, at) || at < next || at >= previous || !is_array_hole(at)) continue;
+                        if (!parse_array_index(entry.first, at) || at < next || at >= previous) continue;
                         if (entry.flags & PropertyMap::Configurable) continue;
                         next = at + 1;
                         refused = true;

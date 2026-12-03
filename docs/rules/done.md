@@ -139,4 +139,25 @@ says how a new entry is added.
   now, and `python3 tools/ci/check_pr.py merge N` runs them itself, on the tree the
   merge would make, whenever no run on the head has ended yet: asked right
   after the last push, it says in a quarter of a minute what CI says in
-  five.
+  five. (Not while a run is going in which "Documentation shape" has
+  passed: `merge 659` ran them once more on 3 December, nine minutes after
+  that job had passed on its head for the second time.)
+
+  It happened again on 3 December: #673's suite had eight `TEST(`. It was
+  pushed at 02:21:22 UTC and made ready at 02:21:40, and "Documentation
+  shape" failed at 02:21:51. Its agent was there, and pushed one `TEST` at
+  02:24:35. So the compiler says it now, to everyone who builds a suite:
+  the second `TEST` in a file of `tests/suites/` is an error,
+  `redefinition of 'struct
+  ...::a_file_of_tests_suites_is_ONE_TEST__two_suites_are_two_files'`
+  (the end of `tests/test_suite.cpp`).
+- **What the landing session refuses, `merge N` says first.** #673 came
+  back with one `TEST` and a new task's file, `docs/tasks/form-submission.md`.
+  A file added there is called by the pull request's number
+  (`docs/tasks/673-...`, "Before starting", point 5), and the landing
+  session takes no pull request that adds another (#393, 25 November).
+  `merge 673` said nothing of the name, so the agent heard it as the second
+  thing it was sent back for. `claim N` and `merge N` say it now, with the
+  `git mv` that mends it. A claim whose line ends were written out as the
+  two characters `\n` (#673's first text: one line, read as no claim) is
+  told that, and not that it has no `Files:` line.

@@ -1,0 +1,547 @@
+{
+  "fonttools": "4.69.1",
+  "uharfbuzz": "0.52.0",
+  "harfbuzz": "12.1.0",
+  "source_sha256": "b719ecb31c5b21fc573c03f6421c74ac63c271a5a3ff841e34f9705fb94b8448",
+  "font_sha256": "2712ff3a5a8e296a8e3aabdb839c91e98f7ced7d9ff2ceda794e55e6bb2db8d2",
+  "bytes": 15492,
+  "units_per_em": 1000,
+  "uvs": {
+    "FE00": [
+      [
+        "58",
+        null
+      ],
+      [
+        "59",
+        null
+      ],
+      [
+        "5A",
+        null
+      ]
+    ],
+    "FE0E": [
+      [
+        "58",
+        null
+      ]
+    ],
+    "FE0F": [
+      [
+        "59",
+        null
+      ],
+      [
+        "58",
+        "Y"
+      ],
+      [
+        "C5",
+        "Y"
+      ],
+      [
+        "30A",
+        "Y"
+      ],
+      [
+        "5D0",
+        "Y"
+      ],
+      [
+        "1F600",
+        "Z"
+      ]
+    ],
+    "E0100": [
+      [
+        "59",
+        null
+      ],
+      [
+        "58",
+        "Z"
+      ]
+    ],
+    "E01EF": [
+      [
+        "58",
+        "Y"
+      ]
+    ]
+  },
+  "glyphs": {
+    "X": {
+      "id": 58,
+      "advance": 1000
+    },
+    "Y": {
+      "id": 59,
+      "advance": 2000
+    },
+    "Z": {
+      "id": 60,
+      "advance": 3000
+    },
+    "space": {
+      "id": 3,
+      "advance": 1000
+    }
+  },
+  "cases": [
+    {
+      "name": "ordinary",
+      "codepoints": [
+        88,
+        89,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "default",
+      "codepoints": [
+        88,
+        65038,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "nondefault",
+      "codepoints": [
+        88,
+        65039,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "default-range",
+      "codepoints": [
+        88,
+        65024,
+        89,
+        65024,
+        90,
+        65024
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          4
+        ]
+      ]
+    },
+    {
+      "name": "supplementary-base",
+      "codepoints": [
+        128512,
+        65039,
+        88
+      ],
+      "script": "Zyyy",
+      "direction": "ltr",
+      "rows": [
+        [
+          60,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "supplementary-selector",
+      "codepoints": [
+        88,
+        917760,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          60,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "last-selector",
+      "codepoints": [
+        88,
+        917999,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "unknown-selector",
+      "codepoints": [
+        88,
+        65025,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "unmapped-base",
+      "codepoints": [
+        90,
+        65039,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "leading-selector",
+      "codepoints": [
+        65039,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "name": "repeated-selector",
+      "codepoints": [
+        88,
+        65039,
+        65039,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          3
+        ]
+      ]
+    },
+    {
+      "name": "precomposed",
+      "codepoints": [
+        197,
+        65039,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "name": "mark-selected",
+      "codepoints": [
+        65,
+        778,
+        65039,
+        88
+      ],
+      "script": "Latn",
+      "direction": "ltr",
+      "rows": [
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          3
+        ]
+      ]
+    },
+    {
+      "name": "hebrew",
+      "codepoints": [
+        1488,
+        65039,
+        1489
+      ],
+      "script": "Hebr",
+      "direction": "rtl",
+      "rows": [
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ],
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "name": "selector-only",
+      "codepoints": [
+        65039
+      ],
+      "script": "Zyyy",
+      "direction": "ltr",
+      "rows": [
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ]
+    }
+  ]
+}

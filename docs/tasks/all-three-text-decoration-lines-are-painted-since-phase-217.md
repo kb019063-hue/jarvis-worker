@@ -8,7 +8,9 @@
 
 **Phase 663** ([`docs/phases/663-text-underline-position-offset.md`](docs/phases/663-text-underline-position-offset.md), finding 663) reads `text-underline-position` and `text-underline-offset`, inherits them, and paints the underline at their zero position and offset.
 
-**Still open:** decoration does not propagate from a block to inline descendants; adjacent fragments of one line get separate rectangles rather than a merged one; `wavy` is sampled, not curved.
+**Phase 683** ([`docs/phases/683-line-decoration-is-one-run.md`](docs/phases/683-line-decoration-is-one-run.md), finding 683) draws one line's decoration as one run across its fragments and the spaces between them, instead of one rectangle per fragment. A run is cut where the decoration changes, where a fragment carries none, at an atomic inline and at an invisible fragment, so a dash or a wave continues across the fragments.
+
+**Still open:** decoration does not propagate from a block to inline descendants; `wavy` is sampled, not curved.
 
 ## Files
 
@@ -16,7 +18,7 @@
 
 ## Described in
 
-[`docs/phases/217-three-lines-one-drawn.md`](docs/phases/217-three-lines-one-drawn.md), [`docs/findings/221-the-third-decoration-had-nowhere-to-go.md`](docs/findings/221-the-third-decoration-had-nowhere-to-go.md), CSS Text Decoration 3 §2, finding 77; [Phase 611](docs/phases/611-text-decoration-style-colour-thickness.md), [finding 611](docs/findings/611-the-decoration-longhands-were-dropped.md)
+[`docs/phases/217-three-lines-one-drawn.md`](docs/phases/217-three-lines-one-drawn.md), [`docs/findings/221-the-third-decoration-had-nowhere-to-go.md`](docs/findings/221-the-third-decoration-had-nowhere-to-go.md), CSS Text Decoration 3 §2, finding 77; [Phase 611](docs/phases/611-text-decoration-style-colour-thickness.md), [finding 611](docs/findings/611-the-decoration-longhands-were-dropped.md); [Phase 683](docs/phases/683-line-decoration-is-one-run.md), [finding 683](docs/findings/683-the-line-was-cut-at-every-fragment.md)
 
 ## Note
 

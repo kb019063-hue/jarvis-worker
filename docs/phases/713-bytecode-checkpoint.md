@@ -29,7 +29,11 @@ They cover Promise and `queueMicrotask` jobs, FIFO and nested order, chains,
 rejection handlers, globals, object properties and a primitive snapshot. The
 real-probe integration test now requires the original witness to return `2`
 on both paths. `tests/suites/713-bytecode-checkpoint.cpp` checks subsequent
-host reads, nesting and a GC during the checkpoint.
+host reads, nesting and a GC during the checkpoint. `make -j2 all test`
+passes **731 engine suites and 114 cross-origin checks**; the focused
+ASan/UBSan suite, general/JS/DOM/URL/XML conformance, tree/XML differential
+checks and serial fuzz pass. WPT has 9570/9824 passing, with 254 listed
+failures and none unexpected.
 
 ## Still open
 

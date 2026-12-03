@@ -5279,13 +5279,15 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
 const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bold, bool italic,
                                               bool* synthetic_oblique, uint32_t codepoint,
                                               bool require_glyph, uint32_t variation_selector,
-                                              uint32_t combining_mark, uint32_t canonical_composite) const {
+                                              uint32_t combining_mark, uint32_t canonical_composite,
+                                              bool* canonical_match) const {
+    if (canonical_match) *canonical_match = false;
     if (synthetic_oblique) *synthetic_oblique = false;
     if (const auto chain = m_family_chains.find(family_id); chain != m_family_chains.end()) {
         for (int id : chain->second) {
             if (const auto* face = family_face(id, weight, bold, italic, synthetic_oblique,
                                                codepoint, require_glyph, variation_selector,
-                                               combining_mark, canonical_composite)) return face;
+                                               combining_mark, canonical_composite, canonical_match)) return face;
         }
         return nullptr;
     }
@@ -5312,8 +5314,10 @@ const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bo
         const auto* face = load_family_entry(family_id, index);
         if (!face) continue;
         if (combining_mark) {
-            if (!(literal_pair && face->has_glyph(codepoint) && face->has_glyph(combining_mark)) &&
-                !(composed_pair && face->has_glyph(canonical_composite))) continue;
+            const bool literal = literal_pair && face->has_glyph(codepoint) && face->has_glyph(combining_mark);
+            const bool composed = composed_pair && face->has_glyph(canonical_composite);
+            if (!literal && !composed) continue;
+            if (canonical_match) *canonical_match = !literal;
         } else {
             // A non-default UVS can supply a base absent from the ordinary cmap.
             // Default UVS lookup already checks that its nominal glyph exists.
@@ -5488,15 +5492,19 @@ const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, 
 const TrueTypeFont* FontRenderer::installed_face(uint32_t codepoint, bool bold,
                                                  uint32_t variation_selector,
                                                  uint32_t combining_mark,
-                                                 uint32_t canonical_composite) const {
+                                                 uint32_t canonical_composite,
+                                                 bool* canonical_match) const {
+    if (canonical_match) *canonical_match = false;
     const TrueTypeFont* primary = (bold && m_bold.is_loaded())
                                       ? &m_bold
                                       : (m_regular.is_loaded() ? &m_regular : nullptr);
     const auto supports = [codepoint, variation_selector, combining_mark,
-                           canonical_composite](const TrueTypeFont& face) {
+                           canonical_composite, canonical_match](const TrueTypeFont& face) {
         if (combining_mark) {
-            return (face.has_glyph(codepoint) && face.has_glyph(combining_mark)) ||
-                   (canonical_composite && face.has_glyph(canonical_composite));
+            const bool literal = face.has_glyph(codepoint) && face.has_glyph(combining_mark);
+            const bool composed = canonical_composite && face.has_glyph(canonical_composite);
+            if ((literal || composed) && canonical_match) *canonical_match = !literal;
+            return literal || composed;
         }
         return variation_selector ? face.variation_glyph_index(codepoint, variation_selector) != 0
                                   : face.has_glyph(codepoint);
@@ -5673,12 +5681,54 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cp, [](const CccRange& range, uint32_t c) { return range.hi < c; });
         return r != kCccRanges + kCccRangesCount && r->lo <= cp ? r->ccc : 0;
     };
-    const auto compose_pair = [](uint32_t base, uint32_t mark) -> uint32_t {
+    const auto canonical_pair = [&ccc](uint32_t base, uint32_t mark) -> uint32_t {
         using namespace unicode::tables;
-        const uint64_t key = (uint64_t(base) << 21) | mark;
-        const auto* p = std::lower_bound(kComposePairs, kComposePairs + kComposePairsCount,
-            key, [](const ComposePair& pair, uint64_t k) { return pair.key < k; });
-        return p != kComposePairs + kComposePairsCount && p->key == key ? p->composite : 0;
+        const auto compose = [](uint32_t a, uint32_t b) -> uint32_t {
+            const uint64_t key = (uint64_t(a) << 21) | b;
+            const auto* p = std::lower_bound(kComposePairs, kComposePairs + kComposePairsCount,
+                key, [](const ComposePair& pair, uint64_t k) { return pair.key < k; });
+            return p != kComposePairs + kComposePairsCount && p->key == key ? p->composite : 0;
+        };
+        if (const uint32_t direct = compose(base, mark)) return direct;
+        // CSS canonical equivalence is font-independent: aliases such as
+        // U+0341 and U+212B, and reordered decompositions such as circumflex
+        // + dot below, cannot be recognized by direct composition alone.
+        // kCanonDecomp contains fully recursive canonical NFD (not NFKD).
+        uint32_t nfd[32];
+        std::size_t count = 0;
+        bool decomposed = false;
+        for (uint32_t cp : {base, mark}) {
+            const auto* d = std::lower_bound(kCanonDecomp, kCanonDecomp + kCanonDecompCount,
+                cp, [](const DecompEntry& entry, uint32_t c) { return entry.cp < c; });
+            if (d == kCanonDecomp + kCanonDecompCount || d->cp != cp) {
+                if (count == 32u) return 0;
+                nfd[count++] = cp;
+            } else {
+                if (count + d->len > 32u) return 0;
+                for (unsigned j = 0; j < d->len; ++j) nfd[count++] = kDecompPool[d->offset + j];
+                decomposed = true;
+            }
+        }
+        if (!decomposed || count < 2u) return 0;
+        // Stable canonical ordering, without crossing a CCC-zero starter.
+        for (std::size_t i = 1; i < count; ++i) {
+            const uint8_t cls = ccc(nfd[i]);
+            if (!cls) continue;
+            std::size_t j = i;
+            while (j && ccc(nfd[j - 1]) > cls) {
+                std::swap(nfd[j], nfd[j - 1]);
+                --j;
+            }
+        }
+        uint32_t result = nfd[0];
+        for (std::size_t i = 1; i < count; ++i) {
+            result = compose(result, nfd[i]);
+            // We only need a SINGLE NFC scalar. Any uncomposed component
+            // would remain in the output, so fail rather than returning a
+            // composed prefix. Hangul + a nonzero-CCC mark cannot be single.
+            if (!result) return 0;
+        }
+        return result;
     };
     std::size_t combining_pair_end = 0;
     for (std::size_t k = 0; k < cps.size(); ++k) {
@@ -5688,6 +5738,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
 
         const TrueTypeFont* face = nullptr;
         bool shear = false;
+        uint32_t matched_composite = 0;
         if (k < combining_pair_end) {
             face = cur_face;
             shear = cur_shear;
@@ -5700,17 +5751,21 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             // Bounded slice: an isolated base + one nonzero-CCC mark. Do not
             // greedily match a prefix of a multi-mark/selector/joined cluster.
             const int weight = std::clamp(font_weight, 1, 1000);
-            const uint32_t composite = compose_pair(cp, cps[k + 1]);
+            const uint32_t composite = canonical_pair(cp, cps[k + 1]);
+            bool canonical_match = false;
             face = family_face(family_id, weight, weight >= 600, italic, &shear,
-                               cp, true, 0, cps[k + 1], composite);
+                               cp, true, 0, cps[k + 1], composite, &canonical_match);
             if (!face) {
                 // CSS Fonts permits installed fallback for combining clusters.
                 // Use the same bounded pair as named matching, before accepting
                 // a named/primary nominal base that would split off the mark.
-                face = installed_face(cp, weight >= 600, 0, cps[k + 1], composite);
+                face = installed_face(cp, weight >= 600, 0, cps[k + 1], composite, &canonical_match);
                 if (face) shear = italic;
             }
-            if (face) combining_pair_end = k + 2;
+            if (face) {
+                combining_pair_end = k + 2;
+                if (canonical_match) matched_composite = composite;
+            }
         }
         // CSS Fonts cluster matching: try the whole base+selector in the
         // ordered named list before falling back to nominal base coverage.
@@ -5756,9 +5811,13 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cur_shear = shear;
             cur_rtl = rtl;
         }
-        runs.back().cps.push_back(cp);
+        runs.back().cps.push_back(matched_composite ? matched_composite : cp);
         runs.back().byte_offsets.push_back(cp_byte_offsets[k]);
         prev_script = sc;
+        // Step 1.2 uses the supported canonical glyph, not unsupported
+        // intermediate decomposition glyphs. Keep the original base byte
+        // offset, consume the mark, and leave nominal / literal shaping alone.
+        if (matched_composite) ++k;
     }
 
     for (FaceRun& fr : runs) {

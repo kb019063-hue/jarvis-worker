@@ -508,20 +508,22 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                 for (const auto& name : declared) {
                     for (size_t i = 0; i < m_array_catch_names.size(); ++i) {
                         if (name != m_array_catch_names[i]) continue;
-                        // The VM has no TDZ. Admit only a single `let` name
-                        // declared first in a nested block: either an ordinary
-                        // binding with a literal or no initializer, or a
-                        // one-name array pattern (possibly with elisions or
-                        // an identifier rest) fed a literal-only array.
-                        // Same-level, var and more complex forms stay refused.
+                        // Ordinary block bindings are not predeclared in TDZ.
+                        // Admit one first-statement nested lexical name only:
+                        // a plain literal (or an uninitialized let), or a
+                        // one-name array pattern with a literal-only source.
+                        // Const requires an initializer and uses checked local
+                        // writes. Same-level, var and complex forms stay refused.
                         const bool no_switch = !m_inlined_switch_depth &&
                             std::none_of(m_loops.begin(), m_loops.end(),
                                          [](const Loop& loop) { return loop.is_switch; });
-                        const bool safe_shadow = var_decl->kind == JsDeclKind::Let && no_switch &&
+                        const bool safe_shadow = (var_decl->kind == JsDeclKind::Let ||
+                                                  var_decl->kind == JsDeclKind::Const) && no_switch &&
                             m_scope_depth > m_array_catch_body_depths[i] &&
                             m_first_block_declaration == var_decl && var_decl->decls.size() == 1 &&
                             ((declarator.target->kind == Pattern::Kind::Identifier &&
-                              (!declarator.init || dynamic_cast<const LiteralExpr*>(declarator.init.get()))) ||
+                              ((!declarator.init && var_decl->kind == JsDeclKind::Let) ||
+                               dynamic_cast<const LiteralExpr*>(declarator.init.get()))) ||
                              safe_single_array_shadow(*declarator.target, declarator.init.get()));
                         if (!safe_shadow)
                             throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");

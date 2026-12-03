@@ -1,0 +1,121 @@
+# Phase 661 — the next named font is a fallback
+
+Agent: Virel. Finding 661. Task: **General font-family character and cluster
+fallback**, character-level named-list slice, from Phase 656's follow-up.
+Roadmap: Tier 1 fonts / Wave 1 Fonts and shaping. Base
+`5532856ca10b015cd767aed45fed02cb6bbdb1f0`.
+
+## What was wrong
+
+Phase 656 retained a family list only when one of its faces had a restricted
+`unicode-range`. For ordinary lists, resolution stopped at the first known
+family. If its selected face lacked a character, `face_for` fell straight to
+installed-font fallback instead of the next explicitly named family. A page
+asking for `Latin, Symbols` could therefore use a host-dependent face even
+when Symbols supplied the exact intended glyph. Failed sources similarly
+blocked remaining named families. This was explicitly left open by Phase 656,
+not fixed by accepting a font hint or registering another family name.
+
+Two truncated glyph-cache identities were unsafe for an expanded list model:
+legacy codepoint keys kept **13 family-id bits**, and shaped keys kept only
+**16 folded pointer bits**. Different families 8,192 IDs apart or two live
+font objects 1 MiB apart could share a cached glyph. Hash collisions are
+allowed, identity collisions are not.
+
+## Contract and implementation
+
+Independent contract: CSS Fonts 4 font matching, effective cmap and first
+available font, source snapshot
+[`0cbf43ab372183e270a8e84517c3f36e91301fa6`](https://github.com/w3c/csswg-drafts/blob/0cbf43ab372183e270a8e84517c3f36e91301fa6/css-fonts-4/Overview.bs).
+After matching a family's supported style/weight, a cmap miss selects the
+**next family name**, not a different weight of that same family. Installed
+fallback follows only after the named list is exhausted. Generic families
+participate where they are mapped on the host.
+
+- Private `text_family_id_for` retains **all known named families in order**,
+  removing duplicate IDs; no subset descriptor is needed. Matching uses the
+  existing list traversal in `family_face`, its style-before-cmap selection,
+  reverse-order composite members and lazy loading.
+- Public `family_id_for` returns the **first stable family ID**, including
+  lists that previously exposed a private subset-chain ID. Introspection
+  (`family_names`, `face_path`, face facts) is not an opaque text list. The
+  string-based measurement/shaping/drawing APIs use the full private list;
+  the integer overloads refer to the particular family they were given.
+- Metrics and baseline calls use the private list too and retain U+0020
+  eligibility from Phase 656. Font registration and page clearing invalidate
+  resolution/glyph caches as before. Still-live private chains keep their
+  family IDs; clearing a page does not renumber installed families.
+- Explicit multi-family RTL text now resolves each character against its
+  named list. The historical single-unrestricted-family installed-fallback
+  run preservation (Arabic around common spaces) is retained. Join controls
+  still follow their existing shaping-cluster treatment; this is not a new
+  grapheme fallback implementation.
+- Both glyph-cache paths use an exact structured key: **full pointer or
+  full family ID**, codepoint/glyph, pixels, weight, shear and path kind.
+  The unordered map's hash may collide; key equality cannot silently merge
+  distinct identities. The existing 4,096-glyph cap remains. Family-font
+  ownership across the eight-entry loaded cache is unchanged from Phase 656.
+
+## Independent fixture and render evidence
+
+`tests/font/661-make-list-fixtures.py` uses **fontTools 4.69.1**, never the
+engine, to make three small cmap/metric variants of the public-domain/CC0
+Ahem font (source notice in `tests/font/README.md`). First covers X, Hebrew
+Alef and U+1F600 with 20px advances at 20px; Second covers Y/Hebrew Bet with
+40px advances; Third covers XYZ and both Hebrew letters with 60px advances.
+All retain the 20 × 20 solid-square outlines. BMP format 4 and supplementary
+format 12 cmaps are generated independently. The manifest records exact
+readback cmap, advances, family names, sizes and SHA-256 hashes. Family and
+*typographic* family names are both set, so direct installed-family tests do
+not accidentally register them as Ahem.
+
+`tests/font/661-check-list-render.py` uses the real CLI and an independent
+Python PNG reader. Known cmap/advance/outline facts determine expected ink
+extent and **1,200 black pixels** for three glyphs. Cases cover second/third
+families, reverse order, unknown/duplicate/quoted-comma names, weights,
+failed sources, supplementary codepoints, RTL lists and a single-family
+positive control. **Saved base: 1/12; implementation: 12/12**, identical
+fixture bytes. This is not an external-browser screenshot comparison.
+
+The standalone suite also checks installed named families and generics,
+stable introspection, lazy fetch counters, shaped clusters and painting,
+240 seeded texts across all six list orders, actual CSS fragment width,
+page clearing, and two deterministic cache alias controls:
+
+1. Two genuinely live loaded fonts placed exactly **1 MiB apart**, with the
+   same glyph ID but different advances, must not share a shaped bitmap.
+2. Two real family IDs exactly **8,192 apart**, with both fonts preloaded,
+   must not share a codepoint bitmap. The test registers unloaded intervening
+   family entries; it does not parse 8,192 fonts or retain them in the cache.
+
+The font singleton is fully snapshotted/restored, not merely cleared, so
+retained empty family names cannot contaminate later suites. No production
+registry semantics or existing baseline assertions are weakened for tests.
+
+```sh
+python3 -m pip install --target build/661-python-deps fonttools==4.69.1 lxml
+PYTHONPATH=build/661-python-deps python3 tests/font/661-make-list-fixtures.py
+make suite SUITE=tests/suites/661-font-family-list-fallback.cpp
+python3 tests/font/661-check-list-render.py --binary build/litebird
+# Only after pushing, canonical own-suite sanitizer command:
+make -j2 asan-suite SUITE=tests/suites/661-font-family-list-fallback.cpp
+```
+
+## Final checks and cost
+
+Pending: final standalone/full plain, canonical sanitizer,
+browser/differential/render regression, isolated fuzz and controlled
+base/copy-of-base/current cost. Do not read focused CLI green as those gates
+having passed. Full local `make asan`, `make asan-unit` and `make deep` are
+prohibited; full sanitizer/deep CI remains required before landing.
+Generated binaries/dependencies/logs stay under ignored build paths. No
+scoreboard expectations, floors, metrics or README suite count are changed.
+
+## Still open
+
+**Grapheme/variation-sequence fallback** and shaping-run coverage beyond
+single-codepoint cmap matching remain open, as do asynchronous font loading,
+negative caching, bounded list-resolution storage and the wider font cache
+lifecycle. Single-unrestricted-family installed RTL fallback retains its
+existing run heuristic. This is not all CSS Fonts matching, variable fonts,
+WOFF2/CFF, stretch/small-caps/ligature controls or language-system shaping.

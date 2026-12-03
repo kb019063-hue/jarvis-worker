@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Vendor the web-platform-tests reftest pairs this engine can run with no harness.
+
+A WPT reftest is two pages and one sentence about them: *this* page must paint
+the same pixels as *that* one (`<link rel="match">`), or must not
+(`rel="mismatch"`). Nothing in the corpus states a colour, a coordinate or an
+expected string, so the pair is the assertion — which is the one kind of test an
+engine cannot talk itself into passing by writing the expectation and the code
+from the same idea of what CSS means. `tests/render/reftests.json` is this
+repository grading itself against itself; `tests/wpt` is someone else's
+expectations, but they are text a harness compares; here the check is two
+renderings.
+
+What is taken, and what is not
+------------------------------
+
+`SETS` names the upstream directories, and only their **top level**: the files
+there are the reftests of the area. The subdirectories that hold them are taken
+by reference only — `reference/`, `support/`, `resources/` — because a reftest is
+nothing without the page it is compared with. `parsing/`, `crashtests/`,
+`animations/` and `hidpi/` are left where they are: the first is a testharness
+suite (a JavaScript runner this engine does not have), the second must not crash
+rather than must match, the third changes while it is being looked at, and the
+fourth is measured in device pixels of a scale this renderer does not model.
+
+The closure is walked from the tests, so a support image nobody points at is not
+copied, and every byte that is copied is pointed at by something that runs.
+
+Usage
+-----
+    python3 tools/reftests/vendor.py --dest tests/wpt-reftests          # what CI reads
+    python3 tools/reftests/vendor.py --dest /tmp/try --limit 12         # a smell
+    python3 tools/reftests/vendor.py --check                            # manifest only
+
+Needs `gh` (an authenticated `GET` per file: the unauthenticated rate limit is
+sixty an hour and this is hundreds), and it needs the network once. What lands
+is committed, so CI and every later run need neither: `tools/reftests/run_reftests.py`
+re-reads `MANIFEST.txt` and stops when a file and the blob id upstream has for it
+disagree, so a test cannot be edited into passing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pin  # noqa: E402  the shared gate, so a check here and a check in CI cannot drift
+
+# Pinned: the commit the files are read at, so a later `--check` and the
+# manifest mean something. Move it on purpose, never by accident — the ledger
+# in tests/wpt-reftests/ledger.txt is a statement about *this* tree, and moves
+# with it: the pairs this engine paints apart are named by their own file names.
+WPT_REPO = "web-platform-tests/wpt"
+WPT_REF = os.environ.get("WPT_REF", "master")
+
+SETS = {
+    "css/css-color": ["reference", "support"],
+    "css/css-backgrounds": ["reference", "support", "resources"],
+}
+
+MARKUP = (".html", ".xht", ".htm", ".svg", ".xht.zip")
+LINK = re.compile(
+    r"""<(?:link|img|embed|object)\b[^>]*?(?:href|src|data)\s*=\s*["']?([^"'>\s;]+)""",
+    re.I,
+)
+MATCH = re.compile(r"""<link\b[^>]*?rel\s*=\s*["']?(match|mismatch)["']?[^>]*?>""", re.I)
+HREF = re.compile(r"""href\s*=\s*["']?([^"'>\s]+)""", re.I)
+
+
+def gh(path: str) -> object:
+    ran = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+    if ran.returncode != 0:
+        raise RuntimeError(f"gh api {path}: {ran.stderr.strip()[:200]}")
+    return json.loads(ran.stdout)
+
+
+def fetch_bytes(api_path: str) -> bytes | None:
+    """The file's bytes, or None when upstream has no such file (a dangling
+    reference is a fact about the corpus, not a reason to stop vendoring)."""
+    try:
+        entry = gh(api_path)
+    except RuntimeError as error:
+        if "404" in str(error):
+            return None
+        raise
+    if isinstance(entry, list):
+        raise RuntimeError(f"{api_path} is a directory, not a file")
+    data = entry.get("content")
+    if data:
+        return base64.b64decode(data)
+    # The API answers with a download url only for what it will not inline.
+    if not data:
+        blob = gh("repos/" + entry["git_url"].split("/repos/")[1])
+        data = blob["content"]
+    return base64.b64decode(data)
+
+
+def listing(set_name: str, ref: str) -> list[dict]:
+    entries = gh(f"repos/{WPT_REPO}/contents/{set_name}?ref={ref}")
+    if isinstance(entries, dict):
+        raise RuntimeError(f"{set_name}: {entries.get('message')}")
+    return entries
+
+
+blob_id = pin.blob_id
+
+
+def match_links(markup: str) -> list[tuple[str, str]]:
+    out = []
+    for tag in MATCH.finditer(markup):
+        found = HREF.search(tag.group(0))
+        if found:
+            out.append((tag.group(1).lower(), found.group(1)))
+    return out
+
+
+def relative(set_dir: str, from_file: str, target: str) -> str | None:
+    """A file inside the set, or None for a url that leaves it."""
+    if target.startswith(("http:", "https:", "//", "data:", "/")) or ":" in target.split("/")[0]:
+        return None          # a url, a data: url, an absolute path, or `mailto:`
+    clean = os.path.normpath(os.path.join(os.path.dirname(from_file), target.split("#")[0].split("?")[0]))
+    if clean.startswith(".."):
+        return None
+    return clean.replace("\\", "/")
+
+
+def vendor(set_name: str, extra: list[str], ref: str, dest: str, limit: int) -> dict:
+    top = listing(set_name, ref)
+    files: dict[str, str] = {}          # path within the set -> upstream path
+    wanted: list[str] = []
+    for entry in top:
+        if entry["type"] != "file":
+            continue
+        name = entry["name"]
+        if not name.endswith(MARKUP):
+            continue
+        wanted.append(name)
+    if limit:
+        wanted = wanted[:limit]
+
+    def one(name: str) -> tuple[str, bytes] | None:
+        return name, fetch_bytes(f"repos/{WPT_REPO}/contents/{set_name}/{name}?ref={ref}")
+
+    closures: set[str] = set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        for name, data in filter(None, pool.map(one, wanted)):
+            if data is None:
+                continue
+            markup = data.decode("utf-8", "replace")
+            if not match_links(markup):
+                continue                     # not a reftest: no rel=match, no rel=mismatch
+            files[name] = data
+            for _kind, target in match_links(markup):
+                sub = relative(set_name, name, target)
+                if sub:
+                    closures.add(sub)
+            for target in LINK.findall(markup):
+                sub = relative(set_name, name, target)
+                if sub:
+                    closures.add(sub)
+        # The referenced pages, and what they in turn reference (one more round:
+        # a reference page that pulls in a support image is still two hops at most).
+        for _round in range(2):
+            todo = sorted(c for c in closures if c not in files)
+            if not todo:
+                break
+            def more(name: str) -> tuple[str, bytes] | None:
+                return name, fetch_bytes(f"repos/{WPT_REPO}/contents/{set_name}/{name}?ref={ref}")
+            found_next: list[str] = []
+            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+                for item in pool.map(more, todo):
+                    if item is None or item[1] is None:
+                        continue
+                    name, data = item
+                    files[name] = data
+                    found_next.append(name)
+            for name in found_next:
+                text = files[name].decode("utf-8", "replace")
+                for target in LINK.findall(text):
+                    sub = relative(set_name, name, target)
+                    if sub and sub not in files:
+                        closures.add(sub)
+        for sub in extra:
+            pass  # kept in the signature so the set says what it allows, not the code
+
+    out_root = os.path.join(dest, set_name.split("/")[-1])
+    manifest = []
+    for name, data in sorted(files.items()):
+        target = os.path.join(out_root, name)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as handle:
+            handle.write(data)
+        manifest.append((blob_id(data), name))
+    tests = sum(1 for n, d in files.items() if match_links(d.decode("utf-8", "replace")))
+    return {"set": set_name, "out": out_root, "files": len(files), "tests": tests, "manifest": manifest}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--dest", default="tests/wpt-reftests")
+    parser.add_argument("--ref", default=WPT_REF)
+    parser.add_argument("--limit", type=int, default=0, help="vendor N candidate files per set (a smell test)")
+    parser.add_argument("--check", action="store_true", help="re-hash what is on disk against MANIFEST.txt")
+    args = parser.parse_args()
+
+    if args.check:
+        # No network: the header pins the commit, the files are checked against
+        # the ids that commit has, and that is the whole promise. It is the same
+        # gate tools/reftests/run_reftests.py runs before it renders anything.
+        problems, checked, sha = pin.check(os.path.abspath(args.dest))
+        print(f"{WPT_REPO} at {sha} (from MANIFEST.txt, not from a request)")
+        print(f"  {len(checked)} files match the blob ids the manifest lists")
+        for problem in problems[:10]:
+            print(f"  {problem}")
+        return 1 if problems else 0
+
+    sha = gh(f"repos/{WPT_REPO}/commits/{args.ref}")["sha"]
+    print(f"{WPT_REPO} at {sha}")
+    all_manifest: list[tuple[str, str]] = []
+    os.makedirs(args.dest, exist_ok=True)
+    for set_name, extra in SETS.items():
+        report = vendor(set_name, extra, sha, args.dest, args.limit)
+        for blob, name in report["manifest"]:
+            all_manifest.append((blob, f"{os.path.basename(report['out'])}/{name}"))
+        print(f"  {set_name}: {report['tests']} reftests, {report['files']} files, into {report['out']}")
+
+    with open(os.path.join(args.dest, "MANIFEST.txt"), "w", encoding="utf-8") as handle:
+        handle.write(f"# {WPT_REPO} at {sha} ({args.ref}):\n")
+        handle.write("# the Git blob id of each file copied here, as that commit has it.\n")
+        handle.write("# tools/reftests/run_reftests.py checks every file against this before it runs,\n")
+        handle.write("# so a vendored test cannot be edited into passing. tools/reftests/vendor.py wrote it.\n")
+        for blob, name in sorted(all_manifest):
+            handle.write(f"{blob}  {name}\n")
+    print(f"  MANIFEST.txt: {len(all_manifest)} files")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

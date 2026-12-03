@@ -628,7 +628,7 @@ was when the last watch ended.
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
-| ~~**Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245**~~ **Done in Phase 245** ([phase](docs/phases/245-the-sweep-read-three-decoders-as-one.md), [finding](docs/findings/249-big5-0x80-is-an-error-and-the-sweep-was-wrong.md)) ([task](docs/tasks/big5s-single-bytes-are-errors-and-the-sweep-that-said.md)) | | | |
+| **Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245** ([task](docs/tasks/big5s-single-bytes-are-errors-and-the-sweep-that-said.md)) | | | |
 | | | | |
 | **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
 | | | | |
@@ -779,3 +779,5 @@ was when the last watch ended.
 | **A class field on a frozen or closed object throws, and a private name is installed once, since Phase 651** ([task](docs/tasks/651-a-class-field-on-a-frozen-or-closed-object.md)) | | | |
 | | | | |
 | **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
+| | | | |
+| **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |

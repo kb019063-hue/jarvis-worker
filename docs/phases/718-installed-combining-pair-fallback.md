@@ -88,8 +88,12 @@ loaded in one string, requested regular/bold primary, synthetic italic,
 already-loaded nominal misses, invalid/missing paths, lazy stopping, cap/reset,
 retained owners, nominal API behavior, multi-mark/join-context exclusions,
 and actual CSS layout. The focused normal suite now passes **626 checks**;
-configured CLI improves **4/15 → 15/15**. Sanitizers, regressions and controlled
-costs follow when run.
+configured CLI improves **4/15 → 15/15**. Engine/test commit `295727db`:
+**626 normal + 626 canonical ASan/UBSan checks pass**, with no sanitizer
+report. Primary-specific checks are conditional on existing system primaries;
+this host exercises separate regular and bold primaries. Installed fixtures
+also run on bitmap-only hosts. Full regressions and controlled costs follow
+when run.
 
 ## Still open
 

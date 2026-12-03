@@ -255,6 +255,141 @@ bool parse_gradient_angle_or_side(std::string_view part, float& out_deg) {
     }
 }
 
+/// The URL inside a `url(...)` token: the text between the parentheses with
+/// surrounding whitespace trimmed and one pair of matching quotes stripped.
+/// An unquoted URL runs to the closing parenthesis.
+std::string parse_css_url_value(std::string_view raw) {
+    const size_t open = raw.find('(');
+    if (open == std::string_view::npos) return {};
+    if (raw.back() != ')') return {};
+    std::string_view inner = raw.substr(open + 1, raw.size() - open - 2);
+    // Trim ASCII whitespace.
+    auto is_space = [](char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+    };
+    while (!inner.empty() && is_space(inner.front())) inner.remove_prefix(1);
+    while (!inner.empty() && is_space(inner.back())) inner.remove_suffix(1);
+    if (inner.size() >= 2 && (inner.front() == '"' || inner.front() == '\'') && inner.back() == inner.front()) {
+        inner = inner.substr(1, inner.size() - 2);
+    }
+    return std::string(inner);
+}
+
+bool parse_background_repeat(std::string_view val_lower, BackgroundRepeat& out) {
+    // A single keyword, or the two-token form that means one-axis tiling.
+    if (val_lower == "repeat") { out = BackgroundRepeat::Repeat; return true; }
+    if (val_lower == "repeat-x") { out = BackgroundRepeat::RepeatX; return true; }
+    if (val_lower == "repeat-y") { out = BackgroundRepeat::RepeatY; return true; }
+    if (val_lower == "no-repeat") { out = BackgroundRepeat::NoRepeat; return true; }
+    std::string_view first, second;
+    const size_t space = val_lower.find_first_of(" \t\n\r\f");
+    if (space == std::string_view::npos) return false;
+    first = val_lower.substr(0, space);
+    second = css_trim_view(val_lower.substr(space));
+    if (first == "repeat" && second == "no-repeat") { out = BackgroundRepeat::RepeatX; return true; }
+    if (first == "no-repeat" && second == "repeat") { out = BackgroundRepeat::RepeatY; return true; }
+    return false;
+}
+
+/// One component of `background-position` (or `background-size`). A keyword
+/// is the percentage it names; a length is px; a percentage is itself. `auto`
+/// is only valid for size and is reported through `out.auto_size`.
+bool parse_background_component(std::string_view token, BackgroundComponent& out) {
+    if (token == "center") { out = {50.0f, true, false}; return true; }
+    if (token == "left" || token == "top") { out = {0.0f, true, false}; return true; }
+    if (token == "right" || token == "bottom") { out = {100.0f, true, false}; return true; }
+    if (token == "auto") { out = {0.0f, false, true}; return true; }
+    if (token.empty()) return false;
+    if (token.back() == '%') {
+        try {
+            const float v = std::stof(std::string(token.substr(0, token.size() - 1)));
+            if (!std::isfinite(v)) return false;
+            out = {v, true, false};
+            return true;
+        } catch (...) { return false; }
+    }
+    // A `<length>`: px, or the unitless zero the grammar permits. Other
+    // units (em, %, calc()) are the row's remaining item.
+    std::string_view number = token;
+    bool has_px = false;
+    if (number.size() > 2 && number.substr(number.size() - 2) == "px") {
+        number.remove_suffix(2);
+        has_px = true;
+    } else if (number != "0") {
+        return false;
+    }
+    if (number.empty() || number.find_first_not_of("-+.0123456789") != std::string_view::npos) return false;
+    try {
+        const float v = std::stof(std::string(number));
+        if (!std::isfinite(v)) return false;
+        out = {v, false, false};
+        return true;
+    } catch (...) { return false; }
+}
+
+bool parse_background_position(std::string_view val, BackgroundComponent& x, BackgroundComponent& y) {
+    std::vector<std::string_view> tokens;
+    std::string_view s = css_trim_view(val);
+    while (!s.empty()) {
+        const size_t space = s.find_first_of(" \t\n\r\f");
+        if (space == std::string_view::npos) { tokens.push_back(s); break; }
+        tokens.push_back(s.substr(0, space));
+        s = css_trim_view(s.substr(space));
+    }
+    if (tokens.empty() || tokens.size() > 2) return false;
+    // `top`/`bottom` name the y axis: if the first token is one of them and
+    // there are two tokens, they arrive y-first.
+    BackgroundComponent first{}, second{};
+    if (!parse_background_component(tokens[0], first)) return false;
+    if (tokens.size() == 1) {
+        const bool y_only = tokens[0] == "top" || tokens[0] == "bottom";
+        x = y_only ? BackgroundComponent{50.0f, true, false} : first;
+        y = y_only ? first : BackgroundComponent{50.0f, true, false};
+        return true;
+    }
+    if (!parse_background_component(tokens[1], second)) return false;
+    if (tokens[0] == "top" || tokens[0] == "bottom") {
+        y = first;
+        x = (tokens[1] == "left" || tokens[1] == "right") ? second
+            : BackgroundComponent{second.value, second.percent, second.auto_size};
+        if (tokens[1] == "center") x = {50.0f, true, false};
+        return true;
+    }
+    x = first;
+    y = second;
+    return true;
+}
+
+bool parse_background_size(std::string_view val, BackgroundSizeMode& mode, BackgroundComponent& w, BackgroundComponent& h) {
+    std::string_view s = css_trim_view(val);
+    if (s == "cover") { mode = BackgroundSizeMode::Cover; return true; }
+    if (s == "contain") { mode = BackgroundSizeMode::Contain; return true; }
+    std::vector<std::string_view> tokens;
+    while (!s.empty()) {
+        const size_t space = s.find_first_of(" \t\n\r\f");
+        if (space == std::string_view::npos) { tokens.push_back(s); break; }
+        tokens.push_back(s.substr(0, space));
+        s = css_trim_view(s.substr(space));
+    }
+    if (tokens.empty() || tokens.size() > 2) return false;
+    BackgroundComponent first{}, second{};
+    if (!parse_background_component(tokens[0], first)) return false;
+    if (tokens[0] == "cover" || tokens[0] == "contain") return false;
+    if (tokens.size() == 2) {
+        if (!parse_background_component(tokens[1], second)) return false;
+    } else {
+        second = {0.0f, false, true}; // one value: the height is `auto`
+    }
+    if (first.auto_size && second.auto_size) {
+        mode = BackgroundSizeMode::Auto;
+        return true;
+    }
+    mode = BackgroundSizeMode::Explicit;
+    w = first;
+    h = second;
+    return true;
+}
+
 bool parse_linear_gradient(std::string_view raw, Color current_color, bool dark_scheme, LinearGradient& out) {
     std::string_view s = css_trim_view(raw);
     constexpr std::string_view prefix = "linear-gradient(";
@@ -2162,10 +2297,14 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         return true;
     }
 
-    // background shorthand (CSS Backgrounds 3 §3.10): extract color and image.
+    // background shorthand (CSS Backgrounds 3 §3.10): extract color, image,
+    // repeat and the size keywords (Phase 662). Position/size component pairs
+    // in the shorthand stay the row's own item.
     if (prop == "background") {
         std::string found_color;
         std::string found_image;
+        std::string found_repeat;
+        std::string found_size;
         for (const auto& token : split_tokens(trim(val))) {
             std::string lower(token);
             for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2182,8 +2321,13 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 continue;
             }
             if (lower == "no-repeat" || lower == "repeat" || lower == "repeat-x" ||
-                lower == "repeat-y" || lower == "fixed" || lower == "scroll" ||
+                lower == "repeat-y") {
+                found_repeat = lower;
+                continue;
+            }
+            if (lower == "fixed" || lower == "scroll" ||
                 lower == "local" || lower == "cover" || lower == "contain") {
+                if (lower == "cover" || lower == "contain") found_size = lower;
                 continue;
             }
             if (found_color.empty() && is_color_token(token)) {
@@ -2192,6 +2336,8 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         }
         out.emplace_back("background-color", found_color.empty() ? "transparent" : found_color);
         out.emplace_back("background-image", found_image.empty() ? "none" : found_image);
+        if (!found_repeat.empty()) out.emplace_back("background-repeat", found_repeat);
+        if (!found_size.empty()) out.emplace_back("background-size", found_size);
         return true;
     }
 
@@ -3143,6 +3289,8 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             }
         }
     } else if (prop == "background-color" || prop == "background") {
+        // The `background` shorthand never reaches here as one value: the
+        // shorthand expander above has already split it into these longhands.
         Color parsed;
         if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
             style.background_color = parsed;
@@ -3151,18 +3299,55 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "none" || val_lower == "initial" || val_lower == "unset") {
             style.has_background_image = false;
             style.background_gradient.reset();
+            style.background_image_url.clear();
         } else if (val_lower != "inherit") {
             LinearGradient grad;
             if (parse_linear_gradient(val, style.color, style.dark_color_scheme, grad)) {
                 style.has_background_image = true;
                 style.background_gradient = std::move(grad);
-            } else if (val_lower.rfind("url(", 0) == 0 ||
-                       val_lower.rfind("radial-gradient(", 0) == 0 ||
-                       val_lower.rfind("conic-gradient(", 0) == 0 ||
-                       val_lower.rfind("repeating-linear-gradient(", 0) == 0) {
+                style.background_image_url.clear();
+            } else if (val_lower.rfind("url(", 0) == 0 && val_lower.back() == ')') {
+                // A url() bitmap: the value is resolved against the document
+                // and decoded at layout time (Phase 662); the painter tiles it.
                 style.has_background_image = true;
                 style.background_gradient.reset();
+                style.background_image_url = parse_css_url_value(val);
+                if (style.background_image_url.empty()) style.has_background_image = false;
+            } else if (val_lower.rfind("radial-gradient(", 0) == 0 ||
+                       val_lower.rfind("conic-gradient(", 0) == 0 ||
+                       val_lower.rfind("repeating-linear-gradient(", 0) == 0) {
+                // Recognised, accepted as a background-image, and not yet
+                // painted: only the linear gradient and url() bitmaps are.
+                style.has_background_image = true;
+                style.background_gradient.reset();
+                style.background_image_url.clear();
             }
+        }
+    } else if (prop == "background-repeat") {
+        BackgroundRepeat repeat;
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_repeat = BackgroundRepeat::Repeat;
+        } else if (val_lower != "inherit" && parse_background_repeat(val_lower, repeat)) {
+            style.background_repeat = repeat;
+        }
+    } else if (prop == "background-position") {
+        BackgroundComponent x{}, y{};
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_position_x = {0.0f, true, false};
+            style.background_position_y = {0.0f, true, false};
+        } else if (val_lower != "inherit" && parse_background_position(val, x, y)) {
+            style.background_position_x = x;
+            style.background_position_y = y;
+        }
+    } else if (prop == "background-size") {
+        BackgroundSizeMode mode = BackgroundSizeMode::Auto;
+        BackgroundComponent w{}, h{};
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_size_mode = BackgroundSizeMode::Auto;
+        } else if (val_lower != "inherit" && parse_background_size(val, mode, w, h)) {
+            style.background_size_mode = mode;
+            style.background_size_w = w;
+            style.background_size_h = h;
         }
     } else if (prop == "width" || prop == "height" || prop == "min-width" ||
                prop == "max-width" || prop == "min-height" || prop == "max-height") {

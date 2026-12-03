@@ -193,6 +193,36 @@ enum class BoxSizing : uint8_t {
     BorderBox
 };
 
+/// CSS `background-repeat` (CSS Backgrounds 3 §3.4). The two-token forms that
+/// mean one-axis tiling (`repeat no-repeat`, `no-repeat repeat`) fold into the
+/// axis keywords; the general two-axis grammar is the row's remaining item.
+enum class BackgroundRepeat : uint8_t {
+    Repeat,
+    RepeatX,
+    RepeatY,
+    NoRepeat
+};
+
+/// CSS `background-size` (CSS Backgrounds 3 §3.9): the keywords, or an
+/// explicit one- or two-component size.
+enum class BackgroundSizeMode : uint8_t {
+    Auto,
+    Cover,
+    Contain,
+    Explicit
+};
+
+/// One component of `background-position` or the explicit `background-size`:
+/// a length in px, a percentage, or (for size alone) the `auto` keyword.
+struct BackgroundComponent {
+    float value{0.0f};
+    bool percent{true};
+    bool auto_size{false};
+
+    /// The style pool interns by value, so the struct must compare.
+    bool operator==(const BackgroundComponent&) const = default;
+};
+
 /// CSS `font-style`.
 ///
 /// `Oblique` is kept apart from `Italic` even though the renderer treats them
@@ -367,6 +397,20 @@ struct ComputedStyle {
     Color background_color{Color::transparent()};
     bool has_background_image{false};
     std::optional<LinearGradient> background_gradient;
+    /// A `url()` background image (Phase 662): the value as written, resolved
+    /// against the document at layout time and decoded into the element's
+    /// Rare slot; the painter tiles it by the fields below.
+    std::string background_image_url;
+    BackgroundRepeat background_repeat{BackgroundRepeat::Repeat};
+    /// CSS `background-position`: two components, each a percentage of the
+    /// free space (the keyword positions are 0% / 50% / 100%) or a px length.
+    /// The initial value is `0% 0%`.
+    BackgroundComponent background_position_x{0.0f, true, false};
+    BackgroundComponent background_position_y{0.0f, true, false};
+    BackgroundSizeMode background_size_mode{BackgroundSizeMode::Auto};
+    /// The explicit size's two components (used when the mode is `Explicit`).
+    BackgroundComponent background_size_w{0.0f, false, true};
+    BackgroundComponent background_size_h{0.0f, false, true};
     bool dark_color_scheme{false};
     float width{-1.0f};  // -1 indicates auto
     float height{-1.0f}; // -1 indicates auto

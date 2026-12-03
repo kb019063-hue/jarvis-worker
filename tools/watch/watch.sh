@@ -22,6 +22,10 @@
 #                                        the commits of the branch `own`, the carried pull requests
 #                                        ($STATE/carry), the empty rows, README's count; the checks
 #                                        that read them; `push`. 9 when anything said no (not pushed)
+#   tools/watch/watch.sh alone           would GitHub merge the watch's own pull request if this lot
+#                                        landed as the last one? `full` asks. 1, and the files, when
+#                                        the head does not merge with main and the lot's pull
+#                                        requests from main alone
 #   tools/watch/watch.sh push            push the lot (forced, with lease); its run starts
 #   tools/watch/watch.sh lot             0 READY; 2 main moved or a job failed; 3 a head moved or a
 #                                        pull request is not open; 4 running; 5 the own run of one
@@ -34,7 +38,8 @@
 #                                        `last`: the watch's own merge follows, so no merge starts a
 #                                        run on main, and the tree to reach is $STATE/lot.asis.
 #                                        6, and nothing merged: GitHub refuses one of them (a rule
-#                                        the person set on main)
+#                                        the person set on main). 8, and nothing merged: `last`, of
+#                                        a lot of which `alone` said no
 #   tools/watch/watch.sh between COMMIT [TO]   what was merged into main since COMMIT (the merge that
 #                                        ended the last watch) and up to TO (main as it is), by
 #                                        whoever merged it. Asked when a watch begins, before its
@@ -207,6 +212,36 @@ ruled_out() {  # ruled_out N FULLSHA [STATE]: GitHub refuses to merge #N as it i
     BEHIND) WHY="GitHub reports BEHIND: a rule on main wants main in the branch. No lot can land under that: the person has to take \"Require branches to be up to date before merging\" off"; return 0 ;;
   esac
   return 1
+}
+# Whether GitHub will merge the watch's own pull request once this lot has
+# landed as the last one. Its head is then the lot's head, and that head and
+# main have two merge bases: main as it was before the lot, and the head of
+# each member. git merges the bases first, and `git merge-tree` here says
+# the two merge. GitHub has not said the same every time, and from all that
+# was seen it merges from main as it was before the lot alone:
+#   29 November (#577)      in conflict from that base       GitHub: DIRTY
+#   3 December (#664)       clean from it, in conflict from the member's head   CLEAN
+#   3 December (#672), 03:26  in conflict from both          DIRTY
+#   3 December (#672), 03:45  clean from it, in conflict from the member's head   CLEAN
+# From that base main will have what the members changed, and this branch
+# has that and what it puts on top (the commits of `own`, the rows): the two
+# conflict where the top changes a line a member changed, or one beside it.
+# On 3 December that was the last line of AGENTS.md, a row #675 had added
+# with no line end, which check_rows.py --write gave one. `endcheck` said so
+# when #675 had landed, and the end of that watch waited for one more run of
+# every job. Here it is asked before the lot is pushed.
+from_main_alone() {  # from_main_alone ASIS HEAD MAIN: the files in conflict, one a line; 1 when there is one
+  local asis="$1" head="$2" main="$3" d f bad=0
+  d="$(mktemp -d)"
+  while read -r f; do
+    [ -n "$f" ] || continue
+    git show "$asis:$f" > "$d/ours" 2>/dev/null || : > "$d/ours"
+    git show "$main:$f" > "$d/base" 2>/dev/null || : > "$d/base"
+    cmp -s "$d/ours" "$d/base" && continue          # no member changed it
+    git show "$head:$f" > "$d/theirs" 2>/dev/null || : > "$d/theirs"
+    git merge-file -p "$d/ours" "$d/base" "$d/theirs" > /dev/null 2>&1 || { echo "$f"; bad=1; }
+  done < <(git diff --name-only "$asis" "$head")
+  rm -rf "$d"; return $bad
 }
 takeable() {  # takeable N FULLSHA; says why in $WHY
   local runs wrong
@@ -498,7 +533,7 @@ Agent: $NAME" "origin/pr$n" > "$STATE/merge.$n.log" 2>&1; then
   done
   if [ "$(git rev-parse 'HEAD^{tree}')" != "$(git rev-parse "$prev^{tree}")" ]; then echo "TREE MISMATCH"; exit 7; fi
   mv "$STATE/lot.heads.new" "$STATE/lot.heads"
-  git rev-parse --short=7 origin/main > "$STATE/lot.main"; git rev-parse HEAD > "$STATE/lot.head"; git rev-parse HEAD > "$STATE/lot.asis"
+  git rev-parse --short=7 origin/main > "$STATE/lot.main"; git rev-parse HEAD > "$STATE/lot.head"; git rev-parse HEAD > "$STATE/lot.asis"; rm -f "$STATE/lot.dirty"
   echo "lot built: head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main"): $(tr '\n' ' ' < "$STATE/lot.heads")"
   exit $bad ;;
 
@@ -625,6 +660,7 @@ Agent: $NAME"
   done
   [ "$(git log -1 --format=%B | grep -c 'skip ci')" = "0" ] || { bad=1; echo "the head commit's message holds the mark: no run would start"; }
   [ $bad -eq 0 ] || { echo "full: not pushed"; exit 9; }
+  "$0" alone
   "$0" push | tail -1
   git log --format='  %h %s' "$(cat "$STATE/lot.asis")..HEAD" --first-parent | cut -c1-110
   echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")"
@@ -633,6 +669,20 @@ Agent: $NAME"
   # November 2026 #609 was in a lot for twelve minutes and landed without
   # having been told: the command was not typed.
   [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)" ;;
+
+alone)
+  # `full` asks this of every lot; `land last` refuses a lot of which it
+  # said no. (tools/watch/land_test.sh has both.)
+  [ -s "$STATE/lot.asis" ] && [ -s "$STATE/lot.main" ] || { echo "alone: no lot was built"; exit 9; }
+  if files="$(from_main_alone "$(cat "$STATE/lot.asis")" HEAD "$(cat "$STATE/lot.main")")"; then
+    rm -f "$STATE/lot.dirty"
+    [ "$(git rev-parse "$(cat "$STATE/lot.asis")^{tree}")" = "$(git rev-parse "$(cat "$STATE/lot.main")^{tree}")" ] \
+      || echo "alone: from main alone, the head merges with main and the lot's pull requests"
+    exit 0
+  fi
+  echo "$files" > "$STATE/lot.dirty"
+  echo "alone: from main alone, the head and main with the lot's pull requests do not merge: $(echo $files). Landed as the last lot (\`land last\`), GitHub would find the watch's own pull request in conflict with main. What is put on top of the lot changes a line that a member changed, or one beside it: \`git diff $(cut -c1-7 "$STATE/lot.asis") HEAD -- $(echo $files)\`. The lot can be tested and landed as it is with \`land\`; the end of the watch then wants \`full\` with no number and its run"
+  exit 1 ;;
 
 push)
   git rev-parse HEAD > "$STATE/lot.head"
@@ -838,6 +888,10 @@ land)
   # tools/watch/land_test.sh runs this in a made-up repository: what is
   # merged, in which order and under which mark, and each way of stopping.
   last="${1:-}"
+  if [ "$last" = "last" ] && [ -s "$STATE/lot.dirty" ]; then
+    echo "STOP, nothing merged: landed as the last lot, GitHub would find the watch's own pull request in conflict with main, in $(tr '\n' ' ' < "$STATE/lot.dirty")(\`tools/watch/watch.sh alone\` says why). \`land\` lands the lot; then \`full\` with no number, and its run"
+    exit 8
+  fi
   "$0" lot > "$STATE/lot.out" 2>&1; rc=$?
   if [ $rc -eq 3 ] && "$0" rehead; then "$0" lot > "$STATE/lot.out" 2>&1; rc=$?; fi
   [ $rc -eq 0 ] || { cat "$STATE/lot.out"; echo "STOP: the lot is not READY"; exit 1; }

@@ -746,7 +746,13 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     // §4.12.5.1: `fontKerning: "none"` turns kerning off, and `direction` decides
     // which way an RTL run is ordered. Both are shaping inputs, so they belong
     // here rather than being applied to the result.
-    const bool kern = (font_kerning != "none");
+    // `fontKerning` is explicit and wins; `auto` follows `textRendering`,
+    // whose `optimizeSpeed` turns kerning off (CSS Text's text-rendering —
+    // `optimizeLegibility` and `geometricPrecision` keep it). Before this the
+    // attribute was stored and read back but changed nothing.
+    const bool kern = font_kerning == "none" ? false
+        : font_kerning == "normal" ? true
+        : text_rendering != "optimizeSpeed";
     // `visual_rtl` is deliberately left at its default `true` and is *not* driven
     // by `direction`. Before Phase 417 the shaper already ordered RTL **script**
     // runs (Hebrew, Arabic) visually, whatever the context said; passing
@@ -1202,7 +1208,14 @@ bool parse_length(const std::string& text, const FilterEnvironment& env, float& 
     if (unit == "px") { out = v; return true; }
     if (v == 0.0f) { out = 0.0f; return true; }   // `0`, any unit or none
     if (unit == "em") { out = v * env.font_size; return true; }
-    if (unit == "ex") { out = v * env.font_size * 0.5f; return true; }
+    // An `ex` here is the referencing element's font's x-height, the same way
+    // the canvas spacings resolve theirs — through the measured ink of the
+    // face the element's computed style names, not half an em.
+    if (unit == "ex") {
+        out = v * FontRenderer::instance().decoration_lines(
+            env.font_size, env.font_weight, env.font_family, env.font_italic).first;
+        return true;
+    }
     if (unit == "rem") { out = v * env.root_font_size; return true; }
     if (unit == "pt") { out = v * 96.0f / 72.0f; return true; }
     if (unit == "pc") { out = v * 16.0f; return true; }
@@ -1342,7 +1355,7 @@ std::string serialize_px(const std::string& asked, float px) {
     return v;
 }
 
-bool parse_css_length_px(const std::string& text, float font_size_px, float& px) {
+bool parse_css_length_px(const std::string& text, float font_size_px, float x_height_px, float& px) {
     std::string v = trim_ascii(text);
     if (v.empty()) return false;
     for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1364,7 +1377,11 @@ bool parse_css_length_px(const std::string& text, float font_size_px, float& px)
     }
     if (unit == "px") { px = n; return true; }
     if (unit == "em") { px = n * font_size_px; return true; }
-    if (unit == "ex") { px = n * font_size_px * 0.5f; return true; }
+    // An `ex` is the font's x-height (the CSS `ex` unit), not half an em: the
+    // two coincide only where the face's lowercase happens to be half the
+    // point size. The caller passes the current font's x-height, measured the
+    // way `decoration_lines` measures it — the same ink the painter draws.
+    if (unit == "ex") { px = n * x_height_px; return true; }
     if (unit == "rem") { px = n * 16.0f; return true; }
     // `pt`, `pc`, `cm`, `mm`, `in`, `q`, `vw`, `vh`, `vmin`, `vmax`: a length in a
     // unit this context does not resolve. Rejecting the value is what the
@@ -3656,6 +3673,11 @@ FilterEnvironment CanvasRenderingContext2D::filter_environment() const {
         const ComputedStyle style = resolver.resolve_style(owner, nullptr);
         env.used_color = style.color;
         env.font_size = style.font_size;
+        // The font an `ex` is measured against, taken from the same computed
+        // style the size came from.
+        env.font_family = style.font_family;
+        env.font_weight = style.font_weight;
+        env.font_italic = style.font_style != FontStyle::Normal;
     }
     if (const std::shared_ptr<Element> root = doc->document_element()) {
         const ComputedStyle root_style = resolver.resolve_style(root, nullptr);
@@ -4313,8 +4335,14 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
                 // `layout_text` reads it so `1em` here is one em there.
                 ParsedCanvasFont parsed;
                 if (!parse_canvas_font(get_ctx()->font, parsed)) parsed = ParsedCanvasFont{};
+                // The current font's x-height, for `ex`: measured from the same
+                // face and pixel size the painter will draw, through the one
+                // public measurement the font layer already answers.
+                const bool italic_setter = parsed.style == "italic" || parsed.style == "oblique";
+                const float x_height = FontRenderer::instance().decoration_lines(
+                    std::max(0.0f, parsed.size_px), parsed.weight, parsed.family, italic_setter).first;
                 float px = 0.0f;
-                if (!parse_css_length_px(asked, std::max(0.0f, parsed.size_px), px)) {
+                if (!parse_css_length_px(asked, std::max(0.0f, parsed.size_px), std::max(0.0f, x_height), px)) {
                     return JsValue::make_undefined();
                 }
                 if (letter) {

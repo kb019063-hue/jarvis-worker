@@ -93,4 +93,4 @@ on the two flex pages (4 each, recorded and unchanged). Before the change it was
 `src/css/StyleResolver.cpp`, `src/layout/LayoutBox.cpp`,
 `tests/suites/723-grid-span-takes-its-tracks.cpp`, `tests/reference/ledger.json`,
 `docs/tasks/704-the-reference-engine-laid-out-differently.md`,
-`docs/findings/723-a-grid-span-had-no-tracks.md`
+`docs/findings/723-a-spanning-item-was-given-its-first-track.md`

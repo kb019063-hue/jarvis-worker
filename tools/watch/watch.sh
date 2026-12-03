@@ -800,8 +800,19 @@ endcheck)
     DIRTY) no "GitHub says #$n is in conflict with main, whatever git says here. Do not write its text yet: \`full\` with no number builds the branch again on main as it is, with one merge base where there were two, and its run has to pass" ;;
     *) no "GitHub has not said whether it can merge #$n ('$gs'): ask again in a few seconds" ;;
   esac
-  waiting="$(open_ones | awk -v own="$n" '$3 == "fin" && $1 != own { printf "#%s ", $1 }')"
-  if [ -z "$waiting" ]; then echo "ok  nothing is finished and waiting"; else no "finished and not taken: $waiting"; fi
+  # One that was sent back and has not moved since is its agent's again, and
+  # not waiting for anybody here: `cands` leaves it alone for that. Until
+  # 3 December 2026 this line counted it: asked at 02:55 UTC it said NO of
+  # #673, which had been sent back at 02:27 for the name of a file, with
+  # nothing from its agent after.
+  waiting=""; back=""
+  while read -r m full what _; do
+    [ "$what" = "fin" ] && [ "$m" != "$n" ] || continue
+    if grep -q "^$m ${full:0:7}$" "$STATE/sentback" 2>/dev/null; then back="$back#$m "; else waiting="$waiting#$m "; fi
+  done < <(open_ones)
+  if [ -n "$waiting" ]; then no "finished and not taken: $waiting"
+  elif [ -n "$back" ]; then echo "ok  nothing is finished and waiting (${back% }: sent back, and its head has not moved since; say so under \"Open at the end\")"
+  else echo "ok  nothing is finished and waiting"; fi
   while read -r m; do
     [ -n "$m" ] || continue
     if git merge-base --is-ancestor "origin/pr$m" "$head" 2>/dev/null; then

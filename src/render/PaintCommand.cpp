@@ -321,6 +321,33 @@ void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList&
 
 void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
     const ComputedStyle& s = *box->style;
+    bool native_button = false;
+    if (box->node && box->node->is_element()) {
+        const auto& element = box->node->as_element();
+        if (element && !element->is_foreign()) {
+            if (element->tag_name() == "button") {
+                native_button = true;
+            } else if (element->tag_name() == "input") {
+                std::string type = element->get_attribute("type");
+                std::transform(type.begin(), type.end(), type.begin(), [](unsigned char ch) {
+                    return static_cast<char>(std::tolower(ch));
+                });
+                native_button = type == "button" || type == "submit" || type == "reset";
+            }
+        }
+    }
+    const EdgeSizes& border = box->dimensions.border;
+    // Chromium's native button has a two-pixel CSS border for box sizing, but
+    // its theme paints a one-pixel visible stroke and lets the button face fill
+    // the remaining pixel. Only use that paint treatment while the UA chrome
+    // is intact; author-supplied background/border styling stays on the normal
+    // CSS box path.
+    const bool native_button_chrome = native_button &&
+        s.background_color == Color(239, 239, 239) &&
+        s.border_color == Color(118, 118, 118) &&
+        s.border_radius == 2.0f && !s.background_gradient &&
+        border.top == 2.0f && border.right == 2.0f &&
+        border.bottom == 2.0f && border.left == 2.0f;
     if (!s.is_visible()) return;
 
     // CSS 2.1 §17.3: table columns and column groups contribute only
@@ -367,9 +394,17 @@ if (!skip_cell_chrome && s.box_shadow.has_shadow &&
 // 1. Background (solid color, then background-image gradient on top)
 if (!skip_cell_chrome && !box->background_propagated && !s.background_color.is_transparent()) {
     DrawRectCommand cmd;
-    cmd.rect = box->dimensions.padding_box();
+    if (native_button_chrome) {
+        const Rect border_box = box->dimensions.border_box();
+        cmd.rect = Rect(border_box.x + 1.0f, border_box.y + 1.0f,
+                        std::max(0.0f, border_box.width - 2.0f),
+                        std::max(0.0f, border_box.height - 2.0f));
+        cmd.border_radius = std::max(0.0f, s.border_radius - 1.0f);
+    } else {
+        cmd.rect = box->dimensions.padding_box();
+        cmd.border_radius = s.border_radius;
+    }
     cmd.color = s.background_color;
-    cmd.border_radius = s.border_radius;
     list.add(cmd);
 }
 if (!skip_cell_chrome && !box->background_propagated && s.background_gradient) {
@@ -391,7 +426,7 @@ const auto& bw = box->dimensions.border;
 if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left > 0)) {
     DrawBorderCommand cmd;
     cmd.rect = box->dimensions.border_box();
-    cmd.width = bw;
+    cmd.width = native_button_chrome ? EdgeSizes(1.0f) : bw;
     cmd.color = s.border_color;
     cmd.border_radius = s.border_radius;
     cmd.styles = s.border_style;
@@ -400,6 +435,24 @@ if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left
         cmd.styles = box->border_paint_override.styles;
     }
     list.add(cmd);
+}
+
+// A closed native select paints its disclosure chevron as part of the control,
+// not as page text. Keep it in the display list so a modal backdrop and paint
+// order affect it exactly as they affect the rest of the widget.
+if (!skip_cell_chrome && box->node && box->node->is_element()) {
+    const auto& element = box->node->as_element();
+    if (element && !element->is_foreign() && element->tag_name() == "select") {
+        DrawTextCommand arrow;
+        arrow.position = Point(box->dimensions.border_box().right() - 14.0f,
+                               box->dimensions.border_box().y +
+                                   std::max(0.0f, (box->dimensions.border_box().height - 12.0f) * 0.5f - 1.0f));
+        arrow.text = "∨";
+        arrow.color = Color(20, 20, 20, 255);
+        arrow.font_size = 12.0f;
+        arrow.font_family = s.font_family;
+        list.add(std::move(arrow));
+    }
 }
 
 // 3. Outline. CSS 2.1 §16.3: a ring outside the border box that takes no room

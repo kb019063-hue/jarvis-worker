@@ -2,6 +2,7 @@
 #include <unordered_set>
 #include <algorithm>
 #include "litebird/css/CssParser.hpp"
+#include "litebird/css/GridGrammar.hpp"
 #include "litebird/text/Bidi.hpp"
 #include "litebird/css/CssText.hpp"
 #include "litebird/dom/Selector.hpp"
@@ -679,7 +680,7 @@ std::size_t ComputedStyle::hash() const {
     if (!grid_template_columns.empty() || !grid_template_rows.empty() ||
         !grid_col_track_defs.empty() || !grid_row_track_defs.empty() ||
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
-        !grid_named_areas.empty() || !grid_area_name.empty() ||
+        !grid_auto_rows.empty() || !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
         grid_column_start != 0 || grid_column_end != 0) {
         hash_combine(h, grid_template_columns.size());
@@ -701,6 +702,11 @@ std::size_t ComputedStyle::hash() const {
             hash_combine(h, hash_float(d.max_fr));
         }
         hash_combine(h, grid_auto_fit_columns ? 1u : 0u);
+        hash_combine(h, grid_auto_rows.size());
+        for (const auto& d : grid_auto_rows) {
+            hash_combine(h, hash_float(d.min_px));
+            hash_combine(h, hash_float(d.max_px));
+        }
         if (!grid_area_name.empty()) hash_combine(h, std::hash<std::string>{}(grid_area_name));
         hash_combine(h, static_cast<std::size_t>(grid_row_start));
         hash_combine(h, static_cast<std::size_t>(grid_row_end));
@@ -1939,6 +1945,67 @@ static ComputedStyle::GridTrackDef parse_single_grid_track(const std::string& to
         def.max_px = px;
     }
     return def;
+}
+
+// grid-auto-rows values: `auto`, a length, `minmax(<length>|auto, <length>|auto)`,
+// and a flex value. The flex value is `auto` here, because a track of a
+// definite height is not sized by a fraction in this layout yet (open in
+// Phase 712). A percentage is `auto` for the same reason. The grammar has
+// already accepted the text; this only reads it.
+bool StyleResolver::parse_grid_auto_rows(std::string_view val,
+                                        std::vector<ComputedStyle::GridAutoRowDef>& out) const {
+    std::string normalized;
+    if (!litebird::grid_auto_tracks(val, normalized)) return false;
+
+    // Split the normalized list at the spaces outside parentheses.
+    std::vector<std::string> tokens;
+    std::string current;
+    int depth = 0;
+    for (char c : normalized) {
+        if (c == '(') ++depth;
+        if (c == ')') --depth;
+        if (c == ' ' && depth == 0) {
+            if (!current.empty()) tokens.push_back(current);
+            current.clear();
+        } else {
+            current += c;
+        }
+    }
+    if (!current.empty()) tokens.push_back(current);
+
+    // A length, or -1 for `auto`. A percentage or a flex value is `auto` too.
+    auto size_of = [&](std::string_view text) -> float {
+        if (text == "auto" || text.ends_with("%") || text.ends_with("fr")) return -1.0f;
+        return parse_length(text, 0.0f);
+    };
+
+    std::vector<ComputedStyle::GridAutoRowDef> rows;
+    for (const std::string& token : tokens) {
+        ComputedStyle::GridAutoRowDef def;
+        if (token.starts_with("minmax(") && token.ends_with(")")) {
+            std::string inside = token.substr(7, token.size() - 8);
+            size_t comma = inside.find(',');
+            if (comma == std::string::npos) return false;
+            std::string min_text = inside.substr(0, comma);
+            std::string max_text = inside.substr(comma + 1);
+            css_trim(min_text);
+            css_trim(max_text);
+            float min_px = size_of(min_text);
+            float max_px = size_of(max_text);
+            def.min_px = std::max(0.0f, min_px);       // `auto` as a minimum is 0
+            def.max_px = max_px < 0.0f ? -1.0f : max_px;
+        } else {
+            float px = size_of(token);
+            if (px < 0.0f) {
+                def = {};                               // auto
+            } else {
+                def.min_px = def.max_px = px;           // fixed
+            }
+        }
+        rows.push_back(def);
+    }
+    out = std::move(rows);
+    return true;
 }
 
 static void parse_grid_template(std::string_view val,
@@ -3355,6 +3422,16 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "grid-template-columns") {
         parse_grid_template(val, style.grid_template_columns, style.grid_col_track_defs,
                             style.grid_auto_fit_columns, style.grid_auto_fit_def);
+    } else if (prop == "grid-auto-rows") {
+        // An invalid list is a dropped declaration, as in the grammar: the
+        // value it had stays. `initial` and `unset` restore `auto`.
+        std::string_view trimmed = css_trim_view(val);
+        if (trimmed == "initial" || trimmed == "unset") {
+            style.grid_auto_rows.clear();
+        } else {
+            std::vector<ComputedStyle::GridAutoRowDef> rows;
+            if (parse_grid_auto_rows(trimmed, rows)) style.grid_auto_rows = std::move(rows);
+        }
     } else if (prop == "grid-template-rows") {
         bool dummy_af = false;
         ComputedStyle::GridTrackDef dummy_def;

@@ -35,6 +35,8 @@ and must keep agreeing; `make wpt` runs `css-flexbox`, and
 
 ## 2. `grid-auto-rows` never reaches the implicit rows
 
+**Done in Phase 712** ([`docs/phases/712-grid-auto-rows-reach-the-implicit-rows.md`](docs/phases/712-grid-auto-rows-reach-the-implicit-rows.md), finding 712): the implicit rows take `grid-auto-rows`, cycled over them, and `grid-auto-flow` now disagrees on one box (`#e`, section 3). What is still open is listed in that phase.
+
 `src/layout/LayoutBox.cpp`, where tracks are built and then distributed
 (`grid_auto_fit_*` is the existing path for `auto-fit` columns and is applied
 correctly, so the shape to copy is there). `grid-auto-rows: 24px` with two

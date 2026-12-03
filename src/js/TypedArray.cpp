@@ -2383,6 +2383,19 @@ JsValue array_buffer_from_bytes(const std::string& bytes) {
     return make_buffer_object(buffer);
 }
 
+JsValue array_buffer_from_bytes(const std::string& bytes, bool resizable,
+                                std::size_t max_byte_length) {
+    if (resizable && max_byte_length < bytes.size())
+        js_throw_range_error("ArrayBuffer clone maximum is below its byte length");
+    auto buffer = make_fixed_buffer(bytes.size());
+    if (resizable) {
+        buffer->max_byte_length = max_byte_length;
+        buffer->resizable = true;
+    }
+    if (!bytes.empty()) std::memcpy(buffer->bytes.data(), bytes.data(), bytes.size());
+    return make_buffer_object(buffer);
+}
+
 JsValue typed_array_from_bytes(const std::string& bytes) {
     auto data = std::make_shared<TypedArrayData>();
     data->buffer = make_fixed_buffer(bytes.size());
@@ -2409,6 +2422,8 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out) {
         out.byte_offset = effective_byte_offset(*view);
         out.byte_length = effective_byte_length(*view);
         out.length_tracking = view->length_tracking;
+        out.resizable = view->buffer->resizable;
+        out.max_byte_length = view->buffer->max_byte_length;
         out.buffer = buffer_object_for(view->buffer);
         return true;
     }
@@ -2418,6 +2433,8 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out) {
         out.byte_offset = dv->byte_offset;
         out.byte_length = effective_byte_length(*dv);
         out.length_tracking = dv->length_tracking;
+        out.resizable = dv->buffer->resizable;
+        out.max_byte_length = dv->buffer->max_byte_length;
         out.buffer = buffer_object_for(dv->buffer);
         return true;
     }
@@ -2425,6 +2442,8 @@ bool buffer_view_info(const JsValue& value, BufferViewInfo& out) {
         if (buffer->detached) return false;
         out.kind = 1;
         out.byte_length = buffer->bytes.size();
+        out.resizable = buffer->resizable;
+        out.max_byte_length = buffer->max_byte_length;
         return true;
     }
     return false;

@@ -371,13 +371,15 @@ struct JsStructuredClone {
         std::string string;            // String; RegExp source; ArrayBuffer
                                        // bytes; DOMException name
         std::string string2;           // RegExp flags; DOMException message
+        std::size_t max_byte_length{0}; // ArrayBuffer
         int aux{0};                    // Error kind (JsErrorKind, or 7 for
                                        // AggregateError); TypedArray element
                                        // type
         std::size_t ref{0};            // TypedArray/DataView: the buffer node
         std::size_t aux2{0};           // Array length; TypedArray/DataView byte offset
         std::size_t aux3{0};           // TypedArray/DataView byte length
-        bool length_tracking{false};   // TypedArray
+        bool resizable{false};         // ArrayBuffer
+        bool length_tracking{false};   // TypedArray/DataView
         std::vector<std::pair<std::string, std::size_t>> properties;  // Object, Error
         std::vector<std::pair<std::size_t, std::size_t>> entries;     // Map
         std::vector<std::size_t> values;                              // Set

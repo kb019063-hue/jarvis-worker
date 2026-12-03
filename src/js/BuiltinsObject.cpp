@@ -1327,7 +1327,7 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         std::string bytes;
         if (!typed_array_bytes(value, bytes)) throw_data_clone("a detached ArrayBuffer");
         if (info.kind == 1) {
-            JsValue copy = array_buffer_from_bytes(bytes);
+            JsValue copy = array_buffer_from_bytes(bytes, info.resizable, info.max_byte_length);
             state.seen.emplace(value.identity(), copy);
             return copy;
         }

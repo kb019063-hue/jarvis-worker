@@ -50,6 +50,11 @@ bool typed_array_bytes(const JsValue& value, std::string& out);
 /// A fixed-length `ArrayBuffer` holding a copy of `bytes` in the current realm.
 JsValue array_buffer_from_bytes(const std::string& bytes);
 
+/// An ArrayBuffer copy with the source's fixed/resizable metadata. For a fixed
+/// buffer, max_byte_length is ignored and equals the copied byte length.
+JsValue array_buffer_from_bytes(const std::string& bytes, bool resizable,
+                                std::size_t max_byte_length);
+
 /// A `Uint8Array` over a copy of `bytes`: the object `new Uint8Array([...])`
 /// makes. This is what `TextEncoder.prototype.encode` answers with, and what a
 /// future `Response` body and `ImageData` want, so it lives beside the
@@ -79,6 +84,8 @@ struct BufferViewInfo {
     std::size_t byte_offset{0};
     std::size_t byte_length{0};
     bool length_tracking{false};
+    bool resizable{false};
+    std::size_t max_byte_length{0};
     JsValue buffer; // the native [[ViewedArrayBuffer]], never an author Get
 };
 bool buffer_view_info(const JsValue& value, BufferViewInfo& out);

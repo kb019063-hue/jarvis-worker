@@ -1283,21 +1283,23 @@ private:
                     m_seen.emplace(value.identity(), index);
                     m_out.nodes[index].kind = JsStructuredClone::Kind::ArrayBuffer;
                     m_out.nodes[index].string = std::move(bytes);
+                    m_out.nodes[index].resizable = info.resizable;
+                    m_out.nodes[index].max_byte_length = info.max_byte_length;
                     return true;
                 }
                 if (!reserve_node(index)) return false;
                 m_seen.emplace(value.identity(), index);
-                const JsValue source_buffer = value.get_property("buffer");
+                const JsValue source_buffer = info.buffer;
                 std::size_t buffer_index = 0;
                 if (!write(source_buffer, buffer_index)) return false;
                 m_out.nodes[index].ref = buffer_index;
                 if (info.kind == 2) {
                     m_out.nodes[index].kind = JsStructuredClone::Kind::TypedArray;
                     m_out.nodes[index].aux = info.element_type;
-                    m_out.nodes[index].length_tracking = info.length_tracking;
                 } else {
                     m_out.nodes[index].kind = JsStructuredClone::Kind::DataView;
                 }
+                m_out.nodes[index].length_tracking = info.length_tracking;
                 m_out.nodes[index].aux2 = info.byte_offset;
                 m_out.nodes[index].aux3 = info.byte_length;
                 return true;
@@ -1456,7 +1458,10 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
                 values[i] = dom::make_dom_exception(dom::current_realm(), node.string, node.string2);
                 break;
             case JsStructuredClone::Kind::ArrayBuffer:
-                values[i] = array_buffer_from_bytes(node.string);
+                if (node.resizable && node.max_byte_length < node.string.size())
+                    return JsValue::make_undefined();
+                values[i] = array_buffer_from_bytes(node.string, node.resizable,
+                                                    node.max_byte_length);
                 break;
             // A view is built over its buffer in the second pass, because the
             // writer registers the view's node before the buffer's: the
@@ -1490,7 +1495,7 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
         }
         values[i] = node.kind == JsStructuredClone::Kind::TypedArray
             ? typed_array_view_over(node.aux, buffer, node.aux2, node.aux3, node.length_tracking)
-            : data_view_over(buffer, node.aux2, node.aux3);
+            : data_view_over(buffer, node.aux2, node.aux3, node.length_tracking);
     }
 
     for (std::size_t i = 0; i < clone.nodes.size(); ++i) {

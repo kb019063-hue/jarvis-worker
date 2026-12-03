@@ -120,9 +120,15 @@ def reference_root(directory: str) -> str:
         tar = os.path.join(directory, "al2023.tar")
         node = shutil.which("node")
         if node:
-            subprocess.run([node, "-e",
-                            "const z=require('zlib'),f=require('fs');f.writeFileSync(process.argv[1],"
-                            "z.brotliDecompressSync(f.readFileSync(process.argv[2]))", tar, bundle], check=True)
+            # `node -e` with the two paths as argv: the sandbox and the runner
+            # both have zlib, and brotli is what the package compresses with.
+            inflate = ("const z=require('zlib'),f=require('fs');"
+                       "f.writeFileSync(process.argv[1],z.brotliDecompressSync(f.readFileSync(process.argv[2])));")
+            ran = subprocess.run([node, "-e", inflate, tar, bundle], capture_output=True, text=True)
+            if ran.returncode != 0:
+                print(f"the reference's own libraries could not be unpacked: {ran.stderr.strip()[:200]}",
+                      file=sys.stderr)
+                return ""
             with tarfile_open(tar) as handle:
                 handle.extractall(os.path.join(directory, "lib"))
             os.remove(tar)

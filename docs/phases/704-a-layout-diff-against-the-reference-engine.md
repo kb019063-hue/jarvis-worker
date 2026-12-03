@@ -24,6 +24,15 @@ reference-engine comparison*.
 6/6 controls pass
 ```
 
+The first version passed here and failed in CI, which is worth recording: the
+three shared libraries the packaged Chromium links were unpacked by hand into
+`build/reference` while the harness was being written, so the code that unpacks
+them had never run when it was committed, and its `node -e` script was one
+bracket short. CI found it in 19 seconds. `rm -rf build/reference && make
+reference-diff` is now the way to check the whole path — install, unpack,
+launch, grade — and it measures the same 23 boxes in 6.5s: an oracle whose
+setup was done by hand is an oracle that measures a sandbox.
+
 against Chromium 158.0.8127.0 at 800×600 (device scale 1), font probe 138.109 px.
 
 ## Why the reference has to be a different program

@@ -7,7 +7,9 @@ TEST(the_bytecode_vm_runs_finally) {
         assert(compiled.js.eval_bytecode(source).to_string() == expected);
     };
     // The original refusal comes first.
-    agree("try { 1; } finally { 2; }", "2");
+    // 14.15.3: the finalizer's own value is thrown away when it completes
+    // normally; the try answers what its block wrote.
+    agree("try { 1; } finally { 2; }", "1");
     agree("try{1;}finally{}", "1");
     agree("var x=0;try{x=1}finally{x+=2}String(x)", "3");
     agree("try{try{throw 7}finally{2}}catch(e){e}", "7");
@@ -21,7 +23,8 @@ TEST(the_bytecode_vm_runs_finally) {
     agree("var x='';try{try{throw 1}finally{x+='a'}}catch(e){x+=e}finally{x+='b'}String(x)", "a1b");
     agree("try{try{throw {v:8}}finally{let a=2;gc();a;}}catch(e){e.v}", "8");
     agree("function f(){try{var x=1}finally{x+=2}return x}String(f())", "3");
-    agree("try{throw 2}catch(e){e}finally{let e=4;e}", "4");
+    // The catch arm answers for the try; the finalizer's 4 is discarded.
+    agree("try{throw 2}catch(e){e}finally{let e=4;e}", "2");
     agree("var s='';var a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='r';return {}}}};try{try{for(var x of a){throw 1}}finally{s+='f'}}catch(e){s+=e}String(s)", "rf1");
     agree("var s='';var a={};a[Symbol.iterator]=function(){return {next:function(){return {value:1,done:false}},return:function(){s+='r';return {}}}};try{for(var x of a){try{throw 1}finally{s+='f'}}}catch(e){s+=e}String(s)", "fr1");
     agree("var n=0;try{try{throw 1}finally{n++;throw 2}}catch(e){n+=e}String(n)", "3");

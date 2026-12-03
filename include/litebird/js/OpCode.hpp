@@ -20,6 +20,10 @@ enum class OpCode : uint8_t {
     OpGetLocalChecked,  // read local slot, throwing ReferenceError if in TDZ
     OpSetLocalChecked,  // write local slot, enforcing TDZ and const immutability
     OpMarkTDZ,          // mark local slot uninitialized (TDZ) and mutable
+    /// Store a constant into a local slot without touching the stack: the
+    /// compiler's way of writing the script's empty completion (`undefined`)
+    /// at a construct's exit, where the VM's stack is already as it must be.
+    OpSetLiteralSlot,   // operand: slot, then a tag byte (0 undefined, 1 null, 2 true, 3 false)
     OpInitLocal,        // clear TDZ on local slot and mark mutable (`let`)
     OpInitConstLocal,   // clear TDZ on local slot and mark immutable (`const`)
     OpGetGlobal,
@@ -128,6 +132,7 @@ inline std::string_view opcode_name(OpCode op) {
     case OpCode::OpObjectDefine: return "OP_OBJECT_DEFINE";
     case OpCode::OpObjectSpread: return "OP_OBJECT_SPREAD";
     case OpCode::OpDefineTemplateRaw: return "OP_DEFINE_TEMPLATE_RAW";
+    case OpCode::OpSetLiteralSlot: return "OP_SET_LITERAL_SLOT";
     case OpCode::OpIteratorInit:     return "OP_ITERATOR_INIT";
     case OpCode::OpIteratorNext:     return "OP_ITERATOR_NEXT";
     case OpCode::OpIteratorSkip:     return "OP_ITERATOR_SKIP";

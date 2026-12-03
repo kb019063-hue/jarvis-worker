@@ -91,6 +91,13 @@ struct BufferViewInfo {
 };
 bool buffer_view_info(const JsValue& value, BufferViewInfo& out);
 
+/// The view's [[TypedArrayName]] — "Uint8Array" and its eight siblings — or
+/// null when the value is not a typed-array view. This is what
+/// `%TypedArray%.prototype[@@toStringTag]` answers (§23.2.3.38) and what
+/// `Object.prototype.toString` brands a view with (§20.1.3.6 step 16), which
+/// asks the slot and never the property.
+const char* js_typed_array_name(const JsValue& value);
+
 /// True when `value` is a live ArrayBuffer a transfer list may move: not
 /// detached, not immutable. `array_buffer_transfer` detaches as it moves,
 /// so a transfer list is validated with this first and the sources detach

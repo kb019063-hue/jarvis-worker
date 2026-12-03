@@ -11,7 +11,11 @@ of the ledger by itself: a page recorded with disagreements that now has none
 prints `FIXED` and fails the build until its entry comes out, and
 `make reference-diff-write` rewrites the file from the run.
 
-## 1. `flex-grow` is a weight, and `flex-basis` is a size
+## 1. ~~`flex-grow` is a weight, and `flex-basis` is a size~~ — **done in Phase 710**
+
+**Done in [Phase 710](../phases/710-flex-grow-is-a-weight-and-flex-basis-is-a-size.md), [finding 710](../findings/710-flex-grow-was-shared-equally.md):** the row path now sizes every item by `flex-basis`, then `width`, then the content size (§9.2.3), clamped by `min`/`max-width`; collects lines by that hypothetical size; subtracts `column-gap × (count − 1)` before any share; shares positive free space by the grow factors, with `flex-grow: 0` taking no part; and resolves negative free space by the shrink factors weighted by the base size, floored at min-width, the floored item's excess falling to the rest. `flex-grow-weighted` and `flex-grow-shrink` agree with Chromium box for box and the ledger was rewritten from the run: 23 boxes disagreeing → 15, 23 agreeing pages → 25, and no page that agreed before disagrees now. The suite is `tests/suites/710-flex-grow-is-a-weight-and-flex-basis-is-a-size.cpp` (eight blocks: the four grow rows, the weighted shrink, the min-width floor, the hypothetical-size clamp, the wrapping line). What §9.7 would also want — the post-growth `max-width` clamp with redistribution, percentage bases against the container, a re-measured item — is recorded in the phase doc and asked by no page yet.
+
+What the defect was, as found:
 
 `src/layout/LayoutBox.cpp` — the flex sizing and `distribute_justify`. A line
 divides `remaining` by the item count and gives every item an equal share:

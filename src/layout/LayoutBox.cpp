@@ -1265,24 +1265,76 @@ void LayoutBox::layout_flex(float containing_width) {
     }
 
     if (is_row) {
+        // One layout() pass over every in-flow item first, so margins, borders,
+        // padding and heights are resolved (dimensions come out of layout()).
+        // The initial available width is the old heuristic; the spec's sizing
+        // below replaces what it measured.
+        for (auto& child : in_flow) {
+            const ComputedStyle& cs = *child->style;
+            float child_avail_w = (cs.width >= 0.0f)
+                                      ? cs.width
+                                      : (cs.is_inline_block() ? dimensions.content.width
+                                                              : (dimensions.content.width / in_flow.size()));
+            child->layout(child_avail_w);
+        }
+
+        // The flex base size and the hypothetical main size of every item
+        // (CSS Flexbox §9.2.3): `flex-basis` when it is a length, `width` behind
+        // it when that is set, and the content size (max-content) behind both —
+        // clamped by `min-width`/`max-width` with the box-sizing convention
+        // layout() applies to `width`.
+        struct FlexItemSize {
+            float base{0.0f};     // the flex base size, content-box terms
+            float hypo{0.0f};     // the hypothetical main size, content-box terms
+            float outer{0.0f};    // the hypothetical margin-box width
+            float min_size{0.0f}; // the shrink floor: min-width, content-box terms
+        };
+        std::vector<FlexItemSize> sizes(in_flow.size());
+        for (size_t i = 0; i < in_flow.size(); ++i) {
+            const auto& child = in_flow[i];
+            const ComputedStyle& cs = *child->style;
+            const auto& dim = child->dimensions;
+            float h_pb = dim.border.left + dim.border.right + dim.padding.left + dim.padding.right;
+            float h_marg = dim.margin.left + dim.margin.right;
+            float base;
+            if (cs.flex_basis >= 0.0f || cs.width >= 0.0f) {
+                float declared = (cs.flex_basis >= 0.0f) ? cs.flex_basis : cs.width;
+                base = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, declared - h_pb) : declared;
+            } else {
+                base = std::max(0.0f, max_content_width(*child, 0.0f) - h_pb);
+            }
+            float min_size = 0.0f;
+            float max_size = -1.0f;
+            if (cs.min_width >= 0.0f) {
+                min_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.min_width - h_pb)
+                                                                   : cs.min_width;
+            }
+            if (cs.max_width >= 0.0f) {
+                max_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.max_width - h_pb)
+                                                                   : cs.max_width;
+            }
+            float hypo = std::max(base, min_size);
+            if (max_size >= 0.0f) hypo = std::min(hypo, max_size);
+            sizes[i] = FlexItemSize{base, hypo, hypo + h_pb + h_marg, min_size};
+        }
+
         struct FlexLine {
             std::vector<std::shared_ptr<LayoutBox>> items;
-            float line_items_width{0.0f};
-            float total_grow{0.0f};
+            std::vector<FlexItemSize> item_sizes; // parallel to items
+            float line_items_width{0.0f};         // the hypothetical outer widths summed
+            float total_grow{0.0f};               // the clamped grow factors summed
             float max_height{0.0f};
         };
 
         std::vector<FlexLine> lines;
         if (is_multi_line) {
+            // Lines are collected by the hypothetical main size (§8.1), which is
+            // the size the item asks for, not the one the equal split gave it.
             FlexLine cur_line;
-            for (auto& child : in_flow) {
-                const ComputedStyle& cs = *child->style;
-                float child_avail_w = (cs.width >= 0.0f)
-                                          ? cs.width
-                                          : (cs.is_inline_block() ? dimensions.content.width
-                                                                  : (dimensions.content.width / in_flow.size()));
-                child->layout(child_avail_w);
-                float item_w = child->dimensions.margin_box().width;
+            for (size_t i = 0; i < in_flow.size(); ++i) {
+                const auto& child = in_flow[i];
+                const FlexItemSize& size = sizes[i];
+                float item_w = size.outer;
                 float item_h = child->dimensions.margin_box().height;
 
                 float test_w = cur_line.items.empty()
@@ -1295,8 +1347,9 @@ void LayoutBox::layout_flex(float containing_width) {
                 }
 
                 cur_line.items.push_back(child);
+                cur_line.item_sizes.push_back(size);
                 cur_line.line_items_width += item_w;
-                cur_line.total_grow += child->style->flex_grow;
+                cur_line.total_grow += std::max(0.0f, child->style->flex_grow);
                 cur_line.max_height = std::max(cur_line.max_height, item_h);
             }
             if (!cur_line.items.empty()) {
@@ -1304,39 +1357,75 @@ void LayoutBox::layout_flex(float containing_width) {
             }
         } else {
             FlexLine single;
-            for (auto& child : in_flow) {
-                const ComputedStyle& cs = *child->style;
-                float child_avail_w = (cs.width >= 0.0f)
-                                          ? cs.width
-                                          : (cs.is_inline_block() ? dimensions.content.width
-                                                                  : (dimensions.content.width / in_flow.size()));
-                child->layout(child_avail_w);
-                single.items.push_back(child);
-                single.line_items_width += child->dimensions.margin_box().width;
-                single.total_grow += child->style->flex_grow;
-                single.max_height = std::max(single.max_height, child->dimensions.margin_box().height);
+            for (size_t i = 0; i < in_flow.size(); ++i) {
+                single.items.push_back(in_flow[i]);
+                single.item_sizes.push_back(sizes[i]);
+                single.line_items_width += sizes[i].outer;
+                single.total_grow += std::max(0.0f, in_flow[i]->style->flex_grow);
+                single.max_height = std::max(single.max_height, in_flow[i]->dimensions.margin_box().height);
             }
             lines.push_back(std::move(single));
         }
 
-        // Resolve flex-grow along each line first so re-layout settles every
-        // line's hypothetical cross size before `align-content` distributes
-        // cross-axis space across lines (CSS Flexbox §9.3–§9.4).
+        // Resolve the flexible lengths of every line (CSS Flexbox §9.7): the
+        // gaps come out of the container before any share is computed, positive
+        // free space is shared by the grow factors, and negative free space is
+        // given up by the shrink factors weighted by the base size, floored at
+        // each item's min size, with a floored item's excess redistributed to
+        // the rest. This settles the line's cross size before `align-content`
+        // distributes cross-axis space across lines (CSS Flexbox §9.3–§9.4).
         std::vector<float> line_cross(lines.size(), 0.0f);
         std::vector<float> line_remaining_w(lines.size(), 0.0f);
         for (size_t li = 0; li < lines.size(); ++li) {
             auto& line = lines[li];
-            float total_gaps = (line.items.size() > 1) ? (line.items.size() - 1) * col_gap : 0.0f;
+            const size_t n = line.items.size();
+            float total_gaps = (n > 1) ? (n - 1) * col_gap : 0.0f;
             float free_space = dimensions.content.width - (line.line_items_width + total_gaps);
 
+            std::vector<float> final_w(n, 0.0f);
             if (free_space > 0.0f && line.total_grow > 0.0f) {
-                for (auto& child : line.items) {
-                    if (child->style->flex_grow > 0.0f) {
-                        float extra = (child->style->flex_grow / line.total_grow) * free_space;
-                        child->dimensions.content.width += extra;
-                        child->layout(child->dimensions.content.width);
-                    }
+                for (size_t i = 0; i < n; ++i) {
+                    float grow = std::max(0.0f, line.items[i]->style->flex_grow);
+                    final_w[i] = line.item_sizes[i].hypo + (grow / line.total_grow) * free_space;
                 }
+            } else if (free_space < 0.0f) {
+                float unmet = -free_space;
+                std::vector<float> given(n, 0.0f);
+                std::vector<bool> frozen(n, false);
+                for (int round = 0; round <= static_cast<int>(n) && unmet > 1e-4f; ++round) {
+                    float weight = 0.0f;
+                    for (size_t i = 0; i < n; ++i) {
+                        if (!frozen[i]) {
+                            weight += std::max(0.0f, line.items[i]->style->flex_shrink) * line.item_sizes[i].base;
+                        }
+                    }
+                    if (weight <= 0.0f) break;
+                    float round_deficit = unmet;
+                    bool gave = false;
+                    for (size_t i = 0; i < n; ++i) {
+                        if (frozen[i]) continue;
+                        float share = (std::max(0.0f, line.items[i]->style->flex_shrink) * line.item_sizes[i].base) /
+                                      weight * round_deficit;
+                        float room = std::max(0.0f, line.item_sizes[i].hypo - line.item_sizes[i].min_size - given[i]);
+                        float took = std::min(share, room);
+                        if (took > 0.0f) {
+                            given[i] += took;
+                            unmet -= took;
+                            gave = true;
+                        }
+                        if (given[i] >= room - 1e-6f) frozen[i] = true;
+                    }
+                    if (!gave) break;
+                }
+                for (size_t i = 0; i < n; ++i) {
+                    final_w[i] = std::max(0.0f, line.item_sizes[i].hypo - given[i]);
+                }
+            } else {
+                for (size_t i = 0; i < n; ++i) final_w[i] = line.item_sizes[i].hypo;
+            }
+
+            for (size_t i = 0; i < n; ++i) {
+                line.items[i]->dimensions.content.width = final_w[i];
             }
 
             float total_used_w = 0.0f;

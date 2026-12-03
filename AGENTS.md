@@ -622,7 +622,7 @@ was when the last watch ended.
 | :--- | :--- | :--- | :--- |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
-| **The reference-engine diff found four layout defects** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
+| **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, and three remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |
 | | | | |

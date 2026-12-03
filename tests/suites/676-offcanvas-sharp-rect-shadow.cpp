@@ -18,5 +18,22 @@ TEST(canvas_sharp_rectangle_shadow_can_enter_from_outside) {
       S("g.beginPath();g.rect(4,0,2,16);g.clip();g.shadowColor='red';g.shadowOffsetX=10;g.fillRect(-8,3,4,4)");
       assert(S("pixel(g,4,4)")=="255,0,0,255");
       assert(S("pixel(g,3,4)")=="0,0,0,0");
+      // One rectangle crosses the boundary; both outside and inside portions
+      // contribute to the same shadow, and the source is still drawn on top.
+      S(std::string("g=ctx(")+off+");");
+      S("g.shadowColor='red';g.shadowOffsetX=5;g.fillStyle='blue';g.fillRect(-3,3,7,4)");
+      assert(S("pixel(g,2,4)")=="0,0,255,255");
+      assert(S("pixel(g,4,4)")=="255,0,0,255");
+      assert(S("pixel(g,8,4)")=="255,0,0,255");
+      assert(S("pixel(g,9,4)")=="0,0,0,0");
+      S(std::string("g=ctx(")+off+");");
+      S("g.shadowColor='red';g.shadowOffsetX=-99990;g.fillRect(100000,3,4,4)");
+      assert(S("pixel(g,11,4)")=="255,0,0,255");
+      // The buffer is reset between captures, including transparent draws.
+      S("g.clearRect(0,0,20,16);g.globalAlpha=0;g.fillRect(100000,3,4,4);g.globalAlpha=1;g.shadowColor='transparent';g.fillRect(0,0,1,1)");
+      assert(S("pixel(g,11,4)")=="0,0,0,0");
+      S(std::string("g=ctx(")+off+");");
+      S("g.shadowColor='red';g.shadowOffsetX=10;g.fillRect(-4,3,-4,4)");
+      assert(S("pixel(g,3,4)")=="255,0,0,255");
     }
 }

@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Compare sharp, integral off-canvas rectangle shadows with Skia canvas.
+
+npm install --prefix build/canvas-oracle @napi-rs/canvas
+NODE_PATH=$PWD/build/canvas-oracle/node_modules python3 tools/conformance/verify_canvas_offscreen_shadow.py
+The oracle is Skia, not a browser. RGBA output is compared pixel by pixel.
+"""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+SCRIPT = r'''
+function ctx(off){var c=off?new OffscreenCanvas(20,16):document.createElement('canvas');c.width=20;c.height=16;return c.getContext('2d');}
+var cases=[
+ [-8,3,4,4,10,0,1,1,0], [22,3,4,4,-10,0,1,1,0],
+ [3,-8,4,4,0,10,0.5,0.5,0], [3,18,4,4,0,-10,1,1,0],
+ [-3,3,7,4,5,0,1,1,0], [-8,-7,5,5,10,9,1,1,0],
+ [-4,3,-4,4,10,0,1,1,0], [-8,3,4,4,10,0,1,1,1],
+ [0,0,4,4,8,0,1,1,0], [100000,3,4,4,-99990,0,1,1,0],
+ [-8,3,4,4,5,0,1,1,0], [-8,3,4,4,10,0,0,1,0]
+];
+var out=[];
+for(var off=0;off<2;off++) for(var j=0;j<cases.length;j++){
+ var t=cases[j],g=ctx(off); if(t[8]){g.beginPath();g.rect(4,0,2,16);g.clip();}
+ g.shadowColor='red';g.shadowOffsetX=t[4];g.shadowOffsetY=t[5];g.globalAlpha=t[6];
+ g.fillStyle=t[7]===0.5?'rgba(0,0,255,0.5)':'blue';g.fillRect(t[0],t[1],t[2],t[3]);
+ out.push(Array.from(g.getImageData(0,0,20,16).data));
+}
+console.log(JSON.stringify(out));
+'''
+NODE = "const {createCanvas}=require('@napi-rs/canvas');global.document={createElement:()=>createCanvas(20,16)};global.OffscreenCanvas=function(w,h){return createCanvas(w,h)};\n" + SCRIPT
+
+
+def run(cmd):
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--binary', default='build/litebird')
+    args = p.parse_args()
+    expected = run(['node', '-e', NODE])
+    actual = run([str(Path(args.binary).resolve()), '--run-js', SCRIPT])
+    if len(expected) != len(actual):
+        raise SystemExit('different result counts')
+    bad = 0
+    for i, (e, a) in enumerate(zip(expected, actual)):
+        if e != a:
+            bad += 1
+            diffs = [(n//4%20,n//4//20,n%4,x,y) for n,(x,y) in enumerate(zip(e,a)) if x != y]
+            print('case',i,'first channel differences',diffs[:5], 'count',len(diffs))
+    print(f'{len(actual)-bad}/{len(actual)} sharp-shadow pixel cases agree with Skia')
+    return bool(bad)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

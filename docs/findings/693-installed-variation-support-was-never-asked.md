@@ -24,7 +24,10 @@ Independent fontTools readback and HarfBuzz expected-run shaping,
 known-outline render checks through a configured real CLI entry point,
 and primary/order/lazy/cap/ownership/layout tests are described in
 [Phase 693](../phases/693-installed-variation-sequence-fallback.md).
-Baseline configured CLI **4/14**; final counts and costs are recorded there.
+Configured CLI **4/14 → 14/14**, **526 plain + 526 canonical ASan/UBSan
+checks**, no report; full **722/722 + 114 cross-origin**. Controlled native
+costs and their substantial run-to-run variability are recorded there; no
+speed or RSS gain is claimed.
 Run `python3 tests/font/693-check-installed-render.py` after building its
 fixture host with `693-build-cli-fixture.py`.
 

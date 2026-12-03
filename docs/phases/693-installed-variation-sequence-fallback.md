@@ -83,7 +83,77 @@ make suite SUITE=tests/suites/693-installed-variation-sequences.cpp
 make -j2 asan-suite SUITE=tests/suites/693-installed-variation-sequences.cpp
 ```
 
-Baseline `872a823a` fixture-host CLI: **4/14**. Final results pending.
+Baseline `872a823a` fixture-host CLI: **4/14 → 14/14** after.
+Final engine `5c9b5608`, test-only portability/scope head `c3f481ad`:
+
+- **526 plain + 526 canonical ASan/UBSan checks**, no sanitizer report.
+  Primary-specific checks are conditional on a loaded system primary; the
+  installed fixtures also run on bitmap-only hosts. This host has separate
+  regular/bold primaries and exercises both.
+- Full plain **722/722 suites + 114 cross-origin checks**. Final suite and
+  full plain binary were rebuilt after the test-only guard refinement.
+- HTML **1973/1973**, JS **1153/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with 254 listed
+  failures and zero new. No expectation or floor was lowered.
+- Differential parse5 **6000** pages, zero corrected differences; XML
+  **4000** documents, zero differences where both oracles agree; **3000**
+  round trips unchanged.
+- Existing render assertions **73/75 + 2 recorded failures**, body-origin
+  **41/41**, Canvas PNG readback **45016/45016**. Strict before/after RGBA
+  difference across **116 existing pages: zero changed pixels**, tolerance 0.
+- Existing font CLI: Phase 661 **12/12**, Phase 669 **3/3**, Phase 684
+  **11/11**, Phase 686 **14/14**. Configured new CLI host **14/14**.
+- Isolated `make -j1 fuzz`: zero findings, 400 parser mutations, 400 pipeline
+  runs, 1927 XML documents / 600 mutations, 2400 media cases, 5009 colors;
+  Brotli 53 valid / 49 cap / 6 invalid / 2000 mutations. Generic regression
+  fuzzing, not a new font-specific mutation campaign.
+- Byte-identical fixture regeneration, Python compilation, documentation /
+  suite shape, `make check-numbers` and `git diff --check` pass.
+
+### Controlled cost and variability
+
+Run after all other checks finished, with no other workload:
+
+```sh
+python3 tests/font/693-measure-installed-cost.py --before build/693-cli-before --after build/693-cli --reps 31
+```
+
+Native child-process medians with **31 rotating repetitions plus one warmup**,
+base `872a823a`, an identical copy, and engine `5c9b5608`. Each font workload
+has 200 text elements. The first four have exactly identical RGBA; installed
+sequence output intentionally changes. The missing-sequence case supplies
+24 valid plain faces to exercise the active cap.
+
+| Workload | Base ms / RSS KiB | Identical copy ms / RSS KiB | Current ms / RSS KiB |
+| --- | ---: | ---: | ---: |
+| System control | 47.876 / 27120 | 45.720 / 27120 | 48.178 / 26800 |
+| Ordinary named text | 44.420 / 26268 | 44.965 / 26268 | 43.408 / 25936 |
+| Named UVS support | 43.750 / 26428 | 43.776 / 26508 | 43.386 / 25980 |
+| Missing UVS, 24 faces | 50.458 / 26372 | 47.652 / 26368 | 51.438 / 26576 |
+| Installed UVS support | 49.278 / 26440 | 53.448 / 26156 | 49.988 / 26152 |
+
+Current wall time ranges -2.3% to +1.9% against base in this longer pass;
+identical-copy drift reaches 8.5%. This does **not** establish a speed/RSS
+gain or exclude a small regression. Two preceding 11-repetition exploratory
+passes were less stable; for transparency their wall-time medians were:
+
+| Workload | Pass 1 base / copy / now ms | Pass 2 base / copy / now ms |
+| --- | ---: | ---: |
+| System | 43.557 / 43.708 / 44.132 | 42.812 / 44.700 / 41.766 |
+| Ordinary | 44.788 / 44.552 / 45.766 | 43.086 / 41.785 / 44.511 |
+| Named UVS | 41.465 / 42.027 / 49.550 | 40.214 / 42.118 / 42.994 |
+| Missing UVS | 39.965 / 42.828 / 45.119 | 44.259 / 41.580 / 41.864 |
+| Installed UVS | 43.009 / 44.278 / 45.064 | 40.012 / 40.694 / 41.666 |
+
+Named-UVS slowdowns of 19.5% / 6.9% in those short passes did not reproduce
+in the 31-repetition pass; they are not omitted or treated as proof that the
+change is cost-free. The correctness change adds real work on unsupported
+pairs: loading the remaining discovered faces once, then scanning them on
+later misses. Each active fallback now has a shared allocation/control block;
+callers retaining old glyphs may keep additional faces alive across resets.
+The production binary changes **16,444,904 → 16,441,128 bytes** on this
+compiler; the configured CLI host **16,454,120 → 16,454,440 bytes**. These are
+size observations, not a general memory or performance improvement.
 Preserve a baseline configured-host binary before changing the engine:
 `python3 tests/font/693-build-cli-fixture.py --output build/693-cli-before`.
 No expectations or floors are lowered.

@@ -67,7 +67,56 @@ The real CLI check uses known square outlines/advances and an independent PNG
 reader: ink extent and black area improve **6/14 → 14/14** against base
 `84c2af64`. This is not an external-browser screenshot oracle.
 
-Final suite, regression and controlled-cost results: pending.
+Results on engine commit `3775b165`, strengthened suite head `f5d0535d`:
+
+- **580 plain + 580 canonical ASan/UBSan checks**, no sanitizer report.
+- Full plain **707/707 engine suites + 114 cross-origin checks**.
+- HTML **1973/1973**, JS **1153/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824**, 254 listed
+  failures, zero new. No expectation or floor lowered.
+- Differential parse5 **6000** pages: zero corrected differences; XML
+  **4000** documents: zero differences where both oracles agree; **3000**
+  round trips unchanged.
+- Existing render assertions **73/75 + 2 recorded failures**, body-origin
+  **41/41**, Canvas PNG readback **45016/45016**. Strict before/after pixel
+  diff: **116 existing pages, zero pixels different**, tolerance zero.
+- Existing font CLI: Phase 661 **12/12**, Phase 669 **3/3**, Phase 684
+  **11/11**. New known-ink CLI **14/14**.
+- Isolated `make -j1 fuzz`: zero findings, 400 parser mutations, 400 pipeline
+  runs, 1927 XML documents / 600 mutations, 2400 media cases, 5009 colors;
+  Brotli 53 valid / 49 cap / 6 invalid / 2000 mutations. This is generic
+  regression fuzzing, not a new font mutation campaign.
+- Documentation/suite shape, byte-identical fixture regeneration,
+  `make check-numbers`, Python compilation and `git diff --check` pass.
+
+### Controlled cost
+
+Run alone, after the fuzz job finished:
+
+```sh
+python3 tests/font/686-measure-sequence-cost.py --before build/litebird-before-686 --after build/litebird
+```
+
+Native child-process medians, **11 rotating repetitions plus one warmup**;
+base `84c2af64`, an identical copy of that binary, and engine `3775b165`.
+Each font workload has 200 repeated text elements. First four have exactly
+identical full RGBA; the last intentionally changes output.
+
+| Workload | Base ms / RSS KiB | Base copy ms / RSS KiB | Current ms / RSS KiB |
+| --- | ---: | ---: | ---: |
+| System control | 39.614 / 26968 | 40.635 / 26868 | 40.160 / 26852 |
+| Ordinary named text | 40.573 / 26180 | 39.988 / 26244 | 40.485 / 26084 |
+| First family supports UVS | 41.085 / 26336 | 40.326 / 26360 | 41.088 / 26364 |
+| No named family supports UVS | 40.054 / 26296 | 40.384 / 26404 | 42.011 / 26184 |
+| Later family supports UVS | 41.622 / 26352 | 41.351 / 26292 | 40.871 / 26232 |
+
+The missing-sequence workload is **4.9% slower than base** (copy drift 0.8%),
+consistent with the extra unsuccessful named traversal. This is a cost,
+not dismissed as noise. Others are within 1.4% of base, with system-control
+copy drift 2.6%; no general speed or RSS improvement is claimed. No new
+persistent fields or per-glyph storage were added. The optimized binary
+stays **16,387,552 bytes** on this toolchain; unchanged size is not a claim
+that generated instructions are identical.
 
 ## Still open
 

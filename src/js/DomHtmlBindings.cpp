@@ -2415,12 +2415,20 @@ std::shared_ptr<ImageData> canvas_bitmap_for_serialization(Element& el);
 // here, and only ever set by a resize, which replaces the bitmap.
 //
 // What this engine can read decides what it can be asked. A canvas and an
-// ImageBitmap have pixels it holds; an `<img>` has pixels only if the loader
-// decoded them, and the loader records whether the fetch was cross-origin
-// (ResourceResponse::cross_origin) — a cross-origin `<img>` without
-// `crossorigin` therefore taints. A source whose pixels are unreadable is
-// rejected rather than drawn as a blank box, because a blank draw would be a
-// silent wrong answer where the standard has a thrown one.
+// ImageBitmap have pixels it holds; an `<img>` has pixels from the loader —
+// which fetches and decodes on demand, so a page that draws before any layout
+// pass still gets its picture. The loader records whether the fetch was
+// cross-origin (ResourceResponse::cross_origin) — a cross-origin `<img>`
+// without `crossorigin` therefore taints.
+//
+// §4.12.5.1 separates a wrong *kind* of argument from an unusable *source*, and
+// the binding must too. A value that is no image source at all — a string, a
+// number — is a `TypeError`. A source that is the right kind but has no bitmap
+// to give — an `<img>` with no `src`, one whose fetch failed, one whose bytes
+// do not decode, an `ImageBitmap` that `close()` detached — is step 2's
+// "return, without drawing anything": no exception, no taint, no pixel moved.
+// Throwing there made a page's fallback path (draw, and if it throws, skip)
+// see a programming error where the standard says there is merely nothing yet.
 
 namespace {
 
@@ -2432,7 +2440,12 @@ struct DrawSource {
     bool origin_clean{true};
 };
 
-bool draw_source_from(const JsValue& value, DrawSource& out) {
+/// Whether `value` names an image source, and if so whether the source has a
+/// bitmap to draw. `NotASource` is the thrown case; `Unusable` is the silent
+/// one.
+enum class DrawSourceKind { NotASource, Unusable, Ready };
+
+DrawSourceKind draw_source_from(const JsValue& value, DrawSource& out) {
     // A canvas: its bitmap is the context's, and a canvas that never had a
     // context still has a blank bitmap of its size.
     if (std::shared_ptr<Element> el = element_of(value); el && el->tag_name() == "canvas") {
@@ -2440,38 +2453,43 @@ bool draw_source_from(const JsValue& value, DrawSource& out) {
             if (ctx->has_backing_store()) {
                 out.pixels = ctx->image_data();
                 out.origin_clean = ctx->origin_clean();
-                return out.pixels != nullptr;
+                return out.pixels ? DrawSourceKind::Ready : DrawSourceKind::NotASource;
             }
-            return false;
+            return DrawSourceKind::NotASource;
         }
         out.pixels = canvas_bitmap_for_serialization(*el);
         // A fresh blank bitmap of the element's size is clean: no pixel in it
         // came from anywhere.
         out.origin_clean = true;
-        return out.pixels != nullptr;
+        return out.pixels ? DrawSourceKind::Ready : DrawSourceKind::NotASource;
     }
     // An ImageBitmap: the pixels are the state's, and the state carries
-    // whether the bitmap was made from something origin-clean.
+    // whether the bitmap was made from something origin-clean. A closed one
+    // is [[Detached]] — the standard's "return, without drawing anything",
+    // not a thrown error.
     if (ImageBitmapState* bm = state_of<ImageBitmapState>(value)) {
-        if (bm->closed) return false;
+        if (bm->closed) return DrawSourceKind::Unusable;
         auto image = std::make_shared<ImageData>();
         image->width = bm->width;
         image->height = bm->height;
         image->pixels = bm->pixels;
         out.pixels = std::move(image);
         out.origin_clean = bm->origin_clean;
-        return out.pixels->is_valid();
+        return out.pixels->is_valid() ? DrawSourceKind::Ready : DrawSourceKind::NotASource;
     }
-    // An <img>: whatever the layout pass decoded for it. `decoded_cross_origin`
-    // records a fetch that was not CORS-same-origin.
+    // An `<img>`: whatever the loader has decoded for it — fetched on demand
+    // when nothing has, so a draw before layout works. A source that is an
+    // image element and yet has no pixels (no `src`, a fetch that failed,
+    // bytes that do not decode) is an unusable source, not a wrong argument.
+    // `decoded_cross_origin` records a fetch that was not CORS-same-origin.
     if (std::shared_ptr<Element> el = element_of(value); el && el->tag_name() == "img") {
         std::shared_ptr<ImageData> decoded = load_image_for_element(*el);
-        if (!decoded || !decoded->is_valid()) return false;
+        if (!decoded || !decoded->is_valid()) return DrawSourceKind::Unusable;
         out.pixels = std::move(decoded);
         out.origin_clean = !el->image_source_cross_origin();
-        return true;
+        return DrawSourceKind::Ready;
     }
-    return false;
+    return DrawSourceKind::NotASource;
 }
 
 } // namespace
@@ -2483,10 +2501,19 @@ void install_draw_image(Realm& r, JsValue context_object,
     context_object.set_property("drawImage", make_function(r, "drawImage", 3, [get_ctx](Realm& realm, Args args) {
         require_args(args, 3, "CanvasRenderingContext2D.drawImage");
         DrawSource source;
-        if (!draw_source_from(args[0], source)) {
+        switch (draw_source_from(args[0], source)) {
+        case DrawSourceKind::NotASource:
             js_throw_type_error(
                 "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': the provided value is not "
                 "an image source this engine can read.");
+        case DrawSourceKind::Unusable:
+            // §4.12.5.1: a fetch that failed, bytes that do not decode, an
+            // element with no `src`, a closed bitmap — the call returns
+            // without drawing anything, and without the origin-clean step,
+            // because the step is about pixels that were drawn and none were.
+            return undefined();
+        case DrawSourceKind::Ready:
+            break;
         }
         // §4.12.5.1 step: a source that is not origin-clean clears the flag.
         if (!source.origin_clean) get_ctx()->set_origin_clean(false);
@@ -2741,7 +2768,7 @@ void install_canvas_create_pattern(Realm& r, JsValue context_object,
             // source that is not an image is: §4.12.5.1's "check the
             // usability of the image argument" failing takes this branch.
             DrawSource source;
-            if (!draw_source_from(args[0], source) || !source.pixels) return null();
+            if (draw_source_from(args[0], source) != DrawSourceKind::Ready || !source.pixels) return null();
             const std::string repetition = args[1].to_string();
             auto pattern = get_ctx()->create_pattern(source.pixels, repetition);
             if (!pattern) return null();

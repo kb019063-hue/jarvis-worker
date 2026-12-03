@@ -20,7 +20,13 @@ member still permits earlier matching members and later named families.
 Only a successful parse can trigger the existing positive-cache eviction.
 A fresh registration, including one of the same family without a clear,
 starts without the failure marker; `clear_webfonts` removes it with its
-entry. See [phase](../phases/669-failed-webfonts-are-not-retried.md).
+entry. In the real CLI's no-store HTTP test, each failed source is requested
+**11 times → once** for `XYX`, with the independently known fallback pixels
+unchanged; all three loading cases pass. The failure-heavy identical-pixel
+cost case improves **523.683 → 42.452ms** against a saved base, with an
+identical-base copy control. Focused plain and canonical ASan/UBSan suites
+pass **221 checks**. See [phase](../phases/669-failed-webfonts-are-not-retried.md)
+for exact commands, full gates, costs and limits.
 
 **Still open:** asynchronous loading, script-visible FontFace/FontFaceSet
 status and explicit retry/invalidation APIs; repeated successful fetches

@@ -105,8 +105,47 @@ source/state+independent-pixel oracle, not an external-browser screenshot.
 
 Logs: ignored `build/669-gate-*.log`, `669-gates-status.log`,
 `669-render-*.log`, `669-list-render.log`, `669-loading-{red,green}.log`.
-Isolated fuzz and controlled base / identical-base-copy / current cost
-measurements remain pending.
+`make -j1 fuzz` completed **alone**, with **zero findings/crashes**
+(`build/669-fuzz.log`): 400 parser mutations; 400 pipeline runs; 1,927 XML
+round-trip inputs plus 600 XML mutations; 2,400 media cases; 5,009 color
+inputs; Brotli 53 valid / 49 bomb-cap / 6 invalid / 2,000 mutations. The
+parser/pipeline/XML checks use the sanitizer CLI; stock media/color/Brotli
+helpers use the normal build. Bounded fuzzing is not proof of input safety.
+
+## Controlled cost
+
+Measured **alone** on engine **cdf929a**, suite/docs revision **4748236**,
+saved base **59916d1**. The committed harness (`0514fed`, unchanged since)
+uses the native Phase 652 monotonic-clock / `wait4` helper, one warmup then
+**11 rotating repetitions** of base, an identical copy of base, and current.
+Each workload lays out 200 twelve-character text blocks and includes process
+startup, font loading, layout, rasterization and PNG output. Data URLs avoid
+network-latency noise. All four workloads require **exact full RGBA parity**
+across all three binaries. Log: ignored `build/669-cost.log`.
+
+| Workload | Base ms / peak RSS KiB | Identical base copy | Current |
+| --- | ---: | ---: | ---: |
+| Successful font control | 40.683 / 25,988 | 40.335 / 25,992 | 42.149 / 25,860 |
+| Failed rule declared but unused | 41.362 / 26,008 | 42.429 / 26,004 | 41.301 / 25,948 |
+| All three sources fail, next named family works | 523.683 / 25,944 | 521.032 / 25,988 | 42.452 / 25,824 |
+| First source fails, second works | 41.434 / 26,000 | 40.258 / 26,032 | 41.492 / 26,004 |
+
+The failure-heavy identical-output workload improves **523.683 → 42.452ms**
+(**−91.9%, 12.34×**); the copy control is −0.5%. Each failed source contains
+1,024 rejected bytes; avoiding repeated URL decoding/copying/parsing, not
+faster glyph drawing, is the intended gain. This is not a prediction of
+network performance and not a general rendering speed claim.
+The three unchanged/short-circuit controls are **+3.6%, −0.1%, +0.1%** vs
+base, with identical-base controls **−0.9%, +2.6%, −2.8%**. Those small
+whole-process differences do not establish a general speedup or slowdown.
+No meaningful RSS improvement is claimed from these small pages.
+
+Binary **16,359,768 → 16,359,792 bytes**, **+24 bytes**. The failure boolean
+is stored in each existing face entry, with no growing negative-cache map.
+Deferring positive eviction until successful parse temporarily keeps the
+candidate beside the eight old faces; this is an acknowledged peak-memory
+tradeoff, not a stricter resident-font bound. No production code changed
+after the measured implementation.
 
 ```sh
 make -j2 suite SUITE=tests/suites/669-failed-webfonts-are-not-retried.cpp

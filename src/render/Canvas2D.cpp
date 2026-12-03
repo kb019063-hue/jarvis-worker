@@ -47,34 +47,7 @@ long long canvas_llceil_clamped(double v) {
     return std::llround(std::ceil(std::clamp(v, -9.0e18, 9.0e18)));
 }
 
-/// The intersection of the half-open extent [g0, g1) with the canvas — and,
-/// when `use_region` (a live shadow capture), with the shadow-relevant region
-/// split around the canvas — as at most three **inclusive** ranges in `out`,
-/// whose count is returned. The union is the part of the extent that is either
-/// on the bitmap (every painter owes it its pixels, shadow or not) or a source
-/// whose blurred, offset shadow can still reach the bitmap; the gap between
-/// the canvas and the region is neither, and excluding it is what keeps a
-/// walk across enormous coordinates bounded. Each range is bounded —
-/// canvas-sized, or region-sized, and the region is `canvas + 2 * reach` wide
-/// wherever the offset puts it.
-static int canvas_walk_ranges(long long g0, long long g1, long long canvas_len,
-                              bool use_region, long long r_lo, long long r_hi,
-                              long long out[3][2]) {
-    int n = 0;
-    const auto push = [&](long long lo, long long hi) {
-        if (lo <= hi) {
-            out[n][0] = lo;
-            out[n][1] = hi;
-            ++n;
-        }
-    };
-    push(std::max(g0, 0LL), std::min(g1 - 1, canvas_len - 1));
-    if (use_region) {
-        push(std::max(g0, r_lo), std::min(std::min(g1 - 1, r_hi - 1), -1LL));
-        push(std::max(std::max(g0, r_lo), canvas_len), std::min(g1 - 1, r_hi - 1));
-    }
-    return n;
-}
+
 
 /// One `roundRect` radius from Web IDL's `(unrestricted double or
 /// DOMPointInit)`. Arrays are also accepted as the engine's existing `[x, y]`
@@ -876,32 +849,32 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
 
 void CanvasRenderingContext2D::record_captured_off_pixel(long long x, long long y, const Color& c,
                                                          uint8_t coverage) {
-    if (m_capture_depth == 0 || shadow_color.a == 0 || coverage == 0) return;
-    // Only pixels of the shadow-relevant band are kept: a source outside it
-    // blurs and offsets to nothing the bitmap can see, and refusing it here is
-    // what bounds the store when a primitive covers enormous coordinates.
-    long long rx_lo, rx_hi, ry_lo, ry_hi;
-    shadow_relevant_region(rx_lo, rx_hi, ry_lo, ry_hi);
-    if (x < rx_lo || x >= rx_hi || y < ry_lo || y >= ry_hi) return;
-    // Only the pixel's alpha matters to the blur (the shadow's colour is
-    // `shadow_color`'s, Phase 557): fold the paint alpha, the coverage and the
-    // global alpha exactly as `set_pixel_safe` folds them on-canvas.
-    const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
-    const uint8_t sa = static_cast<uint8_t>(std::clamp(
-        std::lround(static_cast<float>(c.a) * ga * (static_cast<float>(coverage) / 255.0f)), 0l, 255l));
-    if (sa != 0) {
-        const std::pair<long long, long long> key{y, x};
-        const auto it = m_captured_off_pixels.find(key);
-        if (it == m_captured_off_pixels.end()) {
-            m_captured_off_pixels.emplace(key, CapturedOffPixel{x, y, sa});
-        } else {
-            // Source-over: the second shape's pixel goes over the first's, the
-            // same composite `set_pixel_safe` would have made on the bitmap.
-            const uint32_t da = it->second.alpha;
-            const uint32_t out = sa + (da * (255u - sa) + 127u) / 255u;
-            it->second.alpha = static_cast<uint8_t>(std::min(out, 255u));
+    if (m_capture_depth == 0 || coverage == 0) return;
+    // Only pixels of a source band are kept: outside every band, neither the
+    // shadow nor any filter function can carry the pixel back to the bitmap,
+    // and refusing it here is what bounds the store when a primitive covers
+    // enormous coordinates.
+    std::vector<SourceBand> bands;
+    capture_source_bands(bands);
+    bool wanted = false;
+    for (const SourceBand& b : bands) {
+        if (x >= b.x_lo && x < b.x_hi && y >= b.y_lo && y < b.y_hi) {
+            wanted = true;
+            break;
         }
     }
+    if (!wanted) return;
+    // Fold the paint alpha, the coverage and the global alpha into the pixel
+    // exactly as `set_pixel_safe`'s capture branch does on-canvas. The whole
+    // pixel survives: a shadow's blur consumes its alpha, a filter its colour.
+    const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
+    Color recorded = c;
+    recorded.a = static_cast<uint8_t>(std::clamp(
+        std::lround(static_cast<float>(recorded.a) * ga * (static_cast<float>(coverage) / 255.0f)), 0l, 255l));
+    // Overwritten on re-record, like the on-canvas capture branch: within one
+    // primitive the last pixel painted at a coordinate is its pixel there.
+    m_captured_off_pixels.insert_or_assign(std::pair<long long, long long>{y, x},
+                                           CapturedOffPixel{x, y, recorded.to_argb()});
     m_capture_min_x = std::min(m_capture_min_x, x);
     m_capture_min_y = std::min(m_capture_min_y, y);
     m_capture_max_x = std::max(m_capture_max_x, x);
@@ -937,6 +910,79 @@ void CanvasRenderingContext2D::shadow_relevant_region(long long& rx_lo, long lon
     rx_hi = static_cast<long long>(m_width) - ox + reach;
     ry_lo = -oy - reach;
     ry_hi = static_cast<long long>(m_height) - oy + reach;
+}
+
+void CanvasRenderingContext2D::capture_source_bands(std::vector<SourceBand>& out) const {
+    out.clear();
+    // The shadow's band (Phase 677): the true offsets, reach = three sigma of
+    // `shadowBlur / 2` as the kernel truncates it.
+    if (shadow_color.a != 0) {
+        const long long reach = shadow_blur_reach();
+        const long long ox = canvas_llround_clamped(shadow_offset_x);
+        const long long oy = canvas_llround_clamped(shadow_offset_y);
+        const long long wll = static_cast<long long>(m_width);
+        const long long hll = static_cast<long long>(m_height);
+        out.push_back({-ox - reach, wll - ox + reach, -oy - reach, hll - oy + reach});
+    }
+    // One band per filter function that reads neighbours (Phase 693): `blur`
+    // spreads its output over its kernel's radius around each source pixel,
+    // and `drop-shadow` moves that neighbourhood by its (true, unclamped)
+    // offset before blending the original — so a source pixel q feeds the
+    // bitmap iff q + offset meets the canvas within the radius. Per-pixel
+    // functions only ever repaint pixels that are on the bitmap already, and
+    // the original itself is read at the canvas, so neither adds a band.
+    const int max_dim = std::max(m_width, m_height);
+    const long long wll = static_cast<long long>(m_width);
+    const long long hll = static_cast<long long>(m_height);
+    for (const FilterFunction& f : filter_list) {
+        long long dx = 0, dy = 0, reach = 0;
+        if (f.type == FilterType::Blur) {
+            const double sigma = std::isfinite(f.amount) ? std::max(0.0, static_cast<double>(f.amount)) : 0.0;
+            // `make_gaussian_kernel` caps the sigma at the larger dimension and
+            // truncates the kernel at three sigmas; mirror its sample radius.
+            const double capped = std::min(sigma, static_cast<double>(max_dim));
+            reach = capped > 0.0 ? std::min(std::max(1LL, static_cast<long long>(std::ceil(3.0 * capped))),
+                                            static_cast<long long>(max_dim))
+                                 : 0;
+        } else if (f.type == FilterType::DropShadow) {
+            dx = canvas_llround_clamped(f.dx);
+            dy = canvas_llround_clamped(f.dy);
+            const double sigma = std::isfinite(f.blur_radius) ? std::max(0.0, static_cast<double>(f.blur_radius)) : 0.0;
+            const double capped = std::min(sigma, static_cast<double>(max_dim));
+            reach = capped > 0.0 ? std::min(std::max(1LL, static_cast<long long>(std::ceil(3.0 * capped))),
+                                            static_cast<long long>(max_dim))
+                                 : 0;
+        } else {
+            continue;
+        }
+        out.push_back({-dx - reach, wll - dx + reach, -dy - reach, hll - dy + reach});
+    }
+}
+
+void CanvasRenderingContext2D::capture_axis_intervals(bool horizontal,
+                                                      std::vector<std::pair<long long, long long>>& out) const {
+    out.clear();
+    const long long len = horizontal ? static_cast<long long>(m_width) : static_cast<long long>(m_height);
+    std::vector<SourceBand> bands;
+    capture_source_bands(bands);
+    // The canvas first: every on-canvas pixel is paintable or capturable
+    // whatever the shadow and filter say.
+    out.emplace_back(0, len);
+    for (const SourceBand& b : bands) {
+        out.emplace_back(horizontal ? b.x_lo : b.y_lo, horizontal ? b.x_hi : b.y_hi);
+    }
+    std::sort(out.begin(), out.end());
+    // Merge overlapping and touching intervals so a walk never visits a pixel
+    // twice and never crosses a gap that is neither paintable nor a source.
+    std::vector<std::pair<long long, long long>> merged;
+    for (const auto& iv : out) {
+        if (!merged.empty() && iv.first <= merged.back().second) {
+            merged.back().second = std::max(merged.back().second, iv.second);
+        } else {
+            merged.push_back(iv);
+        }
+    }
+    out.swap(merged);
 }
 
 void CanvasRenderingContext2D::paint_shadow() {
@@ -1006,9 +1052,10 @@ void CanvasRenderingContext2D::paint_shadow() {
     for (const auto& [key, off] : m_captured_off_pixels) {
         (void)key;
         if (off.x < buf_x0 || off.x > buf_x1 || off.y < buf_y0 || off.y > buf_y1) continue;
-        if (off.alpha != 0) {
+        const uint8_t off_a = static_cast<uint8_t>(Color::from_argb(off.pixel).a);
+        if (off_a != 0) {
             alpha[static_cast<std::size_t>(off.y - buf_y0) * static_cast<std::size_t>(buf_w) +
-                  static_cast<std::size_t>(off.x - buf_x0)] = off.alpha;
+                  static_cast<std::size_t>(off.x - buf_x0)] = off_a;
         }
     }
 
@@ -1415,13 +1462,64 @@ void CanvasRenderingContext2D::replay_captured() {
     // on the captured buffer, and never inside `set_pixel_safe`. Filtering
     // before the alpha is unfolded is what keeps `drop-shadow` able to see the
     // shape's own silhouette.
+    // The filter runs on a plane over the capture's own extent, not the
+    // canvas: canvas ∪ every source band (Phase 693). A `blur` reads
+    // `sample_radius` pixels around each output pixel and `drop-shadow` moves
+    // that neighbourhood by its offset, so a source pixel outside the bitmap
+    // — in the band — feeds canvas output, and filtering a canvas-sized plane
+    // treated the primitive as ending at the edge. Pixels of the plane nobody
+    // captured are transparent, which is exactly the "outside the drawing"
+    // the filter functions already treat; the plane covers the bands wherever
+    // the true offsets put them, so a distant `drop-shadow` source lands its
+    // shadow on the bitmap just as a shadow does (Phase 677). The plane is
+    // bounded — each band is canvas + 2 * reach wide — and a defensive cap
+    // falls back to the canvas-sized plane (the pre-Phase-693 behaviour) for
+    // the pathological case of several functions whose bands spread wider
+    // than the image cap: the blur that cannot afford its own spread is not
+    // asked to lie about it.
     std::vector<Color> pixels;
+    long long plane_x0 = 0, plane_y0 = 0;
+    long long plane_w = static_cast<long long>(m_width);
+    long long plane_h = static_cast<long long>(m_height);
     if (filter_is_active() && m_captured_coverage.size() == size) {
-        pixels.resize(size);
-        for (std::size_t i = 0; i < size; ++i) {
-            pixels[i] = Color::from_argb(m_captured_pixels[i]);
+        std::vector<SourceBand> bands;
+        capture_source_bands(bands);
+        long long x_lo = 0, x_hi = static_cast<long long>(m_width);
+        long long y_lo = 0, y_hi = static_cast<long long>(m_height);
+        for (const SourceBand& b : bands) {
+            x_lo = std::min(x_lo, b.x_lo);
+            x_hi = std::max(x_hi, b.x_hi);
+            y_lo = std::min(y_lo, b.y_lo);
+            y_hi = std::max(y_hi, b.y_hi);
         }
-        ImageFilter::apply_filters(pixels, m_width, m_height, filter_list);
+        plane_x0 = x_lo;
+        plane_y0 = y_lo;
+        plane_w = x_hi - x_lo;
+        plane_h = y_hi - y_lo;
+        const long long cap = static_cast<long long>(kMaxImageDataPixels);
+        if (plane_w * plane_h > cap) {
+            plane_x0 = 0;
+            plane_y0 = 0;
+            plane_w = static_cast<long long>(m_width);
+            plane_h = static_cast<long long>(m_height);
+        }
+        const std::size_t psize = static_cast<std::size_t>(plane_w) * static_cast<std::size_t>(plane_h);
+        pixels.assign(psize, Color::transparent());
+        for (std::size_t i = 0; i < size; ++i) {
+            const int x = static_cast<int>(i % static_cast<std::size_t>(m_width));
+            const int y = static_cast<int>(i / static_cast<std::size_t>(m_width));
+            pixels[static_cast<std::size_t>(y - plane_y0) * static_cast<std::size_t>(plane_w) +
+                   static_cast<std::size_t>(x - plane_x0)] = Color::from_argb(m_captured_pixels[i]);
+        }
+        for (const auto& [key, off] : m_captured_off_pixels) {
+            (void)key;
+            if (off.x < plane_x0 || off.x >= plane_x0 + plane_w || off.y < plane_y0 ||
+                off.y >= plane_y0 + plane_h) continue;
+            pixels[static_cast<std::size_t>(off.y - plane_y0) * static_cast<std::size_t>(plane_w) +
+                   static_cast<std::size_t>(off.x - plane_x0)] = Color::from_argb(off.pixel);
+        }
+        ImageFilter::apply_filters(pixels, static_cast<int>(plane_w), static_cast<int>(plane_h),
+                                   filter_list);
     }
     for (std::size_t i = 0; i < m_captured_coverage.size(); ++i) {
         // The coverage gate is right for a shadow — an untouched pixel must not
@@ -1429,11 +1527,15 @@ void CanvasRenderingContext2D::replay_captured() {
         // the shadow where the primitive did **not** draw, and a blur softens
         // the edge outward. So a filter writes every pixel it was given, and
         // skips only the ones it left completely transparent.
-        if (pixels.empty() && m_captured_coverage[i] == 0) continue;
-        if (!pixels.empty() && pixels[i].a == 0 && m_captured_coverage[i] == 0) continue;
         const int x = static_cast<int>(i % static_cast<std::size_t>(m_width));
         const int y = static_cast<int>(i / static_cast<std::size_t>(m_width));
-        const Color c = pixels.empty() ? Color::from_argb(m_captured_pixels[i]) : pixels[i];
+        const Color filtered = pixels.empty()
+            ? Color::transparent()
+            : pixels[static_cast<std::size_t>(y - plane_y0) * static_cast<std::size_t>(plane_w) +
+                     static_cast<std::size_t>(x - plane_x0)];
+        if (pixels.empty() && m_captured_coverage[i] == 0) continue;
+        if (!pixels.empty() && filtered.a == 0 && m_captured_coverage[i] == 0) continue;
+        const Color c = pixels.empty() ? Color::from_argb(m_captured_pixels[i]) : filtered;
         if (!pixels.empty() && c.a == 0) continue;
         // The alpha recorded is already `global_alpha * coverage * colour alpha`,
         // so this writes with full coverage rather than scaling it twice.
@@ -1539,36 +1641,34 @@ void CanvasRenderingContext2D::blit_text(const TextLayout& layout, float pen_use
     const Rect bbox = m_ctm.map_rect(Rect(origin_x, origin_y, static_cast<float>(layout.width) * c,
                                           static_cast<float>(layout.height)));
     const TransformMatrix2D inv = m_ctm.inverse();
-    // Phase 677: during a shadow capture the device scan reaches past the
-    // canvas — glyph pixels drawn outside it are shadow sources like any
-    // other, however far the offset put them. The scan walks the geometry's
-    // rows and columns ∩ (canvas ∪ shadow-relevant region) as bounded ranges
-    // (the region lies wherever the offset puts it and never needs to contain
-    // the canvas), and the source-range guard below keeps a far-off device
-    // pixel from sampling the layout's padding as if it were ink.
-    const bool shadow_capture = (m_capture_depth > 0 && shadow_color.a != 0);
-    long long rx_lo = 0, rx_hi = 0, ry_lo = 0, ry_hi = 0;
-    if (shadow_capture) {
-        shadow_relevant_region(rx_lo, rx_hi, ry_lo, ry_hi);
-    }
-    long long row_ranges[3][2];
-    const int row_count = canvas_walk_ranges(canvas_llfloor_clamped(bbox.top()) - 1,
-                                             canvas_llceil_clamped(bbox.bottom()) + 1,
-                                             static_cast<long long>(m_height), shadow_capture,
-                                             ry_lo, ry_hi, row_ranges);
-    long long col_ranges[3][2];
-    const int col_count = canvas_walk_ranges(canvas_llfloor_clamped(bbox.left()) - 1,
-                                             canvas_llceil_clamped(bbox.right()) + 1,
-                                             static_cast<long long>(m_width), shadow_capture,
-                                             rx_lo, rx_hi, col_ranges);
+    // Phase 693: during a capture the device scan reaches past the canvas —
+    // glyph pixels drawn outside it are shadow sources and filter input like
+    // any other, however far the offset put them. The scan walks the
+    // geometry's rows and columns ∩ (canvas ∪ every source band) as merged
+    // bounded intervals (Phase 693), and the source-range guard below keeps a
+    // far-off device pixel from sampling the layout's padding as if it were
+    // ink. Without a neighbour-reading shadow or filter the intervals are the
+    // canvas alone — exactly what the scan always was.
+    std::vector<std::pair<long long, long long>> row_iv;
+    capture_axis_intervals(false, row_iv);
+    std::vector<std::pair<long long, long long>> col_iv;
+    capture_axis_intervals(true, col_iv);
+    const long long gy0 = canvas_llfloor_clamped(bbox.top()) - 1;
+    const long long gy1 = canvas_llceil_clamped(bbox.bottom()) + 1;
+    const long long gx0 = canvas_llfloor_clamped(bbox.left()) - 1;
+    const long long gx1 = canvas_llceil_clamped(bbox.right()) + 1;
 
     const Color solid = stroke ? stroke_style : fill_style;
     const std::shared_ptr<CanvasGradient>& gradient = stroke ? stroke_gradient : fill_gradient;
 
-    for (int ri = 0; ri < row_count; ++ri) {
-        for (int ci = 0; ci < col_count; ++ci) {
-        for (long long py = row_ranges[ri][0]; py <= row_ranges[ri][1]; ++py) {
-            for (long long px = col_ranges[ci][0]; px <= col_ranges[ci][1]; ++px) {
+    for (const auto& row : row_iv) {
+        const long long py_lo = std::max(row.first, gy0);
+        const long long py_hi = std::min(row.second, gy1 - 1);
+        for (const auto& col : col_iv) {
+        const long long px_lo = std::max(col.first, gx0);
+        const long long px_hi = std::min(col.second, gx1 - 1);
+        for (long long py = py_lo; py <= py_hi; ++py) {
+            for (long long px = px_lo; px <= px_hi; ++px) {
             const Point up = inv.map_point(static_cast<float>(px) + 0.5f, static_cast<float>(py) + 0.5f);
             const int row = static_cast<int>(std::floor(up.y - origin_y));
             if (row < 0 || row >= layout.height) continue;
@@ -1669,13 +1769,14 @@ CanvasRenderingContext2D::TextMetrics CanvasRenderingContext2D::measure_text(con
 void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c, uint8_t coverage) {
     if (!has_backing_store()) return;
     if (x < 0 || x >= m_width || y < 0 || y >= m_height) {
-        // Phase 670: a pixel the primitive drew outside the canvas is still a
-        // shadow source — the offset can carry its shadow back inside. While a
-        // shadow capture is alive and the shadow is visible, keep the pixel
-        // beside the capture instead of dropping it at the edge. (A filter
-        // replays from the canvas-sized buffer and reads none of this; and a
-        // pixel with no coverage paints nothing, so it is not a source.)
-        if (m_capture_depth > 0 && shadow_color.a != 0 && coverage != 0) {
+        // Phases 677 and 693: a pixel the primitive drew outside the canvas is
+        // still a source — a shadow's offset or a filter's blur and
+        // `drop-shadow` can carry it back onto the bitmap. While a capture is
+        // alive, keep the pixel beside the capture instead of dropping it at
+        // the edge; `record_captured_off_pixel` refuses anything no source
+        // band wants (no visible shadow and no neighbour-reading filter), and
+        // a pixel with no coverage paints nothing, so it is not a source.
+        if (m_capture_depth > 0 && coverage != 0) {
             record_captured_off_pixel(x, y, c, coverage);
         }
         return;
@@ -2053,22 +2154,22 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
     if (h < 0.0f) { y += h; h = -h; }
 
     if (m_ctm.is_identity() && m_clip_mask.empty()) {
-        // Three cases. No capture: the direct write is only safe when nothing
+        // Two cases. No capture: the direct write is only safe when nothing
         // needs to see the primitive's pixels one at a time — a shadow capture
         // or a filter capture does, so while one is alive every pixel goes
         // through `set_pixel_safe`. That is the third time in this file a fast
         // path has hidden a new feature (Phase 249's element writes, Phase
         // 370's pattern, this): the fast path is not wrong, it is blind. A
-        // capture with a visible shadow: the walk extends past the canvas (the
-        // region), because the shadow's source is the primitive's *pixels*,
-        // wherever they land — with an offset, even a rectangle drawn a
-        // hundred thousand pixels away casts its shadow onto the bitmap. A
-        // capture without one (a filter): the walk stays canvas-clipped, and
-        // `set_pixel_safe` captures; the region answers empty and must not be
-        // consulted, or a transparent shadow would push the walk out past the
-        // bitmap for nothing.
+        // capture: the walk extends past the canvas over the capture's source
+        // bands (Phase 693) — the shadow's source and a filter's input are the
+        // primitive's *pixels*, wherever they land: with an offset, even a
+        // rectangle drawn a hundred thousand pixels away casts its shadow onto
+        // the bitmap, and a blur or `drop-shadow` reads past the edge just the
+        // same. With no visible shadow and no neighbour-reading filter the
+        // bands are empty and the walk is canvas-clipped, exactly as it always
+        // was — `set_pixel_safe` captures, and nothing is visited that no
+        // consumer could read.
         const bool capture_alive = (m_capture_depth > 0);
-        const bool shadow_capture = (capture_alive && shadow_color.a != 0);
 
         if (!capture_alive) {
             const int x0 = std::max(0, static_cast<int>(std::round(x)));
@@ -2109,38 +2210,34 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
             return;
         }
 
-        // The capture walk: rectangle ∩ (canvas, plus the shadow-relevant
-        // region when the shadow is visible), visited as a product of at most
-        // three row ranges and three column ranges — the canvas part (every
-        // on-canvas pixel paints or is captured, whatever the shadow says)
-        // plus the region split around the canvas, since the region lies
-        // wherever the offset puts it and never needs to contain the canvas.
-        // Each range is bounded (canvas-sized, or region-sized — the region is
-        // canvas + 2 * reach wide wherever it sits), so the walk is bounded
-        // for any rectangle and any offset. `set_pixel_safe` routes each
-        // pixel: on-canvas it paints or captures, off-canvas
-        // `record_captured_off_pixel` keeps it when the region says its shadow
-        // can reach the bitmap and refuses it when it cannot.
-        long long rx_lo = 0, rx_hi = 0, ry_lo = 0, ry_hi = 0;
-        if (shadow_capture) {
-            shadow_relevant_region(rx_lo, rx_hi, ry_lo, ry_hi);
-        }
-        const long long wll = static_cast<long long>(m_width);
-        const long long hll = static_cast<long long>(m_height);
+        // The capture walk: rectangle ∩ (canvas ∪ every source band), visited
+        // as merged per-axis intervals (Phase 693) — the canvas part (every
+        // on-canvas pixel paints or is captured, whatever the shadow and
+        // filter say) plus each band's part on the axis, wherever the true
+        // offsets put them. Each interval is bounded (canvas-sized, or
+        // band-sized — a band is canvas + 2 * reach wide wherever it sits),
+        // and the merge means the walk never crosses the gap between the
+        // canvas and a distant band, which is neither paintable nor a source.
+        // `set_pixel_safe` routes each pixel: on-canvas it paints or captures,
+        // off-canvas `record_captured_off_pixel` keeps it when a band says a
+        // shadow or filter can carry it back and refuses it when none can.
+        std::vector<std::pair<long long, long long>> row_iv;
+        capture_axis_intervals(false, row_iv);
+        std::vector<std::pair<long long, long long>> col_iv;
+        capture_axis_intervals(true, col_iv);
+        const long long yr0 = canvas_llround_clamped(y);
+        const long long yr1 = canvas_llround_clamped(y + h) - 1;
+        const long long xr0 = canvas_llround_clamped(x);
+        const long long xr1 = canvas_llround_clamped(x + w) - 1;
 
-        long long row_ranges[3][2];
-        const int row_count = canvas_walk_ranges(canvas_llround_clamped(y),
-                                                 canvas_llround_clamped(y + h), hll, shadow_capture,
-                                                 ry_lo, ry_hi, row_ranges);
-        long long col_ranges[3][2];
-        const int col_count = canvas_walk_ranges(canvas_llround_clamped(x),
-                                                 canvas_llround_clamped(x + w), wll, shadow_capture,
-                                                 rx_lo, rx_hi, col_ranges);
-
-        for (int ri = 0; ri < row_count; ++ri) {
-            for (long long py = row_ranges[ri][0]; py <= row_ranges[ri][1]; ++py) {
-                for (int ci = 0; ci < col_count; ++ci) {
-                    for (long long px = col_ranges[ci][0]; px <= col_ranges[ci][1]; ++px) {
+        for (const auto& row : row_iv) {
+            const long long py_lo = std::max(row.first, yr0);
+            const long long py_hi = std::min(row.second, yr1);
+            for (long long py = py_lo; py <= py_hi; ++py) {
+                for (const auto& col : col_iv) {
+                    const long long px_lo = std::max(col.first, xr0);
+                    const long long px_hi = std::min(col.second, xr1);
+                    for (long long px = px_lo; px <= px_hi; ++px) {
                         // A gradient is sampled at the pixel's own point (the
                         // identity path has no CTM to undo); a pattern at the
                         // same point through its own transform.
@@ -2631,28 +2728,39 @@ void CanvasRenderingContext2D::rasterize_paths(
     build_edges(polys, edges, min_y, max_y);
     if (edges.empty() || !std::isfinite(min_y) || !std::isfinite(max_y)) return;
 
-    // Phase 677: a shadow capture wants the primitive's pixels wherever they
-    // land, not just where they meet the canvas — with an offset, even
-    // geometry a hundred thousand pixels away paints a shadow back inside.
-    // The scan runs over the geometry's rows ∩ (canvas ∪ shadow-relevant
-    // region) as at most three bounded ranges (the canvas rows, which the
-    // primitive needs whether or not the shadow cares, plus the region's rows
-    // split around the canvas — the region lies wherever the offset puts it
-    // and never needs to contain the canvas), and the spans below walk their
-    // canvas columns and their region columns separately, so a span between
-    // the two cannot walk the gap. Without a capture the ranges are the
-    // canvas rows alone — exactly what the scan always was.
-    const bool off_capture = (m_capture_depth > 0 && shadow_color.a != 0);
-    long long rx_lo = 0, rx_hi = 0, ry_lo = 0, ry_hi = 0;
-    if (off_capture) {
-        shadow_relevant_region(rx_lo, rx_hi, ry_lo, ry_hi);
+    // Phase 693: a capture wants the primitive's pixels wherever they land,
+    // not just where they meet the canvas — with an offset, even geometry a
+    // hundred thousand pixels away casts a shadow back inside, and a blur or
+    // `drop-shadow` reads past the edge just the same. The scan runs over the
+    // geometry's rows ∩ (canvas ∪ every source band) as merged bounded
+    // intervals, and the spans below walk their canvas columns and each
+    // band's off-canvas columns separately, so a span between them cannot
+    // walk the gap, which is neither paintable nor a source. With no visible
+    // shadow and no neighbour-reading filter the intervals are the canvas
+    // rows alone — exactly what the scan always was.
+    std::vector<std::pair<long long, long long>> row_iv;
+    capture_axis_intervals(false, row_iv);
+    std::vector<std::pair<long long, long long>> col_iv;
+    capture_axis_intervals(true, col_iv);
+    // The off-canvas parts of the column intervals: the canvas part is taken
+    // by `row_cov` below, and the parts left of 0 and right of the width feed
+    // the capture.
+    std::vector<std::pair<long long, long long>> off_col_iv;
+    const long long wll_rast = static_cast<long long>(m_width);
+    for (const auto& iv : col_iv) {
+        if (iv.first < 0) off_col_iv.emplace_back(iv.first, std::min(iv.second, 0LL));
+        if (iv.second > wll_rast) off_col_iv.emplace_back(std::max(iv.first, wll_rast), iv.second);
     }
-    long long row_ranges[3][2];
-    const int row_count = canvas_walk_ranges(canvas_llfloor_clamped(min_y),
-                                             canvas_llceil_clamped(max_y),
-                                             static_cast<long long>(m_height), off_capture,
-                                             ry_lo, ry_hi, row_ranges);
-    if (row_count == 0) return;
+    const long long scan_lo = canvas_llfloor_clamped(min_y);
+    const long long scan_hi = canvas_llceil_clamped(max_y) - 1;
+    bool any_row = false;
+    for (const auto& iv : row_iv) {
+        if (iv.first <= scan_hi && iv.second >= scan_lo) {
+            any_row = true;
+            break;
+        }
+    }
+    if (!any_row) return;
 
     struct Crossing {
         float x;
@@ -2687,8 +2795,10 @@ void CanvasRenderingContext2D::rasterize_paths(
         if (!std::isfinite(pattern_scale) || pattern_scale <= 0.0f) pattern_scale = 1.0f;
     }
 
-    for (int ri = 0; ri < row_count; ++ri) {
-        for (long long y = row_ranges[ri][0]; y <= row_ranges[ri][1]; ++y) {
+    for (const auto& row_iv_r : row_iv) {
+        const long long y_lo = std::max(row_iv_r.first, scan_lo);
+        const long long y_hi = std::min(row_iv_r.second, scan_hi);
+        for (long long y = y_lo; y <= y_hi; ++y) {
         row_off.clear();
         int row_min_x = m_width;
         int row_max_x = -1;
@@ -2710,15 +2820,13 @@ void CanvasRenderingContext2D::rasterize_paths(
             // Per-column overlap of [xl, xr) with the pixel's own interval —
             // the same quantity the original clamped arithmetic reconstructed
             // by hand, but written so the span need not sit inside the canvas.
-            // The span is walked twice over bounded ranges: the canvas columns
-            // (which the primitive needs whether or not a shadow cares — with
-            // no capture this walk alone runs, exactly as it did before Phase
-            // 677) and, during a capture, the region's columns minus the
-            // canvas (coverage there never landed on the bitmap, but it is the
-            // shadow's blur source, and the region is where the offset can
-            // still carry it back). The gap between the two — off-canvas and
-            // off-region — is neither paintable nor a source, and skipping it
-            // is what keeps a span stretched between them from walking
+            // The span is walked over bounded intervals: the canvas columns
+            // (which the primitive needs whether or not a shadow or filter
+            // cares) and, during a capture, each source band's off-canvas
+            // columns (coverage there never landed on the bitmap, but it is
+            // what a shadow's blur and a filter consume). The gaps between
+            // the intervals are neither paintable nor a source, and skipping
+            // them is what keeps a span stretched across one from walking
             // unbounded.
             auto accumulate_span = [&](float xl, float xr) {
                 if (!std::isfinite(xl) || !std::isfinite(xr) || xr <= xl) return;
@@ -2742,9 +2850,9 @@ void CanvasRenderingContext2D::rasterize_paths(
                     }
                 };
                 walk(std::max(xl, 0.0f), std::min(xr, static_cast<float>(m_width)), true);
-                if (off_capture) {
-                    walk(std::max(xl, static_cast<float>(rx_lo)), std::min(xr, static_cast<float>(rx_hi)),
-                         false);
+                for (const auto& iv : off_col_iv) {
+                    walk(std::max(xl, static_cast<float>(iv.first)),
+                         std::min(xr, static_cast<float>(iv.second)), false);
                 }
             };
 
@@ -3418,38 +3526,34 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
         const bool downscaling = sx_scale > 1.0f || sy_scale > 1.0f;
         const bool use_box = image_smoothing_enabled && image_smoothing_quality != "low" && downscaling;
         const bool use_bicubic = image_smoothing_enabled && image_smoothing_quality == "high" && !downscaling;
-        // Phase 677: destination pixels that miss the canvas are still shadow
+        // Phase 693: destination pixels that miss the canvas are still capture
         // sources — with an offset, even the part of the image drawn a hundred
-        // thousand pixels away casts its shadow back inside. The scan walks
-        // the destination's rows and columns ∩ (canvas ∪ shadow-relevant
-        // region) as bounded ranges and lets `set_pixel_safe` sort the pixels
-        // out: on-canvas ones paint, off-canvas ones are recorded when the
-        // region says their shadow can reach the bitmap. Without a capture
-        // the ranges are the destination's canvas part — exactly what the
-        // scan always was.
-        const bool shadow_capture = (m_capture_depth > 0 && shadow_color.a != 0);
-        long long rx_lo = 0, rx_hi = 0, ry_lo = 0, ry_hi = 0;
-        if (shadow_capture) {
-            shadow_relevant_region(rx_lo, rx_hi, ry_lo, ry_hi);
-        }
+        // thousand pixels away casts its shadow back inside, and a filter
+        // reads past the edge just the same. The scan walks the destination's
+        // rows and columns ∩ (canvas ∪ every source band) as merged bounded
+        // intervals and lets `set_pixel_safe` sort the pixels out: on-canvas
+        // ones paint, off-canvas ones are recorded when a band says a shadow
+        // or filter can carry them back to the bitmap. Without a
+        // neighbour-reading shadow or filter the intervals are the
+        // destination's canvas part — exactly what the scan always was.
         const long long base_yll = static_cast<long long>(base_y);
         const long long base_xll = static_cast<long long>(base_x);
-        long long row_ranges[3][2];
-        const int row_count = canvas_walk_ranges(base_yll, base_yll + dest_h,
-                                                 static_cast<long long>(m_height), shadow_capture,
-                                                 ry_lo, ry_hi, row_ranges);
-        long long col_ranges[3][2];
-        const int col_count = canvas_walk_ranges(base_xll, base_xll + dest_w,
-                                                 static_cast<long long>(m_width), shadow_capture,
-                                                 rx_lo, rx_hi, col_ranges);
-        for (int ri = 0; ri < row_count; ++ri) {
-            for (int ci = 0; ci < col_count; ++ci) {
-                for (long long py = row_ranges[ri][0]; py <= row_ranges[ri][1]; ++py) {
-                    // The destination row index: the scan is by destination
-                    // pixel, so the source sample stays inside the image.
-                    const long long sy = py - base_yll;
-                    const float iy = (static_cast<float>(sy) + 0.5f) * sy_scale;
-                    for (long long px = col_ranges[ci][0]; px <= col_ranges[ci][1]; ++px) {
+        std::vector<std::pair<long long, long long>> row_iv;
+        capture_axis_intervals(false, row_iv);
+        std::vector<std::pair<long long, long long>> col_iv;
+        capture_axis_intervals(true, col_iv);
+        for (const auto& row : row_iv) {
+            const long long py_lo = std::max(row.first, base_yll);
+            const long long py_hi = std::min(row.second - 1, base_yll + dest_h - 1);
+            for (long long py = py_lo; py <= py_hi; ++py) {
+                // The destination row index: the scan is by destination
+                // pixel, so the source sample stays inside the image.
+                const long long sy = py - base_yll;
+                const float iy = (static_cast<float>(sy) + 0.5f) * sy_scale;
+                for (const auto& col : col_iv) {
+                    const long long px_lo = std::max(col.first, base_xll);
+                    const long long px_hi = std::min(col.second - 1, base_xll + dest_w - 1);
+                    for (long long px = px_lo; px <= px_hi; ++px) {
                         const long long sx = px - base_xll;
                         const float ix = (static_cast<float>(sx) + 0.5f) * sx_scale;
                         Color c;
@@ -3468,29 +3572,26 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
     if (std::abs(m_ctm.determinant()) < 1e-6f) return;
     const Rect bbox = m_ctm.map_rect(Rect(dx, dy, dest_wf, dest_hf));
     const TransformMatrix2D inv = m_ctm.inverse();
-    // Same Phase 677 extension as the identity branch: the destination's own
-    // extent, walked over the canvas — and, during a shadow capture, the
-    // shadow-relevant region — as bounded ranges, so a transformed draw of
-    // enormous destination coordinates stays bounded too.
-    const bool shadow_capture = (m_capture_depth > 0 && shadow_color.a != 0);
-    long long rx_lo = 0, rx_hi = 0, ry_lo = 0, ry_hi = 0;
-    if (shadow_capture) {
-        shadow_relevant_region(rx_lo, rx_hi, ry_lo, ry_hi);
-    }
-    long long row_ranges[3][2];
-    const int row_count = canvas_walk_ranges(canvas_llfloor_clamped(bbox.top()),
-                                             canvas_llceil_clamped(bbox.bottom()),
-                                             static_cast<long long>(m_height), shadow_capture,
-                                             ry_lo, ry_hi, row_ranges);
-    long long col_ranges[3][2];
-    const int col_count = canvas_walk_ranges(canvas_llfloor_clamped(bbox.left()),
-                                             canvas_llceil_clamped(bbox.right()),
-                                             static_cast<long long>(m_width), shadow_capture,
-                                             rx_lo, rx_hi, col_ranges);
-    for (int ri = 0; ri < row_count; ++ri) {
-        for (int ci = 0; ci < col_count; ++ci) {
-            for (long long py = row_ranges[ri][0]; py <= row_ranges[ri][1]; ++py) {
-                for (long long px = col_ranges[ci][0]; px <= col_ranges[ci][1]; ++px) {
+    // Same Phase 693 extension as the identity branch: the destination's own
+    // extent, walked over the canvas — and, during a capture, every source
+    // band — as merged bounded intervals, so a transformed draw of enormous
+    // destination coordinates stays bounded too.
+    std::vector<std::pair<long long, long long>> row_iv;
+    capture_axis_intervals(false, row_iv);
+    std::vector<std::pair<long long, long long>> col_iv;
+    capture_axis_intervals(true, col_iv);
+    const long long gy0 = canvas_llfloor_clamped(bbox.top());
+    const long long gy1 = canvas_llceil_clamped(bbox.bottom());
+    const long long gx0 = canvas_llfloor_clamped(bbox.left());
+    const long long gx1 = canvas_llceil_clamped(bbox.right());
+    for (const auto& row : row_iv) {
+        const long long py_lo = std::max(row.first, gy0);
+        const long long py_hi = std::min(row.second - 1, gy1 - 1);
+        for (long long py = py_lo; py <= py_hi; ++py) {
+        for (const auto& col : col_iv) {
+            const long long px_lo = std::max(col.first, gx0);
+            const long long px_hi = std::min(col.second - 1, gx1 - 1);
+            for (long long px = px_lo; px <= px_hi; ++px) {
                     const Point up = inv.map_point(static_cast<float>(px) + 0.5f,
                                                    static_cast<float>(py) + 0.5f);
                     const float u = (up.x - dx) / dest_wf;

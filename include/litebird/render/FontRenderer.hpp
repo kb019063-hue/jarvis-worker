@@ -620,7 +620,10 @@ public:
     /// The id of the family a CSS `font-family` list asks for.
     ///
     /// The list is tried left to right: the first entry that names a family on
-    /// this host, or a generic family this host has a face for, wins.
+    /// this host, or a generic family this host has a face for, wins. This
+    /// introspection API returns that stable family id, not a list id.
+    /// String-based rendering/measurement retains the complete list and tries
+    /// its remaining families on a character miss before installed fallback.
     /// `kDefaultFamily` when nothing in the list can be had — which is what CSS
     /// asks for, and why this cannot fail.
     ///
@@ -902,7 +905,23 @@ private:
     mutable std::size_t m_next_fallback{0};
     /// `mutable` because `face_for` is const and still has to empty it when it
     /// adds a fallback face: shaped glyphs name their face by address.
-    mutable std::unordered_map<uint64_t, GlyphBitmap> m_cache;
+    struct GlyphCacheKey {
+        const TrueTypeFont* face;
+        uint32_t glyph;
+        int family, pixels, weight;
+        bool shear, shaped;
+        bool operator==(const GlyphCacheKey&) const = default;
+    };
+    struct GlyphCacheHash {
+        std::size_t operator()(const GlyphCacheKey& key) const {
+            std::size_t h = std::hash<const TrueTypeFont*>{}(key.face);
+            const auto mix = [&h](std::size_t v) { h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2); };
+            mix(key.glyph); mix(static_cast<uint32_t>(key.family));
+            mix(key.pixels); mix(key.weight); mix(key.shear); mix(key.shaped);
+            return h;
+        }
+    };
+    mutable std::unordered_map<GlyphCacheKey, GlyphBitmap, GlyphCacheHash> m_cache;
     static constexpr std::size_t kMaxCachedGlyphs = 4096;
 
     // --- the family registry ------------------------------------------------
@@ -1005,8 +1024,9 @@ private:
     int m_generic_serif{kNoFamily};
     int m_generic_sans{kNoFamily};
     int m_generic_mono{kNoFamily};
-    // Negative ids below the public sentinels retain lists that contain
-    // subset webfonts, so a per-character miss can reach the next family.
+    // Private negative ids below the public sentinels retain ordered lists.
+    // Public family_id_for still returns the first stable family id.
+    int text_family_id_for(std::string_view css_family_list) const;
     mutable std::unordered_map<int, std::vector<int>> m_family_chains;
     mutable std::unordered_map<std::string, int> m_resolved;    ///< a whole list -> id
     mutable std::vector<std::shared_ptr<TrueTypeFont>> m_family_faces;           ///< grown lazily

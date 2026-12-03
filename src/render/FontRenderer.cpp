@@ -5234,6 +5234,12 @@ const TrueTypeFont* FontRenderer::load_family_entry(int family_id, std::size_t i
 }
 
 int FontRenderer::family_id_for(std::string_view css_family_list) const {
+    const int id = text_family_id_for(css_family_list);
+    const auto chain = m_family_chains.find(id);
+    return chain == m_family_chains.end() ? id : chain->second.front();
+}
+
+int FontRenderer::text_family_id_for(std::string_view css_family_list) const {
     if (css_family_list.empty()) return kDefaultFamily;
 
     const auto cached = m_resolved.find(std::string(css_family_list));
@@ -5250,7 +5256,6 @@ int FontRenderer::family_id_for(std::string_view css_family_list) const {
     // than go on to the next entry and take something else.
     bool matched = false;
     std::vector<int> families;
-    bool has_subsets = false;
 
     const auto consider = [&](std::string candidate) {
         const std::string key = family_key(candidate);
@@ -5286,10 +5291,6 @@ int FontRenderer::family_id_for(std::string_view css_family_list) const {
         if (!matched) result = found;
         matched = true;
         if (std::find(families.begin(), families.end(), found) == families.end()) families.push_back(found);
-        for (auto index : m_families[static_cast<std::size_t>(found)].faces) {
-            const auto& ranges = m_face_entries[index].unicode_ranges;
-            if (ranges.size() != 1 || ranges[0] != std::pair<uint32_t, uint32_t>{0, 0x10ffff}) has_subsets = true;
-        }
     };
 
     for (const char c : css_family_list) {
@@ -5303,7 +5304,7 @@ int FontRenderer::family_id_for(std::string_view css_family_list) const {
     }
     consider(entry);
 
-    if (has_subsets && families.size() > 1) {
+    if (families.size() > 1) {
         result = -3 - static_cast<int>(m_family_chains.size());
         m_family_chains.emplace(result, std::move(families));
     }
@@ -5390,7 +5391,7 @@ std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int fon
                                                         bool italic) const {
     if (!(font_size > 0.0f)) return {0.0f, 0.0f};
     const bool want_bold = font_weight >= 600;
-    const int family_id = css_family.empty() ? kDefaultFamily : family_id_for(css_family);
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const TrueTypeFont* font = family_face(family_id, font_weight, want_bold, italic);
     if (!font) {
         font = (want_bold && m_bold.is_loaded())
@@ -5410,7 +5411,7 @@ std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font
     // The bitmap the painter will use, so the ink measured here is the ink
     // drawn: `draw_text` rounds to the same pixel size.
     const int px_size = std::clamp(static_cast<int>(std::lround(font_size)), 6, 160);
-    const int family_id = css_family.empty() ? kDefaultFamily : family_id_for(css_family);
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const bool bold = font_weight >= 600;
 
     // Top of the glyph's ink, as a height above the baseline. `bearing_y` is
@@ -5442,13 +5443,13 @@ std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font
 
 float FontRenderer::glyph_advance_px(uint32_t codepoint, float font_size, int font_weight,
                                      std::string_view css_family, bool italic) const {
-    const int family_id = css_family.empty() ? kDefaultFamily : family_id_for(css_family);
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return advance_in_family(codepoint, font_size, font_weight, family_id, italic);
 }
 
 float FontRenderer::kerning_px(uint32_t left, uint32_t right, float font_size, int font_weight,
                                std::string_view css_family, bool italic) const {
-    const int family_id = css_family.empty() ? kDefaultFamily : family_id_for(css_family);
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return kerning_in_family(left, right, font_size, font_weight, family_id, italic);
 }
 
@@ -5470,7 +5471,7 @@ float FontRenderer::kerning_in_family(uint32_t left, uint32_t right, float font_
 }
 
 bool FontRenderer::font_kerning(std::string_view css_family, int font_weight, bool italic) const {
-    const int family_id = css_family.empty() ? kDefaultFamily : family_id_for(css_family);
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     // `'M'` stands for "some codepoint this face covers": the question is
     // whether the face has a table, not what it says about one pair.
     const TrueTypeFont* face = face_for('M', font_weight, family_id, italic);
@@ -5517,6 +5518,9 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
     bool cur_shear = false;
     bool cur_rtl = false;
     uint32_t prev_script = 0;
+    // Explicit lists must honor their order even within an RTL run. A
+    // single unrestricted family still preserves the legacy installed-font
+    // fallback run across common spaces (the Arabic joining regression).
     bool has_subsets = m_family_chains.contains(family_id);
     if (!has_subsets && family_id >= 0 && static_cast<std::size_t>(family_id) < m_families.size()) {
         for (auto index : m_families[static_cast<std::size_t>(family_id)].faces) {
@@ -5671,7 +5675,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                bool italic, bool kerning,
                                                                bool visual_rtl,
                                                                bool pre_reversed) const {
-    const int family_id = css_family.empty() ? kDefaultFamily : family_id_for(css_family);
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                       visual_rtl, pre_reversed);
 }
@@ -5691,15 +5695,9 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int 
     const int px = std::clamp(pixel_size, 6, 160);
     const int weight = std::clamp(font_weight, 1, 1000);
     const bool bold = weight >= 600;
-    // The key names the glyph and the face, not the codepoint: a ligature has
-    // no codepoint, and the face that has the glyph need not be the family's
-    // own (a fallback run). The face is folded to 16 bits of pointer; the cache
-    // is cleared whenever a face is added or replaced, so two faces cannot
-    // trade an entry.
-    const uint64_t face_bits = (static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(glyph.face)) >> 4) & 0xFFFFu;
-    const uint64_t key = (1ull << 63) | static_cast<uint64_t>(glyph.glyph) << 32 |
-                         static_cast<uint64_t>(static_cast<uint32_t>(px)) << 24 |
-                         (static_cast<uint64_t>(glyph.shear ? 1u : 0u) << 23) | face_bits;
+    // Full face identity: folding pointer bits aliases simultaneously live
+    // family faces, now commonplace when one list spans many fonts.
+    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, glyph.shear, true};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
     if (m_cache.size() >= kMaxCachedGlyphs) m_cache.clear();
@@ -5729,7 +5727,7 @@ float FontRenderer::advance_in_family(uint32_t codepoint, float font_size, int f
 float FontRenderer::measure_text(std::string_view utf8_text, float font_size, int font_weight,
                                  std::string_view css_family, bool italic, bool kerning) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
-    const int family_id = css_family.empty() ? kDefaultFamily : family_id_for(css_family);
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning);
     float total = 0.0f;
@@ -5744,22 +5742,9 @@ const GlyphBitmap& FontRenderer::get_glyph(uint32_t codepoint, int pixel_size, i
     const int px = std::clamp(pixel_size, 6, 160);
     const int weight = std::clamp(font_weight, 1, 1000);
     const bool bold = weight >= 600;
-    // The family is part of the key. Without it the cache would answer with a
-    // glyph rasterized from one family for an element that asked for another,
-    // which is the bug that makes `font-family` look like it works in the
-    // first line of a paragraph and not in the rest. The slant is part of it
-    // for the same reason: a sheared bitmap and an upright one are two
-    // pictures of one glyph, and whichever was drawn first would otherwise
-    // answer for both.
-    // The weight is in the key and not a "bold" bit: a family with a 300 face
-    // and a 500 face draws the same glyph two ways, and one flag cannot hold
-    // that. Bits: codepoint (32), pixel size (8, clamped to 6..160), weight
-    // (10, clamped to 1..1000), slant (1), family (13).
-    const uint64_t key = static_cast<uint64_t>(codepoint) |
-                         (static_cast<uint64_t>(static_cast<uint32_t>(px)) << 32) |
-                         (static_cast<uint64_t>(static_cast<uint32_t>(weight)) << 40) |
-                         (static_cast<uint64_t>(italic ? 1u : 0u) << 50) |
-                         (static_cast<uint64_t>(static_cast<uint32_t>(family_id) & 0x1FFFu) << 51);
+    // Keep every family/list id bit. Expanded lists must not collide with
+    // each other, the public sentinels, or families 8192 positions apart.
+    const GlyphCacheKey key{nullptr, codepoint, family_id, px, weight, italic, false};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
 
@@ -5795,7 +5780,7 @@ void FontRenderer::draw_text(
     bool pre_reversed
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
-    const int family_id = css_family.empty() ? kDefaultFamily : family_id_for(css_family);
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const int px_size = std::clamp(static_cast<int>(std::lround(font_size)), 6, 160);
     const bool bold = font_weight >= 600;
     const bool synthetic_bold = bold && !m_bold.is_loaded() && m_regular.is_loaded();

@@ -66,9 +66,19 @@ Independent fontTools/NFC/HarfBuzz expected runs and configured real CLI
 ink/area improve **4/15 → 15/15**. See [phase](../phases/718-installed-combining-pair-fallback.md) and
 [finding](../findings/718-installed-base-coverage-hid-combining-support.md).
 
+**Phase 721 (finding 721)** recognizes single NFC equivalents beyond direct
+composition for that isolated two-scalar slice, including singleton aliases,
+recursive decomposition and canonical reordering. Canonical-only matches
+emit the supported NFC scalar with original byte clusters; literal matches
+still shape original text. Corresponding unicode-range eligibility remains
+required. Independent Python Unicode/fontTools/HarfBuzz expected runs and
+configured CLI ink/area improve **7/20 → 20/20**. See
+[phase](../phases/721-canonical-nfc-font-pairs.md) and
+[finding](../findings/721-direct-composition-was-not-canonical-equivalence.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
-Complete UAX #29/multi-mark matching, general canonical equivalence beyond
-direct composition pairs, aggregation across composite subset members,
+Complete UAX #29/multi-mark matching, canonical equivalence for larger
+input clusters, aggregation across composite subset members,
 installed matching for larger clusters and shaping-run coverage beyond nominal
 cmap remain open. Other base/mark sequences can still split across fonts.
 Add independent reference-shaper/cmap checks for broader combining sequences,

@@ -666,6 +666,17 @@ struct ComputedStyle {
     bool grid_auto_fit_columns{false};
     GridTrackDef grid_auto_fit_def;
 
+    // grid-auto-rows (CSS Grid §7.6): the list that sizes the implicit rows,
+    // cycled over them. `max_px < 0` is `auto`, a track sized by its content and
+    // not bounded; `max_px == min_px` is a fixed size. Empty is `auto` for all.
+    struct GridAutoRowDef {
+        float min_px{0.0f};
+        float max_px{-1.0f};
+
+        bool operator==(const GridAutoRowDef& other) const = default;
+    };
+    std::vector<GridAutoRowDef> grid_auto_rows;
+
     // Transitions and Animations
     float opacity{1.0f};
     std::string animation_name;
@@ -869,6 +880,7 @@ private:
     bool expand_shorthand(const std::string& prop, const std::string& val,
                           std::vector<std::pair<std::string, std::string>>& out) const;
     float parse_length(std::string_view val, float default_val = 0.0f) const;
+    bool parse_grid_auto_rows(std::string_view val, std::vector<ComputedStyle::GridAutoRowDef>& out) const;
     EdgeSizes parse_box_edges(std::string_view val, EdgeSizes* percent_out = nullptr) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial

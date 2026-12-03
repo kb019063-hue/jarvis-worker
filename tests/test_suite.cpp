@@ -37394,6 +37394,22 @@ int main() {
 // where pull requests used to put their suites.
 [[maybe_unused]] static const bool g_own_files_begin =
     (g_listing_own_files = true);
+// One `TEST` in a file of tests/suites/ (tests/suites/README.md): a second one
+// does not compile, and the compiler's line says the rule in the name below.
+// Until 3 December 2026 only `python3 tools/ci/check_suites.py` said it, which
+// CI runs and an agent may not have: #653 (six `TEST` in its file, 1 December)
+// and #673 (eight, 3 December) were each pushed and called finished, and
+// CI's "Documentation shape" failed on each after that. `make test` did not
+// mind. Each file is read inside a namespace of its own, so the name is
+// defined once in each, and twice only where a file has two `TEST`: what
+// would be eight small tests elsewhere is eight blocks in the one `TEST`.
+#undef TEST
+#define TEST(name) \
+    struct a_file_of_tests_suites_is_ONE_TEST__two_suites_are_two_files {}; \
+    void test_##name(); \
+    [[maybe_unused]] static const bool listed_##name = \
+        list_suite(#name, &test_##name); \
+    void test_##name()
 #include "suite_files.inc"
 [[maybe_unused]] static const bool g_own_files_end =
     !(g_listing_own_files = false);

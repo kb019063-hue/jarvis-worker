@@ -42,6 +42,17 @@ for(var off=0;off<2;off++) for(var j=0;j<6;j++){
  if(j===5){g.shadowOffsetX=10;g.shadowOffsetY=10;g.beginPath();g.rect(-8,-7,4,4);g.fill()}
  out.push(Array.from(g.getImageData(0,0,20,16).data));
 }
+// For blur, compare each engine's own off-canvas rendering to a larger
+// translated canvas, rather than assuming Skia's blur kernel is identical.
+for(var off=0;off<2;off++) for(var blur=1;blur<=4;blur++){
+ var small=ctx(off),largeCanvas=off?new OffscreenCanvas(120,116):document.createElement('canvas');
+ largeCanvas.width=120;largeCanvas.height=116;var large=largeCanvas.getContext('2d');
+ small.shadowColor='red';large.shadowColor='red';small.shadowBlur=blur;large.shadowBlur=blur;
+ small.shadowOffsetX=10;large.shadowOffsetX=10;small.fillRect(-8,3,4,4);large.fillRect(42,53,4,4);
+ var a=small.getImageData(0,0,20,16).data,b=large.getImageData(50,50,20,16).data,same=true;
+ for(var i=0;i<a.length;i++)if(a[i]!==b[i])same=false;
+ out.push([same]);
+}
 console.log(JSON.stringify(out));
 '''
 NODE = "const {createCanvas}=require('@napi-rs/canvas');global.document={createElement:()=>createCanvas(20,16)};global.OffscreenCanvas=function(w,h){return createCanvas(w,h)};\n" + SCRIPT
@@ -60,13 +71,15 @@ def main():
     actual = run([str(Path(args.binary).resolve()), '--run-js', SCRIPT])
     if len(expected) != len(actual):
         raise SystemExit('different result counts')
+    if any(v != [True] for v in expected[-8:]):
+        raise SystemExit('Skia translated-blur self-check failed')
     bad = 0
     for i, (e, a) in enumerate(zip(expected, actual)):
         if e != a:
             bad += 1
             diffs = [(n//4%20,n//4//20,n%4,x,y) for n,(x,y) in enumerate(zip(e,a)) if x != y]
             print('case',i,'first channel differences',diffs[:5], 'count',len(diffs))
-    print(f'{len(actual)-bad}/{len(actual)} sharp-shadow pixel cases agree with Skia')
+    print(f'{len(actual)-bad}/{len(actual)} pixel and translated-blur cases agree with Skia')
     return bool(bad)
 
 

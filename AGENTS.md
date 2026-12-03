@@ -758,6 +758,8 @@ was when the last watch ended.
 | | | | |
 | **An inline-block sits on the line since Phase 274** ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
 | | | | |
+| **A whitespace-only text node between two inline elements of a block is dropped, so the space is lost (Phase 698, finding 698)** ([task](docs/tasks/698-a-whitespace-only-text-node-between-inline-siblings-is-dropped.md)) | | | |
+| | | | |
 | **An array's non-writable `length` was written through, since Phase 428** ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
 | | | | |
 | **Four `Object.prototype` methods (`hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `valueOf`) refused `null`/`undefined` receivers, since Phase 445** ([task](docs/tasks/four-object-prototype-methods-hasownproperty-isprototypeof.md)) | | | |

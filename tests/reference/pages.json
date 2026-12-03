@@ -27,15 +27,21 @@
     "note": "how many lines this paragraph makes, and so where the next box lands, depends on the advances DejaVu gives at 16 px. Both engines were measured with their own copy of that face. Nothing was needed: the page agrees without it."
   },
   "table-cells": {
-    "note": "No slack. The engine puts a 1 px gap between separate-border cells while the page says border-spacing: 0, and grows each row by it. That is the finding, not a tolerance."
+    "note": "No slack. The reference carries a legacy `td{padding:1px}` hint that the HTML standard does not define; the page pins `padding: 0` on the cells so that what is compared is the grid, and this page agrees with Chromium box for box. The UA border-spacing default is graded by table-ua-spacing."
   },
   "flex-grow-shrink": {
-    "note": "No slack. The grow factor of `flex: 2 1 auto` is not read and the column-gap is not taken out of the free space, so both items are given the whole width and the second overflows."
+    "note": "No slack. Two defects, one per row: the grow factor is not read as a weight (each item is given an equal share), and the share is taken from the container's inner measure without the column-gap subtracted, so `400 + 10 + 400` overflows an 800px line."
   },
   "grid-tracks": {
     "note": "No slack. An item that spans two columns is given the first track alone: 100 px where the reference gives 202.656 px."
   },
   "grid-auto-flow": {
     "note": "No slack. grid-auto-rows: 24px never reaches the implicit rows, so they and their items are nought high, and the spanning item is one track wide."
+  },
+  "table-ua-spacing": {
+    "note": "No slack. The page declares `border-collapse: separate` and says nothing about spacing; the HTML rendering section gives such a table `border-spacing: 2px`, which the reference reads in its computed style and the engine leaves at 0. The cells are pinned to `padding: 0` so the difference is only the spacing."
+  },
+  "flex-grow-weighted": {
+    "note": "No slack. `flex-grow` is a weight: 2 and 1 across 800px is 533.333 and 266.667, and the engine gives 400 and 400. The second row pairs a `flex-grow: 0` item of definite basis with a growing one, which is the case the equal split cannot answer."
   }
 }

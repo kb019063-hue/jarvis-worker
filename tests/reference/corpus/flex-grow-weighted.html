@@ -1,0 +1,7 @@
+<!doctype html><title>flex-grow is a weight, not a flag</title><style>
+html,body{margin:0;padding:0}
+.f{display:flex;height:10px;background:#eee}
+.g1{flex-grow:1;flex-basis:0}.g2{flex-grow:2;flex-basis:0}.g3{flex-grow:0;flex-basis:120px}
+</style>
+<div id="a" class="f"><div id="a1" class="g2"></div><div id="a2" class="g1"></div></div>
+<div id="b" class="f"><div id="b1" class="g3"></div><div id="b2" class="g1"></div></div>

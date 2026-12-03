@@ -401,6 +401,20 @@ def main() -> int:
         if html.endswith(".html") and html[:-5] not in reference.get("pages", {}):
             unmeasured.append((html[:-5], "the reference produced nothing for it"))
 
+    # A font-dependent page can start disagreeing because the reference moved,
+    # not because the engine did. The ledger records the reference's version and
+    # a text measurement beside every number, so the run can say which of the
+    # two it is looking at instead of leaving the next reader to wonder.
+    first = next(iter(reference.get("pages", {}).values()), {})
+    for what, now, was in (("reference build", reference.get("version"),
+                            ledger.get("reference", {}).get("version")),
+                           ("font probe (px)", first.get("font_probe"),
+                            ledger.get("font_probe_px"))):
+        if was is not None and now is not None and now != was:
+            print(f"  NOTE  the {what} is {now} and the ledger was measured at {was}:"
+                  " a page that depends on the reference's own metrics can move with it;"
+                  " check that before charging the difference to the engine")
+
     total = sum(p["disagree"] for p in measured.values())
     boxes = sum(p["boxes"] for p in measured.values())
     pages_ok = sum(1 for n, p in measured.items() if p["disagree"] == 0)
@@ -433,8 +447,7 @@ def main() -> int:
         ]
         ledger["tolerance_px"] = DEFAULT_TOLERANCE
         ledger["reference"] = {"name": reference.get("reference", "chromium"), "version": reference.get("version")}
-        first = next(iter(reference.get("pages", {}).values()), {})
-        ledger["font_probe_px"] = first.get("font_probe")
+        ledger["font_probe_px"] = next(iter(reference.get("pages", {}).values()), {}).get("font_probe")
         ledger["measured"] = __import__("datetime").date.today().isoformat()
         ledger["pages"] = dict(sorted(measured.items()))
         ledger["refused"] = {n: why for n, why in refused}

@@ -45,6 +45,11 @@
       "disagree": 4,
       "max_dev": 155.0
     },
+    "flex-grow-weighted": {
+      "boxes": 6,
+      "disagree": 4,
+      "max_dev": 280.0
+    },
     "flex-justify": {
       "boxes": 15,
       "disagree": 0,
@@ -112,8 +117,13 @@
     },
     "table-cells": {
       "boxes": 7,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "table-ua-spacing": {
+      "boxes": 7,
       "disagree": 7,
-      "max_dev": 4.0
+      "max_dev": 6.0
     },
     "text-wrap": {
       "boxes": 1,

@@ -5196,17 +5196,9 @@ const TrueTypeFont* FontRenderer::load_family_entry(int family_id, std::size_t i
     if (seen != m_family_face_index.end()) {
         return m_family_faces[seen->second].get();
     }
-    if (m_family_faces.size() >= kMaxLoadedFamilyFaces) {
-        // Drop the lot and start again. A cache that keeps one face and evicts
-        // another would thrash on a page that alternates between three. The
-        // glyph cache is deliberately left alone: a `GlyphBitmap` is a value,
-        // not a view into the face it was rasterized from, so it stays correct
-        // after the face that made it is gone.
-        m_family_faces.clear();
-        m_family_face_index.clear();
-    }
-    TrueTypeFont face;
     const FaceEntry& chosen = m_face_entries[index];
+    if (chosen.load_failed) return nullptr;
+    TrueTypeFont face;
     if (chosen.webfont) {
         // Try the rule's sources in order and keep the first that parses. A
         // source that returns nothing, or bytes that are not a font this can
@@ -5222,9 +5214,22 @@ const TrueTypeFont* FontRenderer::load_family_entry(int family_id, std::size_t i
                 break;
             }
         }
-        if (!loaded) return nullptr;
+        if (!loaded) {
+            // Failure belongs to this registration, not to one codepoint or
+            // to the bounded positive cache. A fresh rule can load anew, but
+            // later metrics/paint lookups must not repeat a failed download.
+            chosen.load_failed = true;
+            return nullptr;
+        }
     } else if (!face.load_file(chosen.path)) {
         return nullptr;
+    }
+    if (m_family_faces.size() >= kMaxLoadedFamilyFaces) {
+        // Drop the lot only when a successful new face needs a slot. Failed
+        // loads must not evict usable faces. Emitted shaped glyphs keep their
+        // shared owners; cached bitmaps are values, not views into the font.
+        m_family_faces.clear();
+        m_family_face_index.clear();
     }
     m_cache.clear();
     m_family_faces.push_back(std::make_shared<TrueTypeFont>(std::move(face)));

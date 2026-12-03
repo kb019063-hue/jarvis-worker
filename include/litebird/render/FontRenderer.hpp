@@ -689,7 +689,10 @@ public:
 
     /// `sources` is one `@font-face` rule's `src` list, in order: a fetcher per
     /// source, each returning that source's bytes or nothing. They are called
-    /// only when the face is first wanted, and only until one parses.
+    /// only when the face is first wanted, and only until one parses. If all
+    /// fail, that entry stays failed until removed by `clear_webfonts`; a
+    /// fresh registration starts independently. Successful faces can still
+    /// be fetched again after eviction from the bounded loaded-face cache.
     int register_webfont(std::string family, std::vector<WebfontFetcher> sources,
                          int weight_min = 400, int weight_max = 400,
                          bool italic = false,
@@ -947,6 +950,10 @@ private:
         /// of the same name that was already on the host: the page's font is
         /// the answer, and the system's is the fallback.
         bool webfont{false};
+        /// All sources were tried and none parsed. Kept with the registration,
+        /// not the evictable loaded-face cache: a glyph miss must not restart
+        /// failed downloads. A new entry (even of the same family) is fresh.
+        mutable bool load_failed{false};
         /// Where the bytes come from, for a webfont, in the order the rule
         /// gave them. Each is called in turn the first time the face is
         /// wanted, until one returns bytes that parse: `src` is a fallback

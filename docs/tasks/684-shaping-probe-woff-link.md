@@ -1,5 +1,7 @@
 # The shaping-probe make target omits its WOFF dependencies
 
+**Done in Phase 689** ([`docs/phases/689-shaping-probe-links-woff.md`](../phases/689-shaping-probe-links-woff.md), finding 689): the rule links `WoffDecoder.cpp` and `Deflate.cpp` and lists them as prerequisites.
+
 Discovered during Phase 684's independent cmap14 shaping differential:
 `make build/shaping-probe` compiles the adapter with FontRenderer and Unicode
 tables only, then fails with an undefined reference to `decode_woff1`.
@@ -17,7 +19,7 @@ Do not add another implementation or a stub that silently refuses WOFF.
 
 ## Described in
 
-[Phase 684](../phases/684-cmap14-variation-glyph-selection.md).
+[Phase 684](../phases/684-cmap14-variation-glyph-selection.md); [Phase 689](../phases/689-shaping-probe-links-woff.md), finding 689.
 
 ## Note
 

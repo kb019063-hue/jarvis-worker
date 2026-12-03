@@ -6,12 +6,16 @@
 `tools/reftests/vendor.py` pins 856 files of `css/css-color` and
 `css/css-backgrounds` at `d4717eda0cb8`, `tools/reftests/run_reftests.py` paints
 each test and each reference with the same binary and requires the pixels to agree
-(or to part, for `rel="mismatch"`), and `ledger.txt` records the 199 pairs that
-do not. 303 of 502 agree, in 44 seconds, with no network and no reference
+(or to part, for `rel="mismatch"`), and `ledger.txt` records the 196 pairs that
+do not. 306 of 502 agree, in 44 seconds, with no network and no reference
 engine. Five of the failing families are read to a cause in the finding: the
 system-colour keywords that `@supports` accepts and `StyleResolver` drops (23),
-`hsl()` refusing to clamp (5), `background-clip`'s initial value clipping one
-pixel short (12), `background-origin` beside it (7), and PNG `iCCP` profiles
+`hsl()` clamping an out-of-range component that the reference page converts (5,
+of which Phase 722 fixed the three that are about colour, `hsl-009`, `hsl-010`
+and `hsl-011`: [phase](../phases/722-hsl-converts-an-out-of-range-component.md),
+[finding](../findings/722-hsl-converts-an-out-of-range-component.md)),
+`background-clip`'s initial value clipping one pixel short (12),
+`background-origin` beside it (7), and PNG `iCCP` profiles
 ignored (4).
 
 **Still open:**
@@ -20,6 +24,16 @@ ignored (4).
   `--explain <test>` says what one pair paints; a fix is worth more than a
   pattern here, because a `glob:` over a family forgives the pairs it does not
   understand.
+- **Two pairs of the `hsl()` family are a painted edge, not a colour.**
+  `hsl-clamp-negative-saturation` and `hsla-clamp-negative-saturation` paint
+  both cells of each row the right gray; what differs is the pixel column
+  `x = 112`, where two table cells painted beside each other end one pixel
+  short of the reference's one cell that spans them. `BitmapRenderer.cpp`
+  truncates a rectangle's `x` and its `width` separately
+  (`fill_rect(int(tr.x), int(tr.y), int(tr.width), int(tr.height))`), so
+  `[8, 60.8)` and `[60.8, 113.6)` paint `[8, 60)` and `[60, 112)` while
+  `[8, 113.6)` paints `[8, 113)`. Fixing that moves pixels on every page the
+  engine paints, and wants its own phase.
 - **Four `mismatch` pairs is too few.** `css/css-color` and `css/css-backgrounds`
   contain only four, and they are the corpus's own negative controls; the
   `discrimination` sample (100 of 120 non-partner couples paint apart) is the

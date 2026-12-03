@@ -622,6 +622,7 @@ was when the last watch ended.
 | | | | |
 | **`FormData` bodies reach the wire as `multipart/form-data` since Phase 488** ([task](docs/tasks/formdata-bodies-reach-the-wire-as-multipart-form-data-since.md)) | | | |
 | | | | |
+| ~~**Form submission — GET/POST navigation, file upload, `multipart/form-data`, downloads since Phase 673**~~ **Done in Phase 673** ([phase](docs/phases/673-form-submission-navigation.md), [finding](docs/findings/673-form-submission-was-a-no-op.md)) ([task](docs/tasks/673-form-submission.md)) | | | |
 | **General ES-module semantics and transferable messaging remain open.** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) | | | |
 | | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |

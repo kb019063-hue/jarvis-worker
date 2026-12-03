@@ -30,6 +30,18 @@ for(var off=0;off<2;off++) for(var j=0;j<cases.length;j++){
  g.fillStyle=t[7]===0.5?'rgba(0,0,255,0.5)':'blue';g.fillRect(t[0],t[1],t[2],t[3]);
  out.push(Array.from(g.getImageData(0,0,20,16).data));
 }
+// Other rendering paths claimed by the general capture: integer-aligned,
+// sharp opaque geometry avoids rasterization differences between engines.
+for(var off=0;off<2;off++) for(var j=0;j<6;j++){
+ var g=ctx(off);g.shadowColor='red';g.shadowOffsetX=10;g.fillStyle='blue';g.strokeStyle='blue';
+ if(j===0){g.translate(-8,3);g.fillRect(0,0,4,4)}
+ if(j===1){g.beginPath();g.rect(-8,3,4,4);g.fill()}
+ if(j===2){g.beginPath();g.rect(-8,3,4,4);g.lineWidth=2;g.stroke()}
+ if(j===3){var c=document.createElement('canvas');c.width=20;c.height=16;var source=c.getContext('2d');source.fillStyle='blue';source.fillRect(0,0,4,4);g.drawImage(c,-8,3)}
+ if(j===4){g.shadowOffsetX=-10;g.beginPath();g.rect(22,3,4,4);g.fill()}
+ if(j===5){g.shadowOffsetX=10;g.shadowOffsetY=10;g.beginPath();g.rect(-8,-7,4,4);g.fill()}
+ out.push(Array.from(g.getImageData(0,0,20,16).data));
+}
 console.log(JSON.stringify(out));
 '''
 NODE = "const {createCanvas}=require('@napi-rs/canvas');global.document={createElement:()=>createCanvas(20,16)};global.OffscreenCanvas=function(w,h){return createCanvas(w,h)};\n" + SCRIPT

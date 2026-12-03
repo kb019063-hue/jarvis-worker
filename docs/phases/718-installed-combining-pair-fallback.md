@@ -92,8 +92,25 @@ configured CLI improves **4/15 → 15/15**. Engine/test commit `295727db`:
 **626 normal + 626 canonical ASan/UBSan checks pass**, with no sanitizer
 report. Primary-specific checks are conditional on existing system primaries;
 this host exercises separate regular and bold primaries. Installed fixtures
-also run on bitmap-only hosts. Full regressions and controlled costs follow
-when run.
+also run on bitmap-only hosts. Documentation-only head `8dfbbbc7`:
+
+- Full plain **741/741 engine suites + 114 cross-origin checks**.
+- HTML **1973/1973**, JS **1153/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with 254 listed
+  failures and zero new. No floor or expectation changes.
+- Differential parse5 **6000** pages, zero corrected differences; XML
+  **4000** documents, zero differences where both references agree;
+  **3000** round trips unchanged.
+- Render assertions **73/75 + 2 recorded failures**, body-origin **41/41**,
+  Canvas PNG readback **45016/45016**. Strict before/after RGBA comparison
+  across **116 existing pages: zero changed pixels**, tolerance 0.
+- Existing font CLI: Phase 661 **12/12**, Phase 669 **3/3**, Phase 684
+  **11/11**, Phase 686 **14/14**, Phase 707 **14/14**, and Phase 693
+  configured CLI **14/14**. New configured CLI **15/15**.
+- Byte-identical fixture regeneration, Python compilation, documentation /
+  suite shape and `git diff --check` pass.
+
+Isolated fuzzing and controlled costs follow when their runs end.
 
 ## Still open
 

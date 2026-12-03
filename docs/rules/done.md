@@ -81,6 +81,20 @@ says how a new entry is added.
   draft for review"; nothing was pushed or said after that, and it
   stood for thirteen hours, until the landing session took the `WIP:`
   off and put it in a lot at 20:14.
+- **`gh pr edit` changes nothing in the sandboxes: look at the title
+  after you changed it.** With the gh that is there (2.23.0), `gh pr edit
+  N --title ...` and `gh pr edit N --body-file FILE` end with a line about
+  Projects (classic) and exit 1. On 3 December 2026 #670 was made ready
+  three times with `WIP:` still in its title, at 02:42 (undone by its
+  agent a minute later), 04:03 and 04:52 UTC, and the third time its agent
+  wrote "WIP: is off the title and the pull request is ready"; #682 was
+  made ready under `WIP:` seven minutes later. Under `WIP:` a pull request is finished to no tool, and one that
+  is ready as well is made a draft again by the landing session. The
+  command is `gh api -X PATCH "repos/{owner}/{repo}/pulls/N" -f
+  title='...'` (`merge N` prints it whole), and `gh pr view N --json
+  title,isDraft` shows whether it took. That night a watch was on, and
+  the landing session took the `WIP:` off both. With no watch on, each
+  would have stood under `WIP:`, finished, and in no list.
 - A floor in CI is not lowered to let a pull request pass.
   `tests/js-conformance/everyday-*.dat` and
   `tests/dom-conformance/everyday.dat` are not edited. A DOM case that

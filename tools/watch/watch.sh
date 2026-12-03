@@ -22,6 +22,10 @@
 #                                        the commits of the branch `own`, the carried pull requests
 #                                        ($STATE/carry), the empty rows, README's count; the checks
 #                                        that read them; `push`. 9 when anything said no (not pushed)
+#   tools/watch/watch.sh alone           would GitHub merge the watch's own pull request if this lot
+#                                        landed as the last one? `full` asks. 1, and the files, when
+#                                        the head does not merge with main and the lot's pull
+#                                        requests from main alone
 #   tools/watch/watch.sh push            push the lot (forced, with lease); its run starts
 #   tools/watch/watch.sh lot             0 READY; 2 main moved or a job failed; 3 a head moved or a
 #                                        pull request is not open; 4 running; 5 the own run of one
@@ -34,7 +38,8 @@
 #                                        `last`: the watch's own merge follows, so no merge starts a
 #                                        run on main, and the tree to reach is $STATE/lot.asis.
 #                                        6, and nothing merged: GitHub refuses one of them (a rule
-#                                        the person set on main)
+#                                        the person set on main). 8, and nothing merged: `last`, of
+#                                        a lot of which `alone` said no
 #   tools/watch/watch.sh between COMMIT [TO]   what was merged into main since COMMIT (the merge that
 #                                        ended the last watch) and up to TO (main as it is), by
 #                                        whoever merged it. Asked when a watch begins, before its
@@ -60,14 +65,21 @@
 #   tools/watch/watch.sh table           the lots that landed in this watch, as the table its own pull
 #                                        request ends with: when each run began and passed, when it
 #                                        was merged, whose pull requests, the run and its length
+#   tools/watch/watch.sh why N           everything that stands in #N's way at its head: what the
+#                                        landing session refuses, and what `check_pr.py merge N` says
+#                                        NO to. `sendback` wants it asked first
 #   tools/watch/watch.sh sendback N "why, and what to do"   the line that sends #N back, in #N and
 #                                        on the board; #N is then left alone until its head moves.
 #                                        Status 3 and nothing posted when #N's head is not the one
-#                                        that was read here (origin/prN); `anyway` as a third word
-#                                        posts all the same
-#   tools/watch/watch.sh note N FILE     comment FILE on #N, print the comment's id
+#                                        that was read here (origin/prN), or `why N` was not asked
+#                                        at it; `anyway` as a third word posts all the same
+#   tools/watch/watch.sh note N FILE     comment FILE on #N, print the comment's id. Status 3 and
+#                                        nothing posted when #N is open and was not read at its head
+#                                        (tools/watch/readpr.sh N)
 #   tools/watch/watch.sh drafts          every claim under WIP: that is no draft is made one, with a
 #                                        note on it that says so and what its agent does at the end
+#                                        (one its agent made ready under WIP: is told what its title
+#                                        says, and the command that takes the WIP: off)
 #   tools/watch/watch.sh ready N         #N is finished (no WIP: in its title) and still a draft:
 #                                        `gh pr ready N` and a note on it; `cands` then takes it.
 #                                        3 and nothing done when its title is still under WIP:
@@ -207,6 +219,36 @@ ruled_out() {  # ruled_out N FULLSHA [STATE]: GitHub refuses to merge #N as it i
     BEHIND) WHY="GitHub reports BEHIND: a rule on main wants main in the branch. No lot can land under that: the person has to take \"Require branches to be up to date before merging\" off"; return 0 ;;
   esac
   return 1
+}
+# Whether GitHub will merge the watch's own pull request once this lot has
+# landed as the last one. Its head is then the lot's head, and that head and
+# main have two merge bases: main as it was before the lot, and the head of
+# each member. git merges the bases first, and `git merge-tree` here says
+# the two merge. GitHub has not said the same every time, and from all that
+# was seen it merges from main as it was before the lot alone:
+#   29 November (#577)      in conflict from that base       GitHub: DIRTY
+#   3 December (#664)       clean from it, in conflict from the member's head   CLEAN
+#   3 December (#672), 03:26  in conflict from both          DIRTY
+#   3 December (#672), 03:45  clean from it, in conflict from the member's head   CLEAN
+# From that base main will have what the members changed, and this branch
+# has that and what it puts on top (the commits of `own`, the rows): the two
+# conflict where the top changes a line a member changed, or one beside it.
+# On 3 December that was the last line of AGENTS.md, a row #675 had added
+# with no line end, which check_rows.py --write gave one. `endcheck` said so
+# when #675 had landed, and the end of that watch waited for one more run of
+# every job. Here it is asked before the lot is pushed.
+from_main_alone() {  # from_main_alone ASIS HEAD MAIN: the files in conflict, one a line; 1 when there is one
+  local asis="$1" head="$2" main="$3" d f bad=0
+  d="$(mktemp -d)"
+  while read -r f; do
+    [ -n "$f" ] || continue
+    git show "$asis:$f" > "$d/ours" 2>/dev/null || : > "$d/ours"
+    git show "$main:$f" > "$d/base" 2>/dev/null || : > "$d/base"
+    cmp -s "$d/ours" "$d/base" && continue          # no member changed it
+    git show "$head:$f" > "$d/theirs" 2>/dev/null || : > "$d/theirs"
+    git merge-file -p "$d/ours" "$d/base" "$d/theirs" > /dev/null 2>&1 || { echo "$f"; bad=1; }
+  done < <(git diff --name-only "$asis" "$head")
+  rm -rf "$d"; return $bad
 }
 takeable() {  # takeable N FULLSHA; says why in $WHY
   local runs wrong
@@ -498,7 +540,7 @@ Agent: $NAME" "origin/pr$n" > "$STATE/merge.$n.log" 2>&1; then
   done
   if [ "$(git rev-parse 'HEAD^{tree}')" != "$(git rev-parse "$prev^{tree}")" ]; then echo "TREE MISMATCH"; exit 7; fi
   mv "$STATE/lot.heads.new" "$STATE/lot.heads"
-  git rev-parse --short=7 origin/main > "$STATE/lot.main"; git rev-parse HEAD > "$STATE/lot.head"; git rev-parse HEAD > "$STATE/lot.asis"
+  git rev-parse --short=7 origin/main > "$STATE/lot.main"; git rev-parse HEAD > "$STATE/lot.head"; git rev-parse HEAD > "$STATE/lot.asis"; rm -f "$STATE/lot.dirty"
   echo "lot built: head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main"): $(tr '\n' ' ' < "$STATE/lot.heads")"
   exit $bad ;;
 
@@ -625,6 +667,7 @@ Agent: $NAME"
   done
   [ "$(git log -1 --format=%B | grep -c 'skip ci')" = "0" ] || { bad=1; echo "the head commit's message holds the mark: no run would start"; }
   [ $bad -eq 0 ] || { echo "full: not pushed"; exit 9; }
+  "$0" alone
   "$0" push | tail -1
   git log --format='  %h %s' "$(cat "$STATE/lot.asis")..HEAD" --first-parent | cut -c1-110
   echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")"
@@ -633,6 +676,20 @@ Agent: $NAME"
   # November 2026 #609 was in a lot for twelve minutes and landed without
   # having been told: the command was not typed.
   [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)" ;;
+
+alone)
+  # `full` asks this of every lot; `land last` refuses a lot of which it
+  # said no. (tools/watch/land_test.sh has both.)
+  [ -s "$STATE/lot.asis" ] && [ -s "$STATE/lot.main" ] || { echo "alone: no lot was built"; exit 9; }
+  if files="$(from_main_alone "$(cat "$STATE/lot.asis")" HEAD "$(cat "$STATE/lot.main")")"; then
+    rm -f "$STATE/lot.dirty"
+    [ "$(git rev-parse "$(cat "$STATE/lot.asis")^{tree}")" = "$(git rev-parse "$(cat "$STATE/lot.main")^{tree}")" ] \
+      || echo "alone: from main alone, the head merges with main and the lot's pull requests"
+    exit 0
+  fi
+  echo "$files" > "$STATE/lot.dirty"
+  echo "alone: from main alone, the head and main with the lot's pull requests do not merge: $(echo $files). Landed as the last lot (\`land last\`), GitHub would find the watch's own pull request in conflict with main. What is put on top of the lot changes a line that a member changed, or one beside it: \`git diff $(cut -c1-7 "$STATE/lot.asis") HEAD -- $(echo $files)\`. The lot can be tested and landed as it is with \`land\`; the end of the watch then wants \`full\` with no number and its run"
+  exit 1 ;;
 
 push)
   git rev-parse HEAD > "$STATE/lot.head"
@@ -838,6 +895,10 @@ land)
   # tools/watch/land_test.sh runs this in a made-up repository: what is
   # merged, in which order and under which mark, and each way of stopping.
   last="${1:-}"
+  if [ "$last" = "last" ] && [ -s "$STATE/lot.dirty" ]; then
+    echo "STOP, nothing merged: landed as the last lot, GitHub would find the watch's own pull request in conflict with main, in $(tr '\n' ' ' < "$STATE/lot.dirty")(\`tools/watch/watch.sh alone\` says why). \`land\` lands the lot; then \`full\` with no number, and its run"
+    exit 8
+  fi
   "$0" lot > "$STATE/lot.out" 2>&1; rc=$?
   if [ $rc -eq 3 ] && "$0" rehead; then "$0" lot > "$STATE/lot.out" 2>&1; rc=$?; fi
   [ $rc -eq 0 ] || { cat "$STATE/lot.out"; echo "STOP: the lot is not READY"; exit 1; }
@@ -989,6 +1050,10 @@ sendback)
     echo "sendback: nothing is posted. #$n is at ${full:0:7} now, and what was read here is ${was:-nothing}: read it again (\`plan $n\` fetches it and says whether it still conflicts), or give \`anyway\` as a third word" >&2
     exit 3
   fi
+  if [ "$(cat "$STATE/why/$n" 2>/dev/null)" != "$full" ] && [ "${3:-}" != "anyway" ]; then
+    echo "sendback: nothing is posted. What stands in #$n's way at ${full:0:7} was not asked: \`tools/watch/watch.sh why $n\` says all of it, the landing session's side and \`merge $n\`'s, and one line then says everything (or give \`anyway\` as a third word)" >&2
+    exit 3
+  fi
   printf '%s: #%s is yours again (head %s): %s\n' "$NAME" "$n" "${full:0:7}" "$why" > "$STATE/land/back$n.md"
   note "$n" "$STATE/land/back$n.md"; [ -n "$BOARD" ] && note "$BOARD" "$STATE/land/back$n.md"
   echo "$n ${full:0:7}" >> "$STATE/sentback" ;;
@@ -1007,7 +1072,41 @@ notits)
   echo "notits: #$n at $sha is taken though its own run failed ($(runs_of "$(git rev-parse "origin/pr$n")"))" ;;
 
 note)
+  # A line written by hand on a pull request is written when what is in it
+  # has been read at the head it has (tools/watch/readpr.sh N), as a pull
+  # request is read before it is taken. On 3 December 2026 the first line on
+  # #677, the later of two claims for one piece of work, told it to take
+  # another task or to close. It had the whole work in it, 736 lines, and
+  # nothing here had looked. (Not asked of the board, nor of a pull request
+  # that is no longer open.)
+  if [ "$1" != "$BOARD" ] && [ -z "${WATCH_UNREAD:-}" ]; then
+    h="$(timeout 30 gh pr view "$1" --json headRefOid,state --jq 'select(.state == "OPEN") | .headRefOid')"
+    if [ -n "$h" ] && [ "$(cat "$STATE/read/$1" 2>/dev/null)" != "$h" ]; then
+      echo "note: nothing is posted. #$1 is at ${h:0:7} and was not read at that head: \`tools/watch/readpr.sh $1\` first" >&2
+      exit 3
+    fi
+  fi
   note "$1" "$2" ;;
+
+why)
+  # Everything that stands in #N's way at the head it has, from both that
+  # know: `takeable` (what the landing session refuses) and `check_pr.py
+  # merge N` (what its agent is told). `sendback` wants it asked at that
+  # head. On 3 December 2026 #673 was sent back at 02:24 UTC for the eight
+  # TEST in its suite, on the word of `merge 673` and of CI, and at 02:27 for
+  # the name of its task's file, which `takeable` had refused all along and
+  # nobody had asked. Its agent answered the first within a minute and was
+  # gone before the second, and #673 did not land in that watch.
+  n="${1:?why N}"
+  fetch_pr "$n" || { echo "why: could not fetch #$n"; exit 9; }
+  full="$(git rev-parse "origin/pr$n")"
+  if takeable "$n" "$full"; then echo "the landing session takes #$n at ${full:0:7}: $WHY"
+  else echo "the landing session does not take #$n at ${full:0:7}: $WHY"; fi
+  said="$(timeout 150 python3 "${CHECK_PR:-tools/ci/check_pr.py}" merge "$n" 2>&1)"
+  echo "$said" | grep -q -E "^(ok|NO)  " || { echo "why: \`check_pr.py merge $n\` could not be asked: $(echo "$said" | tail -1 | cut -c1-200)"; exit 9; }
+  if echo "$said" | grep -q -E "^NO  "; then echo "\`check_pr.py merge $n\` says:"; echo "$said" | grep -E "^NO  " | cut -c1-600
+  else echo "\`check_pr.py merge $n\` says NO to nothing"; fi
+  mkdir -p "$STATE/why"; echo "$full" > "$STATE/why/$n" ;;
 
 rule)
   python3 tools/watch/rule.py ;;
@@ -1054,8 +1153,22 @@ drafts)
       echo "#$n was made ready at ${made:11:8} UTC, less than three minutes ago, and its title still begins with WIP: its agent is at its last step. Left as it is; look again in a minute" >&2
       continue
     fi
+    # One that its agent MADE ready, three minutes ago or more, is not a claim
+    # that was opened the old way: its agent has done half of its last step,
+    # and may think it did both. On 3 December 2026 #670 was made ready under
+    # `WIP:` at 02:42, 04:03 and 04:52 UTC and its title was never renamed;
+    # after the third its agent wrote "WIP: is off the title and the pull
+    # request is ready". The note it got at 04:06 was the one below for a
+    # claim, "nothing else changes for you". It is told now what its title
+    # says, and the command that changes it.
     if timeout 30 gh pr ready "$n" --undo > "$STATE/land/draft$n.out" 2>&1; then
-      printf '%s: #%s is a draft now: I ran `gh pr ready %s --undo`. Every claim is one since 28 November (AGENTS.md, "Before starting", point 2), because GitHub merges a draft for nobody and `WIP:` in a title stops nobody. Nothing else changes for you, and no run was started or stopped. With your last push, when `WIP:` comes off the title: `gh pr ready %s`, then `python3 tools/ci/check_pr.py merge %s` as before.\n' "$NAME" "$n" "$n" "$n" "$n" > "$STATE/land/draft$n.md"
+      if [ -n "$made" ]; then
+        bare="$(timeout 30 gh pr view "$n" --json title --jq .title 2> /dev/null | sed -E 's/^WIP:? *//')"
+        quoted="'$(printf '%s' "$bare" | sed "s/'/'\\\\''/g")'"
+        printf '%s: #%s is a draft again: I ran `gh pr ready %s --undo`. It was made ready at %s UTC and **its title still begins with `WIP:`**, so to every tool it is not finished, and the landing session takes no pull request that is not. If it is finished, the title is what says so:\n\n    gh api -X PATCH "repos/{owner}/{repo}/pulls/%s" -f title=%s\n    gh pr ready %s\n    gh pr view %s --json title,isDraft\n\nThe third shows whether the first two took: `gh pr edit` fails in these sandboxes ("Projects (classic) is being deprecated", exit 1) and changes nothing. Then `python3 tools/ci/check_pr.py merge %s` as before. If it is not finished, nothing changes for you, and no run was started or stopped.\n' "$NAME" "$n" "$n" "${made:11:5}" "$n" "$quoted" "$n" "$n" "$n" > "$STATE/land/draft$n.md"
+      else
+        printf '%s: #%s is a draft now: I ran `gh pr ready %s --undo`. Every claim is one since 28 November (AGENTS.md, "Before starting", point 2), because GitHub merges a draft for nobody and `WIP:` in a title stops nobody. Nothing else changes for you, and no run was started or stopped. With your last push, when `WIP:` comes off the title: `gh pr ready %s`, then `python3 tools/ci/check_pr.py merge %s` as before.\n' "$NAME" "$n" "$n" "$n" "$n" > "$STATE/land/draft$n.md"
+      fi
       note "$n" "$STATE/land/draft$n.md"
     else
       echo "#$n could not be made a draft: $(tail -1 "$STATE/land/draft$n.out" | cut -c1-160)" >&2

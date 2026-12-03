@@ -640,8 +640,6 @@ was when the last watch ended.
 | | | | |
 | **`structuredClone` keeps the type of what it copies since Phase 252** ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
 | | | | |
-| ~~**Non-transferred structuredClone buffers lose resizability**~~ **Done in Phase 659** ([phase](docs/phases/659-non-transferred-clone-buffers-preserve-resizability.md), [finding](docs/findings/659-resizable-buffer-copy-lost-resize-slots.md)) ([task](docs/tasks/642-non-transferred-clone-buffers-lose-resizability.md)) | | | |
-| | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
@@ -777,5 +775,7 @@ was when the last watch ended.
 | **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
+| | | | |
 | **A postMessage serialization refusal is wrapped where Node's is plain** ([task](docs/tasks/670-a-postmessage-serialization-refusal-is-wrapped-where-nodes-is-plain.md)) | | | |
+| | | | |
 | **A clone refusal quotes the engine's description of a function where Node's quotes V8's** ([task](docs/tasks/670-a-clone-refusal-quotes-the-engine-s-description-of-a-function.md)) | | | |

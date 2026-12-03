@@ -15,12 +15,12 @@
 #     tools and to AGENTS.md are committed there, and `watch.sh full` puts
 #     them on top of every lot;
 #   - /tmp/sandbox, a detached worktree: the lot is built and its suites
-#     are run there, beside CI, with
-#       git -C /tmp/sandbox checkout -q -f --detach "$(cat $WATCH_STATE/lot.head)"
-#     and then, in another command, `make -j2 all && make -j2 test`;
+#     are run there, beside CI (tools/watch/sandbox.sh, started as a
+#     process of its own);
 #   - $WATCH_STATE (/tmp/watch), where watch.sh keeps what it knows.
 #
-# Then: `tools/watch/watch.sh start "YYYY-MM-DD HH:MM"`.
+# Then: `tools/watch/watch.sh start "YYYY-MM-DD HH:MM"`, and at every look
+# `tools/watch/look.sh` (the first with the hour the last watch ended).
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 9
 STATE="${WATCH_STATE:-/tmp/watch}"

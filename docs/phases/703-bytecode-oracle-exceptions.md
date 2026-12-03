@@ -36,6 +36,9 @@ throw fails the refusal gate. It also rejects incomplete, duplicate and
 nonzero-exit output. `--self-test` covers eight line readings and refusal
 classification. `make -j2 all test` passes **722 engine suites and 114
 cross-origin checks**, including `tests/suites/703-bytecode-oracle-exceptions.cpp`.
+The focused ASan/UBSan suite passes. General, JS, DOM, URL and XML
+conformance, WPT, tree/XML differential checks and serial `make fuzz` pass;
+WPT has 9570/9824 passing with 254 listed failures and none unexpected.
 
 ## Still open
 

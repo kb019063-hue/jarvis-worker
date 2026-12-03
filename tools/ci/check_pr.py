@@ -271,6 +271,10 @@ LOT_RE = re.compile(r"^\w+: (?:\*\*)?(?:the last )?lot of ")
 # text that had all three, and nothing said which line was meant.
 OWN_NUMBER_RE = re.compile(r"^Phase and finding:\s*(?:this|the) pull request(?:'?s?(?: own)? number\b|[\s.]*$)", re.IGNORECASE)
 OWN_NUMBER_WRITTEN_RE = re.compile(r"^Phase and finding:\s*#?(\d+)\b", re.IGNORECASE)
+# A line end written out as the two characters backslash and n, before what
+# should begin a line of the claim. `gh pr create --body "Task: a\nFiles: b"`
+# makes such a text: the shell leaves the two characters as they are.
+WRITTEN_END_RE = re.compile(r"\\n\s*(?:Task:|Files:|Phase |No phase|Agent:)")
 # The label that starts every job of CI on a pull request when it is taken
 # off (.github/workflows/ci.yml). Until 25 November 2026 it was also what
 # made a pull request's runs short while it was on; every run a push starts
@@ -413,6 +417,9 @@ def claim_of(pr: dict) -> dict:
         "lacks": [name for name, there in (("`Task:`", task is not None), ("`Files:`", has_files_line),
                                            (f"`Phase and finding: {pr['number']}`", numbers is not None or own_number or no_numbers))
                   if not there],
+        # Its line ends are written out as two characters, so that the claim
+        # is one line (#673, below).
+        "written_ends": any(WRITTEN_END_RE.search(line) for line in head),
         "phase": phase,
         "finding": finding,
         "head": pr.get("headRefOid", ""),
@@ -421,10 +428,22 @@ def claim_of(pr: dict) -> dict:
 
 def lacking(claim: dict) -> str:
     """Which of the three lines a text that is no claim has not, for the end
-    of the line that says so."""
+    of the line that says so.
+
+    On 3 December 2026 #673 was opened with the text `Task: Form
+    submission\nFiles: src/js/...\nPhase and finding: this pull request's
+    number\n\nAgent: test`: one line, with the two characters backslash and
+    n where its lines should end. It was told that there is no line `Files:`
+    among its first 16, which is true, and which an agent that looks at its
+    text and sees "Files:" there cannot make sense of. It is told now what
+    is the matter."""
     lacks = claim.get("lacks") or []
     if not lacks:
         return ""
+    if claim.get("written_ends"):
+        return (": its line ends are written out as the two characters `\\n`, a backslash and an n, so the whole "
+                "claim is one line and is not read (`gh pr create --body \"...\"` leaves them as they are). Write "
+                f"the lines into a file, a line each, and `gh pr edit {claim['number']} --body-file FILE` mends it, with no push")
     return (f": among its first 16 lines there is no line {' and none '.join(lacks)}. "
             f"`gh pr edit {claim['number']} --body-file FILE` mends it, with no push")
 
@@ -1512,7 +1531,40 @@ def others_rows(number: int, head: str, main_sha: str) -> list[str]:
     after = git("show", f"{head}:AGENTS.md")
     if before is None or before.returncode != 0 or after.returncode != 0:
         return []
-    return rows_of_others(before.stdout, after.stdout, number) + files_of_others(number, fork, head)
+    added = git("diff", "--name-only", "--diff-filter=A", fork, head, "--", *NUMBERED_DIRECTORIES)
+    return (rows_of_others(before.stdout, after.stdout, number) + files_of_others(number, fork, head)
+            + unnumbered(number, added.stdout.splitlines() if added.returncode == 0 else []))
+
+
+# Where every pull request adds files of its own, each called by its number.
+NUMBERED_DIRECTORIES = ("docs/phases", "docs/findings", "tests/suites", "docs/tasks")
+
+
+def unnumbered(number: int, added: list[str]) -> list[str]:
+    """The files a pull request adds in those directories that are called by
+    no number at all. (One called by another number is said by
+    `claim_problems`.)
+
+    The landing session takes no pull request that adds such a file
+    (`takeable`, tools/watch/watch.sh: #393, 25 November 2026; docs/tasks/
+    since 30 November). On 3 December 2026 #673 added
+    `docs/tasks/form-submission.md`. `merge 673` said nothing of it, the
+    agent finished, and heard it from the landing session three minutes
+    later, as the second thing it was sent back for. What the landing
+    session refuses, `claim N` and `merge N` say first."""
+    problems = []
+    for name in added:
+        directory = next((d for d in NUMBERED_DIRECTORIES if name.startswith(d + "/")), None)
+        if directory is None:
+            continue
+        rest = name[len(directory) + 1:]
+        if re.match(r"\d+-", rest):
+            continue
+        move = f" (`git mv {name} {directory}/{number}-{rest}`, and the same name wherever it is written)" if "/" not in rest else ""
+        problems.append(f"`{name}` is added and is not called by this pull request's number: a file added there is "
+                        f"`{directory}/{number}-a-few-words{os.path.splitext(rest)[1]}`, and the landing session takes "
+                        f"no pull request that adds another{move}")
+    return problems
 
 
 def own_words(number: int) -> re.Pattern[str]:
@@ -3040,6 +3092,24 @@ def self_test() -> int:
               "`gh pr edit 517 --body-file FILE` mends it, with no push",
           ": among its first 16 lines there is no line `Task:` and none `Files:` and none `Phase and finding: 517`. "
           "`gh pr edit 517 --body-file FILE` mends it, with no push"]),
+        ("a file added where every pull request adds its own is called by a number (#673)",
+         unnumbered(673, ["docs/tasks/form-submission.md", "docs/tasks/673-form-submission.md", "tests/suites/387-other.cpp",
+                          "docs/phases/673-form-submission-navigation.md", "tests/suites/helpers/x.cpp", "tests/suites/form.cpp"]),
+         ["`docs/tasks/form-submission.md` is added and is not called by this pull request's number: a file added there is "
+          "`docs/tasks/673-a-few-words.md`, and the landing session takes no pull request that adds another (`git mv "
+          "docs/tasks/form-submission.md docs/tasks/673-form-submission.md`, and the same name wherever it is written)",
+          "`tests/suites/helpers/x.cpp` is added and is not called by this pull request's number: a file added there is "
+          "`tests/suites/673-a-few-words.cpp`, and the landing session takes no pull request that adds another",
+          "`tests/suites/form.cpp` is added and is not called by this pull request's number: a file added there is "
+          "`tests/suites/673-a-few-words.cpp`, and the landing session takes no pull request that adds another (`git mv "
+          "tests/suites/form.cpp tests/suites/673-form.cpp`, and the same name wherever it is written)"]),
+        ("...and that its line ends are written out as two characters, when they are (#673)",
+         [lacking(claim_of({"number": 673, "title": "WIP: Form submission", "files": [], "body": body})) for body in (
+             "Task: Form submission\\nFiles: src/js/DomFormBindings.cpp, AGENTS.md\\nPhase and finding: this pull request's number\\n\\nAgent: test",
+             "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: this pull request's number\nAgent: Heron\n\nThe shell leaves a \\n as it is.\n")],
+         [": its line ends are written out as the two characters `\\n`, a backslash and an n, so the whole claim is one line "
+          "and is not read (`gh pr create --body \"...\"` leaves them as they are). Write the lines into a file, a line each, "
+          "and `gh pr edit 673 --body-file FILE` mends it, with no push", ""]),
         ("...and no claim line when it is another number",
          claim_of({"number": 632, "title": "WIP: a change", "files": [],
                    "body": "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 628\nAgent: Heron\n"})["has_claim_lines"], False),

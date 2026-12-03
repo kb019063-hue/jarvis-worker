@@ -487,7 +487,6 @@
     "identity": "TypeError"
    }
   },
-  "known": "docs/tasks/688-fetch-network-error-is-a-bare-string.md",
   "fixture_must_be": "malformed-status-line"
  },
  {

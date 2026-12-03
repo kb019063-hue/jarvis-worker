@@ -55,13 +55,15 @@ public:
     std::string url;
     std::string body;
     std::shared_ptr<HeadersObject> headers;
+    std::string type{"default"};
 
     static JsValue create_js_instance(
         const std::string& body = "",
         int status = 200,
         const std::string& status_text = "OK",
         const std::unordered_map<std::string, std::string>& headers = {},
-        const std::string& url = ""
+        const std::string& url = "",
+        const std::string& type = "default"
     );
     static JsValue create_constructor();
 };

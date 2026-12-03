@@ -122,8 +122,8 @@
     },
     "table-ua-spacing": {
       "boxes": 7,
-      "disagree": 7,
-      "max_dev": 6.0
+      "disagree": 0,
+      "max_dev": 0.0
     },
     "text-wrap": {
       "boxes": 1,

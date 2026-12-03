@@ -982,12 +982,16 @@ void LayoutBox::layout_table(float containing_width) {
         if (spanned > current) cell->dimensions.content.height += spanned - current;
     }
 
+    // Row and row-group boxes cover the grid, but not the outside border
+    // spacing at the table's left and right edges.
+    const float row_grid_x = dimensions.content.x + spacing_x;
+    const float row_grid_width = std::max(0.0f, grid_width() - 2.0f * spacing_x);
     for (std::size_t r = 0; r < row_count; ++r) {
         if (!row_boxes[r]) continue;
         auto& row = row_boxes[r];
-        row->dimensions.content.x = dimensions.content.x;
+        row->dimensions.content.x = row_grid_x;
         row->dimensions.content.y = dimensions.content.y + row_top[r];
-        row->dimensions.content.width = total;
+        row->dimensions.content.width = row_grid_width;
         row->dimensions.content.height = row_heights[r];
         row->dimensions.margin = row->style->margin;
         row->dimensions.padding = row->style->padding;
@@ -999,8 +1003,8 @@ void LayoutBox::layout_table(float containing_width) {
         gb->dimensions.margin = gb->style->margin;
         gb->dimensions.padding = gb->style->padding;
         gb->dimensions.border = gb->style->border_width;
-        gb->dimensions.content.x = dimensions.content.x;
-        gb->dimensions.content.width = total;
+        gb->dimensions.content.x = row_grid_x;
+        gb->dimensions.content.width = row_grid_width;
         if (group.last_row > group.first_row) {
             const float top = row_top[group.first_row];
             const float bottom = row_top[group.last_row - 1] + row_heights[group.last_row - 1];

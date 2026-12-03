@@ -99,8 +99,45 @@ Engine commit `3aa59e36`, expanded tests `9e3d49ee`, documentation head
 - Byte-identical fixture regeneration, Python compilation, documentation /
   suite shape and `git diff --check` pass.
 
-Isolated generic fuzzing and controlled costs are recorded below once their
-runs end.
+- Isolated `make -j1 fuzz`: zero findings, **400** parser mutations,
+  **400** pipeline runs, **1927** original XML documents / **600** mutations,
+  **2400** media cases, **5009** colors; Brotli **53** valid / **49** cap /
+  **6** invalid / **2000** mutations. The parser/pipeline/XML checks use the
+  sanitizer CLI; stock media/color/Brotli checks use their normal probes.
+  This is generic regression fuzzing, not a new font-specific campaign.
+- `make check-numbers` passes; the suite-count line is left to the landing
+  session as required.
+
+### Controlled cost
+
+Run with the machine otherwise idle, after all gates above finished:
+
+```sh
+python3 tests/font/707-measure-combining-cost.py --before build/litebird-before-707 --reps 31
+```
+
+Native child-process medians, **31 rotating repetitions plus one warmup**,
+baseline `d9b3092f` / main `40ceb6d0`, unchanged copy of that binary, and
+engine `3aa59e36` (documentation/test-only head `b651b33c`). Each font
+workload has 200 text elements. The first four workloads require exactly
+identical RGBA; the last two intentionally change which face is painted.
+
+| Workload | Base ms / RSS KiB | Identical copy ms / RSS KiB | Current ms / RSS KiB |
+| --- | ---: | ---: | ---: |
+| System control | 42.900 / 26940 | 42.365 / 26944 | 43.814 / 26924 |
+| Ordinary named text | 41.274 / 26260 | 41.350 / 26264 | 39.849 / 26284 |
+| First named pair | 38.173 / 26408 | 37.213 / 26448 | 37.648 / 26428 |
+| Missing named pair | 39.269 / 26380 | 38.713 / 26340 | 39.089 / 26372 |
+| Later whole pair | 40.146 / 26400 | 39.959 / 26356 | 40.648 / 26428 |
+| Later canonical composite | 41.799 / 26352 | 41.583 / 26336 | 40.235 / 26404 |
+
+Current wall time ranges **-3.7% to +2.1%** against baseline; identical-copy
+drift reaches **2.5%**. These short process medians do not establish a speed
+or RSS improvement or exclude a small regression. Successful later matches
+and complete misses add real named-family coverage work; no new cache hides
+that work. The production binary changes **16,470,256 → 16,474,784 bytes**
+on this compiler. Baseline/current costs are for the stated trees, before
+later unrelated merges to main; no floor or expectation is lowered.
 
 ## Still open
 

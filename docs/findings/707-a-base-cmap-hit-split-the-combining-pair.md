@@ -20,7 +20,8 @@ failure memoization and retained glyph owners are reused.
 
 `make suite SUITE=tests/suites/707-named-combining-pairs.cpp` compares explicit
 CSS family contracts with fontTools/NFC/HarfBuzz glyph/advance/offset/cluster
-rows, plus style/range/lazy/lifetime/layout checks.
+rows, plus style/range/lazy/lifetime/layout checks: **589** plain and **589**
+canonical ASan/UBSan checks pass, with no sanitizer report.
 `python3 tests/font/707-check-combining-render.py --binary build/litebird`
 now prints **14/14**, including exact raised-mark area witnesses.
 See [Phase 707](../phases/707-named-combining-pair-matching.md) for pinned

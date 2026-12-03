@@ -82,7 +82,7 @@ complete other message transfer-list semantics or unsupported clone types.
 
 - After pushing the suite, `make -j2 asan-suite SUITE=tests/suites/659-non-transferred-clone-buffer-resizability.cpp`
   passes it alone under ASan/UBSan.
-- `python3 tools/ci/check_suites.py` recognizes **296** standalone suite
+- `python3 tools/ci/check_suites.py` recognizes **300** standalone suite
   files and **377** registrations after merging current `main`; `git diff --check`
   passes.
 

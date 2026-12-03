@@ -399,8 +399,8 @@ def http_server(address: str = '127.0.0.1'):
 
 
 @contextlib.contextmanager
-def proxy_server(response_code: int = 200):
-    """Loopback HTTP proxy supporting CONNECT tunnels and absolute-form HTTP."""
+def proxy_server(response_code: int = 200, tls_context: ssl.SSLContext | None = None):
+    """Loopback HTTP or HTTPS proxy supporting CONNECT and absolute-form requests."""
     records = []
     errors = []
     stop = threading.Event()
@@ -511,12 +511,20 @@ def proxy_server(response_code: int = 200):
                 continue
             except OSError:
                 break
+            if tls_context is not None:
+                try:
+                    conn.settimeout(3)
+                    conn = tls_context.wrap_socket(conn, server_side=True)
+                except (OSError, ssl.SSLError):
+                    conn.close()
+                    continue
             threading.Thread(target=handle_client, args=(conn,), daemon=True).start()
 
     thread = threading.Thread(target=serve)
     thread.start()
     try:
-        yield f'http://127.0.0.1:{port}', port, records
+        scheme = 'https' if tls_context is not None else 'http'
+        yield f'{scheme}://127.0.0.1:{port}', port, records
     finally:
         stop.set()
         thread.join(timeout=5)
@@ -580,6 +588,10 @@ def main() -> int:
             'bad-issuer': leaf('bad-issuer', 'not-a-ca', not_a_ca, san='DNS:localhost'),
             'default': leaf('default', 'root', root_ca, san='DNS:other.invalid'),
         }
+        proxy_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        proxy_tls.load_cert_chain(*identities['ip'])
+        wrong_proxy_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        wrong_proxy_tls.load_cert_chain(*identities['dns'])
         served = {
             'chained': chain_file(root, 'chained', [identities['chained'][0], intermediate[0]]),
             'expired': chain_file(root, 'expired', [identities['expired'][0], intermediate[0]]),
@@ -854,6 +866,57 @@ def main() -> int:
                     'HTTP_PROXY uses absolute-form for http:// while HTTPS_PROXY leaves http:// direct',
                     ok,
                     f'proxy_recs={proxy_recs}, direct_reqs={len(http_reqs)}')
+
+        # 7. An HTTPS proxy has its own verified TLS hop, then CONNECT carries
+        #    the separately verified origin TLS session.
+        with server(served['chained'], identities['chained'][1], '127.0.0.1') as (port, requests, seen):
+            with proxy_server(200, proxy_tls) as (proxy_url, _, proxy_recs):
+                env = base_proxy_env(root_ca[0])
+                env['HTTPS_PROXY'] = proxy_url
+                res = subprocess.run([binary, '--dump-dom', url_for('localhost', port)],
+                                     env=env, capture_output=True, timeout=15)
+                ok = (res.returncode == 0 and MARKER in res.stdout and
+                      seen == ['localhost'] and len(requests) == 1 and
+                      len(proxy_recs) == 1 and proxy_recs[0]['method'] == 'CONNECT' and
+                      proxy_recs[0]['target'] == f'localhost:{port}' and
+                      proxy_recs[0]['status'] == 200)
+                record_proxy_case(
+                    'HTTPS_PROXY verifies its own TLS hop and the nested origin TLS',
+                    ok,
+                    f'rc={res.returncode}, sni={seen}, proxy_recs={proxy_recs}, origin_reqs={len(requests)}')
+
+        # 8. A trusted but wrong-name HTTPS proxy is rejected before CONNECT.
+        with server(served['chained'], identities['chained'][1], '127.0.0.1') as (port, requests, _):
+            with proxy_server(200, wrong_proxy_tls) as (proxy_url, _, proxy_recs):
+                env = base_proxy_env(root_ca[0])
+                env['HTTPS_PROXY'] = proxy_url
+                res = subprocess.run([binary, '--dump-dom', url_for('localhost', port)],
+                                     env=env, capture_output=True, timeout=15)
+                rep = engine_reason(res.stderr)
+                ok = (res.returncode == 1 and not requests and not proxy_recs and
+                      rep is not None and rep[0] == CODE_FOR_REASON['IP address mismatch'])
+                record_proxy_case(
+                    'HTTPS_PROXY refuses a certificate for the wrong proxy identity before CONNECT',
+                    ok,
+                    f'engine={rep}, proxy_recs={len(proxy_recs)}, origin_reqs={len(requests)}')
+
+        # 9. The origin identity is checked inside an otherwise trusted HTTPS
+        #    proxy tunnel; the proxy must not make a wrong origin cert trusted.
+        with server(identities['wrong'][0], identities['wrong'][1], '127.0.0.1') as (port, requests, _):
+            with proxy_server(200, proxy_tls) as (proxy_url, _, proxy_recs):
+                env = base_proxy_env(root_ca[0])
+                env['HTTPS_PROXY'] = proxy_url
+                res = subprocess.run([binary, '--dump-dom', url_for('localhost', port)],
+                                     env=env, capture_output=True, timeout=15)
+                rep = engine_reason(res.stderr)
+                ok = (res.returncode == 1 and not requests and
+                      rep is not None and rep[0] == CODE_FOR_REASON['hostname mismatch'] and
+                      len(proxy_recs) == 1 and proxy_recs[0]['method'] == 'CONNECT' and
+                      proxy_recs[0]['status'] == 200)
+                record_proxy_case(
+                    'HTTPS_PROXY tunnel still refuses a wrong origin certificate',
+                    ok,
+                    f'engine={rep}, proxy_recs={len(proxy_recs)}, origin_reqs={len(requests)}')
 
         print(f'{len(cases) + proxy_cases} HTTPS cases; {failures} failure(s).')
     return int(bool(failures))

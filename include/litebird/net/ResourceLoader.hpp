@@ -96,8 +96,9 @@ public:
     /// not read file: URLs or local paths; a document the embedder loaded from
     /// file: keeps local-file access when `allow_local_files` is true.
     /// Honors `HTTP_PROXY`/`http_proxy`, `HTTPS_PROXY`/`https_proxy`,
-    /// `ALL_PROXY`/`all_proxy`, and `NO_PROXY`/`no_proxy` (`http://` uses
-    /// absolute-form requests; `https://` uses HTTP `CONNECT` tunnels).
+    /// `ALL_PROXY`/`all_proxy`, and `NO_PROXY`/`no_proxy`. Proxy URLs may use
+    /// `http://` or `https://`; HTTPS destinations use HTTP `CONNECT`, with
+    /// nested, independently verified TLS when the proxy itself uses HTTPS.
     static ResourceResponse load_for_page(
         const std::string& url,
         const ResourceRequestContext& context,
@@ -126,7 +127,8 @@ public:
 
     /// Single-hop HTTP/HTTPS wire request without redirect following, cookie
     /// injection, or cache lookup. Routes `http://` via absolute-form and
-    /// `https://` via HTTP `CONNECT` when configured proxy env vars apply.
+    /// `https://` via HTTP `CONNECT` when configured proxy env vars apply;
+    /// an `https://` proxy is itself TLS-verified, including for CONNECT.
     static ResourceResponse load_http_single_hop(
         const std::string& url,
         const std::string& method = "GET",

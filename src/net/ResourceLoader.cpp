@@ -108,6 +108,7 @@ struct OpenSslApi {
     using SSL_METHOD = void;
     using SSL_CTX = void;
     using SSL = void;
+    using BIO = void;
     using X509_VERIFY_PARAM = void;
 
     void* handle{nullptr};
@@ -128,6 +129,7 @@ struct OpenSslApi {
     int (*X509_VERIFY_PARAM_set1_ip_asc_fn)(X509_VERIFY_PARAM*, const char*) = nullptr;
     int (*X509_VERIFY_PARAM_set_flags_fn)(X509_VERIFY_PARAM*, unsigned long) = nullptr;
     int (*SSL_connect_fn)(SSL*) = nullptr;
+    void (*SSL_set_bio_fn)(SSL*, BIO*, BIO*) = nullptr;
     int (*SSL_read_fn)(SSL*, void*, int) = nullptr;
     int (*SSL_peek_fn)(SSL*, void*, int) = nullptr;
     int (*SSL_pending_fn)(const SSL*) = nullptr;
@@ -135,6 +137,12 @@ struct OpenSslApi {
     int (*SSL_shutdown_fn)(SSL*) = nullptr;
     int (*SSL_get_error_fn)(const SSL*, int) = nullptr;
     long (*SSL_get_verify_result_fn)(const SSL*) = nullptr;
+    const BIO* (*BIO_s_mem_fn)() = nullptr;
+    BIO* (*BIO_new_fn)(const BIO*) = nullptr;
+    int (*BIO_read_fn)(BIO*, void*, int) = nullptr;
+    int (*BIO_write_fn)(BIO*, const void*, int) = nullptr;
+    long (*BIO_ctrl_pending_fn)(BIO*) = nullptr;
+    int (*BIO_free_fn)(BIO*) = nullptr;
     // Names a verification code ("certificate has expired"). Optional: a
     // failure to load it costs the message's wording, not the engine's TLS.
     // The code itself is enough to tell one refusal from another, which is
@@ -181,6 +189,13 @@ struct OpenSslApi {
                 load(out.X509_VERIFY_PARAM_set1_ip_asc_fn, "X509_VERIFY_PARAM_set1_ip_asc") &&
                 load(out.X509_VERIFY_PARAM_set_flags_fn, "X509_VERIFY_PARAM_set_flags") &&
                 load(out.SSL_connect_fn, "SSL_connect") &&
+                load(out.SSL_set_bio_fn, "SSL_set_bio") &&
+                load(out.BIO_s_mem_fn, "BIO_s_mem") &&
+                load(out.BIO_new_fn, "BIO_new") &&
+                load(out.BIO_read_fn, "BIO_read") &&
+                load(out.BIO_write_fn, "BIO_write") &&
+                load(out.BIO_ctrl_pending_fn, "BIO_ctrl_pending") &&
+                load(out.BIO_free_fn, "BIO_free") &&
                 load(out.SSL_read_fn, "SSL_read") &&
                 load(out.SSL_write_fn, "SSL_write") &&
                 load(out.SSL_shutdown_fn, "SSL_shutdown") &&
@@ -389,10 +404,19 @@ struct HttpConnection {
     int sockfd{-1};
     OpenSslApi::SSL_CTX* ssl_ctx{nullptr};
     OpenSslApi::SSL* ssl{nullptr};
+    // When an HTTPS origin is reached through an HTTPS proxy, `proxy_ssl`
+    // protects the proxy hop and `ssl` protects the CONNECT tunnel. The
+    // origin's SSL uses memory BIOs whose ciphertext is carried by proxy_ssl.
+    OpenSslApi::SSL_CTX* proxy_ssl_ctx{nullptr};
+    OpenSslApi::SSL* proxy_ssl{nullptr};
+    OpenSslApi::BIO* inner_rbio{nullptr};
+    OpenSslApi::BIO* inner_wbio{nullptr};
     std::chrono::steady_clock::time_point expires_at{};
     int max_remaining{-1};
     std::size_t requests_served{0};
 };
+
+bool nested_tls_flush(HttpConnection& conn);
 
 void close_http_connection(HttpConnection& conn, bool graceful_tls_shutdown = true) {
     if (conn.ssl) {
@@ -400,10 +424,21 @@ void close_http_connection(HttpConnection& conn, bool graceful_tls_shutdown = tr
         if (ssl_api.available) {
             if (graceful_tls_shutdown && conn.sockfd >= 0) {
                 (void)ssl_api.SSL_shutdown_fn(conn.ssl);
+                if (conn.proxy_ssl) (void)nested_tls_flush(conn);
             }
             ssl_api.SSL_free_fn(conn.ssl);
         }
         conn.ssl = nullptr;
+    }
+    if (conn.proxy_ssl) {
+        const OpenSslApi& ssl_api = OpenSslApi::instance();
+        if (ssl_api.available) {
+            if (graceful_tls_shutdown && conn.sockfd >= 0) {
+                (void)ssl_api.SSL_shutdown_fn(conn.proxy_ssl);
+            }
+            ssl_api.SSL_free_fn(conn.proxy_ssl);
+        }
+        conn.proxy_ssl = nullptr;
     }
     if (conn.ssl_ctx) {
         const OpenSslApi& ssl_api = OpenSslApi::instance();
@@ -412,10 +447,209 @@ void close_http_connection(HttpConnection& conn, bool graceful_tls_shutdown = tr
         }
         conn.ssl_ctx = nullptr;
     }
+    if (conn.proxy_ssl_ctx) {
+        const OpenSslApi& ssl_api = OpenSslApi::instance();
+        if (ssl_api.available) {
+            ssl_api.SSL_CTX_free_fn(conn.proxy_ssl_ctx);
+        }
+        conn.proxy_ssl_ctx = nullptr;
+    }
+    conn.inner_rbio = nullptr;
+    conn.inner_wbio = nullptr;
     if (conn.sockfd >= 0) {
         ::close(conn.sockfd);
         conn.sockfd = -1;
     }
+}
+
+bool configure_tls_session(OpenSslApi::SSL_CTX*& ctx_out,
+                           OpenSslApi::SSL*& ssl_out,
+                           std::string_view peer_host,
+                           std::string_view ca_bundle,
+                           int sockfd,
+                           OpenSslApi::BIO* rbio,
+                           OpenSslApi::BIO* wbio,
+                           std::string& error_out) {
+    const OpenSslApi& api = OpenSslApi::instance();
+    if (!api.available) {
+        error_out = "TLS library (libssl.so.3) is unavailable on this host";
+        return false;
+    }
+    ctx_out = api.SSL_CTX_new_fn(api.TLS_client_method_fn());
+    if (!ctx_out) {
+        error_out = "Failed to initialize TLS context";
+        return false;
+    }
+    if (!ca_bundle.empty()) {
+        const std::string path(ca_bundle);
+        if (api.SSL_CTX_load_verify_locations_fn(ctx_out, path.c_str(), nullptr) != 1) {
+            error_out = "Failed to load custom TLS CA bundle";
+            return false;
+        }
+    } else {
+        (void)api.SSL_CTX_set_default_verify_paths_fn(ctx_out);
+    }
+    api.SSL_CTX_set_verify_fn(ctx_out, 0x01, nullptr); // SSL_VERIFY_PEER
+    ssl_out = api.SSL_new_fn(ctx_out);
+    if (!ssl_out) {
+        error_out = "Failed to allocate TLS session";
+        return false;
+    }
+    if (sockfd >= 0) {
+        (void)api.SSL_set_fd_fn(ssl_out, sockfd);
+    } else {
+        api.SSL_set_bio_fn(ssl_out, rbio, wbio);
+    }
+    constexpr unsigned long kPartialChain = 0x80000UL;
+    auto* verify_param = api.SSL_get0_param_fn(ssl_out);
+    if (!verify_param || api.X509_VERIFY_PARAM_set_flags_fn(verify_param, kPartialChain) != 1) {
+        error_out = "Failed to configure TLS certificate verification";
+        return false;
+    }
+    bool identity_configured = false;
+    const std::string host(peer_host);
+    if (is_ip_literal(host)) {
+        auto* param = api.SSL_get0_param_fn(ssl_out);
+        identity_configured = param && api.X509_VERIFY_PARAM_set1_ip_asc_fn(param, host.c_str()) == 1;
+    } else {
+        // SSL_CTRL_SET_TLSEXT_HOSTNAME = 55, TLSEXT_NAMETYPE_host_name = 0.
+        (void)api.SSL_ctrl_fn(ssl_out, 55, 0, const_cast<char*>(host.c_str()));
+        identity_configured = api.SSL_set1_host_fn(ssl_out, host.c_str()) == 1;
+    }
+    if (!identity_configured) {
+        error_out = "Failed to configure TLS certificate identity verification";
+        return false;
+    }
+    return true;
+}
+
+std::string tls_handshake_failure(OpenSslApi::SSL* ssl, std::string_view peer_host) {
+    const OpenSslApi& api = OpenSslApi::instance();
+    const long verify_code = api.SSL_get_verify_result_fn(ssl);
+    std::string reason;
+    if (verify_code != 0) {
+        reason = "certificate verification failed (code " + std::to_string(verify_code);
+        if (api.X509_verify_cert_error_string_fn) {
+            reason += ", ";
+            reason += api.X509_verify_cert_error_string_fn(verify_code);
+        }
+        reason += ")";
+    } else {
+        reason = "the TLS handshake failed before a certificate was verified";
+    }
+    return "TLS " + reason + " for " + std::string(peer_host);
+}
+
+bool connect_tls_session(OpenSslApi::SSL* ssl, std::string_view peer_host, std::string& error_out) {
+    const OpenSslApi& api = OpenSslApi::instance();
+    const int connected = api.SSL_connect_fn(ssl);
+    if (connected != 1 || api.SSL_get_verify_result_fn(ssl) != 0) {
+        error_out = tls_handshake_failure(ssl, peer_host);
+        return false;
+    }
+    return true;
+}
+
+bool nested_tls_flush(HttpConnection& conn) {
+    if (!conn.proxy_ssl || !conn.inner_wbio) return false;
+    const OpenSslApi& api = OpenSslApi::instance();
+    char buffer[8192];
+    while (api.BIO_ctrl_pending_fn(conn.inner_wbio) > 0) {
+        const int count = api.BIO_read_fn(conn.inner_wbio, buffer, sizeof(buffer));
+        if (count <= 0) return false;
+        int sent = 0;
+        while (sent < count) {
+            const int written = api.SSL_write_fn(conn.proxy_ssl, buffer + sent, count - sent);
+            if (written <= 0) return false;
+            sent += written;
+        }
+    }
+    return true;
+}
+
+bool nested_tls_feed(HttpConnection& conn) {
+    if (!conn.proxy_ssl || !conn.inner_rbio) return false;
+    const OpenSslApi& api = OpenSslApi::instance();
+    char buffer[8192];
+    const int count = api.SSL_read_fn(conn.proxy_ssl, buffer, sizeof(buffer));
+    if (count <= 0) return false;
+    int fed = 0;
+    while (fed < count) {
+        const int written = api.BIO_write_fn(conn.inner_rbio, buffer + fed, count - fed);
+        if (written <= 0) return false;
+        fed += written;
+    }
+    return true;
+}
+
+bool nested_tls_handshake(HttpConnection& conn, std::string_view peer_host,
+                          std::string& error_out) {
+    const OpenSslApi& api = OpenSslApi::instance();
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        const int rc = api.SSL_connect_fn(conn.ssl);
+        if (rc == 1) {
+            if (api.SSL_get_verify_result_fn(conn.ssl) == 0) return true;
+            error_out = tls_handshake_failure(conn.ssl, peer_host);
+            return false;
+        }
+        const int err = api.SSL_get_error_fn(conn.ssl, rc);
+        if (!nested_tls_flush(conn)) {
+            error_out = "TLS tunnel write failed for " + std::string(peer_host);
+            return false;
+        }
+        if (err == 2) { // SSL_ERROR_WANT_READ
+            if (!nested_tls_feed(conn)) {
+                error_out = "TLS tunnel read failed for " + std::string(peer_host);
+                return false;
+            }
+        } else if (err != 3) { // SSL_ERROR_WANT_WRITE
+            error_out = tls_handshake_failure(conn.ssl, peer_host);
+            return false;
+        }
+    }
+    error_out = "TLS handshake did not complete for " + std::string(peer_host);
+    return false;
+}
+
+int nested_tls_read(HttpConnection& conn, void* destination, int capacity) {
+    const OpenSslApi& api = OpenSslApi::instance();
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        const int count = api.SSL_read_fn(conn.ssl, destination, capacity);
+        if (count > 0) {
+            if (!nested_tls_flush(conn)) return -1;
+            return count;
+        }
+        const int err = api.SSL_get_error_fn(conn.ssl, count);
+        if (!nested_tls_flush(conn)) return -1;
+        if (err == 2) {
+            if (!nested_tls_feed(conn)) return -1;
+        } else if (err != 3) {
+            return count;
+        }
+    }
+    return -1;
+}
+
+int nested_tls_write(HttpConnection& conn, const void* source, int size) {
+    const OpenSslApi& api = OpenSslApi::instance();
+    const auto* bytes = static_cast<const char*>(source);
+    int total = 0;
+    while (total < size) {
+        const int count = api.SSL_write_fn(conn.ssl, bytes + total, size - total);
+        if (count > 0) {
+            total += count;
+            if (!nested_tls_flush(conn)) return -1;
+            continue;
+        }
+        const int err = api.SSL_get_error_fn(conn.ssl, count);
+        if (!nested_tls_flush(conn)) return -1;
+        if (err == 2) {
+            if (!nested_tls_feed(conn)) return -1;
+        } else if (err != 3) {
+            return total == 0 ? count : total;
+        }
+    }
+    return total;
 }
 
 bool is_http_connection_healthy(HttpConnection& conn) {
@@ -443,6 +677,17 @@ bool is_http_connection_healthy(HttpConnection& conn) {
     const OpenSslApi& ssl_api = OpenSslApi::instance();
     if (!ssl_api.available || !conn.ssl) return false;
     if (ssl_api.SSL_pending_fn && ssl_api.SSL_pending_fn(conn.ssl) > 0) {
+        return false;
+    }
+    if (conn.proxy_ssl) {
+        if (ssl_api.SSL_pending_fn && ssl_api.SSL_pending_fn(conn.proxy_ssl) > 0) {
+            return false;
+        }
+        if (pr == 0) return true;
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return false;
+        // On a nested TLS connection any idle bytes from the proxy could be
+        // a close alert or ciphertext for the inner session. Do not reuse a
+        // connection whose layered state would need to be advanced here.
         return false;
     }
     if (pr == 0) return true;
@@ -858,6 +1103,7 @@ bool preflight_entry_covers(
 struct HttpProxyConfig {
     bool enabled{false};
     bool invalid{false};
+    bool tls{false};
     std::string error;
     std::string host;       // bare IP/host (no brackets)
     uint16_t port{80};
@@ -993,7 +1239,8 @@ HttpProxyConfig http_proxy_for(const Url& target_url) {
 
     out.enabled = true;
     Url parsed;
-    if (!Url::parse(raw_proxy, nullptr, parsed) || parsed.scheme != "http" ||
+    if (!Url::parse(raw_proxy, nullptr, parsed) ||
+        (parsed.scheme != "http" && parsed.scheme != "https") ||
         !parsed.has_host || parsed.host.empty() || parsed.port == 0 || parsed.port > 65535 ||
         raw_proxy.find('@') != std::string::npos || !parsed.username.empty() || !parsed.password.empty() ||
         parsed.has_query || parsed.has_fragment ||
@@ -1007,7 +1254,9 @@ HttpProxyConfig http_proxy_for(const Url& target_url) {
     if (out.host.size() >= 2 && out.host.front() == '[' && out.host.back() == ']') {
         out.host = out.host.substr(1, out.host.size() - 2);
     }
-    out.port = parsed.port > 0 ? static_cast<uint16_t>(parsed.port) : static_cast<uint16_t>(80);
+    out.tls = parsed.scheme == "https";
+    out.port = parsed.port > 0 ? static_cast<uint16_t>(parsed.port)
+                               : static_cast<uint16_t>(out.tls ? 443 : 80);
     out.authority = parsed.host + ":" + std::to_string(out.port);
     return out;
 }
@@ -3834,18 +4083,29 @@ ResourceResponse ResourceLoader::load_http_single_hop(
 
     ensure_sigpipe_ignored();
 
-    const std::string custom_ca = use_tls ? get_test_ca_bundle() : std::string();
+    const std::string custom_ca = (use_tls || proxy.tls) ? get_test_ca_bundle() : std::string();
     const std::string pool_key = proxy.enabled
-        ? (std::string(use_tls ? "https-proxy|" : "http-proxy|") +
+        ? (std::string(proxy.tls ? "https-proxy-tls|" : (use_tls ? "https-proxy|" : "http-proxy|")) +
            ascii_lower(proxy.host) + ":" + std::to_string(proxy.port) + "|" +
            ascii_lower(connect_host) + ":" + std::to_string(port) +
-           (use_tls ? ("|" + custom_ca) : ""))
+           ((use_tls || proxy.tls) ? ("|" + custom_ca) : ""))
         : (std::string(use_tls ? "https|" : "http|") +
            ascii_lower(connect_host) + ":" + std::to_string(port) +
            (use_tls ? ("|" + custom_ca) : ""));
     const std::string proto_label = use_tls ? "HTTPS" : "HTTP";
 
-    auto establish_https_connect_tunnel = [&](int& sock_out, ResourceResponse& err_resp) -> bool {
+    auto start_socket_tls = [&](OpenSslApi::SSL_CTX*& ctx, OpenSslApi::SSL*& ssl,
+                                std::string_view peer, int fd,
+                                ResourceResponse& err_resp) -> bool {
+        if (!configure_tls_session(ctx, ssl, peer, custom_ca, fd, nullptr, nullptr,
+                                   err_resp.error_message)) {
+            return false;
+        }
+        return connect_tls_session(ssl, peer, err_resp.error_message);
+    };
+
+    auto establish_https_connect_tunnel = [&](HttpConnection& tunneled,
+                                              ResourceResponse& err_resp) -> bool {
         const std::string target_authority = parsed_url.host + ":" + std::to_string(port);
         for (unsigned char c : target_authority) {
             if (c <= 0x20 || c == 0x7f) {
@@ -3854,14 +4114,55 @@ ResourceResponse ResourceLoader::load_http_single_hop(
             }
         }
 
+        auto write_proxy = [&](HttpConnection& connection, std::string_view bytes) -> bool {
+            std::size_t sent = 0;
+            while (sent < bytes.size()) {
+                const auto remaining = bytes.size() - sent;
+                if (connection.proxy_ssl) {
+                    const int chunk = static_cast<int>(std::min<std::size_t>(remaining, 65536u));
+                    const int n = OpenSslApi::instance().SSL_write_fn(
+                        connection.proxy_ssl, bytes.data() + sent, chunk);
+                    if (n <= 0) return false;
+                    sent += static_cast<std::size_t>(n);
+                } else {
+                    const ssize_t n = ::send(connection.sockfd, bytes.data() + sent,
+                                             remaining, MSG_NOSIGNAL);
+                    if (n < 0 && errno == EINTR) continue;
+                    if (n <= 0) return false;
+                    sent += static_cast<std::size_t>(n);
+                }
+            }
+            return true;
+        };
+        auto read_proxy_byte = [&](HttpConnection& connection, char& byte) -> bool {
+            if (connection.proxy_ssl) {
+                const int n = OpenSslApi::instance().SSL_read_fn(connection.proxy_ssl, &byte, 1);
+                return n == 1;
+            }
+            while (true) {
+                const ssize_t n = ::recv(connection.sockfd, &byte, 1, 0);
+                if (n < 0 && errno == EINTR) continue;
+                return n == 1;
+            }
+        };
+
         std::string proxy_authorization;
         std::string attempted_realm;
         std::string attempted_scheme;
         std::string matched_authority;
 
         for (int auth_attempt = 0; auth_attempt < 3; ++auth_attempt) {
-            int sockfd = connect_with_timeout(proxy.host, proxy.port, 1500, err_resp.error_message);
-            if (sockfd < 0) return false;
+            HttpConnection attempt_connection;
+            attempt_connection.sockfd = connect_with_timeout(
+                proxy.host, proxy.port, 1500, err_resp.error_message);
+            if (attempt_connection.sockfd < 0) return false;
+            if (proxy.tls && !start_socket_tls(attempt_connection.proxy_ssl_ctx,
+                                               attempt_connection.proxy_ssl,
+                                               proxy.host, attempt_connection.sockfd,
+                                               err_resp)) {
+                close_http_connection(attempt_connection, false);
+                return false;
+            }
 
             std::string connect_req =
                 "CONNECT " + target_authority + " HTTP/1.1\r\n" +
@@ -3870,28 +4171,18 @@ ResourceResponse ResourceLoader::load_http_single_hop(
                 connect_req += "Proxy-Authorization: " + proxy_authorization + "\r\n";
             }
             connect_req += "\r\n";
-
-            std::size_t sent = 0;
-            while (sent < connect_req.size()) {
-                const ssize_t n = ::send(sockfd, connect_req.data() + sent,
-                                         connect_req.size() - sent, MSG_NOSIGNAL);
-                if (n < 0 && errno == EINTR) continue;
-                if (n <= 0) {
-                    ::close(sockfd);
-                    err_resp.error_message = "HTTPS proxy CONNECT write failed";
-                    return false;
-                }
-                sent += static_cast<std::size_t>(n);
+            if (!write_proxy(attempt_connection, connect_req)) {
+                close_http_connection(attempt_connection, false);
+                err_resp.error_message = "HTTPS proxy CONNECT write failed";
+                return false;
             }
 
             std::string raw_connect;
             std::size_t header_end = std::string::npos;
             while (raw_connect.size() < MaxHttpHeaderBytes) {
                 char ch = 0;
-                const ssize_t n = ::recv(sockfd, &ch, 1, 0);
-                if (n < 0 && errno == EINTR) continue;
-                if (n <= 0) {
-                    ::close(sockfd);
+                if (!read_proxy_byte(attempt_connection, ch)) {
+                    close_http_connection(attempt_connection, false);
                     err_resp.error_message = "HTTPS proxy CONNECT closed prematurely";
                     return false;
                 }
@@ -3903,7 +4194,7 @@ ResourceResponse ResourceLoader::load_http_single_hop(
                 }
             }
             if (header_end == std::string::npos) {
-                ::close(sockfd);
+                close_http_connection(attempt_connection, false);
                 err_resp.error_message = "HTTPS proxy CONNECT response exceeded 64 KiB header limit";
                 return false;
             }
@@ -3912,7 +4203,7 @@ ResourceResponse ResourceLoader::load_http_single_hop(
             std::vector<std::pair<std::string, std::string>> connect_headers;
             if (!validate_connect_response(std::string_view(raw_connect).substr(0, header_end),
                                            status_code, connect_headers)) {
-                ::close(sockfd);
+                close_http_connection(attempt_connection, false);
                 err_resp.error_message = "Malformed HTTPS proxy CONNECT response";
                 return false;
             }
@@ -3922,11 +4213,11 @@ ResourceResponse ResourceLoader::load_http_single_hop(
                     ResourceLoader::note_proxy_connect_success(
                         matched_authority, attempted_realm, connect_headers);
                 }
-                sock_out = sockfd;
+                tunneled = std::move(attempt_connection);
                 return true;
             }
 
-            ::close(sockfd);
+            close_http_connection(attempt_connection, false);
             if (status_code == 407) {
                 if (ResourceLoader::resolve_proxy_connect_407(
                         proxy.authority, target_authority, connect_headers, auth_attempt,
@@ -3956,117 +4247,69 @@ ResourceResponse ResourceLoader::load_http_single_hop(
 
     auto dial_connection = [&](HttpConnection& out, ResourceResponse& err_resp) -> bool {
         std::string& err_out = err_resp.error_message;
-        int sockfd = -1;
-        if (use_tls && proxy.enabled) {
-            if (!establish_https_connect_tunnel(sockfd, err_resp)) return false;
-        } else if (!use_tls && proxy.enabled) {
-            sockfd = connect_with_timeout(proxy.host, proxy.port, 1500, err_out);
-            if (sockfd < 0) return false;
-        } else {
-            sockfd = connect_with_timeout(connect_host, port, 1500, err_out);
-            if (sockfd < 0) return false;
-        }
-
         out = HttpConnection{};
-        out.is_tls = use_tls;
-        out.sockfd = sockfd;
-        if (!use_tls) return true;
-
-        const OpenSslApi& ssl_api = OpenSslApi::instance();
-        if (!ssl_api.available) {
-            close_http_connection(out, false);
-            err_out = "TLS library (libssl.so.3) is unavailable on this host";
-            return false;
+        if (use_tls && proxy.enabled) {
+            if (!establish_https_connect_tunnel(out, err_resp)) return false;
+        } else {
+            const std::string& dial_host = proxy.enabled ? proxy.host : connect_host;
+            const int dial_port = proxy.enabled ? proxy.port : port;
+            out.sockfd = connect_with_timeout(dial_host, dial_port, 1500, err_out);
+            if (out.sockfd < 0) return false;
         }
 
-        out.ssl_ctx = ssl_api.SSL_CTX_new_fn(ssl_api.TLS_client_method_fn());
-        if (!out.ssl_ctx) {
-            close_http_connection(out, false);
-            err_out = "Failed to initialize TLS context";
-            return false;
+        if (!use_tls) {
+            if (proxy.enabled && proxy.tls) {
+                if (!start_socket_tls(out.ssl_ctx, out.ssl, proxy.host, out.sockfd, err_resp)) {
+                    close_http_connection(out, false);
+                    return false;
+                }
+                out.is_tls = true;
+            }
+            return true;
         }
 
-        if (!custom_ca.empty()) {
-            if (ssl_api.SSL_CTX_load_verify_locations_fn(out.ssl_ctx, custom_ca.c_str(), nullptr) != 1) {
+        if (proxy.enabled && proxy.tls) {
+            const OpenSslApi& api = OpenSslApi::instance();
+            if (!out.proxy_ssl || !api.available) {
                 close_http_connection(out, false);
-                err_out = "Failed to load custom TLS CA bundle";
+                err_out = "HTTPS proxy TLS session is unavailable";
                 return false;
             }
-        } else {
-            (void)ssl_api.SSL_CTX_set_default_verify_paths_fn(out.ssl_ctx);
-        }
-        // SSL_VERIFY_PEER = 0x01
-        ssl_api.SSL_CTX_set_verify_fn(out.ssl_ctx, 0x01, nullptr);
-
-        out.ssl = ssl_api.SSL_new_fn(out.ssl_ctx);
-        if (!out.ssl) {
-            close_http_connection(out, false);
-            err_out = "Failed to allocate TLS session";
-            return false;
-        }
-
-        // X509_V_FLAG_PARTIAL_CHAIN: an explicitly trusted certificate can
-        // terminate the chain without being self-signed. Verification of the
-        // chain, identity and validity still applies, including to the anchor.
-        constexpr unsigned long kPartialChain = 0x80000UL;
-        auto* verify_param = ssl_api.SSL_get0_param_fn(out.ssl);
-        if (!verify_param || ssl_api.X509_VERIFY_PARAM_set_flags_fn(verify_param, kPartialChain) != 1) {
-            close_http_connection(out, false);
-            err_out = "Failed to configure TLS certificate verification";
-            return false;
-        }
-
-        (void)ssl_api.SSL_set_fd_fn(out.ssl, out.sockfd);
-        bool identity_configured = false;
-        if (is_ip_literal(connect_host)) {
-            // IP literals require an iPAddress SAN, not a DNS SAN or CN.
-            // SSL_set1_host is a DNS-name check; use the IP verification
-            // parameter instead, and do not send an IP address as SNI.
-            auto* param = ssl_api.SSL_get0_param_fn(out.ssl);
-            identity_configured = param &&
-                ssl_api.X509_VERIFY_PARAM_set1_ip_asc_fn(param, connect_host.c_str()) == 1;
-        } else {
-            // SSL_CTRL_SET_TLSEXT_HOSTNAME = 55, TLSEXT_NAMETYPE_host_name = 0
-            (void)ssl_api.SSL_ctrl_fn(out.ssl, 55, 0, const_cast<char*>(connect_host.c_str()));
-            identity_configured = ssl_api.SSL_set1_host_fn(out.ssl, connect_host.c_str()) == 1;
-        }
-        if (!identity_configured) {
-            close_http_connection(out, false);
-            err_out = "Failed to configure TLS certificate identity verification";
-            return false;
-        }
-
-        const int connected = ssl_api.SSL_connect_fn(out.ssl);
-        const long verify_code = ssl_api.SSL_get_verify_result_fn(out.ssl);
-        if (connected != 1 || verify_code != 0) {
-            // What went wrong, and where. A certificate can be refused for a
-            // dozen different reasons -- expired, not yet valid, wrong name,
-            // wrong address family, an issuer that is not trusted or is not a
-            // CA -- and until this line they all read the same, so neither a
-            // page author nor a test could tell them apart or check that a
-            // fixture failed for the reason it was built to fail for.
-            //
-            // The code is OpenSSL's X509_V_ERR_* value, reported as a number
-            // whatever else happens, so a reader that does not know the names
-            // loses nothing; the name is added when this build can ask OpenSSL
-            // for it. A handshake that failed for a reason other than a
-            // certificate (no shared cipher, a truncated record) has no code
-            // and says so.
-            std::string reason;
-            if (verify_code != 0) {
-                reason = "certificate verification failed (code " + std::to_string(verify_code);
-                if (ssl_api.X509_verify_cert_error_string_fn) {
-                    reason += ", ";
-                    reason += ssl_api.X509_verify_cert_error_string_fn(verify_code);
-                }
-                reason += ")";
-            } else {
-                reason = "the TLS handshake failed before a certificate was verified";
+            out.inner_rbio = api.BIO_new_fn(api.BIO_s_mem_fn());
+            out.inner_wbio = api.BIO_new_fn(api.BIO_s_mem_fn());
+            if (!out.inner_rbio || !out.inner_wbio) {
+                if (out.inner_rbio) api.BIO_free_fn(out.inner_rbio);
+                if (out.inner_wbio) api.BIO_free_fn(out.inner_wbio);
+                out.inner_rbio = nullptr;
+                out.inner_wbio = nullptr;
+                close_http_connection(out, false);
+                err_out = "Failed to initialize nested TLS buffers";
+                return false;
             }
+            if (!configure_tls_session(out.ssl_ctx, out.ssl, connect_host, custom_ca,
+                                       -1, out.inner_rbio, out.inner_wbio, err_out)) {
+                if (!out.ssl) {
+                    api.BIO_free_fn(out.inner_rbio);
+                    api.BIO_free_fn(out.inner_wbio);
+                    out.inner_rbio = nullptr;
+                    out.inner_wbio = nullptr;
+                }
+                close_http_connection(out, false);
+                return false;
+            }
+            if (!nested_tls_handshake(out, connect_host, err_out)) {
+                close_http_connection(out, false);
+                return false;
+            }
+            out.is_tls = true;
+            return true;
+        }
+
+        if (!start_socket_tls(out.ssl_ctx, out.ssl, connect_host, out.sockfd, err_resp)) {
             close_http_connection(out, false);
-            err_out = "TLS " + reason + " for " + connect_host;
             return false;
         }
+        out.is_tls = true;
         return true;
     };
 
@@ -4076,7 +4319,9 @@ ResourceResponse ResourceLoader::load_http_single_hop(
             std::size_t sent = 0;
             while (sent < request.size()) {
                 const int chunk = static_cast<int>(std::min<std::size_t>(request.size() - sent, 65536u));
-                const int written = ssl_api.SSL_write_fn(conn.ssl, request.data() + sent, chunk);
+                const int written = conn.proxy_ssl
+                    ? nested_tls_write(conn, request.data() + sent, chunk)
+                    : ssl_api.SSL_write_fn(conn.ssl, request.data() + sent, chunk);
                 if (written <= 0) return false;
                 sent += static_cast<std::size_t>(written);
             }
@@ -4098,14 +4343,21 @@ ResourceResponse ResourceLoader::load_http_single_hop(
         std::size_t received = 0;
         if (conn.is_tls) {
             const OpenSslApi& ssl_api = OpenSslApi::instance();
-            const int n = ssl_api.SSL_read_fn(conn.ssl, buffer, sizeof(buffer));
-            if (n == 0) return ReadStatus::Eof;
-            if (n < 0) {
-                const int err = ssl_api.SSL_get_error_fn(conn.ssl, n);
-                if (err == 6) return ReadStatus::Eof; // SSL_ERROR_ZERO_RETURN
-                return ReadStatus::Error;
+            if (conn.proxy_ssl) {
+                const int n = nested_tls_read(conn, buffer, sizeof(buffer));
+                if (n == 0) return ReadStatus::Eof;
+                if (n < 0) return ReadStatus::Error;
+                received = static_cast<std::size_t>(n);
+            } else {
+                const int n = ssl_api.SSL_read_fn(conn.ssl, buffer, sizeof(buffer));
+                if (n == 0) return ReadStatus::Eof;
+                if (n < 0) {
+                    const int err = ssl_api.SSL_get_error_fn(conn.ssl, n);
+                    if (err == 6) return ReadStatus::Eof; // SSL_ERROR_ZERO_RETURN
+                    return ReadStatus::Error;
+                }
+                received = static_cast<std::size_t>(n);
             }
-            received = static_cast<std::size_t>(n);
         } else {
             while (true) {
                 const ssize_t n = ::recv(conn.sockfd, buffer, sizeof(buffer), 0);

@@ -271,6 +271,16 @@ LOT_RE = re.compile(r"^\w+: (?:\*\*)?(?:the last )?lot of ")
 # text that had all three, and nothing said which line was meant.
 OWN_NUMBER_RE = re.compile(r"^Phase and finding:\s*(?:this|the) pull request(?:'?s?(?: own)? number\b|[\s.]*$)", re.IGNORECASE)
 OWN_NUMBER_WRITTEN_RE = re.compile(r"^Phase and finding:\s*#?(\d+)\b", re.IGNORECASE)
+# The line by its first words, whatever comes after them. Three times a third
+# line that said the right thing in other words was called no claim: #633 on
+# 30 November 2026 ("Phase and finding: 633 (this pull request's number)"),
+# #517 on 2 December ("Phase and finding: this pull request"), and #686 on 3
+# December ("Phase and finding: Phase 686, finding 686"). #633 and #686 were
+# finished when they were told so, and each time one more way of writing it
+# was let in. What the rule asks is that the number is the pull request's
+# own: a line that begins with these words and names no other number says
+# that.
+PHASE_AND_FINDING_RE = re.compile(r"^Phase and finding:", re.IGNORECASE)
 # A line end written out as the two characters backslash and n, before what
 # should begin a line of the claim. `gh pr create --body "Task: a\nFiles: b"`
 # makes such a text: the shell leaves the two characters as they are.
@@ -366,8 +376,9 @@ def claim_of(pr: dict) -> dict:
         # called no claim at all: #633 was finished, and was told that its
         # text does not begin with the three lines. Another number there is
         # still no claim line: the rule is the pull request's own number.
-        written = next((m for m in (OWN_NUMBER_WRITTEN_RE.match(line) for line in head) if m), None)
-        own_number = written is not None and int(written.group(1)) == pr.get("number")
+        written = next((line for line in head if PHASE_AND_FINDING_RE.match(line)), None)
+        its = [int(n) for n in re.findall(r"\d+", written.split(":", 1)[1])] if written else []
+        own_number = bool(its) and all(n == pr.get("number") for n in its)
     if own_number:
         phase = finding = pr["number"]
     elif numbers is None:
@@ -386,7 +397,7 @@ def claim_of(pr: dict) -> dict:
             has_files_line = collecting = True
             line = line[len("Files:"):]
         elif collecting and (not line.strip() or line.startswith("Task:") or re.match(r"Phase \d+", line)
-                             or OWN_NUMBER_RE.match(line) or OWN_NUMBER_WRITTEN_RE.match(line) or NO_NUMBERS_RE.search(line)):
+                             or PHASE_AND_FINDING_RE.match(line) or NO_NUMBERS_RE.search(line)):
             # The third line of a claim ends the list whichever of its two forms
             # it has. `No phase, no finding: ...` used to be read on as more
             # files, so two pull requests without numbers shared one called
@@ -3123,6 +3134,17 @@ def self_test() -> int:
               "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push",
           ": among its first 16 lines there is no line `Task:` and none `Files:` and none `Phase and finding: 517`. "
           "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push"]),
+        ("the third line is read by its first words: `Phase and finding: Phase 686, finding 686` is #686's claim (3 December), "
+         "and ends the list of its files; another number in it is no claim, on #686 or on another",
+         [(c["has_claim_lines"], c["phase"], c["finding"], sorted(c["files"])) for c in (
+             claim_of({"number": number, "title": "WIP: a change", "files": [],
+                       "body": f"Task: a row\nFiles: `src/a.cpp`,\n`src/b.cpp`\n{third}\nAgent: Virel\n"})
+             for number, third in ((686, "Phase and finding: Phase 686, finding 686"), (686, "Phase and finding: Phase 686, finding 687"),
+                                   (687, "Phase and finding: Phase 686, finding 686"), (686, "Phase and finding: #686."),
+                                   (686, "Phase and finding: the next free pair")))],
+         [(True, 686, 686, ["src/a.cpp", "src/b.cpp"]), (False, None, None, ["src/a.cpp", "src/b.cpp"]),
+          (False, None, None, ["src/a.cpp", "src/b.cpp"]), (True, 686, 686, ["src/a.cpp", "src/b.cpp"]),
+          (False, None, None, ["src/a.cpp", "src/b.cpp"])]),
         ("a file added where every pull request adds its own is called by a number (#673)",
          unnumbered(673, ["docs/tasks/form-submission.md", "docs/tasks/673-form-submission.md", "tests/suites/387-other.cpp",
                           "docs/phases/673-form-submission-navigation.md", "tests/suites/helpers/x.cpp", "tests/suites/form.cpp"]),

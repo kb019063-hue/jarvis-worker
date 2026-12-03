@@ -248,16 +248,47 @@ TEST(a_hostile_server_is_graded_by_its_own_bytes) {
     }
 
     // ---- the two documented leniences, pinned as measured ------------------
-    {   // An informational response is treated as the final one: the load ends
-        // at the 100 with no error to name. fetch and synchronous XHR surface
-        // the same 100. Open row: docs/tasks/688-informational-responses-are-
-        // treated-as-final.md — the standard skips 1xx and waits for the final
-        // response (or fails when the connection ends first).
+    {   // RFC 9110 §15: an informational response precedes the final one —
+        // the load ends at the final response, not at the 100. Phase 696 made
+        // the read loop skip 1xx; these blocks hold the behaviour the row's
+        // three KNOWN corpus cases gate on.
+        fresh();
+        const std::string host = serve(
+            "HTTP/1.1 100 Continue\r\n\r\n"
+            "HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\n" + kMark, 1);
+        const ResourceResponse r = ResourceLoader::load_http("http://" + host + "/page");
+        assert(r.success && r.network_ok);
+        assert(r.status_code == 200);
+        assert(r.body == kMark);
+    }
+    {   // An informational response with a framed body: the body is consumed
+        // and discarded, and the bytes behind it are the final head.
+        fresh();
+        const std::string host = serve(
+            "HTTP/1.1 100 Continue\r\nContent-Length: 5\r\n\r\nhello"
+            "HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\n" + kMark, 1);
+        const ResourceResponse r = ResourceLoader::load_http("http://" + host + "/page");
+        assert(r.success && r.status_code == 200 && r.body == kMark);
+    }
+    {   // A connection that ends after informational responses never answered:
+        // the load fails with a stated reason, not with silence.
         fresh();
         const std::string host = serve("HTTP/1.1 100 Continue\r\n\r\n", 1);
         const ResourceResponse r = ResourceLoader::load_http("http://" + host + "/page");
-        assert(r.status_code == 100 && !r.success);
-        assert(r.error_message.empty());
+        assert(!r.success);
+        assert(r.error_message == "Missing final HTTP response");
+    }
+    {   // A run of informational responses: each one consumes an attempt
+        // round on the same connection without resending the request, and
+        // the final response answers. The cap — eleven 100s refuse with
+        // "Too many HTTP informational responses" — is pinned by the
+        // corpus case nav-informational-cap.
+        fresh();
+        const std::string host = serve(
+            "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 100 Continue\r\n\r\n"
+            "HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\n" + kMark, 1);
+        const ResourceResponse r = ResourceLoader::load_http("http://" + host + "/page");
+        assert(r.success && r.status_code == 200 && r.body == kMark);
     }
     {   // A status line that is not HTTP/1.x is accepted: "HTTP/2 200 OK"
         // loads like a 200. RFC 9110 §4 / RFC 9112 §4.1 allow only HTTP/1.x

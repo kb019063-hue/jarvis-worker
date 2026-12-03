@@ -1164,8 +1164,22 @@ why)
   case "$(timeout 30 gh pr view "$n" --json title --jq .title 2> /dev/null)" in
     WIP*) echo "#$n is under WIP: its agent's to call finished, whatever is in it, and nobody else takes the WIP: off. What follows is for a line to its agent, or for the person: when it looks whole, a Continue in its chat may land it" ;;
   esac
-  if takeable "$n" "$full"; then echo "the landing session takes #$n at ${full:0:7}: $WHY"
-  else echo "the landing session does not take #$n at ${full:0:7}: $WHY"; fi
+  # Sent back at this head: it is left alone until its head is another
+  # commit, whatever `takeable` says of it, and `cands` passes over it. On 3
+  # December 2026 #710 went back at 19:44 UTC for a use after free in its
+  # suite, which the lot's run had found and its own run cannot. Asked two
+  # hours later, this began "the landing session takes #710 at 40f188b:
+  # green", which is what its own run is, above the NO of `merge 710` that
+  # said it had been sent back.
+  back=""
+  if grep -q "^$n ${full:0:7}$" "$STATE/sentback" 2>/dev/null; then
+    back="$(grep "^$n ${full:0:7} " "$STATE/sentback.when" 2>/dev/null | tail -1 | cut -d' ' -f3)"
+    back="it was sent back at this head${back:+ (${back:0:10} ${back:11:5} UTC)} and has not moved. It is left alone until its head is another commit; what it went back for is on the board (\`python3 tools/ci/check_pr.py landed $n\` prints it)"
+  fi
+  if takeable "$n" "$full"; then
+    if [ -n "$back" ]; then echo "the landing session does not take #$n at ${full:0:7}: $back. Apart from that: $WHY"
+    else echo "the landing session takes #$n at ${full:0:7}: $WHY"; fi
+  else echo "the landing session does not take #$n at ${full:0:7}: ${back:+$back. And: }$WHY"; fi
   said="$(timeout 150 python3 "${CHECK_PR:-tools/ci/check_pr.py}" merge "$n" 2>&1)"
   echo "$said" | grep -q -E "^(ok|NO)  " || { echo "why: \`check_pr.py merge $n\` could not be asked: $(echo "$said" | tail -1 | cut -c1-200)"; exit 9; }
   if echo "$said" | grep -q -E "^NO  "; then echo "\`check_pr.py merge $n\` says:"; echo "$said" | grep -E "^NO  " | cut -c1-600

@@ -890,7 +890,7 @@ std::size_t ComputedStylePool::unique_count() const {
 
 StyleSheet StyleResolver::default_user_agent_stylesheet() {
     const char* ua_css = R"(
-        table { display: table; border-collapse: separate; }
+        table { display: table; border-collapse: separate; border-spacing: 2px; }
         caption { display: table-caption; }
         colgroup { display: table-column-group; }
         col { display: table-column; }

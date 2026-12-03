@@ -52,15 +52,16 @@ crosses nor adds the gaps between them, and the item placed after it lands in
 the column the spanning item should have taken. `grid-tracks` (2 boxes) and
 `grid-auto-flow` (`#e`, `#c5`) carry it.
 
-## 4. The UA sheet gives a table no `border-spacing`
+## 4. The UA sheet gives a table no `border-spacing` — fixed in Phase 709
 
-`ComputedStyle` defaults `border_spacing_x`/`_y` to 0 and nothing overrides it,
-so a separate-border table that declares nothing puts its cells at `x=0` where
-HTML's CSS rendering section puts them at `x=2` (`table { border-spacing: 2px }`
-is the hint; `border-collapse: separate` is the other half of it). A declared
-value is applied correctly, so this is one line of the UA sheet and not a
-property. `table-ua-spacing` (7 boxes) reproduces it; `table-cells`, which
-declares `border-spacing: 0`, already agrees to the pixel.
+`ComputedStyle` defaulted `border_spacing_x`/`_y` to 0 and the layout UA sheet
+had no override, so a separate-border table that declared nothing put its
+cells at `x=0` where HTML's CSS rendering section puts them at `x=2`. Phase 709
+added the `border-spacing: 2px` UA default and aligned row and row-group boxes
+to the grid inside the table's outer gaps. `table-ua-spacing` now records 0
+disagreements across all 7 boxes; `table-cells`, which declares
+`border-spacing: 0`, still agrees. See [Phase 709](../phases/709-ua-table-border-spacing.md)
+and [finding 709](../findings/709-ua-table-border-spacing-default.md).
 
 ## Not defects, and recorded so nobody re-litigates them
 

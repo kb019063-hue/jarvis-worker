@@ -108,10 +108,32 @@ Engine **ff8e7469**, saved base **71a15c5**:
   fully restored after the suite.
 
 Logs: ignored `build/684-{suite,shaping-red,shaping-green,render-red,render-green}.log`.
-Canonical own-suite sanitizer, full plain/conformance/differential/render,
-isolated fuzz and controlled costs remain pending. Full local `make asan`,
-`make asan-unit` and `make deep` are prohibited; full CI remains required
-before landing.
+The canonical post-push own-suite ASan/UBSan target passes all **540 checks**
+on the same engine, with no sanitizer report (`build/684-asan-suite.log`).
+The full local regression run passes on that same engine:
+
+| Gate | Result |
+| --- | --- |
+| `make -j1 test` | **701/701** engine suites + **114/114** cross-origin checks |
+| `make conformance` | **1,973/1,973** |
+| `make js-conformance` | **1,153/1,158**, unchanged; 0 crashes/timeouts |
+| `make dom-conformance` | **678/678** |
+| `make url-conformance` | **1,188/1,188** |
+| `make xml-conformance` | **1,718/1,718**, 261 canonical forms |
+| `make wpt` | **9,570/9,824**, 254 listed failures, **0 unlisted** |
+| `make diff-trees` | **6,000/6,000** equal corrected parse5 across four modes |
+| `make diff-xml` | 4,000 documents, **0 disagreement** where the independent oracles agree; **3,000/3,000** round trips |
+| `render_check.py --binary build/litebird` | **73/75**, known AVIF and RTL inline-atomic failures, all accounted for |
+| `diff_render.py --before build/litebird-before-684 --after build/litebird` | **75 pages, 0 differences**, tolerance 0 |
+| Final live-HarfBuzz and known-ink checks | **15/15** six-field rows, **11/11** CLI cases |
+| Existing named-list and failed-source CLI checks | **12/12** and **3/3** |
+
+Logs: ignored `build/684-gate-*.log`, `684-gates-status.log`,
+`684-render-{check,diff,final}.log`, `684-shaping-final.log`,
+`684-list-render.log` and `684-loading.log`. No baseline suite, expected
+corpus result or floor changed. Isolated fuzz and controlled costs remain
+pending. Full local `make asan`, `make asan-unit` and `make deep` are
+prohibited; full CI remains required before landing.
 
 ## Cost and remaining limits
 

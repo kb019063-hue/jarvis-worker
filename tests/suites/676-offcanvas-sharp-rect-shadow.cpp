@@ -35,5 +35,11 @@ TEST(canvas_sharp_rectangle_shadow_can_enter_from_outside) {
       S(std::string("g=ctx(")+off+");");
       S("g.shadowColor='red';g.shadowOffsetX=10;g.fillRect(-4,3,-4,4)");
       assert(S("pixel(g,3,4)")=="255,0,0,255");
+      // Accepted large finite JS values can overflow the internal float;
+      // conversion to integer must never be attempted when the shadow misses.
+      S(std::string("g=ctx(")+off+");");
+      S("g.shadowColor='red';g.shadowOffsetX=1e300;g.fillStyle='blue';g.fillRect(2,3,4,4)");
+      assert(S("pixel(g,3,4)")=="0,0,255,255");
+      assert(S("pixel(g,15,4)")=="0,0,0,0");
     }
 }

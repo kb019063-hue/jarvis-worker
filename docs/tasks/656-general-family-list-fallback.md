@@ -27,15 +27,24 @@ real CLI known ink/area **4/11 → 11/11**. See
 [phase](../phases/684-cmap14-variation-glyph-selection.md) and
 [finding](../findings/684-the-variation-cmap-was-never-read.md).
 
-**Still open:** grapheme-cluster/variation-sequence **family matching** and
-shaping-run coverage beyond per-codepoint cmap matching. Format14 glyph
-selection within a chosen face does not select a later named family when
-the first supports the base but not its variation sequence. A UVS-only base
-without ordinary cmap coverage does not make that family eligible either. A base/mark sequence may still
-split across fonts when the appropriate unit of matching is the cluster.
-Add independent reference-shaper/cmap checks for combining sequences,
-variation selectors, default ignorables and script-specific fallback. Do not
-call general single-character list traversal complete cluster fallback.
+**Phase 686 (finding 686)** adds named-family/composite matching for
+FE0E/FE0F pairs before nominal base fallback, including non-default UVS-only
+bases without ordinary cmap coverage. Style/weight still precedes coverage;
+base unicode-range gates lazy loads; default UVS checks the nominal glyph.
+Other selectors do not change selection, per CSS Fonts, but may shape in the
+selected face. Independent fontTools/HarfBuzz expected-run checks and real
+CLI known ink/area improve **6/14 → 14/14**. See
+[phase](../phases/686-named-variation-sequence-matching.md) and
+[finding](../findings/686-base-coverage-hid-later-variation-fonts.md).
+
+**Still open:** installed-font sequence discovery when no named family
+supports an FE0E/FE0F pair; this slice uses nominal base fallback instead.
+General grapheme-cluster and normalization-aware family matching and
+shaping-run coverage beyond per-codepoint cmap remain open. A base/mark
+sequence may still split across fonts when the appropriate matching unit is
+the cluster. Add independent reference-shaper/cmap checks for combining
+sequences, default ignorables and script-specific fallback. Do not call
+named-family variation matching complete cluster fallback.
 
 **Phase 669 (finding 669)** retains all-source failure for a registered
 webfont entry, so later glyph/metrics/paint lookups do not restart its

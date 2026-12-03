@@ -182,3 +182,21 @@ intentional variant-output change separately; other workloads require exact
 RGBA parity. See [Phase 684](../../docs/phases/684-cmap14-variation-glyph-selection.md).
 Cross-family variation/grapheme matching and broader script/emoji policy
 remain open; this is within-selected-face glyph selection, not that fallback.
+
+## Phase 686: named-family variation sequence matching
+
+`686-{plain,variant,default}.ttf` are derivatives of the same public-domain /
+CC0 Ahem source attributed above. `686-make-sequence-fixtures.py` regenerates
+all three and `686-sequence-oracle.json` using fontTools 4.69.1 and uharfbuzz
+0.52.0 / HarfBuzz 12.1.0 (`pip install --target build/686-python-deps ...`;
+run with `PYTHONPATH=build/686-python-deps`). Hashes, versions, read-back UVS
+coverage, per-face sentinel advances and exact expected-run shaping are
+committed. Expected family choices are explicit CSS matching contracts;
+HarfBuzz only shapes each chosen run, not browser font-family fallback.
+`686-check-sequence-render.py --binary build/litebird` checks independent known
+square-ink extents and areas through the real HTML/CSS/PNG CLI (14 cases).
+`686-measure-sequence-cost.py --before BASE --after build/litebird` measures
+isolated native process time/RSS with a rotating identical-base control.
+Only FE0E/FE0F change family selection; other selectors stay in their chosen
+face. Installed-font sequence discovery and general grapheme matching remain
+open. See [Phase 686](../../docs/phases/686-named-variation-sequence-matching.md).

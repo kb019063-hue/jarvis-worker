@@ -82,3 +82,36 @@ overlap order, cmap holes, no-match, descriptor precedence and next-family
 fallback are covered. No external browser screenshot parity is claimed.
 CSS Fonts 4 and pinned upstream WPT cases supply the matching contract;
 see [Phase 656](../../docs/phases/656-unicode-range-webfonts.md).
+
+## Phase 661 — the next named family before installed fallback
+
+`661-make-list-fixtures.py` uses fontTools **4.69.1** and the same Ahem
+public-domain/CC0 source notice above. First covers space/X/Hebrew Alef/U+1F600
+with **20px** advances at 20px. Second covers space/Y/Hebrew Bet with **40px**
+advances. Third covers space/XYZ/both Hebrew letters with **60px** advances.
+All glyph outlines remain Ahem's solid square (20 × 20 at 20px). The format 4
+and 12 cmaps and both legacy/typographic family names are independently
+written/read back; `661-list-oracle.json` records metrics, names, sizes and
+hashes. Generation is byte-identical with timestamp recalculation disabled.
+
+```sh
+python3 -m pip install --target build/661-python-deps fonttools==4.69.1
+PYTHONPATH=build/661-python-deps python3 tests/font/661-make-list-fixtures.py
+make suite SUITE=tests/suites/661-font-family-list-fallback.cpp
+python3 tests/font/661-check-list-render.py --binary build/litebird
+# Run alone: native-clock/wait4 base + identical-base control + current:
+python3 tests/font/661-measure-list-cost.py --before build/litebird-before-661
+```
+
+The real CLI checker improves **1/12 → 12/12**, requiring independently
+known ink extent and 1,200 black pixels for three Ahem glyphs, not merely
+matching two paths through the engine. It includes full lists with no subset
+descriptors, failures/duplicates/quoted commas, style isolation, supplementary
+characters, RTL lists and a positive control. No external-browser screenshot
+comparison is claimed. The standalone suite's explicit cache-alias controls
+use actual family IDs 8,192 apart and two live fonts 1 MiB apart. It fully
+restores the singleton and does not load thousands of font files. The cost
+harness requires exact pixels for an unchanged-first-face workload; its
+fallback workload intentionally changes output and is labelled accordingly.
+[Phase 661](../../docs/phases/661-the-next-named-font-is-a-fallback.md) records
+full gates, measured costs and the still-open cluster/variation limitations.

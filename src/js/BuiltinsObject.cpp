@@ -1152,29 +1152,45 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
 }
 
 std::string object_tag(const JsValue& value) {
+    // §20.1.3.6 Object.prototype.toString is Type(O) first and @@toStringTag
+    // second, for *every* receiver — the only two that answer before the
+    // lookup are null and undefined, which have no property to ask.
+    //
+    // This used to answer a primitive's own type before asking anything, so a
+    // tag on the prototype a primitive inherits from was never reached:
+    // `Boolean.prototype[Symbol.toStringTag] = 'x'` left
+    // `toString.call(true)` saying "[object Boolean]". The same for Number and
+    // String. A Symbol's tag is on `Symbol.prototype`, which is why deleting it
+    // has to change what `toString.call(Symbol())` answers — the tag is the
+    // whole of the Symbol brand, and there is no case for it below.
+    //
+    // A function is the same question: an async function and a generator
+    // function carry their tag on their own prototype and answer
+    // "AsyncFunction" and "GeneratorFunction", a plain one has none and falls
+    // through to "Function".
     switch (value.type) {
         case JsType::Undefined: return "Undefined";
         case JsType::Null: return "Null";
-        case JsType::Boolean: return "Boolean";
-        case JsType::Number: return "Number";
-        case JsType::String: return "String";
-        case JsType::Symbol: return "Symbol";
-        // A function is *not* answered here (§20.1.3.6 step 15 asks for
-        // @@toStringTag before the built-in tag), because an async function
-        // and a generator function carry one on their own prototype and
-        // answer "AsyncFunction" and "GeneratorFunction". Falling through to
-        // the shared lookup is what lets the kind's tag be found.
-        case JsType::Function:
-        case JsType::NativeFunction: break;
         default: break;
     }
-    if (value.is_object_like()) {
+    {
         JsValue tag = value.get_property("@@toStringTag");
         if (tag.type == JsType::String) return tag.string_val.str();
     }
-    // Only now, when nothing along the chain named a tag. A native function
-    // that carries no tag still answers "Function", as it did before.
-    if (value.type == JsType::Function || value.type == JsType::NativeFunction) return "Function";
+    // Only now, when nothing along the chain named a tag. The primitive
+    // brands follow, and a native function that carries no tag answers
+    // "Function", as it did before.
+    switch (value.type) {
+        case JsType::Boolean: return "Boolean";
+        case JsType::Number: return "Number";
+        case JsType::String: return "String";
+        // No "Symbol" here: §20.5.1.2 puts the brand on Symbol.prototype as
+        // its @@toStringTag, so a Symbol whose tag has been deleted is an
+        // Object, as it is in Node v22.22.3.
+        case JsType::Function:
+        case JsType::NativeFunction: return "Function";
+        default: break;
+    }
     if (JsObject* cell = value.object_val) {
         switch (cell->klass) {
             case ObjectClass::Array: return "Array";
@@ -1183,12 +1199,11 @@ std::string object_tag(const JsValue& value) {
             case ObjectClass::Date: return "Date";
             case ObjectClass::RegExp: return "RegExp";
             case ObjectClass::Arguments: return "Arguments";
-            case ObjectClass::Map: return "Map";
-            case ObjectClass::Set: return "Set";
-            case ObjectClass::WeakMap: return "WeakMap";
-            case ObjectClass::WeakSet: return "WeakSet";
-            case ObjectClass::Promise: return "Promise";
-            case ObjectClass::Generator: return "Generator";
+            // The collection and Promise brands are *only* their @@toStringTag
+            // (§24.1.3.6, §24.2.3.5, §25.6.5.4), not a class §20.1.3.6 knows:
+            // with `delete Map.prototype[Symbol.toStringTag]` a Map is
+            // "[object Object]", in Node v22.22.3 and here alike. A generator
+            // is the same, its tag being on %GeneratorPrototype%.
             case ObjectClass::String: return "String";
             case ObjectClass::Number: return "Number";
             case ObjectClass::Boolean: return "Boolean";

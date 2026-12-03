@@ -775,3 +775,5 @@ was when the last watch ended.
 | **The wrapper prototypes carry their internal slots since Phase 638** ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
 | | | | |
 | **A class field on a frozen or closed object throws, and a private name is installed once, since Phase 651** ([task](docs/tasks/651-a-class-field-on-a-frozen-or-closed-object.md)) | | | |
+| | | | |
+| **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |

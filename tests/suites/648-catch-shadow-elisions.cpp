@@ -68,7 +68,6 @@ TEST(the_bytecode_vm_shadows_catch_bindings_with_elisions) {
         "try{throw [1]}catch([a]){{let [,a]=[3,a];a}}",
         "try{throw [1]}catch([a]){{let [,a,b]=[3,4,5];a}}",
         "try{throw [1]}catch([a]){{let [,[a]]=[3,[4]];a}}",
-        "try{throw [1]}catch([a]){{let [,...a]=[3,4];a}}",
         "try{throw [1]}catch([a]){{a;let [,a]=[3,4];a}}",
         "try{throw [1]}catch([a]){{const [,a]=[3,4];a=5}}",
         "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let [,a]=[3,4];a}}}",

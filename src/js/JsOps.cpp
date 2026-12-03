@@ -1138,7 +1138,13 @@ private:
     }
 
     bool unsupported(const JsValue& value) {
-        m_error = std::string("A ") + unsupported_clone_kind(value) + " could not be cloned.";
+        if (value.is_function()) {
+            const std::string description = value.to_string();
+            m_error = (description.empty() ? "a function" : description) +
+                      std::string(" could not be cloned.");
+        } else {
+            m_error = std::string("A ") + unsupported_clone_kind(value) + " could not be cloned.";
+        }
         return false;
     }
 

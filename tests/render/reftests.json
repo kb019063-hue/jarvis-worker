@@ -2916,8 +2916,7 @@
         }
       ],
       "note": "Width takes precedence before origin; this exact-pixel check also prevents either border from being painted as an extra band."
-    }
-,
+    },
     {
       "name": "bidi_rtl_reorders_inline_atomic_boxes",
       "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:60px;height:20px;direction:rtl;unicode-bidi:embed;font-size:0;line-height:20px;background:#eeeeee}.box{display:inline-block;width:10px;height:10px;vertical-align:top}.red{background:#ff0000}.green{background:#00ff00}.blue{background:#0000ff}</style></head><body><div class=\"line\"><i class=\"box red\"></i><i class=\"box green\"></i><i class=\"box blue\"></i></div></body></html>",

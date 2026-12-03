@@ -40,6 +40,11 @@ refusals for unsafe script jumps through handlers remain in place.
   `tests/suites/692-bytecode-try-completion.cpp` checks empty and nonempty
   completions, nested finalizers, catch, loops, branches, break and continue,
   GC roots and retained jump refusals.
+- Focused `make -j2 asan-suite SUITE=tests/suites/692-bytecode-try-completion.cpp`
+  passes ASan/UBSan. General, JS, DOM, URL and XML conformance, WPT, and
+  tree/XML differential checks pass. WPT: 9570/9824 pass with 254 listed
+  failures; XML: 4000 documents and 3000 round trips without unexpected
+  differences.
 
 ## Still open
 

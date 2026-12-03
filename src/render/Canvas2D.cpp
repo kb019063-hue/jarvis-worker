@@ -556,7 +556,6 @@ void CanvasRenderingContext2D::reset() {
     m_capture_depth = 0;
     m_captured_pixels.clear();
     m_captured_coverage.clear();
-    m_external_rect_shadow.clear();
 }
 
 void CanvasRenderingContext2D::translate(float tx, float ty) {
@@ -832,16 +831,8 @@ void CanvasRenderingContext2D::paint_shadow(const std::vector<uint8_t>& coverage
     const std::size_t expected = static_cast<std::size_t>(m_width) * static_cast<std::size_t>(m_height);
     if (coverage.size() != expected) return;
 
-    // Only in-canvas source pixels are in this buffer. If its entire
-    // translated extent misses the canvas, there is nothing to paint. Check
-    // before narrowing: setters accept finite doubles that may overflow float.
-    const double rounded_x = std::round(static_cast<double>(shadow_offset_x));
-    const double rounded_y = std::round(static_cast<double>(shadow_offset_y));
-    if (!std::isfinite(rounded_x) || !std::isfinite(rounded_y) ||
-        rounded_x <= -static_cast<double>(m_width) || rounded_x >= m_width ||
-        rounded_y <= -static_cast<double>(m_height) || rounded_y >= m_height) return;
-    const int ox = static_cast<int>(rounded_x);
-    const int oy = static_cast<int>(rounded_y);
+    const int ox = static_cast<int>(std::lround(shadow_offset_x));
+    const int oy = static_cast<int>(std::lround(shadow_offset_y));
 
     // §4.12.5.1 maps `shadowBlur` to a Gaussian standard deviation of half its
     // value. Blur only the captured shape alpha; the shadow gets its own colour
@@ -895,7 +886,6 @@ CanvasRenderingContext2D::ShadowCapture::ShadowCapture(CanvasRenderingContext2D*
                                  static_cast<std::size_t>(context_->m_height);
         context_->m_captured_pixels.assign(size, 0u);
         context_->m_captured_coverage.assign(size, 0u);
-        context_->m_external_rect_shadow.clear();
     }
 }
 
@@ -1241,19 +1231,6 @@ void CanvasRenderingContext2D::replay_captured() {
             alpha[i] = Color::from_argb(m_captured_pixels[i]).a;
         paint_shadow(alpha);
     }
-    // Off-canvas samples are already translated to the shadow destination.
-    // They are disjoint from the in-canvas capture for an integral offset.
-    if (m_external_rect_shadow.size() == size) {
-        for (std::size_t i = 0; i < size; ++i) {
-            const uint8_t a = m_external_rect_shadow[i];
-            if (!a) continue;
-            Color sc = shadow_color;
-            sc.a = static_cast<uint8_t>(std::clamp(
-                std::lround(static_cast<float>(sc.a) * (static_cast<float>(a) / 255.0f)), 0l, 255l));
-            set_pixel_safe(static_cast<int>(i % static_cast<std::size_t>(m_width)),
-                           static_cast<int>(i / static_cast<std::size_t>(m_width)), sc, 255);
-        }
-    }
     // Replay the primitive through the normal compositing path. The captured
     // alpha already incorporates the source alpha, coverage and global alpha.
     // A filter applies to the primitive as a whole — a blur reads the pixels
@@ -1294,7 +1271,6 @@ CanvasRenderingContext2D::ShadowCapture::~ShadowCapture() {
         context_->replay_captured();
         context_->m_captured_pixels.clear();
         context_->m_captured_coverage.clear();
-        context_->m_external_rect_shadow.clear();
         context_->m_captured_pixels.shrink_to_fit();
         context_->m_captured_coverage.shrink_to_fit();
     }
@@ -1854,41 +1830,6 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
 
     if (w < 0.0f) { x += w; w = -w; }
     if (h < 0.0f) { y += h; h = -h; }
-
-    // A bounded exact case: integral sharp solid rectangles under an identity
-    // CTM and integral offset. Sample destination pixels whose source lies
-    // outside the canvas, without allocating an offset-sized image. Blur,
-    // transforms, gradients, filters and fractional geometry remain open.
-    constexpr double safe = 100000000.0;
-    const auto integral_safe = [=](double v) {
-        return std::isfinite(v) && std::abs(v) <= safe && std::floor(v) == v;
-    };
-    if (m_capture_depth == 1 && shadow_color.a && shadow_blur == 0.0 &&
-        !filter_is_active() && !fill_gradient && !fill_pattern && m_ctm.is_identity() &&
-        integral_safe(x) && integral_safe(y) && integral_safe(w) && integral_safe(h) &&
-        integral_safe(static_cast<double>(x) + w) && integral_safe(static_cast<double>(y) + h) &&
-        integral_safe(shadow_offset_x) && integral_safe(shadow_offset_y) &&
-        (shadow_offset_x != 0 || shadow_offset_y != 0)) {
-        const double ox = shadow_offset_x, oy = shadow_offset_y;
-        const uint8_t alpha = static_cast<uint8_t>(std::clamp(
-            std::lround(static_cast<float>(fill_style.a) * std::clamp(global_alpha, 0.0f, 1.0f)), 0l, 255l));
-        if (alpha && (x < 0 || y < 0 || static_cast<double>(x) + w > m_width ||
-                      static_cast<double>(y) + h > m_height)) {
-            const int left = static_cast<int>(std::clamp(static_cast<double>(x) + ox, 0.0, static_cast<double>(m_width)));
-            const int top = static_cast<int>(std::clamp(static_cast<double>(y) + oy, 0.0, static_cast<double>(m_height)));
-            const int right = static_cast<int>(std::clamp(static_cast<double>(x) + w + ox, 0.0, static_cast<double>(m_width)));
-            const int bottom = static_cast<int>(std::clamp(static_cast<double>(y) + h + oy, 0.0, static_cast<double>(m_height)));
-            for (int dy = top; dy < bottom; ++dy) for (int dx = left; dx < right; ++dx) {
-                const double sx = dx - ox, sy = dy - oy;
-                if (sx >= 0 && sx < m_width && sy >= 0 && sy < m_height) continue;
-                if (sx < x || sx >= static_cast<double>(x) + w ||
-                    sy < y || sy >= static_cast<double>(y) + h) continue;
-                if (m_external_rect_shadow.empty())
-                    m_external_rect_shadow.assign(static_cast<std::size_t>(m_width) * m_height, 0);
-                m_external_rect_shadow[static_cast<std::size_t>(dy) * m_width + dx] = alpha;
-            }
-        }
-    }
 
     if (m_ctm.is_identity() && m_clip_mask.empty()) {
         const int x0 = std::max(0, static_cast<int>(std::round(x)));

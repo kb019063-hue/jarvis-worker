@@ -10,9 +10,7 @@
 
 **Phase 620** ([notes](docs/phases/620-clip-shadows-after-drawing.md), [finding 620](docs/findings/620-shadow-source-was-clipped-too-soon.md)) defers the clip until captured shadows, filters, and source pixels are replayed, avoiding double clip coverage and allowing shadows from outside a clip to land inside.
 
-**Phase 676** ([notes](../phases/676-offcanvas-sharp-rectangle-shadows.md), [finding](../findings/676-canvas-clipped-shadow-source-at-boundary.md)) captures the outside contribution of solid integral `fillRect` with identity transform, no filter, zero blur and integral offset when a shadow enters the canvas. Phase 417 already added the seven text properties previously described here as missing.
-
-**Still open:** general capture and blur buffers are canvas-sized, not bounding-box-sized; off-canvas shadow sources remain unsupported for blur, transforms, fractional geometry/offsets, gradients, patterns, filters, paths, images and text, and for coordinates beyond the bounded special case.
+**Still open:** capture and blur buffers are canvas-sized, not bounding-box-sized; shapes outside the canvas cannot cast an offset shadow back inside; the seven text properties (`letterSpacing`, `wordSpacing`, `direction`, `fontKerning`, `fontStretch`, `fontVariantCaps`, `textRendering`) are still `undefined`.
 
 ## Files
 

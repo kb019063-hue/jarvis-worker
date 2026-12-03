@@ -403,6 +403,9 @@ private:
     int m_capture_depth{0};
     std::vector<uint32_t> m_captured_pixels;
     std::vector<uint8_t> m_captured_coverage;
+    // Sharp solid fillRect samples that originate outside the canvas but
+    // land inside it after the shadow offset, indexed by destination pixel.
+    std::vector<uint8_t> m_external_rect_shadow;
     void replay_captured();
     /// True when a `filter` is set, which is what makes a primitive capture its
     /// own pixels: a filter is applied to the drawing **as a whole**, so it

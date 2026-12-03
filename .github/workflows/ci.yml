@@ -1390,3 +1390,51 @@ jobs:
         # As in the first of these jobs.
         if: failure()
         run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  reference-layout:
+    name: Layout against the reference engine (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          # The reference is a Chromium build from npm, measured at the page
+          # sizes the engine renders at. Node 22 is what the other npm-backed
+          # oracles (parse5, jsdom) are run with.
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The comparator is made to fail before it is trusted
+        # Six controls: agreement reads as agreement, one pixel of width is
+        # seen, a missing box and a phantom one are both named, slack is
+        # charged to the vertical edges only, and the dump parser is shown to
+        # take named boxes and nothing else.
+        run: python3 tools/reference/diff_reference.py --self-test
+      - name: Every named box, against Chromium's
+        # tests/reference/corpus, laid out by both engines, and the ledger of
+        # disagreements that may only fall. The reference is installed into
+        # build/reference by the harness the first time, with the NSS libraries
+        # the @sparticuz/chromium package ships, so the runner needs no system
+        # package and measures the same build this repository's sandbox does.
+        run: make reference-diff
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"

@@ -1,0 +1,12 @@
+<!doctype html><title>justify-content distributes free space on the main axis</title><style>
+html,body{margin:0;padding:0}
+.f{display:flex;height:30px;background:#eee}
+.i{width:40px;height:20px;background:#333}
+.a{justify-content:flex-end}.b{justify-content:center}
+.c{justify-content:space-between}.d{justify-content:space-around}
+</style>
+<div id="s0" class="f"><div id="s0a" class="i"></div><div id="s0b" class="i"></div></div>
+<div id="s1" class="f a"><div id="s1a" class="i"></div><div id="s1b" class="i"></div></div>
+<div id="s2" class="f b"><div id="s2a" class="i"></div><div id="s2b" class="i"></div></div>
+<div id="s3" class="f c"><div id="s3a" class="i"></div><div id="s3b" class="i"></div></div>
+<div id="s4" class="f d"><div id="s4a" class="i"></div><div id="s4b" class="i"></div></div>

@@ -27,7 +27,7 @@ emitted webfont glyphs retain shared owners across registry/cache resets.
 Synthetic italic and UTF-8 source-cluster mapping use the existing run path.
 
 The pair recognizer uses the shared Unicode CCC and composition tables. It
-rejects a mark/ignorable/control as a base, adjacent join controls, a third
+rejects a mark/ignorable/C0 control as a base, adjacent join controls, a third
 mark/selector/continuation, and script boundaries. This is deliberately
 **not UAX #29 segmentation**. Direct composition includes Å + acute → Ǻ;
 it is not a new general NFC normalizer for arbitrary singleton mappings or
@@ -79,7 +79,28 @@ style/weight-before-coverage, reverse member order, unicode-range alternatives,
 lazy source successes/failures, retained owners, synthetic italic, nominal
 API preservation, multi-mark/join-context exclusions and actual CSS layout.
 
-Validation and controlled costs are recorded below once the final gates end.
+Engine commit `3aa59e36`, expanded tests `9e3d49ee`, documentation head
+`c2538440`:
+
+- **589 plain + 589 canonical ASan/UBSan checks**, no sanitizer report.
+- Full plain **730/730 engine suites + 114 cross-origin checks**.
+- HTML **1973/1973**, JS **1153/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with 254 listed
+  failures and zero new. No floor or expectation changed.
+- Differential parse5 **6000** pages, zero corrected differences; XML
+  **4000** documents, zero differences where both references agree;
+  **3000** round trips unchanged.
+- Render assertions **73/75 + 2 recorded failures**, body-origin **41/41**,
+  Canvas PNG readback **45016/45016**. Strict before/after RGBA comparison
+  across **116 existing pages: zero changed pixels**, tolerance 0.
+- Existing font CLI: Phase 661 **12/12**, Phase 669 **3/3**, Phase 684
+  **11/11**, Phase 686 **14/14**, Phase 693 configured CLI **14/14**.
+  New ordinary CLI **14/14**, from baseline **3/14**.
+- Byte-identical fixture regeneration, Python compilation, documentation /
+  suite shape and `git diff --check` pass.
+
+Isolated generic fuzzing and controlled costs are recorded below once their
+runs end.
 
 ## Still open
 

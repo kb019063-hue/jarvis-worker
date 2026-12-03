@@ -15,8 +15,9 @@ font's bytes, or rejecting a memory reload, cannot retain stale UVS offsets.
 
 Independent fontTools/HarfBuzz evidence: exact six-field shaping **5/15 →
 15/15**; real CLI independently known ink/area **4/11 → 11/11**. The focused
-suite checks **540** assertions, including malformed optional subtable
-boundaries, reloads, lazy subset isolation and CSS layout. See
+suite checks **547** assertions, including malformed optional subtable
+boundaries, exact array sharing versus partial overlaps, reloads, lazy subset
+isolation and CSS layout. See
 [phase](../phases/684-cmap14-variation-glyph-selection.md) for commands,
 validation status, costs and limits.
 

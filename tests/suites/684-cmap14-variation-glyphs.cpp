@@ -69,6 +69,17 @@ TEST(cmap14_variants_shape_with_their_base_face_and_clusters) {
     for(auto [offset,value,n] : std::vector<std::tuple<std::size_t,uint32_t,int>>{
         {defaults,0xffffffffu,4}, {defaults+4,0x10ffff,3}, {defaults+4,0xd800,3}
     }) {auto b=bytes;write(b,offset,value,n);rejected(std::move(b));}
+    // Exact default-array sharing is valid and must not be mistaken for a
+    // partial overlap. Reuse the first selector's array for the second.
+    { auto b=bytes;write(b,sub+21+3,uint32_t(defaults-sub),4);
+      TrueTypeFont shared;require(shared.load_memory(std::move(b)));
+      require(shared.variation_glyph_index('X',0xfe0e)==x);
+      require(shared.variation_glyph_index('X',0xfe0f)==y); }
+    // A zero-count table embedded inside another array is in bounds but
+    // partially overlapping: without the disjointness guard it could alias
+    // arbitrary suffixes and amplify validation work across many selectors.
+    { auto b=bytes;write(b,defaults+4,0,4);
+      write(b,sub+21+3,uint32_t(defaults-sub+4),4);rejected(std::move(b)); }
     const auto nondefaults=sub+u32(sub+10+2*11+7);
     require(nondefaults>sub && nondefaults<sub+length);
     for(auto [offset,value,n] : std::vector<std::tuple<std::size_t,uint32_t,int>>{

@@ -644,6 +644,12 @@ bool TrueTypeFont::load_variation_cmap(uint32_t offset, uint32_t available) {
     auto scalar_range = [](uint32_t first, uint32_t last) {
         return last <= 0x10ffffu && !(first <= 0xdfffu && last >= 0xd800u);
     };
+    // Exact aliases can share an array. Reject partial overlaps, so hostile
+    // records cannot make us rescan a large mapping array hundreds of times.
+    // At most two descriptors per legal selector; never one per mapping.
+    struct CheckedArray { uint32_t start, end; unsigned kind; };
+    std::vector<CheckedArray> checked;
+    checked.reserve(std::size_t(count) * 2u);
     uint32_t previous_selector = 0;
     for (uint32_t i = 0; i < count; ++i) {
         const std::size_t record = base + 10u + std::size_t(i) * 11u;
@@ -657,6 +663,14 @@ bool TrueTypeFont::load_variation_cmap(uint32_t offset, uint32_t available) {
             const uint32_t n = read_u32_be(m_data, base + rel);
             const uint32_t stride = kind ? 5u : 4u;
             if (n > (length - rel - 4u) / stride) return false;
+            const uint32_t end = rel + 4u + n * stride;
+            bool alias = false;
+            for (const auto& have : checked) {
+                if (have.start == rel && have.end == end && have.kind == kind) { alias = true; break; }
+                if (rel < have.end && have.start < end) return false;
+            }
+            if (alias) continue;
+            checked.push_back({rel, end, kind});
             uint32_t previous_end = 0;
             for (uint32_t j = 0; j < n; ++j) {
                 const std::size_t item = base + rel + 4u + std::size_t(j) * stride;

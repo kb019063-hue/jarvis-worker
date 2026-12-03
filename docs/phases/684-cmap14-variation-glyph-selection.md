@@ -28,7 +28,12 @@ cmap coverage does not make a named family eligible through `face_for` yet.
   fit their declared subtable; each mapping/range is sorted, disjoint within
   its array and scalar-valued; glyph IDs are bounded by `maxp`. Bad optional
   data is ignored without making an otherwise usable font disappear.
-  There is no expanded variation map or per-mapping allocation.
+  Exact same-kind array aliases are accepted and validated once; partial
+  overlaps are refused to prevent repeated-scan amplification. A temporary
+  descriptor vector holds at most 520 arrays, not one entry per mapping.
+  Mapping scans are bounded by disjoint table bytes plus the selector-bound
+  descriptor comparisons; there is no expanded variation map or per-mapping
+  allocation. Partial-overlap refusal is an explicit defensive policy.
 - `variation_glyph_index(base, selector)` binary-searches the validated
   records and default ranges / explicit mappings. Default UVS returns the
   ordinary cmap glyph; non-default UVS returns its variant. Zero means
@@ -131,8 +136,12 @@ The full local regression run passes on that same engine:
 Logs: ignored `build/684-gate-*.log`, `684-gates-status.log`,
 `684-render-{check,diff,final}.log`, `684-shaping-final.log`,
 `684-list-render.log` and `684-loading.log`. No baseline suite, expected
-corpus result or floor changed. Isolated fuzz and controlled costs remain
-pending. Full local `make asan`, `make asan-unit` and `make deep` are
+corpus result or floor changed. A final array-alias/overlap work bound adds
+seven focused checks (valid exact sharing and in-bounds partial overlap),
+and its rebuilt focused plain suite passes **547 checks**. Final
+sanitizer/broad/fuzz repeats remain pending on that refinement.
+The first isolated fuzz run passed on `ff8e7469`, but it is not reported as
+the final refined engine's run. Controlled costs remain pending. Full local `make asan`, `make asan-unit` and `make deep` are
 prohibited; full CI remains required before landing.
 
 ## Cost and remaining limits

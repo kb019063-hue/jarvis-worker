@@ -218,11 +218,22 @@ TEST(non_transferred_structured_clone_preserves_resizable_buffers) {
         packetChannel.port1.onmessageerror = function () { packetError = 'messageerror'; };
         var packetSource = new ArrayBuffer(4, { maxByteLength: 12 });
         new Uint8Array(packetSource).set([4, 5, 6, 7]);
+        var packetViewBufferReads = 0, packetDataViewBufferReads = 0;
+        var packetTracking = new Uint8Array(packetSource, 2);
+        var packetTrackingDataView = new DataView(packetSource, 1);
+        Object.defineProperty(packetTracking, 'buffer', { configurable: true, get: function () {
+            packetViewBufferReads++;
+            throw new Error('unexpected packet view buffer read');
+        }});
+        Object.defineProperty(packetTrackingDataView, 'buffer', { configurable: true, get: function () {
+            packetDataViewBufferReads++;
+            throw new Error('unexpected packet DataView buffer read');
+        }});
         var packetGraph = {
             buffer: packetSource,
-            tracking: new Uint8Array(packetSource, 2),
+            tracking: packetTracking,
             fixed: new Uint8Array(packetSource, 0, 2),
-            trackingDataView: new DataView(packetSource, 1),
+            trackingDataView: packetTrackingDataView,
             fixedDataView: new DataView(packetSource, 0, 2)
         };
         packetChannel.port2.postMessage(packetGraph);
@@ -233,7 +244,8 @@ TEST(non_transferred_structured_clone_preserves_resizable_buffers) {
     if (!packet_arrived) std::cerr << "resizable message packet did not arrive\n";
     assert(packet_arrived);
     assert(js.eval("packetError").to_string().empty());
-    assert(js.eval("packetReply.buffer !== packetSource && packetReply.buffer.resizable && "
+    assert(js.eval("packetViewBufferReads === 0 && packetDataViewBufferReads === 0 && "
+                   "packetReply.buffer !== packetSource && packetReply.buffer.resizable && "
                    "packetReply.buffer.maxByteLength === 12 && packetReply.buffer.byteLength === 4 && "
                    "new Uint8Array(packetReply.buffer)[0] === 4 && packetReply.tracking.buffer === packetReply.buffer && "
                    "packetReply.fixed.buffer === packetReply.buffer && "

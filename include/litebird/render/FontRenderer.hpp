@@ -911,10 +911,11 @@ private:
     std::string m_regular_path;  ///< where `m_regular` came from; not a fallback for itself
     std::string m_bold_path;
     std::vector<std::string> m_fallback_paths;
-    mutable std::vector<TrueTypeFont> m_fallbacks;  ///< grown lazily, on the first miss
+    // Stable addresses during lazy growth; emitted glyphs retain owners across
+    // set_fallbacks as they do for registered webfont/composite faces.
+    mutable std::vector<std::shared_ptr<TrueTypeFont>> m_fallbacks;
     mutable std::size_t m_next_fallback{0};
-    /// `mutable` because `face_for` is const and still has to empty it when it
-    /// adds a fallback face: shaped glyphs name their face by address.
+    /// Mutable because const matching/loading can invalidate glyph caches.
     struct GlyphCacheKey {
         const TrueTypeFont* face;
         uint32_t glyph;
@@ -1008,6 +1009,10 @@ private:
                                     uint32_t codepoint = 0x20, bool require_glyph = false,
                                     uint32_t variation_selector = 0) const;
     const TrueTypeFont* load_family_entry(int family_id, std::size_t index) const;
+    // With a selector, null means no installed face supports the pair;
+    // without one, preserve the primary .notdef fallback on a complete miss.
+    const TrueTypeFont* installed_face(uint32_t codepoint, bool bold,
+                                       uint32_t variation_selector = 0) const;
 
     /// `glyph_advance_px` for a family already resolved, so that `measure_text`
     /// resolves once for the whole string and not once per codepoint. Takes the

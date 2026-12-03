@@ -78,6 +78,8 @@
 #                                        (tools/watch/readpr.sh N)
 #   tools/watch/watch.sh drafts          every claim under WIP: that is no draft is made one, with a
 #                                        note on it that says so and what its agent does at the end
+#                                        (one its agent made ready under WIP: is told what its title
+#                                        says, and the command that takes the WIP: off)
 #   tools/watch/watch.sh ready N         #N is finished (no WIP: in its title) and still a draft:
 #                                        `gh pr ready N` and a note on it; `cands` then takes it.
 #                                        3 and nothing done when its title is still under WIP:
@@ -1151,8 +1153,22 @@ drafts)
       echo "#$n was made ready at ${made:11:8} UTC, less than three minutes ago, and its title still begins with WIP: its agent is at its last step. Left as it is; look again in a minute" >&2
       continue
     fi
+    # One that its agent MADE ready, three minutes ago or more, is not a claim
+    # that was opened the old way: its agent has done half of its last step,
+    # and may think it did both. On 3 December 2026 #670 was made ready under
+    # `WIP:` at 02:42, 04:03 and 04:52 UTC and its title was never renamed;
+    # after the third its agent wrote "WIP: is off the title and the pull
+    # request is ready". The note it got at 04:06 was the one below for a
+    # claim, "nothing else changes for you". It is told now what its title
+    # says, and the command that changes it.
     if timeout 30 gh pr ready "$n" --undo > "$STATE/land/draft$n.out" 2>&1; then
-      printf '%s: #%s is a draft now: I ran `gh pr ready %s --undo`. Every claim is one since 28 November (AGENTS.md, "Before starting", point 2), because GitHub merges a draft for nobody and `WIP:` in a title stops nobody. Nothing else changes for you, and no run was started or stopped. With your last push, when `WIP:` comes off the title: `gh pr ready %s`, then `python3 tools/ci/check_pr.py merge %s` as before.\n' "$NAME" "$n" "$n" "$n" "$n" > "$STATE/land/draft$n.md"
+      if [ -n "$made" ]; then
+        bare="$(timeout 30 gh pr view "$n" --json title --jq .title 2> /dev/null | sed -E 's/^WIP:? *//')"
+        quoted="'$(printf '%s' "$bare" | sed "s/'/'\\\\''/g")'"
+        printf '%s: #%s is a draft again: I ran `gh pr ready %s --undo`. It was made ready at %s UTC and **its title still begins with `WIP:`**, so to every tool it is not finished, and the landing session takes no pull request that is not. If it is finished, the title is what says so:\n\n    gh api -X PATCH "repos/{owner}/{repo}/pulls/%s" -f title=%s\n    gh pr ready %s\n    gh pr view %s --json title,isDraft\n\nThe third shows whether the first two took: `gh pr edit` fails in these sandboxes ("Projects (classic) is being deprecated", exit 1) and changes nothing. Then `python3 tools/ci/check_pr.py merge %s` as before. If it is not finished, nothing changes for you, and no run was started or stopped.\n' "$NAME" "$n" "$n" "${made:11:5}" "$n" "$quoted" "$n" "$n" "$n" > "$STATE/land/draft$n.md"
+      else
+        printf '%s: #%s is a draft now: I ran `gh pr ready %s --undo`. Every claim is one since 28 November (AGENTS.md, "Before starting", point 2), because GitHub merges a draft for nobody and `WIP:` in a title stops nobody. Nothing else changes for you, and no run was started or stopped. With your last push, when `WIP:` comes off the title: `gh pr ready %s`, then `python3 tools/ci/check_pr.py merge %s` as before.\n' "$NAME" "$n" "$n" "$n" "$n" > "$STATE/land/draft$n.md"
+      fi
       note "$n" "$STATE/land/draft$n.md"
     else
       echo "#$n could not be made a draft: $(tail -1 "$STATE/land/draft$n.out" | cut -c1-160)" >&2

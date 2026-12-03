@@ -440,12 +440,18 @@ def lacking(claim: dict) -> str:
     lacks = claim.get("lacks") or []
     if not lacks:
         return ""
+    # The command it names is `gh api`, and not `gh pr edit`, which was named
+    # here from #658 on (2 December) without having been tried: with the gh of the
+    # sandboxes (2.23.0) `gh pr edit` ends with "GraphQL: Projects (classic)
+    # is being deprecated ..." and exit 1, for a title as for a text, and
+    # changes nothing (3 December 2026: #670 and #682 were each made ready
+    # with `WIP:` still in the title).
     if claim.get("written_ends"):
         return (": its line ends are written out as the two characters `\\n`, a backslash and an n, so the whole "
                 "claim is one line and is not read (`gh pr create --body \"...\"` leaves them as they are). Write "
-                f"the lines into a file, a line each, and `gh pr edit {claim['number']} --body-file FILE` mends it, with no push")
+                f"the lines into a file, a line each, and `gh api -X PATCH \"{REPO}/pulls/{claim['number']}\" -F body=@FILE` mends it, with no push")
     return (f": among its first 16 lines there is no line {' and none '.join(lacks)}. "
-            f"`gh pr edit {claim['number']} --body-file FILE` mends it, with no push")
+            f"`gh api -X PATCH \"{REPO}/pulls/{claim['number']}\" -F body=@FILE` mends it, with no push")
 
 
 def claims_nothing(name: str) -> bool:
@@ -2594,6 +2600,31 @@ def check_landed(number: int, wait: int) -> int:
         time.sleep(min(60, max(1, deadline - time.monotonic())))
 
 
+def wip_still_on(number: int, title: str, draft: bool) -> str:
+    """What `merge N` says of a title that begins with WIP:, with the command
+    that takes it off.
+
+    On 3 December 2026 #670 was made ready three times with `WIP:` in its
+    title, at 02:42 (its agent made it a draft again a minute later), 04:03
+    and 04:52 UTC, and its agent never renamed it: the pull request had no
+    such event. After the third its agent wrote "WIP: is off the title and
+    the pull request is ready". Whatever it ran for the title had changed
+    nothing, and no rule and no tool named a command for it: this line said
+    that the title still begins with WIP:, and stopped. To every tool the
+    pull request was a claim that was no draft: at 04:06 the landing session
+    made it a draft again and wrote "nothing else changes for you" to an
+    agent that may have thought it had finished."""
+    bare = re.sub(r"^WIP:?\s*", "", title)
+    quoted = "'" + bare.replace("'", "'\\''") + "'"
+    how = (f"When the work is finished, `gh api -X PATCH \"{REPO}/pulls/{number}\" -f title={quoted}` takes it off, and "
+           f"`gh pr view {number} --json title,isDraft` shows whether it did: `gh pr edit` fails in the sandboxes "
+           f"(\"Projects (classic) is being deprecated\", exit 1) and changes nothing")
+    if draft:
+        return f"the title still begins with WIP:. {how}"
+    return (f"the title still begins with WIP:, and #{number} is no draft: it was made ready, and the title did not follow. "
+            f"To every tool it is not finished, and the landing session makes it a draft again. {how}")
+
+
 def check_merge(number: int, landing: bool = False) -> int:
     """`landing` is the landing session asking, about a pull request it is about
     to merge during its own watch: the answer is then the one given when no
@@ -2623,7 +2654,7 @@ def check_merge(number: int, landing: bool = False) -> int:
     watch_on = watch.on and not landing and not NOT_A_CLAIM_RE.match(pr["title"])
 
     if pr["title"].startswith("WIP"):
-        report.no("the title still begins with WIP:")
+        report.no(wip_still_on(number, pr["title"], bool(pr.get("isDraft"))))
     elif pr.get("isDraft"):
         report.no(f"the title has no WIP:, and #{number} is a draft: GitHub merges no draft, and the landing session "
                   f"takes none. `gh pr ready {number}` when it is finished")
@@ -3089,9 +3120,9 @@ def self_test() -> int:
          [lacking(claim_of({"number": 517, "title": "WIP: a change", "files": [], "body": body})) for body in (
              "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 517\n", "Task: a row\nPhase and finding: the next one\n", "Words.\n")],
          ["", ": among its first 16 lines there is no line `Files:` and none `Phase and finding: 517`. "
-              "`gh pr edit 517 --body-file FILE` mends it, with no push",
+              "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push",
           ": among its first 16 lines there is no line `Task:` and none `Files:` and none `Phase and finding: 517`. "
-          "`gh pr edit 517 --body-file FILE` mends it, with no push"]),
+          "`gh api -X PATCH \"repos/{owner}/{repo}/pulls/517\" -F body=@FILE` mends it, with no push"]),
         ("a file added where every pull request adds its own is called by a number (#673)",
          unnumbered(673, ["docs/tasks/form-submission.md", "docs/tasks/673-form-submission.md", "tests/suites/387-other.cpp",
                           "docs/phases/673-form-submission-navigation.md", "tests/suites/helpers/x.cpp", "tests/suites/form.cpp"]),
@@ -3109,7 +3140,7 @@ def self_test() -> int:
              "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: this pull request's number\nAgent: Heron\n\nThe shell leaves a \\n as it is.\n")],
          [": its line ends are written out as the two characters `\\n`, a backslash and an n, so the whole claim is one line "
           "and is not read (`gh pr create --body \"...\"` leaves them as they are). Write the lines into a file, a line each, "
-          "and `gh pr edit 673 --body-file FILE` mends it, with no push", ""]),
+          "and `gh api -X PATCH \"repos/{owner}/{repo}/pulls/673\" -F body=@FILE` mends it, with no push", ""]),
         ("...and no claim line when it is another number",
          claim_of({"number": 632, "title": "WIP: a change", "files": [],
                    "body": "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: 628\nAgent: Heron\n"})["has_claim_lines"], False),
@@ -3406,6 +3437,13 @@ def self_test() -> int:
          why_not_taken(waiting(mergeable="UNKNOWN"), board), ""),
         ("a title that begins with WIP: is not finished",
          why_not_taken(waiting(title="WIP: a change"), board), "its title still begins with WIP:"),
+        ("`merge N` of a draft under WIP: names the command that takes the WIP: off",
+         wip_still_on(670, "WIP: A failed clone keeps its sources", True), 
+         "the title still begins with WIP:. When the work is finished, `gh api -X PATCH \"repos/{owner}/{repo}/pulls/670\" -f title='A failed clone keeps its sources'` takes it off, and `gh pr view 670 --json title,isDraft` shows whether it did: `gh pr edit` fails in the sandboxes (\"Projects (classic) is being deprecated\", exit 1) and changes nothing"),
+        ("...of one that was made ready under WIP: it says that the title did not follow (#670, three times); "
+         "a quote in the title is quoted",
+         wip_still_on(670, "WIP: a clone's sources", False), 
+         "the title still begins with WIP:, and #670 is no draft: it was made ready, and the title did not follow. To every tool it is not finished, and the landing session makes it a draft again. When the work is finished, `gh api -X PATCH \"repos/{owner}/{repo}/pulls/670\" -f title='a clone'\\''s sources'` takes it off, and `gh pr view 670 --json title,isDraft` shows whether it did: `gh pr edit` fails in the sandboxes (\"Projects (classic) is being deprecated\", exit 1) and changes nothing"),
         ("a pull request with no change in it is a claim, whatever its title says: nothing to land",
          why_not_taken(waiting(title="Claim: the root layout box", files=()), board)[:62],
          "it changes no file: there is nothing in it to land. If it is a"),

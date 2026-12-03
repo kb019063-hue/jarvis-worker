@@ -1,0 +1,12 @@
+<!doctype html><title>flex-direction column with cross-axis alignment</title><style>
+html,body{margin:0;padding:0}
+.f{display:flex;flex-direction:column;height:120px;width:200px;background:#eee}
+.i{height:20px;background:#333}.s{align-items:flex-end}.w{align-items:stretch}
+.c{align-items:center}.j{justify-content:center}.e{justify-content:flex-end}
+</style>
+<div id="a" class="f"><div id="a1" class="i"></div><div id="a2" class="i" style="width:80px"></div></div>
+<div id="b" class="f s"><div id="b1" class="i" style="width:60px"></div></div>
+<div id="c" class="f w"><div id="c1" class="i"></div></div>
+<div id="d" class="f c"><div id="d1" class="i" style="width:60px"></div></div>
+<div id="e" class="f j"><div id="e1" class="i"></div></div>
+<div id="g" class="f e"><div id="g1" class="i"></div></div>

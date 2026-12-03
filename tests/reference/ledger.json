@@ -1,0 +1,157 @@
+{
+  "pages": {
+    "abspos-shrink": {
+      "boxes": 2,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "abspos-static": {
+      "boxes": 4,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "auto-margins": {
+      "boxes": 2,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "block-flow": {
+      "boxes": 3,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "box-sizing": {
+      "boxes": 2,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "display-contents": {
+      "boxes": 3,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "flex-align-content": {
+      "boxes": 4,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "flex-column": {
+      "boxes": 13,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "flex-grow-shrink": {
+      "boxes": 6,
+      "disagree": 4,
+      "max_dev": 155.0
+    },
+    "flex-justify": {
+      "boxes": 15,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "flex-wrap": {
+      "boxes": 4,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "float-clear": {
+      "boxes": 4,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "float-left": {
+      "boxes": 3,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "grid-auto-flow": {
+      "boxes": 6,
+      "disagree": 6,
+      "max_dev": 102.0
+    },
+    "grid-tracks": {
+      "boxes": 6,
+      "disagree": 2,
+      "max_dev": 102.656
+    },
+    "inline-block-baseline": {
+      "boxes": 9,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "margin-collapse": {
+      "boxes": 3,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "min-max": {
+      "boxes": 3,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "negative-margin": {
+      "boxes": 3,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "nested-collapse": {
+      "boxes": 2,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "overflow-clip": {
+      "boxes": 2,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "percent": {
+      "boxes": 2,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "table-cells": {
+      "boxes": 7,
+      "disagree": 7,
+      "max_dev": 4.0
+    },
+    "text-wrap": {
+      "boxes": 1,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "transform-layout": {
+      "boxes": 3,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "two-floats": {
+      "boxes": 4,
+      "disagree": 0,
+      "max_dev": 0.0
+    }
+  },
+  "_what_this_is": [
+    "What the reference-engine layout diff measured, page by page: the number",
+    "of named boxes that disagree with Chromium beyond the page's tolerance,",
+    "and the worst disagreement. `python3 tools/reference/diff_reference.py",
+    "--write` writes it from a run; nobody types a number in.",
+    "",
+    "A page whose count rises is a regression and CI fails. A page recorded",
+    "with disagreements that now has none prints FIXED and CI fails, so the",
+    "reason comes out in the commit that clears it. `boxes` is what the page",
+    "asks to be graded and `refused` pages are in neither count: a page the",
+    "reference could not lay out at 800x600 untransformed is not a pass.",
+    "",
+    "Measured against chromium 158.0.8127.0,",
+    "at 800x600 with the font probe recorded below."
+  ],
+  "tolerance_px": 0.75,
+  "reference": {
+    "name": "chromium",
+    "version": "158.0.8127.0"
+  },
+  "font_probe_px": 138.109,
+  "measured": "2026-12-03",
+  "refused": {}
+}

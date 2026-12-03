@@ -1,0 +1,8 @@
+<!doctype html><title>an absolutely positioned box with no offsets uses its static position</title><style>
+html,body{margin:0;padding:0}
+#w{position:relative;width:300px;height:200px;background:#eee}
+#a{position:absolute;background:#c00;width:60px;height:30px}
+#b{position:absolute;left:20px;top:40px;background:#0c0;width:60px;height:30px}
+#c{position:absolute;left:10px;right:20px;top:90px;background:#00c;height:20px}
+</style>
+<div id="w"><div id="a"></div><div id="b"></div><div id="c"></div></div>

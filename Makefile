@@ -666,6 +666,26 @@ diff-xml: $(TARGET)
 	@python3 tools/fuzz/diff_xml.py --binary $(TARGET) --count $(XML_DIFF_COUNT)
 	@python3 tools/fuzz/xml_roundtrip.py --binary $(TARGET) --count $(XML_ROUNDTRIP_COUNT)
 
+## A page, laid out twice: once by the engine and once by Chromium, with every
+## named element's content box compared number for number. This is the witness
+## `make render-conformance` cannot be, because the assertions it grades were
+## written in this repository: a box wrong in the page and in the expectation
+## passes there and fails here. 26 pages and 116 boxes today, of which 19
+## disagree (see tests/reference/ledger.json, which may only fall);
+## `make reference-diff-write` refreshes it from a run, as `make metrics` does.
+## The harness is made to fail before it is trusted: six controls run first, and
+## tests/suites/704-*.cpp holds the dump format it parses to its shape.
+## Needs Node.js, npm, and the network the first time: @sparticuz/chromium 158
+## is installed into build/reference, with the three NSS libraries that package
+## ships itself, so no system package is needed. tools/reference/README.md says
+## what it cannot see.
+.PHONY: reference-diff reference-diff-write
+reference-diff: $(TARGET)
+	@python3 tools/reference/diff_reference.py --binary $(TARGET)
+
+reference-diff-write: $(TARGET)
+	@python3 tools/reference/diff_reference.py --binary $(TARGET) --write
+
 ## A grid of string expressions (subjects x methods, operators and regular
 ## expressions) evaluated by Litebird and by Node.js, results compared.
 ## Needs Node.js; there are no expectations to maintain.

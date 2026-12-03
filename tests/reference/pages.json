@@ -1,0 +1,41 @@
+{
+  "_what_this_is": [
+    "Per-page metadata for the reference-engine layout diff",
+    "(`tools/reference/diff_reference.py`, `make reference-diff`). A key is a",
+    "page's file name without `.html`.",
+    "",
+    "`tolerance` is how far an edge may sit from the reference before the box is",
+    "counted as disagreeing; the default is 0.75px, which is Blink's rounding of",
+    "an `fr` track to a sixteenth of a layout unit and nothing else.",
+    "`font_dependent` adds `slack_px` to the two vertical edges only, where a",
+    "glyph's advance and the face's ascent have a say; it never excuses x or a",
+    "width, where they do not. `note` says what the page is about, in the words",
+    "its author would use to defend the slack it asks for.",
+    "",
+    "A page needs no entry to be graded. Nothing here catches an entry that",
+    "excuses a difference the engine no longer has, so keep these short, and",
+    "read them whenever the ledger is rewritten."
+  ],
+  "inline-block-baseline": {
+    "font_dependent": true,
+    "slack_px": 2,
+    "note": "vertical-align: bottom sits the box on the bottom of the line, which is a function of the reference face's descent; the engine's own metrics place it 1.078 px higher. x and both widths stay exact."
+  },
+  "text-wrap": {
+    "font_dependent": true,
+    "slack_px": 4,
+    "note": "how many lines this paragraph makes, and so where the next box lands, depends on the advances DejaVu gives at 16 px. Both engines were measured with their own copy of that face. Nothing was needed: the page agrees without it."
+  },
+  "table-cells": {
+    "note": "No slack. The engine puts a 1 px gap between separate-border cells while the page says border-spacing: 0, and grows each row by it. That is the finding, not a tolerance."
+  },
+  "flex-grow-shrink": {
+    "note": "No slack. The grow factor of `flex: 2 1 auto` is not read and the column-gap is not taken out of the free space, so both items are given the whole width and the second overflows."
+  },
+  "grid-tracks": {
+    "note": "No slack. An item that spans two columns is given the first track alone: 100 px where the reference gives 202.656 px."
+  },
+  "grid-auto-flow": {
+    "note": "No slack. grid-auto-rows: 24px never reaches the implicit rows, so they and their items are nought high, and the spanning item is one track wide."
+  }
+}

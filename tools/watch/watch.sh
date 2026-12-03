@@ -204,7 +204,7 @@ ruled_out() {  # ruled_out N FULLSHA [STATE]: GitHub refuses to merge #N as it i
   # which `gh pr merge` then refused ("the base branch policy prohibits the
   # merge", 11:34). #521, taken at 11:45 while its own run was going, was
   # BLOCKED then and CLEAN a minute later, and `land` merged it at 11:51.
-  local gs runs; gs="${3:-$(github_says "$1")}"
+  local gs runs ago; gs="${3:-$(github_says "$1")}"
   case "$gs" in
     BLOCKED)
       runs="$(runs_of "$2")"
@@ -212,6 +212,12 @@ ruled_out() {  # ruled_out N FULLSHA [STATE]: GitHub refuses to merge #N as it i
         WHY="GitHub reports BLOCKED though the run on its head ${2:0:7} passed: the rule on main wants something that run does not give (\`gh pr checks $1 --required\` shows what). The person has to be told"
       elif [[ "$runs" == *in_progress* || "$runs" == *queued* || "$runs" == *pending* ]]; then
         WHY="GitHub reports BLOCKED: the rule on main wants a passed run on its head ${2:0:7}, and that run is still going (${runs:0:90}). Wait for it"
+      elif [ -z "$runs" ] && ago="$(pushed_ago "$2")" && [ -n "$ago" ]; then
+        # A head that is seconds old has no run because GitHub has not begun
+        # it. #698 was pushed at 17:57:07 on 3 December 2026 and asked about
+        # at 17:57:09: "no run at all. It needs a push without the mark", and
+        # "its agent has to be told". Its run began in the same minute.
+        WHY="its head ${2:0:7} was committed $ago s ago, without the mark that skips CI, and GitHub has begun no run on it yet: look again in a minute. Nothing is to be told to its agent"
       else
         WHY="GitHub reports BLOCKED: the rule on main wants a passed run on its head ${2:0:7}, which has: ${runs:-no run at all}. It needs a push without the mark that skips CI (an empty commit will do) and that push's run to pass"
       fi
@@ -251,7 +257,14 @@ from_main_alone() {  # from_main_alone ASIS HEAD MAIN: the files in conflict, on
   rm -rf "$d"; return $bad
 }
 takeable() {  # takeable N FULLSHA; says why in $WHY
-  local runs wrong
+  local runs wrong was
+  # Its `Agent:` line has the name of a chat the person has retired
+  # (tools/ci/retired.txt, as main has it). Finished and green, it is still
+  # not taken, and nothing is posted on it: the person is told. On 3 December
+  # 2026 the person retired two chats, one of which had opened a pull request
+  # under a new name twelve hours before; nothing here knew either name.
+  was="$(retired_name "$1")"
+  [ -z "$was" ] || { WHY="its \`Agent:\` line names $was on the person's word (tools/ci/retired.txt): it is not taken, and the person is told"; return 1; }
   # What it adds where every pull request adds its own files is called by its
   # own number. #393 was taken on 25 November with a phase, a finding and a
   # suite called 387-..., which is #387's number; its agent renamed them two
@@ -358,6 +371,19 @@ wip_off_at() {  # wip_off_at N -> HH:MM:SS (UTC; with the day when it was not to
 # none, which the board's line and the table then say (#536 and #544 on 28
 # November; #533 that day gave its name in a sentence, and stood as "-").
 agent_of() { timeout 30 gh pr view "$1" --json body --jq '([.body | match("(?m)^Agent: *(\\w+)") | .captures[0].string] | first) // "no name given"' 2>/dev/null; }
+
+pushed_ago() {  # pushed_ago FULLSHA -> the seconds since that commit was made, when they are under 120 and its message has no mark that skips CI
+  local at ago
+  at="$(git log -1 --format=%ct "$1" 2>/dev/null)"; [ -n "$at" ] || return 0
+  ago=$(( $(date +%s) - at )); [ "$ago" -ge 0 ] && [ "$ago" -lt 120 ] || return 0
+  git log -1 --format=%B "$1" | grep -q -F -e '[skip ci]' -e '[ci skip]' -e '[no ci]' -e '[skip actions]' -e '[actions skip]' && return 0
+  echo "$ago"
+}
+retired_name() {  # retired_name N -> "NAME, retired on DAY" when #N's `Agent:` line has a name of tools/ci/retired.txt on main
+  local name; name="$(agent_of "$1")"
+  git show origin/main:tools/ci/retired.txt 2>/dev/null \
+    | awk -v n="$name" 'tolower($1) == tolower(n) && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { print $1 ", retired on " $2; exit }'
+}
 
 beat() {  # beat [due]: write the look into the status comment of the board; `due`: only when the last is a minute old
   # A watch counts as none 30 minutes after its last look (AGENTS.md,

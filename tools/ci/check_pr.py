@@ -174,6 +174,7 @@ NEXT_IDS = ROOT / "tools" / "next_ids.py"      # the one allocator
 SHARED = {
     "README.md", "ARCHITECTURE.md", "AUDIT.md", "AGENTS.md", "ROADMAP.md",
     "tests/test_suite.cpp", "Makefile", ".github/workflows/ci.yml",
+    "tools/ci/retired.txt",     # a successor adds the name of the chat the person retired (RETIRED, below)
 }
 # The directories every pull request adds a file of its own to, named by its
 # own number. A `Files:` line that names one of them bare ("`docs/phases/`")
@@ -976,8 +977,40 @@ def done_task_problems(claim: dict, table: list[str], archive: list[str]) -> lis
     return problems
 
 
+# The chats the person has retired: a name, the day, what was said. On 3
+# December 2026 the person told two chats on one day that Vega was retired,
+# the successor at 02:15 and the landing session at 17:20, because the first
+# telling stood only in a comment on a merged pull request and on the board.
+# And the chat that had been Cedar opened #671 as Myna twelve hours before the
+# person retired it: nothing a tool read knew either name.
+RETIRED = "tools/ci/retired.txt"
+RETIRED_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]*)\s+(\d{4}-\d\d-\d\d)\b")
+
+
+def retired_names(lines: list[str]) -> dict[str, tuple[str, str]]:
+    """The names of `tools/ci/retired.txt`, in small letters, each with the
+    name as it is written and the day. None when the file cannot be read."""
+    found = {}
+    for line in lines:
+        m = RETIRED_RE.match(line)
+        if m:
+            found[m.group(1).lower()] = (m.group(1), m.group(2))
+    return found
+
+
+def retired_note(agent: str | None, retired: dict[str, tuple[str, str]] | None) -> str | None:
+    """What is said of a pull request whose `Agent:` line has a retired chat's name."""
+    was = (retired or {}).get((agent or "").lower())
+    if not was:
+        return None
+    return (f"`Agent: {was[0]}` is the name of a chat the person retired on {was[1]} (`{RETIRED}`): nobody takes or merges "
+            f"a pull request under it. If that chat is yours, do nothing more here and say so to the person, first thing "
+            f"in your reply: whether it goes on is the person's to say. If you only took the name, it is not free: take another")
+
+
 def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=None,
-                   table: list[str] | None = None, archive: list[str] | None = None) -> list[tuple[bool, str]]:
+                   table: list[str] | None = None, archive: list[str] | None = None,
+                   retired: dict[str, tuple[str, str]] | None = None) -> list[tuple[bool, str]]:
     """What is wrong with a claim: (does this pull request have to change, what).
 
     `on_main_file(path)` says whether a file is on `main`; the clone is asked
@@ -986,6 +1019,9 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
     """
     on_main_file = on_main_file or file_on_main
     problems: list[tuple[bool, str]] = []
+    gone = retired_note(claim.get("agent"), retired)
+    if gone:
+        problems.append((True, gone))
     if not claim["has_claim_lines"]:
         problems.append((True, "its text does not begin with the Task: and Files: lines and the line of its numbers "
                                "(`Phase and finding: this pull request's number`)" + lacking(claim)))
@@ -1372,6 +1408,7 @@ def show_claims() -> int:
     except SystemExit:
         at = "origin/main"
     table, archive = main_table(at), main_table(at, ARCHIVE)
+    retired = retired_names(main_table(at, RETIRED))
     for claim in claims:
         pushed_at = commit(claim["head"])["commit"]["committer"]["date"]
         pushed = hours_since(pushed_at)
@@ -1391,13 +1428,16 @@ def show_claims() -> int:
             whole = looks_whole(claim["number"], paths, "short") and looks_whole(claim["number"], paths, check_runs(claim["head"])[0])
             quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote), asked, whole)
             print(f"    !! {quiet}")
-        for blocking, problem in claim_problems(claim, claims, main, table=table, archive=archive):
+        for blocking, problem in claim_problems(claim, claims, main, table=table, archive=archive, retired=retired):
             print(f"    {'!!' if blocking else '  '} {problem}")
     for pr in sorted(prs, key=lambda pr: pr["number"]):
         if NOT_A_CLAIM_RE.match(pr["title"]):
             print(f"\n#{pr['number']}  not a claim: {pr['title'][:100]}")
     print(f"\nnumbers: {next_pair()}")
     print(f"checks: {NOT_IN_A_SANDBOX}")
+    if retired:
+        print(f"retired, on the person's word: {', '.join(name for name, _day in retired.values())} (`{RETIRED}`). "
+              "None of these names is free, and a pull request under one is nobody's to take or to merge")
     broken = main_run_note()
     if broken:
         print(f"\n!! {broken}")
@@ -1627,7 +1667,8 @@ def check_claim(number: int) -> int:
     for line in written_note(number, mine.get("agent")):
         print(line)
     at = main_commit()
-    for blocking, problem in claim_problems(mine, claims, main, table=main_table(at), archive=main_table(at, ARCHIVE)):
+    for blocking, problem in claim_problems(mine, claims, main, table=main_table(at), archive=main_table(at, ARCHIVE),
+                                            retired=retired_names(main_table(at, RETIRED))):
         (report.no if blocking else report.note)(problem)
     for blocking, problem in staleness_problems(mine, at):
         (report.no if blocking else report.ok)(problem)
@@ -2206,7 +2247,7 @@ def rollup(checks: list[dict] | None) -> tuple[str, list[str]]:
                      for name, check in latest.items()])
 
 
-def why_not_taken(pr: dict, comments: list[dict], leans=None) -> str:
+def why_not_taken(pr: dict, comments: list[dict], leans=None, retired: dict[str, tuple[str, str]] | None = None) -> str:
     """Why the landing session leaves a pull request alone during a watch; "" when it takes it.
 
     Taken is: finished, green on the head, not in conflict with `main`, and
@@ -2221,6 +2262,11 @@ def why_not_taken(pr: dict, comments: list[dict], leans=None) -> str:
     """
     if NOT_A_CLAIM_RE.match(pr["title"]):
         return "it is the board or a watch"
+    was = (retired or {}).get((claim_of(pr).get("agent") or "").lower())
+    if was:
+        # Before anything else: finished and green, it is still not taken.
+        return (f"its `Agent:` line names {was[0]}, a chat the person retired on {was[1]} (`{RETIRED}`): "
+                f"it is not taken, and the person is told")
     if pr["title"].startswith("WIP"):
         return "its title still begins with WIP:"
     if pr.get("isDraft"):
@@ -2447,11 +2493,12 @@ def show_watch() -> int:
     watch = watch_state(comments, now_utc())
     print(f"{watch.says()}  (the board is #{board})")
     main_sha = main_commit()
+    retired = retired_names(main_table(main_sha, RETIRED))
     taken, left = [], []
     for pr in sorted(prs, key=lambda pr: pr["number"]):
         if NOT_A_CLAIM_RE.match(pr["title"]):
             continue
-        why = why_not_taken(pr, comments, lambda pr: leans_on(pr["number"], pr["headRefOid"], main_sha))
+        why = why_not_taken(pr, comments, lambda pr: leans_on(pr["number"], pr["headRefOid"], main_sha), retired)
         how = ""
         if not why:
             # GitHub says UNKNOWN for most pull requests it has not been asked
@@ -2600,7 +2647,8 @@ def check_landed(number: int, wait: int) -> int:
         if not watch.on:
             print(f"{watch.says()}. Merge #{number} yourself: python3 tools/ci/check_pr.py merge {number}")
             return 2
-        why = why_not_taken(pr, comments, lambda pr: leans_on(pr["number"], pr["headRefOid"], main_commit()))
+        why = why_not_taken(pr, comments, lambda pr: leans_on(pr["number"], pr["headRefOid"], main_commit()),
+                            retired_names(main_table(path=RETIRED)))
         if why and not why.startswith("CI is still running"):
             print(f"{watch.says()}, and the landing session does not take #{number} as it is: {why}")
             return 1
@@ -2678,6 +2726,9 @@ def check_merge(number: int, landing: bool = False) -> int:
         report.no(f"GitHub reports {pr['mergeable']} (UNKNOWN right after a push: ask again in a few seconds)")
 
     main_sha = main_commit()
+    gone = retired_note(claim_of(pr).get("agent"), retired_names(main_table(main_sha, RETIRED)))
+    if gone:
+        report.no(gone)
     behind, main_files = delta(head, main_sha)
     _ahead, pr_files = delta(main_sha, head)
     head_state, head_bad = check_runs(head)
@@ -3451,6 +3502,29 @@ def self_test() -> int:
                 files: tuple[str, ...] = ("src/a.cpp", "README.md"), mergeable: str = "MERGEABLE", number: int = 7) -> dict:
         return {"number": number, "title": title, "headRefOid": head, "mergeable": mergeable, "isDraft": False,
                 "statusCheckRollup": green if checks is None else checks, "files": [{"path": path} for path in files]}
+
+    gone = retired_names(["# a remark", "Rowan  2026-11-25  its sandbox no longer worked", "", "Vega 2026-12-03 nothing open",
+                          "not a line of it", "Heron said so"])
+    under = "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: this pull request's number\nAgent: {}\n"
+    cases += [
+        ("the file of retired chats is read by name and day; a remark, or a line without a day, is no name",
+         gone, {"rowan": ("Rowan", "2026-11-25"), "vega": ("Vega", "2026-12-03")}),
+        ("a claim under a retired chat's name is refused first of all, however the name is written, and told what to do",
+         [(blocking, text[:93]) for blocking, text in claim_problems(
+             claim(under.format("VEGA")), [], Main({1}, {1}, {1}, {1}, 1, 1), retired=gone)][:1],
+         [(True, "`Agent: Vega` is the name of a chat the person retired on 2026-12-03 (`tools/ci/retired.txt`)")]),
+        ("...and no other name is, nor any name when the file could not be read",
+         [retired_note("Heron", gone), retired_note("Vega", {}), retired_note("Vega", None), retired_note(None, gone),
+          [text for blocking, text in claim_problems(claim(under.format("Vega")), [], Main({1}, {1}, {1}, {1}, 1, 1))
+           if "retired" in text]],
+         [None, None, None, None, []]),
+        ("finished and green under a retired name: the landing session does not take it, and says that before anything else",
+         [why_not_taken(dict(waiting(title=title), body=under.format("Vega")), board, retired=gone)[:66]
+          for title in ("A change", "WIP: a change")],
+         ["its `Agent:` line names Vega, a chat the person retired on 2026-12-03"[:66]] * 2),
+        ("...and the same pull request under a name that is not retired is taken",
+         why_not_taken(dict(waiting(), body=under.format("Heron")), board, retired=gone), ""),
+    ]
 
     cases += [
         ("finished, green, mergeable: the landing session takes it, and nobody had to ask",

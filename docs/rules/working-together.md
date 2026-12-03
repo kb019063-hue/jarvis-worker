@@ -468,3 +468,25 @@ without one, and leaves the board and a watch out of the claims.
   name: its replies did not begin with its name. They found it by the pull
   request it had opened. Point 1 says since then what the name at the head
   of a reply is for: the person has many chats, and finds one by it.
+- **3 December 2026: a chat the person retired twice in one day, and the
+  names no tool knew.** At 02:15 UTC a new chat, Sanderling, wrote on #630
+  and on the board that Vega was retired on the person's word, and took its
+  open row on in #670. At 17:20 the person told the landing session the same
+  ("Also retire vega. He's retired"): nothing was open under the name, its 28
+  pull requests were merged or closed, the last on 30 November, and no branch
+  held work without a pull request, so there was nothing to close. The first
+  telling stood in two comments, one of them on a merged pull request; no
+  list and no tool said it, and the person had no way to see that it was
+  done. The same day the person retired the chat that had been Cedar since
+  22 November. It had opened #671 at 02:16 under a new name, Myna, and the
+  person asked whether it was losing its context; #671 held one empty commit
+  and was closed at 14:40. Had either chat been continued by mistake, its
+  next pull request would have been taken like any other. Since then
+  `tools/ci/retired.txt` has the names (Rowan, of #367, is there too), one
+  line each, written on the person's word; `check_pr.py` reads `main`'s
+  copy, and `claim N` and `merge N` say NO to a pull request under one of
+  them, the list marks it and names them all, and `check_pr.py watch` puts
+  it under "not now", so no landing session takes it. A chat that is told
+  NO for its own name stops and tells the person. The search of point 1
+  already kept another chat from taking such a name: every pull request the
+  retired chat opened still carries it.

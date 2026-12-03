@@ -12,7 +12,9 @@
 
 **Phase 492** ([`docs/phases/492-http-https-websocket-proxy-routing-and-digest-407.md`](docs/phases/492-http-https-websocket-proxy-routing-and-digest-407.md), [finding 492](docs/findings/492-http-https-websocket-proxy-routing-and-digest-407.md)) extends `CONNECT` tunneling to plain `ws://` via `HTTP_PROXY` / `http_proxy` (or `ALL_PROXY` / `all_proxy`, ignoring `HTTPS_PROXY`) and `NO_PROXY` / `no_proxy`, and adds a bounded 3-attempt Basic/Digest `407` retry loop (`stale=true`, `nextnonce`, credential/nonce erasure on refusal) shared via `ResourceLoader::resolve_proxy_connect_407` / `note_proxy_connect_success` (`make security-websocket`, 64/64; `tests/suites/492-http-websocket-proxy-routing.cpp`).
 
-**Still open:** `WebSocket.prototype` remains tracked in the host-constructor row above, and TLS directly to an `https://` proxy remains out of scope
+**#702** (3 December 2026) adds TLS to an `https://` proxy for the CONNECT tunnel: a verified TLS session with the proxy, and the origin's own verified session inside the tunnel (`src/net/WebSocket.cpp`, `tools/security/verify_websocket.py`; `make security-websocket`). It landed without a phase file and a finding; this paragraph is the landing session's, written so that the line below does not go on calling the piece open, and its agent has been asked for the write-up.
+
+**Still open:** `WebSocket.prototype` remains tracked in the host-constructor row above
 
 ## Files
 
@@ -24,4 +26,4 @@ Phase 90 / finding 96 (`docs/phases/90-websocket-tls-fetch-policy-and-frames.md`
 
 ## Note
 
-Binary frames, `permessage-deflate`, typed `message`/`close`/`open`/`error` event delivery, and `ws://`/`wss://` HTTP CONNECT tunneling + proxy `407` auth are done; TLS directly to an `https://` proxy remains out of scope
+Binary frames, `permessage-deflate`, typed `message`/`close`/`open`/`error` event delivery, and `ws://`/`wss://` HTTP CONNECT tunneling + proxy `407` auth are done; TLS directly to an `https://` proxy came with #702

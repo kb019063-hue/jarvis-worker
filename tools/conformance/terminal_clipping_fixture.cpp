@@ -226,6 +226,54 @@ int main(int argc, char** argv) {
         TerminalRenderer terminal(5, 4);
         std::cout << terminal.to_ansi_string(commands);
         return 0;
+    } else if (test == "unicode_zwj_family") {
+        // A ZWJ emoji sequence is one grapheme cluster (GB8/GB10) and two
+        // columns, like the pictograph that starts it.
+        DisplayList commands;
+        commands.add(text(0, 0, "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9"
+                                "\xE2\x80\x8D\xF0\x9F\x91\xA7"));
+        TerminalRenderer terminal(5, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
+    } else if (test == "unicode_zwj_letter") {
+        // A ZWJ joins what precedes it; a plain letter after the joiner is a
+        // new cell, because GB10 lets only an ExtPict follow a joiner.
+        DisplayList commands;
+        commands.add(text(0, 0, "a\xE2\x80\x8D" "b"));  // two literals: \x8Db would be one escape
+        TerminalRenderer terminal(5, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
+    } else if (test == "unicode_hangul") {
+        // GB11: U+1100 U+1161 U+11A8 is one cluster; U+1100 after U+11A8 is
+        // not. The Hangul jamo are wide, so each cluster takes two columns.
+        DisplayList commands;
+        commands.add(text(0, 0, "\xE1\x84\x80\xE1\x85\xA1\xE1\x86\xA8\xE1\x84\x80"));
+        TerminalRenderer terminal(5, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
+    } else if (test == "unicode_prepend") {
+        // GB9: U+0600 never breaks before what follows, so it joins the B.
+        DisplayList commands;
+        commands.add(text(0, 0, "a\xD8\x80" "b"));  // two literals: \x80b would be one escape
+        TerminalRenderer terminal(5, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
+    } else if (test == "unicode_control_cf") {
+        // U+2060 is a Control (GB6): it breaks on both sides, and being a
+        // mark it takes no column of its own.
+        DisplayList commands;
+        commands.add(text(0, 0, "\xE2\x81\xA0" "ab"));  // two literals: \xA0a would be one escape
+        TerminalRenderer terminal(5, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
+    } else if (test == "unicode_ambiguous") {
+        // U+00B1 is East_Asian_Width ambiguous: one column, like the default,
+        // and now listed in the width table as the ambiguous class.
+        DisplayList commands;
+        commands.add(text(0, 0, "\xC2\xB1\xE6\x97\xA5"));
+        TerminalRenderer terminal(4, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
     } else {
         std::cerr << "unknown case: " << test << '\n';
         return 2;

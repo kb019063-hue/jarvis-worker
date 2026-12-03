@@ -66,6 +66,19 @@ class Case:
 # Both paths must answer these alike. Each was run on the engine and read
 # before it was written here; none of them is a guess.
 AGREES: list[Case] = [
+    # Phase 713: host checkpoint runs queued jobs before result conversion.
+    Case("var v=1,o={toString:function(){return String(v)}};Promise.resolve().then(function(){v=2});o", "promise mutation"),
+    Case("var o={x:1,toString:function(){return String(this.x)}};queueMicrotask(function(){o.x=7});o", "queue microtask"),
+    Case("var o={s:'',toString:function(){return this.s}};Promise.resolve().then(function(){o.s+='a'});Promise.resolve().then(function(){o.s+='b'});o", "two promise callbacks"),
+    Case("var o={s:'',toString:function(){return this.s}};queueMicrotask(function(){o.s+='a';queueMicrotask(function(){o.s+='c'})});queueMicrotask(function(){o.s+='b'});o", "nested microtasks"),
+    Case("var o={s:'',toString:function(){return this.s}};Promise.resolve().then(function(){o.s+='a'}).then(function(){o.s+='c'});queueMicrotask(function(){o.s+='b'});o", "promise chain"),
+    Case("var v=1;Promise.resolve().then(function(){v=2});v", "primitive snapshotted"),
+    Case("var o={x:1,toString:function(){return String(this.x)}};queueMicrotask(function(){o.x+=3});o.x=4;o", "object after synchronous changes"),
+    Case("var o={x:0,toString:function(){return String(this.x)}};Promise.resolve(21).then(function(x){o.x=x});o", "callback receives value"),
+    Case("var o={toString:function(){return String(this.x)}};queueMicrotask(function(){o.x=42});o", "late property"),
+    Case("var o={x:2,toString:function(){return String(this.x)}};queueMicrotask(function(){1});o", "queue stable no mutation"),
+    Case("var o={s:'',toString:function(){return this.s}};queueMicrotask(function(){o.s+='a';Promise.resolve().then(function(){o.s+='c'})});queueMicrotask(function(){o.s+='b'});o", "nested promise order"),
+    Case("var o={s:'',toString:function(){return this.s}};Promise.reject('x').catch(function(x){o.s=x});o", "promise rejection recovered"),
     # Phase 703: uncaught script throws are now compared as throws.
     Case("try{throw [1]}catch([a]){{const a=3;a=4}}", "const plain assignment uncaught"),
     Case("try{throw [1]}catch([a]){{const [a]=[3];a=4}}", "const array assignment uncaught"),

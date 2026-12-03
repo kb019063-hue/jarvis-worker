@@ -6,15 +6,17 @@
 
 **Phase 262** (`docs/phases/262-the-canvas-makes-its-blob.md`, finding 266) then added the second door: `HTMLCanvasElement.toBlob(callback, type, quality)` serializes the same bitmap into a `Blob` (`image/png` only, like `toDataURL()`), throws `SecurityError` synchronously on an unclean bitmap, fires the callback in its own task with `null` whenever the encoding fails, and `TypeError` for a missing or non-callable callback. The Phase 153 write-up and finding 158 describe a landing that was not in the tree (no binding, no `canvas_to_blob_is_the_png_it_painted` suite) and are left as written; 262 is the one that landed.
 
-**Still open:** `drawImage` of an `<img>` needs the layout pass to have decoded it, so a page that draws before layout gets a `TypeError` rather than an on-demand fetch; `createImageBitmap`'s crop/resize options and an `<img>`-to-`ImageBitmap` path; and `OffscreenCanvas` transfer.
+**Still open:** `OffscreenCanvas` transfer.
+
+Two of the three items this row used to carry are done. `createImageBitmap`'s crop/resize options and its `<img>`-to-`ImageBitmap` path are **Phase 272** ([notes](docs/phases/272-createimagebitmap-crop-and-source.md), [finding 276](docs/findings/276-the-crop-was-optional-because-nobody-passed-it.md)). And the on-demand fetch answers: `drawImage`'s `<img>` branch reads `load_image_for_element`, which fetches and decodes on demand, so a page that draws before any layout pass paints the picture — Phase 237's "what this does not do" bullet (`needs the layout pass to have run`) and the older text of this row described a limitation the tree outgrew; the history does not record which landing switched the branch, so the suite of **Phase 720** pins the pre-layout draw as its control rather than trusting the prose. Phase 720 ([notes](docs/phases/720-drawimage-draws-nothing-for-an-unusable-source.md), [finding 720](docs/findings/720-the-unusable-source-was-a-typeerror.md)) then fixed what the same probe found one case over: the four unusable sources — an `<img>` with no `src`, one whose fetch failed, one whose bytes do not decode, a closed `ImageBitmap` — threw the same `TypeError` as a wrong argument, where §4.12.5.1 says "return, without drawing anything"; they now return silently, without tainting, while a string argument keeps its `TypeError`.
 
 ## Files
 
-`src/render/Canvas2D.cpp`, `src/js/DomHtmlBindings.cpp`, `src/js/DomWindowBindings.cpp`, `src/layout/LayoutTree.cpp`, `include/litebird/render/Canvas2D.hpp`, `include/litebird/dom/Element.hpp`, `include/litebird/js/ImageBitmap.hpp`, `tests/suites/237-the-canvas-that-drew-a-cross-origin-image.cpp`, `tests/suites/262-canvas-to-blob.cpp`
+`src/render/Canvas2D.cpp`, `src/js/DomHtmlBindings.cpp`, `src/js/DomWindowBindings.cpp`, `src/layout/LayoutTree.cpp`, `include/litebird/render/Canvas2D.hpp`, `include/litebird/dom/Element.hpp`, `include/litebird/js/ImageBitmap.hpp`, `tests/suites/237-the-canvas-that-drew-a-cross-origin-image.cpp`, `tests/suites/262-canvas-to-blob.cpp`, `tests/suites/720-drawimage-draws-nothing-for-an-unusable-source.cpp`
 
 ## Described in
 
-`docs/phases/144-the-canvas-hands-back-its-png.md`, [Phase 237](docs/phases/237-the-canvas-that-drew-a-cross-origin-image.md), [finding 241](docs/findings/241-the-pixels-had-an-origin-and-nobody-asked.md), [Phase 262](docs/phases/262-the-canvas-makes-its-blob.md), [finding 266](docs/findings/266-the-canvas-could-not-export-a-blob.md)
+`docs/phases/144-the-canvas-hands-back-its-png.md`, [Phase 237](docs/phases/237-the-canvas-that-drew-a-cross-origin-image.md), [finding 241](docs/findings/241-the-pixels-had-an-origin-and-nobody-asked.md), [Phase 262](docs/phases/262-the-canvas-makes-its-blob.md), [finding 266](docs/findings/266-the-canvas-could-not-export-a-blob.md); Phase 720: [`docs/phases/720-drawimage-draws-nothing-for-an-unusable-source.md`](docs/phases/720-drawimage-draws-nothing-for-an-unusable-source.md), [`docs/findings/720-the-unusable-source-was-a-typeerror.md`](docs/findings/720-the-unusable-source-was-a-typeerror.md)
 
 ## Note
 

@@ -1007,12 +1007,15 @@ private:
     const TrueTypeFont* family_face(int family_id, int weight, bool bold, bool italic = false,
                                     bool* synthetic_oblique = nullptr,
                                     uint32_t codepoint = 0x20, bool require_glyph = false,
-                                    uint32_t variation_selector = 0) const;
+                                    uint32_t variation_selector = 0, uint32_t combining_mark = 0,
+                                    uint32_t canonical_composite = 0) const;
     const TrueTypeFont* load_family_entry(int family_id, std::size_t index) const;
-    // With a selector, null means no installed face supports the pair;
-    // without one, preserve the primary .notdef fallback on a complete miss.
+    // With a selector or combining mark, null means no installed face
+    // supports the pair. Nominal calls preserve primary .notdef on a miss.
     const TrueTypeFont* installed_face(uint32_t codepoint, bool bold,
-                                       uint32_t variation_selector = 0) const;
+                                       uint32_t variation_selector = 0,
+                                       uint32_t combining_mark = 0,
+                                       uint32_t canonical_composite = 0) const;
 
     /// `glyph_advance_px` for a family already resolved, so that `measure_text`
     /// resolves once for the whole string and not once per codepoint. Takes the

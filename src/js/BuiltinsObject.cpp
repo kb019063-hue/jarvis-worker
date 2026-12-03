@@ -83,6 +83,44 @@ std::vector<std::string> reflected_own_keys(const JsValue& object, bool include_
     return object.own_keys(include_non_enumerable);
 }
 
+/// §20.1.2.10 `EnumerableOwnProperties(O, kind)`: the own *enumerable*
+/// properties, descriptor by descriptor, **as each key is reached**.
+///
+/// This is deliberately not `reflected_own_keys(object, false)` followed by a
+/// read of each key, which is what `Object.values`/`Object.entries` did. §7.3.24
+/// runs `[[GetOwnProperty]]` on each key of the `[[OwnPropertyKeys]]` list one
+/// at a time, and reading one of them can run a getter that changes the rest of
+/// the list — delete a later key, make it non-enumerable, or shrink an array out
+/// from under it. The list is a snapshot; the *answers* are not.
+///
+/// So a getter on `b` that does `delete this.c` must leave `c` out of
+/// `Object.entries({a, get b, c})`, and one that makes `c` non-enumerable must
+/// leave it out too, while a getter that makes `c` non-configurable but still
+/// enumerable must leave it in (the spec tests the descriptor and then reads).
+/// A key whose descriptor is gone is skipped rather than read as `undefined`,
+/// which is where `[["c", null]]` came from.
+///
+/// The pair is the key and its value. Symbol keys are not part of the pair list
+/// (§7.3.24 answers string keys only, which is why `Object.values({[s]: 2})` is
+/// `[]`).
+JsValue descriptor_for(const JsValue& object, const std::string& key);
+std::vector<std::pair<std::string, JsValue>> enumerable_own_properties(const JsValue& object) {
+    std::vector<std::pair<std::string, JsValue>> pairs;
+    for (const auto& key : reflected_own_keys(object, true)) {
+        // A symbol key can be in `own_keys` for a caller that asked for every
+        // key; `EnumerableOwnProperties` reports strings only.
+        JsValue symbol;
+        if (js_symbol_from_key(key, symbol)) continue;
+        // The descriptor, now, not when the list was taken.
+        const JsValue descriptor = descriptor_for(object, key);
+        if (descriptor.is_undefined()) continue;
+        const JsValue enumerable = descriptor.get_property("enumerable");
+        if (enumerable.type != JsType::Boolean || !enumerable.bool_val) continue;
+        pairs.emplace_back(key, object.get_property(key));
+    }
+    return pairs;
+}
+
 /// The own keys `[[OwnPropertyKeys]]` reports for `object`: the string keys in
 /// `own_keys`' order (indices ascending, then creation order), and after every
 /// one of them the symbols, in the order they were made.
@@ -1211,14 +1249,13 @@ std::string object_tag(const JsValue& value) {
         }
         if (cell->is_array) return "Array";
     }
-    // §20.1.3.6 step 16's builtinTag for a typed array is its
-    // [[TypedArrayName]], and Node v22.22.3 has it the same way: a tag on the
-    // view or on `%TypedArray%.prototype` — its own accessor answers undefined,
-    // but a script may replace that entry — names the view, and with no tag
-    // anywhere above it the slot does. Asking the slot *before* the tag would
-    // take a brand a script can still install away from it; asking it here
-    // gives a view its name in every case but the one a script has overridden.
-    if (const char* typed_array_name = js_typed_array_name(value)) return typed_array_name;
+    // A typed array's name is its @@toStringTag, the accessor on
+    // %TypedArray%.prototype (§23.2.3.38), and nothing else. §20.1.3.6's
+    // builtinTag for a view is "Object": a view is not on the list of
+    // objects with an internal slot that names a builtinTag. So with the
+    // accessor deleted, a view answers "[object Object]", which is what
+    // Node v22.22.3 answers (measured in Phase 711). The engine used to ask
+    // the slot here as a fallback and kept naming the view, which is wrong.
     return "Object";
 }
 
@@ -1720,15 +1757,15 @@ void install_object_builtins(JsIntrinsics& realm) {
         const JsValue& object = js_arg(args, 0);
         if (object.is_nullish()) js_throw_type_error("Cannot convert undefined or null to object");
         std::vector<JsValue> values;
-        for (const auto& key : reflected_own_keys(object, false)) values.push_back(object.get_property(key));
+        for (const auto& item : enumerable_own_properties(object)) values.push_back(item.second);
         return JsValue::make_array(values);
     });
     js_define_method(object_ctor, "entries", 1, [](Args args) {
         const JsValue& object = js_arg(args, 0);
         if (object.is_nullish()) js_throw_type_error("Cannot convert undefined or null to object");
         std::vector<JsValue> entries;
-        for (const auto& key : reflected_own_keys(object, false)) {
-            entries.push_back(JsValue::make_array({JsValue::make_string(key), object.get_property(key)}));
+        for (const auto& item : enumerable_own_properties(object)) {
+            entries.push_back(JsValue::make_array({JsValue::make_string(item.first), item.second}));
         }
         return JsValue::make_array(entries);
     });

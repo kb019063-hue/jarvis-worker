@@ -52,13 +52,12 @@ def main(probe: str) -> int:
     if oracle.is_refusal(thrown):
         raise AssertionError('a runtime throw was mistaken for a compiler refusal')
 
-    # eval_ast completes the script checkpoint before converting the result.
-    # This currently exposes a VM checkpoint mismatch. Do not require the VM
-    # to stay wrong: a later implementation may return 2 instead of 1.
+    # Both host entries complete the script checkpoint before the probe
+    # converts the returned object to a string.
     checkpoint = oracle.run_probe(probe,
         'var v=1,o={toString:function(){return String(v)}};'
         'Promise.resolve().then(function(){v=2});o')
-    if checkpoint.get('ast') != 'ok:2' or checkpoint.get('vm') not in ('ok:1', 'ok:2'):
+    if checkpoint != {'ast': 'ok:2', 'vm': 'ok:2'}:
         raise AssertionError(f'unexpected checkpoint results: {checkpoint!r}')
 
     # Check the *whole* refusal loop with a real user throw containing the

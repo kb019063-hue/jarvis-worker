@@ -1904,6 +1904,19 @@ void LayoutBox::layout_grid(float containing_width) {
         }
     }
 
+    // Implicit rows (CSS Grid §7.6) take grid-auto-rows, cycled over the rows
+    // the explicit template does not name. A track is at least its minimum,
+    // and at most its maximum when it has one; a fixed track is its length.
+    // Its content may overflow it, as an explicit track's can.
+    const size_t explicit_rows = s.grid_template_rows.size();
+    for (size_t r = explicit_rows; r < num_rows && !s.grid_auto_rows.empty(); ++r) {
+        const ComputedStyle::GridAutoRowDef& track =
+            s.grid_auto_rows[(r - explicit_rows) % s.grid_auto_rows.size()];
+        float h = std::max(row_heights[r], track.min_px);
+        if (track.max_px >= 0.0f) h = std::min(h, std::max(track.max_px, track.min_px));
+        row_heights[r] = h;
+    }
+
     float container_inner_h = -1.0f;
     if (s.height >= 0.0f) {
         container_inner_h = (s.box_sizing == BoxSizing::BorderBox)
@@ -1922,18 +1935,21 @@ void LayoutBox::layout_grid(float containing_width) {
         if (s.align_content == AlignContent::Stretch && remaining_row > 0.0f) {
             // CSS Grid §11.8: `align-content: stretch` expands auto-sized rows
             // equally while leaving fixed-size row tracks unchanged.
+            // An implicit row stretches only when grid-auto-rows leaves it auto
+            // (a fixed or minmax-bounded track does not grow).
+            auto row_is_auto = [&](size_t r) {
+                if (r < s.grid_template_rows.size()) return s.grid_template_rows[r] < 0.0f;
+                if (s.grid_auto_rows.empty()) return true;
+                return s.grid_auto_rows[(r - s.grid_template_rows.size()) % s.grid_auto_rows.size()].max_px < 0.0f;
+            };
             size_t auto_rows = 0;
             for (size_t r = 0; r < num_rows; ++r) {
-                if (r >= s.grid_template_rows.size() || s.grid_template_rows[r] < 0.0f) {
-                    ++auto_rows;
-                }
+                if (row_is_auto(r)) ++auto_rows;
             }
             if (auto_rows > 0) {
                 float extra = remaining_row / static_cast<float>(auto_rows);
                 for (size_t r = 0; r < num_rows; ++r) {
-                    if (r >= s.grid_template_rows.size() || s.grid_template_rows[r] < 0.0f) {
-                        row_heights[r] += extra;
-                    }
+                    if (row_is_auto(r)) row_heights[r] += extra;
                 }
             }
         } else {

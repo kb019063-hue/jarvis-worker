@@ -622,7 +622,9 @@ was when the last watch ended.
 | :--- | :--- | :--- | :--- |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
-| **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, and three remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
+| **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
+| | | | |
+| **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710 and `grid-auto-rows` reaches the implicit rows since Phase 712, two remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |
 | | | | |
@@ -696,6 +698,8 @@ was when the last watch ended.
 | | | | |
 | **The default constructor of a subclass no longer iterates its arguments** ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
 | | | | |
+| **`Object.values` and `Object.entries` are told a key is still there** ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
+| | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
@@ -720,7 +724,7 @@ was when the last watch ended.
 | | | | |
 | **A built-in constructor refuses a call since Phase 396** ([task](docs/tasks/a-built-in-constructor-refuses-a-call-since-phase-396.md)) | | | |
 | | | | |
-| **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
+| **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
 | **The 2D context has `reset`, `isPointInStroke`, `createPattern` and `createConicGradient` since Phase 280** ([task](docs/tasks/the-2d-context-has-reset-ispointinstroke-createpattern-and.md)) | | | |
 | | | | |
@@ -730,7 +734,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
-| **Canvas text styles exist since Phase 417** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
+| **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
 | **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
 | | | | |
@@ -781,11 +785,5 @@ was when the last watch ended.
 | **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
-| | | | |
-| ~~**A clone refusal quotes the engine's description of a function where Node's quotes V8's**~~ **Done in Phase 695** ([phase](docs/phases/695-structured-clone-function-description.md), [finding](docs/findings/695-structured-clone-function-description.md)) ([task](docs/tasks/670-a-clone-refusal-quotes-the-engine-s-description-of-a-function.md)) | | | |
-| | | | |
-| **A fetch network error rejects with the engine's own string, not a TypeError** ([task](docs/tasks/688-fetch-network-error-is-a-bare-string.md)) | `src/net/Fetch.cpp` | | |
-| | | | |
-| ~~**An informational response is treated as the final one, in fetch and sync XHR**~~ **Done in Phase 696** ([phase](docs/phases/696-informational-responses-precede-the-final-one.md)) ([task](docs/tasks/688-informational-responses-are-treated-as-final.md)) | | | |
 | | | | |
 | **The network fuzzer is not yet a make target or a sanitizer-run part** ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | `Makefile`, `.github/workflows/ci.yml` | | |

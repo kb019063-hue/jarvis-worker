@@ -4084,24 +4084,50 @@ JsValue JsInterpreter::eval_unary(const UnaryExpr* expr, const EnvPtr& env) {
                             continue;
                         }
                         if (JsEnvironment::Binding* own = e->find_own(name)) {
-                            if (own->is_deletable) {
+                            if (own->is_deletable ||
+                                (e == m_global_env.get() && m_global_env->is_configurable_binding(*own))) {
                                 e->remove_own(name);
+                                if (e == m_global_env.get()) m_global_object.delete_property(name);
                                 return JsValue::make_boolean(true);
                             }
                             return JsValue::make_boolean(false);
                         }
                     }
                 } else if (JsEnvironment::Binding* b = env->lookup(name)) {
+                    // A binding in a declarative scope is not a property: only
+                    // what a sloppy `eval` made there (`is_deletable`) may go.
+                    // The global environment is different — it is the Global
+                    // Environment Record, and the name is an own property of
+                    // the global object, so the question is the one §19.1.1.4
+                    // asks of that property: is it configurable? That is
+                    // `is_configurable_binding`, the same table the property
+                    // form uses. Reading `is_deletable` alone here made a bare
+                    // `delete JSON` answer `false` and keep the name while
+                    // `delete globalThis.JSON` answered `true` and removed it:
+                    // two spellings of one [[Delete]], disagreeing.
+                    JsEnvironment* owner = nullptr;
+                    for (JsEnvironment* e = env.get(); e; e = e->parent_raw()) {
+                        if (e->find_own(name)) { owner = e; break; }
+                    }
                     if (b->is_deletable) {
-                        for (JsEnvironment* e = env.get(); e; e = e->parent_raw()) {
-                            if (JsEnvironment::Binding* own = e->find_own(name)) {
-                                if (own == b) {
-                                    e->remove_own(name);
-                                    return JsValue::make_boolean(true);
-                                }
-                                break;
-                            }
+                        if (owner) {
+                            owner->remove_own(name);
+                            return JsValue::make_boolean(true);
                         }
+                    }
+                    // The global environment holds two kinds of name, and only
+                    // one of them is a property of the global object: a
+                    // top-level `let`/`const`/`class` is a declarative binding
+                    // that no delete can reach, and the table says so
+                    // (`is_lexical`), exactly as it does for the property form.
+                    if (owner && owner == m_global_env.get() &&
+                        m_global_env->is_configurable_binding(*b)) {
+                        owner->remove_own(name);
+                        // The property has to go with the binding, or the name
+                        // would still be found on the global object by
+                        // `typeof`, by a property read, and by the next script.
+                        m_global_object.delete_property(name);
+                        return JsValue::make_boolean(true);
                     }
                     return JsValue::make_boolean(false);
                 }

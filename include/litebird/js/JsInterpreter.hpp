@@ -278,6 +278,11 @@ public:
         // (which marks what a sloppy `eval` made), so it answered `false` and
         // `zz = 3` could not be deleted. A three-way table written as two
         // branches looks right from either side and is wrong from the third.
+        // A lexical binding is not a property of the global object at all
+        // (§9.1.1.4's separate Object and Declarative record), so nothing can
+        // make it configurable: `delete` on one answers `false` and leaves it,
+        // which is Node's answer to a top-level `let x = 1; delete x`.
+        if (binding.is_lexical) return false;
         return !binding.is_permanent;
     }
 

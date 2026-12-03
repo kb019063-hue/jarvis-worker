@@ -1598,9 +1598,8 @@ NUMBERED_DIRECTORIES = ("docs/phases", "docs/findings", "tests/suites", "docs/ta
 
 
 def unnumbered(number: int, added: list[str]) -> list[str]:
-    """The files a pull request adds in those directories that are called by
-    no number at all. (One called by another number is said by
-    `claim_problems`.)
+    """The files a pull request adds in those directories that are not called
+    by its own number: by no number at all, or by another one.
 
     The landing session takes no pull request that adds such a file
     (`takeable`, tools/watch/watch.sh: #393, 25 November 2026; docs/tasks/
@@ -1608,20 +1607,50 @@ def unnumbered(number: int, added: list[str]) -> list[str]:
     `docs/tasks/form-submission.md`. `merge 673` said nothing of it, the
     agent finished, and heard it from the landing session three minutes
     later, as the second thing it was sent back for. What the landing
-    session refuses, `claim N` and `merge N` say first."""
+    session refuses, `claim N` and `merge N` say first.
+
+    Another number, since the evening of that day. #694 added
+    `tests/suites/688-fetch-network-error-is-a-type-error.cpp`: its task's
+    file, which #688 had written, gave the suite that name. `claim_problems`
+    asks about a numbered file of the `Files:` line, and passes one whose
+    number `main` has a phase for, as a write-up or a suite of `main` that
+    is changed here: it does not ask whether `main` has the file. So
+    nothing here said NO to it. The agent finished at 17:41 and was sent
+    back for the name at 17:45; at 19:20 it pushed again, with what its
+    failed run had named mended and the name as it was, and of that head
+    `merge 694` said NO to nothing. It renamed the file at 19:30."""
     problems = []
     for name in added:
         directory = next((d for d in NUMBERED_DIRECTORIES if name.startswith(d + "/")), None)
         if directory is None:
             continue
         rest = name[len(directory) + 1:]
-        if re.match(r"\d+-", rest):
+        other = re.match(r"(\d+)-(.*)", rest)
+        if other and int(other.group(1)) == number:
+            continue
+        if other:
+            problems.append(f"`{name}` is added and is called by {other.group(1)}, which is not this pull request's number: "
+                            f"a file added there is `{directory}/{number}-...`, and the landing session takes no pull "
+                            f"request that adds another (`git mv {name} {directory}/{number}-{other.group(2)}`, and the "
+                            f"same wherever the name or that number is written for this file: its first line, the "
+                            f"`Files:` line of the pull request)")
             continue
         move = f" (`git mv {name} {directory}/{number}-{rest}`, and the same name wherever it is written)" if "/" not in rest else ""
         problems.append(f"`{name}` is added and is not called by this pull request's number: a file added there is "
                         f"`{directory}/{number}-a-few-words{os.path.splitext(rest)[1]}`, and the landing session takes "
                         f"no pull request that adds another{move}")
     return problems
+
+
+def not_said_twice(said: list[str], problems: list[str]) -> list[str]:
+    """`problems` (of `others_rows`) without what `said` (of `claim_problems`)
+    has said of the same file: `claim N` asks both, and a file of the
+    `Files:` line that is added under a number `main` does not have is known
+    to both."""
+    called = {found.group(1) for line in said
+              if (found := re.match(r"`([^`]+)` is called by \d+, and this pull request's number is ", line))}
+    return [problem for problem in problems
+            if not ((found := re.match(r"`([^`]+)` is added and is called by ", problem)) and found.group(1) in called)]
 
 
 def own_words(number: int) -> re.Pattern[str]:
@@ -1667,12 +1696,14 @@ def check_claim(number: int) -> int:
     for line in written_note(number, mine.get("agent")):
         print(line)
     at = main_commit()
+    said = []
     for blocking, problem in claim_problems(mine, claims, main, table=main_table(at), archive=main_table(at, ARCHIVE),
                                             retired=retired_names(main_table(at, RETIRED))):
         (report.no if blocking else report.note)(problem)
+        said.append(problem)
     for blocking, problem in staleness_problems(mine, at):
         (report.no if blocking else report.ok)(problem)
-    for problem in others_rows(number, mine.get("head") or "", at):
+    for problem in not_said_twice(said, others_rows(number, mine.get("head") or "", at)):
         report.no(problem)
     its = next(pr for pr in prs if pr["number"] == number)
     not_a_draft = draft_note(number, its["title"], bool(its.get("isDraft")))
@@ -3197,7 +3228,7 @@ def self_test() -> int:
           (False, None, None, ["src/a.cpp", "src/b.cpp"]), (True, 686, 686, ["src/a.cpp", "src/b.cpp"]),
           (False, None, None, ["src/a.cpp", "src/b.cpp"])]),
         ("a file added where every pull request adds its own is called by a number (#673)",
-         unnumbered(673, ["docs/tasks/form-submission.md", "docs/tasks/673-form-submission.md", "tests/suites/387-other.cpp",
+         unnumbered(673, ["docs/tasks/form-submission.md", "docs/tasks/673-form-submission.md",
                           "docs/phases/673-form-submission-navigation.md", "tests/suites/helpers/x.cpp", "tests/suites/form.cpp"]),
          ["`docs/tasks/form-submission.md` is added and is not called by this pull request's number: a file added there is "
           "`docs/tasks/673-a-few-words.md`, and the landing session takes no pull request that adds another (`git mv "
@@ -3207,6 +3238,26 @@ def self_test() -> int:
           "`tests/suites/form.cpp` is added and is not called by this pull request's number: a file added there is "
           "`tests/suites/673-a-few-words.cpp`, and the landing session takes no pull request that adds another (`git mv "
           "tests/suites/form.cpp tests/suites/673-form.cpp`, and the same name wherever it is written)"]),
+        ("...and by its own number, whether or not main has a phase of the other (#694)",
+         unnumbered(694, ["tests/suites/688-fetch-network-error-is-a-type-error.cpp", "tests/suites/694-x.cpp",
+                          "docs/findings/6940-x.md", "src/net/688-x.cpp"]),
+         ["`tests/suites/688-fetch-network-error-is-a-type-error.cpp` is added and is called by 688, which is not this pull "
+          "request's number: a file added there is `tests/suites/694-...`, and the landing session takes no pull request "
+          "that adds another (`git mv tests/suites/688-fetch-network-error-is-a-type-error.cpp "
+          "tests/suites/694-fetch-network-error-is-a-type-error.cpp`, and the same wherever the name or that number is "
+          "written for this file: its first line, the `Files:` line of the pull request)",
+          "`docs/findings/6940-x.md` is added and is called by 6940, which is not this pull request's number: a file added "
+          "there is `docs/findings/694-...`, and the landing session takes no pull request that adds another (`git mv "
+          "docs/findings/6940-x.md docs/findings/694-x.md`, and the same wherever the name or that number is written for "
+          "this file: its first line, the `Files:` line of the pull request)"]),
+        ("...which `claim N` says once of a file that its `Files:` line names under a number main does not have",
+         not_said_twice(["`docs/phases/387-a-number.md` is called by 387, and this pull request's number is 393: rename it "
+                         "(`docs/phases/393-...`)", "`src/a.cpp` is in #12 as well"],
+                        ["`docs/phases/387-a-number.md` is added and is called by 387, which is not this pull request's number: x",
+                         "`tests/suites/387-a-number.cpp` is added and is called by 387, which is not this pull request's number: x",
+                         "`src/a.cpp` is added and is called by nothing"]),
+         ["`tests/suites/387-a-number.cpp` is added and is called by 387, which is not this pull request's number: x",
+          "`src/a.cpp` is added and is called by nothing"]),
         ("...and that its line ends are written out as two characters, when they are (#673)",
          [lacking(claim_of({"number": 673, "title": "WIP: Form submission", "files": [], "body": body})) for body in (
              "Task: Form submission\\nFiles: src/js/DomFormBindings.cpp, AGENTS.md\\nPhase and finding: this pull request's number\\n\\nAgent: test",

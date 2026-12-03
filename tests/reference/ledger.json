@@ -72,7 +72,7 @@
     },
     "grid-auto-flow": {
       "boxes": 6,
-      "disagree": 6,
+      "disagree": 1,
       "max_dev": 102.0
     },
     "grid-tracks": {

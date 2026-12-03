@@ -5278,12 +5278,14 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
 
 const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bold, bool italic,
                                               bool* synthetic_oblique, uint32_t codepoint,
-                                              bool require_glyph, uint32_t variation_selector) const {
+                                              bool require_glyph, uint32_t variation_selector,
+                                              uint32_t combining_mark, uint32_t canonical_composite) const {
     if (synthetic_oblique) *synthetic_oblique = false;
     if (const auto chain = m_family_chains.find(family_id); chain != m_family_chains.end()) {
         for (int id : chain->second) {
             if (const auto* face = family_face(id, weight, bold, italic, synthetic_oblique,
-                                               codepoint, require_glyph, variation_selector)) return face;
+                                               codepoint, require_glyph, variation_selector,
+                                               combining_mark, canonical_composite)) return face;
         }
         return nullptr;
     }
@@ -5298,14 +5300,26 @@ const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bo
         const FaceEntry& entry = m_face_entries[index];
         if (entry.webfont != style.webfont || entry.italic != style.italic ||
             entry.weight_min != style.weight_min || entry.weight_max != style.weight_max) continue;
-        if (std::none_of(entry.unicode_ranges.begin(), entry.unicode_ranges.end(),
-                         [codepoint](const auto& r) { return codepoint >= r.first && codepoint <= r.second; })) continue;
+        const auto covers = [&entry](uint32_t cp) {
+            return std::any_of(entry.unicode_ranges.begin(), entry.unicode_ranges.end(),
+                               [cp](const auto& r) { return cp >= r.first && cp <= r.second; });
+        };
+        const bool literal_pair = combining_mark && covers(codepoint) && covers(combining_mark);
+        const bool composed_pair = combining_mark && canonical_composite && covers(canonical_composite);
+        // Range eligibility is known before fetching. Canonical equivalence
+        // can make a composite-only subset eligible even without the base.
+        if (combining_mark ? (!literal_pair && !composed_pair) : !covers(codepoint)) continue;
         const auto* face = load_family_entry(family_id, index);
         if (!face) continue;
-        // A non-default UVS can supply a base absent from the ordinary cmap.
-        // Default UVS lookup already checks that its nominal glyph exists.
-        if (variation_selector ? !face->variation_glyph_index(codepoint, variation_selector)
-                               : (require_glyph && !face->has_glyph(codepoint))) continue;
+        if (combining_mark) {
+            if (!(literal_pair && face->has_glyph(codepoint) && face->has_glyph(combining_mark)) &&
+                !(composed_pair && face->has_glyph(canonical_composite))) continue;
+        } else {
+            // A non-default UVS can supply a base absent from the ordinary cmap.
+            // Default UVS lookup already checks that its nominal glyph exists.
+            if (variation_selector ? !face->variation_glyph_index(codepoint, variation_selector)
+                                   : (require_glyph && !face->has_glyph(codepoint))) continue;
+        }
         if (synthetic_oblique) *synthetic_oblique = italic && !entry.italic;
         return face;
     }
@@ -5472,11 +5486,18 @@ const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, 
 }
 
 const TrueTypeFont* FontRenderer::installed_face(uint32_t codepoint, bool bold,
-                                                 uint32_t variation_selector) const {
+                                                 uint32_t variation_selector,
+                                                 uint32_t combining_mark,
+                                                 uint32_t canonical_composite) const {
     const TrueTypeFont* primary = (bold && m_bold.is_loaded())
                                       ? &m_bold
                                       : (m_regular.is_loaded() ? &m_regular : nullptr);
-    const auto supports = [codepoint, variation_selector](const TrueTypeFont& face) {
+    const auto supports = [codepoint, variation_selector, combining_mark,
+                           canonical_composite](const TrueTypeFont& face) {
+        if (combining_mark) {
+            return (face.has_glyph(codepoint) && face.has_glyph(combining_mark)) ||
+                   (canonical_composite && face.has_glyph(canonical_composite));
+        }
         return variation_selector ? face.variation_glyph_index(codepoint, variation_selector) != 0
                                   : face.has_glyph(codepoint);
     };
@@ -5499,7 +5520,7 @@ const TrueTypeFont* FontRenderer::installed_face(uint32_t codepoint, bool bold,
     }
     // A failed pair search must proceed to ordinary named/base matching,
     // rather than prematurely drawing the primary's nominal glyph.
-    return variation_selector ? nullptr : primary;
+    return (variation_selector || combining_mark) ? nullptr : primary;
 }
 
 std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int font_weight,
@@ -5645,6 +5666,21 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         }
     }
 
+    const auto ccc = [](uint32_t cp) -> uint8_t {
+        if (cp < 0x0300u) return 0;
+        using namespace unicode::tables;
+        const auto* r = std::lower_bound(kCccRanges, kCccRanges + kCccRangesCount,
+            cp, [](const CccRange& range, uint32_t c) { return range.hi < c; });
+        return r != kCccRanges + kCccRangesCount && r->lo <= cp ? r->ccc : 0;
+    };
+    const auto compose_pair = [](uint32_t base, uint32_t mark) -> uint32_t {
+        using namespace unicode::tables;
+        const uint64_t key = (uint64_t(base) << 21) | mark;
+        const auto* p = std::lower_bound(kComposePairs, kComposePairs + kComposePairsCount,
+            key, [](const ComposePair& pair, uint64_t k) { return pair.key < k; });
+        return p != kComposePairs + kComposePairsCount && p->key == key ? p->composite : 0;
+    };
+    std::size_t combining_pair_end = 0;
     for (std::size_t k = 0; k < cps.size(); ++k) {
         const uint32_t cp = cps[k];
         const uint32_t sc = scripts[k];
@@ -5652,13 +5688,37 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
 
         const TrueTypeFont* face = nullptr;
         bool shear = false;
+        if (k < combining_pair_end) {
+            face = cur_face;
+            shear = cur_shear;
+        } else if (k + 1 < cps.size() && ccc(cps[k + 1]) != 0 &&
+                   cp >= 0x20u && !is_default_ignorable(cp) && !is_grapheme_continuation(cp) &&
+                   ccc(cp) == 0 && scripts[k + 1] == sc &&
+                   (k == 0 || !is_join_control(cps[k - 1])) &&
+                   (k + 2 == cps.size() || (!is_grapheme_continuation(cps[k + 2]) &&
+                                            !is_join_control(cps[k + 2])))) {
+            // Bounded slice: an isolated base + one nonzero-CCC mark. Do not
+            // greedily match a prefix of a multi-mark/selector/joined cluster.
+            const int weight = std::clamp(font_weight, 1, 1000);
+            const uint32_t composite = compose_pair(cp, cps[k + 1]);
+            face = family_face(family_id, weight, weight >= 600, italic, &shear,
+                               cp, true, 0, cps[k + 1], composite);
+            if (!face) {
+                // CSS Fonts permits installed fallback for combining clusters.
+                // Use the same bounded pair as named matching, before accepting
+                // a named/primary nominal base that would split off the mark.
+                face = installed_face(cp, weight >= 600, 0, cps[k + 1], composite);
+                if (face) shear = italic;
+            }
+            if (face) combining_pair_end = k + 2;
+        }
         // CSS Fonts cluster matching: try the whole base+selector in the
         // ordered named list before falling back to nominal base coverage.
         // Only FE0E/FE0F affect selection (font-variant-emoji); other selectors
         // still shape within the already selected face. Never rematch a
         // selector or join control as if it were an independent base.
         const uint32_t selector = k + 1 < cps.size() ? cps[k + 1] : 0;
-        if (!is_variation_selector(cp) && !is_join_control(cp) &&
+        if (!face && !is_variation_selector(cp) && !is_join_control(cp) &&
             (selector == 0xfe0e || selector == 0xfe0f)) {
             const int weight = std::clamp(font_weight, 1, 1000);
             face = family_face(family_id, weight, weight >= 600, italic, &shear,

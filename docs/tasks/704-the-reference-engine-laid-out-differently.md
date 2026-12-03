@@ -48,13 +48,14 @@ implicit rows leaves the container 6px tall — the gap alone — and its items 
 high. Explicit tracks are already right, which is why no test noticed.
 `grid-auto-flow` (6 boxes) reproduces it, and `make wpt` runs `css-grid`.
 
-## 3. A grid item that spans tracks is given the first track alone
+## 3. A grid item that spans tracks is given the first track alone — fixed in Phase 723
 
-`grid-column: 1 / span 2` across `100px 1fr 2fr` with `gap: 8px` is 100px wide
-in the engine and 202.656 in the reference: the span neither sums the tracks it
-crosses nor adds the gaps between them, and the item placed after it lands in
-the column the spanning item should have taken. `grid-tracks` (2 boxes) and
-`grid-auto-flow` (`#e`, `#c5`) carry it.
+**Done in Phase 723** ([`docs/phases/723-grid-span-takes-its-tracks.md`](docs/phases/723-grid-span-takes-its-tracks.md), finding 723): `grid-column` and `grid-row` (and their longhands) are applied, a `span N` on the end side counts its tracks, and auto placement skips the cells that items placed before it hold. `grid-tracks` and `grid-auto-flow` now record 0 disagreements. What is still open is listed in that phase.
+
+`grid-column: 1 / span 2` across `100px 1fr 2fr` with `gap: 8px` was 100px wide
+in the engine and 202.656 in the reference: the span neither summed the tracks it
+crossed nor added the gap between them, and the item placed after it landed in
+the column the spanning item should have taken.
 
 ## 4. The UA sheet gives a table no `border-spacing` — fixed in Phase 709
 

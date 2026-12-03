@@ -954,60 +954,60 @@
       ]
     },
     {
-      "name": "a_rounded_box_has_a_rounded_ring",
-      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.b { position: absolute; left: 30px; top: 30px; width: 40px; height: 40px; border-radius: 12px; outline: 6px solid #ff0000 }\n</style></head><body><div class=\"b\"></div></body></html>",
-      "assert": [
-        {
-          "kind": "pixel",
-          "x": 30,
-          "y": 30,
-          "colour": "#ff0000",
-          "describe": "the ring's straight run along the top is painted (the box's own top edge, six pixels outside it)"
-        },
-        {
-          "kind": "pixel",
-          "x": 50,
-          "y": 27,
-          "colour": "#ff0000",
-          "describe": "and the middle of the band above it"
-        },
-        {
-          "kind": "not-colour",
-          "x": 25,
-          "y": 25,
-          "colour": "#ff0000",
-          "describe": "the ring's square corner is not: its outer curve is the box radius grown by the ring, so the corner pixel is outside it"
-        },
-        {
-          "kind": "not-colour",
-          "x": 26,
-          "y": 26,
-          "colour": "#ff0000",
-          "describe": "nor the next one in"
-        },
-        {
-          "kind": "pixel",
-          "x": 68,
-          "y": 68,
-          "colour": "#ff0000",
-          "describe": "the opposite diagonal of the band is painted"
-        },
-        {
-          "kind": "not-colour",
-          "x": 75,
-          "y": 75,
-          "colour": "#ff0000",
-          "describe": "and the far corner of the ring's rectangle is not"
-        },
-        {
-          "kind": "not-colour",
-          "x": 50,
-          "y": 50,
-          "colour": "#ff0000",
-          "describe": "the box's inside is not painted over: the ring takes no layout space"
-        }
-      ]
-    },
+          "name": "a_rounded_box_has_a_rounded_ring",
+          "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.b { position: absolute; left: 30px; top: 30px; width: 40px; height: 40px; border-radius: 12px; outline: 6px solid #ff0000 }\n</style></head><body><div class=\"b\"></div></body></html>",
+          "assert": [
+            {
+              "kind": "pixel",
+              "x": 30,
+              "y": 30,
+              "colour": "#ff0000",
+              "describe": "the ring's straight run along the top is painted (the box's own top edge, six pixels outside it)"
+            },
+            {
+              "kind": "pixel",
+              "x": 50,
+              "y": 27,
+              "colour": "#ff0000",
+              "describe": "and the middle of the band above it"
+            },
+            {
+              "kind": "not-colour",
+              "x": 25,
+              "y": 25,
+              "colour": "#ff0000",
+              "describe": "the ring's square corner is not: its outer curve is the box radius grown by the ring, so the corner pixel is outside it"
+            },
+            {
+              "kind": "not-colour",
+              "x": 26,
+              "y": 26,
+              "colour": "#ff0000",
+              "describe": "nor the next one in"
+            },
+            {
+              "kind": "pixel",
+              "x": 68,
+              "y": 68,
+              "colour": "#ff0000",
+              "describe": "the opposite diagonal of the band is painted"
+            },
+            {
+              "kind": "not-colour",
+              "x": 75,
+              "y": 75,
+              "colour": "#ff0000",
+              "describe": "and the far corner of the ring's rectangle is not"
+            },
+            {
+              "kind": "not-colour",
+              "x": 50,
+              "y": 50,
+              "colour": "#ff0000",
+              "describe": "the box's inside is not painted over: the ring takes no layout space"
+            }
+          ]
+      },
     {
       "name": "a_shaded_border_splits_its_tones_along_the_arc",
       "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.g { position: absolute; left: 30px; top: 30px; width: 40px; height: 40px; border-radius: 20px; border: 6px groove #ff0000 }\n.i { position: absolute; left: 110px; top: 30px; width: 40px; height: 40px; border-radius: 20px; border: 6px inset #ff0000 }\n</style></head><body><div class=\"g\"></div><div class=\"i\"></div></body></html>",
@@ -2053,7 +2053,7 @@
           "describe": "below the 80px table remains white"
         }
       ],
-      "note": "CSS 2.1 §17.5.1: each table cell paints its own background over its border box."
+      "note": "CSS 2.1 \u00a717.5.1: each table cell paints its own background over its border box."
     },
     {
       "name": "table_layers_cell_over_row_over_tbody_over_table",
@@ -2096,7 +2096,7 @@
           "describe": "second row opaque cell paints above tbody and table"
         }
       ],
-      "note": "CSS 2.1 §17.5.1 six-layer table background stack: cell > row > row-group (tbody) > column > column-group > table."
+      "note": "CSS 2.1 \u00a717.5.1 six-layer table background stack: cell > row > row-group (tbody) > column > column-group > table."
     },
     {
       "name": "table_colgroup_col_background_shows_through_transparent_cells",
@@ -2130,7 +2130,7 @@
           "describe": "transparent cell in an unstyled column exposes the red table background"
         }
       ],
-      "note": "CSS 2.1 §17.5.1: column backgrounds sit above the table background and below row/cell backgrounds."
+      "note": "CSS 2.1 \u00a717.5.1: column backgrounds sit above the table background and below row/cell backgrounds."
     },
     {
       "name": "table_border_spacing_exposes_table_background_between_cells",
@@ -2200,7 +2200,7 @@
           "describe": "right border-spacing gutter shows the table background"
         }
       ],
-      "note": "CSS 2.1 §17.6.1 separated borders model: border-spacing gutters around and between cells are filled with the table background."
+      "note": "CSS 2.1 \u00a717.6.1 separated borders model: border-spacing gutters around and between cells are filled with the table background."
     },
     {
       "name": "collapsed_table_wider_cell_border_wins_shared_edge",
@@ -2248,7 +2248,7 @@
           "describe": "nothing is painted below the row"
         }
       ],
-      "note": "CSS 2.1 §17.6.2.1: where adjacent collapsed cell borders conflict, the wider border wins and supplies the shared edge color."
+      "note": "CSS 2.1 \u00a717.6.2.1: where adjacent collapsed cell borders conflict, the wider border wins and supplies the shared edge color."
     },
     {
       "name": "table_cell_background_fills_row_height_of_taller_sibling",
@@ -2280,7 +2280,7 @@
           "describe": "below the 60px row remains white"
         }
       ],
-      "note": "CSS 2.1 §17.5.3: every cell in a row takes the full height of the row."
+      "note": "CSS 2.1 \u00a717.5.3: every cell in a row takes the full height of the row."
     },
     {
       "name": "table_cell_padding_and_border_paint_around_content",
@@ -2350,7 +2350,7 @@
           "describe": "40x20 content sits inside border + padding"
         }
       ],
-      "note": "CSS 2.1 §17.6.1: under box-sizing:content-box, cell border and padding wrap the content area and padding paints the cell background."
+      "note": "CSS 2.1 \u00a717.6.1: under box-sizing:content-box, cell border and padding wrap the content area and padding paints the cell background."
     },
     {
       "name": "table_colspan_cell_background_spans_two_columns",
@@ -2513,7 +2513,7 @@
           "describe": "right-aligned item sits at x=80..100"
         }
       ],
-      "note": "CSS 2.1 §16.2: text-align:center and text-align:right align inline-level boxes horizontally within their line box without depending on glyph metrics."
+      "note": "CSS 2.1 \u00a716.2: text-align:center and text-align:right align inline-level boxes horizontally within their line box without depending on glyph metrics."
     },
     {
       "name": "inline_line_height_expands_line_box_and_container_height",
@@ -2547,7 +2547,7 @@
           "describe": "below the 60px container remains white"
         }
       ],
-      "note": "CSS 2.1 §10.8: line-height:30px establishes two 30px-tall line boxes (60px total) even when the inline replaced elements are only 10px tall."
+      "note": "CSS 2.1 \u00a710.8: line-height:30px establishes two 30px-tall line boxes (60px total) even when the inline replaced elements are only 10px tall."
     },
     {
       "name": "inline_block_boxes_flow_horizontally_and_wrap",
@@ -2599,7 +2599,7 @@
           "describe": "rest of line 2 is blank"
         }
       ],
-      "note": "CSS 2.1 §9.2.4 and §9.4.2: inline-block generates an inline-level block container that flows horizontally on lines and wraps at the container width."
+      "note": "CSS 2.1 \u00a79.2.4 and \u00a79.4.2: inline-block generates an inline-level block container that flows horizontally on lines and wraps at the container width."
     },
     {
       "name": "inline_vertical_align_top_and_bottom_on_replaced_elements",
@@ -2651,7 +2651,7 @@
           "describe": "vertical-align:bottom places the 10px image at y=30..40"
         }
       ],
-      "note": "CSS 2.1 §10.8.1: vertical-align:top and vertical-align:bottom align boxes to the line box edges independently of font metrics."
+      "note": "CSS 2.1 \u00a710.8.1: vertical-align:top and vertical-align:bottom align boxes to the line box edges independently of font metrics."
     },
     {
       "name": "inline_white_space_pre_breaks_on_source_newlines",
@@ -2694,7 +2694,7 @@
           "describe": "rest of line 2 is blank"
         }
       ],
-      "note": "CSS 2.1 §16.6.1: under white-space:pre, source newlines are preserved as forced line breaks."
+      "note": "CSS 2.1 \u00a716.6.1: under white-space:pre, source newlines are preserved as forced line breaks."
     },
     {
       "name": "inline_span_horizontal_margin_and_padding_offset_child",
@@ -2728,7 +2728,7 @@
           "describe": "right of the image stays background"
         }
       ],
-      "note": "CSS 2.1 §8.3, §8.4, and §9.4.2: horizontal margin and padding on an inline box advance the inline cursor before its child content."
+      "note": "CSS 2.1 \u00a78.3, \u00a78.4, and \u00a79.4.2: horizontal margin and padding on an inline box advance the inline cursor before its child content."
     },
     {
       "name": "a_data_uri_avif_image_scales_to_its_box",
@@ -2819,7 +2819,7 @@
           "describe": "below the 40px canvas remains white"
         }
       ],
-      "note": "Khronos WebGL 1.0 §§2.2, 5.14.3: paired with canvas_2d_script_paints_canvas_green so the only variable under test is WebGL context creation and compositing."
+      "note": "Khronos WebGL 1.0 \u00a7\u00a72.2, 5.14.3: paired with canvas_2d_script_paints_canvas_green so the only variable under test is WebGL context creation and compositing."
     },
     {
       "name": "svg_shapes_paint_where_getbbox_says",
@@ -2862,7 +2862,7 @@
         }
       ]
     },
-    {
+{
       "name": "collapsed_table_cell_border_precedes_equal_row_border",
       "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}tr:first-child{border-bottom:4px solid #00ff00}td{width:40px;height:20px;padding:0}tr:first-child td{border-bottom:4px solid #ff0000}</style></head><body><table><tr><td></td></tr><tr><td></td></tr></table></body></html>",
       "assert": [
@@ -2916,7 +2916,8 @@
         }
       ],
       "note": "Width takes precedence before origin; this exact-pixel check also prevents either border from being painted as an extra band."
-    },
+    }
+,
     {
       "name": "bidi_rtl_reorders_inline_atomic_boxes",
       "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:60px;height:20px;direction:rtl;unicode-bidi:embed;font-size:0;line-height:20px;background:#eeeeee}.box{display:inline-block;width:10px;height:10px;vertical-align:top}.red{background:#ff0000}.green{background:#00ff00}.blue{background:#0000ff}</style></head><body><div class=\"line\"><i class=\"box red\"></i><i class=\"box green\"></i><i class=\"box blue\"></i></div></body></html>",
@@ -2967,7 +2968,7 @@
           "describe": "all three boxes fit on exactly one 20px line"
         }
       ],
-      "known_failure": "CSS 2.1 §9.2.2 and the Unicode Bidirectional Algorithm require inline atomic boxes in an RTL embedding to paint in visual order (blue, green, red from left to right); Litebird right-aligns them but leaves their logical order unchanged.",
+      "known_failure": "CSS 2.1 \u00a79.2.2 and the Unicode Bidirectional Algorithm require inline atomic boxes in an RTL embedding to paint in visual order (blue, green, red from left to right); Litebird right-aligns them but leaves their logical order unchanged.",
       "note": "Colored inline-blocks make visual run order exactly measurable without relying on font glyph shapes or system font metrics. The independent PNG reader checks the complete box positions with exact equality."
     }
   ]

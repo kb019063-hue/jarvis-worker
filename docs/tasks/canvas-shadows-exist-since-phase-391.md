@@ -10,7 +10,9 @@
 
 **Phase 620** ([notes](docs/phases/620-clip-shadows-after-drawing.md), [finding 620](docs/findings/620-shadow-source-was-clipped-too-soon.md)) defers the clip until captured shadows, filters, and source pixels are replayed, avoiding double clip coverage and allowing shadows from outside a clip to land inside.
 
-**Still open:** capture and blur buffers are canvas-sized, not bounding-box-sized; shapes outside the canvas cannot cast an offset shadow back inside; the seven text properties (`letterSpacing`, `wordSpacing`, `direction`, `fontKerning`, `fontStretch`, `fontVariantCaps`, `textRendering`) are still `undefined`.
+**Phase 676** ([notes](../phases/676-independent-offcanvas-shadow-oracle.md), [finding](../findings/676-independent-shadow-oracle.md)) adds an independent Skia comparison and in-canvas regression tests; it does not repair off-canvas capture. Phase 417 already added the seven text properties previously listed here as undefined.
+
+**Still open:** capture and blur buffers are canvas-sized, not bounding-box-sized; shapes outside the canvas cannot cast an offset shadow back inside.
 
 ## Files
 

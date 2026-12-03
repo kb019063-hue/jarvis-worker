@@ -20,7 +20,10 @@ var cases=[
  [0,0,4,4,8,0,1,1,0], [100000,3,4,4,-99990,0,1,1,0],
  [-8,3,4,4,5,0,1,1,0], [-8,3,4,4,10,0,0,1,0],
  [-8,3,4,4,10,0,0.5,1,0], [-8,3,4,4,10,0,1,1,2],
- [-3,3,7,4,5,0,0.5,0.5,2], [-8,-8,4,4,10,10,1,1,2]
+ [-3,3,7,4,5,0,0.5,0.5,2], [-8,-8,4,4,10,10,1,1,2],
+ [2,3,4,4,10,0,1,1,0], [12,3,4,4,-10,0,1,1,0],
+ [3,1,4,4,0,8,0.5,0.5,0], [2,3,4,4,10,0,1,1,1],
+ [2,3,4,4,10,0,0.5,1,2], [2,3,7,4,5,0,1,1,0]
 ];
 var out=[];
 for(var off=0;off<2;off++) for(var j=0;j<cases.length;j++){
@@ -77,8 +80,11 @@ def main():
     for i, (e, a) in enumerate(zip(expected, actual)):
         if e != a:
             bad += 1
-            diffs = [(n//4%20,n//4//20,n%4,x,y) for n,(x,y) in enumerate(zip(e,a)) if x != y]
-            print('case',i,'first channel differences',diffs[:5], 'count',len(diffs))
+            if len(e) == 1:
+                print('case', i, 'translated-blur equality: Skia', e[0], 'Litebird', a[0])
+            else:
+                diffs = [(n//4%20,n//4//20,n%4,x,y) for n,(x,y) in enumerate(zip(e,a)) if x != y]
+                print('case',i,'first channel differences',diffs[:5], 'count',len(diffs))
     print(f'{len(actual)-bad}/{len(actual)} pixel and translated-blur cases agree with Skia')
     return bool(bad)
 

@@ -1005,7 +1005,8 @@ private:
     /// "the family's italic is the one we got" both answer with a face.
     const TrueTypeFont* family_face(int family_id, int weight, bool bold, bool italic = false,
                                     bool* synthetic_oblique = nullptr,
-                                    uint32_t codepoint = 0x20, bool require_glyph = false) const;
+                                    uint32_t codepoint = 0x20, bool require_glyph = false,
+                                    uint32_t variation_selector = 0) const;
     const TrueTypeFont* load_family_entry(int family_id, std::size_t index) const;
 
     /// `glyph_advance_px` for a family already resolved, so that `measure_text`

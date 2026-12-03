@@ -5278,12 +5278,12 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
 
 const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bold, bool italic,
                                               bool* synthetic_oblique, uint32_t codepoint,
-                                              bool require_glyph) const {
+                                              bool require_glyph, uint32_t variation_selector) const {
     if (synthetic_oblique) *synthetic_oblique = false;
     if (const auto chain = m_family_chains.find(family_id); chain != m_family_chains.end()) {
         for (int id : chain->second) {
             if (const auto* face = family_face(id, weight, bold, italic, synthetic_oblique,
-                                               codepoint, require_glyph)) return face;
+                                               codepoint, require_glyph, variation_selector)) return face;
         }
         return nullptr;
     }
@@ -5301,7 +5301,11 @@ const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bo
         if (std::none_of(entry.unicode_ranges.begin(), entry.unicode_ranges.end(),
                          [codepoint](const auto& r) { return codepoint >= r.first && codepoint <= r.second; })) continue;
         const auto* face = load_family_entry(family_id, index);
-        if (!face || (require_glyph && !face->has_glyph(codepoint))) continue;
+        if (!face) continue;
+        // A non-default UVS can supply a base absent from the ordinary cmap.
+        // Default UVS lookup already checks that its nominal glyph exists.
+        if (variation_selector ? !face->variation_glyph_index(codepoint, variation_selector)
+                               : (require_glyph && !face->has_glyph(codepoint))) continue;
         if (synthetic_oblique) *synthetic_oblique = italic && !entry.italic;
         return face;
     }
@@ -5660,12 +5664,25 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
 
         const TrueTypeFont* face = nullptr;
         bool shear = false;
-        if (!runs.empty() && cur_face &&
+        // CSS Fonts cluster matching: try the whole base+selector in the
+        // ordered named list before falling back to nominal base coverage.
+        // Only FE0E/FE0F affect selection (font-variant-emoji); other selectors
+        // still shape within the already selected face. Never rematch a
+        // selector or join control as if it were an independent base.
+        const uint32_t selector = k + 1 < cps.size() ? cps[k + 1] : 0;
+        if (!is_variation_selector(cp) && !is_join_control(cp) &&
+            (selector == 0xfe0e || selector == 0xfe0f)) {
+            const int weight = std::clamp(font_weight, 1, 1000);
+            face = family_face(family_id, weight, weight >= 600, italic, &shear,
+                               cp, true, selector);
+        }
+        // A sequence-selected face overrides the legacy RTL run heuristic.
+        if (!face && !runs.empty() && cur_face &&
             (is_join_control(cp) || is_variation_selector(cp) ||
              (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;
-        } else {
+        } else if (!face) {
             face = face_for(cp, font_weight, family_id, italic, &shear);
         }
 

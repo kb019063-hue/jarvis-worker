@@ -1125,6 +1125,19 @@ why)
   n="${1:?why N}"
   fetch_pr "$n" || { echo "why: could not fetch #$n"; exit 9; }
   full="$(git rev-parse "origin/pr$n")"
+  # Under WIP: the first thing in its way is not the landing session's to
+  # move. On 3 December 2026, at 14:47 UTC, the landing session took the
+  # `WIP:` off #681, which had stood whole for ten hours, and made it ready:
+  # this had said "takes #681 at 37a9459: green", and `merge 681` had named
+  # the command for the title, which is written for its agent. The rule is
+  # that nobody else takes the `WIP:` off (docs/rules/gone-wrong-claims.md,
+  # "Work that was whole, and called work in progress"); the list had said
+  # so too, 270 characters into a line that was read cut at 140. Put back
+  # three minutes later, with nothing taken. Its agent called it finished
+  # itself a minute after that, when the person had continued its chat.
+  case "$(timeout 30 gh pr view "$n" --json title --jq .title 2> /dev/null)" in
+    WIP*) echo "#$n is under WIP: its agent's to call finished, whatever is in it, and nobody else takes the WIP: off. What follows is for a line to its agent, or for the person: when it looks whole, a Continue in its chat may land it" ;;
+  esac
   if takeable "$n" "$full"; then echo "the landing session takes #$n at ${full:0:7}: $WHY"
   else echo "the landing session does not take #$n at ${full:0:7}: $WHY"; fi
   said="$(timeout 150 python3 "${CHECK_PR:-tools/ci/check_pr.py}" merge "$n" 2>&1)"

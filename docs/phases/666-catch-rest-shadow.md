@@ -35,6 +35,11 @@ prior statements, and other TDZ-sensitive patterns remain refused.
   shadows and control flow, custom iterator exhaustion, next/done/value errors,
   outer iterator cleanup, GC during accumulation, the 255/256 element boundary
   and retained guard refusals.
+- Focused `make -j2 asan-suite SUITE=tests/suites/666-catch-rest-shadow.cpp`
+  passes ASan/UBSan. General, JS, DOM, URL and XML conformance, WPT, and
+  tree/XML differential checks pass. WPT has 9570/9824 passing with 254 listed
+  failures; XML checks 4000 differential documents and 3000 round trips with
+  no unexpected differences.
 
 ## Still open
 

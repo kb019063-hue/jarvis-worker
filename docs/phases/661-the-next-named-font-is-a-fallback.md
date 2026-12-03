@@ -111,10 +111,32 @@ direct installed-family check failed; the generator now sets/readbacks both
 name forms. This was a test-data error, not worked around in the registry.
 The suite was rebuilt after the seeded probes were added, then the full
 plain regression repeated successfully. No production code changed after
-`e8291f5`. Canonical sanitizer, browser/differential/render regression,
-isolated fuzz and controlled cost remain pending; plain green alone is not
-those gates having passed. Full local `make asan`, `make asan-unit` and `make deep` are
-prohibited; full sanitizer/deep CI remains required before landing.
+`e8291f5`. Seeded probes were varied further in `9a0b6f3` (same 316 checks).
+The canonical pushed own-suite ASan/UBSan target passes all **316 checks**
+with no sanitizer report. The final current-seed plain repeat and browser /
+differential / pixel gates also completed on that same engine:
+
+| Gate | Result |
+| --- | --- |
+| `make suite SUITE=tests/suites/661-font-family-list-fallback.cpp` | **316** checks alone |
+| `make -j1 test` | **683/683** engine suites; **114/114** cross-origin checks |
+| `make conformance` | **1,973/1,973** |
+| `make js-conformance` | **1,153/1,158**, unchanged floor; 0 crashes/timeouts |
+| `make dom-conformance` | **678/678** |
+| `make url-conformance` | **1,188/1,188** |
+| `make xml-conformance` | **1,718/1,718**, 261 canonical forms |
+| `make wpt` | **9,570/9,824**, 254 listed failures, **0 unlisted** |
+| `make diff-trees` | **6,000/6,000** equal corrected parse5 in four modes |
+| `make diff-xml` | 4,000 documents, **0 differences** on oracle agreement; **3,000/3,000** round trips |
+| `python3 tools/conformance/render_check.py --binary build/litebird` | **73/74**, one recorded AVIF failure, 74 accounted for |
+| `python3 tools/conformance/diff_render.py --before build/litebird-before-661 --after build/litebird` | **74 pages, 0 pixel differences**, tolerance 0 |
+| `python3 tests/font/661-check-list-render.py --binary build/litebird` | **12/12**, final fixtures; same-script saved base **1/12** |
+
+Logs are ignored `build/661-gate-*.log`, `661-suite-current.log`,
+`661-asan-suite.log` and `661-render-*.log`. Isolated fuzz and controlled
+cost measurements remain pending. Full local `make asan`, `make asan-unit`
+and `make deep` are prohibited; full sanitizer/deep CI remains required
+before landing.
 Generated binaries/dependencies/logs stay under ignored build paths. No
 scoreboard expectations, floors, metrics or README suite count are changed.
 

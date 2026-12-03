@@ -383,13 +383,15 @@ void setup_form_data(Iface& I) {
 // the string "[object FormData]" with no Content-Type parameter.
 // ---------------------------------------------------------------------------
 
-// name and filename are percent-encoded before they are quoted into
-// Content-Disposition: the percent sign first, then the characters that
-// could end the quoted-string, and the CR/LF that could end the line.
+// JsString's UTF-8 view is WTF-8 and can retain lone UTF-16 surrogates.
+// Multipart headers are encoded from Unicode scalar values, so make the input
+// well-formed first (joining pairs and replacing lone halves with U+FFFD).
+// Percent-encode percent first, then the quoted-string delimiter and CR/LF.
 std::string multipart_encode_name(const std::string& raw) {
+    const std::string scalar_utf8 = JsString(raw).to_well_formed().str();
     std::string out;
-    out.reserve(raw.size());
-    for (const unsigned char c : raw) {
+    out.reserve(scalar_utf8.size());
+    for (const unsigned char c : scalar_utf8) {
         switch (c) {
             case '%': out += "%25"; break;
             case '"': out += "%22"; break;

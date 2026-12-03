@@ -75,9 +75,10 @@ bool typed_array_write(const JsValue& view, const uint8_t* bytes, std::size_t co
 /// `kind` is 0 for none, 1 for an `ArrayBuffer`, 2 for a typed-array view and
 /// 3 for a `DataView`. `element_type` is the view's index into
 /// `%TypedArray%`'s constructors (0 is Int8, 1 Uint8 … 7 Float64), and
-/// `byte_offset`/`byte_length`/`length_tracking` are the view's window. A
-/// detached buffer answers false: there are no bytes to copy, and the
-/// standard's structured clone throws for one.
+/// `byte_offset`/`byte_length`/`length_tracking` are the view's window.
+/// `resizable` and `max_byte_length` describe the buffer itself or a view's
+/// native backing buffer. A detached buffer or out-of-bounds view answers
+/// false: there are no valid bytes/slots to clone.
 struct BufferViewInfo {
     int kind{0};
     int element_type{0};

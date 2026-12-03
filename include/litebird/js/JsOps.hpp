@@ -340,8 +340,9 @@ bool js_symbol_from_key(const std::string& key, JsValue& out);
 // 252): ECMAScript primitives (except symbols), ordinary objects, arrays, the
 // keyed collections, `RegExp`, `Date`, the eight error kinds, `DOMException`,
 // `ArrayBuffer` and the views over one. Repeated references and cycles are
-// represented by node indexes; two views over one buffer point at the one
-// buffer node, so a message keeps the graph's shape. Host/exotic objects,
+// represented by node indexes; a buffer node records fixed/resizable metadata,
+// and views point at the one buffer node with their fixed/length-tracking
+// geometry intact, so a message keeps the graph's shape. Host/exotic objects,
 // functions, symbols, and transferables are deliberately rejected by the
 // writer rather than being JSON-coerced.
 struct JsStructuredClone {

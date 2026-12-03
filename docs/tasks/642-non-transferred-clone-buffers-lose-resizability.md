@@ -1,47 +1,39 @@
 # Non-transferred structuredClone buffers lose resizability
 
-**Still open:** the same-agent byte-copy branch of `structured_clone`
-constructs an ArrayBuffer from bytes alone, fixing its size and dropping the
-source's resizable/maxByteLength slots. The neutral message-packet copy path
-needs an independent audit too; this task does not assert its correctness.
-Phase 642 repairs transfer-listed buffers, not this independent copy path.
+**Done in Phase 659 (finding 659).** The same-agent byte-copy branch made every
+ArrayBuffer fixed from its bytes, dropping a resizable source's `resizable` and
+`maxByteLength` slots. The neutral message-packet writer/reader had the same
+bytes-only defect. Node v22.22.3 reports `true/12/4` for a cloned 4-byte buffer
+with max 12; the base engine reported `false/4/4`.
 
-Node v22.22.3 versus both base `530f1f3` and Phase 642's fixed engine:
+Phase 659 preserves those native buffer slots in same-agent copies and neutral
+packets, as well as bytes, aliases, fixed/length-tracking typed-array and
+DataView windows, and view backing identity. It avoids author constructors and
+shadowed `.buffer` reads. Serialization snapshots buffer bytes/metadata at the
+buffer's graph turn: earlier getter changes are included; later ones are not.
+Detached buffers and out-of-bounds views remain clone errors.
 
-```js
-var b = new ArrayBuffer(4, {maxByteLength: 12});
-var v = new Uint8Array(b);
-new Uint8Array(b)[0] = 7;
-var c = structuredClone([b, v]);
-console.log(c[0].resizable + '/' + c[0].maxByteLength + '/' +
-            c[0].byteLength + '/' + (c[1].buffer === c[0]));
-// Node: true/12/4/true. Both engine versions: false/4/4/true.
-```
-
-The pinned HTML algorithm has distinct ArrayBuffer and ResizableArrayBuffer
-records and restores [[ArrayBufferMaxByteLength]] for the latter. Do not fix
-only the exposed getter: preserve resize behavior, bytes, fixed versus auto
-view slots, native backing-buffer identity and graph aliases. Audit copy
-snapshot timing when later getters resize or mutate the source, failures
-from detached/out-of-bounds views, and buffer/view subclasses/prototype hooks.
+The standalone 13-check suite agrees with Node; its MessageChannel round-trip
+also verifies packet resizability and view aliases. Plain and canonical
+ASan/UBSan suite runs pass. Other packet transfer-list semantics are not
+claimed fixed.
 
 ## Files
 
-`src/js/BuiltinsObject.cpp` (byte-copy branch),
-`src/js/TypedArray.cpp`, `include/litebird/js/TypedArray.hpp`;
-`src/js/JsOps.cpp` and its clone packet declarations if the independent
-message-path audit demonstrates the same defect.
+`src/js/BuiltinsObject.cpp`, `src/js/TypedArray.cpp`,
+`include/litebird/js/TypedArray.hpp`, `src/js/JsOps.cpp`,
+`include/litebird/js/JsOps.hpp`,
+`tests/suites/659-non-transferred-clone-buffer-resizability.cpp`.
 
 ## Described in
 
-[Phase 642](../phases/642-structured-clone-delayed-transfers.md),
-[finding 642](../findings/642-transfers-detached-before-the-graph-was-safe.md),
-WHATWG HTML StructuredSerializeInternal / StructuredDeserialize at
-`30f7046075a1c19999caef3a52388f64d96acad7`.
+[Phase 659](../phases/659-non-transferred-clone-buffers-preserve-resizability.md),
+[finding 659](../findings/659-resizable-buffer-copy-lost-resize-slots.md),
+WHATWG HTML `StructuredSerializeInternal` / `StructuredDeserialize`, pinned
+at `30f7046075a1c19999caef3a52388f64d96acad7`.
 
 ## Note
 
-Keep this separate from completed transfer detachment ordering. Use both
-independent Node probes and a pinned standard; Node 22 has known differences
-in transfer/late-resize cases, explicitly listed in Phase 642. Restore slots
-without author-visible constructor or backing-buffer property reads.
+This is the non-transferred copy defect. Phase 642 owns same-agent transfer
+ordering; this task does not claim to close the rest of the message-packet
+transfer-list or unsupported transferable work.

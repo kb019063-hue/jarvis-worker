@@ -638,7 +638,7 @@ was when the last watch ended.
 | | | | |
 | **`structuredClone` keeps the type of what it copies since Phase 252** ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
 | | | | |
-| **Non-transferred structuredClone buffers lose resizability** ([task](docs/tasks/642-non-transferred-clone-buffers-lose-resizability.md)) | | | |
+| ~~**Non-transferred structuredClone buffers lose resizability**~~ **Done in Phase 659** ([phase](docs/phases/659-non-transferred-clone-buffers-preserve-resizability.md), [finding](docs/findings/659-resizable-buffer-copy-lost-resize-slots.md)) ([task](docs/tasks/642-non-transferred-clone-buffers-lose-resizability.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |

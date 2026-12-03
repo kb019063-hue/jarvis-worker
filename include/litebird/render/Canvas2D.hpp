@@ -406,32 +406,53 @@ private:
     int m_capture_depth{0};
     std::vector<uint32_t> m_captured_pixels;
     std::vector<uint8_t> m_captured_coverage;
-    /// Pixels the primitive drew **outside** the canvas while a shadow capture
-    /// was alive (Phase 677): a shape wholly or partly off-canvas is still the
-    /// source of a shadow that its offset can carry back inside — however far
-    /// away it was drawn — so a capture with a visible shadow keeps what the
-    /// painters enumerated beyond the bitmap instead of dropping it at the
-    /// canvas edge. Only the pixel's alpha survives — the blur source is alpha
-    /// alone (the shadow's colour is `shadow_color`'s, Phase 557) — composited
-    /// source-over when two shapes paint the same off-canvas pixel, exactly as
-    /// `set_pixel_safe` would have composited them on the bitmap. Filters
-    /// replay from the canvas-sized buffer above and read none of this. Keyed
-    /// by the exact (y, x) pair: a shadow's source may sit anywhere the
-    /// primitive's coordinates reach, so the key must not truncate.
+    /// Pixels the primitive drew **outside** the canvas while a capture was
+    /// alive (Phases 677 and 693): a shape wholly or partly off-canvas is
+    /// still the source of a shadow its offset can carry back inside, and of
+    /// filter output its blur or `drop-shadow` can carry back inside — however
+    /// far away it was drawn — so a capture keeps what the painters enumerated
+    /// beyond the bitmap instead of dropping it at the canvas edge. The whole
+    /// folded pixel survives (the shadow's blur consumes its alpha — the
+    /// shadow's colour is `shadow_color`'s, Phase 557 — and a filter consumes
+    /// its colour). Overwritten on re-record, exactly as the on-canvas capture
+    /// branch overwrites. Keyed by the exact (y, x) pair: a source may sit
+    /// anywhere the primitive's coordinates reach, so the key must not
+    /// truncate.
     struct CapturedOffPixel {
         long long x;
         long long y;
-        uint8_t alpha;
+        uint32_t pixel;
     };
     std::map<std::pair<long long, long long>, CapturedOffPixel> m_captured_off_pixels;
     /// Records one primitive pixel that landed outside the bitmap: folds the
-    /// paint alpha, the coverage and the global alpha into the pixel's alpha
-    /// (as `set_pixel_safe` does on-canvas), composites it over any earlier
-    /// record for the same pixel, and extends the capture's bounding box.
-    /// Pixels outside the shadow-relevant region are refused — their shadow
-    /// can never reach the bitmap — which is what keeps the store bounded. A
-    /// no-op outside a live shadow capture.
+    /// paint alpha, the coverage and the global alpha into the pixel exactly
+    /// as `set_pixel_safe`'s capture branch does on-canvas, and extends the
+    /// capture's bounding box. Pixels outside every source band are refused —
+    /// neither a shadow nor a filter can carry them back to the bitmap —
+    /// which is what keeps the store bounded. A no-op outside a live capture.
     void record_captured_off_pixel(long long x, long long y, const Color& c, uint8_t coverage);
+    /// One band of *source* pixels that a capture still needs beyond the
+    /// bitmap: a shadow's blur, or a filter function's blur or `drop-shadow`,
+    /// can carry a pixel in the band back onto the bitmap. Half-open; the
+    /// product of the x-interval and the y-interval.
+    struct SourceBand {
+        long long x_lo, x_hi, y_lo, y_hi;
+    };
+    /// The source bands of the live capture (Phase 693): the shadow-relevant
+    /// band (Phase 677, true offsets, canvas + 2 * reach wide wherever the
+    /// offset puts it) when the shadow is visible, plus one band per filter
+    /// function that reads neighbours — `blur`, whose band sits at the canvas
+    /// expanded by its kernel's radius, and `drop-shadow`, whose band sits
+    /// where its true offset puts it. Per-pixel functions and an absent shadow
+    /// contribute nothing. Empty when nothing reads neighbours.
+    void capture_source_bands(std::vector<SourceBand>& out) const;
+    /// The walk intervals of one axis for a capture: the canvas — every
+    /// on-canvas pixel paints or is captured whatever the shadow and filter
+    /// say — plus each source band's interval on that axis, sorted and merged.
+    /// A painter walks its geometry ∩ these intervals per axis, so it never
+    /// crosses the gap between the canvas and a distant band, which is neither
+    /// paintable nor a source.
+    void capture_axis_intervals(bool horizontal, std::vector<std::pair<long long, long long>>& out) const;
     /// The bounding box of every pixel the capture has taken, extended
     /// coordinates included (inclusive; empty while max < min). `paint_shadow`
     /// blurs exactly this box expanded by the blur's reach, instead of the

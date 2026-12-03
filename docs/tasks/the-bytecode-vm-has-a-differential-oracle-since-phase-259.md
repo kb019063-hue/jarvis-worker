@@ -78,6 +78,8 @@
 
 **Phase 666** ([phase](../phases/666-catch-rest-shadow.md), [finding](../findings/666-catch-rest-shadow.md)) allows a final single identifier rest target, optionally preceded by elisions, in Phase 634's guarded nested catch-array shadow. Existing iterator draining creates the array after exhaustion; other TDZ-sensitive patterns remain refused. Two refusals and 21 witnesses bring the oracle to **673 agree, 48 refuse**, with 11 new guards. `tests/suites/666-catch-rest-shadow.cpp` checks exhaustion, step failures, enclosing iterator cleanup, GC and catch control flow.
 
+**Phase 678** ([phase](../phases/678-const-catch-shadow.md), [finding](../findings/678-const-catch-shadow.md)) permits first-statement nested single-name `const` catch-array shadows under the same literal-source and switch guards as `let`, using Phase 650 checked local writes. Four no-longer-refused uncaught-write cases are tested directly through raw AST and VM, which throw TypeError like Node; the oracle uses caught equivalents because `eval` reports uncaught errors and returns undefined. With 24 new witnesses and 12 new guards the oracle has **697 agree, 56 refuse**. `tests/suites/678-const-catch-shadow.cpp` covers errors, slot reuse, control flow, iterators and GC.
+
 ## Files
 
 `src/js/BytecodeCompiler.cpp`, `include/litebird/js/BytecodeCompiler.hpp`, `tools/conformance/bytecode_probe.cpp`, `tools/conformance/verify_bytecode_agreement.py`, `tests/suites/259-bytecode-agrees-with-the-tree-walker.cpp`, `Makefile`, `src/js/VM.cpp`, `include/litebird/js/OpCode.hpp`, `tests/suites/273-the-vm-says-what-type.cpp`, `tests/suites/291-the-vm-switches-on-a-discriminant.cpp`, `tests/suites/384-the-vm-spreads-an-object.cpp`, `tests/suites/397-the-vm-calls-a-tagged-template.cpp`

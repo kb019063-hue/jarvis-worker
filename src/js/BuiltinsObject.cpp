@@ -1307,9 +1307,14 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         throw_data_clone(value.to_string().c_str());
     }
     if (!value.is_object_like()) return value;
-    if (value.is_function() || value.dom_node_value()) {
-        throw_data_clone(value.is_function() ? "a function" : "a host object");
+    if (value.is_function()) {
+        // V8's clone refusal names the function's source description, not a
+        // generic kind. JsValue::to_string() preserves the parser's source
+        // range for script functions without changing Function#toString.
+        const std::string description = value.to_string();
+        throw_data_clone(description.empty() ? "a function" : description.c_str());
     }
+    if (value.dom_node_value()) throw_data_clone("a host object");
     auto it = state.seen.find(value.identity());
     if (it != state.seen.end()) return it->second;
 

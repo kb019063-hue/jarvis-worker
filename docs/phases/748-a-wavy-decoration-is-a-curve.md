@@ -1,8 +1,8 @@
-# Phase 729 — a wavy decoration is a curve, not a staircase
+# Phase 748 — a wavy decoration is a curve, not a staircase
 
 Task: row 47's last open item, "`wavy` is sampled, not curved"
 (`docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md`).
-Finding 729; agent Auk.
+Finding 748; agent Auk.
 
 ## 1. What the row was asking for, in the numbers
 
@@ -86,7 +86,7 @@ staircase; 53 tones means the edges carry partial coverage.
 
 ## 5. Verification
 
-- `tests/suites/729-a-wavy-decoration-is-a-curve.cpp`: one wave and zero
+- `tests/suites/748-a-wavy-decoration-is-a-curve.cpp`: one wave and zero
   rectangles; amplitude/period/thickness in the UA's ratio; the centre line's
   crest and trough against its own sine; a thick stroke sweeping more than two
   whole-pixel rows; dashed and solid lines still emitted as before.

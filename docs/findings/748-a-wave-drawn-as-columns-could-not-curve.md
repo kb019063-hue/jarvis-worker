@@ -1,7 +1,7 @@
-# Finding 729 — a wave drawn as columns cannot curve
+# Finding 748 — a wave drawn as columns cannot curve
 
-Status: **resolved** for the `wavy` line. Phase 729,
-`docs/phases/729-a-wavy-decoration-is-a-curve.md`.
+Status: **resolved** for the `wavy` line. Phase 748,
+`docs/phases/748-a-wavy-decoration-is-a-curve.md`.
 
 ## The finding
 

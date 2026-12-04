@@ -305,7 +305,7 @@ static SnappedEdges snap_edges(const Rect& r) {
 /// The sampling has to be per-crest. An earlier version fixed the crest from
 /// the point's own column and sampled only around that one, which is right
 /// only where the point is nearly under the crest and wrong by a whole
-/// amplitude at the trough -- the line came out flat (Phase 729).
+/// amplitude at the trough -- the line came out flat (Phase 748).
 static float wave_centerline_distance(float px, float py, float x, float y, float amplitude,
                                       float period) {
     if (!(period > 0.0f) || !(amplitude > 0.0f)) return std::abs(py - y);

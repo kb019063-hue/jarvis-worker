@@ -1,6 +1,6 @@
 #include <set>
 
-// Phase 729, finding 729: a `text-decoration-style: wavy` line is a curve, not
+// Phase 748, finding 748: a `text-decoration-style: wavy` line is a curve, not
 // a staircase of one-pixel rectangles.
 //
 // The old painter walked a column of 1px `DrawRectCommand`s whose top edge was

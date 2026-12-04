@@ -89,7 +89,7 @@ TEST(text_decoration_style_colour_and_thickness_reach_the_painter) {
         assert(std::fabs(dots[0].border_radius - t * 0.5f) < 0.01f);
         assert(std::fabs((dots[1].rect.x - dots[0].rect.x) - 2.0f * t) < 0.01f);
 
-        // wavy: one `DrawWaveCommand` and no rectangles at all. Until Phase 729
+        // wavy: one `DrawWaveCommand` and no rectangles at all. Until Phase 748
         // this was a column of one-pixel rects; the rasterizer strokes the sine
         // itself now, so what is asserted is the geometry it is handed.
         assert(paint("text-decoration:underline wavy").rects.empty());
@@ -141,7 +141,7 @@ TEST(text_decoration_style_colour_and_thickness_reach_the_painter) {
     // --- the shorthand -----------------------------------------------------
     {
         // Its parts come in any order, and set all three longhands. `wavy` is a
-        // `DrawWaveCommand` since Phase 729, so the colour and thickness are
+        // `DrawWaveCommand` since Phase 748, so the colour and thickness are
         // read from the wave.
         const auto both = waves_of("color:green;text-decoration:underline wavy red 4px");
         assert(both.size() == 1);

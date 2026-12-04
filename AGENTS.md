@@ -626,6 +626,8 @@ was when the last watch ended.
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
+| **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
+| | | | |
 | ~~**Two selector gaps the differential recorded and did not fix**~~ **Done in Phase 735** ([phase](docs/phases/735-lang-matches-and-html-attribute-values-fold-case.md), [finding](docs/findings/735-the-nearest-language-and-the-forty-six-names.md)) ([task](docs/tasks/733-two-selector-gaps-the-differential-recorded-and-did-not-fix.md)) | | | |
 | | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, and a grid span since Phases 723 and 739; named grid lines, implicit grid columns and explicit empty rows remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |

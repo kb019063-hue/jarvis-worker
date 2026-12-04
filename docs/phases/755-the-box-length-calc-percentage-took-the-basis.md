@@ -128,11 +128,12 @@ survives the cascade and is resolved where the containing block is named.
   reverted and nothing else touched, the new suite fails at its first
   assertion (`302` comes back as the viewport's share), which is the proof
   that the suite is testing the change and not the tree.
-- **`make -j2 test`: all 779 engine test suites pass** (778 on `main` and this
+- **`make -j2 test`: all 780 engine test suites pass** (779 on `main` and this
   one; the count is the landing session's to publish), and the cross-origin
-  suite's 114 checks pass with 0 failures. `main` has moved twice under this
-  branch — 61 commits by the last count, five of them new phases in the same
-  three files — and the merge is clean and the suites still pass on it.
+  suite's 114 checks pass with 0 failures. `main` has moved under this branch
+  three times — most recently by four commits for Phase 767, and before that by
+  61, five of them new phases in the same three source files — and every merge
+  was clean and the suites passed on it each time.
 - **`make diff-selectors`: 3160 selectors asked against jsdom 31.0.0 (nwsapi)
   and Blink — 3160 selectors, 12640 answers graded: 3160 agree, 0 disagree**,
   0 cases refused and 0 left ungraded because the references differ among
@@ -144,6 +145,11 @@ survives the cascade and is resolved where the containing block is named.
 - **The four local gates** — `check_docs.py`, `check_rows.py`,
   `check_numbers.py`, `check_suites.py` — all 0 failures, and
   `check_pr.py claim 755`.
+- **This suite alone in the sanitizer build** — `make -j2 asan-suite
+  SUITE=tests/suites/755-calc-percentage-basis.cpp` passes, on the merged tree
+  as well as before the merge. It is the one part of the sanitizer build an
+  agent runs; `make asan` and `make asan-unit` are CI's, because a sandbox has
+  not the memory for them.
 
 ## 5. What is still open
 

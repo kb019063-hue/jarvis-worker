@@ -61,12 +61,26 @@ TEST(the_bytecode_vm_binds_a_catch_array) {
     agree("var s=\"\",it={};it[Symbol.iterator]=function(){return {next:function(){s+=\"n\";return {value:null,done:false}},return:function(){s+=\"r\";throw \"C\"}}};try{try{throw it}catch([[a]]){s+=\"b\"}}catch(e){s+=e.name}String(s)", "nrTypeError");
     // inner next failure closes only outer cursor.
     agree("var s=\"\",i={};i[Symbol.iterator]=function(){return {next:function(){s+=\"n\";throw \"E\"},return:function(){s+=\"i\";return {}}}};var o={};o[Symbol.iterator]=function(){return {next:function(){s+=\"N\";return {value:i,done:false}},return:function(){s+=\"o\";return {}}}};try{try{throw o}catch([[x]]){s+=\"b\"}}catch(e){s+=e}String(s)", "NnoE");
-    // Defaults, object patterns and closures remain refused.
+    // A destructuring catch parameter clashing with a binding of the same name in
+    // its body is a SyntaxError before any compiler sees it (Phase 747), so these
+    // are refused for that reason rather than by the bytecode compiler.
     for (const char* source : {
-        "var x=1;try{throw [2]}catch([x]){eval(\"x\")}",
         "try{throw [1,2]}catch([a,a]){a}",
         "try{throw [1]}catch([a]){let a=3;a}",
         "try{throw [1]}catch([a]){var a=3;a}",
+    }) {
+        TestPage page;
+        bool refused = false;
+        try { page.js.eval_bytecode(source); }
+        catch (const std::exception& e) {
+            refused = std::string(e.what()).find("Identifier 'a' has already been declared") !=
+                      std::string::npos;
+        }
+        assert(refused);
+    }
+    // Defaults, object patterns and closures remain refused.
+    for (const char* source : {
+        "var x=1;try{throw [2]}catch([x]){eval(\"x\")}",
         "try{throw []}catch([a=1]){a}",
         "try{throw [[]]}catch([[a=1]]){a}",
         "try{throw {a:1}}catch({a}){a}",

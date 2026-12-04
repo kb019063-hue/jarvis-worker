@@ -640,7 +640,7 @@ was when the last watch ended.
 | | | | |
 | **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
 | | | | |
-| **A column rule's width is zeroed by a style of `none`, where both references keep it** ([task](docs/tasks/781-a-column-rule-width-is-zeroed-by-a-style-of-none.md)) | | | |
+| ~~**A column rule's width is zeroed by a style of `none`, where both references keep it**~~ **Done in Phase 790** ([phase](docs/phases/790-a-column-rules-width-is-not-zeroed-by-its-style.md), [finding](docs/findings/790-the-zero-was-hiding-a-property-with-no-grammar.md)) ([task](docs/tasks/781-a-column-rule-width-is-zeroed-by-a-style-of-none.md)) | | | |
 | | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |

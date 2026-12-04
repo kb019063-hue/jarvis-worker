@@ -364,16 +364,41 @@ std::string js_number_to_string_radix(double value, int radix) {
 
 namespace {
 
+/// §12.2 `WhiteSpace`: TAB, VT, FF, SP, NBSP, ZWNBSP, and every code point in
+/// Unicode's `Zs` category. `Zs` is U+0020, U+00A0, U+1680, U+2000–U+200A,
+/// U+202F, U+205F and U+3000, and `WhiteSpace` adds U+0009–U+000D, U+FEFF.
+///
+/// This is the fourth copy of that table in the engine, and the only one that
+/// had gone stale: `JsLexer.cpp`'s `is_unicode_whitespace` and
+/// `BuiltinsString.cpp`'s `is_space_unit` decode by code point and always had
+/// U+1680 and U+205F, and `BuiltinsNumber.cpp`'s literal reader spells the
+/// three "remaining" sequences out with a comment. This copy decodes UTF-8 by
+/// byte prefix, and the two code points that share no prefix with anything in
+/// U+2000's block — OGHAM SPACE MARK (E1 9A 80) and MEDIUM MATHEMATICAL SPACE
+/// (E2 81 9F) — were left out, so `Number("\u1680")` was NaN and
+/// `Number("12\u205F")` with it. `StringToNumber` is what `Number(x)`, `+x`,
+/// the relational operators and `==` all go through, so the damage was not
+/// confined to one builtin.
 bool is_js_space(std::string_view s, size_t i, size_t& width) {
     unsigned char c = static_cast<unsigned char>(s[i]);
     if (c == ' ' || (c >= 0x09 && c <= 0x0D)) { width = 1; return true; }
     if (c == 0xC2 && i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0xA0) { width = 2; return true; }
     if (c == 0xEF && i + 2 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0xBB &&
         static_cast<unsigned char>(s[i + 2]) == 0xBF) { width = 3; return true; }
-    if (c == 0xE2 && i + 2 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0x80) {
-        unsigned char d = static_cast<unsigned char>(s[i + 2]);
-        if ((d >= 0x80 && d <= 0x8A) || d == 0xA8 || d == 0xA9 || d == 0xAF) { width = 3; return true; }
+    if (c == 0xE2 && i + 2 < s.size()) {
+        const unsigned char b1 = static_cast<unsigned char>(s[i + 1]);
+        const unsigned char b2 = static_cast<unsigned char>(s[i + 2]);
+        // U+2000–U+200A (E2 80 80–8A), U+2028/U+2029 (E2 80 A8/A9), U+202F (E2 80 AF).
+        if (b1 == 0x80 && ((b2 >= 0x80 && b2 <= 0x8A) || b2 == 0xA8 || b2 == 0xA9 || b2 == 0xAF)) {
+            width = 3; return true;
+        }
+        // U+205F MEDIUM MATHEMATICAL SPACE (E2 81 9F).
+        if (b1 == 0x81 && b2 == 0x9F) { width = 3; return true; }
     }
+    // U+1680 OGHAM SPACE MARK (E1 9A 80).
+    if (c == 0xE1 && i + 2 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0x9A &&
+        static_cast<unsigned char>(s[i + 2]) == 0x80) { width = 3; return true; }
+    // U+3000 IDEOGRAPHIC SPACE (E3 80 80).
     if (c == 0xE3 && i + 2 < s.size() && static_cast<unsigned char>(s[i + 1]) == 0x80 &&
         static_cast<unsigned char>(s[i + 2]) == 0x80) { width = 3; return true; }
     return false;

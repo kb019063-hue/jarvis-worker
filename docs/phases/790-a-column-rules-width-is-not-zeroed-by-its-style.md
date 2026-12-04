@@ -102,16 +102,18 @@ for it.
 - **The probe pages.** After the fix the engine answers as both references for
   every `column-rule-width` value the four pages asked, but the ones under
   "What is still open" below.
-- **The gates**, on the tree of `f2a4934b` (the engine and the tests of this
-  pull request; only documents were added after it): `make test` — all 796
-  engine test suites, and the cross-origin suite's 114 checks with 0 failures;
+- **The gates**, on the merge with `main` (`999cdde9`, the tree this pull
+  request lands as): `make test` — all 798 engine test suites, and the
+  cross-origin suite's 114 checks with 0 failures;
   `make conformance` — DOM tree construction 1973/1973; `make js-conformance`
   — 1154/1158, everyday 90/90, 0 crashes and 0 timeouts; `make dom-conformance`
   — 678/678, everyday 68/68; `make url-conformance` — 1188/1188; `make wpt` —
   9570/9824 subtests in 190 files, 254 failing as listed; `make diff-trees` —
   1500/1500, 0 differ; `make reftests` — 502 pairs from 808 pages, 329 agree,
   173 disagree, 0 ungraded; `make security-websocket` — 66 checks, 0 failures.
-  Every one of them exits 0.
+  Every one of them exits 0. They were run first on the branch's own tree
+  (`f2a4934b`, the engine and the tests of this pull request), with the same
+  numbers and 796 suites.
 - **`make diff-selectors`**, which asks about no column rule and must not
   have moved, is the run Phase 781 recorded: 18/18 controls pass; 400 cases,
   3160 selectors and 794 pairs asked; 5542 questions, 5542 agree, 0 disagree;

@@ -16,11 +16,13 @@ read for each row it named that an item had reached, and never for a row past
 that. An empty explicit row therefore had no size and no gap. An empty grid
 returned early with its `height`, or 0, and never read the template.
 
-The origin is Phase 14, commit `9b2e609f`, which first added `layout_grid`. Both
-lines are in that commit: `size_t num_rows = std::max(size_t(1), max_placed_row);`,
-and the `if (in_flow.empty())` return that takes `style.height`. `git log -S` on
-those lines, after `git fetch --unshallow`, names only that commit. Nothing
-later changed the behavior.
+The origin is the first grid layout, commit `cb01285b`. It sized the rows as
+`(items + columns - 1) / columns`, which counts the items and not the template,
+and its empty-grid return took `style.height`. Phase 14 (`9b2e609f`) changed the
+count to the rows the items were placed in, `num_rows = max(1, max_placed_row)`,
+and kept the defect. Phase 723 (`d743e94b`) rewrote the placement and left the
+count alone. Found with `git log -S` on the exact lines, after
+`git fetch --unshallow`.
 
 ## What changed
 

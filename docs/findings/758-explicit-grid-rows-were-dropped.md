@@ -12,12 +12,14 @@ explain; the span code was not the cause.
 
 ## Where it came from
 
-`LayoutBox::layout_grid`, since Phase 14 (commit `9b2e609f`). The grid's row count
-was taken from the rows the items were placed in, and the explicit template was
-read only for the rows an item had reached. An explicit row with no item in it
-had no size and no gap, and an empty grid returned its own `height` (or 0) before
-the template was read at all. Both lines are in `9b2e609f`, and nothing after
-changed them, so the defect is as old as the grid.
+`LayoutBox::layout_grid`, from the first grid layout (commit `cb01285b`). The
+row count was taken from the items: `(items + columns - 1) / columns`, and later
+from the rows the items were placed in (Phase 14, `9b2e609f`). Either way the
+explicit template did not count, and it was read only for the rows an item had
+reached. An explicit row with no item in it had no size and no gap, and an empty
+grid returned its own `height` (or 0) before the template was read at all. Phase
+14 and Phase 723 changed the placement around the count and kept it, so the defect
+is as old as the grid.
 
 ## Why it survived
 

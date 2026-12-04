@@ -16109,8 +16109,8 @@ TEST(table_border_collapse_and_spacing) {
     assert(std::abs(sa->dimensions.border.left - 4.0f) < 0.01f);
     assert(std::abs(sb->dimensions.border.left - 4.0f) < 0.01f);
 
-    // Collapsed: neighbours share the border, so each cell only paints half.
-    // The visual line between A and B is still 4px (2 + 2), not 8px.
+    // Collapsed: internal neighbours share the border, so each cell paints
+    // half. At the table perimeter the lone cell paints the full centred edge.
     auto collapsed_root = build_doc(
         "<table id='ct' style='width: 200px; border-collapse: collapse'>"
         "  <tr><td id='ca' style='border: 4px solid #000'>A</td>"
@@ -16120,9 +16120,11 @@ TEST(table_border_collapse_and_spacing) {
     auto cb = find_box_by_id(collapsed_root, "cb");
     auto ct = find_box_by_id(collapsed_root, "ct");
     assert(ca && cb && ct);
-    assert(std::abs(ca->dimensions.border.left - 2.0f) < 0.01f);
+    assert(std::abs(ca->dimensions.border.left - 4.0f) < 0.01f);
     assert(std::abs(cb->dimensions.border.left - 2.0f) < 0.01f);
-    // The shared edge is the sum of the two halves.
+    assert(std::abs(ca->dimensions.border.right - 2.0f) < 0.01f);
+    assert(std::abs(cb->dimensions.border.right - 4.0f) < 0.01f);
+    // The internal shared edge remains the sum of its two halves.
     const float shared = ca->dimensions.border.right + cb->dimensions.border.left;
     assert(std::abs(shared - 4.0f) < 0.01f);
 

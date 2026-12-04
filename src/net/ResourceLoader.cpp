@@ -2762,6 +2762,18 @@ std::vector<HttpAuthChallengeInfo> auth_prompt_challenge_info(
     return offered;
 }
 
+std::vector<AuthChallenge> auth_challenges_for_realm(
+    const std::vector<AuthChallenge>& challenges, std::string_view selected_realm) {
+    std::vector<AuthChallenge> selected;
+    for (const AuthChallenge& challenge : challenges) {
+        const auto realm = challenge.params.find("realm");
+        const std::string_view value = realm == challenge.params.end()
+            ? std::string_view() : std::string_view(realm->second);
+        if (value == selected_realm) selected.push_back(challenge);
+    }
+    return selected;
+}
+
 bool auth_prompt_with_callback(const std::string& authority,
                                const std::vector<AuthChallenge>& challenges,
                                const ResourceLoader::AuthPromptCallback& callback,
@@ -3047,8 +3059,10 @@ void retry_http_407_if_authorized(
             ResourceLoader::set_proxy_credentials(proxy_authority, prompted_realm,
                                                   prompted_credentials.username,
                                                   prompted_credentials.password);
+            const std::vector<AuthChallenge> selected_challenges =
+                auth_challenges_for_realm(challenges, prompted_realm);
             have_proxy_authorization = auth_proxy_authorization_for(
-                challenges, proxy_authority, wire_method, digest_target, body,
+                selected_challenges, proxy_authority, wire_method, digest_target, body,
                 proxy_authorization, &attempted_realm, &attempted_scheme,
                 /*retrying_stale=*/false, &matched_authority);
             if (!have_proxy_authorization || !is_safe_header_value(proxy_authorization)) {
@@ -3263,8 +3277,10 @@ bool ResourceLoader::resolve_proxy_connect_407(
                                                   realm, prompted_credentials)) {
                 set_proxy_credentials(proxy_authority, realm, prompted_credentials.username,
                                       prompted_credentials.password);
+                const std::vector<AuthChallenge> selected_challenges =
+                    auth_challenges_for_realm(challenges, realm);
                 have_authorization = auth_proxy_authorization_for(
-                    challenges, proxy_authority, "CONNECT", target_authority,
+                    selected_challenges, proxy_authority, "CONNECT", target_authority,
                     std::string_view(), auth_val, &realm, &scheme,
                     /*retrying_stale=*/false, &matched);
                 if (!have_authorization || !is_safe_header_value(auth_val)) {

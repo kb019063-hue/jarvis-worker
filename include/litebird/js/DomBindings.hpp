@@ -60,6 +60,8 @@
 namespace litebird {
 
 class JsEnvironment;
+class JsInterpreter;
+struct ResourceRequestContext;
 
 namespace dom {
 
@@ -917,9 +919,29 @@ void run_inserted_script(Realm& realm, Element& script);
 /// script: no type (and no language), or one of the JavaScript types. A
 /// module, JSON data or a template is not. The type is compared whole:
 /// "text/javascript; charset=utf-8" is not a JavaScript type.
+enum class ScriptElementKind {
+    Unsupported,
+    Classic,
+    Module
+};
+
+/// HTML §4.12.1.1 script block type classification:
+/// - `Classic`: empty/omitted `type` & `language`, or trimmed ASCII-lowercased JS MIME essence.
+/// - `Module`: exact ASCII case-insensitive `"module"` (leading/trailing whitespace is not stripped).
+/// - `Unsupported`: any other `type` or `language`.
+ScriptElementKind classify_script_element(const Element& script);
 bool is_classic_script(const Element& script);
 using ScriptRunner = std::function<void(const std::string& source)>;
 void set_script_runner(Realm& realm, ScriptRunner runner);
+void reset_module_graph(Realm& realm, JsInterpreter* interpreter);
+ResourceRequestContext make_module_request_context(Realm& realm, const Document& document, const Element& script);
+void execute_module_script(Realm& realm, const std::shared_ptr<Element>& script,
+                           bool is_external, const std::string& src_or_source,
+                           const ResourceRequestContext& context,
+                           const std::function<void(const std::string& source)>& before = nullptr);
+void schedule_async_module_script(Realm& realm, const std::shared_ptr<Element>& script,
+                                  bool is_external, std::string src_or_source,
+                                  ResourceRequestContext context);
 /// Nested frame browsing context hooks & accessors (`<iframe>`).
 void note_iframe_connected(Realm& realm, Element& iframe, bool connected);
 void note_iframe_attribute_changed(Realm& realm, Element& iframe, const std::string& name);

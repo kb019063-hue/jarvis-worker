@@ -2056,26 +2056,61 @@ std::shared_ptr<CanvasGradient> CanvasRenderingContext2D::create_conic_gradient(
     return grad;
 }
 
-Color CanvasPattern::sample_at_device(float x, float y, bool smooth, float scale) const {
+Color CanvasPattern::sample_at_device(float x, float y, bool smooth, const std::string& quality) const {
+    // How many tile pixels one device pixel covers, per axis. The tile is
+    // placed in device space and magnified by its own `setTransform` alone —
+    // the context's CTM shapes where a fill lands, not how big the tiles are —
+    // so the footprint comes from this pattern's own transform: one device
+    // pixel covers, in tile space, the parallelogram the inverse carries the
+    // unit axes to, and each axis's footprint is that column's length. Exact
+    // for scale and rotation (a rotation's columns are unit length, and a
+    // rotated tile is its own pixels), per-axis exact for an axis-aligned
+    // scale, and a bounded over-measure for a shear, whose footprint is a
+    // parallelogram no axis-aligned filter covers exactly. The scale used to
+    // be the longer axis of the *CTM's* inverse — inverted besides — so a
+    // scaled fill bilinear-streaked its 1:1 tiles and a magnified tile was
+    // never filtered at all (Phase 752, finding 752).
+    float fw = 1.0f;
+    float fh = 1.0f;
     if (!transform.is_identity()) {
         // The matrix maps the tile's coordinates to the canvas', so a point on
         // the canvas is taken back through the inverse to find the tile pixel.
-        const Point p = transform.inverse().map_point(x, y);
+        const TransformMatrix2D inv = transform.inverse();
+        const Point p = inv.map_point(x, y);
         x = p.x;
         y = p.y;
+        fw = std::hypot(inv.a, inv.b);
+        fh = std::hypot(inv.c, inv.d);
     }
-    // A tile drawn at 1:1 is its own pixels, whether smoothing is on or not —
-    // which is what §4.12.5.1's half-pixel placement is for. Only a magnified or
-    // a shrunk tile is filtered, and that has to be decided here because a
-    // pattern has no destination rectangle to read a scale off.
-    const bool filter = smooth && std::abs(scale - 1.0f) > 1e-3f;
-    return sample_filtered(x, y, filter);
+    if (!smooth) return sample_at(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
+    // A tile drawn at 1:1 is its own pixels, whatever the quality says —
+    // which is what §4.12.5.1's half-pixel placement is for — and a pattern
+    // has no destination rectangle to read a magnification off, so this is
+    // decided here, from the footprint itself.
+    if (std::abs(fw - 1.0f) <= 1e-3f && std::abs(fh - 1.0f) <= 1e-3f) {
+        return sample_at(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
+    }
+    // `imageSmoothingQuality` chooses the filter, as it does for `drawImage`:
+    // `low` is bilinear; `medium` and `high` box-filter a downscale (every
+    // tile pixel the device pixel covers contributes, so a fine tile greys
+    // out instead of aliasing); `high` bicubic-filters an upscale, where the
+    // bilinear tent creases. The box covers the footprint per axis.
+    const bool downscaling = fw > 1.0f || fh > 1.0f;
+    if (downscaling && (quality == "medium" || quality == "high")) return sample_box(x, y, fw, fh);
+    if (!downscaling && quality == "high") return sample_bicubic(x, y);
+    return sample_bilinear(x, y);
 }
 
-Color CanvasPattern::sample_filtered(float x, float y, bool smooth) const {
-    // Nearest neighbour is the pixel the point falls in, which is what every
-    // sample was before Phase 382.
-    if (!smooth) return sample_at(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
+/// The Catmull-Rom kernel, which the bicubic filter is built from: 1 at the
+/// centre, 0 at distance 1 and beyond, and a smooth shoulder between.
+static float catmull_rom(float t) {
+    t = std::abs(t);
+    if (t < 1.0f) return 1.5f * t * t * t - 2.5f * t * t + 1.0f;
+    if (t < 2.0f) return -0.5f * t * t * t + 2.5f * t * t - 4.0f * t + 2.0f;
+    return 0.0f;
+}
+
+Color CanvasPattern::sample_bilinear(float x, float y) const {
     // A point half a pixel off a pixel's centre is exactly that pixel; the
     // half-pixel shift is what makes a 1:1 draw reproduce the tile rather than
     // blur it, and it is where an unfiltered draw and a filtered one agree.
@@ -2085,21 +2120,17 @@ Color CanvasPattern::sample_filtered(float x, float y, bool smooth) const {
     const float fv = std::floor(v);
     const float tx = u - fu;
     const float ty = v - fv;
-    auto at = [this](int px, int py) {
-        // Clamped to the tile, so a sample at the edge does not wrap round to
-        // the opposite edge — repeat is the repetition rule's job, not the
-        // filter's.
-        const int cx = std::clamp(px, 0, width - 1);
-        const int cy = std::clamp(py, 0, height - 1);
-        return Color::from_argb(pixels[static_cast<std::size_t>(cy) * static_cast<std::size_t>(width) +
-                                      static_cast<std::size_t>(cx)]);
-    };
+    // Through `sample_at`, so the stencil reads the tile the repetition rule
+    // says is there — the pixel across an edge belongs to the next tile when
+    // the axis repeats and is the edge itself when it does not. It used to
+    // clamp, which stretched the edge column across every tile a filtered
+    // fill covered.
     const int ix = static_cast<int>(fu);
     const int iy = static_cast<int>(fv);
-    const Color c00 = at(ix, iy);
-    const Color c10 = at(ix + 1, iy);
-    const Color c01 = at(ix, iy + 1);
-    const Color c11 = at(ix + 1, iy + 1);
+    const Color c00 = sample_at(ix, iy);
+    const Color c10 = sample_at(ix + 1, iy);
+    const Color c01 = sample_at(ix, iy + 1);
+    const Color c11 = sample_at(ix + 1, iy + 1);
     // Weights sum to 1, so a flat tile comes out its own colour exactly and a
     // two-colour tile gives every intermediate value as it is crossed.
     auto mix = [&](unsigned char a, unsigned char b, unsigned char c, unsigned char d) {
@@ -2110,6 +2141,79 @@ Color CanvasPattern::sample_filtered(float x, float y, bool smooth) const {
     };
     return Color(mix(c00.r, c10.r, c01.r, c11.r), mix(c00.g, c10.g, c01.g, c11.g),
                  mix(c00.b, c10.b, c01.b, c11.b), mix(c00.a, c10.a, c01.a, c11.a));
+}
+
+Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
+    // The mean of the tile pixels under the footprint centred at (x, y) —
+    // `fw` by `fh` tile pixels across, each weighted by the area of it that
+    // falls inside, and read through `sample_at` so a repeating axis takes
+    // the neighbour tile's pixels at an edge. The footprint is bounded the
+    // way `drawImage`'s area walk is (Phase 701): a footprint wider than 64
+    // tile pixels on an axis clamps, and what lies beyond that bound is the
+    // row's still-open mip level, not a wrong average of what is read.
+    const float hw = std::min(fw, 64.0f) * 0.5f;
+    const float hh = std::min(fh, 64.0f) * 0.5f;
+    const float x0 = x - hw;
+    const float x1 = x + hw;
+    const float y0 = y - hh;
+    const float y1 = y + hh;
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0, total = 0.0;
+    const int ix0 = static_cast<int>(std::floor(x0));
+    const int ix1 = static_cast<int>(std::ceil(x1));
+    const int iy0 = static_cast<int>(std::floor(y0));
+    const int iy1 = static_cast<int>(std::ceil(y1));
+    for (int py = iy0; py < iy1; ++py) {
+        const float oy = std::min(static_cast<float>(py) + 1.0f, y1) - std::max(static_cast<float>(py), y0);
+        if (oy <= 0.0f) continue;
+        for (int px = ix0; px < ix1; ++px) {
+            const float ox = std::min(static_cast<float>(px) + 1.0f, x1) - std::max(static_cast<float>(px), x0);
+            if (ox <= 0.0f) continue;
+            const Color c = sample_at(px, py);
+            const double weight = static_cast<double>(ox) * static_cast<double>(oy);
+            r += static_cast<double>(c.r) * weight;
+            g += static_cast<double>(c.g) * weight;
+            b += static_cast<double>(c.b) * weight;
+            a += static_cast<double>(c.a) * weight;
+            total += weight;
+        }
+    }
+    if (total <= 0.0) return sample_at(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
+    auto channel = [](double v) {
+        return static_cast<unsigned char>(std::clamp(std::lround(v), 0l, 255l));
+    };
+    return Color(channel(r / total), channel(g / total), channel(b / total), channel(a / total));
+}
+
+Color CanvasPattern::sample_bicubic(float x, float y) const {
+    // The Catmull-Rom kernel over the 4x4 neighbourhood, through `sample_at`
+    // for the repetition rule; exact at a pixel centre, so a 1:1 tile is its
+    // own pixels.
+    const float u = x - 0.5f;
+    const float v = y - 0.5f;
+    const int ix = static_cast<int>(std::floor(u));
+    const int iy = static_cast<int>(std::floor(v));
+    const float tx = u - static_cast<float>(ix);
+    const float ty = v - static_cast<float>(iy);
+    float wx[4], wy[4];
+    for (int i = 0; i < 4; ++i) {
+        wx[i] = catmull_rom(tx - (static_cast<float>(i) - 1.0f));
+        wy[i] = catmull_rom(ty - (static_cast<float>(i) - 1.0f));
+    }
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
+    for (int j = 0; j < 4; ++j) {
+        for (int i = 0; i < 4; ++i) {
+            const Color c = sample_at(ix + i - 1, iy + j - 1);
+            const double weight = static_cast<double>(wx[i]) * static_cast<double>(wy[j]);
+            r += static_cast<double>(c.r) * weight;
+            g += static_cast<double>(c.g) * weight;
+            b += static_cast<double>(c.b) * weight;
+            a += static_cast<double>(c.a) * weight;
+        }
+    }
+    auto channel = [](double v) {
+        return static_cast<unsigned char>(std::clamp(std::lround(v), 0l, 255l));
+    };
+    return Color(channel(r), channel(g), channel(b), channel(a));
 }
 
 Color CanvasPattern::sample_at(int px, int py) const {
@@ -2202,8 +2306,9 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
                         // point through its own transform.
                         const Color c = fill_gradient
                             ? fill_gradient->sample_at(static_cast<float>(px), static_cast<float>(py))
-                            : fill_pattern->sample_at_device(static_cast<float>(px), static_cast<float>(py),
-                                                             image_smoothing_enabled, 1.0f);
+                            : fill_pattern->sample_at_device(static_cast<float>(px) + 0.5f,
+                                                             static_cast<float>(py) + 0.5f,
+                                                             image_smoothing_enabled, image_smoothing_quality);
                         set_pixel_safe(px, py, c);
                     }
                 }
@@ -2261,8 +2366,9 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
                         const Color c = fill_gradient
                             ? fill_gradient->sample_at(static_cast<float>(px), static_cast<float>(py))
                             : fill_pattern
-                                ? fill_pattern->sample_at_device(static_cast<float>(px), static_cast<float>(py),
-                                                                 image_smoothing_enabled, 1.0f)
+                                ? fill_pattern->sample_at_device(static_cast<float>(px) + 0.5f,
+                                                                 static_cast<float>(py) + 0.5f,
+                                                                 image_smoothing_enabled, image_smoothing_quality)
                                 : fill_style;
                         set_pixel_safe(px, py, c);
                     }
@@ -2793,24 +2899,6 @@ void CanvasRenderingContext2D::rasterize_paths(
     // a pattern's tile is placed in device space and its own `setTransform` is
     // the only transform it has, so `grad_inv_ctm` must not be applied to it.
     const bool use_inv_ctm = (gradient != nullptr && !grad_inv_ctm.is_identity());
-    // How much the pattern's tile is magnified where it lands: the longer axis
-    // of the CTM's inverse, which is the transform the path was already mapped
-    // through. 1 when nothing is scaled, and then the tile is its own pixels
-    // exactly. A sheared transform has no single scale, so the longer axis is an
-    // approximation, and it is the one `is_point_in_stroke` uses for line width.
-    float pattern_scale = 1.0f;
-    if (pattern) {
-        const TransformMatrix2D& inv = grad_inv_ctm;
-        pattern_scale = std::max(std::sqrt(inv.a * inv.a + inv.b * inv.b),
-                                 std::sqrt(inv.c * inv.c + inv.d * inv.d));
-        // The pattern's own `setTransform` scales it again.
-        if (!pattern->transform.is_identity()) {
-            const TransformMatrix2D& t = pattern->transform;
-            pattern_scale *= std::max(std::sqrt(t.a * t.a + t.b * t.b),
-                                      std::sqrt(t.c * t.c + t.d * t.d));
-        }
-        if (!std::isfinite(pattern_scale) || pattern_scale <= 0.0f) pattern_scale = 1.0f;
-    }
 
     for (const auto& row_iv_r : row_iv) {
         const long long y_lo = std::max(row_iv_r.first, scan_lo);
@@ -2903,7 +2991,8 @@ void CanvasRenderingContext2D::rasterize_paths(
                         if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
                         const Color c = gradient ? gradient->sample_at(sample_pt.x, sample_pt.y)
                                                  : pattern->sample_at_device(sample_pt.x, sample_pt.y,
-                                                                             image_smoothing_enabled, pattern_scale);
+                                                                             image_smoothing_enabled,
+                                                                             image_smoothing_quality);
                         set_pixel_safe(px, y, c, cov_u8);
                     } else {
                         set_pixel_safe(px, y, solid_color, cov_u8);
@@ -2926,7 +3015,7 @@ void CanvasRenderingContext2D::rasterize_paths(
                 if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
                 c = gradient ? gradient->sample_at(sample_pt.x, sample_pt.y)
                              : pattern->sample_at_device(sample_pt.x, sample_pt.y,
-                                                         image_smoothing_enabled, pattern_scale);
+                                                         image_smoothing_enabled, image_smoothing_quality);
             }
             record_captured_off_pixel(px, y, c, cov_u8);
         }
@@ -3465,15 +3554,6 @@ static Color sample_image_box(const ImageData& img, float cx, float cy, float sc
     return Color(channel(r / total), channel(g / total), channel(b / total), channel(a / total));
 }
 
-/// The Catmull-Rom kernel, which the bicubic filter is built from: 1 at the
-/// centre, 0 at distance 1 and beyond, and a smooth shoulder between.
-static float catmull_rom(float t) {
-    t = std::abs(t);
-    if (t < 1.0f) return 1.5f * t * t * t - 2.5f * t * t + 1.0f;
-    if (t < 2.0f) return -0.5f * t * t * t + 2.5f * t * t - 4.0f * t + 2.0f;
-    return 0.0f;
-}
-
 /// A bicubic sample of `img` at a point in image coordinates: the Catmull-Rom
 /// kernel over the 4x4 neighbourhood. Smoother than bilinear on an upscale --
 /// it does not crease at pixel boundaries the way the bilinear tent does --
@@ -3589,6 +3669,24 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
     if (std::abs(m_ctm.determinant()) < 1e-6f) return;
     const Rect bbox = m_ctm.map_rect(Rect(dx, dy, dest_wf, dest_hf));
     const TransformMatrix2D inv = m_ctm.inverse();
+    // For an axis-aligned transform each device pixel maps to an axis-aligned
+    // box in image space, including reflections. Use the same quality choices
+    // as the identity path, based on that box rather than on the untransformed
+    // destination size. A rotated or sheared pixel has a parallelogram
+    // footprint, which the rectangular box sampler cannot represent.
+    const bool axis_aligned = inv.b == 0.0f && inv.c == 0.0f;
+    const float sx_scale = std::abs(inv.a) * static_cast<float>(img->width) / dest_wf;
+    const float sy_scale = std::abs(inv.d) * static_cast<float>(img->height) / dest_hf;
+    // The box sampler walks its footprint; bound its work and int conversions
+    // for tiny transforms or huge images. Larger footprints keep the previous
+    // bilinear path until a bounded large-footprint sampler is available.
+    const bool bounded_footprint = std::isfinite(sx_scale) && std::isfinite(sy_scale) &&
+                                   sx_scale <= 64.0f && sy_scale <= 64.0f;
+    const bool downscaling = sx_scale > 1.0f || sy_scale > 1.0f;
+    const bool use_box = axis_aligned && bounded_footprint && image_smoothing_enabled &&
+                         image_smoothing_quality != "low" && downscaling;
+    const bool use_bicubic = axis_aligned && bounded_footprint && image_smoothing_enabled &&
+                             image_smoothing_quality == "high" && !downscaling;
     // Same Phase 693 extension as the identity branch: the destination's own
     // extent, walked over the canvas — and, during a capture, every source
     // band — as merged bounded intervals, so a transformed draw of enormous
@@ -3614,9 +3712,13 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                     const float u = (up.x - dx) / dest_wf;
                     const float v = (up.y - dy) / dest_hf;
                     if (u < 0.0f || u >= 1.0f || v < 0.0f || v >= 1.0f) continue;
-                    set_pixel_safe(px, py, sample_image_bilinear(*img, u * static_cast<float>(img->width),
-                                                                 v * static_cast<float>(img->height),
-                                                                 image_smoothing_enabled));
+                    const float ix = u * static_cast<float>(img->width);
+                    const float iy = v * static_cast<float>(img->height);
+                    Color color;
+                    if (use_box) color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                    else if (use_bicubic) color = sample_image_bicubic(*img, ix, iy);
+                    else color = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
+                    set_pixel_safe(px, py, color);
                 }
             }
         }

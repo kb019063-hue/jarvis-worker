@@ -644,19 +644,25 @@ reftests-write: $(TARGET)
 	@python3 tools/reftests/run_reftests.py --binary $(TARGET) --write
 
 ## The same shape of oracle, asked of the selector engine. `querySelectorAll`,
-## `matches` and `closest` are the most-used DOM calls in this repository's own
-## harnesses and nothing graded them: the trees are generated from a grammar
-## (`tools/selectors/gen_cases.py`, whose seed and count are the whole corpus),
-## the same program runs in Litebird, in jsdom's nwsapi and in Blink, and a
-## selector is graded only where the two references agree with each other. So no
-## expectation is recorded and none can be re-recorded to suit a change: the
-## ledger in `tests/selectors/ledger.txt` lists the answers this engine gives
-## that both references do not, and it may only fall. Ten controls
-## (`--self-test`) prove the comparison sees a wrong answer and does not count a
-## silence as agreement; they run before the grading and gate it.
+## `matches`, `closest` and the cascade are the most-used DOM calls in this
+## repository's own harnesses and nothing graded them: the trees are generated
+## from a grammar (`tools/selectors/gen_cases.py`, whose seed and count are the
+## whole corpus), the same program runs in Litebird, in jsdom's nwsapi and in
+## Blink, and a selector is graded only where the two references agree with each
+## other. So no expectation is recorded and none can be re-recorded to suit a
+## change: the ledger in `tests/selectors/ledger.txt` lists the answers this
+## engine gives that both references do not, and it may only fall. The cascade is
+## asked by marking what a rule matches and reading the mark back, because this
+## engine has two selector implementations — one for scripts, one in the style
+## resolver — and its two answers are also compared with each other, which needs
+## no reference and so holds even on a selector the references cannot agree about.
+## Fourteen controls (`--self-test`) prove the comparison sees a wrong answer and
+## does not count a silence as agreement; they run before the grading and gate it.
 ## `--mutation` proves the rest of the path on real engines: the engine is shown
-## a page with one class renamed and the references the page as written, and
-## every resulting difference must reach the failure list. The two references are
+## a page with one class renamed *and* one marker rule retargeted at a class the
+## tree does not have, the references get the page as written, and every
+## difference must reach the failure list — the second kind in the cascade column
+## only, named as such. The two references are
 ## installed into `build/jsdom` and `build/reference`, the same pinned jsdom and
 ## `@sparticuz/chromium` the DOM and layout lanes use, so the first run needs
 ## npm and the network once and measures what those lanes measure.

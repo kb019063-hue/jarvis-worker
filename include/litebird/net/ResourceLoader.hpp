@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -23,6 +24,14 @@ enum class CacheMode {
     Reload,
     NoCache,
     ForceCache
+};
+
+/// A supported origin HTTP-auth challenge offered on a 401. Only the scheme
+/// and realm are exposed to an embedder prompt; challenge parameters and
+/// request contents are not.
+struct HttpAuthChallengeInfo {
+    std::string scheme;
+    std::string realm;
 };
 
 struct ResourceResponse {
@@ -81,6 +90,41 @@ struct ResourceRequestContext {
 
 class ResourceLoader {
 public:
+    /// Optional host hook for origin HTTP authentication during load_http()
+    /// navigations. Called after a 401 when no stored credential can answer it.
+    /// The callback chooses an offered
+    /// realm, fills UTF-8 username/password outputs, and returns true to retry.
+    /// Returning false (or throwing) cancels authentication. Called without
+    /// ResourceLoader's credential locks held; concurrent loads may invoke it
+    /// concurrently. Proxy 407 challenges never invoke this callback.
+    using AuthPromptCallback = std::function<bool(
+        const std::string& origin,
+        const std::vector<HttpAuthChallengeInfo>& challenges,
+        std::string& out_realm,
+        std::string& out_username,
+        std::string& out_password)>;
+
+    /// Installs or clears the optional origin-auth callback. Passing an empty
+    /// callback restores fail-closed behavior when no credential is stored.
+    static void set_auth_prompt_callback(AuthPromptCallback callback);
+
+    /// Optional host hook for proxy HTTP authentication. The proxy authority
+    /// and supported Proxy-Authenticate scheme/realm choices are passed; the
+    /// callback can choose an offered realm and fill UTF-8 credentials. This
+    /// uses only the proxy credential store and never handles origin 401s.
+    /// Called without credential locks held; concurrent requests may invoke it
+    /// concurrently. Returning false or throwing cancels the attempt.
+    using ProxyAuthPromptCallback = std::function<bool(
+        const std::string& proxy_authority,
+        const std::vector<HttpAuthChallengeInfo>& challenges,
+        std::string& out_realm,
+        std::string& out_username,
+        std::string& out_password)>;
+
+    /// Installs or clears the optional proxy-auth callback. An empty callback
+    /// leaves existing stored-proxy-credential behavior unchanged.
+    static void set_proxy_auth_prompt_callback(ProxyAuthPromptCallback callback);
+
     static constexpr std::size_t MaxHttpResponseBytes = 16u * 1024u * 1024u;
     static constexpr std::size_t MaxHttpHeaderBytes = 64u * 1024u;
     static constexpr int MaxRedirects = 10;

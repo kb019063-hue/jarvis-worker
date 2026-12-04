@@ -2499,12 +2499,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             for (char c : token) lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
             if (lowered == "none" || lowered == "hidden") {
                 saw_none_or_hidden = true;
+                out.emplace_back(prop == "border" ? "border-style" : prop + "-style", lowered);
                 continue;
             }
             if (lowered == "solid" || lowered == "dashed" || lowered == "dotted" ||
                 lowered == "double" || lowered == "groove" || lowered == "ridge" ||
-                lowered == "inset" || lowered == "outset" || lowered == "none" ||
-                lowered == "hidden") {
+                lowered == "inset" || lowered == "outset") {
                 // A style with no width of its own is `medium` (CSS 2.1 8.5.1).
                 // It used to be dropped outright, which is why `border: solid`
                 // -- how the HTML rendering standard writes the dialog border
@@ -2533,7 +2533,6 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         }
         if (saw_none_or_hidden && !saw_width) {
             out.emplace_back(prop == "border" ? "border-width" : prop + "-width", "0px");
-            out.emplace_back(prop == "border" ? "border-style" : prop + "-style", "none");
         }
         return true;
     }

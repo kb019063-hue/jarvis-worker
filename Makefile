@@ -643,6 +643,30 @@ reftests: $(TARGET)
 reftests-write: $(TARGET)
 	@python3 tools/reftests/run_reftests.py --binary $(TARGET) --write
 
+## The same shape of oracle, asked of the selector engine. `querySelectorAll`,
+## `matches` and `closest` are the most-used DOM calls in this repository's own
+## harnesses and nothing graded them: the trees are generated from a grammar
+## (`tools/selectors/gen_cases.py`, whose seed and count are the whole corpus),
+## the same program runs in Litebird, in jsdom's nwsapi and in Blink, and a
+## selector is graded only where the two references agree with each other. So no
+## expectation is recorded and none can be re-recorded to suit a change: the
+## ledger in `tests/selectors/ledger.txt` lists the answers this engine gives
+## that both references do not, and it may only fall. Ten controls
+## (`--self-test`) prove the comparison sees a wrong answer and does not count a
+## silence as agreement; they run before the grading and gate it.
+## `--mutation` proves the rest of the path on real engines: the engine is shown
+## a page with one class renamed and the references the page as written, and
+## every resulting difference must reach the failure list. The two references are
+## installed into `build/jsdom` and `build/reference`, the same pinned jsdom and
+## `@sparticuz/chromium` the DOM and layout lanes use, so the first run needs
+## npm and the network once and measures what those lanes measure.
+.PHONY: diff-selectors diff-selectors-write
+diff-selectors: $(TARGET)
+	@python3 tools/selectors/diff_selectors.py --binary $(TARGET)
+
+diff-selectors-write: $(TARGET)
+	@python3 tools/selectors/diff_selectors.py --binary $(TARGET) --write
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

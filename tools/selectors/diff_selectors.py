@@ -585,6 +585,7 @@ def grade_case(case: dict, engine: Answer, refs: dict[str, Answer],
         if graded_fields:
             out.graded += 1
         if line is None:
+            out.graded += not graded_fields
             out.failures.append((key, "the engine printed no pair answer for it"))
         elif differs:
             mine_a = id_set(line, "a")
@@ -1223,7 +1224,9 @@ def main(argv: list[str] | None = None) -> int:
           + ("  <-- a grammar bug, fix gen_cases.py" if unparseable else ""))
     pairs_asked = sum(outcomes[name].pairs_asked for name in names)
     pairs_contested = sum(outcomes[name].pairs_contested for name in names)
-    pair_failures = [pair for pair in failures if " + " in pair[0].split(" :: ", 1)[-1]]
+    pair_keys = {f"{case['name']} :: {pair['a']} + {pair['b']}"
+                 for case in cases for pair in case.get("pairs", [])}
+    pair_failures = [pair for pair in failures if pair[0] in pair_keys]
     if pairs_asked:
         print(f"  pairs: {pairs_asked} asked, {pairs_contested} of them with an element both "
               f"rules selected; {len(pair_failures)} disagree about which rule won")

@@ -6,8 +6,8 @@ drawn from the Selectors 4 grammar, and one program that asks four questions of
 each selector — which elements `document.querySelectorAll` returns, which of the
 elements answer true to `matches()`, what `closest()` finds from each, and which
 elements the *cascade* marks with it — and one question per *pair*: of two rules
-that both select an element, which one the browser honours. The fourth question is asked because this
-engine has two selector implementations: `SelectorList::matches` for scripts and
+that both select an element, which one the browser honours. The fourth question
+is asked because this engine has two selector implementations: `SelectorList::matches` for scripts and
 `StyleResolver::match_selector_impl` for the cascade, which share only a
 specificity call and the `:not()`/`:is()`/`:has()` argument match. The program is
 the *same text* in every engine, so an answer is whatever a correct implementation
@@ -245,7 +245,7 @@ def _value(raw: str) -> str:
 
 
 def _pair_for(rng: random.Random, facts: list[dict]) -> tuple[str, str, str, bool] | None:
-    """Two selectors that both pick out one element, and the shape that decides it.
+    """`(shape, first, second, tie)` for two selectors that both pick out one element.
 
     The element is chosen from the tree and both selectors are built from what it
     actually carries — its tag, its classes, one of its attribute values, an
@@ -371,17 +371,19 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
     if len(seen) > len(MARKER_POOL):        # one property per selector, no reuse
         raise ValueError(f"{len(seen)} selectors, {len(MARKER_POOL)} marker properties")
     # Each selector gets one rule, each rule one property of the pool, and the
-    # canaries two properties none of the rules uses — all of it in one `<style>`,
+    # canaries properties none of the solo rules uses — all of it in one `<style>`,
     # because a second one opened inside the first is text to a raw-text element,
     # and the rules it "swallowed" came back as content in the tree. Written one
-    # rule to a line: `diff_selectors.py --mutation` rewrites a line to plant a
-    # cascade-only difference, and a rule it cannot find by name is a control that
-    # fails loud.
+    # rule to a line: `diff_selectors.py --mutation` exchanges two lines to plant a
+    # difference only the pair column can see, and a rule it cannot find by name is
+    # a control that fails loud.
+    #
     # The pairs, and which rule of each is written first. One property per pair,
     # the first rule at `MARK` and the second at `MARK_OTHER`: an element both
-    # selectors pick out reads whichever rule the browser honours there, and
-    # that reading is the answer. Drawn *after* the solo selectors, so the list
-    # the DOM columns ask about is the one this corpus has always asked about.
+    # selectors pick out reads whichever rule the browser honours there, and that
+    # reading is the answer. Drawn *after* the solo selectors, from `facts` and not
+    # from the generator's stream, so the list the DOM columns ask about is the one
+    # this corpus has always asked about.
     pairs: list[dict] = []
     used = set(seen)
     wanted = rng.randint(1, min(3, len(PAIR_POOL)))

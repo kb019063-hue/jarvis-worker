@@ -90,7 +90,15 @@ python3 tools/conformance/run_dom_conformance.py
   DOM conformance, full corpus: 678/678 (100.0%)   # unchanged
 make test
   All 784 engine test suites passed successfully!
+python3 tools/conformance/run_test262.py --binary build/litebird built-ins language annexB
+  litebird   37880 pass (79.0%)   # after merging main (#772's four super-delete cases are 4 of the 8)
 ```
+
+The whole-suite delta was taken as a per-test diff, which is why the phase
+claims four and not eight: against the 37,872 the merged tree measured before
+this change, the eight passes are the four `Symbol.species` cases and main's
+four `language/expressions/delete` cases from #772, with nothing lost. The
+ledger stores 37,880 because that is what the tree now reaches.
 
 The whole-suite figure, and the corpus check, are in the ledger note and in
 finding 775; they are the part of this phase that needed a baseline diff rather

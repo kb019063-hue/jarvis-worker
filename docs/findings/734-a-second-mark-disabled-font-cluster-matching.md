@@ -30,8 +30,12 @@ The canonical own-suite ASan/UBSan run passes **4019 checks**, no report.
 The focused suite range-gates each inventory result to its independently
 expected NFC scalar. The configured real CLI measures expected black-pixel
 area and ink extent using the independent PNG reader. HarfBuzz shapes chosen
-runs; it does not decide CSS fallback. Final normal/sanitizer/regression and
-controlled costs are recorded in [Phase 734](../phases/734-isolated-multimark-font-fallback.md).
+runs; it does not decide CSS fallback. Configured CLI improves **2/26 → 26/26**; normal checks also pass **4019**.
+Full **757-suite** regressions pass, strict existing pixels are identical on
+**116** pages, and isolated fuzzing (including network) has no findings. Two
+31-repeat rotating main/copy/current cost runs are disclosed, including the
+first ordinary-text +3.8% median and repeat +1.1%; no speedup is claimed.
+Full reproduction and controlled costs are recorded in [Phase 734](../phases/734-isolated-multimark-font-fallback.md).
 
 ## Still open
 

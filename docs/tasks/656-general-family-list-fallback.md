@@ -82,7 +82,8 @@ coverage or a single NFC equivalent is tried within each selected named face,
 then installed fallback, preserving representation-specific unicode-range,
 order/style/lazy/owner/byte-cluster contracts. An over-bound or joined/selector
 continuation cannot match a prefix. Independent Unicode/fontTools/HarfBuzz
-fixtures hold **583** canonical spellings and **26** configured CLI contracts.
+fixtures hold **583** canonical spellings, **4019** normal/sanitizer checks,
+and configured CLI improves **2/26 → 26/26**.
 See [phase](../phases/734-isolated-multimark-font-fallback.md) and
 [finding](../findings/734-a-second-mark-disabled-font-cluster-matching.md).
 

@@ -103,5 +103,87 @@ no cross-member aggregation, style/weight/ranges and lazy failed sources,
 installed valid-face cap, owner survival across resets and positive-cache
 eviction, nominal APIs, original byte clusters, slant and actual CSS layout.
 
-Final normal/regression, fuzz and isolated costs will be recorded here after
-their runs. No speedup is claimed.
+## Final gates
+
+On implementation `cdf6cc1b`, expanded suite `f8aa49cc` / `7b9ed8f6`, and
+older negative-control clarification `13b71303`, compared with pristine main
+`10aba3e6`:
+
+- **4019 normal + 4019 canonical ASan/UBSan checks** (sanitizer on `7b9ed8f6`,
+  before the older-suite-only negative-control clarification), no report.
+- Full plain **757/757 suites + 114 cross-origin checks**, all passing.
+- HTML **1973/1973**, JS **1153/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** (254 listed,
+  zero unlisted failures). No floor or expectation ledger was lowered.
+- Differential parse5 **6000** generated pages, zero corrected differences;
+  XML **4000** documents, zero differences where both references agree;
+  **3000** round trips unchanged.
+- Render **73/75 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
+  readback **45016/45016**. Strict pristine-main/current comparison of all
+  **75 + 41** pages has **zero changed RGBA pixels**, tolerance zero.
+- Existing font CLI 661 **12/12**, 669 **3/3**, 684 **11/11**, 686 **14/14**,
+  707 **14/14**, 693 **14/14**, 718 **15/15**, 721 **20/20**; new 734 **26/26**.
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents + **600** mutations, **2400** media,
+  **5009** colors, Brotli **53** valid / **49** cap / **6** invalid / **2000**
+  mutations; network **57** curated + **150** mutations, all four planted
+  faults caught. No findings.
+- `make metrics`, `make check-numbers`, suite/document shape, Python compile,
+  diff whitespace and deterministic font/manifest regeneration checks pass.
+
+The first full run caught an old Phase 707 test assumption: an unsupported
+multi-mark continuation could now correctly select the real installed primary
+(which that older suite leaves intact). Its negative now uses a selector-
+extended multi-mark boundary that must be excluded independently of installed
+coverage. The original complete triple is a new positive. Phase 718 likewise
+keeps an unsupported-full-run negative and adds a supported full-run positive.
+No production workaround or expected floor change was needed.
+
+## Controlled costs
+
+`734-measure-multimark-cost.py --before build/734-cli-before --reps 31`, run
+alone after fuzzing. 200-block pages, one warmup, **31 repetitions per binary**,
+rotating pristine-main configured host / identical copied host / current host.
+Each first-four case asserts identical decoded pixels; the last three assert
+intentionally changed pixels and are **not identical work**. Native child
+median wall milliseconds, with current median peak RSS in KiB:
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 45.073 | 46.114 | 45.610 | 26368 |
+| Ordinary text | 47.718 | 46.740 | 49.526 | 25736 |
+| Direct pair | 46.416 | 46.153 | 46.829 | 25896 |
+| Unsupported full run | 46.998 | 46.932 | 46.243 | 25984 |
+| Named literal (changed work) | 45.284 | 45.043 | 45.298 | 25872 |
+| Named NFC (changed work) | 46.314 | 46.193 | 44.812 | 25992 |
+| Installed (changed work) | 45.730 | 46.820 | 47.679 | 25944 |
+
+The ordinary page's first median was **+3.8%** against main, larger than that
+run's identical-copy drift (up to **2.4%**). An independent isolated repeat,
+with the same binaries and 31 repetitions, gave:
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 46.176 | 46.225 | 45.823 | 26356 |
+| Ordinary text | 47.776 | 47.236 | 48.301 | 25724 |
+| Direct pair | 46.394 | 46.236 | 46.508 | 25868 |
+| Unsupported full run | 45.665 | 46.567 | 46.295 | 25972 |
+| Named literal (changed work) | 44.205 | 43.492 | 44.650 | 25876 |
+| Named NFC (changed work) | 47.047 | 47.503 | 44.633 | 25956 |
+| Installed (changed work) | 44.932 | 45.068 | 44.592 | 25876 |
+
+Repeat unchanged-work medians are about **−0.8% to +1.4%**, versus up to
+**2.0%** identical-copy drift; ordinary is **+1.1%**. Both runs are disclosed:
+this is small single-digit process/layout variation, **not a speedup claim**
+or a new performance floor. Peak RSS stays about 25–26 MiB; no memory-saving
+claim. No new matching allocation or cache was introduced. Production CLI
+binary **16562880 → 16563440 bytes (+560)**; configured host **16572104 →
+16580848 (+8744)** includes its linked setup and is not production binary size.
+
+## Still open
+
+Full UAX #29 segmentation, CCC-zero/script-specific and cross-script cluster
+matching, over-32-scalar units, arbitrary larger single-NFC matching,
+composite-member aggregation, broader shaping/presentation, platform discovery
+and asynchronous font loading remain open under task 656. Within-face shaping
+normalization and the legacy single-family RTL fallback heuristic are unchanged.

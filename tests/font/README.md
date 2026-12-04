@@ -349,6 +349,7 @@ python3 tests/font/734-measure-multimark-cost.py --before build/734-cli-before -
 
 The configured host invokes the unmodified CLI entry point with deterministic
 primary/fallback fixtures through public APIs. It is not default host discovery.
+Configured CLI **2/26 → 26/26**, focused suite **4019 checks**.
 CLI ink extent/solid area expectations come from fontTools rectangles plus HB
 positions, read back by the independent PNG reader, not browser screenshot
 parity. Scope is 1–31 nonzero-CCC marks after a starter in one itemized script,

@@ -805,6 +805,7 @@ constexpr uint32_t kTagThaa = ot_tag('t', 'h', 'a', 'a');
 constexpr uint32_t kTagNko  = ot_tag('n', 'k', 'o', ' ');
 constexpr uint32_t kTagCyrl = ot_tag('c', 'y', 'r', 'l');
 constexpr uint32_t kTagGrek = ot_tag('g', 'r', 'e', 'k');
+constexpr uint32_t kTagCopt = ot_tag('c', 'o', 'p', 't');
 constexpr uint32_t kTagArmn = ot_tag('a', 'r', 'm', 'n');
 constexpr uint32_t kTagGeor = ot_tag('g', 'e', 'o', 'r');
 constexpr uint32_t kTagKana = ot_tag('k', 'a', 'n', 'a');
@@ -1160,6 +1161,10 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x2D00u && cp <= 0x2D2Fu)) {
         return kTagGeor;
     }
+    // Unicode 17 Script=Coptic spans its own block and the older letters in
+    // the Greek block. Classify these before the legacy Greek approximation.
+    if ((cp >= 0x03E2u && cp <= 0x03EFu) || (cp >= 0x2C80u && cp <= 0x2CF3u) ||
+        (cp >= 0x2CF9u && cp <= 0x2CFFu)) return kTagCopt;
     // Unicode 17 Script=Greek also includes phonetic letters and ancient
     // symbols/music outside the core blocks. Keep Inherited handling above.
     if ((cp >= 0x0370u && cp <= 0x03FFu) || (cp >= 0x1F00u && cp <= 0x1FFFu) ||

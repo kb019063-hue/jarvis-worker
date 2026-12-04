@@ -451,3 +451,37 @@ General Unicode Script/ScriptExtensions, pre-existing Coptic false positives
 in the core Greek block, larger/cross-member matching and platform discovery
 remain open. These synthetic witnesses are not universal real-font parity.
 See [Phase 768](../../docs/phases/768-greek-out-of-block-itemization.md).
+
+## Phase 777: Coptic owns its script
+
+`777-make-coptic-script-fixtures.py` exhausts Unicode 17 Script=Coptic with
+Node 22.22.3 and cross-checks fontTools 4.69.1: **137** scalars in three exact
+ranges, including fourteen in the old Greek block. It generates Ahem-derived
+`777-{base,whole,features}.ttf` (public-domain/CC0 source as attributed above)
+and `777-coptic-script-oracle.json`. The manifest records source/generated
+hashes, versions, cmaps, all scalars, ranges and six non-Coptic neighbors.
+
+HarfBuzz 12.1.0 / uharfbuzz 0.52.0 predicts **153** exact runs: all137
+Coptic-only feature witnesses, all three mark named/installed matches, six
+boundary controls and four ordinary/Inherited-script cases. Script-only
+substitutions, face sentinels and original/substituted mark anchors distinguish
+script and physical-face selection from cmap coverage. Greek/Latin controls
+share nominal glyphs with Coptic and must not acquire its feature plan.
+
+```sh
+PYTHONPATH=build/777-python-deps python3 tests/font/777-make-coptic-script-fixtures.py
+make suite SUITE=tests/suites/777-coptic-script-itemization.cpp
+python3 tests/font/777-build-cli-fixture.py
+python3 tests/font/777-check-coptic-script-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/777-coptic-script-itemization.cpp
+# Alone, with the pristine-main configured host saved before source edits:
+python3 tests/font/777-measure-coptic-script-cost.py --before build/777-cli-before --reps 31
+```
+
+The configured real CLI uses existing public APIs then the unmodified entry
+point. Independent predicted solid ink/area improves **9/153 → 153/153**.
+This resolves fourteen Coptic false positives left by Phase 768, not its other
+36 core-block false positives, general Script/ScriptExtensions, cross-member
+fallback or real-font parity. See
+[Phase 777](../../docs/phases/777-coptic-script-itemization.md).

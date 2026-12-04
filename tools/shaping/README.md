@@ -673,3 +673,29 @@ General Unicode classification/ScriptExtensions and pre-existing basic-block
 Coptic false positives remain open; this does not change the older shaping
 report's scope or claim universal real-font parity. See
 [Phase 768](../../docs/phases/768-greek-out-of-block-itemization.md).
+
+## Coptic script identity (Phase 777, finding 777)
+
+`tests/font/777-make-coptic-script-fixtures.py` independently enumerates all
+**137** Unicode 17 Script=Coptic scalars with Node 22.22.3 / fontTools 4.69.1.
+Three deterministic Ahem-derived fonts and HarfBuzz 12.1.0 / uharfbuzz 0.52.0
+produce **153** exact glyph/advance/offset/font/original-byte-cluster contracts:
+137 Coptic-only features, named/installed matching for each of three Coptic
+marks, six non-Coptic neighbors and four ordinary/Inherited-script controls.
+Substitutions and nominal face metrics differ; Greek/Latin nominal glyphs
+are intentionally shared with Coptic to detect plan leakage.
+
+```sh
+PYTHONPATH=build/777-python-deps python3 tests/font/777-make-coptic-script-fixtures.py
+make suite SUITE=tests/suites/777-coptic-script-itemization.cpp
+python3 tests/font/777-build-cli-fixture.py
+python3 tests/font/777-check-coptic-script-render.py
+```
+
+The configured **real CLI** improves **9/153 → 153/153**, comparing predicted
+solid ink/area through the independent PNG reader, not another engine rendering.
+HarfBuzz shapes chosen runs, not CSS fallback. Fourteen Coptic false positives
+in the old Greek block now use `copt`; the other 36 legacy false positives and
+full Script/ScriptExtensions remain open. This does not alter earlier shaping
+reports or claim universal real-font parity. See
+[Phase 777](../../docs/phases/777-coptic-script-itemization.md).

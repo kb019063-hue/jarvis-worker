@@ -79,8 +79,24 @@ make -j2 asan-suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp
 python3 tests/font/742-measure-zero-ccc-cost.py --before build/742-cli-before --reps 31
 ```
 
-Final normal/sanitizer, regressions, fuzz and isolated costs will be recorded
-after their runs. No speedup is claimed.
+On implementation **`ef9bb914`**, the focused suite passes **3909 normal +
+3909 canonical ASan/UBSan checks**, no sanitizer report. Configured real CLI
+improves **2/26 → 26/26** against pristine main `f29b3d4e`. The suite covers
+all positive inventory marks in named and installed paths, exact independent
+runs, actual spacing advances, inclusive/over-bound units, before/after
+exclusions with real cmap coverage, style/weight/range/member order, lazy
+failure memoization, cross-member union rejection, installed valid-face cap,
+retained owners across resets/eviction, slant, nominal APIs, supplementary byte
+clusters and actual CSS layout.
+
+CSS Fonts 4 cluster matching steps 1.1/1.2 describe a base and combining
+characters, not a nonzero-CCC restriction. The pinned source is CSSWG commit
+[`ccbabac02fdc3a45f406fb6cc855cd3ec6bf3321`](https://github.com/w3c/csswg-drafts/blob/ccbabac02fdc3a45f406fb6cc855cd3ec6bf3321/css-fonts-4/Overview.bs).
+The existing optional installed-search policy and single-NFC branch are
+unchanged; this broadens only the recognized ordinary-mark slice.
+
+Final regressions, fuzz and isolated costs will be recorded after their runs.
+No speedup is claimed.
 
 ## Still open
 

@@ -27,6 +27,8 @@ The independent fontTools/Python-Unicode/Node property inventory contains
 coverage in named and installed paths, not universal script shaping parity.
 **26** explicit fontTools/HarfBuzz expected runs check glyphs, positions,
 advances and original byte clusters, including nonzero spacing-mark advances.
+The focused suite passes **3909 normal + 3909 canonical ASan/UBSan checks**,
+no report; configured CLI improves **2/26 → 26/26**.
 Configured real CLI solid area/ink extent is predicted independently and read
 back by the independent PNG reader. HarfBuzz shapes the chosen run, not CSS
 family fallback. Full gates and measured costs are recorded in

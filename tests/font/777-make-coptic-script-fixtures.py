@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unicode17 property/fontTools/HarfBuzz witnesses for Coptic extensions."""
+"""Unicode17 property/fontTools/HarfBuzz witnesses for Coptic repertoire."""
 import hashlib
 import json
 from pathlib import Path
@@ -101,4 +101,4 @@ for name,text,label,families,paths,active in contracts:
     manifest['cases'].append({'name':name,'text':text,'families':families,'installed':paths,'direction':'ltr','feature_active':active,'rows':rows,'advance':pen,
         'ink_extent':max(x for x,y in pixels)-min(x for x,y in pixels)+1,'black_area':len(pixels)})
 (HERE/'777-coptic-script-oracle.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
-print('fontTools',version,'HarfBuzz',hb.version_string(),'Unicode',properties['unicode'],len(extensions),'extensions,',len(manifest['cases']),'expected runs')
+print('fontTools',version,'HarfBuzz',hb.version_string(),'Unicode',properties['unicode'],len(extensions),'characters,',len(manifest['cases']),'expected runs')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Coptic extension runs through a configured real CLI entry point via independently known ink/area.
+"""Coptic runs through a configured real CLI entry point via independently known ink/area.
 
 Not an external-browser screenshot oracle. FontTools fixes the advances and
 outlines; the PNG reader is independent of the engine's renderer/writer.
@@ -48,7 +48,7 @@ def main():
         ok=ink==expected and len(black)==case["black_area"]
         passed+=ok
         print(f'{name}: ink={ink}/{expected}, black-area={len(black)}/{case["black_area"]}: {"PASS" if ok else "FAIL"}',flush=True)
-    print(f'Coptic extension CLI fixture: {passed}/{len(cases())}',flush=True)
+    print(f'Coptic script CLI fixture: {passed}/{len(cases())}',flush=True)
     return passed!=len(cases())
 
 

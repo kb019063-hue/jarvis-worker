@@ -1,5 +1,5 @@
-// Phase 777, finding 777: a block boundary is not the end of Script=Coptic.
-TEST(coptic_extensions_keep_script_features_and_fallback_units) {
+// Phase 777, finding 777: Coptic is its own script, including its letters in the Greek block.
+TEST(coptic_runs_keep_script_features_and_fallback_units) {
     std::size_t checks=0;
     auto require=[&](bool ok){++checks;if(!ok)std::cerr<<"Coptic extension check "<<checks<<" failed\n";assert(ok);};
     auto equal=[&](float a,float b){require(std::fabs(a-b)<0.01f);};
@@ -13,7 +13,7 @@ TEST(coptic_extensions_keep_script_features_and_fallback_units) {
     auto* bold=const_cast<TrueTypeFont*>(fr.face_for('X',700));if(bold&&bold!=primary)require(bold->load_memory(base));
     auto cases=oracle.get_property("cases");
     for(const auto& c:cases.array_elements()){
-        std::cerr<<"Coptic extension case "<<c.get_property("name").to_string()<<"\n";
+        std::cerr<<"Coptic case "<<c.get_property("name").to_string()<<"\n";
         std::vector<std::string> paths;auto installed=c.get_property("installed");for(const auto& p:installed.array_elements())paths.push_back("tests/font/777-"+p.to_string()+".ttf");
         fr.clear_webfonts();fr.set_fallbacks(paths);int full_loads=0;
         fr.register_webfont("base",{[&]{return base;}});fr.register_webfont("trap",{[&]{return base;}},400,400,false,{{0xe000,0xe000}});
@@ -63,8 +63,8 @@ TEST(coptic_extensions_keep_script_features_and_fallback_units) {
     auto installed=fr.shape_text(unit+"X",20,400,"base",true);require(!installed.empty());equal(installed[0].advance,40);require(installed[0].shear);fr.set_fallbacks({});equal(fr.get_glyph_shaped(installed[0],20,400).advance,40);
     std::vector<std::string> capped(24,"tests/font/777-base.ttf");capped.push_back("tests/font/777-whole.ttf");fr.set_fallbacks(capped);auto miss=fr.shape_text(unit+"X",20,400,"base",false);require(!miss.empty());equal(miss[0].advance,20);
     fr.set_fallbacks({});fr.register_webfont("whole",{[&]{return whole;}});require(fr.face_for(0x3e2,400,fr.family_id_for("base"))!=fr.face_for(0x2cef,400,fr.family_id_for("whole")));
-    auto supplementary=fr.shape_text(utf8(0x3e2)+utf8(0x2c80)+"X",20,400,"whole",false);require(supplementary.size()==3);require(supplementary[1].cluster==2&&supplementary[2].cluster==5);
+    auto adjacent=fr.shape_text(utf8(0x3e2)+utf8(0x2c80)+"X",20,400,"whole",false);require(adjacent.size()==3);require(adjacent[1].cluster==2&&adjacent[2].cluster==5);
     std::string definitions;const char* hex="0123456789ABCDEF";for(int i=0;i<2;++i){const auto& font=i?whole:base;std::string data="data:font/ttf,";for(auto b:font){data+='%';data+=hex[b>>4];data+=hex[b&15];}definitions+="@font-face{font-family:"+std::string(i?"whole":"base")+";src:url('"+data+"')}";}
     auto doc=HtmlParser::parse("<style>"+definitions+"</style><div id=x style='font:20px base,whole'>"+unit+"XX</div>");auto resolver=DocumentStyles::build_resolver(*doc,nullptr,400,100);auto root=LayoutTree::build(doc,resolver,400,100);auto el=doc->get_element_by_id("x");require(bool(root)&&bool(el));equal(laid_out_width(root,el->first_child()),80);
-    std::cout<<"Coptic extensions: "<<checks<<" checks, "<<oracle.get_property("extensions").array_elements().size()<<" Unicode17 extensions + "<<cases.array_elements().size()<<" expected runs passed\n";
+    std::cout<<"Coptic repertoire: "<<checks<<" checks, "<<oracle.get_property("extensions").array_elements().size()<<" Unicode17 Coptic characters + "<<cases.array_elements().size()<<" expected runs passed\n";
 }

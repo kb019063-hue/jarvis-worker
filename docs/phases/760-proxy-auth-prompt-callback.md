@@ -14,7 +14,7 @@ Existing stored proxy credentials are tried first and retain their existing boun
 
 ## Verification
 
-- `make suite SUITE=tests/suites/760-proxy-auth-prompt-callback.cpp`: **1/1 suite passed**, covering absent callback, successful Basic retry, stored-credential precedence, cancellation, unoffered realm, unsafe output, thrown callback, unsupported challenges, origin-callback isolation, and a Digest CONNECT challenge through the shared resolver.
+- `make suite SUITE=tests/suites/760-proxy-auth-prompt-callback.cpp`: **1/1 suite passed**, covering absent callback, successful Basic retry, stored-credential precedence, cancellation, unoffered realm, unsafe output, thrown callback, unsupported challenges, both directions of origin/proxy callback isolation, and a Digest CONNECT challenge through the shared resolver.
 - `make suite SUITE=tests/suites/729-origin-auth-prompt-callback.cpp`: **1/1 suite passed**.
 - `make suite SUITE=tests/suites/434-proxy-authorization.cpp`: **1/1 suite passed**.
 

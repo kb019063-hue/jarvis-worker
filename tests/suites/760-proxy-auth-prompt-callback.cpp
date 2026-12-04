@@ -35,12 +35,15 @@ TEST(net_proxy_auth_prompt_callback_is_optional_and_proxy_scoped) {
         std::string challenge;
         std::string accepted_authorization;
         int expected_requests{0};
+        bool origin_challenge{false};
         std::thread worker;
         std::vector<std::string> requests;
 
-        AuthProxy(std::string challenge_value, std::string accepted, int request_count)
+        AuthProxy(std::string challenge_value, std::string accepted, int request_count,
+                  bool challenge_origin = false)
             : challenge(std::move(challenge_value)),
-              accepted_authorization(std::move(accepted)), expected_requests(request_count) {
+              accepted_authorization(std::move(accepted)), expected_requests(request_count),
+              origin_challenge(challenge_origin) {
             listener = ::socket(AF_INET, SOCK_STREAM, 0);
             assert(listener >= 0);
             int reuse = 1;
@@ -81,13 +84,19 @@ TEST(net_proxy_auth_prompt_callback_is_optional_and_proxy_scoped) {
                     request.append(buffer, static_cast<std::size_t>(count));
                 }
                 requests.push_back(request);
+                const std::string auth_header = origin_challenge
+                    ? "Authorization: " : "Proxy-Authorization: ";
                 const bool authorized = !accepted_authorization.empty() &&
-                    request.find("\r\nProxy-Authorization: " + accepted_authorization) != std::string::npos;
+                    request.find("\r\n" + auth_header + accepted_authorization) != std::string::npos;
                 const std::string response = authorized
                     ? "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
-                    : "HTTP/1.1 407 Proxy Authentication Required\r\n"
-                      "Proxy-Authenticate: " + challenge + "\r\n"
-                      "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                    : origin_challenge
+                        ? "HTTP/1.1 401 Unauthorized\r\n"
+                          "WWW-Authenticate: " + challenge + "\r\n"
+                          "Content-Length: 0\r\nConnection: close\r\n\r\n"
+                        : "HTTP/1.1 407 Proxy Authentication Required\r\n"
+                          "Proxy-Authenticate: " + challenge + "\r\n"
+                          "Content-Length: 0\r\nConnection: close\r\n\r\n";
                 (void)::send(client, response.data(), response.size(), MSG_NOSIGNAL);
                 ::close(client);
             }
@@ -126,6 +135,25 @@ TEST(net_proxy_auth_prompt_callback_is_optional_and_proxy_scoped) {
         assert(ResourceLoader::proxy_credential_count() == 0);
     }
 
+    // An origin 401 reaches only the origin hook, never the proxy hook.
+    {
+        int proxy_prompt_calls = 0;
+        ResourceLoader::set_proxy_auth_prompt_callback(
+            [&](const std::string&, const std::vector<HttpAuthChallengeInfo>&,
+                std::string&, std::string&, std::string&) {
+                ++proxy_prompt_calls;
+                return false;
+            });
+        AuthProxy origin("Basic realm=\"origin\"", "", 1, true);
+        const ResourceResponse response = ResourceLoader::load_http(origin.url());
+        if (origin.worker.joinable()) origin.worker.join();
+        assert(response.status_code == 401);
+        assert(proxy_prompt_calls == 0);
+        assert(origin_prompt_calls == 1);
+        assert(origin.requests.size() == 1);
+        assert(origin.requests[0].find("\r\nAuthorization:") == std::string::npos);
+    }
+
     // The proxy hook sees only the authority and supported Proxy-Authenticate
     // choices, then its credentials are used for a challenge-triggered retry.
     {
@@ -150,7 +178,7 @@ TEST(net_proxy_auth_prompt_callback_is_optional_and_proxy_scoped) {
         assert(proxy.requests[0].find("\r\nProxy-Authorization:") == std::string::npos);
         assert(proxy.requests[1].find("\r\nProxy-Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==") != std::string::npos);
         assert(proxy.requests[1].find("\r\nAuthorization:") == std::string::npos);
-        assert(origin_prompt_calls == 0);
+        assert(origin_prompt_calls == 1);
         assert(ResourceLoader::has_proxy_credentials(proxy.authority(), "gateway"));
         assert(ResourceLoader::proxy_credential_count() == 1);
     }
@@ -246,7 +274,7 @@ TEST(net_proxy_auth_prompt_callback_is_optional_and_proxy_scoped) {
         assert(matched_authority == authority);
         assert(authorization.rfind("Digest ", 0) == 0);
         assert(ResourceLoader::has_proxy_credentials(authority, "tunnel"));
-        assert(origin_prompt_calls == 0);
+        assert(origin_prompt_calls == 1);
     }
 
     ResourceLoader::set_auth_prompt_callback({});

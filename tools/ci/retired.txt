@@ -9,3 +9,4 @@ Rowan  2026-11-25  retired at its own suggestion, its sandbox no longer worked; 
 Cedar  2026-12-03  the chat took the name Myna that day; both names retired, nothing open under this one
 Myna   2026-12-03  the chat that had been Cedar; #671 closed, one empty commit in it
 Vega   2026-12-03  nothing open: its last, #630, was merged on 30 November, and its row went on in #670 (Sanderling)
+Dotterel  2026-12-04  nothing open: its last, #720, was merged on 3 December; of its nine pull requests seven are merged and two closed (#632, #643)

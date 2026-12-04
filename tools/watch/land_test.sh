@@ -198,6 +198,15 @@ try "a member's own run failed after it was taken: nothing merged, and the lot i
 world && rm "$W/checks.$(jq -r .headRefOid "$W/pr8.json")" && pr 8 mergeStateStatus '"BLOCKED"'
 try "a member with no run on its head at all: nothing merged" 3 "STOP, nothing merged: #8 is not green" "" before
 
+# No run on the lot's head, minutes after it was pushed: GitHub is late with
+# it (4 December 2026, four and a half minutes), and a second run started by
+# the label ends the first when both have come.
+world && rm "$W/checks.$LOT" && echo $(( $(date +%s) - 200 )) > "$W/state/lot.pushed"
+same "the lot's head was pushed 200 seconds ago and has no run: \`lot\` says that GitHub is late with it, and to wait" \
+     "$(cd "$W/clone" && "$script" lot 2>&1 | grep -c 'no run 3 min [0-9]* s after the push: GitHub is late with it. Wait for it')" "1"
+echo $(( $(date +%s) - 20 )) > "$W/state/lot.pushed"
+same "...and nothing of the kind 20 seconds after the push" "$(cd "$W/clone" && "$script" lot 2>&1 | grep -c 'GitHub is late')" "0"
+
 # A member that is not what the lot holds any more.
 world && pr 8 isDraft true
 try "a member was made a draft again (GitHub says CLEAN of it, and would refuse its merge after the first): nothing merged" 1 \

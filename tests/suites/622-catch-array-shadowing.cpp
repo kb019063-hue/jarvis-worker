@@ -47,20 +47,34 @@ TEST(the_bytecode_vm_shadows_an_array_catch_binding_in_a_nested_block) {
     agree("function f(){let x={v:7};try{throw [{v:1}]}catch([a]){{let a=3;gc()}gc();return a.v+x.v}}String(f())", "8");
     // local inner and outer restoration.
     agree("function f(){let a=7;try{throw [1]}catch([a]){{let a=3;gc()}gc();return a} }String(f())", "1");
+    // A destructuring catch parameter clashing with a binding of the same name
+    // anywhere in its body is a SyntaxError before any compiler sees it
+    // (Phase 747), so these are refused for that reason, not by the VM.
+    for (const char* source : {
+        "try{throw [1]}catch([a]){let a=3;a}",
+        "try{throw [1]}catch([a]){{var a=3;a}}",
+        "try{throw [1]}catch([a]){{let a=3;let a=4;a}}",
+    }) {
+        TestPage page;
+        bool refused = false;
+        try { page.js.eval_bytecode(source); }
+        catch (const std::exception& e) {
+            refused = std::string(e.what()).find("Identifier 'a' has already been declared") !=
+                      std::string::npos;
+        }
+        assert(refused);
+    }
     // The VM lacks TDZ and const enforcement; switch slots may be skipped.
     for (const char* source : {
         "try{throw [1]}catch([a]){{a;let a=3}}",
         "try{throw [1]}catch([a]){{let a=a;a}}",
         "try{throw [1]}catch([a]){{let a=String(3);a}}",
         "try{throw [1]}catch([a]){{1;let a=3;a}}",
-        "try{throw [1]}catch([a]){let a=3;a}",
-        "try{throw [1]}catch([a]){{var a=3;a}}",
         "try{throw [1]}catch([a]){{let a=3,b=4;a}}",
         "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let a=3;a}}}",
         "switch(2){case 1:let x=3;case 2:try{throw [1]}catch([a]){{let a=3;a}}}",
         "try{throw [1]}catch([a]){{let a=3;eval(\"a\")}}",
         "try{throw [1]}catch([a]){for(let a=3;a<4;a++){}}",
-        "try{throw [1]}catch([a]){{let a=3;let a=4;a}}",
     }) {
         TestPage page;
         bool refused = false;

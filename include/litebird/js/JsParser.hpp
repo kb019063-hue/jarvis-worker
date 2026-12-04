@@ -799,7 +799,7 @@ private:
     std::unique_ptr<Stmt> parse_for_statement();
     std::unique_ptr<Stmt> parse_try_statement();
     std::unique_ptr<Stmt> parse_return_statement();
-    std::unique_ptr<BlockStmt> parse_block();
+    std::unique_ptr<BlockStmt> parse_block(const Pattern* catch_param = nullptr);
     bool parse_statement_list(BlockStmt& block, bool until_close_brace);
 
     // Functions and classes
@@ -828,6 +828,31 @@ private:
     std::unique_ptr<Pattern> parse_binding_pattern();
     std::unique_ptr<Pattern> expr_to_pattern(std::unique_ptr<Expr> expr);
     void declare_var_names(const Pattern& pattern);
+
+    /// Early errors on a scope's bound names (§14.1.2, §14.2.1, §16.1.1).
+    ///
+    /// A scope's own names are known only when it is complete, so each one is
+    /// checked as it closes, in `check_scope_bindings`. What a `var` written in
+    /// a nested block has to be compared with is the lexical names of the
+    /// scopes around it, which `m_scope_names` keeps as they are pushed and
+    /// popped.
+    ///
+    /// A **block** and a **function body** differ in one way that matters: a
+    /// function declaration is a lexical name in a block (§14.2.1) and a `var`
+    /// in a function body or a script (Annex B), so `{ function f(){} let f; }`
+    /// is an error and `function g(){ function f(){} var f; }` is not.
+    struct ScopeNames {
+        std::vector<std::string> lexical;   // let, const, class, and a block's functions
+        std::vector<std::string> vars;      // var and function, for the scope's own body
+        std::vector<std::string> nested_vars;  // every `var` written anywhere inside
+        /// A function body (or the program): `vars` inside belong here, so a
+        /// `var` written in a nested function is not recorded against it.
+        bool is_function_body{false};
+    };
+    void check_scope_bindings(const BlockStmt& block, bool function_body, const Pattern* catch_param);
+    void note_nested_var(const std::string& name);
+    bool is_block_function(const BlockStmt& block, const std::string& name) const;
+    std::vector<ScopeNames> m_scope_names;
 
     // Expressions
     std::unique_ptr<Expr> parse_expression();

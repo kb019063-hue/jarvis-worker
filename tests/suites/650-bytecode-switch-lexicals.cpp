@@ -26,8 +26,21 @@ TEST(the_bytecode_vm_handles_switch_case_lexicals_const_and_hoisting) {
     agree("function f(){try{switch(1){case 1:let [a=a]=[]}}catch(e){return e.name}}f()", "ReferenceError");
     agree("function f(){try{switch(1){case 1:let [a=b,b=1]=[]}}catch(e){return e.name}}f()", "ReferenceError");
     agree("function f(){switch(1){case 1:let [a,b=a]=[3];return a+b}}f()", "6");
-    agree("function f(){switch(1){case 1:let [a,a]=[1,2];return a}}f()", "2");
-    agree("function f(){switch(1){case 1:const [a,a]=[1,2];return a}}f()", "2");
+    // Two names from one destructuring pattern share one scope, so these are a
+    // SyntaxError at parse time rather than a repeat assignment (Phase 747).
+    for (const char* duplicate : {
+             "function f(){switch(1){case 1:let [a,a]=[1,2];return a}}f()",
+             "function f(){switch(1){case 1:const [a,a]=[1,2];return a}}f()",
+         }) {
+        TestPage page;
+        bool refused = false;
+        try { page.js.eval_bytecode(duplicate); }
+        catch (const std::exception& e) {
+            refused = std::string(e.what()).find("Identifier 'a' has already been declared") !=
+                      std::string::npos;
+        }
+        assert(refused);
+    }
     agree("function f(){let r=0;for(let k=1;k>=0;k--){try{switch(k){case 1:let x=10;r+=x;break;case 0:r+=x}}catch(e){r+=100}}return r}f()", "110");
     agree("function f(){switch(1){case 1:let a=1;case 2:{let a=2;return a}}}f()", "2");
     agree("function f(){switch(2){case 1:let a=1;case 2:{let a=2}try{return a}catch(e){return e.name}}}f()", "ReferenceError");
@@ -57,7 +70,18 @@ TEST(the_bytecode_vm_handles_switch_case_lexicals_const_and_hoisting) {
     agree("switch(1/2){case 1:function g(){return 1}}typeof g", "undefined");
     agree("switch(2){case 1:function g(){return 1}case 2:g()}", "1");
     agree("function f(){switch(2){case 1:{function g(){return 1}}case 2:return typeof g}}f()", "undefined");
-    agree("function f(){switch(2){case 1:const x=1;case 2:function x(){return 2}return typeof x}}f()", "function");
+    // A `const` in one case and a function declaration in another are both
+    // lexical in the switch's one scope, so this is a SyntaxError (Phase 747).
+    {
+        TestPage page;
+        bool refused = false;
+        try { page.js.eval_bytecode("function f(){switch(2){case 1:const x=1;case 2:function x(){return 2}return typeof x}}f()"); }
+        catch (const std::exception& e) {
+            refused = std::string(e.what()).find("Identifier 'x' has already been declared") !=
+                      std::string::npos;
+        }
+        assert(refused);
+    }
 
     // Jump unwinding across switches with case lexicals, iterators, handlers, nested switches, and GC.
     agree("function f(){let out='';switch(2){case 1:let x=1;case 2:try{break}finally{out+='a';try{out+=x}catch(e){out+=e.name}}}return out}f()", "aReferenceError");

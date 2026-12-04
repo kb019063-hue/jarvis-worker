@@ -115,19 +115,26 @@ believed. `make diff-selectors-write` was run once and rewrote the ledger's
 summary line to the new counts; the file still has no `case ::` entry, and drift
 lines are not written there at all, for the reason in the finding.
 
-One consequence of putting the rules in the page, which is worth saying because
-it changes what a number in this file means: the generator draws the marker
-property after it draws the tree, so it consumes randomness that the 733 and 735
-corpora did not, and `case-0007` at seed 1 is **not** the case that name had in
-those runs. Nothing is broken by that — the case set is still a function of two
-integers, which is the only reproducibility the lane claims, and the ledger was
-empty so no `case :: selector` key went stale — but a reader comparing this
-run's counts against finding 733's should know they are not the same 3,160
-selectors. What Phase 735's two fixes were about is still generated, and that was
-checked rather than assumed: `:lang(` in 171 selectors of the 400-case corpus, and
-an HTML `[type=` value, which is on the folding list, in 89. `make -j2
-build/litebird` then `python3 tools/selectors/diff_selectors.py --self-test`
-reproduces the fourteen; `--mutation` reproduces the control above.
+The corpus did not move, which is worth checking rather than hoping: the
+generator now writes a `<style>` into every page and adds one class, so the
+question is whether the answers it is about are still the same answers. They are —
+the 400 selector lists and 400 id lists at seed 1 are identical to the ones
+[finding 733](../findings/733-the-engine-never-matches-lang-and-reads-html-attribute-values-byte-for-byte.md)
+was counted over, and the one change in the trees is that the first element
+carries the class `canary` alongside its own, which no generated selector can key
+on. The 22 `case :: selector` lines of that ledger are all still generated, so the
+`22 → 0` fall of Phase 735 and the `26 → 57` growth of the mutation control here
+are counts over comparable material, and a reader does not have to wonder whether
+the numbers moved because the questions did.
+
+The canary keeps properties of its own, one the tree must satisfy and one it must
+not, and it was moved during this phase for the reason the finding records: it
+read `text-underline-offset`, which is a propagating decoration property and
+therefore could have read `7px` on an element for a reason other than its own
+rule. `translate` cannot. Both halves were then tested by sabotage rather than by
+inspection — strip the `<style>` out of a generated case and the engine's answer
+for that page is refused, `the cascade instrument did not read here:
+CANARY=pos-miss,neg-ok`, with nothing graded and nothing passed.
 
 ## What this lane still will not ask
 

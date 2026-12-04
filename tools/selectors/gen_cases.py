@@ -119,7 +119,13 @@ CANARY_CLASS = "canary"
 # one it must not. They keep properties of their own so that a marker rule for a
 # selector can never be what makes them pass, and they reach the element by class
 # rather than by id, because an id is not unique once the parser has finished.
-CANARY_ON = "text-underline-offset"
+# And neither may be a property that can arrive from an ancestor: the positive
+# canary has to be readable *because of its own rule*, which is why
+# `text-underline-offset` is not used here even though it is the most convenient
+# length in the sheet — finding 751 measured it marking elements its own selector
+# never matched, in all three engines. `translate` is not inherited, is not
+# actualized against layout, and is not in `MARKER_POOL`.
+CANARY_ON = "translate"
 CANARY_OFF = "row-gap"
 CANARY_OK = "pos-ok,neg-ok"
 

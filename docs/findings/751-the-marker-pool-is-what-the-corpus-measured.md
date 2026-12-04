@@ -24,12 +24,16 @@ where it was not, the column is refused for that implementation instead of grade
 
 ## 2. The candidate pool, measured over 400 cases
 
-Thirteen properties were tried and are not in the pool. The table is the run: the
-number of cases whose selector list was long enough to reach that pool slot
-(`asked`), how many of those each engine answered non-empty, how often the two
-references disagreed with *each other* on that column, how often this engine
-disagreed with both references where they agreed, and how often the reference-free
-drift check fired on it.
+Thirteen properties were tried and are not in the pool. The arrangement is the
+one the column uses: property *i* is the marker for selector *i* of each case, so
+a row is a property *in a slot*, and the numbers are over 400 cases at seed 1.
+That matters — see the last bullet — because what a property does depends on which
+selector carries it as well as on the property. The table is the run: the number
+of cases whose selector list was long enough to reach that pool slot (`asked`),
+how many of those each engine answered non-empty, how often the two references
+disagreed with *each other* on that column, how often this engine disagreed with
+both references where they agreed, and how often the reference-free drift check
+fired on it.
 
 | property | asked | engine / blink / jsdom marked | references differ | engine differs | drift |
 | --- | --- | --- | --- | --- | --- |
@@ -54,10 +58,15 @@ Three readings, and they are different kinds of reading:
   properties whose computed value a browser actualizes against layout — and
   jsdom, having no layout, answers `auto`. A column that reads "nothing marked"
   for 400 cases is a column with no answer in it: an oracle of silence. This is
-  also the reason `block-size` and `inline-size` went out of the *shipped* pool —
-  with them in it, 1 selector in 400 cases was excluded because the references
-  would not agree on `styled`, which is a disagreement about the instrument and
-  not about any selector. The two of them accounted for four such exclusions.
+  `block-size`, `inline-size`, `width` and `height` went out of the *shipped*
+  pool for what they did to the differential: with them in it, the run reported
+  `1 … not graded because the references differ among themselves on the styled
+  field (jsdom=-; chromium=e1,e10)` — one selector of 3,160 excluded because a
+  *size* read differently in the two references, which is a disagreement about the
+  instrument and not about any selector. Appending those four to the end of the
+  pool instead of interleaving them gives 0 exclusions on the same 400 cases, and
+  that is the part worth remembering: an unusable marker does not fail the column
+  the same way twice, so the count to act on is the column's, not the property's.
 * **A mark that spreads is worse than a mark that vanishes**, because it looks
   like an answer. `text-underline-offset` fired the drift check in 383 of 400
   cases: the cascade marked elements its own selector does not match. It did so
@@ -71,7 +80,10 @@ Three readings, and they are different kinds of reading:
   property that can arrive from a parent, or be adjusted by the parent's
   decoration, is unusable here no matter how well all three engines agree on it.
   The `* { …: 0px }` base is what makes the rest of the pool safe, and it is not
-  enough for these.
+  enough for these. It is also why the canary was moved off `text-underline-offset`
+  and onto `translate` before this was merged: an instrument that has to prove its
+  own sheet applied must not be readable for a reason that has nothing to do with
+  the rule it is checking.
 * **A mark that reads differently here than in both references is a finding, and
   the lane chose not to keep it.** `outline-width` (64 selectors),
   `scroll-margin-top` (40) and `inset-block-start` (22): the two references agree

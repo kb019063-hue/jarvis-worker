@@ -1658,6 +1658,61 @@ def unnumbered(number: int, added: list[str]) -> list[str]:
     return problems
 
 
+def task_left_as_it_was(task: str | None, table: list[str], changed: list[str] | None) -> list[str]:
+    """The rows of "Open tasks" that a `Task:` line names, when the pull
+    request changes neither AGENTS.md nor any file of docs/tasks/: it lands,
+    and `main` goes on saying of its task what it said before.
+
+    "The pull request rewrites its task to what is left" (AGENTS.md, "What
+    done means"), and nothing asked whether it had. Of the 143 pull requests
+    merged before 4 December 2026 that are not a watch's own, 72 name a row
+    in their `Task:` line, and three of those changed no row and no file of
+    docs/tasks/:
+
+    - #702 (3 December): TLS to an `https://` proxy landed, and the task's
+      file went on saying twice that it "remains out of scope";
+    - #628 (3 December): the terminal took the full UAX #29 classes, and its
+      task's file still lists them under "Still open";
+    - #565 (3 December, merged between two watches): four files of an AV1
+      decoder, and a row that says "there is no AV1 decoder".
+
+    Each time the landing session wrote the paragraph, or nobody did. On
+    4 December #725 came finished the same way: it makes the network fuzzer
+    a make target, which is all its row asks for, and the row "The network
+    fuzzer is not yet a make target or a sanitizer-run part" was left as it
+    was, with its file. `merge 725` said NO to nothing.
+
+    What is asked is little, so that it is never asked wrongly: any change
+    to AGENTS.md or to a file of docs/tasks/ answers it, since a pull request
+    may write what is left into a row of its own, or a file of its own, and
+    name the row it came from. A line that names no row is not asked
+    (`check_rows.rows_named`: the row's title stands in the line), nor is a
+    row that is struck through on `main` already. Asked by `merge N` and not
+    by `claim N`: a claim has done nothing yet.
+
+    `changed` is None when GitHub lists more files than it shows: then
+    nothing is known, and nothing said."""
+    if not task or not table or changed is None:
+        return []
+    if any(name == "AGENTS.md" or name.startswith("docs/tasks/") for name in changed):
+        return []
+    import check_rows
+    problems = []
+    for at in sorted(check_rows.rows_named([task], table)):
+        row = table[at]
+        if check_rows.is_done_row(row):
+            continue
+        path = check_rows.task_file(row)
+        where = (f"`{path}`: what this pull request did, with the link to its write-up, and what is still open" if path
+                 else "its row of the table, which still has its text: what is left of it")
+        problems.append(f"its `Task:` line names the row **{check_rows.title_of(row)}**, and it changes neither AGENTS.md "
+                        "nor a file of docs/tasks/: when it lands, `main` goes on saying of this task what it said "
+                        f"before. A pull request rewrites its task to what is left, in {where}. When nothing is left, "
+                        "strike the row's title through and say where it was done (AGENTS.md, \"The files every pull "
+                        "request changes\", point 5)")
+    return problems
+
+
 def not_said_twice(said: list[str], problems: list[str]) -> list[str]:
     """`problems` (of `others_rows`) without what `said` (of `claim_problems`)
     has said of the same file: `claim N` asks both, and a file of the
@@ -2882,6 +2937,8 @@ def check_merge(number: int, landing: bool = False) -> int:
                   "(`Phase and finding: this pull request's number`)" + lacking(claim))
     for problem in others_rows(number, head, main_sha):
         report.no(problem)
+    for problem in task_left_as_it_was(claim.get("task"), main_table(main_sha), pr_files):
+        report.no(problem)
     for kind, mine in (("Phase", claim["phase"]), ("finding", claim["finding"])):
         if mine is None:
             continue
@@ -3857,6 +3914,12 @@ def self_test() -> int:
              "| **Radii are kept** since Phases 412 and 475. **Still open:** ellipses. | `src/c.cpp` | §3 | Go on. |\n\n## After\n")
     renamed = table.replace("608", "609")
     rows_table = table.split("\n")
+    filed_table = ("# Rules\n\n## Open tasks\n\n| Task | Files | Described in | Note |\n| :--- | :--- | :--- | :--- |\n"
+                   "| **The network fuzzer is not yet a make target or a sanitizer-run part** "
+                   "([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | `Makefile` | | |\n| | | | |\n"
+                   "| ~~**Slots are properties**~~ **Done in Phase 629** ([task](docs/tasks/slots.md)) | | | |\n| | | | |\n"
+                   "| **AVIF, still: an AV1 intra-frame decoder.** There is no AV1 decoder. | `src/render/ImageDecoder.cpp` "
+                   "| Phase 172 | Several sessions. |\n\n## After\n").split("\n")
     first = dict(claim("Task: Slots are properties: all of it\nFiles: `src/z.cpp`\nPhase and finding: this pull request's number\nAgent: Virel\n"),
                  number=629)
     later = dict(claim("Task: \"Slots are properties\": the shortcut\nFiles: `src/b.cpp`\nPhase and finding: this pull request's number\nAgent: Heron\n"),
@@ -3976,6 +4039,32 @@ def self_test() -> int:
         ("a link to its write-up makes the row its own",
          rows_of_others(table, table.replace("Go on. |\n\n## After", "See [the finding](docs/findings/609-x.md). |\n\n## After"), 609), []),
         ("a row that is gone is not this check's", rows_of_others(table, table.replace(table.split("\n")[7] + "\n", ""), 609), []),
+        ("a pull request that names a row and changes no row and no file of docs/tasks/ is told so (#725)",
+         task_left_as_it_was("The network fuzzer is not yet a make target or a sanitizer-run part", filed_table,
+                             ["Makefile", ".github/workflows/ci.yml"]),
+         ["its `Task:` line names the row **The network fuzzer is not yet a make target or a sanitizer-run part**, and it "
+          "changes neither AGENTS.md nor a file of docs/tasks/: when it lands, `main` goes on saying of this task what it "
+          "said before. A pull request rewrites its task to what is left, in "
+          "`docs/tasks/688-wire-fuzz-network-into-make-and-ci.md`: what this pull request did, with the link to its "
+          "write-up, and what is still open. When nothing is left, strike the row's title through and say where it was "
+          "done (AGENTS.md, \"The files every pull request changes\", point 5)"]),
+        ("...and of a row that still has its text, that the row is the place (#565)",
+         [text[text.index("what is left, in "):text.index(". When nothing")]
+          for text in task_left_as_it_was("AGENTS.md \"Open tasks\", AVIF, still: an AV1 intra-frame decoder.", filed_table,
+                                          ["src/render/Av1Decoder.cpp", "Makefile"])],
+         ["what is left, in its row of the table, which still has its text: what is left of it"]),
+        ("...one that changes its task's file is not",
+         task_left_as_it_was("The network fuzzer is not yet a make target or a sanitizer-run part", filed_table,
+                             ["Makefile", "docs/tasks/688-wire-fuzz-network-into-make-and-ci.md"]), []),
+        ("...nor one that changes AGENTS.md, or writes a task's file of its own",
+         [task_left_as_it_was("AVIF, still: an AV1 intra-frame decoder. (the tile syntax)", filed_table, changed)
+          for changed in (["src/a.cpp", "AGENTS.md"], ["src/a.cpp", "docs/tasks/740-what-the-tiles-left.md"])], [[], []]),
+        ("...nor one whose line names no row, or a row that is struck through on main",
+         [task_left_as_it_was(line, filed_table, ["src/a.cpp"])
+          for line in ("not a row of the table: the measured figures are stale", "Slots are properties: the rest", None)],
+         [[], [], []]),
+        ("...and when GitHub does not show every file, nothing is said",
+         task_left_as_it_was("The network fuzzer is not yet a make target or a sanitizer-run part", filed_table, None), []),
         ("a file with no table has no rows to change", rows_of_others("# Rules\n", "# Other rules\n", 609), []),
         ("two `Task:` lines that name one row name the same task, however each quotes it",
          same_task("Slots are properties: names that begin with a percent sign (docs/tasks/slots.md): all of it",

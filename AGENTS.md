@@ -422,7 +422,9 @@ At length: `docs/rules/done.md`.
   `docs/tasks/`, or its row of the table while the text is still there. When
   nothing is left it strikes the row's title through and takes nothing out
   ("The files every pull request changes", point 5);
-  `python3 tools/tasks.py --done` lists the finished ones.
+  `python3 tools/tasks.py --done` lists the finished ones. `merge N` refuses
+  a pull request whose `Task:` line names a row and which changes neither
+  AGENTS.md nor a file of `docs/tasks/`.
 - **Then `python3 tools/ci/check_pr.py merge N` says who merges** ("Working
   together", point 3): the landing session while a watch is on, you when
   none is. When it is you: with a merge commit (`gh pr merge N --merge`),

@@ -32,7 +32,8 @@ for cp in list(range(0x370,0x400))+list(range(0x1f00,0x2000)):
     if script(cp) not in ('Grek','Copt'):negative.append(cp)
 assert len(negative)==36
 assert sum(script(cp)=='Zyyy' for cp in negative)==4
-neighbors=[]
+node_negative=subprocess.run(['node','-e',r'''const rows=[];for(const [lo,hi] of [[0x370,0x3ff],[0x1f00,0x1fff]])for(let cp=lo;cp<=hi;cp++){const ch=String.fromCodePoint(cp);if(!/\p{Script=Greek}/u.test(ch)&&!/\p{Script=Coptic}/u.test(ch))rows.push(cp);}console.log(JSON.stringify(rows));'''],text=True,capture_output=True,check=True)
+assert json.loads(node_negative.stdout)==negative
 base_cps={0x3e2,0x3b1,0x41,0x42,0x51,0x58,0x410}
 extra_marks={0x301,0x20dd,0x34f,0x200c,0x200d,0xfe0f,0xe0100,0x1f3fb}
 manifest={'fonttools':version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),'node':properties['node'],'unicode':properties['unicode'],

@@ -80,6 +80,9 @@ pristine main `fd483e2f`:
 - Render **74/76 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
   readback **45016/45016**. Strict pristine-main/current comparisons across
   **76 + 41** pages have **zero changed RGBA pixels**, tolerance zero.
+- Earlier font CLI 661 **12/12**, 669 **3/3**, 684 **11/11**, 686 **14/14**,
+  693 **14/14**, 707 **14/14**, 718 **15/15**, 721 **20/20**, 734 **26/26**,
+  742 **26/26**. New configured CLI 753 **3/83 → 83/83**.
 - Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
   **1927** original XML documents + **600** mutations (mutation pool **3074**),
   **2400** media, **5009** colors; Brotli **53** valid / **49** cap / **6**
@@ -124,7 +127,7 @@ run explicitly records it as changed work, not a performance control.
 
 Peak RSS stays about 25–26 MiB; no memory-saving claim. Production CLI size is
 **16585688 → 16585688 bytes**; configured host **16599000 → 16599000 bytes**.
-The classifier adds two range comparisons and no allocation or retained cache.
+The classifier adds two range checks and no allocation or retained cache.
 These native process/layout timings are observations, not performance floors.
 
 ## Still open

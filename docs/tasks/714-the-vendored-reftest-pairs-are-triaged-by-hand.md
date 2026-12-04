@@ -58,13 +58,17 @@ ignored (4).
   are** (see `tests/wpt-reftests/README.md` for each reason), which is four
   questions the oracle cannot ask yet; `crashtests/` in particular wants no
   reference at all and would be cheap.
-- **The `--render-png` contract has no unit suite.** The harness reports a page
-  it cannot decode or that is not a PNG at all, so a writer that starts emitting
-  something else fails loudly — but nothing pins that the *pixels* the writer
-  emits are the pixels the renderer painted, which is what Phase 704's
-  `tests/suites/704-*.cpp` did for `--dump-layout`. An 800×600 page costs
-  1.9 MB of stored deflate to write (`src/net/Deflate.cpp` does not beat "store"
-  at that size), which is also unpinned and worth a look on its own.
+- **The `--render-png` contract has a unit suite since Phase 738**
+  ([phase](../phases/738-the-render-png-contract.md),
+  [finding](../findings/738-the-png-writer-was-not-pinned-to-the-renderer.md)):
+  `tests/suites/738-the-render-png-contract.cpp` walks `src/main.cpp`'s
+  `--render-png` path and pins the pixels the writer emits to the pixels the
+  renderer painted, the in-memory `encode_png`/`decode_png` pair beside it, and
+  a file that is not a PNG to fail to decode — what Phase 704's
+  `tests/suites/704-*.cpp` did for `--dump-layout`. What is left of this bullet:
+  an 800×600 page costs 1.9 MB of stored deflate to write (`src/net/Deflate.cpp`
+  does not beat "store" at that size), which is still unpinned and worth a look
+  on its own.
 - **Re-vendoring is manual.** `WPT_REF` is an environment default of `master`,
   and `MANIFEST.txt` records the sha actually read; nothing asks whether the
   pinned commit is the one the ledger was written against, so a re-vendor must
@@ -79,6 +83,8 @@ ignored (4).
 
 `docs/phases/714-a-corpus-of-nobody-here-wrote.md`,
 `docs/findings/714-the-engine-disagreed-with-itself-on-199-pairs.md`,
+`docs/phases/738-the-render-png-contract.md`,
+`docs/findings/738-the-png-writer-was-not-pinned-to-the-renderer.md`,
 `tests/wpt-reftests/README.md`; CSS Color 4 §clamping and §deprecated system
 colours, CSS Backgrounds 3 §3.7 (the painting area), the PNG specification §4.8
 (`iCCP`), and the web-platform-tests reftest harness's own rule for

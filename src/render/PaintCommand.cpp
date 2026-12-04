@@ -355,7 +355,7 @@ void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
     const bool native_button_chrome = native_button &&
         s.background_color == Color(239, 239, 239) &&
         s.border_color == Color(118, 118, 118) &&
-        s.border_radius == 2.0f && !s.background_gradient &&
+        s.border_radius == 2.0f && !s.background_gradient && !s.background_radial_gradient &&
         border.top == 2.0f && border.right == 2.0f &&
         border.bottom == 2.0f && border.left == 2.0f;
     if (!s.is_visible()) return;
@@ -376,6 +376,13 @@ void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
             cmd.rect = bg_rect;
             cmd.color = Color::transparent();
             cmd.gradient = s.background_gradient;
+            list.add(cmd);
+        }
+        if (!box->background_propagated && s.background_radial_gradient) {
+            DrawRectCommand cmd;
+            cmd.rect = bg_rect;
+            cmd.color = Color::transparent();
+            cmd.radial_gradient = s.background_radial_gradient;
             list.add(cmd);
         }
         return;
@@ -447,6 +454,14 @@ if (!skip_cell_chrome && !box->background_propagated && s.background_gradient) {
     cmd.color = Color::transparent();
     cmd.border_radius = bg_clip_radius;
     cmd.gradient = s.background_gradient;
+    list.add(cmd);
+}
+if (!skip_cell_chrome && !box->background_propagated && s.background_radial_gradient) {
+    DrawRectCommand cmd;
+    cmd.rect = bg_clip_rect;
+    cmd.color = Color::transparent();
+    cmd.border_radius = bg_clip_radius;
+    cmd.radial_gradient = s.background_radial_gradient;
     list.add(cmd);
 }
 // 1b. A `url()` background image (Phase 662): tiles of the decoded bitmap,

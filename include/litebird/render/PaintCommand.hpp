@@ -19,6 +19,9 @@ namespace litebird {
 struct DrawCanvasCommand {
     Color color;
     std::optional<LinearGradient> gradient{std::nullopt};
+    /// A radial-gradient background (Phase 797): the spec is computed
+    /// against this command's rectangle at paint time.
+    std::optional<RadialGradient> radial_gradient{std::nullopt};
 };
 
 /// `::backdrop`: a colour over the whole viewport, painted behind an element
@@ -35,6 +38,9 @@ struct DrawRectCommand {
     Color color;
     float border_radius{0.0f};
     std::optional<LinearGradient> gradient{std::nullopt};
+    /// A radial-gradient background (Phase 797): the spec is computed
+    /// against this command's rectangle at paint time.
+    std::optional<RadialGradient> radial_gradient{std::nullopt};
 };
 
 struct DrawShadowCommand {

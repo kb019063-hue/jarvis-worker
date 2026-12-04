@@ -808,4 +808,4 @@ was when the last watch ended.
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
 | | | | |
-| **The uncaught report of a thrown object never asks its `toString`** ([task](docs/tasks/the-uncaught-report-never-asks-the-thrown-tostring.md)) | | | |
+| **The uncaught report of a thrown object never asks its `toString`** ([task](docs/tasks/782-the-uncaught-report-never-asks-the-thrown-tostring.md)) | | | |

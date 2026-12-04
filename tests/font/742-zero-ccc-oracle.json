@@ -1,0 +1,2351 @@
+{
+  "fonttools": "4.69.1",
+  "unicode": "14.0.0",
+  "uharfbuzz": "0.52.0",
+  "harfbuzz": "12.1.0",
+  "node": "v22.22.3",
+  "node_unicode": "17.0",
+  "source_sha256": "b719ecb31c5b21fc573c03f6421c74ac63c271a5a3ff841e34f9705fb94b8448",
+  "fonts": {
+    "base": {
+      "sha256": "54562a55ca996df5272e0bf565121309a571c9a6b65f294b3f1196cdf1011d99",
+      "cmap": {
+        "780": 58,
+        "E01": 58,
+        "E81": 58,
+        "41": 58,
+        "42": 58,
+        "1F600": 58,
+        "410": 58,
+        "51": 58,
+        "915": 58,
+        "58": 58,
+        "20": 3
+      },
+      "sentinel": 20.0
+    },
+    "partial": {
+      "sha256": "4cf3d6de7c3b9fc905b176e9bb576a60a0dfe78dad970a53ed573e664327b26b",
+      "cmap": {
+        "780": 59,
+        "E01": 59,
+        "E81": 59,
+        "41": 59,
+        "42": 59,
+        "1F600": 59,
+        "410": 59,
+        "51": 59,
+        "915": 59,
+        "58": 58,
+        "20": 3,
+        "301": 278,
+        "323": 278
+      },
+      "sentinel": 40.0
+    },
+    "whole": {
+      "sha256": "15b07ec7e6ec89fbd63082104db79feee33b06ae777e01be50f13079c42fad76",
+      "cmap": {
+        "780": 59,
+        "E01": 59,
+        "E81": 59,
+        "41": 59,
+        "42": 59,
+        "1F600": 59,
+        "410": 59,
+        "51": 59,
+        "915": 59,
+        "58": 58,
+        "20": 3,
+        "FE00": 278,
+        "180B": 278,
+        "200C": 278,
+        "200D": 278,
+        "FE0E": 278,
+        "180F": 278,
+        "FE0F": 278,
+        "E0020": 278,
+        "E31": 278,
+        "E34": 278,
+        "E35": 278,
+        "E36": 278,
+        "E37": 278,
+        "E47": 278,
+        "E4C": 278,
+        "E4D": 278,
+        "E4E": 278,
+        "A670": 278,
+        "A671": 278,
+        "A672": 278,
+        "488": 278,
+        "489": 278,
+        "1CF3A": 278,
+        "1CF3B": 278,
+        "1CF3C": 278,
+        "1CF3D": 278,
+        "E0100": 278,
+        "1CF3E": 278,
+        "EB1": 278,
+        "EB4": 278,
+        "EB5": 278,
+        "EB6": 278,
+        "EB7": 278,
+        "1CF3F": 278,
+        "EBB": 278,
+        "EBC": 278,
+        "1CF40": 278,
+        "1ABE": 278,
+        "1CF41": 278,
+        "1CF42": 278,
+        "1CF43": 278,
+        "ECC": 278,
+        "ECD": 278,
+        "1CF45": 278,
+        "1CF46": 278,
+        "20DD": 278,
+        "20DE": 278,
+        "20DF": 278,
+        "20E0": 278,
+        "1CE1": 58,
+        "20E2": 278,
+        "20E3": 278,
+        "20E4": 278,
+        "1CF7": 58,
+        "A8FF": 278,
+        "900": 278,
+        "901": 278,
+        "902": 278,
+        "903": 58,
+        "1CF00": 278,
+        "1CF01": 278,
+        "1CF02": 278,
+        "1CF03": 278,
+        "1CF04": 278,
+        "1CF05": 278,
+        "1CF06": 278,
+        "1CF07": 278,
+        "1CF08": 278,
+        "1CF09": 278,
+        "1CF0A": 278,
+        "1CF0B": 278,
+        "1CF0C": 278,
+        "1CF0D": 278,
+        "1CF0E": 278,
+        "1CF0F": 278,
+        "1CF10": 278,
+        "1CF11": 278,
+        "1CF12": 278,
+        "1CF13": 278,
+        "1CF14": 278,
+        "1CF15": 278,
+        "1CF16": 278,
+        "1CF17": 278,
+        "1CF18": 278,
+        "1CF19": 278,
+        "1CF1A": 278,
+        "1CF1B": 278,
+        "1CF1C": 278,
+        "1CF1D": 278,
+        "1CF1E": 278,
+        "1CF1F": 278,
+        "1CF20": 278,
+        "1CF21": 278,
+        "1CF22": 278,
+        "1CF23": 278,
+        "1CF24": 278,
+        "1CF25": 278,
+        "1CF26": 278,
+        "1CF27": 278,
+        "1CF28": 278,
+        "1CF29": 278,
+        "1CF2A": 278,
+        "1CF2B": 278,
+        "1CF2C": 278,
+        "1CF2D": 278,
+        "1CF30": 278,
+        "1CF31": 278,
+        "1CF32": 278,
+        "1CF33": 278,
+        "1CF34": 278,
+        "1CF35": 278,
+        "1CF36": 278,
+        "1CF37": 278,
+        "93A": 278,
+        "93B": 58,
+        "1CF38": 278,
+        "1CF39": 278,
+        "93E": 58,
+        "93F": 58,
+        "940": 58,
+        "941": 278,
+        "942": 278,
+        "943": 278,
+        "944": 278,
+        "945": 278,
+        "946": 278,
+        "947": 278,
+        "948": 278,
+        "949": 58,
+        "94A": 58,
+        "94B": 58,
+        "94C": 58,
+        "1CF44": 278,
+        "94E": 58,
+        "94F": 58,
+        "34F": 278,
+        "955": 278,
+        "956": 278,
+        "957": 278,
+        "962": 278,
+        "963": 278,
+        "301": 278,
+        "FF9E": 278,
+        "FF9F": 278,
+        "7A6": 278,
+        "7A7": 278,
+        "7A8": 278,
+        "7A9": 278,
+        "7AA": 278,
+        "7AB": 278,
+        "7AC": 278,
+        "7AD": 278,
+        "7AE": 278,
+        "7AF": 278,
+        "7B0": 278,
+        "323": 278,
+        "1F3FB": 278
+      },
+      "sentinel": 40.0
+    }
+  },
+  "inventory": [
+    {
+      "base": 1040,
+      "mark": 1160,
+      "category": "Me",
+      "script": "Cyrl"
+    },
+    {
+      "base": 1040,
+      "mark": 1161,
+      "category": "Me",
+      "script": "Cyrl"
+    },
+    {
+      "base": 1920,
+      "mark": 1958,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1959,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1960,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1961,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1962,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1963,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1964,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1965,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1966,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1967,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 1920,
+      "mark": 1968,
+      "category": "Mn",
+      "script": "Thaa"
+    },
+    {
+      "base": 2325,
+      "mark": 2304,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2305,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2306,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2307,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2362,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2363,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2366,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2367,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2368,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2369,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2370,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2371,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2372,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2373,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2374,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2375,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2376,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2377,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2378,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2379,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2380,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2382,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2383,
+      "category": "Mc",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2389,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2390,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2391,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2402,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 2325,
+      "mark": 2403,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 3585,
+      "mark": 3633,
+      "category": "Mn",
+      "script": "Thai"
+    },
+    {
+      "base": 3585,
+      "mark": 3636,
+      "category": "Mn",
+      "script": "Thai"
+    },
+    {
+      "base": 3585,
+      "mark": 3637,
+      "category": "Mn",
+      "script": "Thai"
+    },
+    {
+      "base": 3585,
+      "mark": 3638,
+      "category": "Mn",
+      "script": "Thai"
+    },
+    {
+      "base": 3585,
+      "mark": 3639,
+      "category": "Mn",
+      "script": "Thai"
+    },
+    {
+      "base": 3585,
+      "mark": 3655,
+      "category": "Mn",
+      "script": "Thai"
+    },
+    {
+      "base": 3585,
+      "mark": 3660,
+      "category": "Mn",
+      "script": "Thai"
+    },
+    {
+      "base": 3585,
+      "mark": 3661,
+      "category": "Mn",
+      "script": "Thai"
+    },
+    {
+      "base": 3585,
+      "mark": 3662,
+      "category": "Mn",
+      "script": "Thai"
+    },
+    {
+      "base": 3713,
+      "mark": 3761,
+      "category": "Mn",
+      "script": "Laoo"
+    },
+    {
+      "base": 3713,
+      "mark": 3764,
+      "category": "Mn",
+      "script": "Laoo"
+    },
+    {
+      "base": 3713,
+      "mark": 3765,
+      "category": "Mn",
+      "script": "Laoo"
+    },
+    {
+      "base": 3713,
+      "mark": 3766,
+      "category": "Mn",
+      "script": "Laoo"
+    },
+    {
+      "base": 3713,
+      "mark": 3767,
+      "category": "Mn",
+      "script": "Laoo"
+    },
+    {
+      "base": 3713,
+      "mark": 3771,
+      "category": "Mn",
+      "script": "Laoo"
+    },
+    {
+      "base": 3713,
+      "mark": 3772,
+      "category": "Mn",
+      "script": "Laoo"
+    },
+    {
+      "base": 3713,
+      "mark": 3788,
+      "category": "Mn",
+      "script": "Laoo"
+    },
+    {
+      "base": 3713,
+      "mark": 3789,
+      "category": "Mn",
+      "script": "Laoo"
+    },
+    {
+      "base": 65,
+      "mark": 6846,
+      "category": "Me",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 7393,
+      "category": "Mc",
+      "script": "Zyyy"
+    },
+    {
+      "base": 65,
+      "mark": 7415,
+      "category": "Mc",
+      "script": "Zyyy"
+    },
+    {
+      "base": 65,
+      "mark": 8413,
+      "category": "Me",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 8414,
+      "category": "Me",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 8415,
+      "category": "Me",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 8416,
+      "category": "Me",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 8418,
+      "category": "Me",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 8419,
+      "category": "Me",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 8420,
+      "category": "Me",
+      "script": "Zinh"
+    },
+    {
+      "base": 1040,
+      "mark": 42608,
+      "category": "Me",
+      "script": "Cyrl"
+    },
+    {
+      "base": 1040,
+      "mark": 42609,
+      "category": "Me",
+      "script": "Cyrl"
+    },
+    {
+      "base": 1040,
+      "mark": 42610,
+      "category": "Me",
+      "script": "Cyrl"
+    },
+    {
+      "base": 2325,
+      "mark": 43263,
+      "category": "Mn",
+      "script": "Deva"
+    },
+    {
+      "base": 65,
+      "mark": 118528,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118529,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118530,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118531,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118532,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118533,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118534,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118535,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118536,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118537,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118538,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118539,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118540,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118541,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118542,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118543,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118544,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118545,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118546,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118547,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118548,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118549,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118550,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118551,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118552,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118553,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118554,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118555,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118556,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118557,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118558,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118559,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118560,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118561,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118562,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118563,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118564,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118565,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118566,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118567,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118568,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118569,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118570,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118571,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118572,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118573,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118576,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118577,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118578,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118579,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118580,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118581,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118582,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118583,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118584,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118585,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118586,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118587,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118588,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118589,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118590,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118591,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118592,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118593,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118594,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118595,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118596,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118597,
+      "category": "Mn",
+      "script": "Zinh"
+    },
+    {
+      "base": 65,
+      "mark": 118598,
+      "category": "Mn",
+      "script": "Zinh"
+    }
+  ],
+  "cases": [
+    {
+      "name": "named-ordinary",
+      "mode": "named",
+      "text": "XXX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 1200
+    },
+    {
+      "name": "named-enclosing",
+      "mode": "named",
+      "text": "A⃝XX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "named-two-enclosing",
+      "mode": "named",
+      "text": "A⃝⃞XX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1232
+    },
+    {
+      "name": "named-mixed-zero-last",
+      "mode": "named",
+      "text": "B́⃝XX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1232
+    },
+    {
+      "name": "named-mixed-zero-first",
+      "mode": "named",
+      "text": "B⃝́XX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1232
+    },
+    {
+      "name": "named-mixed-three",
+      "mode": "named",
+      "text": "Ḅ⃝́XX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 32.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 9
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1248
+    },
+    {
+      "name": "named-supplementary-base",
+      "mode": "named",
+      "text": "😀⃝XX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "named-supplementary-mark",
+      "mode": "named",
+      "text": "A𜼀XX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "named-parentheses-overlay",
+      "mode": "named",
+      "text": "A᪾XX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "named-cyrillic",
+      "mode": "named",
+      "text": "А҈XX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "named-spacing-matra",
+      "mode": "named",
+      "text": "काXX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100,
+      "black_area": 1600
+    },
+    {
+      "name": "named-spacing-visarga",
+      "mode": "named",
+      "text": "कःXX",
+      "families": "base,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100,
+      "black_area": 1600
+    },
+    {
+      "name": "named-skip-partial",
+      "mode": "named",
+      "text": "B́⃝XX",
+      "families": "base,partial,whole",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1232
+    },
+    {
+      "name": "installed-ordinary",
+      "mode": "installed",
+      "text": "XXX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [],
+      "rows": [
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 1200
+    },
+    {
+      "name": "installed-enclosing",
+      "mode": "installed",
+      "text": "A⃝XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "installed-two-enclosing",
+      "mode": "installed",
+      "text": "A⃝⃞XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1232
+    },
+    {
+      "name": "installed-mixed-zero-last",
+      "mode": "installed",
+      "text": "B́⃝XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1232
+    },
+    {
+      "name": "installed-mixed-zero-first",
+      "mode": "installed",
+      "text": "B⃝́XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1232
+    },
+    {
+      "name": "installed-mixed-three",
+      "mode": "installed",
+      "text": "Ḅ⃝́XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 32.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 9
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1248
+    },
+    {
+      "name": "installed-supplementary-base",
+      "mode": "installed",
+      "text": "😀⃝XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "installed-supplementary-mark",
+      "mode": "installed",
+      "text": "A𜼀XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "installed-parentheses-overlay",
+      "mode": "installed",
+      "text": "A᪾XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "installed-cyrillic",
+      "mode": "installed",
+      "text": "А҈XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1216
+    },
+    {
+      "name": "installed-spacing-matra",
+      "mode": "installed",
+      "text": "काXX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100,
+      "black_area": 1600
+    },
+    {
+      "name": "installed-spacing-visarga",
+      "mode": "installed",
+      "text": "कःXX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100,
+      "black_area": 1600
+    },
+    {
+      "name": "installed-skip-partial",
+      "mode": "installed",
+      "text": "B́⃝XX",
+      "families": "base,trap",
+      "direction": "ltr",
+      "installed": [
+        "whole"
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 26.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1232
+    }
+  ]
+}

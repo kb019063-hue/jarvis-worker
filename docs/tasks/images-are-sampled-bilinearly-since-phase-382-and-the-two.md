@@ -8,7 +8,11 @@
 
 **Phase 626** (finding 626) makes the quality select a filter: `low` is bilinear, `medium` and `high` box-filter a downscale (the area average of the footprint, so a fine checkerboard greys out instead of aliasing), and `high` bicubic-filters an upscale; a 1:1 draw is exact under all three.
 
-**Still open:** the general (transformed) `drawImage` path and the pattern sampler still filter bilinearly at every quality, and a sheared pattern's scale is the longer axis of the CTM inverse.
+**Phase 701** (Dunlin) makes the axis-aligned transformed `drawImage` select the same filters from the inverse footprint, reflections included, with the area walk bounded at 64 pixels an axis; rotation, shear and larger footprints remain open there.
+
+**Phase 752** ([phase](../phases/752-the-quality-a-pattern-samples-at.md), [finding](../findings/752-the-pattern-was-filtered-by-a-transform-that-never-touched-it.md)) takes the pattern-sampler piece: the filter decision now reads the footprint of one device pixel in tile space off the inverse of the pattern's own `setTransform` — per axis, as the inverse's column lengths, exact for scale and rotation — instead of the CTM's inverse, which the tile is never placed by and which it read inverted (so every non-identity CTM filtered 1:1 tiles, and the clamp-at-the-edge stencil streaked the edge column across the fill — the streak Phase 382's part 5 asserted as "interpolation", now asserted as exactness). The quality selects the filter as `drawImage`'s does: `medium`/`high` box-filter a downscale (bounded at 64 tile pixels an axis), `high` bicubic-filters an upscale, stencils read through the repetition rule, and the fast paths sample pixel centres. `tests/suites/752-the-quality-a-pattern-samples-at.cpp` holds the values, cross-checked against an independent walk of the same filter; the Canvas toDataURL oracle stays 45016/45016.
+
+**Still open:** a pattern's *placement* diverges from the browsers — the tile follows the CTM in Chrome and tiles in device space here; making it follow the CTM is its own task. Footprints wider than the 64-tile-pixel bound want a mip level. `drawImage`'s rotation/shear path is Phase 701's remainder. No browser-equivalence claim is made for filtered values.
 
 ## Files
 

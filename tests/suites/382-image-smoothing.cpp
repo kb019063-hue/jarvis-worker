@@ -152,7 +152,14 @@ TEST(image_smoothing_is_a_pair_of_live_properties_that_change_how_an_image_is_sa
     const std::string pat_1to1_off = js.eval("patRow(false, false)").to_string();
     assert(pat_1to1_on == pat_1to1_off);
     assert(pat_1to1_on.find("255,0,0 | 255,0,0 | 0,255,0") == 0);
-    // Magnified, the two settings differ: smoothing interpolates the tile edge.
-    assert(js.eval("patRow(true, true)").to_string() != js.eval("patRow(false, true)").to_string());
+    // Magnified *by the CTM*, the tile is still 1:1 — a pattern is placed in
+    // device space, so the CTM shapes where the fill lands, not how big the
+    // tiles are — and exact under both settings. (Phase 752, finding 752:
+    // this used to assert that the two differed, which was the CTM-derived
+    // scale's clamp streak, not interpolation. A tile magnified by its own
+    // `setTransform` is filtered — tests/suites/752-the-quality-a-pattern-
+    // samples-at.cpp asserts that blend.)
+    assert(js.eval("patRow(true, true)").to_string() == js.eval("patRow(false, true)").to_string());
+    assert(js.eval("patRow(true, true)").to_string() == pat_1to1_on);
     js.eval("g.imageSmoothingEnabled = true;");
 }

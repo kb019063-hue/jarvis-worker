@@ -70,8 +70,10 @@ The independent PNG reader compares known fontTools/HarfBuzz solid ink extent
 and area, not an engine-generated reference image. Baseline CLI **564/672**:
 all positive Greek, same-Greek negative contexts and controls pass; the **108**
 Latin/unlike-script negative contexts fail. Focused baseline fails check
-**18880** at `latin-374`. Implementation `644d1ee8` passes **24262** normal
-checks. Remaining verification and controlled cost results are being gathered.
+**18880** at `latin-374`. Implementation `644d1ee8` (verification head `7a8b6841`) passes
+**24262 normal + 24262 canonical ASan/UBSan checks**, no report. Configured
+CLI improves **564/672 → 672/672**. Broader verification and controlled cost
+results are being gathered.
 
 ## Still open
 

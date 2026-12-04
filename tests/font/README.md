@@ -510,7 +510,8 @@ python3 tests/font/788-measure-greek-core-cost.py --before build/788-cli-before 
 
 The host invokes unmodified `src/main.cpp`; PNG ink/area is independently
 predicted, not copied from the engine. Baseline **564/672**, focused baseline
-fails check **18880** at `latin-374`, corrected normal suite **24262 checks**.
+fails check **18880** at `latin-374`, corrected suite **24262 normal + 24262 canonical ASan/UBSan checks**, no
+report; CLI **672/672**.
 This completes the 36 core false positives left by Phase 777; full
 Script/ScriptExtensions, wider matching/loading and real-font parity remain
 open. See [Phase 788](../../docs/phases/788-greek-core-script-identity.md).

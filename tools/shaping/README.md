@@ -709,7 +709,8 @@ positive, every negative in Latin/Greek/both mixed contexts, all Greek-mark
 named/installed cases and ordinary/Inherited controls. Greek-only `ccmp` and
 face sentinels distinguish script choice from cmap coverage. Configured
 unmodified CLI baseline **564/672** and focused check **18880** reproduce the
-bug; the corrected normal suite passes **24262 checks**.
+bug; the corrected suite passes **24262 normal + 24262 canonical ASan/UBSan
+checks**, no report, and configured CLI **672/672**.
 
 ```sh
 PYTHONPATH=build/788-python-deps python3 tests/font/788-make-greek-core-fixtures.py

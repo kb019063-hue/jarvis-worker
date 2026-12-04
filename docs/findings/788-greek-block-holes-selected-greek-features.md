@@ -18,5 +18,6 @@ every negative in four contexts, all three Greek-mark named/installed cases
 and ordinary/Inherited controls. Baseline configured real CLI ink/area is
 **564/672**, with exactly 108 Latin/mixed negative contexts failing. The
 focused suite fails check **18880** at U+0374 before the change and passes
-**24262** normal checks afterward. See the [phase write-up](../phases/788-greek-core-script-identity.md)
+**24262 normal + 24262 canonical ASan/UBSan checks**, no report, afterward.
+Configured CLI improves **564/672 → 672/672**. See the [phase write-up](../phases/788-greek-core-script-identity.md)
 for commands, full gates, costs and limitations; remaining gates are pending.

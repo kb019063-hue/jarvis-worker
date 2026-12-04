@@ -35,7 +35,8 @@ def main():
         ('ordinary','font-family:base,whole','XXXXXXXXXXXX',False),
         ('basic-deva','font-family:features','\u0915\u0951X\u0915\u0951X',False),
         ('inherited','font-family:features','A\u0951XA\u0951X',False),
-        ('different','font-family:base,whole','A\ua8ffXA\ua8ffX',False),
+        # The new strong script boundary changes mark paint, not starter face.
+        ('script-edge','font-family:base,whole','A\ua8ffXA\ua8ffX',True),
         ('named-mark','font-family:base,whole','\u0915\ua8ffX\u0915\ua8ffX',True),
         ('feature-bmp','font-family:features','\u0915\ua8f2X\u0915\ua8f2X',True),
         ('feature-supp','font-family:features','\u0915\U00011b00X\u0915\U00011b00X',True),

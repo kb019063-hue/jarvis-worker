@@ -80,6 +80,11 @@ pristine main `fd483e2f`:
 - Render **74/76 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
   readback **45016/45016**. Strict pristine-main/current comparisons across
   **76 + 41** pages have **zero changed RGBA pixels**, tolerance zero.
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents + **600** mutations (mutation pool **3074**),
+  **2400** media, **5009** colors; Brotli **53** valid / **49** cap / **6**
+  invalid / **2000** mutations; network **57** curated + **150** mutations,
+  all four planted faults caught. No findings.
 - Independent font/manifest regeneration is byte-identical; Python compilation,
   document/suite shape, number checks and diff whitespace pass.
 
@@ -87,6 +92,40 @@ Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
 url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-753 AFTER=build/litebird`;
 repeat the latter with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
+## Controlled costs
+
+Run alone after fuzzing with implementation `bdbf84db`, the pinned fixtures and
+`753-measure-devanagari-extension-cost.py --before build/753-cli-before --reps 31`.
+Each page has 200 blocks; one warmup and **31** measured repetitions rotate
+pristine-main configured host / identical copied host / current host. Native
+child-process median wall milliseconds and current median peak RSS in KiB:
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 45.204 | 45.621 | 45.321 | 26128 |
+| Ordinary | 46.778 | 45.623 | 45.626 | 25396 |
+| Basic Devanagari | 43.219 | 43.045 | 42.151 | 25580 |
+| Latin + Inherited | 41.415 | 41.426 | 41.532 | 25536 |
+| Strong-script edge (changed work) | 42.838 | 42.845 | 42.666 | 25504 |
+| Named extension mark (changed work) | 42.886 | 43.377 | 42.431 | 25636 |
+| BMP feature (changed work) | 43.312 | 42.203 | 42.881 | 25540 |
+| Supplementary feature (changed work) | 42.974 | 43.003 | 43.812 | 25540 |
+| Installed extension (changed work) | 42.796 | 42.748 | 42.411 | 25640 |
+
+The first four assert identical decoded pixels. Current medians vary about
+**−2.5% to +0.3%** against main, with identical-copy drift up to **2.5%**.
+**No speedup is claimed.** The last five assert changed pixels and are not
+identical-work regression comparisons. In particular the strong-script-edge
+page (`A` + U+A8FF + `X`) keeps the Latin starter's face but now has an actual
+Dev2 script boundary; its paint must not be treated as an unchanged control.
+The harness initially asserted equality there and correctly failed; the final
+run explicitly records it as changed work, not a performance control.
+
+Peak RSS stays about 25–26 MiB; no memory-saving claim. Production CLI size is
+**16585688 → 16585688 bytes**; configured host **16599000 → 16599000 bytes**.
+The classifier adds two range comparisons and no allocation or retained cache.
+These native process/layout timings are observations, not performance floors.
 
 ## Still open
 

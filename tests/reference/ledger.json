@@ -80,6 +80,11 @@
       "disagree": 0,
       "max_dev": 0.0
     },
+    "grid-explicit-rows": {
+      "boxes": 14,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
     "grid-tracks": {
       "boxes": 6,
       "disagree": 0,

@@ -19,7 +19,11 @@ the same one-pixel edge, `t41-html4-keywords-a`, `t421-rgb-clip-outside-gamut-b`
 `t422-rgba-clip-outside-device-gamut-b`, `t422-rgba-values-meaning-b` and
 `t43-svg-keywords-a`: [phase](../phases/736-a-rectangle-is-painted-from-its-edges.md),
 [finding](../findings/736-a-rectangle-is-painted-from-its-edges.md)),
-`background-clip`'s initial value clipping one pixel short (12),
+`background-clip`'s initial value clipping short (12, of which 10
+are fixed in [Phase 741](../phases/741-background-clip-initial-value-paints-the-border-box.md),
+[finding](../findings/741-background-clip-was-parsed-and-never-read.md): the
+colour and the gradient paint the border box, and the list is read per layer;
+the rest are rounded corners, images, `text` and blend modes),
 `background-origin` beside it (7), and PNG `iCCP` profiles
 ignored (4).
 

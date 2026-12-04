@@ -203,6 +203,17 @@ enum class BackgroundRepeat : uint8_t {
     NoRepeat
 };
 
+/// CSS `background-clip` (CSS Backgrounds 3 §3.7): the area a background
+/// paints in. The initial value is `border-box`. `text` (paint only under the
+/// glyphs) is not implemented: it is kept, and paints as the padding box did
+/// before this was read, so no page regresses to it.
+enum class BackgroundClip : uint8_t {
+    BorderBox,
+    PaddingBox,
+    ContentBox,
+    Text
+};
+
 /// CSS `background-size` (CSS Backgrounds 3 §3.9): the keywords, or an
 /// explicit one- or two-component size.
 enum class BackgroundSizeMode : uint8_t {
@@ -416,6 +427,11 @@ struct ComputedStyle {
     /// Rare slot; the painter tiles it by the fields below.
     std::string background_image_url;
     BackgroundRepeat background_repeat{BackgroundRepeat::Repeat};
+    /// `background-clip` as a list, one entry per layer; a shorter list repeats.
+    /// The colour paints the bottom-most layer's entry (CSS Backgrounds 3 §3.7),
+    /// and `background_image_layers` says which that is.
+    std::vector<BackgroundClip> background_clip_layers{BackgroundClip::BorderBox};
+    std::size_t background_image_layers{1};
     /// CSS `background-position`: two components, each a percentage of the
     /// free space (the keyword positions are 0% / 50% / 100%) or a px length.
     /// The initial value is `0% 0%`.

@@ -108,6 +108,16 @@ real CLI improves **3/83 → 83/83**. See
 [phase](../phases/753-devanagari-extension-itemization.md) and
 [finding](../findings/753-block-boundaries-lost-devanagari.md).
 
+**Phase 768 (finding 768)** extends Greek script identity beyond the two
+existing core blocks to all **168** other Unicode 17 Script=Greek characters
+in nine ranges. It retains Inherited behavior and existing matching policy;
+independent Grek-only features and three musical-mark named/installed
+contracts distinguish correct script selection from mere cmap coverage.
+The old block approximations (including Coptic false positives) and full
+Script/ScriptExtensions itemization remain open. See
+[phase](../phases/768-greek-out-of-block-itemization.md) and
+[finding](../findings/768-greek-script-stopped-at-block-boundaries.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

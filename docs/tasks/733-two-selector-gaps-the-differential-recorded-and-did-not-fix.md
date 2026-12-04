@@ -1,70 +1,87 @@
 # Two selector gaps the differential recorded and did not fix
 
-**Selector differential, landed in Phase 733**
-([phase](../phases/733-a-selector-differential-asks-the-same-questions-in-three-implementations.md),
-[finding](../findings/733-the-engine-never-matches-lang-and-reads-html-attribute-values-byte-for-byte.md)):
-`tools/selectors/gen_cases.py` writes a tree and a selector list from a grammar,
-the same program runs in Litebird, in jsdom's nwsapi and in Blink, and a selector
-is graded only where the two references agree. `make diff-selectors` reports
-3,160 selectors graded, 3,138 agreeing and 22 in `tests/selectors/ledger.txt`.
-This lane is the oracle; the defects it found are somebody else's commit, and the
-ledger is written so that fixing one is *visible*: the line turns `FIXED` and the
-run is red until it is deleted, then `make diff-selectors-write` records what is
-left.
+**Done in Phase 735 ([phase](../phases/735-lang-matches-and-html-attribute-values-fold-case.md),
+[finding 735](../findings/735-the-nearest-language-and-the-forty-six-names.md)).**
+Phase 733 built the selector differential and left the two gaps it found as the
+next commit; Phase 735 is that commit. `make diff-selectors` now reads
+`3160 graded: 3160 agree, 0 disagree … ledger: 0 recorded`, and the 22 lines of
+`tests/selectors/ledger.txt` are gone — twelve of them `:lang(`, ten of them an
+HTML attribute's value compared byte for byte.
 
-Three things are open, in the order that makes the next one cheaper.
+## 1. `:lang()` matches, from the nearest language (was 12 lines)
 
-## 1. `:lang()` should match, and it is 12 lines of the ledger
+`:lang()` parsed to `Pseudo::Never`. It now parses to `Pseudo::Lang` and matches
+against the element's content language: the walk in `element_language`
+(`src/dom/Selector.cpp`) goes up for the nearest `lang` on an HTML document (or
+`xml:lang` on an XML one), stops at the first element carrying it, and treats an
+empty value there as *no language*, not inherited past — measured against Chrome
+158. `language_range_matches` matches a well-formed range exactly or up to a
+subtag boundary (`en` matches `en-gb`, not `enc-bc`); a range or a language that
+is not well-formed matches nothing. The argument is **one bare range**: Selectors
+4 allows a comma-separated list of `<ident>`s or `<string>`s with an asterisk
+wildcard, and both references reject all of it with `SyntaxError`, so the engine
+takes what both references take and a list, a quote or an asterisk is an invalid
+selector. [Finding 735 §3](../findings/735-the-nearest-language-and-the-forty-six-names.md)
+records the measurements and the divergence. `dir`, `state`, `host` and
+`host-context` stay `Never` honestly.
 
-`src/dom/Selector.cpp:377` folds `:lang` into the branch for argument-taking
-pseudo-classes, which answers `Pseudo::Never` and skips the argument. `:lang()`'s
-input is not exotic — the nearest `lang` (or `xml:lang`) on the element or an
-ancestor, compared case-insensitively, with the subtag of `x-y` also a member.
-The `|=` path in `match_attribute_value` already does the subtag half, so this is
-a language lookup plus one call, not a new matcher.
+## 2. An HTML attribute's value folds case for the listed names (was 10 lines)
 
-`dir` and `state` in that same branch stay `Never` honestly: there is no shadow
-tree to host `:host`/`:host-context` for a document the shell renders, and no
-custom states. `:dir()` is a third thing — the `dir` attribute exists on the
-element and is worth reading while the lookup for `:lang()` is being written.
+Both matchers compared a value byte for byte unless the `i` flag asked otherwise.
+`html_attribute_value_ignore_case` now lists the **forty-six** attribute names of
+HTML 4.16.2 whose values fold on an HTML element in an HTML document — `lang` and
+`type` among them; `class`, `id`, `data-*`, `role`, `aria-*` and every other name
+are compared as written, which is what the differential measured. `attribute_value_folds`
+layers the two flags on top: `i` folds every attribute, `s` folds none, "regardless
+of whether the value is invalid". The `s` flag is parsed where Chrome 158 rejects
+it outright, and given the meaning the standard describes
+([finding 735 §4](../findings/735-the-nearest-language-and-the-forty-six-names.md)).
 
-Verify with `make diff-selectors`: the 12 `:lang(` lines must go `FIXED`, and the
-10 that remain must be the attribute ones. A fix that only makes
-`document.querySelectorAll(":lang(en)")` answer, while the author rule
-`p:lang(en)` still does not apply, is half a fix — the finding shows how to ask
-both halves (`getComputedStyle` on a page whose only rule is the selector).
+## The two matchers, now one rule
 
-## 2. An HTML attribute's value is compared byte for byte, in both matchers
+The gap was missing twice — `src/dom/Selector.cpp` for the DOM API and
+`src/css/StyleResolver.cpp` for styling — and section 3 of this task was that
+"nothing checks that they agree tomorrow". Phase 735 made agreement structural
+instead of checked: the five rules (`element_language`, `language_range_matches`,
+`well_formed_language_tag`, `html_attribute_value_ignore_case`,
+`attribute_value_folds`) are declared in `include/litebird/dom/Selector.hpp` and
+called by **both** matchers, so a language or a folded value cannot mean one thing
+in `querySelectorAll` and another in `p:lang(en)` without editing the shared rule,
+which moves both at once. The suite asks both halves by hand — 30 `select` queries
+and a `matches` pair over `SelectorList`, 23 `color_of` queries over `resolve_style` —
+because a fix that only answered the DOM
+API would be half a fix. Grading the cascade side *automatically* for every
+generated selector (the fourth column section 3 proposed) is still refused for the
+reason Phase 733 gave: it needs the property's cascade context read honestly, and
+that is a bigger change to `run` than an oracle should arrive with.
 
-Selectors fold the case of an attribute *value* for the legacy HTML attributes in
-an HTML document, and this engine folds only what the `i` flag asks it to —
-`src/dom/Selector.cpp:472` for the DOM API and `src/css/StyleResolver.cpp:1225`
-for styling, two places, same omission. Names already have their own predicate,
-`names_ignore_case` (`src/dom/Selector.cpp:442`), and a value-side rule belongs
-beside it, keyed on the attribute name.
+## Files
 
-Whose rule `lang` and `type` are in has to be read from the standard before this
-is written down as a requirement — the finding here is only that Blink and nwsapi
-agree with each other and not with this engine, and that `data-kind` (not on any
-such list) is treated case-sensitively by all three, which is what makes the
-difference one rule and not a general case-folding bug. The 10 ledger lines are
-the part of the corpus that already exercises it; widening the grammar's value
-pools is what would tell whether the list is complete, and `gen_cases.py`'s
-`ATTRS` is five lines.
+`include/litebird/dom/Selector.hpp`, `src/dom/Selector.cpp`,
+`src/css/StyleResolver.cpp`, `src/css/CssParser.cpp`,
+`include/litebird/css/StyleSheet.hpp`, `tests/test_suite.cpp` (one include),
+`tests/suites/735-lang-matches-and-html-attribute-values-fold-case.cpp`,
+`tests/selectors/ledger.txt` (emptied), `tools/selectors/diff_selectors.py`
+(the mutation control's case cap, 120 → 240).
 
-## 3. The lane watches one of the two matchers
+## Described in
 
-`document.querySelectorAll` answers from `SelectorList::matches`; what *applies*
-answers from `StyleResolver::match_selector_impl`, and the second calls the first
-only for `:not()`/`:is()`/`:has()` arguments and for specificity. Phase 733
-probed that the two agree today on the two shapes above, and nothing checks that
-they agree tomorrow. The natural extension is a fourth column in the same
-program: for each generated selector, wrap it in a `<style>` rule that sets one
-property on a matched element, and compare what `getComputedStyle` says with what
-`matches()` said — that turns this lane into a check of the engine's own two
-paths as well as of the three engines, and it needs no new oracle. It is refused
-here only because the style side of the comparison needs the property's cascade
-context (a `Never` in one path and a match in the other is exactly the difference
-that would show up as "the rule did not apply because something more specific
-won"), and reading that honestly is a bigger change to `run` than an oracle
-should arrive with.
+[Phase 735](../phases/735-lang-matches-and-html-attribute-values-fold-case.md),
+[finding 735](../findings/735-the-nearest-language-and-the-forty-six-names.md),
+[finding 733](../findings/733-the-engine-never-matches-lang-and-reads-html-attribute-values-byte-for-byte.md);
+HTML 4.16.2 "Case-sensitivity of selectors", Selectors 4 "The Language
+Pseudo-class" and "Attribute selectors", RFC 5646 §2.1.
+
+## Note
+
+Closed for both gaps and for the two matchers agreeing on them by construction.
+The differential still grades the script side only; the cascade-side column stays
+refused. The mutation control's case cap moved with the emptied ledger — with
+the engine correct, one class rename moves 17 answers over 120 cases, under the
+control's floor of 20, and it failed as vacuous; 240 cases move 26, every one
+noticed, and the floor did not move. The `:lang()` argument grammar and the
+`s` flag are deliberate divergences from Selectors 4 and Chrome made to stay
+with the two oracles that grade this engine — if an oracle adopts the
+specification's grammar, the differential will refuse the case ("the references
+differ among themselves") rather than fail it, and that is the signal to
+revisit.

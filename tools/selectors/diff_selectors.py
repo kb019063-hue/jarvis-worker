@@ -33,7 +33,7 @@ Usage
 -----
     python3 tools/selectors/diff_selectors.py                       # 400 cases
     python3 tools/selectors/diff_selectors.py --self-test           # the controls
-    python3 tools/selectors/diff_selectors.py --mutation --count 120  # the perturbed-tree control
+    python3 tools/selectors/diff_selectors.py --mutation --count 240  # the perturbed-tree control
     python3 tools/selectors/diff_selectors.py --count 40 --filter case-0007 --verbose
     python3 tools/selectors/diff_selectors.py --write               # refresh the ledger
 
@@ -615,7 +615,16 @@ def main(argv: list[str] | None = None) -> int:
         if not os.path.isfile(args.binary):
             print(f"diff_selectors: {args.binary} is not there", file=sys.stderr)
             return 2
-        return mutation_control(args, gen_cases.make_cases(min(args.count, 120), args.seed,
+        # Phase 735 raised this cap from 120. The floor of 20 was calibrated on
+        # a corpus where the engine itself was wrong on about ten selectors, and
+        # those wrong answers counted towards what the mutation moved; with the
+        # ledger emptied, only the perturbation drives it, and 120 cases move 17
+        # — below the floor, so the control failed as vacuous. The control's own
+        # advice is to raise --count, and the cap is what made that advice
+        # impossible to take: 240 cases move 26, of them all in the harness's
+        # failure list, and the count is deterministic — the seed, the corpus
+        # and both pinned references fix it.
+        return mutation_control(args, gen_cases.make_cases(min(args.count, 240), args.seed,
                                                            args.size), args.reference_dir,
                                 read_ledger(CORPUS / LEDGER))
 

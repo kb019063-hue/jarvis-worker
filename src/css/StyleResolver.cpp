@@ -314,6 +314,33 @@ std::string parse_css_url_value(std::string_view raw) {
     return std::string(inner);
 }
 
+/// The comma-separated items of a value, split only at commas outside
+/// parentheses, so `linear-gradient(red, blue), none` is two items. Each item
+/// is trimmed of the spaces around it.
+std::vector<std::string> split_top_level_commas(std::string_view value) {
+    std::vector<std::string> items;
+    std::string current;
+    int depth = 0;
+    for (char c : value) {
+        if (c == '(') depth++;
+        if (c == ')' && depth > 0) depth--;
+        if (c == ',' && depth == 0) {
+            items.push_back(current);
+            current.clear();
+            continue;
+        }
+        current.push_back(c);
+    }
+    items.push_back(current);
+    for (auto& item : items) {
+        std::string_view v(item);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.remove_prefix(1);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.remove_suffix(1);
+        item = std::string(v);
+    }
+    return items;
+}
+
 bool parse_background_repeat(std::string_view val_lower, BackgroundRepeat& out) {
     // A single keyword, or the two-token form that means one-axis tiling.
     if (val_lower == "repeat") { out = BackgroundRepeat::Repeat; return true; }
@@ -682,7 +709,9 @@ std::size_t ComputedStyle::hash() const {
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
         !grid_auto_rows.empty() || !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
-        grid_column_start != 0 || grid_column_end != 0) {
+        grid_column_start != 0 || grid_column_end != 0 ||
+        grid_row_start_span != 0 || grid_row_end_span != 0 ||
+        grid_column_start_span != 0 || grid_column_end_span != 0) {
         hash_combine(h, grid_template_columns.size());
         for (float v : grid_template_columns) hash_combine(h, hash_float(v));
         hash_combine(h, grid_template_rows.size());
@@ -712,6 +741,10 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(grid_row_end));
         hash_combine(h, static_cast<std::size_t>(grid_column_start));
         hash_combine(h, static_cast<std::size_t>(grid_column_end));
+        hash_combine(h, static_cast<std::size_t>(grid_row_start_span));
+        hash_combine(h, static_cast<std::size_t>(grid_row_end_span));
+        hash_combine(h, static_cast<std::size_t>(grid_column_start_span));
+        hash_combine(h, static_cast<std::size_t>(grid_column_end_span));
         hash_combine(h, grid_named_areas.size());
     }
     hash_combine(h, hash_float(opacity));
@@ -1222,7 +1255,15 @@ static bool match_attr_operator(const std::shared_ptr<Element>& element, const A
     if (am.op.empty()) return true;
     std::string found = element->get_attribute(am.name);
     std::string wanted = am.value;
-    if (am.ignore_case) {
+    // Phase 735: HTML 4.16.2 folds the *values* of its own list of attribute
+    // names on an HTML element in an HTML document — `lang` and `type` among
+    // them — whatever the `i` flag asks, and the `s` flag folds none of them.
+    // The rule is the script matcher's, asked from the same function: the two
+    // matchers were missing it in the same way, and Phase 733's differential
+    // graded both omissions.
+    std::string name_lower(am.name);
+    for (char& c : name_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (attribute_value_folds(*element, name_lower, am.ignore_case, am.case_sensitive)) {
         for (char& c : found) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         for (char& c : wanted) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
@@ -1444,6 +1485,33 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                         }
                     }
                 }
+            } else if (name == "lang") {
+                // Selectors 4 `:lang()` (Phase 735): the element's content
+                // language — the nearest `lang` on the element or an ancestor,
+                // in an HTML document — against the one language range of the
+                // argument. The range is read per match the way an uncompiled
+                // `:not()` argument is; the language lookup and the range rule
+                // are the script matcher's, from the same functions, so the
+                // two paths cannot disagree about what a language is. An
+                // argument that is not one bare range — a list, a quote, a
+                // wildcard, anything Chrome 158 and nwsapi both reject —
+                // matches nothing, the way an invalid selector styles nothing
+                // here.
+                std::string lang;
+                bool matched = false;
+                if (element_language(*element, lang)) {
+                    std::size_t b = 0, e = arg.size();
+                    while (b < e && css_is_space(arg[b])) ++b;
+                    while (e > b && css_is_space(arg[e - 1])) --e;
+                    std::string range(arg, b, e - b);
+                    bool ok = !range.empty();
+                    for (char& c : range) {
+                        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        ok = ok && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-');
+                    }
+                    matched = ok && language_range_matches(range, lang);
+                }
+                if (!matched) return false;
             } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
                 return false;
             }
@@ -1952,6 +2020,29 @@ static ComputedStyle::GridTrackDef parse_single_grid_track(const std::string& to
 // definite height is not sized by a fraction in this layout yet (open in
 // Phase 712). A percentage is `auto` for the same reason. The grammar has
 // already accepted the text; this only reads it.
+// One side of a grid placement: a positive line, `auto` (both 0), or `span N`
+// (line 0, count N). Returns false for anything else.
+static bool parse_grid_side(std::string text, int& line, int& count) {
+    css_trim(text);
+    std::string lower = text;
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (lower == "auto") { line = 0; count = 0; return true; }
+    if (lower.compare(0, 4, "span") == 0) {
+        std::istringstream in(lower.substr(4));
+        int n = 0;
+        std::string rest;
+        if ((in >> n) && n >= 1 && !(in >> rest)) { line = 0; count = n; return true; }
+        return false;
+    }
+    try {
+        size_t used = 0;
+        int n = std::stoi(lower, &used);
+        if (used == lower.size() && n > 0) { line = n; count = 0; return true; }
+    } catch (...) {
+    }
+    return false;
+}
+
 bool StyleResolver::parse_grid_auto_rows(std::string_view val,
                                         std::vector<ComputedStyle::GridAutoRowDef>& out) const {
     std::string normalized;
@@ -2455,6 +2546,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         std::string found_image;
         std::string found_repeat;
         std::string found_size;
+        std::string found_clip;
         for (const auto& token : split_tokens(trim(val))) {
             std::string lower(token);
             for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2475,6 +2567,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 found_repeat = lower;
                 continue;
             }
+            // The shorthand resets background-clip to its initial value unless a
+            // box keyword is given (CSS Backgrounds 3 §3.11).
+            if (lower == "border-box" || lower == "padding-box" || lower == "content-box") {
+                found_clip = lower;
+                continue;
+            }
             if (lower == "fixed" || lower == "scroll" ||
                 lower == "local" || lower == "cover" || lower == "contain") {
                 if (lower == "cover" || lower == "contain") found_size = lower;
@@ -2488,6 +2586,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         out.emplace_back("background-image", found_image.empty() ? "none" : found_image);
         if (!found_repeat.empty()) out.emplace_back("background-repeat", found_repeat);
         if (!found_size.empty()) out.emplace_back("background-size", found_size);
+        out.emplace_back("background-clip", found_clip.empty() ? "border-box" : found_clip);
         return true;
     }
 
@@ -3493,6 +3592,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_color = parsed;
         }
     } else if (prop == "background-image") {
+        // One layer per comma-separated image; the count tells background-clip which
+        // list entry is the bottom-most layer's.
+        style.background_image_layers = val_lower == "initial" || val_lower == "unset"
+            ? 1 : split_top_level_commas(val_lower).size();
         if (val_lower == "none" || val_lower == "initial" || val_lower == "unset") {
             style.has_background_image = false;
             style.background_gradient.reset();
@@ -3526,6 +3629,25 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_repeat = BackgroundRepeat::Repeat;
         } else if (val_lower != "inherit" && parse_background_repeat(val_lower, repeat)) {
             style.background_repeat = repeat;
+        }
+    } else if (prop == "background-clip") {
+        // Not inherited, so `inherit` is refused like the other background longhands.
+        // A list is one entry per layer; any entry it cannot read drops the whole
+        // declaration, as an invalid value does.
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_clip_layers = {BackgroundClip::BorderBox};
+        } else if (val_lower != "inherit") {
+            std::vector<BackgroundClip> layers;
+            bool valid = true;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                const std::string& word = item;
+                if (word == "border-box") layers.push_back(BackgroundClip::BorderBox);
+                else if (word == "padding-box") layers.push_back(BackgroundClip::PaddingBox);
+                else if (word == "content-box") layers.push_back(BackgroundClip::ContentBox);
+                else if (word == "text") layers.push_back(BackgroundClip::Text);
+                else { valid = false; break; }
+            }
+            if (valid && !layers.empty()) style.background_clip_layers = std::move(layers);
         }
     } else if (prop == "background-position") {
         BackgroundComponent x{}, y{};
@@ -4185,34 +4307,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         parse_grid_template_areas(val, style.grid_named_areas);
     } else if (prop == "grid-column" || prop == "grid-row" || prop == "grid-column-start" ||
                prop == "grid-column-end" || prop == "grid-row-start" || prop == "grid-row-end") {
-        // Placement along one axis. A line is a positive integer or `auto`.
-        // `span N` on the end side is start + N, which the layout reads as N
-        // tracks; a span with no start line to count from is left as auto, as
-        // before. Named lines are not handled here.
+        // Placement along one axis. A side is a positive integer line, `auto`,
+        // or `span N`, which takes N tracks counted from the other side. A
+        // span is kept as its own count, so the order of the longhands does not
+        // matter. Named lines are not handled here.
         const bool column = prop.find("column") != std::string::npos;
         const bool shorthand = prop == "grid-column" || prop == "grid-row";
         const bool end_side = prop.size() > 4 && prop.compare(prop.size() - 4, 4, "-end") == 0;
         int& start = column ? style.grid_column_start : style.grid_row_start;
         int& end = column ? style.grid_column_end : style.grid_row_end;
-        // Returns 1 for an integer line, 2 for `auto`, 3 for `span N`, 0 otherwise.
-        auto read = [](std::string text, int& n) -> int {
-            css_trim(text);
-            if (text == "auto") { n = 0; return 2; }
-            if (text.compare(0, 4, "span") == 0) {
-                std::istringstream in(text.substr(4));
-                int count = 0;
-                std::string rest;
-                if ((in >> count) && count >= 1 && !(in >> rest)) { n = count; return 3; }
-                return 0;
-            }
-            try {
-                size_t used = 0;
-                n = std::stoi(text, &used);
-                return (used == text.size() && n > 0) ? 1 : 0;
-            } catch (...) {
-                return 0;
-            }
-        };
+        int& start_span = column ? style.grid_column_start_span : style.grid_row_start_span;
+        int& end_span = column ? style.grid_column_end_span : style.grid_row_end_span;
         std::vector<std::string> parts;
         if (shorthand) {
             std::stringstream ss(val);
@@ -4221,38 +4326,44 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else {
             parts.push_back(val);
         }
-        int n = 0;
-        if (shorthand && parts.size() >= 2) {
-            if (int kind = read(parts[0], n); kind == 1 || kind == 2) start = n;
-            int kind = read(parts[1], n);
-            if (kind == 3) end = start > 0 ? start + n : 0;
-            else if (kind == 1 || kind == 2) end = n;
-        } else if (end_side) {
-            int kind = read(parts[0], n);
-            if (kind == 3) end = start > 0 ? start + n : 0;
-            else if (kind == 1 || kind == 2) end = n;
-        } else {
-            // A start longhand, or a lone shorthand value: a line sets the start,
-            // and the end is reset so the single line is one track.
-            int kind = read(parts[0], n);
-            if (kind == 1 || kind == 2) {
-                start = n;
-                if (shorthand) end = 0;
+        int line = 0;
+        int count = 0;
+        if (shorthand && parts.size() == 2) {
+            int s_line = 0, s_count = 0, e_line = 0, e_count = 0;
+            if (parse_grid_side(parts[0], s_line, s_count) && parse_grid_side(parts[1], e_line, e_count)) {
+                start = s_line; start_span = s_count;
+                end = e_line; end_span = e_count;
             }
+        } else if (shorthand && parts.size() == 1) {
+            // A lone value sets the start, and the end is auto.
+            int s_line = 0, s_count = 0;
+            if (parse_grid_side(parts[0], s_line, s_count)) {
+                start = s_line; start_span = s_count;
+                end = 0; end_span = 0;
+            }
+        } else if (!shorthand && parse_grid_side(parts[0], line, count)) {
+            if (end_side) { end = line; end_span = count; }
+            else { start = line; start_span = count; }
         }
     } else if (prop == "grid-area") {
         if (val.find('/') != std::string::npos) {
+            // row-start / column-start / row-end / column-end; a side left out is auto.
             std::stringstream ss(val);
             std::string part;
-            std::vector<int> lines;
-            while (std::getline(ss, part, '/')) {
-                css_trim(part);
-                try { lines.push_back(std::stoi(part)); } catch (...) { lines.push_back(0); }
+            std::vector<std::string> sides;
+            while (std::getline(ss, part, '/')) sides.push_back(part);
+            if (sides.size() <= 4) {
+                int v[4] = {0, 0, 0, 0};
+                int c[4] = {0, 0, 0, 0};
+                bool ok = true;
+                for (size_t k = 0; k < sides.size() && ok; ++k) ok = parse_grid_side(sides[k], v[k], c[k]);
+                if (ok) {
+                    style.grid_row_start = v[0];        style.grid_row_start_span = c[0];
+                    style.grid_column_start = v[1];     style.grid_column_start_span = c[1];
+                    style.grid_row_end = v[2];          style.grid_row_end_span = c[2];
+                    style.grid_column_end = v[3];       style.grid_column_end_span = c[3];
+                }
             }
-            if (lines.size() >= 1) style.grid_row_start = lines[0];
-            if (lines.size() >= 2) style.grid_column_start = lines[1];
-            if (lines.size() >= 3) style.grid_row_end = lines[2];
-            if (lines.size() >= 4) style.grid_column_end = lines[3];
         } else {
             style.grid_area_name = val;
         }

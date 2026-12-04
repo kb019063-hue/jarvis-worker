@@ -96,8 +96,8 @@
 # (lines "N SHORTSHA"), lot.main, lot.head, lot.asis, sentback (lines
 # "N SHORTSHA"), notits (lines "N SHORTSHA"), once (one number a line: what `once` merged), ignore (one
 # number a line: a pull request that has no agent
-# and is left alone, as #193 is), land/ (the bodies of the merges and the
-# notes).
+# and is left alone, as #193 is), lot.pushed (when the lot's head was pushed,
+# in seconds), land/ (the bodies of the merges and the notes).
 #
 # Nothing here pushes to anybody else's branch or closes a pull request.
 
@@ -744,7 +744,7 @@ alone)
 
 push)
   git rev-parse HEAD > "$STATE/lot.head"
-  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S' ;;
+  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S'; date +%s > "$STATE/lot.pushed" ;;
 
 lot)
   [ -s "$STATE/lot.head" ] || { echo "no lot"; exit 4; }
@@ -776,6 +776,17 @@ lot)
   done < "$STATE/lot.heads"
   runs="$(runs_of "$head")"
   echo "lot $(date -u '+%H:%M:%S') ${head:0:7} main $main_now: ${runs:-no check runs yet}"
+  # No run, minutes after the push: GitHub is late with it, and it comes. On
+  # 4 December 2026 the head pushed at 00:40:40 had no run at 00:43, and the
+  # landing session put the label `lot` on its pull request and took it off,
+  # which starts a run as a push does. GitHub was late with both: one run
+  # came at 00:45:12 and the other at 00:51:29, and the second ended the
+  # first, six minutes in, with 14 of its 21 jobs passed. (`main`'s run after
+  # that watch's last merge came twelve minutes late.) So this says to wait.
+  if [ -z "$runs" ] && [ -s "$STATE/lot.pushed" ]; then
+    late=$(( $(date +%s) - $(cat "$STATE/lot.pushed") ))
+    [ "$late" -lt 90 ] || echo "lot: no run $((late / 60)) min $((late % 60)) s after the push: GitHub is late with it. Wait for it: a run started another way (the label \`lot\` on and off) comes as well, late too, and ends this one"
+  fi
   if whole "$head"; then
     # READY is "`land` will merge it". Under the rule on main it will not
     # while a run is going on a member's own head: GitHub goes by the last

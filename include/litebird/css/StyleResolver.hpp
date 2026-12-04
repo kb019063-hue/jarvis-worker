@@ -604,6 +604,37 @@ struct ComputedStyle {
         return font_size * 1.25f;
     }
 
+    /// The percentage-free part of a `calc()` length that also carries a
+    /// percentage. CSS Values 4 §10.1 makes `calc(50% + 2px)` a length and a
+    /// percentage at once: the length part is known while the cascade runs and
+    /// the share is not, because for these properties the share is of the
+    /// containing block and the cascade is not told what that is. Layout adds
+    /// the two once it is (CSS 2.1 §10.3.7 and following), so a bare
+    /// percentage -- which has always been worth zero of a length -- and
+    /// `calc(50% + 0px)` land on the same number.
+    ///
+    /// Only meaningful where the matching `*_percent` field is set: a
+    /// calculation with no percentage in it is a length and is resolved in the
+    /// cascade like any other. Finding 199 left this half open, resolving the
+    /// share against the viewport instead, where no containing block exists.
+    struct CalcParts {
+        float width{0.0f};
+        float height{0.0f};
+        float min_width{0.0f};
+        float max_width{0.0f};
+        float min_height{0.0f};
+        float max_height{0.0f};
+        EdgeSizes margin{};
+        EdgeSizes padding{};
+        EdgeSizes inset{};
+
+        // Part of the style's identity: two boxes whose `calc()` length parts
+        // differ must not share one cached style, and the pool compares with
+        // this (the hash below is a key, not a proof).
+        bool operator==(const CalcParts& other) const = default;
+    };
+    CalcParts calc_parts{};
+
     bool has_percent_lengths() const {
         return width_percent >= 0.0f || height_percent >= 0.0f ||
                min_width_percent >= 0.0f || max_width_percent >= 0.0f ||
@@ -635,9 +666,14 @@ struct ComputedStyle {
     float left{0.0f};
     // Keep the signed percentage component until the containing block is known.
     EdgeSizes inset_percent{};
+    // The length part of a `calc()` inset is added to its share here, the one
+    // place the two are ever combined: `top: calc(10% + 4px)` is 4px plus a
+    // tenth of the containing block's height, and both are known by now.
     EdgeSizes used_insets(float width, float height) const {
-        return {top + height * inset_percent.top / 100, right + width * inset_percent.right / 100,
-                bottom + height * inset_percent.bottom / 100, left + width * inset_percent.left / 100};
+        return {top + calc_parts.inset.top + height * inset_percent.top / 100,
+                right + calc_parts.inset.right + width * inset_percent.right / 100,
+                bottom + calc_parts.inset.bottom + height * inset_percent.bottom / 100,
+                left + calc_parts.inset.left + width * inset_percent.left / 100};
     }
     bool has_top{false};
     bool has_right{false};

@@ -17,6 +17,7 @@ characters. HarfBuzz explicitly shapes 732 contracts in Ahem-derived
 Cyrillic-only feature fonts: all positives, every Cyrillic mark in Latin and
 Cyrillic contexts, named/installed matching, 20 neighbors and genuine
 Inherited controls. The configured host uses unmodified `src/main.cpp`;
-PNG ink/area expectations are not copied from the engine. Verification is
-pending. See the [phase write-up](../phases/796-cyrillic-script-identity.md)
+PNG ink/area expectations are not copied from the engine. Baseline CLI
+**651/732** and native check **11428** at U+1C80 reproduce the defect; corrected
+normal suite **26433 checks** passes. Further verification is pending. See the [phase write-up](../phases/796-cyrillic-script-identity.md)
 for commands, results, costs and limitations.

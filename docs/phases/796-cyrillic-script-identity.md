@@ -11,7 +11,7 @@ phonetic letters fall into Latin, and the other extensions into Common.
 This can select the wrong OpenType script plan and split a Cyrillic
 starter/mark before whole-font matching.
 
-The intended production repair adds these exact Cyrillic ranges and narrows
+The production repair adds these exact Cyrillic ranges and narrows
 only the itemizer's FE20..FE2F Inherited range to FE20..FE2D. Genuine Inherited
 U+0485..0486 and U+FE20..FE2D retain their contextual behavior. The change
 is in ROADMAP Tier 1 fonts/shaping, task 656; it is not general Unicode
@@ -68,7 +68,11 @@ python3 tests/font/796-measure-cyrillic-script-cost.py --before build/796-cli-be
 The configured host sets deterministic fonts through existing public APIs,
 then calls unmodified `src/main.cpp`. An independent PNG reader compares
 known fontTools/HarfBuzz ink extent and area, not an engine screenshot.
-Implementation and verification results are pending.
+Pristine-main configured CLI passes **651/732**: **76** positive extension
+features, **3** Latin/strong-mark edges and U+1E08F's **2** named/installed
+matches fail before the change. All genuine-Inherited controls pass.
+The native baseline fails check **11428** at U+1C80; implementation
+`c678f4c4` passes **26433 normal checks**. Further verification is pending.
 
 ## Still open
 

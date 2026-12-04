@@ -147,6 +147,18 @@ fuzzing pass. General Script/ScriptExtensions and wider fallback remain open. Se
 [phase](../phases/788-greek-core-script-identity.md) and
 [finding](../findings/788-greek-block-holes-selected-greek-features.md).
 
+**Phase 796 (finding 796)** gives all **508** Unicode 17 Script=Cyrillic
+scalars strong Cyrillic identity. It adds the missing **78** phonetic,
+Extended-C/D and combining-half-mark scalars; only the script classifier's
+FE20..FE2F Inherited rule narrows to FE20..FE2D. Genuine Inherited behavior
+and matching policy are retained. Node/fontTools/HarfBuzz independently
+specify **732** contracts, including all 56 Cyrillic marks in Latin/Cyrillic
+contexts and named/installed matching. Baseline CLI **651/732**, native
+baseline check **11428** at U+1C80; corrected normal suite **26433 checks**.
+General ScriptExtensions and wider fallback remain open. See
+[phase](../phases/796-cyrillic-script-identity.md) and
+[finding](../findings/796-cyrillic-extensions-lost-their-script.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

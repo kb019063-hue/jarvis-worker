@@ -459,12 +459,31 @@ bool parse_background_size(std::string_view val, BackgroundSizeMode& mode, Backg
 
 bool parse_linear_gradient(std::string_view raw, Color current_color, bool dark_scheme, LinearGradient& out) {
     std::string_view s = css_trim_view(raw);
+    // The repeating form's argument grammar is the plain form's whole (CSS
+    // Images 3 §3.4.4); only the prefix differs, and the repetition is baked
+    // into the stop list at the end of this function, so the painter is
+    // handed an ordinary gradient that already repeats.
     constexpr std::string_view prefix = "linear-gradient(";
-    if (s.size() <= prefix.size() + 1 || s.back() != ')') return false;
-    for (std::size_t i = 0; i < prefix.size(); ++i) {
-        if (static_cast<char>(std::tolower(static_cast<unsigned char>(s[i]))) != prefix[i]) return false;
+    constexpr std::string_view repeating_prefix = "repeating-linear-gradient(";
+    bool repeating = false;
+    std::size_t plen = 0;
+    auto has_prefix = [](std::string_view v, std::string_view p) {
+        if (v.size() <= p.size() + 1) return false;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            if (static_cast<char>(std::tolower(static_cast<unsigned char>(v[i]))) != p[i]) return false;
+        }
+        return true;
+    };
+    if (has_prefix(s, repeating_prefix)) {
+        repeating = true;
+        plen = repeating_prefix.size();
+    } else if (has_prefix(s, prefix)) {
+        plen = prefix.size();
+    } else {
+        return false;
     }
-    std::string_view inner = s.substr(prefix.size(), s.size() - prefix.size() - 1);
+    if (s.back() != ')') return false;
+    std::string_view inner = s.substr(plen, s.size() - plen - 1);
 
     // Split top-level comma-separated arguments (respecting parentheses in rgb()/rgba()).
     std::vector<std::string_view> parts;
@@ -555,6 +574,48 @@ bool parse_linear_gradient(std::string_view raw, Color current_color, bool dark_
         for (std::size_t k = 0; k < i - start_missing; ++k) {
             grad.stops[start_missing + k].position =
                 p0 + (p1 - p0) * (static_cast<float>(k + 1) / static_cast<float>(count));
+        }
+    }
+
+    // CSS Images 3 §3.4.4: a repeating gradient repeats its stop list with a
+    // period of the last stop's position minus the first's, tiled across the
+    // gradient line. The §3.4.3 fixup above has made the stops
+    // non-decreasing, so consecutive tiles abut exactly — a tile's last stop
+    // sits at the position the next tile's first stop is shifted to — and
+    // the painter's own clamping of the line's ends gives the extremes the
+    // first and last stop colours, as the specification has it. A zero or
+    // negative period — every stop pinned to one position — is a solid paint
+    // of the last stop's colour, written as two stops so the painter sees an
+    // ordinary gradient.
+    if (repeating) {
+        const float first_pos = grad.stops.front().position;
+        const float last_pos = grad.stops.back().position;
+        const float period = last_pos - first_pos;
+        if (period <= 0.0f) {
+            const Color solid = grad.stops.back().color;
+            grad.stops.clear();
+            GradientStop head;
+            head.color = solid;
+            head.position = 0.0f;
+            GradientStop tail;
+            tail.color = solid;
+            tail.position = 1.0f;
+            grad.stops.push_back(head);
+            grad.stops.push_back(tail);
+        } else {
+            std::vector<GradientStop> tiled;
+            const int k_min = static_cast<int>(std::floor((0.0f - last_pos) / period));
+            const int k_max = static_cast<int>(std::ceil((1.0f - first_pos) / period));
+            tiled.reserve(static_cast<std::size_t>(k_max - k_min + 1) * grad.stops.size());
+            for (int k = k_min; k <= k_max; ++k) {
+                const float shift = static_cast<float>(k) * period;
+                for (const GradientStop& stop : grad.stops) {
+                    GradientStop shifted = stop;
+                    shifted.position = stop.position + shift;
+                    tiled.push_back(shifted);
+                }
+            }
+            grad.stops = std::move(tiled);
         }
     }
 
@@ -3720,10 +3781,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.background_image_url = parse_css_url_value(val);
                 if (style.background_image_url.empty()) style.has_background_image = false;
             } else if (val_lower.rfind("radial-gradient(", 0) == 0 ||
-                       val_lower.rfind("conic-gradient(", 0) == 0 ||
-                       val_lower.rfind("repeating-linear-gradient(", 0) == 0) {
+                       val_lower.rfind("conic-gradient(", 0) == 0) {
                 // Recognised, accepted as a background-image, and not yet
-                // painted: only the linear gradient and url() bitmaps are.
+                // painted: the linear, repeating-linear gradients and url()
+                // bitmaps are.
                 style.has_background_image = true;
                 style.background_gradient.reset();
                 style.background_image_url.clear();

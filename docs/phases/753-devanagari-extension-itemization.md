@@ -102,10 +102,19 @@ Merged then-current main `34cf0289` cleanly as `9bb82db8`. On that combined
 tree, canonical own-suite ASan/UBSan again passes **3069** checks, full plain
 **769/769 engine suites + 114 cross-origin checks** pass, and all conformance,
 parse5/XML differential, round-trip, render and Canvas gates above pass again
-with the same scores. The rebuilt configured CLI again passes **83/83**.
+with the same scores. The rebuilt configured CLI again passes **83/83**. Isolated full fuzzing
+also passes again with no findings.
 The strict before/after pixels and cost table below remain explicitly scoped
 to the earlier pristine-main `fd483e2f` / implementation `bdbf84db` pair;
 they do not attribute unrelated Canvas/network integration changes to this fix.
+
+A second clean integration of main `84162846` is `3c278d0f`. Final canonical
+own-suite ASan/UBSan again passes **3069** checks; **770/770 engine suites +
+114 cross-origin checks** pass. All listed conformance/differential/render
+checks, rebuilt CLI **83/83**, and isolated full fuzzing pass again, with the
+same scores/counts and no findings. No Devanagari implementation adjustment
+was needed for either integration. This is the second local main refresh;
+measurement evidence above/below retains its explicitly named older tree.
 
 ## Controlled costs
 

@@ -31,8 +31,10 @@ comparing glyph IDs, offsets, advances, font identities and original byte
 clusters; the configured unmodified CLI independently passes predicted ink and
 solid-area checks **3/83 → 83/83**.
 
-Full **767-suite** regressions pass; strict existing RGBA pixels are unchanged
-across **117** pages. Commands, regression results and controlled costs are in
+Initial **767-suite** regressions pass; strict existing RGBA pixels are unchanged
+across **117** pages. After two clean main integrations, final **770-suite**
+regressions, the 3069-check canonical sanitizer suite, all conformance gates,
+CLI 83/83 and isolated full fuzzing pass again. Commands, regression results and controlled costs are in
 [Phase 753](../phases/753-devanagari-extension-itemization.md).
 
 ## Still open

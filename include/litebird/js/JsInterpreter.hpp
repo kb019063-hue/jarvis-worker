@@ -752,6 +752,13 @@ private:
     JsValue invoke_function(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& closure,
                             const JsValue& callee, const JsValue& this_val, bool is_construct,
                             const std::vector<JsValue>& args, const JsValue* new_target);
+    /// The §10.4.4 `arguments` object, out of `invoke_function` so the frame
+    /// every ordinary call level pays for stays small: the block it replaces
+    /// carried the mapped-arguments vector and the parameter-name copy that
+    /// only a function which reads `arguments` needs (Phase 728's precedent
+    /// on `eval_call`).
+    JsValue make_arguments_object(const FunctionNode& node, const JsValue& callee,
+                                  const std::vector<JsValue>& args, const EnvPtr& env);
     JsValue run_function_body(const FunctionNode& node, const EnvPtr& env);
     JsValue run_async_body(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env);
     JsValue make_generator(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env,
@@ -839,13 +846,16 @@ private:
     JsValue eval_template_literal(const TemplateLiteralExpr* expr, const EnvPtr& env);
     JsValue eval_super_member(const SuperMemberExpr* expr, const EnvPtr& env);
     JsValue eval_array_literal(const ArrayLiteralExpr* expr, const EnvPtr& env);
-    JsValue eval_binary(const BinaryExpr* expr, const EnvPtr& env);
     JsValue eval_binary_chain(const BinaryExpr* expr, const EnvPtr& env);
     JsValue combine_binary(const BinaryExpr* expr, JsValue left, const EnvPtr& env);
     JsValue apply_binary(JsTokenType op, const JsValue& left, const JsValue& right);
     JsValue eval_unary(const UnaryExpr* expr, const EnvPtr& env);
     JsValue eval_assign(const AssignExpr* expr, const EnvPtr& env);
     JsValue eval_call(const CallExpr* expr, const EnvPtr& env);
+    /// The `import()` arm, out of `evaluate` so the frame every expression
+    /// level pays for stays small; the arm builds its error and its promise
+    /// only when a script writes `import()` at all.
+    JsValue eval_import_call(const ImportCallExpr* expr, const EnvPtr& env);
     /// The `super.m()` callee, out of `eval_call` so the frame every
     /// ordinary call level pays for stays small (Phase 728).
     void eval_super_member_callee(const SuperMemberExpr* super_member, const EnvPtr& env,

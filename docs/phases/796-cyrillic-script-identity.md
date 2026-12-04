@@ -135,9 +135,9 @@ Fresh baseline binaries are `build/litebird-final-main-796` and
 On this final integrated tree, **26433 normal + 26433 canonical ASan/UBSan
 checks**, CLI **732/732**, all **802 engine suites + 114 cross-origin checks**,
 all required conformance/differential gates and isolated complete fuzz pass.
-Main's AVIF change removed one formerly recorded-failure render page; render
-is now **76/77 + 1 recorded failure**, body-origin **41/41**. The new strict
-main/current comparison has **77 + 41 = 118 pages, zero changed pixels**.
+Main's AVIF change fixes one formerly recorded failure; render is now
+**77/78 + 1 recorded failure**, body-origin **41/41**. The new strict
+main/current comparison has **78 + 41 = 119 pages, zero changed pixels**.
 Final earlier-font CLI controls and costs are being repeated.
 
 ## Controlled costs

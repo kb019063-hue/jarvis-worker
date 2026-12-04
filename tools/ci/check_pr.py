@@ -1664,10 +1664,10 @@ def task_left_as_it_was(task: str | None, table: list[str], changed: list[str] |
     and `main` goes on saying of its task what it said before.
 
     "The pull request rewrites its task to what is left" (AGENTS.md, "What
-    done means"), and nothing asked whether it had. Of the 143 pull requests
-    merged before 4 December 2026 that are not a watch's own, 72 name a row
-    in their `Task:` line, and three of those changed no row and no file of
-    docs/tasks/:
+    done means"), and nothing asked whether it had. Of the last 160 pull
+    requests merged before 4 December 2026, 143 are not a watch's own; 72 of
+    those name a row in their `Task:` line, and three of the 72 changed no
+    row and no file of docs/tasks/:
 
     - #702 (3 December): TLS to an `https://` proxy landed, and the task's
       file went on saying twice that it "remains out of scope";

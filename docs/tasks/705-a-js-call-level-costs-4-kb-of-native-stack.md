@@ -94,16 +94,39 @@ and the ceiling **1,838 → 1,914**. The suite is
 `tests/suites/728-a-js-call-reaches-node-depth.cpp`, which holds the ceiling at
 `>= 1850` and fails on the reverted tree.
 
-**Still open:** 3,830 B a level against Node's 761. The next cheap step is
-`combine_binary` (104 B) folded into `eval_binary` (96 B) on the short-chain
-path, worth roughly 100 levels; `invoke_function`'s 392 B and the `native_fn`
-hop are unmeasured individually; and matching Node at all is a redesign of how
-`evaluate` recurses per expression, not a frame-size problem.
+**Phase 744** ([phase](../phases/744-a-recursion-level-pays-one-binary-frame.md),
+[finding](../findings/744-the-binary-hop-paid-a-frame-that-passed-its-arguments-on.md))
+took the named step and the two cold blocks beside it: `eval_binary`'s
+pass-through frame is deleted — `evaluate`'s Binary arm tail-calls
+`combine_binary` directly, so the `+` of a recursion level costs one frame,
+not two — the §10.4.4 `arguments` block is `make_arguments_object`, and the
+`import()` arm is `eval_import_call`. Measured: **3,830 → 3,525 bytes a
+level**, the ceiling **1,914 → 2,081**, `recursion` 193.4 → 160.5 ms on a
+31-rep batch (1.20×), and `functions.dat: deep recursion` — `d(2000)` is
+`2000` — **passes**: the corpus is 1,153/1,158 → 1,154/1,158. The `native_fn`
+hop is measured as the row asked: the `std::function` invoker and the lambda
+body inline into `call_with_this` (208 B) plus `JsValue::call` (48 B) — about
+256 B, and not where the remaining gap lives. `eval_call`'s not-a-function
+refusal also moved out (`throw_not_a_function`) and bought **no** bytes:
+`eval_call` is 592 B before and after, and what sizes it is unproven. The
+suite is `tests/suites/744-a-recursion-level-pays-one-binary-frame.cpp`.
+
+**Still open:** 3,525 B a level against Node's 761. The accounted frames sum
+to ~2,500 of it (invoke_function 432, exec_list_impl 208, exec 208, evaluate
+384, combine_binary 160, eval_call 592, eval_arguments 256, call_with_this
+208, call 48); the rest is the `prepare` lambda's out-of-line copy (384 B
+emitted; whether a level pays it is the compiler's inlining decision), the
+guards and scopes, and alignment. Matching Node at all is a redesign of how
+`evaluate` recurses per expression, not a frame-size problem; running the
+interpreter's recursion on a thread with a larger stack (way 2 below) is
+untried, and the ceiling still stops paying near 4,750, where
+`kMaxCallDepth`'s ~20,000-guard increments appear.
 
 ## Files
 
 `src/js/JsEval.cpp` (`invoke_function`, `evaluate`, `eval_call`,
-`eval_conditional`, `eval_binary`), `include/litebird/js/JsInterpreter.hpp`
+`eval_conditional`, `combine_binary`, `make_arguments_object`,
+`eval_import_call`), `include/litebird/js/JsInterpreter.hpp`
 (`CallDepthGuard`, `kMaxCallDepth`), `include/litebird/common/StackLimit.hpp`
 (`kStackReserveBytes`, `kStackBudgetBytes`, `stack_floor`)
 

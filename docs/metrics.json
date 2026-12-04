@@ -26,10 +26,10 @@
       "derived": "RUN_TEST lines of tests/test_suite.cpp"
     },
     "js_conformance": {
-      "pass": 1153,
+      "pass": 1154,
       "command": "make js-conformance",
-      "date": "2026-12-03",
-      "note": "the total is the corpus on disk; only the pass count needs a run. 1137 before Phase 102, which fixed the two cases iteration.dat records for array destructuring; 1141 before Phase 114, which made `instanceof` ask Symbol.hasInstance and stopped prototypes.dat aborting on the case that asks for it; 1144 after Phase 140, which made the array methods ask Symbol.species (prototypes.dat, \"methods of a built-in make the subclass of the object they are called on\"); 1145 after merging main on 21 November, which fixed one iteration.dat case; 1146 after merging later main, which fixed another iteration.dat case; 1148 after Phase 224, which made import() parse (two cases of the corpus that await one); 1149 after merging main on 23 November, whose Array.prototype[Symbol.unscopables] work fixed one more; 1153 after Phase 416, which made a module's namespace getters resolve the binding rather than a copy of it (four corpus cases read an exported `let` again after the module changed it); re-measured 3 December 2026 on the tree of Phase 722 (#732): 1153, unchanged, and the corpus on disk is still 1158"
+      "date": "2026-12-04",
+      "note": "the total is the corpus on disk; only the pass count needs a run. 1137 before Phase 102, which fixed the two cases iteration.dat records for array destructuring; 1141 before Phase 114, which made `instanceof` ask Symbol.hasInstance and stopped prototypes.dat aborting on the case that asks for it; 1144 after Phase 140, which made the array methods ask Symbol.species (prototypes.dat, \"methods of a built-in make the subclass of the object they are called on\"); 1145 after merging main on 21 November, which fixed one iteration.dat case; 1146 after merging later main, which fixed another iteration.dat case; 1148 after Phase 224, which made import() parse (two cases of the corpus that await one); 1149 after merging main on 23 November, whose Array.prototype[Symbol.unscopables] work fixed one more; 1153 after Phase 416, which made a module's namespace getters resolve the binding rather than a copy of it (four corpus cases read an exported `let` again after the module changed it); re-measured 3 December 2026 on the tree of Phase 722 (#732): 1153, unchanged, and the corpus on disk is still 1158; 1154 after Phase 744, which made a recursion level pay one binary frame and no `arguments` frame, so `functions.dat`'s `deep recursion` case — `d(2000)` is `2000` — passes where it raised RangeError; Phase 763 (Object ignores its argument when NewTarget is not itself, §20.1.1.1 step 1) re-measured the corpus at 1154/1158 on its tree, the same figure Phase 744's recursion change had already reached — the object corpus has no case that distinguishes the two, so this phase claims no js gain"
     },
     "dom_conformance": {
       "pass": 678,
@@ -65,11 +65,11 @@
       "note": "language/statements/class, language/expressions/class, language/expressions/in"
     },
     "test262_whole_suite": {
-      "pass": 37829,
+      "pass": 37830,
       "of": 47967,
       "command": "python3 tools/conformance/run_test262.py built-ins language annexB",
       "date": "2026-12-04",
-      "note": "modules are skipped by the runner; built-ins, language and annexB only. 31,220 when Phase 88 last measured it on 20 November; 37,819 (78.8%) on 3 December 2026 (#732, the tree of Phase 722); 37,829 (78.9%) on 4 December 2026 at Phase 740, which is ten more — the two built-ins/Object/fromEntries cases this phase fixes, and eight that phases on main after #732 fixed — with nothing lost (fail 10,130, skip 8). The two 3 December runs, at the branch point and six merges later, agreed to the test, so the figure is a measure and not the machine"
+      "note": "modules are skipped by the runner; built-ins, language and annexB only. 31,220 when Phase 88 last measured it on 20 November; 37,819 (78.8%) on 3 December 2026 (#732, the tree of Phase 722); 37,829 (78.9%) on 4 December 2026 at Phase 740, which is ten more — the two built-ins/Object/fromEntries cases this phase fixes, and eight that phases on main after #732 fixed — with nothing lost (fail 10,130, skip 8). The two 3 December runs, at the branch point and six merges later, agreed to the test, so the figure is a measure and not the machine; 37,830 (78.9%) at Phase 763 on 4 December — one more than Phase 744's 37,829, and it is the one built-ins/Object/subclass-object-arg.js case, with fail 10,129 and skip 8. The first run of it was discarded: the binary was rebuilt under the run by a baseline experiment, and it showed skip 358 and no timeout, which is how a swapped binary reads"
     },
     "url_conformance": {
       "pass": 1188,

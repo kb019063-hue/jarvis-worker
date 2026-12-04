@@ -1742,6 +1742,31 @@ void install_object_builtins(JsIntrinsics& realm) {
 
     // ---- Object -----------------------------------------------------------
     JsValue object_ctor = js_make_native("Object", 1, [](Args args) {
+        // §20.1.1.1 step 1: `If NewTarget is neither undefined nor the active
+        // function, return ? OrdinaryCreateFromConstructor(NewTarget,
+        // "%ObjectPrototype%").` The argument is then not looked at at all, so
+        // `class O extends Object {}; new O({a: 1}).a` is `undefined` — a
+        // subclass's constructor is the active function, NewTarget is the
+        // subclass, and `Object` is not being asked for a wrapper. A plain
+        // `Object({})` and `new Object({})` keep NewTarget === this function
+        // and do look at it, which is what step 2 does.
+        //
+        // `current_new_target()` is null in both of those, because it answers
+        // only when `new` named a function other than the native; the
+        // `current_is_construct()` half separates `Object(x)` called as a
+        // function (no object is being made, step 2 answers `x` itself) from
+        // `new Object(x)` (an object is being made and takes `x`'s own
+        // properties).
+        if (const JsValue* target = JsValue::current_new_target()) {
+            (void)target;   // the prototype was already fixed by the caller
+            return JsValue::make_object();
+        }
+        if (JsValue::current_is_construct()) {
+            // OrdinaryCreateFromConstructor with this constructor as NewTarget:
+            // the prototype is already the caller's, so the object is the one
+            // `new` made, empty, and the argument is not looked at.
+            if (const JsValue* made = JsValue::current_derived_this()) return *made;
+        }
         const JsValue& value = js_arg(args, 0);
         if (value.is_nullish()) return JsValue::make_object();
         return js_to_object(value);     // Object("a") is a String object

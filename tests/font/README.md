@@ -485,3 +485,32 @@ This resolves fourteen Coptic false positives left by Phase 768, not its other
 36 core-block false positives, general Script/ScriptExtensions, cross-member
 fallback or real-font parity. See
 [Phase 777](../../docs/phases/777-coptic-script-itemization.md).
+
+## Phase 788: Greek core membership is not script identity
+
+`788-make-greek-core-fixtures.py` independently enumerates Unicode 17 Greek
+using Node and fontTools: all **518** Greek characters and **36** remaining
+non-Greek/non-Coptic core scalars (4 Common + 32 unassigned). Three Ahem-derived
+fonts (public-domain/CC0 source attributed above) supply Greek-only `ccmp`,
+mark anchors, physical-face sentinel advances and fixed solid ink.
+`788-greek-core-oracle.json` records versions, hashes, cmaps and **672**
+HarfBuzz expected runs: 518 positives, 6 named/installed Greek-mark matches,
+36 negatives in four contexts each, and 4 ordinary/Inherited controls.
+
+```sh
+PYTHONPATH=build/788-python-deps python3 tests/font/788-make-greek-core-fixtures.py
+make suite SUITE=tests/suites/788-greek-core-itemization.cpp
+python3 tests/font/788-build-cli-fixture.py
+python3 tests/font/788-check-greek-core-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/788-greek-core-itemization.cpp
+# Run alone with preserved pristine-main configured host:
+python3 tests/font/788-measure-greek-core-cost.py --before build/788-cli-before --reps 31
+```
+
+The host invokes unmodified `src/main.cpp`; PNG ink/area is independently
+predicted, not copied from the engine. Baseline **564/672**, focused baseline
+fails check **18880** at `latin-374`, corrected normal suite **24262 checks**.
+This completes the 36 core false positives left by Phase 777; full
+Script/ScriptExtensions, wider matching/loading and real-font parity remain
+open. See [Phase 788](../../docs/phases/788-greek-core-script-identity.md).

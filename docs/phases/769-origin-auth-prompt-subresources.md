@@ -15,7 +15,9 @@ The request's Fetch credentials mode gates authentication. Requests with credent
 ## Verification
 
 - `make suite SUITE=tests/suites/769-origin-auth-prompt-subresources.cpp`: **1/1 suite passed**, covering included cross-origin prompting and retry, challenged-origin identity, stored-credential precedence, and `credentials: "omit"` fail-closed behavior.
-- `make -j2 asan-suite SUITE=tests/suites/769-origin-auth-prompt-subresources.cpp`: run before landing.
+- `make -j2 asan-suite SUITE=tests/suites/769-origin-auth-prompt-subresources.cpp`: **1/1 suite passed** under AddressSanitizer and UndefinedBehaviorSanitizer.
+- `make -j2 test`: **783 engine suites passed**; the cross-origin Window/Location and MessageChannel suite passed **114 checks**.
+- `make -j2 conformance js-conformance dom-conformance url-conformance xml-conformance wpt diff-trees`: passed. `make diff-xml`: 4,000 documents, 0 differential findings; XML round trip **3,000/3,000** identical. `make fuzz`: 0 findings.
 
 ## What is still open
 

@@ -1,4 +1,4 @@
-# Finding 789 — the bytecode had no opcode for `delete super`
+# Finding 793 — the bytecode had no opcode for `delete super`
 
 Phase 772 made `delete super.x` throw `ReferenceError` in the tree-walker:
 
@@ -16,4 +16,4 @@ The differential oracle `tools/conformance/verify_bytecode_agreement.py` runs th
 
 The miss is easy to repeat: a rule implemented in `JsEval.cpp` but not in `BytecodeCompiler.cpp` stays invisible until a suite forces both paths. The fix is intentionally tiny — one opcode, one branch at the top of the `delete` compile, no evaluation of the computed key — so that `make verify-bytecode` can promote the four `delete/super-property` witnesses from “refused” to “agree” without changing the refused count for anything else.
 
-The general lesson is not to measure “refused” as a budget: 48 still refused after the fix, 48 before it, because this phase traded one refusal for one agreement. The count stays the same only when the new form was previously refused and now agrees; a form that newly refuses would also keep the count but in the wrong direction. The suite, not the count, is the witness — which is why `789-the-bytecode-vm-knows-delete-super-throws` runs the same 18 assertions through `eval` and through `eval_bytecode` and fails if either path differs.
+The general lesson is not to measure “refused” as a budget: 48 still refused after the fix, 48 before it, because this phase traded one refusal for one agreement. The count stays the same only when the new form was previously refused and now agrees; a form that newly refuses would also keep the count but in the wrong direction. The suite, not the count, is the witness — which is why `793-the-bytecode-vm-knows-delete-super-throws` runs the same 18 assertions through `eval` and through `eval_bytecode` and fails if either path differs.

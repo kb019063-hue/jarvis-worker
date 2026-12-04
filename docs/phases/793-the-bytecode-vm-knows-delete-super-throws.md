@@ -1,4 +1,4 @@
-# Phase 789 — the bytecode VM knows `delete super` throws
+# Phase 793 — the bytecode VM knows `delete super` throws
 
 Task: the still-open row of [772](../tasks/772-a-delete-of-a-super-property-is-a-reference-error.md). Phase 772 fixed the tree-walker (`src/js/JsEval.cpp`) so that `delete super.x` throws `ReferenceError` before evaluating a computed key; the bytecode VM had no case for `delete` at all and refused every `delete` with “This unary operator is not supported”, leaving `delete super` to the interpreter. The phase lands the differential that row asks for: the VM now throws the same `ReferenceError` under the same order.
 
@@ -41,7 +41,7 @@ The placement mirrors `src/js/JsEval.cpp`: the `SuperMember` test is the first l
 
 ## Verification
 
-- `tests/suites/789-the-bytecode-vm-knows-delete-super-throws.cpp` — 18 assertions, run twice:
+- `tests/suites/793-the-bytecode-vm-knows-delete-super-throws.cpp` — 18 assertions, run twice:
   1. direct `run` via `js.eval` (interpreter),
   2. `run_bytecode` via `js.eval_bytecode` (VM, fresh `TestPage` so no global pollution).
   Every assertion is checked on both paths and the two answers are compared; a case that only one path can run is a failure, per `259-bytecode-agrees-with-the-tree-walker`. With `src/js/BytecodeCompiler.cpp` reverted the suite fails on the first VM assertion (“refused” vs “ReferenceError”), so it holds the fix. With `include/litebird/js/OpCode.hpp` unchanged it fails to compile, same.
@@ -51,4 +51,4 @@ The placement mirrors `src/js/JsEval.cpp`: the `SuperMember` test is the first l
 
 ## Files
 
-`include/litebird/js/OpCode.hpp` (`OpDeleteSuper`), `src/js/BytecodeCompiler.cpp` (`require_simple_function`, `compile_expr` delete-super), `src/js/VM.cpp` (`OpDeleteSuper`), `tests/suites/789-the-bytecode-vm-knows-delete-super-throws.cpp`, `docs/phases/789-the-bytecode-vm-knows-delete-super-throws.md`, `docs/findings/789-bytecode-delete-super-had-no-opcode.md`
+`include/litebird/js/OpCode.hpp` (`OpDeleteSuper`), `src/js/BytecodeCompiler.cpp` (`require_simple_function`, `compile_expr` delete-super), `src/js/VM.cpp` (`OpDeleteSuper`), `tests/suites/793-the-bytecode-vm-knows-delete-super-throws.cpp`, `docs/phases/793-the-bytecode-vm-knows-delete-super-throws.md`, `docs/findings/793-bytecode-delete-super-had-no-opcode.md`

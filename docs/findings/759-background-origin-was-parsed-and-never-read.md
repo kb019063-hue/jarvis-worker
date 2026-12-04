@@ -3,8 +3,9 @@
 **Severity:** correctness, in a common pattern. A background image was positioned
 and sized against the padding box whatever `background-origin` said. A
 `content-box` origin, the usual choice for an icon inside padded content, put the
-image 8px too far out on a box with 4px of border and 4px of padding, and a
-`border-box` origin put it inside the border instead of at the outer corner.
+image at the padding corner (4,4) instead of the content corner (8,8) on a box with
+4px of border and 4px of padding, and a `border-box` origin put it inside the
+border instead of at the outer corner.
 
 **Found by:** the vendored reftest run (`make reftests`), in the family of
 `background-origin` pairs that row 2 of the table had recorded.

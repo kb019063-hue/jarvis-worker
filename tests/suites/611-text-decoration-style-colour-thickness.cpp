@@ -10,6 +10,23 @@ TEST(text_decoration_style_colour_and_thickness_reach_the_painter) {
     struct Painted {
         std::vector<DrawRectCommand> rects;
     };
+    auto waves_of = [](const std::string& style) {
+        const std::string html = "<div id=d style=\"font-size:40px;font-family:serif;" + style +
+                                 "\">MM</div>";
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver;
+        auto root = LayoutTree::build(doc, resolver, 400.0f, 400.0f);
+        assert(root);
+        const DisplayList list = DisplayList::build(root);
+        std::vector<DrawWaveCommand> waves;
+        for (const auto& cmd : list.commands()) {
+            std::visit([&](auto&& a) {
+                using T = std::decay_t<decltype(a)>;
+                if constexpr (std::is_same_v<T, DrawWaveCommand>) waves.push_back(a);
+            }, cmd);
+        }
+        return waves;
+    };
     auto paint = [](const std::string& style) {
         const std::string html = "<div id=d style=\"font-size:40px;font-family:serif;" + style +
                                  "\">MM</div>";
@@ -72,16 +89,16 @@ TEST(text_decoration_style_colour_and_thickness_reach_the_painter) {
         assert(std::fabs(dots[0].border_radius - t * 0.5f) < 0.01f);
         assert(std::fabs((dots[1].rect.x - dots[0].rect.x) - 2.0f * t) < 0.01f);
 
-        // wavy: one-pixel columns whose top edge moves; the line is not flat.
-        const auto wave = paint("text-decoration:underline wavy").rects;
-        assert(wave.size() >= 10);
-        float lo = wave[0].rect.y, hi = wave[0].rect.y;
-        for (const auto& r : wave) {
-            assert(r.rect.width <= 1.0f + 0.01f);
-            lo = std::min(lo, r.rect.y);
-            hi = std::max(hi, r.rect.y);
-        }
-        assert(hi - lo > 0.5f * t);
+        // wavy: one `DrawWaveCommand` and no rectangles at all. Until Phase 748
+        // this was a column of one-pixel rects; the rasterizer strokes the sine
+        // itself now, so what is asserted is the geometry it is handed.
+        assert(paint("text-decoration:underline wavy").rects.empty());
+        const auto waves = waves_of("text-decoration:underline wavy");
+        assert(waves.size() == 1);
+        assert(std::fabs(waves[0].thickness - t) < 0.01f);
+        assert(std::fabs(waves[0].amplitude - 0.5f * t) < 0.01f);
+        assert(std::fabs(waves[0].period - 4.0f * t) < 0.01f);
+        assert(waves[0].width > 0.0f);
     }
 
     // --- text-decoration-color --------------------------------------------
@@ -123,13 +140,15 @@ TEST(text_decoration_style_colour_and_thickness_reach_the_painter) {
 
     // --- the shorthand -----------------------------------------------------
     {
-        // Its parts come in any order, and set all three longhands.
-        const auto both = paint("color:green;text-decoration:underline wavy red 4px").rects;
-        assert(!both.empty());
+        // Its parts come in any order, and set all three longhands. `wavy` is a
+        // `DrawWaveCommand` since Phase 748, so the colour and thickness are
+        // read from the wave.
+        const auto both = waves_of("color:green;text-decoration:underline wavy red 4px");
+        assert(both.size() == 1);
         assert(both[0].color == (Color{255, 0, 0, 255}));
-        assert(std::fabs(both[0].rect.height - 4.0f) < 0.01f);
-        const auto shape = paint("text-decoration:wavy underline 4px red").rects;
-        assert(!shape.empty());
+        assert(std::fabs(both[0].thickness - 4.0f) < 0.01f);
+        const auto shape = waves_of("text-decoration:wavy underline 4px red");
+        assert(shape.size() == 1);
         assert(shape[0].color == (Color{255, 0, 0, 255}));
 
         // A value with any part it cannot read is dropped whole.

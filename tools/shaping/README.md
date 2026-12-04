@@ -740,7 +740,8 @@ python3 tests/font/796-check-cyrillic-script-render.py
 ```
 
 Baseline configured unmodified CLI ink/area **651/732**, native baseline
-check **11428** fails at U+1C80; corrected normal suite **26433 checks**.
+check **11428** fails at U+1C80; corrected normal suite **26433 checks** and
+CLI **732/732**.
 The repair covers 78 missing Cyrillic identities, including FE2E/FE2F, not
 general ScriptExtensions or real-font shaping parity. See
 [Phase 796](../../docs/phases/796-cyrillic-script-identity.md).

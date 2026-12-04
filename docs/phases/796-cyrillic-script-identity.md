@@ -72,7 +72,8 @@ Pristine-main configured CLI passes **651/732**: **76** positive extension
 features, **3** Latin/strong-mark edges and U+1E08F's **2** named/installed
 matches fail before the change. All genuine-Inherited controls pass.
 The native baseline fails check **11428** at U+1C80; implementation
-`c678f4c4` passes **26433 normal checks**. Further verification is pending.
+`c678f4c4` passes **26433 normal checks** and improves configured CLI
+**651/732 → 732/732**. Further verification is pending.
 
 ## Still open
 

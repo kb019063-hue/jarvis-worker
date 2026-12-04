@@ -1753,6 +1753,16 @@ void LayoutBox::layout_grid(float containing_width) {
 
     if (in_flow.empty()) {
         float h = (s.height >= 0.0f) ? s.height : 0.0f;
+        if (s.height < 0.0f && !s.grid_template_rows.empty()) {
+            // With nothing placed, the explicit tracks still make the grid: each
+            // fixed track is its length, and the gaps sit between the tracks
+            // (CSS Grid §7.2). A track that is auto or fr is empty here.
+            float tracks = 0.0f;
+            for (float r : s.grid_template_rows) tracks += std::max(0.0f, r);
+            const float gap = s.grid_row_gap > 0.0f ? s.grid_row_gap : s.gap;
+            tracks += gap * static_cast<float>(s.grid_template_rows.size() - 1);
+            h = tracks;
+        }
         if (s.box_sizing == BoxSizing::BorderBox && s.height >= 0.0f) {
             h = std::max(0.0f, h - v_padding_border);
         }
@@ -1999,7 +2009,10 @@ void LayoutBox::layout_grid(float containing_width) {
         auto_c += cols;
     }
 
-    size_t num_rows = std::max(size_t(1), max_placed_row);
+    // The explicit template is always there, even the rows no item reaches: an
+    // empty `grid-template-rows` track is still a track of the grid (CSS Grid §7.2),
+    // so it counts in the grid's height and in the gaps between tracks.
+    size_t num_rows = std::max({size_t(1), max_placed_row, s.grid_template_rows.size()});
     std::vector<float> row_heights(num_rows, 0.0f);
 
     for (size_t i = 0; i < in_flow.size(); ++i) {

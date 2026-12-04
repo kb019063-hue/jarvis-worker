@@ -51,7 +51,7 @@ refuse the same values for the column rule's width as for an outline's, and
 accept the same ones, so the rule is not a guess at a grammar; it is the
 outline's, measured on the same page.
 
-The suite holds 31 computed values and the `el.style` answers, every one of them
+The suite holds 30 computed values and the `el.style` answers, every one of them
 the two references' own, and it was made to fail before it was believed: with
 both changes taken out and the engine rebuilt it stops on its first assertion.
 

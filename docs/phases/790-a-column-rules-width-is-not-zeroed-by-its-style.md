@@ -88,7 +88,7 @@ for it.
 ## How it was checked
 
 - **A suite of its own**,
-  `tests/suites/790-a-column-rules-width-is-not-zeroed-by-its-style.cpp`: 31
+  `tests/suites/790-a-column-rules-width-is-not-zeroed-by-its-style.cpp`: 30
   computed values (ten rules nobody draws, five drawn, six the grammar refuses
   or leaves at the initial `medium`, five borders and four outlines), the three
   styles that make the page the one that was measured, and the `el.style` string
@@ -116,6 +116,8 @@ for it.
   have moved, is the run Phase 781 recorded: 18/18 controls pass; 400 cases,
   3160 selectors and 794 pairs asked; 5542 questions, 5542 agree, 0 disagree;
   0 cases refused; 0 cascade drift.
+- **Sanitizers.** `make -j2 asan-suite SUITE=tests/suites/790-a-column-rules-width-is-not-zeroed-by-its-style.cpp`
+  — the sanitizer build of the engine, this suite alone — passes.
 
 ## What is still open
 

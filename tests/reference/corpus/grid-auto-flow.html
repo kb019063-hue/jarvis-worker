@@ -1,0 +1,7 @@
+<!doctype html><title>grid auto-placement into implicit rows, with a spanning item</title><style>
+html,body{margin:0;padding:0}
+#g{display:grid;width:300px;grid-template-columns:repeat(3,1fr);gap:6px;
+background:#eee;grid-auto-rows:24px}
+.c{background:#333}
+</style>
+<div id="g"><div id="a" class="c"></div><div id="b" class="c"></div><div id="c" class="c"></div><div id="d" class="c"></div><div id="e" class="c" style="grid-column:2 / 4"></div></div>

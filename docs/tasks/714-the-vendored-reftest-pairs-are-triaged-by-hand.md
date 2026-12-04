@@ -1,0 +1,102 @@
+# The vendored reftest pairs are triaged by hand
+
+**Reftest pairs from web-platform-tests, graded by pixel agreement since Phase
+714** ([phase](../phases/714-a-corpus-of-pages-nobody-here-wrote.md),
+[finding](../findings/714-the-engine-disagreed-with-itself-on-199-pairs.md)):
+`tools/reftests/vendor.py` pins 856 files of `css/css-color` and
+`css/css-backgrounds` at `d4717eda0cb8`, `tools/reftests/run_reftests.py` paints
+each test and each reference with the same binary and requires the pixels to agree
+(or to part, for `rel="mismatch"`), and `ledger.txt` records the 189 pairs that
+do not. 313 of 502 agree, in 44 seconds, with no network and no reference
+engine. Five of the failing families are read to a cause in the finding: the
+system-colour keywords that `@supports` accepts and `StyleResolver` drops (23),
+`hsl()` clamping an out-of-range component that the reference page converts (5,
+of which Phase 722 fixed the three that are about colour, `hsl-009`, `hsl-010`
+and `hsl-011`: [phase](../phases/722-hsl-converts-an-out-of-range-component.md),
+[finding](../findings/722-hsl-converts-an-out-of-range-component.md), and
+Phase 736 the two that were a painted edge — with five more pairs that were
+the same one-pixel edge, `t41-html4-keywords-a`, `t421-rgb-clip-outside-gamut-b`,
+`t422-rgba-clip-outside-device-gamut-b`, `t422-rgba-values-meaning-b` and
+`t43-svg-keywords-a`: [phase](../phases/736-a-rectangle-is-painted-from-its-edges.md),
+[finding](../findings/736-a-rectangle-is-painted-from-its-edges.md)),
+`background-clip`'s initial value clipping short (12, of which 10
+are fixed in [Phase 741](../phases/741-background-clip-initial-value-paints-the-border-box.md),
+[finding](../findings/741-background-clip-was-parsed-and-never-read.md): the
+colour and the gradient paint the border box, and the list is read per layer;
+the rest are rounded corners, images, `text` and blend modes),
+`background-origin` beside it (7), and PNG `iCCP` profiles
+ignored (4).
+
+**Still open:**
+
+- **139 pairs are named and unread.** `make reftests` prints 40 of them and
+  `--explain <test>` says what one pair paints; a fix is worth more than a
+  pattern here, because a `glob:` over a family forgives the pairs it does not
+  understand. (144 when the finding was written: five of them were the
+  one-pixel edge that Phase 736 fixed.)
+- **The painted edge is fixed.** `hsl-clamp-negative-saturation` and
+  `hsla-clamp-negative-saturation` used to differ from their references in the
+  pixel column `x = 112`, where two table cells painted beside each other ended
+  one pixel short of the reference's one cell that spans them.
+  `BitmapRenderer.cpp` truncated a rectangle's `x` and its `width` separately
+  (`fill_rect(int(tr.x), int(tr.y), int(tr.width), int(tr.height))`), so
+  `[8, 60.8)` and `[60.8, 113.6)` painted `[8, 60)` and `[60, 112)` while
+  `[8, 113.6)` painted `[8, 113)`. Phase 736 rounds each edge on its own, in
+  the solid fill, the gradient of the same rectangle and the border box; it
+  moved 58,533 pixels on 85 of the corpus's 844 pages and no pair the other
+  way. A pixel's coverage is still all or nothing: anti-aliased rectangle
+  edges are not painted.
+- **Four `mismatch` pairs is too few.** `css/css-color` and `css/css-backgrounds`
+  contain only four, and they are the corpus's own negative controls; the
+  `discrimination` sample (100 of 120 non-partner couples paint apart) is the
+  substitute, and it is weaker. A set with more `rel="mismatch"` tests —
+  `css/css-masking`, `css/css-text-decor`, `html/rendering` — would strengthen
+  the oracle without touching the engine.
+- **Twenty-odd CSS areas are not vendored.** `css/css-borders`,
+  `css/css-display`, `css/css-flexbox`, `css/css-fonts`, `css/css-text`,
+  `css/css-ui` and the rest are the same shape of test; `vendor.py`'s `SETS` is a
+  list of two and each addition is a `make reftests-write` away. Fonts and text
+  are the areas where the shared-renderer argument is weakest, so they want a
+  look at which of their pairs depend on a downloaded font before they are added.
+- **`animations/`, `hidpi/`, `parsing/` and `crashtests/` are left where they
+  are** (see `tests/wpt-reftests/README.md` for each reason), which is four
+  questions the oracle cannot ask yet; `crashtests/` in particular wants no
+  reference at all and would be cheap.
+- **The `--render-png` contract has a unit suite since Phase 738**
+  ([phase](../phases/738-the-render-png-contract.md),
+  [finding](../findings/738-the-png-writer-was-not-pinned-to-the-renderer.md)):
+  `tests/suites/738-the-render-png-contract.cpp` walks `src/main.cpp`'s
+  `--render-png` path and pins the pixels the writer emits to the pixels the
+  renderer painted, the in-memory `encode_png`/`decode_png` pair beside it, and
+  a file that is not a PNG to fail to decode — what Phase 704's
+  `tests/suites/704-*.cpp` did for `--dump-layout`. What is left of this bullet:
+  an 800×600 page costs 1.9 MB of stored deflate to write (`src/net/Deflate.cpp`
+  does not beat "store" at that size), which is still unpinned and worth a look
+  on its own.
+- **Re-vendoring is manual.** `WPT_REF` is an environment default of `master`,
+  and `MANIFEST.txt` records the sha actually read; nothing asks whether the
+  pinned commit is the one the ledger was written against, so a re-vendor must
+  come with a re-write in the same pull request.
+
+## Files
+
+`tools/reftests/vendor.py`, `tools/reftests/pin.py`, `tools/reftests/run_reftests.py`,
+`tests/wpt-reftests/`, `Makefile`, `.github/workflows/ci.yml`
+
+## Described in
+
+`docs/phases/714-a-corpus-of-nobody-here-wrote.md`,
+`docs/findings/714-the-engine-disagreed-with-itself-on-199-pairs.md`,
+`docs/phases/738-the-render-png-contract.md`,
+`docs/findings/738-the-png-writer-was-not-pinned-to-the-renderer.md`,
+`tests/wpt-reftests/README.md`; CSS Color 4 §clamping and §deprecated system
+colours, CSS Backgrounds 3 §3.7 (the painting area), the PNG specification §4.8
+(`iCCP`), and the web-platform-tests reftest harness's own rule for
+`rel=match`.
+
+## Note
+
+`make reftests` needs only `build/litebird`. To look at one pair:
+`python3 tools/reftests/run_reftests.py --explain css-color/hsl-009.html`. To
+add an area: put it in `SETS` in `vendor.py`, run it, and re-write the ledger —
+the pin gate is what makes that the only way in.

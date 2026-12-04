@@ -174,6 +174,7 @@ NEXT_IDS = ROOT / "tools" / "next_ids.py"      # the one allocator
 SHARED = {
     "README.md", "ARCHITECTURE.md", "AUDIT.md", "AGENTS.md", "ROADMAP.md",
     "tests/test_suite.cpp", "Makefile", ".github/workflows/ci.yml",
+    "tools/ci/retired.txt",     # a successor adds the name of the chat the person retired (RETIRED, below)
 }
 # The directories every pull request adds a file of its own to, named by its
 # own number. A `Files:` line that names one of them bare ("`docs/phases/`")
@@ -976,8 +977,40 @@ def done_task_problems(claim: dict, table: list[str], archive: list[str]) -> lis
     return problems
 
 
+# The chats the person has retired: a name, the day, what was said. On 3
+# December 2026 the person told two chats on one day that Vega was retired,
+# the successor at 02:15 and the landing session at 17:20, because the first
+# telling stood only in a comment on a merged pull request and on the board.
+# And the chat that had been Cedar opened #671 as Myna twelve hours before the
+# person retired it: nothing a tool read knew either name.
+RETIRED = "tools/ci/retired.txt"
+RETIRED_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]*)\s+(\d{4}-\d\d-\d\d)\b")
+
+
+def retired_names(lines: list[str]) -> dict[str, tuple[str, str]]:
+    """The names of `tools/ci/retired.txt`, in small letters, each with the
+    name as it is written and the day. None when the file cannot be read."""
+    found = {}
+    for line in lines:
+        m = RETIRED_RE.match(line)
+        if m:
+            found[m.group(1).lower()] = (m.group(1), m.group(2))
+    return found
+
+
+def retired_note(agent: str | None, retired: dict[str, tuple[str, str]] | None) -> str | None:
+    """What is said of a pull request whose `Agent:` line has a retired chat's name."""
+    was = (retired or {}).get((agent or "").lower())
+    if not was:
+        return None
+    return (f"`Agent: {was[0]}` is the name of a chat the person retired on {was[1]} (`{RETIRED}`): nobody takes or merges "
+            f"a pull request under it. If that chat is yours, do nothing more here and say so to the person, first thing "
+            f"in your reply: whether it goes on is the person's to say. If you only took the name, it is not free: take another")
+
+
 def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=None,
-                   table: list[str] | None = None, archive: list[str] | None = None) -> list[tuple[bool, str]]:
+                   table: list[str] | None = None, archive: list[str] | None = None,
+                   retired: dict[str, tuple[str, str]] | None = None) -> list[tuple[bool, str]]:
     """What is wrong with a claim: (does this pull request have to change, what).
 
     `on_main_file(path)` says whether a file is on `main`; the clone is asked
@@ -986,6 +1019,9 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
     """
     on_main_file = on_main_file or file_on_main
     problems: list[tuple[bool, str]] = []
+    gone = retired_note(claim.get("agent"), retired)
+    if gone:
+        problems.append((True, gone))
     if not claim["has_claim_lines"]:
         problems.append((True, "its text does not begin with the Task: and Files: lines and the line of its numbers "
                                "(`Phase and finding: this pull request's number`)" + lacking(claim)))
@@ -1019,8 +1055,24 @@ def claim_problems(claim: dict, claims: list[dict], main: Main, on_main_file=Non
         mine = claim["finding"] if placed.group(1) == "docs/findings" else claim["phase"]
         written = main.written_findings if placed.group(1) == "docs/findings" else main.written_phases
         number = int(placed.group(2))
-        if mine is None or number == mine or number in written:
-            continue        # its own, or a write-up or suite `main` has, changed here
+        if mine is None or number == mine:
+            continue        # its own
+        # Another number's. Either `main` has the file, and this pull request
+        # changes it (a suite, a write-up, the file of the task it takes), or
+        # it adds a file under a number that is not its own. `main` is asked
+        # for the file. Until 3 December 2026 the question was whether a
+        # phase (a finding) of that number is written on `main`, and that
+        # day it answered wrongly both ways. #694 named
+        # `tests/suites/688-fetch-network-error-is-a-type-error.cpp`, a file
+        # of its own under #688's number: Phase 688 is written, and nothing
+        # was said. #728 named
+        # `docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md`,
+        # the file of the task it had taken, which #705 had found and left
+        # open with no phase of its own: "rename it (`docs/tasks/728-...`)",
+        # a NO to its agent for a file of `main`. (A pattern, `565-*.cpp`,
+        # names no one file: it goes by the number, as before.)
+        if on_main_file(name) or (re.search(r"[*?\[]", name) and number in written):
+            continue
         problems.append((True, f"`{name}` is called by {number}, and this pull request's number is {mine}: "
                                f"rename it (`{placed.group(1)}/{mine}-...`)"))
     others = [c for c in claims if c["number"] != claim["number"]]
@@ -1372,6 +1424,7 @@ def show_claims() -> int:
     except SystemExit:
         at = "origin/main"
     table, archive = main_table(at), main_table(at, ARCHIVE)
+    retired = retired_names(main_table(at, RETIRED))
     for claim in claims:
         pushed_at = commit(claim["head"])["commit"]["committer"]["date"]
         pushed = hours_since(pushed_at)
@@ -1391,13 +1444,16 @@ def show_claims() -> int:
             whole = looks_whole(claim["number"], paths, "short") and looks_whole(claim["number"], paths, check_runs(claim["head"])[0])
             quiet = quiet_note(claim["title"], changed.get(claim["number"], 0), pushed, claim.get("agent"), bool(wrote), asked, whole)
             print(f"    !! {quiet}")
-        for blocking, problem in claim_problems(claim, claims, main, table=table, archive=archive):
+        for blocking, problem in claim_problems(claim, claims, main, table=table, archive=archive, retired=retired):
             print(f"    {'!!' if blocking else '  '} {problem}")
     for pr in sorted(prs, key=lambda pr: pr["number"]):
         if NOT_A_CLAIM_RE.match(pr["title"]):
             print(f"\n#{pr['number']}  not a claim: {pr['title'][:100]}")
     print(f"\nnumbers: {next_pair()}")
     print(f"checks: {NOT_IN_A_SANDBOX}")
+    if retired:
+        print(f"retired, on the person's word: {', '.join(name for name, _day in retired.values())} (`{RETIRED}`). "
+              "None of these names is free, and a pull request under one is nobody's to take or to merge")
     broken = main_run_note()
     if broken:
         print(f"\n!! {broken}")
@@ -1558,9 +1614,8 @@ NUMBERED_DIRECTORIES = ("docs/phases", "docs/findings", "tests/suites", "docs/ta
 
 
 def unnumbered(number: int, added: list[str]) -> list[str]:
-    """The files a pull request adds in those directories that are called by
-    no number at all. (One called by another number is said by
-    `claim_problems`.)
+    """The files a pull request adds in those directories that are not called
+    by its own number: by no number at all, or by another one.
 
     The landing session takes no pull request that adds such a file
     (`takeable`, tools/watch/watch.sh: #393, 25 November 2026; docs/tasks/
@@ -1568,20 +1623,105 @@ def unnumbered(number: int, added: list[str]) -> list[str]:
     `docs/tasks/form-submission.md`. `merge 673` said nothing of it, the
     agent finished, and heard it from the landing session three minutes
     later, as the second thing it was sent back for. What the landing
-    session refuses, `claim N` and `merge N` say first."""
+    session refuses, `claim N` and `merge N` say first.
+
+    Another number, since the evening of that day. #694 added
+    `tests/suites/688-fetch-network-error-is-a-type-error.cpp`: its task's
+    file, which #688 had written, gave the suite that name. `claim_problems`
+    asks about a numbered file of the `Files:` line, and passes one whose
+    number `main` has a phase for, as a write-up or a suite of `main` that
+    is changed here: it does not ask whether `main` has the file. So
+    nothing here said NO to it. The agent finished at 17:41 and was sent
+    back for the name at 17:45; at 19:20 it pushed again, with what its
+    failed run had named mended and the name as it was, and of that head
+    `merge 694` said NO to nothing. It renamed the file at 19:30."""
     problems = []
     for name in added:
         directory = next((d for d in NUMBERED_DIRECTORIES if name.startswith(d + "/")), None)
         if directory is None:
             continue
         rest = name[len(directory) + 1:]
-        if re.match(r"\d+-", rest):
+        other = re.match(r"(\d+)-(.*)", rest)
+        if other and int(other.group(1)) == number:
+            continue
+        if other:
+            problems.append(f"`{name}` is added and is called by {other.group(1)}, which is not this pull request's number: "
+                            f"a file added there is `{directory}/{number}-...`, and the landing session takes no pull "
+                            f"request that adds another (`git mv {name} {directory}/{number}-{other.group(2)}`, and the "
+                            f"same wherever the name or that number is written for this file: its first line, the "
+                            f"`Files:` line of the pull request)")
             continue
         move = f" (`git mv {name} {directory}/{number}-{rest}`, and the same name wherever it is written)" if "/" not in rest else ""
         problems.append(f"`{name}` is added and is not called by this pull request's number: a file added there is "
                         f"`{directory}/{number}-a-few-words{os.path.splitext(rest)[1]}`, and the landing session takes "
                         f"no pull request that adds another{move}")
     return problems
+
+
+def task_left_as_it_was(task: str | None, table: list[str], changed: list[str] | None) -> list[str]:
+    """The rows of "Open tasks" that a `Task:` line names, when the pull
+    request changes neither AGENTS.md nor any file of docs/tasks/: it lands,
+    and `main` goes on saying of its task what it said before.
+
+    "The pull request rewrites its task to what is left" (AGENTS.md, "What
+    done means"), and nothing asked whether it had. Of the last 160 pull
+    requests merged before 4 December 2026, 143 are not a watch's own; 72 of
+    those name a row in their `Task:` line, and three of the 72 changed no
+    row and no file of docs/tasks/:
+
+    - #702 (3 December): TLS to an `https://` proxy landed, and the task's
+      file went on saying twice that it "remains out of scope";
+    - #628 (3 December): the terminal took the full UAX #29 classes, and its
+      task's file still lists them under "Still open";
+    - #565 (3 December, merged between two watches): four files of an AV1
+      decoder, and a row that says "there is no AV1 decoder".
+
+    Each time the landing session wrote the paragraph, or nobody did. On
+    4 December #725 came finished the same way: it makes the network fuzzer
+    a make target, which is all its row asks for, and the row "The network
+    fuzzer is not yet a make target or a sanitizer-run part" was left as it
+    was, with its file. `merge 725` said NO to nothing.
+
+    What is asked is little, so that it is never asked wrongly: any change
+    to AGENTS.md or to a file of docs/tasks/ answers it, since a pull request
+    may write what is left into a row of its own, or a file of its own, and
+    name the row it came from. A line that names no row is not asked
+    (`check_rows.rows_named`: the row's title stands in the line), nor is a
+    row that is struck through on `main` already. Asked by `merge N` and not
+    by `claim N`: a claim has done nothing yet.
+
+    `changed` is None when GitHub lists more files than it shows: then
+    nothing is known, and nothing said."""
+    if not task or not table or changed is None:
+        return []
+    if any(name == "AGENTS.md" or name.startswith("docs/tasks/") for name in changed):
+        return []
+    import check_rows
+    problems = []
+    for at in sorted(check_rows.rows_named([task], table)):
+        row = table[at]
+        if check_rows.is_done_row(row):
+            continue
+        path = check_rows.task_file(row)
+        where = (f"`{path}`: what this pull request did, with the link to its write-up, and what is still open" if path
+                 else "its row of the table, which still has its text: what is left of it")
+        problems.append(f"its `Task:` line names the row **{check_rows.title_of(row)}**, and it changes neither AGENTS.md "
+                        "nor a file of docs/tasks/: when it lands, `main` goes on saying of this task what it said "
+                        f"before. A pull request rewrites its task to what is left, in {where}. When nothing is left, "
+                        "strike the row's title through and say where it was done (AGENTS.md, \"The files every pull "
+                        "request changes\", point 5)")
+    return problems
+
+
+def not_said_twice(said: list[str], problems: list[str]) -> list[str]:
+    """`problems` (of `others_rows`) without what `said` (of `claim_problems`)
+    has said of the same file: `claim N` asks both, and a file of the
+    `Files:` line that is added under a number `main` does not have is known
+    to both."""
+    called = {found.group(1) for line in said
+              if (found := re.match(r"`([^`]+)` is called by \d+, and this pull request's number is ", line))}
+    return [problem for problem in problems
+            if not ((found := re.match(r"`([^`]+)` is added and is called by ", problem)) and found.group(1) in called)]
 
 
 def own_words(number: int) -> re.Pattern[str]:
@@ -1627,11 +1767,14 @@ def check_claim(number: int) -> int:
     for line in written_note(number, mine.get("agent")):
         print(line)
     at = main_commit()
-    for blocking, problem in claim_problems(mine, claims, main, table=main_table(at), archive=main_table(at, ARCHIVE)):
+    said = []
+    for blocking, problem in claim_problems(mine, claims, main, table=main_table(at), archive=main_table(at, ARCHIVE),
+                                            retired=retired_names(main_table(at, RETIRED))):
         (report.no if blocking else report.note)(problem)
+        said.append(problem)
     for blocking, problem in staleness_problems(mine, at):
         (report.no if blocking else report.ok)(problem)
-    for problem in others_rows(number, mine.get("head") or "", at):
+    for problem in not_said_twice(said, others_rows(number, mine.get("head") or "", at)):
         report.no(problem)
     its = next(pr for pr in prs if pr["number"] == number)
     not_a_draft = draft_note(number, its["title"], bool(its.get("isDraft")))
@@ -2206,7 +2349,7 @@ def rollup(checks: list[dict] | None) -> tuple[str, list[str]]:
                      for name, check in latest.items()])
 
 
-def why_not_taken(pr: dict, comments: list[dict], leans=None) -> str:
+def why_not_taken(pr: dict, comments: list[dict], leans=None, retired: dict[str, tuple[str, str]] | None = None) -> str:
     """Why the landing session leaves a pull request alone during a watch; "" when it takes it.
 
     Taken is: finished, green on the head, not in conflict with `main`, and
@@ -2221,6 +2364,11 @@ def why_not_taken(pr: dict, comments: list[dict], leans=None) -> str:
     """
     if NOT_A_CLAIM_RE.match(pr["title"]):
         return "it is the board or a watch"
+    was = (retired or {}).get((claim_of(pr).get("agent") or "").lower())
+    if was:
+        # Before anything else: finished and green, it is still not taken.
+        return (f"its `Agent:` line names {was[0]}, a chat the person retired on {was[1]} (`{RETIRED}`): "
+                f"it is not taken, and the person is told")
     if pr["title"].startswith("WIP"):
         return "its title still begins with WIP:"
     if pr.get("isDraft"):
@@ -2447,11 +2595,12 @@ def show_watch() -> int:
     watch = watch_state(comments, now_utc())
     print(f"{watch.says()}  (the board is #{board})")
     main_sha = main_commit()
+    retired = retired_names(main_table(main_sha, RETIRED))
     taken, left = [], []
     for pr in sorted(prs, key=lambda pr: pr["number"]):
         if NOT_A_CLAIM_RE.match(pr["title"]):
             continue
-        why = why_not_taken(pr, comments, lambda pr: leans_on(pr["number"], pr["headRefOid"], main_sha))
+        why = why_not_taken(pr, comments, lambda pr: leans_on(pr["number"], pr["headRefOid"], main_sha), retired)
         how = ""
         if not why:
             # GitHub says UNKNOWN for most pull requests it has not been asked
@@ -2600,7 +2749,8 @@ def check_landed(number: int, wait: int) -> int:
         if not watch.on:
             print(f"{watch.says()}. Merge #{number} yourself: python3 tools/ci/check_pr.py merge {number}")
             return 2
-        why = why_not_taken(pr, comments, lambda pr: leans_on(pr["number"], pr["headRefOid"], main_commit()))
+        why = why_not_taken(pr, comments, lambda pr: leans_on(pr["number"], pr["headRefOid"], main_commit()),
+                            retired_names(main_table(path=RETIRED)))
         if why and not why.startswith("CI is still running"):
             print(f"{watch.says()}, and the landing session does not take #{number} as it is: {why}")
             return 1
@@ -2678,6 +2828,9 @@ def check_merge(number: int, landing: bool = False) -> int:
         report.no(f"GitHub reports {pr['mergeable']} (UNKNOWN right after a push: ask again in a few seconds)")
 
     main_sha = main_commit()
+    gone = retired_note(claim_of(pr).get("agent"), retired_names(main_table(main_sha, RETIRED)))
+    if gone:
+        report.no(gone)
     behind, main_files = delta(head, main_sha)
     _ahead, pr_files = delta(main_sha, head)
     head_state, head_bad = check_runs(head)
@@ -2783,6 +2936,8 @@ def check_merge(number: int, landing: bool = False) -> int:
         report.no("the text does not begin with the Task: and Files: lines and the line of its numbers "
                   "(`Phase and finding: this pull request's number`)" + lacking(claim))
     for problem in others_rows(number, head, main_sha):
+        report.no(problem)
+    for problem in task_left_as_it_was(claim.get("task"), main_table(main_sha), pr_files):
         report.no(problem)
     for kind, mine in (("Phase", claim["phase"]), ("finding", claim["finding"])):
         if mine is None:
@@ -3004,8 +3159,29 @@ def self_test() -> int:
          [text for blocking, text in claim_problems(
              dict(claim("Task: a row\nFiles: `docs/phases/387-a-number.md`, `docs/findings/393-the-text.md`, `tests/suites/1-old.cpp`\n"
                         "Phase and finding: this pull request's number\nAgent: Merlin\n"), number=393, phase=393, finding=393),
-             [], Main({1}, {1}, {1}, {1}, 1, 1)) if blocking],
+             [], Main({1}, {1}, {1}, {1}, 1, 1), lambda name: name == "tests/suites/1-old.cpp") if blocking],
          ["`docs/phases/387-a-number.md` is called by 387, and this pull request's number is 393: rename it (`docs/phases/393-...`)"]),
+        ("...and the file of the task it takes is main's to keep its name, though no phase of that number is written (#728)",
+         [text for blocking, text in claim_problems(
+             dict(claim("Task: a row\nFiles: src/js/JsEval.cpp, docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md, "
+                        "tests/suites/728-a-js-call-reaches-node-depth.cpp\n"
+                        "Phase and finding: this pull request's number\nAgent: Merlin\n"), number=728, phase=728, finding=728),
+             [], Main({1}, {1}, {1}, {1}, 1, 1),
+             lambda name: name in ("src/js/JsEval.cpp", "docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md")) if blocking],
+         []),
+        ("...and a file main has not is refused, though a phase of that number is written (#694)",
+         [text for blocking, text in claim_problems(
+             dict(claim("Task: a row\nFiles: src/net/Fetch.cpp, tests/suites/688-fetch-network-error-is-a-type-error.cpp\n"
+                        "Phase and finding: this pull request's number\nAgent: Merlin\n"), number=694, phase=694, finding=694),
+             [], Main({688}, {688}, {688}, {688}, 688, 688), lambda name: name == "src/net/Fetch.cpp") if blocking],
+         ["`tests/suites/688-fetch-network-error-is-a-type-error.cpp` is called by 688, and this pull request's number is 694: "
+          "rename it (`tests/suites/694-...`)"]),
+        ("...and a pattern names no one file: it goes by the number",
+         [text for blocking, text in claim_problems(
+             dict(claim("Task: a row\nFiles: tests/suites/565-*.cpp, tests/suites/566-*.cpp\n"
+                        "Phase and finding: this pull request's number\nAgent: Merlin\n"), number=900, phase=900, finding=900),
+             [], Main({565}, {565}, {565}, {565}, 565, 565), lambda name: False) if blocking],
+         ["`tests/suites/566-*.cpp` is called by 566, and this pull request's number is 900: rename it (`tests/suites/900-...`)"]),
         ("a claim with no push and no word from its agent for two hours is called quiet",
          (quiet_note("WIP: a row", 0, 21.3, "Rowan", False) or "")[:112],
          "QUIET: no push for 21.3 h (nothing in it but its claim), and no comment in Rowan's name anywhere in the last 2 h"),
@@ -3146,7 +3322,7 @@ def self_test() -> int:
           (False, None, None, ["src/a.cpp", "src/b.cpp"]), (True, 686, 686, ["src/a.cpp", "src/b.cpp"]),
           (False, None, None, ["src/a.cpp", "src/b.cpp"])]),
         ("a file added where every pull request adds its own is called by a number (#673)",
-         unnumbered(673, ["docs/tasks/form-submission.md", "docs/tasks/673-form-submission.md", "tests/suites/387-other.cpp",
+         unnumbered(673, ["docs/tasks/form-submission.md", "docs/tasks/673-form-submission.md",
                           "docs/phases/673-form-submission-navigation.md", "tests/suites/helpers/x.cpp", "tests/suites/form.cpp"]),
          ["`docs/tasks/form-submission.md` is added and is not called by this pull request's number: a file added there is "
           "`docs/tasks/673-a-few-words.md`, and the landing session takes no pull request that adds another (`git mv "
@@ -3156,6 +3332,26 @@ def self_test() -> int:
           "`tests/suites/form.cpp` is added and is not called by this pull request's number: a file added there is "
           "`tests/suites/673-a-few-words.cpp`, and the landing session takes no pull request that adds another (`git mv "
           "tests/suites/form.cpp tests/suites/673-form.cpp`, and the same name wherever it is written)"]),
+        ("...and by its own number, whether or not main has a phase of the other (#694)",
+         unnumbered(694, ["tests/suites/688-fetch-network-error-is-a-type-error.cpp", "tests/suites/694-x.cpp",
+                          "docs/findings/6940-x.md", "src/net/688-x.cpp"]),
+         ["`tests/suites/688-fetch-network-error-is-a-type-error.cpp` is added and is called by 688, which is not this pull "
+          "request's number: a file added there is `tests/suites/694-...`, and the landing session takes no pull request "
+          "that adds another (`git mv tests/suites/688-fetch-network-error-is-a-type-error.cpp "
+          "tests/suites/694-fetch-network-error-is-a-type-error.cpp`, and the same wherever the name or that number is "
+          "written for this file: its first line, the `Files:` line of the pull request)",
+          "`docs/findings/6940-x.md` is added and is called by 6940, which is not this pull request's number: a file added "
+          "there is `docs/findings/694-...`, and the landing session takes no pull request that adds another (`git mv "
+          "docs/findings/6940-x.md docs/findings/694-x.md`, and the same wherever the name or that number is written for "
+          "this file: its first line, the `Files:` line of the pull request)"]),
+        ("...which `claim N` says once of a file that its `Files:` line names under a number main does not have",
+         not_said_twice(["`docs/phases/387-a-number.md` is called by 387, and this pull request's number is 393: rename it "
+                         "(`docs/phases/393-...`)", "`src/a.cpp` is in #12 as well"],
+                        ["`docs/phases/387-a-number.md` is added and is called by 387, which is not this pull request's number: x",
+                         "`tests/suites/387-a-number.cpp` is added and is called by 387, which is not this pull request's number: x",
+                         "`src/a.cpp` is added and is called by nothing"]),
+         ["`tests/suites/387-a-number.cpp` is added and is called by 387, which is not this pull request's number: x",
+          "`src/a.cpp` is added and is called by nothing"]),
         ("...and that its line ends are written out as two characters, when they are (#673)",
          [lacking(claim_of({"number": 673, "title": "WIP: Form submission", "files": [], "body": body})) for body in (
              "Task: Form submission\\nFiles: src/js/DomFormBindings.cpp, AGENTS.md\\nPhase and finding: this pull request's number\\n\\nAgent: test",
@@ -3452,6 +3648,29 @@ def self_test() -> int:
         return {"number": number, "title": title, "headRefOid": head, "mergeable": mergeable, "isDraft": False,
                 "statusCheckRollup": green if checks is None else checks, "files": [{"path": path} for path in files]}
 
+    gone = retired_names(["# a remark", "Rowan  2026-11-25  its sandbox no longer worked", "", "Vega 2026-12-03 nothing open",
+                          "not a line of it", "Heron said so"])
+    under = "Task: a row\nFiles: `src/a.cpp`\nPhase and finding: this pull request's number\nAgent: {}\n"
+    cases += [
+        ("the file of retired chats is read by name and day; a remark, or a line without a day, is no name",
+         gone, {"rowan": ("Rowan", "2026-11-25"), "vega": ("Vega", "2026-12-03")}),
+        ("a claim under a retired chat's name is refused first of all, however the name is written, and told what to do",
+         [(blocking, text[:93]) for blocking, text in claim_problems(
+             claim(under.format("VEGA")), [], Main({1}, {1}, {1}, {1}, 1, 1), retired=gone)][:1],
+         [(True, "`Agent: Vega` is the name of a chat the person retired on 2026-12-03 (`tools/ci/retired.txt`)")]),
+        ("...and no other name is, nor any name when the file could not be read",
+         [retired_note("Heron", gone), retired_note("Vega", {}), retired_note("Vega", None), retired_note(None, gone),
+          [text for blocking, text in claim_problems(claim(under.format("Vega")), [], Main({1}, {1}, {1}, {1}, 1, 1))
+           if "retired" in text]],
+         [None, None, None, None, []]),
+        ("finished and green under a retired name: the landing session does not take it, and says that before anything else",
+         [why_not_taken(dict(waiting(title=title), body=under.format("Vega")), board, retired=gone)[:66]
+          for title in ("A change", "WIP: a change")],
+         ["its `Agent:` line names Vega, a chat the person retired on 2026-12-03"[:66]] * 2),
+        ("...and the same pull request under a name that is not retired is taken",
+         why_not_taken(dict(waiting(), body=under.format("Heron")), board, retired=gone), ""),
+    ]
+
     cases += [
         ("finished, green, mergeable: the landing session takes it, and nobody had to ask",
          why_not_taken(waiting(), board), ""),
@@ -3695,6 +3914,12 @@ def self_test() -> int:
              "| **Radii are kept** since Phases 412 and 475. **Still open:** ellipses. | `src/c.cpp` | §3 | Go on. |\n\n## After\n")
     renamed = table.replace("608", "609")
     rows_table = table.split("\n")
+    filed_table = ("# Rules\n\n## Open tasks\n\n| Task | Files | Described in | Note |\n| :--- | :--- | :--- | :--- |\n"
+                   "| **The network fuzzer is not yet a make target or a sanitizer-run part** "
+                   "([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | `Makefile` | | |\n| | | | |\n"
+                   "| ~~**Slots are properties**~~ **Done in Phase 629** ([task](docs/tasks/slots.md)) | | | |\n| | | | |\n"
+                   "| **AVIF, still: an AV1 intra-frame decoder.** There is no AV1 decoder. | `src/render/ImageDecoder.cpp` "
+                   "| Phase 172 | Several sessions. |\n\n## After\n").split("\n")
     first = dict(claim("Task: Slots are properties: all of it\nFiles: `src/z.cpp`\nPhase and finding: this pull request's number\nAgent: Virel\n"),
                  number=629)
     later = dict(claim("Task: \"Slots are properties\": the shortcut\nFiles: `src/b.cpp`\nPhase and finding: this pull request's number\nAgent: Heron\n"),
@@ -3814,6 +4039,32 @@ def self_test() -> int:
         ("a link to its write-up makes the row its own",
          rows_of_others(table, table.replace("Go on. |\n\n## After", "See [the finding](docs/findings/609-x.md). |\n\n## After"), 609), []),
         ("a row that is gone is not this check's", rows_of_others(table, table.replace(table.split("\n")[7] + "\n", ""), 609), []),
+        ("a pull request that names a row and changes no row and no file of docs/tasks/ is told so (#725)",
+         task_left_as_it_was("The network fuzzer is not yet a make target or a sanitizer-run part", filed_table,
+                             ["Makefile", ".github/workflows/ci.yml"]),
+         ["its `Task:` line names the row **The network fuzzer is not yet a make target or a sanitizer-run part**, and it "
+          "changes neither AGENTS.md nor a file of docs/tasks/: when it lands, `main` goes on saying of this task what it "
+          "said before. A pull request rewrites its task to what is left, in "
+          "`docs/tasks/688-wire-fuzz-network-into-make-and-ci.md`: what this pull request did, with the link to its "
+          "write-up, and what is still open. When nothing is left, strike the row's title through and say where it was "
+          "done (AGENTS.md, \"The files every pull request changes\", point 5)"]),
+        ("...and of a row that still has its text, that the row is the place (#565)",
+         [text[text.index("what is left, in "):text.index(". When nothing")]
+          for text in task_left_as_it_was("AGENTS.md \"Open tasks\", AVIF, still: an AV1 intra-frame decoder.", filed_table,
+                                          ["src/render/Av1Decoder.cpp", "Makefile"])],
+         ["what is left, in its row of the table, which still has its text: what is left of it"]),
+        ("...one that changes its task's file is not",
+         task_left_as_it_was("The network fuzzer is not yet a make target or a sanitizer-run part", filed_table,
+                             ["Makefile", "docs/tasks/688-wire-fuzz-network-into-make-and-ci.md"]), []),
+        ("...nor one that changes AGENTS.md, or writes a task's file of its own",
+         [task_left_as_it_was("AVIF, still: an AV1 intra-frame decoder. (the tile syntax)", filed_table, changed)
+          for changed in (["src/a.cpp", "AGENTS.md"], ["src/a.cpp", "docs/tasks/740-what-the-tiles-left.md"])], [[], []]),
+        ("...nor one whose line names no row, or a row that is struck through on main",
+         [task_left_as_it_was(line, filed_table, ["src/a.cpp"])
+          for line in ("not a row of the table: the measured figures are stale", "Slots are properties: the rest", None)],
+         [[], [], []]),
+        ("...and when GitHub does not show every file, nothing is said",
+         task_left_as_it_was("The network fuzzer is not yet a make target or a sanitizer-run part", filed_table, None), []),
         ("a file with no table has no rows to change", rows_of_others("# Rules\n", "# Other rules\n", 609), []),
         ("two `Task:` lines that name one row name the same task, however each quotes it",
          same_task("Slots are properties: names that begin with a percent sign (docs/tasks/slots.md): all of it",

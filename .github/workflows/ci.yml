@@ -299,16 +299,17 @@ jobs:
           make verify-brotli BROTLI_VERIFY_FLAGS=--skip-node
           make fuzz-brotli BROTLI_VERIFY_FLAGS=--skip-node
       - name: Mock-server network fuzzing
-        # Serves 51 curated + 150 seeded-mutated hostile responses — status
+        # Serves 57 curated + 150 seeded-mutated hostile responses — status
         # lines, headers, chunked framing, encodings, redirects, drips — from a
         # loopback mock server to the real CLI (tools/fuzz/fuzz_network.py),
         # grading the exit code, the stated reason, the rendered body, and
         # every request the engine sends against finding 17's well-formedness.
         # Four planted faults must be caught failing before the corpus runs;
         # KNOWN cases are rows of docs/tasks/ and report without failing.
-        # The make-target half of the wiring is the row
-        # docs/tasks/688-wire-fuzz-network-into-make-and-ci.md.
-        run: python3 tools/fuzz/fuzz_network.py --binary build/litebird --timeout 10
+        # The make target (`make fuzz-network`, a part of `make fuzz` and of
+        # `make asan-fuzz`) is the one place the invocation lives: this step
+        # gives it to the target, so the two halves say one thing.
+        run: make fuzz-network
       - name: Collection at a safe point changes nothing a program can see
         # The negative control first (three cases the harness must be caught
         # failing on), then 28 corpus cases at three seeds, then the 678 DOM
@@ -1389,4 +1390,165 @@ jobs:
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  reference-layout:
+    name: Layout against the reference engine (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          # The reference is a Chromium build from npm, measured at the page
+          # sizes the engine renders at. Node 22 is what the other npm-backed
+          # oracles (parse5, jsdom) are run with.
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The comparator is made to fail before it is trusted
+        # Six controls: agreement reads as agreement, one pixel of width is
+        # seen, a missing box and a phantom one are both named, slack is
+        # charged to the vertical edges only, and the dump parser is shown to
+        # take named boxes and nothing else.
+        run: python3 tools/reference/diff_reference.py --self-test
+      - name: Every named box, against Chromium's
+        # tests/reference/corpus, laid out by both engines, and the ledger of
+        # disagreements that may only fall. The reference is installed into
+        # build/reference by the harness the first time, with the NSS libraries
+        # the @sparticuz/chromium package ships, so the runner needs no system
+        # package and measures the same build this repository's sandbox does.
+        run: make reference-diff
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+  # Appended last, as `reference-layout` was before it: two pull requests that
+  # each add a job must not both edit the same line of this file.
+  wpt-reftests:
+    name: Pixel agreement with the web-platform-tests pairs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run, and it is the cheapest job here: no npm install, no
+    # download, no font to fetch — the corpus is committed and the only thing it
+    # needs is the binary.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The comparison is made to fail before it is trusted
+        # Six controls on pairs this job made up, whose right answers are known
+        # without asking the engine: agreement reads as agreement, a difference
+        # of one step in one channel is seen, a difference passes a `mismatch`
+        # pair and an identical pair fails one, a second reference of the same
+        # test is graded too, and a pair whose reference is not in the tree is
+        # named as ungradeable rather than counted as agreement. The corpus is
+        # worth nothing without this step: a comparison that cannot fail turns
+        # five hundred pages into five hundred passes.
+        run: python3 tools/reftests/run_reftests.py --binary build/litebird --self-test
+      - name: Every pair, by what the two pages paint
+        # 537 reftest pairs of web-platform-tests' css/css-color and
+        # css/css-backgrounds, vendored at one commit in tests/wpt-reftests and
+        # hashed against the blob ids MANIFEST.txt lists before a page renders,
+        # so an edit here is a red run rather than a green one. No expectation
+        # is compared: a test and its reference must agree, and the same binary
+        # paints both.
+        run: make reftests
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+  # Appended last, as `wpt-reftests` was before it: two pull requests that each
+  # add a job must not both edit the same line of this file.
+  selector-differential:
+    name: Selector answers against two other implementations
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          # Both references are npm packages: jsdom (pinned, into build/jsdom)
+          # and @sparticuz/chromium with its puppeteer (into build/reference),
+          # the same two the DOM and layout lanes install. Node 22 is what those
+          # lanes run them with, so this job measures the same pair they do.
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The comparison is made to fail before it is trusted
+        # Ten judgements about answers this job made up, whose right answers are
+        # known without asking the engine: agreement reads as agreement, one id
+        # added to one of the three answers is a failure named by its question,
+        # a difference between the two references is not a verdict, a silence is
+        # not a pass, an ANSI-painted answer equals a plain one, a selector the
+        # engine never answered is a failure, a tree the engines disagree about
+        # is refused rather than graded, and a reference that went quiet is not
+        # permission to grade against one implementation. Grading 3,160 selectors
+        # is worth nothing without this step, because the failure a differential
+        # can have that no other kind can is to compare nothing and report it as
+        # agreement.
+        run: python3 tools/selectors/diff_selectors.py --binary build/litebird --self-test
+      - name: Every selector, asked in three implementations
+        # 400 generated trees and 3,160 selectors, run as the same program in
+        # Litebird, in jsdom's nwsapi and in Blink; a selector is graded only
+        # where the two references agree, and tests/selectors/ledger.txt holds
+        # the answers this engine gives that both of them do not. No expectation
+        # is recorded anywhere, so there is nothing to re-record when a change
+        # is made: the ledger may only fall.
+        run: make diff-selectors
+      - name: The perturbed-tree control
+        # The end-to-end half of "this can fail": the engine is given a page with
+        # one class renamed and the references the page as written, and every
+        # difference that produces must reach the failure list. It costs a few
+        # seconds and it is the only step here that proves the harness would
+        # notice an engine that started disagreeing tomorrow.
+        run: python3 tools/selectors/diff_selectors.py --binary build/litebird --mutation --no-self-test
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        shell: bash
         run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"

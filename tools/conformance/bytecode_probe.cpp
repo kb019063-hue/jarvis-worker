@@ -20,12 +20,15 @@
 //     ast value <text>     the tree-walker's answer
 //     vm value <text>      the bytecode VM's answer
 //     ast threw <message>  the tree-walker threw
-//     vm threw <message>   the VM threw (or refused to compile)
+//     vm threw <message>   the VM threw while running
+//     vm compile-error <message>   bytecode compilation failed
 //
-// A separate process per path would lose the point: the two have to be given
-// the same global object and the same built-ins to be comparable at all.
+// Each path uses a fresh interpreter over the same document; script globals
+// from the first path must not leak into the second.
 
 #include "litebird/js/JsInterpreter.hpp"
+#include "litebird/js/JsOps.hpp"   // JsScriptScope, as in eval_ast
+#include "litebird/js/Heap.hpp"
 
 #include <cstdio>
 #include <fstream>
@@ -36,6 +39,17 @@
 using namespace litebird;
 
 namespace {
+
+// A completion held outside the interpreter must survive a checkpoint's gc.
+struct CompletionRoot {
+    JsValue value = JsValue::make_undefined();
+    CompletionRoot() {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            roots.push_back(&value);
+        });
+    }
+    ~CompletionRoot() { Heap::default_heap().remove_root_provider(this); }
+};
 
 /// Reads the script: stdin, a file, or an argument. Returns false if there is
 /// nothing to read.
@@ -97,7 +111,25 @@ int main(int argc, char** argv) {
     {
         JsInterpreter interpreter(doc);
         try {
-            const std::string answer = interpreter.eval(source).to_string();
+            // Catch inside the scope, as eval_ast does, so its checkpoint
+            // runs even on an uncaught script error. Preserve the error and
+            // root its thrown value until after that checkpoint.
+            CompletionRoot result;
+            std::exception_ptr pending;
+            {
+                JsScriptScope script_scope;
+                try {
+                    result.value = interpreter.run(source);
+                } catch (const JsThrow& thrown) {
+                    result.value = thrown.value;
+                    pending = std::current_exception();
+                } catch (const std::exception& error) {
+                    if (js_is_internal_unwind(error)) throw;
+                    pending = std::current_exception();
+                }
+            }
+            if (pending) std::rethrow_exception(pending);
+            const std::string answer = result.value.to_string();
             std::cout << "ast value " << one_line(answer) << "\n";
         } catch (const JsThrow& thrown) {
             std::cout << "ast threw " << one_line(thrown.value.to_string()) << "\n";
@@ -111,6 +143,22 @@ int main(int argc, char** argv) {
     // Then the VM, on a fresh interpreter of its own.
     {
         JsInterpreter interpreter(doc);
+        // Compiler errors and runtime throws need distinct tags. Otherwise a
+        // user-thrown string containing "not supported by the bytecode
+        // compiler" can masquerade as a refusal. eval_bytecode recompiles;
+        // the preliminary compilation has no script side effects.
+        try {
+            interpreter.compile_to_bytecode(source);
+        } catch (const JsThrow& thrown) {
+            std::cout << "vm threw " << one_line(thrown.value.to_string()) << "\n";
+            return 0;
+        } catch (const JsStackOverflow&) {
+            std::cout << "vm threw RangeError: Maximum call stack size exceeded\n";
+            return 0;
+        } catch (const std::exception& error) {
+            std::cout << "vm compile-error " << one_line(error.what()) << "\n";
+            return 0;
+        }
         try {
             const std::string answer = interpreter.eval_bytecode(source).to_string();
             std::cout << "vm value " << one_line(answer) << "\n";

@@ -200,3 +200,158 @@ isolated native process time/RSS with a rotating identical-base control.
 Only FE0E/FE0F change family selection; other selectors stay in their chosen
 face. Installed-font sequence discovery and general grapheme matching remain
 open. See [Phase 686](../../docs/phases/686-named-variation-sequence-matching.md).
+
+## Phase 693: installed variation sequence fallback
+
+`693-second.ttf` is another derivative of the public-domain/CC0 Ahem source
+attributed above, generated from `686-default.ttf`. Its disjoint PUA sequence
+and 4em advance exercise loading a second installed face during one string.
+`693-make-installed-oracle.py` uses fontTools 4.69.1 and uharfbuzz 0.52.0 /
+HarfBuzz 12.1.0 to read back coverage/metrics and shape explicitly expected
+runs, not to implement CSS fallback. It also reuses the three 686 fixtures;
+all file hashes are in `693-installed-oracle.json`.
+
+After `make all`, run `python3 tests/font/693-build-cli-fixture.py`, then
+`python3 tests/font/693-check-installed-render.py`. The test host configures
+the existing public fallback-path API and invokes the unmodified application
+entry point (its symbol renamed at compile time). It neither modifies system
+fonts nor adds a production test-only switch. Fourteen known-ink/area cases
+exercise real HTML/CSS/layout/paint/PNG output, not browser screenshot parity.
+`693-measure-installed-cost.py --before build/693-cli-before --after build/693-cli`
+measures isolated native base/copy/current time and RSS; preserve the before
+fixture host before modifying engine objects. Canonical own sanitizer tests
+live in `tests/suites/693-installed-variation-sequences.cpp`. See
+[Phase 693](../../docs/phases/693-installed-variation-sequence-fallback.md).
+
+## Phase 707: named combining-pair matching
+
+`707-{base,whole,composite}.ttf` derive from the public-domain/CC0 Ahem
+attributed above. `707-make-combining-fixtures.py` uses fontTools 4.69.1,
+Python Unicode 14.0.0 NFC and uharfbuzz 0.52.0 / HarfBuzz 12.1.0 to record
+actual cmap/metrics, hashes, versions and exact glyph/advance/offset/cluster
+rows in `707-combining-oracle.json`. Expected CSS runs are explicitly chosen;
+HarfBuzz shapes the runs, not font-family fallback. Regeneration is byte-identical.
+Whole-pair fonts include a 4px zero-advance mark with GPOS attachment, while
+composite-only fonts omit nominal base/mark mappings. Sentinel advances of
+20/40/60px identify the selected physical face independently of glyph IDs.
+
+```sh
+python3 -m pip install --target build/707-python-deps fonttools==4.69.1 uharfbuzz==0.52.0
+PYTHONPATH=build/707-python-deps python3 tests/font/707-make-combining-fixtures.py
+make -j2 all
+make suite SUITE=tests/suites/707-named-combining-pairs.cpp
+python3 tests/font/707-check-combining-render.py --binary build/litebird
+# Alone, with a saved baseline:
+python3 tests/font/707-measure-combining-cost.py --before build/litebird-before-707 --reps 31
+```
+
+The real CLI checks absolute ink extents/area with padding for raised marks,
+not browser screenshot parity: **3/14 → 14/14**. It includes Greek/Hebrew,
+supplementary base/mark and Å + acute → Ǻ. This is only isolated named base +
+one nonzero-CCC mark matching with direct canonical composition, not full NFC,
+UAX #29 segmentation or installed whole-cluster fallback. See
+[Phase 707](../../docs/phases/707-named-combining-pair-matching.md).
+
+## Phase 718: installed isolated combining-pair fallback
+
+`718-second.ttf` derives from the public-domain/CC0 Ahem source attributed
+above via `707-whole.ttf`; the other three 707 fixtures are reused unchanged.
+Its disjoint PUA base + acute and 4em sentinel/advance exercise two installed
+faces loaded during one string. `718-make-installed-pair-oracle.py` uses
+fontTools 4.69.1, Python Unicode 14.0.0 NFC and uharfbuzz 0.52.0 / HarfBuzz
+12.1.0, reads back cmap/metrics and records hashes, versions and exact expected
+run glyph/advance/offset/byte-cluster rows. Face decisions are explicit policy
+contracts, not HarfBuzz CSS matching. Repeated generation is byte-identical.
+
+```sh
+python3 -m pip install --target build/718-python-deps fonttools==4.69.1 uharfbuzz==0.52.0
+PYTHONPATH=build/718-python-deps python3 tests/font/718-make-installed-pair-oracle.py
+make -j2 all
+make suite SUITE=tests/suites/718-installed-combining-pairs.cpp
+python3 tests/font/718-build-cli-fixture.py
+python3 tests/font/718-check-installed-pair-render.py
+# Alone; save the baseline fixture host before changing engine objects:
+python3 tests/font/718-measure-installed-pair-cost.py --before build/718-cli-before --reps 31
+```
+
+The CLI fixture configures existing primary objects with the base-only font
+and uses public `set_fallbacks`, then invokes the unmodified real application
+entry point (symbol renamed). No system font installation or production
+test switch is needed. Known square ink/black area include raised GPOS marks;
+this is not browser screenshot parity or proof of default OS discovery.
+Configured CLI improves **4/15 → 15/15**; the explicit base/trap list avoids
+conflating the legacy single-family RTL continuation heuristic. Larger
+clusters and full normalization remain open. See
+[Phase 718](../../docs/phases/718-installed-combining-pair-fallback.md).
+
+## Phase 721: canonical single-NFC font-pair equivalence
+
+`721-{base,composite,literal}.ttf` derive from the public-domain/CC0 Ahem
+attributed above (`literal` via `707-whole.ttf`). The generator uses fontTools
+4.69.1, Python Unicode 14.0.0 NFD/NFC and uharfbuzz 0.52.0 / HarfBuzz 12.1.0.
+It records actual cmap/metrics, hashes, versions, **1165 enumerated canonical
+pair spellings** and **20** named/installed expected-run cases. The inventory
+is generated from independent Python Unicode decompositions, singleton aliases
+and reordering candidates, not the engine's tables; it is not claimed to
+exhaust Unicode 17 matching units. Regeneration is byte-identical.
+
+For CSS's canonical-equivalent branch, Python computes the single NFC scalar
+and HarfBuzz shapes that scalar, with clusters mapped back to original bytes.
+HarfBuzz does not implement CSS fallback; its font-aware normalization on the
+original unsupported aliases may retain .notdef glyphs instead. The literal
+fixture contains the original alias mark but not its canonical combining mark:
+unrestricted matching must preserve its two glyphs, while a composite-only
+unicode-range must use the supported NFC glyph. Known square ink/area, a
+positioned mark and 20/40/60px sentinels provide independent witnesses.
+
+```sh
+python3 -m pip install --target build/721-python-deps fonttools==4.69.1 uharfbuzz==0.52.0
+PYTHONPATH=build/721-python-deps python3 tests/font/721-make-normalized-pair-oracle.py
+make -j2 all
+make suite SUITE=tests/suites/721-normalized-font-pairs.cpp
+python3 tests/font/721-build-cli-fixture.py
+python3 tests/font/721-check-normalized-pair-render.py
+# Alone, with a configured baseline host saved before engine edits:
+python3 tests/font/721-measure-normalized-pair-cost.py --before build/721-cli-before --reps 31
+```
+
+The configured host invokes the unmodified real CLI entry point, with existing
+public primary/fallback objects set to fixtures; no system font installation
+or production test switch. Configured CLI **7/20 → 20/20**, not browser
+screenshot parity or default OS discovery. Larger matching units, full UAX #29
+and wider shaping/loading policy remain open. See
+[Phase 721](../../docs/phases/721-canonical-nfc-font-pairs.md).
+
+
+## Phase 734: isolated multiple combining marks
+
+`734-make-multimark-fixtures.py` deterministically builds Ahem-derived
+`734-{base,partial,whole,composite}.ttf` and `734-multimark-oracle.json` with
+fontTools 4.69.1 / Python Unicode 14.0.0 / uharfbuzz 0.52.0 (HB 12.1.0).
+The source Ahem remains public-domain/CC0 as attributed above. The manifest
+records source/font hashes, cmap, versions, 583 independently enumerated
+canonical multi-mark spellings and 26 explicit CSS face contracts shaped by
+HarfBuzz. Chosen literal runs retain GPOS mark stacking; canonical-only matches
+shape independently normalized single scalars. HarfBuzz is not a CSS matcher.
+Inventory tests range-gate each expected NFC scalar to distinguish wrong
+normalization despite shared outlines.
+
+```sh
+PYTHONPATH=build/734-python-deps python3 tests/font/734-make-multimark-fixtures.py
+make suite SUITE=tests/suites/734-multimark-font-fallback.cpp
+python3 tests/font/734-build-cli-fixture.py
+python3 tests/font/734-check-multimark-render.py
+# After pushing; canonical own-suite sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/734-multimark-font-fallback.cpp
+# Run alone, with a pristine-main configured host preserved first:
+python3 tests/font/734-measure-multimark-cost.py --before build/734-cli-before --reps 31
+```
+
+The configured host invokes the unmodified CLI entry point with deterministic
+primary/fallback fixtures through public APIs. It is not default host discovery.
+Configured CLI **2/26 → 26/26**, focused suite **4019 checks**.
+CLI ink extent/solid area expectations come from fontTools rectangles plus HB
+positions, read back by the independent PNG reader, not browser screenshot
+parity. Scope is 1–31 nonzero-CCC marks after a starter in one itemized script,
+not complete UAX #29 or cross-member aggregation. See
+[Phase 734](../../docs/phases/734-isolated-multimark-font-fallback.md).

@@ -74,6 +74,10 @@ own.
      the three of "Before starting";
    - **your name is the first word of every reply to the person**, every
      time: the person has many chats, and finds yours by it.
+   A name in `tools/ci/retired.txt` is the name of a chat the person has
+   retired. It is never free again, and a pull request under it is not
+   taken and not merged: `check_pr.py claim N` says NO to it. If it says
+   that to you, stop, and tell the person so first thing in your reply.
 2. **Leave the suite count of `README.md` alone.** Add your suite; do not
    touch the number: the landing session refreshes it at the end of a watch.
    If your branch already changed it and now conflicts there, take `main`'s
@@ -200,6 +204,8 @@ At length: `docs/rules/before-starting.md`.
    close N --comment "NAME: closed on the person's word, its agent is
    retired; the task goes on in #M"`. It is the one pull request an agent
    closes that is not its own, and only on the person's word.
+   A fourth, since 3 December 2026: add its name to `tools/ci/retired.txt`
+   in your own pull request, one line: the name, the day, what was open.
 2. **Claim before doing the work.** **First bring your checkout up to
    `main`** (`git fetch origin && git merge origin/main`): a sandbox keeps
    the `main` of the minute it was made, and a task that its table calls
@@ -416,7 +422,9 @@ At length: `docs/rules/done.md`.
   `docs/tasks/`, or its row of the table while the text is still there. When
   nothing is left it strikes the row's title through and takes nothing out
   ("The files every pull request changes", point 5);
-  `python3 tools/tasks.py --done` lists the finished ones.
+  `python3 tools/tasks.py --done` lists the finished ones. `merge N` refuses
+  a pull request whose `Task:` line names a row and which changes neither
+  AGENTS.md nor a file of `docs/tasks/`.
 - **Then `python3 tools/ci/check_pr.py merge N` says who merges** ("Working
   together", point 3): the landing session while a watch is on, you when
   none is. When it is you: with a merge commit (`gh pr merge N --merge`),
@@ -616,6 +624,12 @@ was when the last watch ended.
 | :--- | :--- | :--- | :--- |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
+| **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
+| | | | |
+| ~~**Two selector gaps the differential recorded and did not fix**~~ **Done in Phase 735** ([phase](docs/phases/735-lang-matches-and-html-attribute-values-fold-case.md), [finding](docs/findings/735-the-nearest-language-and-the-forty-six-names.md)) ([task](docs/tasks/733-two-selector-gaps-the-differential-recorded-and-did-not-fix.md)) | | | |
+| | | | |
+| **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, and a grid span since Phases 723 and 739; named grid lines, implicit grid columns and explicit empty rows remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
+| | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |
 | | | | |
 | **HTTP authentication is whole except for the parts that need a prompt or a proxy.** ([task](docs/tasks/http-authentication-is-whole-except-for-the-parts-that-need.md)) | | | |
@@ -688,6 +702,10 @@ was when the last watch ended.
 | | | | |
 | **The default constructor of a subclass no longer iterates its arguments** ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
 | | | | |
+| **`Object.values` and `Object.entries` are told a key is still there** ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
+| | | | |
+| **An Error made without a message has no own `message` property** ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
+| | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
@@ -700,7 +718,7 @@ was when the last watch ended.
 | | | | |
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
 | | | | |
-| **Terminal viewport clipping and ink** (Phase 183, finding 187): borders, shadows and text honor rectangular clips; borders, focus outlines and shadows no longer clamp wholly offscreen geometry onto the viewport, and per-side colors and alpha are retained. `tools/conformance/verify_terminal_clipping.py` decodes the public ANSI output and checks 26 hand-specified grids (2/26 before, 26/26 after), including an empty viewport that used to crash. **Phase 203** (`docs/phases/203-page-text-cannot-command-the-terminal.md`, finding 207) ensures page-text cell output cannot emit control bytes; **Phase 241** (`docs/phases/241-a-terminal-cell-is-a-character.md`, finding 245) made that rule a character rule rather than a byte rule: a cell holds a UTF-8 grapheme cluster and its column width, a combining mark or zero-width joiner joins the cell before it (UAX #29), a wide character (UAX #11 W/F, from `tools/gen_terminal_width_tables.py`) takes two columns and its second column is not written because the terminal advances over it, and C0/DEL/C1/U+2028/U+2029 plus malformed UTF-8 become U+FFFD one per undecodable byte instead of `?` one per byte. The conformance file now checks 31 hand-specified grids (26/31 before, 31/31 after), and an 80-column render is exactly 80 columns per row by Python's independent East_Asian_Width count. **Phase 598** ([phase](docs/phases/598-terminal-flags-are-regional-indicator-pairs.md), [finding](docs/findings/598-the-flag-was-two-narrow-letters.md)) implements the adjacent regional-indicator clause: GB12/GB13 pair RI runs by parity (`RI RI / RI RI`), a completed flag takes two columns although either indicator is narrow, and placement asks the completed cluster for width rather than the last extension examined. The three new independently decoded ANSI grids fail on the old renderer while its 31 existing grids stay green; the verifier is now **34/34**, and the standalone suite checks parity plus whole-cluster clipping at both viewport edges. **Phase 212** (`docs/phases/212-shell-frame-text-cannot-command-the-terminal.md`, finding 216) sanitizes URL, focused tag/ID and status text at the shell ANSI frame boundary, keeping stored navigation and DOM data intact. **Phase 248** ([finding 252](docs/findings/252-worker-error-terminal-control.md)) sanitizes the default unhandled worker-error diagnostic, while preserving the ErrorEvent message; the real CLI verifier passes 3/3, up from 2/3. **Phase 269** ([finding 283](docs/findings/283-js-error-terminal-control.md)) sanitizes uncaught JS and unhandled rejection diagnostics without changing thrown values or events; the CLI verifier passes 6/6, up from 2/6. **Phase 368** ([finding 368](docs/findings/368-page-text-could-command-the-terminal.md)) found the dumps were the one path left: `--dump-dom` printed a page's title, attributes, text nodes and comments exactly as written, so `<title>OK&#27;]0;OWNED&#7;` retitled the window and `&#27;]52;` rewrote the clipboard. `terminal_safe` (`src/common/TerminalText.cpp`) replaces every byte a terminal acts on — `ESC`, `BEL`, `CR`, the other C0, `DEL`, and the 8-bit CSI/OSC/DCS — with U+FFFD and keeps a tab, a newline and every byte of well-formed UTF-8, so an ordinary page's dump is byte for byte unchanged; it is applied to `--dump-dom` only, **not** to `--dump-dom-webplatform`, which is the html5lib corpus's data format — filtering that broke `plain-text-unsafe.dat` case #0, whose expected tree keeps a carriage return as two lines, and `make conformance` went 1973/1973 → 1972/1973; `make verify-page-text-terminal-safety` runs the real CLI over a page with an instruction in each of the four fields and passes 21/21, 17/21 with the dumps as they were, and pins the split (the corpus dump keeps its `\r`, the human one does not).**Phase 365** ([finding 365](docs/findings/365-cli-error-terminal-control.md)) sanitizes CLI file-open and navigation-error diagnostics, including a hostile HTTP response; the real-CLI verifier passes 8/8, up from 2/8, without changing paths or loader responses. **Phase 379** ([finding 379](docs/findings/379-css-paint-terminal-control.md)) filters CSS declaration names and values and paint text, and hardens `terminal_safe` against UTF-8 C1 controls and malformed sequences; its verifier passes 13/13, up from 6/13. **Phase 387** ([finding 387](docs/findings/387-console-terminal-control.md)) filters page-controlled console arguments and count labels in the interpreter and the independent VM while preserving script values, counter keys and program-owned ANSI decoration; the real CLI verifier passes 7/7, up from 2/7. Redirected console streams are filtered too. **Phase 402** ([finding 402](docs/findings/402-bytecode-terminal-control.md)) filters bytecode disassembly names and constants and both CLI compiler diagnostics without changing the compiled values; its real-CLI verifier passes 10/10, up from 3/10. **Phase 424** ([finding 424](docs/findings/424-cli-echo-terminal-control.md)) filters REPL results and CLI echoes of program name, render output paths and GUI initial page while keeping the values, actual paths, navigation and own ANSI unchanged; the real-process verifier passes 16/16, up from 7/16. **Phase 439** ([finding 439](docs/findings/439-layout-terminal-control.md)) filters element IDs and both text branches in human layout dumps without changing DOM or layout data; its real-CLI verifier passes 9/9, up from 6/9. **Phase 529** ([finding 529](docs/findings/529-xml-diagnostic-terminal-control.md)) filters document-controlled XML encoding-declaration text in both `--xml-canonical` and `--xml-events` CLI diagnostics via `terminal_safe`, without changing `XmlError`, parser behavior or canonical/event output; `make verify-xml-diagnostic-terminal-safety` captures the real CLI and passes 4/4 checks. **Still open:** ambiguous-width characters take one column (CJK ambiguous mode not modelled), and sequences needing the full UAX #29 class table are drawn as separate cells; the filter assumes a UTF-8 terminal, and tabs and newlines are retained, so log-line spoofing is not prevented; other direct terminal writes and terminal input/prompt echo, cell-origin rather than pixel clipping, rounded corners, shadow blur, and focus-ring marks being painted before later content can overwrite them | `src/render/TerminalRenderer.cpp`, `include/litebird/render/TerminalRenderer.hpp`, `src/render/TerminalWidthTables.cpp`, `tools/gen_terminal_width_tables.py`, `tools/conformance/verify_terminal_clipping.py`, `tools/conformance/terminal_clipping_fixture.cpp`, `tests/suites/598-terminal-flags-are-regional-indicator-pairs.cpp` | `docs/phases/183-terminal-ink-stays-in-the-viewport.md`, `docs/findings/187-terminal-ink-crossed-the-clip.md`, `docs/phases/368-the-pages-text-is-not-an-instruction.md`, `docs/findings/368-page-text-could-command-the-terminal.md`, `docs/phases/598-terminal-flags-are-regional-indicator-pairs.md`, `docs/findings/598-the-flag-was-two-narrow-letters.md` | Terminal cell checks are not a browser screenshot oracle; retain the two pre-existing rectangle/image controls and exercise the real HTML/display-list path |
+| **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |
 | **GC leak audit & native-capture tracing** ([task](docs/tasks/gc-leak-audit-native-capture-tracing.md)) | | | |
 | | | | |
@@ -712,7 +730,7 @@ was when the last watch ended.
 | | | | |
 | **A built-in constructor refuses a call since Phase 396** ([task](docs/tasks/a-built-in-constructor-refuses-a-call-since-phase-396.md)) | | | |
 | | | | |
-| **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
+| **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
 | **The 2D context has `reset`, `isPointInStroke`, `createPattern` and `createConicGradient` since Phase 280** ([task](docs/tasks/the-2d-context-has-reset-ispointinstroke-createpattern-and.md)) | | | |
 | | | | |
@@ -722,7 +740,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
-| **Canvas text styles exist since Phase 417** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
+| **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
 | **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
 | | | | |
@@ -732,13 +750,15 @@ was when the last watch ended.
 | | | | |
 | **`roundRect` rejects invalid radius lists before changing a path since Phase 466** ([task](docs/tasks/roundrect-rejects-invalid-radius-lists-before-changing-a.md)) | | | |
 | | | | |
-| **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; the seven text properties (`letterSpacing`, `wordSpacing`, `direction`, `fontKerning`, `fontStretch`, `fontVariantCaps`, `textRendering`) remain `undefined`.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
+| **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **AVIF, still: an AV1 intra-frame decoder.** The container is read since Phase 172 ([`docs/phases/172-the-avif-container-read-and-the-picture-still-open.md`](docs/phases/172-the-avif-container-read-and-the-picture-still-open.md), finding 172): `AvifContainer` parses `ftyp`, `pitm`, `iloc`, `iinf`/`infe`, `iprp`/`ipco`/`ipma`, `ispe`, `pixi`, `av1C` and `colr`, bounds-checks every length and offset against its parent, and hands back the primary `av01` item's bytes, its size, its bit depths and its decoder configuration. 200,000 mutated files through it under ASan and UBSan: no crash. **Phase 218** ([`docs/phases/218-avif-picture-and-container-oracle.md`](docs/phases/218-avif-picture-and-container-oracle.md), [finding 222](docs/findings/222-avif-picture-decoding-unmeasured.md)) adds the CI-enforced differential oracle `make verify-avif` (`tools/conformance/verify_avif.py`, `tests/media/avif/corpus.json`, `media_check --probe-avif`/`--decode-avif`/`--fuzz-batch avif`, also wired into `asan-verify`) with an independent ISO-BMFF + AV1 §5.3 OBU parser, 6 committed libheif-verified AVIF fixtures + 3 live libheif patterns, 8 hostile/malformed/unsupported refusals, 200 deterministic fuzz mutations, 5 negative controls, and an end-to-end `<img src="data:image/avif;base64,...">` `known_failure` reftest in `tests/render/reftests.json` — grading any future AV1 decoder pixel-by-pixel against libheif RGBA (`KNOWN` -> `FIXED` gate). What is still missing is the picture: there is no AV1 decoder, so `ImageDecoder::decode` returns `nullptr` for an AVIF and both the unit test and `verify-avif` / `reftests.json` assert that on purpose, so the day one lands they flip and say the row is done. AV1 is not VP8: `Vp8Decoder.cpp` is 1,451 lines and 583 of tables for a much smaller codec, so this is several sessions, not one. The AV1 specification's own §9.4 lists the default CDF tables normatively, which is where `Vp8Tables.cpp` took VP8's from RFC 6386 — take them from there, not from libaom. Alpha is a second `av01` item marked by an `auxl` reference (`iref`/`auxC`, not read here); a tiled image's primary is a `grid` item (refused, `Unsupported`); a sequence (`avis`) keeps frames in a track, not in `meta`; `irot`, `imir` and `clap` change presentation and are not read | `src/render/AvifContainer.cpp`, `include/litebird/render/AvifContainer.hpp`, `src/render/ImageDecoder.cpp`, `tools/media_check.cpp`, `tools/conformance/verify_avif.py`, `tests/media/avif/corpus.json` | [`docs/phases/172-the-avif-container-read-and-the-picture-still-open.md`](docs/phases/172-the-avif-container-read-and-the-picture-still-open.md), section 4; [`docs/findings/172-the-box-was-read-as-a-picture.md`](docs/findings/172-the-box-was-read-as-a-picture.md); [`docs/phases/218-avif-picture-and-container-oracle.md`](docs/phases/218-avif-picture-and-container-oracle.md), [finding 222](docs/findings/222-avif-picture-decoding-unmeasured.md); the AV1 specification §9.4 (default CDF tables), ISO/IEC 14496-12 (the box structure), ISO/IEC 23000-22 and the AV1 Image File Format specification | The row used to be one word, which read as one task and is several. The oracle (`make verify-avif`) is now in CI and ready to grade any AV1 intra-frame decoder pixel-by-pixel against libheif | `src/render/AvifContainer.cpp` (`Walk`) |
+| **AVIF, still: an AV1 intra-frame decoder.** ([task](docs/tasks/avif-still-an-av1-intra-frame-decoder.md)) | | | |
 | | | | |
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | | | |
 | | | | |
 | **The tree-walker's per-iteration cost is measured since Phase 204** ([task](docs/tasks/the-tree-walkers-per-iteration-cost-is-measured-since-phase.md)) | | | |
+| | | | |
+| **A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion** ([task](docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md)) | | | |
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |
@@ -758,6 +778,8 @@ was when the last watch ended.
 | | | | |
 | **An inline-block sits on the line since Phase 274** ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
 | | | | |
+| **A whitespace-only text node between two inline elements of a block is dropped, so the space is lost (Phase 698, finding 698)** ([task](docs/tasks/698-a-whitespace-only-text-node-between-inline-siblings-is-dropped.md)) | | | |
+| | | | |
 | **An array's non-writable `length` was written through, since Phase 428** ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
 | | | | |
 | **Four `Object.prototype` methods (`hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `valueOf`) refused `null`/`undefined` receivers, since Phase 445** ([task](docs/tasks/four-object-prototype-methods-hasownproperty-isprototypeof.md)) | | | |
@@ -769,11 +791,5 @@ was when the last watch ended.
 | **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
-| | | | |
-| **A clone refusal quotes the engine's description of a function where Node's quotes V8's** ([task](docs/tasks/670-a-clone-refusal-quotes-the-engine-s-description-of-a-function.md)) | | | |
-| | | | |
-| **A fetch network error rejects with the engine's own string, not a TypeError** ([task](docs/tasks/688-fetch-network-error-is-a-bare-string.md)) | `src/net/Fetch.cpp` | | |
-| | | | |
-| ~~**An informational response is treated as the final one, in fetch and sync XHR**~~ **Done in Phase 696** ([phase](docs/phases/696-informational-responses-precede-the-final-one.md)) ([task](docs/tasks/688-informational-responses-are-treated-as-final.md)) | | | |
 | | | | |
 | **The network fuzzer is not yet a make target or a sanitizer-run part** ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | `Makefile`, `.github/workflows/ci.yml` | | |

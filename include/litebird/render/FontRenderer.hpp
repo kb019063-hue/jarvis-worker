@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -911,10 +912,11 @@ private:
     std::string m_regular_path;  ///< where `m_regular` came from; not a fallback for itself
     std::string m_bold_path;
     std::vector<std::string> m_fallback_paths;
-    mutable std::vector<TrueTypeFont> m_fallbacks;  ///< grown lazily, on the first miss
+    // Stable addresses during lazy growth; emitted glyphs retain owners across
+    // set_fallbacks as they do for registered webfont/composite faces.
+    mutable std::vector<std::shared_ptr<TrueTypeFont>> m_fallbacks;
     mutable std::size_t m_next_fallback{0};
-    /// `mutable` because `face_for` is const and still has to empty it when it
-    /// adds a fallback face: shaped glyphs name their face by address.
+    /// Mutable because const matching/loading can invalidate glyph caches.
     struct GlyphCacheKey {
         const TrueTypeFont* face;
         uint32_t glyph;
@@ -1003,11 +1005,22 @@ private:
     /// asked for and the face that answered is upright: the caller is to shear
     /// it. Reported rather than assumed, because "the family had no italic" and
     /// "the family's italic is the one we got" both answer with a face.
+    // canonical_match reports that only the range-eligible canonical single
+    // character matched; its glyph must be used instead of literal input.
     const TrueTypeFont* family_face(int family_id, int weight, bool bold, bool italic = false,
                                     bool* synthetic_oblique = nullptr,
                                     uint32_t codepoint = 0x20, bool require_glyph = false,
-                                    uint32_t variation_selector = 0) const;
+                                    uint32_t variation_selector = 0, std::span<const uint32_t> combining_marks = {},
+                                    uint32_t canonical_composite = 0,
+                                    bool* canonical_match = nullptr) const;
     const TrueTypeFont* load_family_entry(int family_id, std::size_t index) const;
+    // With a selector or combining marks, null means no installed face
+    // supports the matching unit. Nominal calls preserve primary .notdef on a miss.
+    const TrueTypeFont* installed_face(uint32_t codepoint, bool bold,
+                                       uint32_t variation_selector = 0,
+                                       std::span<const uint32_t> combining_marks = {},
+                                       uint32_t canonical_composite = 0,
+                                       bool* canonical_match = nullptr) const;
 
     /// `glyph_advance_px` for a family already resolved, so that `measure_text`
     /// resolves once for the whole string and not once per codepoint. Takes the

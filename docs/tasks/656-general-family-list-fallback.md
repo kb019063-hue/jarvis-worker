@@ -37,14 +37,64 @@ CLI known ink/area improve **6/14 → 14/14**. See
 [phase](../phases/686-named-variation-sequence-matching.md) and
 [finding](../findings/686-base-coverage-hid-later-variation-fonts.md).
 
-**Still open:** installed-font sequence discovery when no named family
-supports an FE0E/FE0F pair; this slice uses nominal base fallback instead.
-General grapheme-cluster and normalization-aware family matching and
-shaping-run coverage beyond per-codepoint cmap remain open. A base/mark
-sequence may still split across fonts when the appropriate matching unit is
-the cluster. Add independent reference-shaper/cmap checks for combining
-sequences, default ignorables and script-specific fallback. Do not call
-named-family variation matching complete cluster fallback.
+**Phase 693 (finding 693)** searches the requested primary, loaded and lazily
+discovered installed faces for FE0E/FE0F support after named sequence misses,
+before nominal base fallback. It preserves discovery order and the 24 valid
+active-face cap. Stable shared owners retain emitted installed glyphs across
+further loads and fallback-list resets; the old vector could invalidate
+face-run pointers on growth. Independent fontTools/HarfBuzz expected runs and
+a configured real CLI entry point improve **4/14 → 14/14**. See
+[phase](../phases/693-installed-variation-sequence-fallback.md) and
+[finding](../findings/693-installed-variation-support-was-never-asked.md).
+
+**Phase 707 (finding 707)** matches an isolated base + one nonzero-CCC mark
+against ordered named families before nominal per-codepoint fallback. The
+selected style/weight's physical member must cover the whole pair or a direct
+canonical composite, with matching original-pair or composite unicode-range
+eligibility before fetching. Existing source failure memoization, owners and
+nominal APIs are preserved. Independent fontTools/NFC/HarfBuzz expected runs
+and real CLI ink/area improve **3/14 → 14/14**. See
+[phase](../phases/707-named-combining-pair-matching.md) and
+[finding](../findings/707-a-base-cmap-hit-split-the-combining-pair.md).
+
+**Phase 718 (finding 718)** adopts optional installed fallback for the same
+isolated base + one nonzero-CCC mark slice after named pair matching misses.
+The requested primary, loaded and remaining discovered faces are searched
+for whole-pair or direct canonical-composite support before nominal fallback,
+with discovery order, the 24 valid-face cap and retained owners preserved.
+Independent fontTools/NFC/HarfBuzz expected runs and configured real CLI
+ink/area improve **4/15 → 15/15**. See [phase](../phases/718-installed-combining-pair-fallback.md) and
+[finding](../findings/718-installed-base-coverage-hid-combining-support.md).
+
+**Phase 721 (finding 721)** recognizes single NFC equivalents beyond direct
+composition for that isolated two-scalar slice, including singleton aliases,
+recursive decomposition and canonical reordering. Canonical-only matches
+emit the supported NFC scalar with original byte clusters; literal matches
+still shape original text. Corresponding unicode-range eligibility remains
+required. Independent Python Unicode/fontTools/HarfBuzz expected runs and
+configured CLI ink/area improve **7/20 → 20/20**. See
+[phase](../phases/721-canonical-nfc-font-pairs.md) and
+[finding](../findings/721-direct-composition-was-not-canonical-equivalence.md).
+
+**Phase 734 (finding 734)** extends the isolated matching unit to a starter
+plus **1–31 nonzero-CCC marks** of the same itemized script. Whole literal
+coverage or a single NFC equivalent is tried within each selected named face,
+then installed fallback, preserving representation-specific unicode-range,
+order/style/lazy/owner/byte-cluster contracts. An over-bound or joined/selector
+continuation cannot match a prefix. Independent Unicode/fontTools/HarfBuzz
+fixtures hold **583** canonical spellings, **4019** normal/sanitizer checks,
+and configured CLI improves **2/26 → 26/26**.
+See [phase](../phases/734-isolated-multimark-font-fallback.md) and
+[finding](../findings/734-a-second-mark-disabled-font-cluster-matching.md).
+
+**Still open:** platform font discovery beyond the current directories/cap.
+Complete UAX #29/CCC-zero and script-specific cluster matching, runs over
+32 input scalars, larger canonical clusters, aggregation across composite subset members,
+installed matching for larger clusters and shaping-run coverage beyond nominal
+cmap remain open. Other base/mark sequences can still split across fonts.
+Add independent reference-shaper/cmap checks for broader combining sequences,
+default ignorables and script-specific fallback. Neither named pair nor
+variation matching is complete cluster fallback.
 
 **Phase 669 (finding 669)** retains all-source failure for a registered
 webfont entry, so later glyph/metrics/paint lookups do not restart its

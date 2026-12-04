@@ -27,6 +27,16 @@ std::string ascii_lower(std::string_view text) {
     return out;
 }
 
+// A language tag or range with an empty subtag — `en-`, `-en`, `en--gb` — is
+// not well-formed, and Selectors 4 says a tag or a range that is not valid
+// "do[es] not match anything". Chrome 158 was measured doing exactly that
+// (`:lang(en-)` answers no error and no elements, and `:lang(en)` answers
+// nothing against `lang="en-"`), Phase 735.
+bool well_formed_language_tag(std::string_view tag) {
+    return !tag.empty() && tag.front() != '-' && tag.back() != '-' &&
+           tag.find("--") == std::string_view::npos;
+}
+
 void append_utf8(std::string& out, uint32_t cp) {
     if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
     if (cp < 0x80) out += static_cast<char>(cp);
@@ -298,6 +308,10 @@ struct SelectorParser {
         skip_space();
         if ((peek() | 0x20) == 'i' || (peek() | 0x20) == 's') {
             out.ignore_case = (peek() | 0x20) == 'i';
+            // The `s` flag: HTML 4.16.2 folds the values of its own list of
+            // names even without `i`; `s` asks for the comparison to be
+            // case-sensitive again, and only those names.
+            out.case_sensitive = (peek() | 0x20) == 's';
             ++pos;
             skip_space();
         }
@@ -374,12 +388,51 @@ struct SelectorParser {
             out.list = std::make_shared<SelectorList>();
             return parse_list(*out.list, out.kind == Pseudo::Has, ')');
         }
-        if (name == "lang" || name == "dir" || name == "host" || name == "host-context" || name == "state") {
+        if (name == "lang") {
+            // Selectors 4: `:lang( <language-range> )`. Phase 735: this used
+            // to fold into the "never matches" branch below with `:host` and
+            // `:state`; the matcher has everything `:lang()` needs — the
+            // nearest `lang` on the element or an ancestor — and the
+            // differential of Phase 733 graded twelve selectors on it.
+            out.kind = Pseudo::Lang;
+            return parse_lang_range(out.lang_range);
+        }
+        if (name == "dir" || name == "host" || name == "host-context" || name == "state") {
+            // `:host` and `:host-context` need a shadow tree this DOM does not
+            // build for matching, `:state` needs custom states, and `:dir()`
+            // is a direction question no oracle of this repository asks yet.
+            // They stay "never matches", honestly.
             out.kind = Pseudo::Never;
             --pos;
             return skip_balanced();
         }
         return false;
+    }
+
+    // The `(` of `:lang(` has been consumed: read the one language range.
+    // Selectors 4 allows a comma-separated list of ranges, each an <ident> or
+    // a <string>, and an asterisk escaped or quoted; both references of the
+    // differential were measured rejecting all of it (Phase 735): Chrome 158
+    // answers SyntaxError to `:lang(en, fr)`, to `:lang("en")` and to
+    // `:lang(*-latn)`, and nwsapi's grammar is one bare range of word
+    // characters and hyphens. The engine takes what both references take: one
+    // bare range, lowercased here because a language tag carries no case
+    // (RFC 5646 section 2.1). A list, a quote, an asterisk, an empty argument
+    // or anything else outside that is an invalid selector, and an invalid
+    // selector is an error the script must be told about.
+    bool parse_lang_range(std::string& out) {
+        skip_space();
+        while (!at_end()) {
+            const char c = peek();
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit(c) || c == '-';
+            if (!ok) break;
+            out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            ++pos;
+        }
+        skip_space();
+        if (peek() != ')') return false;
+        ++pos;
+        return !out.empty();
     }
 
     // Skips "( ... )" starting at the '('. The contents are not looked at.
@@ -439,37 +492,43 @@ const Element* previous_element(const Element& element) {
 // in an HTML document, and exactly for everything else: an element of SVG,
 // and every element of an XML document. (Asked only when the selector has a
 // capital letter in the name; otherwise both ways are the same comparison.)
+// The gate itself is `element_in_html_document`, which the attribute-value
+// rule below asks too — one definition of "HTML element in an HTML document".
 bool names_ignore_case(const Element& element) {
-    if (element.is_foreign()) return false;
-    auto owner = element.owner_document();
-    return !owner || owner->is_html_document();
+    return element_in_html_document(element);
 }
 
-bool match_attribute_value(const AttributePart& part, const std::string& found);
+bool match_attribute_value(const AttributePart& part, const std::string& found, bool fold);
 
 bool match_attribute(const Element& element, const AttributePart& part) {
     const bool same = part.name == part.name_lower;
     const std::string& wanted = same || !names_ignore_case(element) ? part.name : part.name_lower;
+    // Phase 735: the value's case folds on its own rule, not only on the `i`
+    // flag — HTML 4.16.2 folds the values of its own list of names, and the
+    // `s` flag folds none of them. The rule is asked once, here.
+    const bool fold = attribute_value_folds(element, part.name_lower, part.ignore_case, part.case_sensitive);
     if (part.any_namespace) {
         // Any attribute with this local name: what is after the prefix when
         // the attribute has a namespace, and the whole name when it has none.
         for (const auto& attribute : element.attributes()) {
             const bool same_name = attribute.has_namespace() ? attribute.local_name() == wanted
                                                              : attribute.name == wanted;
-            if (same_name && match_attribute_value(part, attribute.value)) return true;
+            // An attribute with a namespace is compared as written (HTML
+            // 4.16.2): the folding is for the plain names of the list.
+            if (same_name && match_attribute_value(part, attribute.value, !attribute.has_namespace() && fold)) return true;
         }
         return false;
     }
     const std::string* found = element.attribute(wanted);
     if (!found || !element.attribute_namespace(wanted).empty()) return false;
-    return match_attribute_value(part, *found);
+    return match_attribute_value(part, *found, fold);
 }
 
-bool match_attribute_value(const AttributePart& part, const std::string& found) {
+bool match_attribute_value(const AttributePart& part, const std::string& found, bool fold) {
     if (part.op == 0) return true;
     std::string value = found;
     std::string wanted = part.value;
-    if (part.ignore_case) {
+    if (fold) {
         value = ascii_lower(value);
         wanted = ascii_lower(wanted);
     }
@@ -504,6 +563,88 @@ bool nth_matches(int a, int b, int index) {
 }
 
 } // namespace
+
+// ---------------------------------------------------------------------------
+// The two rules the cascade's matcher shares with this file (Phase 735). Each
+// of the two gaps Phase 733's differential recorded was missing from both
+// matchers in the same way; the rule now lives here once, and the cascade
+// asks it instead of carrying a second copy that can drift.
+// ---------------------------------------------------------------------------
+
+bool element_in_html_document(const Element& element) {
+    if (element.is_foreign()) return false;
+    auto owner = element.owner_document();
+    return !owner || owner->is_html_document();
+}
+
+bool html_attribute_value_ignore_case(std::string_view name_lower) {
+    // HTML 4.16.2, "Case-sensitivity of selectors": the list is the attribute
+    // names whose *values* are matched ASCII case-insensitively on an HTML
+    // element in an HTML document, whatever the element and whatever meaning
+    // the attribute has there — `[bgcolor="#ffffff"]` matches `#FFFFFF` "even
+    // if bgcolor has no effect for a given element (e.g. div)". `data-kind`,
+    // `title`, `role` and every name not here are compared as written, which
+    // is what the differential measured: the references fold this list and
+    // nothing else, and this engine folded nothing.
+    static const char* const names[] = {
+        "accept", "accept-charset", "align", "alink", "axis",
+        "bgcolor", "charset", "checked", "clear", "codetype", "color",
+        "compact", "declare", "defer", "dir", "direction", "disabled",
+        "enctype", "face", "frame", "hreflang", "http-equiv", "lang",
+        "language", "link", "media", "method", "multiple", "nohref",
+        "noresize", "noshade", "nowrap", "readonly", "rel", "rev",
+        "rules", "scope", "scrolling", "selected", "shape",
+        "target", "text", "type", "valign", "valuetype", "vlink",
+    };
+    for (const char* name : names) {
+        if (name_lower == name) return true;
+    }
+    return false;
+}
+
+bool attribute_value_folds(const Element& element, std::string_view name_lower,
+                           bool ignore_case, bool case_sensitive) {
+    if (ignore_case) return true;         // the `i` flag folds every attribute
+    if (case_sensitive) return false;     // the `s` flag folds none of them
+    return element_in_html_document(element) && html_attribute_value_ignore_case(name_lower);
+}
+
+bool element_language(const Element& element, std::string& lang_out) {
+    // The document language says which attribute carries the language: HTML,
+    // `lang`; an XML document, `xml:lang` (Selectors 4, "The Language
+    // Pseudo-class"). Measured, Phase 735: Chrome 158 ignores `xml:lang` in
+    // an HTML document — an element carrying `xml:lang="en"` does not match
+    // `:lang(en)` there — and nwsapi reads `lang` alone, so an HTML document
+    // reads `lang` alone here too.
+    auto owner = element.owner_document();
+    const std::string attribute = !owner || owner->is_html_document() ? "lang" : "xml:lang";
+    // The nearest language: the walk goes up through the ancestors, so a
+    // language declared on `<html>` or on any wrapper is inherited the way
+    // the page means it, and it stops at the first element carrying the
+    // attribute. An empty value there is no language and is not inherited
+    // past — measured: a `lang=""` element does not match `:lang(en)` under a
+    // `lang="en"` parent, in Chrome (Phase 735).
+    for (const Element* e = &element; e; e = parent_element(*e)) {
+        const std::string* lang = e->attribute(attribute);
+        if (!lang) continue;
+        if (lang->empty()) return false;
+        lang_out = ascii_lower(*lang);
+        return true;
+    }
+    return false;
+}
+
+bool language_range_matches(std::string_view range_lower, std::string_view lang_lower) {
+    // Neither a range nor a language that is not well-formed matches anything
+    // (Selectors 4; measured against Chrome 158, Phase 735).
+    if (!well_formed_language_tag(range_lower) || !well_formed_language_tag(lang_lower)) return false;
+    if (range_lower == lang_lower) return true;
+    // The rule both references give: the range is the language up to a subtag
+    // boundary, so `en` matches `en-gb` and `en-us` but not `enc-bc`.
+    return lang_lower.size() > range_lower.size() &&
+           lang_lower.compare(0, range_lower.size(), range_lower) == 0 &&
+           lang_lower[range_lower.size()] == '-';
+}
 
 struct SelectorMatcher {
     const Node* scope;
@@ -703,6 +844,15 @@ struct SelectorMatcher {
                 // clears it, so nothing here caches the answer.
                 auto document = element.owner_document();
                 return document && document->modal_dialog().get() == &element;
+            }
+            case Pseudo::Lang: {
+                // Selectors 4: the element's content language — the nearest
+                // `lang` (an HTML document) or `xml:lang` (an XML document) on
+                // the element or an ancestor — against the range of the
+                // argument. An element in no language matches nothing.
+                std::string lang;
+                if (!element_language(element, lang)) return false;
+                return language_range_matches(part.lang_range, lang);
             }
             case Pseudo::Never: return false;
         }

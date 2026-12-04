@@ -584,10 +584,39 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
         m_vm.set_global(binding.name, binding.value);
     }
     auto fn = compile_to_bytecode(source);
-    JsValue result = m_vm.interpret(fn);
-    for (const auto& [k, v] : m_vm.globals()) {
-        m_global_env->define(k, v);
+    JsValue result = JsValue::make_undefined();
+    // The result may be an otherwise unreachable object; queued callbacks
+    // can collect it before control returns to the host.
+    struct ResultRoot {
+        JsValue& value;
+        explicit ResultRoot(JsValue& v) : value(v) {
+            Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+                roots.push_back(&value);
+            });
+        }
+        ~ResultRoot() { Heap::default_heap().remove_root_provider(this); }
+    } result_root(result);
+    std::exception_ptr pending;
+    {
+        JsScriptScope script_scope;
+        try {
+            result = m_vm.interpret(fn);
+        } catch (const JsThrow& thrown) {
+            // Keep the actual thrown object alive across a job that calls gc.
+            result = thrown.value;
+            pending = std::current_exception();
+        } catch (const std::exception& error) {
+            // Engine-internal unwinds are not completed host scripts.
+            if (js_is_internal_unwind(error)) throw;
+            pending = std::current_exception();
+        }
+        // Microtasks can execute tree-walker functions, so publish VM globals
+        // before the outermost script checkpoint, including after a throw.
+        for (const auto& [k, v] : m_vm.globals()) {
+            m_global_env->define(k, v);
+        }
     }
+    if (pending) std::rethrow_exception(pending);
     return result;
 }
 

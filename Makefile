@@ -48,6 +48,10 @@ SRCS = src/common/Color.cpp \
        src/render/AnimatedImage.cpp \
        src/render/ImageDecoder.cpp \
        src/render/AvifContainer.cpp \
+       src/render/Av1CdfTables.cpp \
+       src/render/Av1EntropyDecoder.cpp \
+       src/render/Av1TileEntropyDecoder.cpp \
+       src/render/Av1Decoder.cpp \
        src/render/FontRenderer.cpp \
        src/render/WoffDecoder.cpp \
        src/render/JpegDecoder.cpp \
@@ -59,6 +63,7 @@ SRCS = src/common/Color.cpp \
        src/render/SvgRenderer.cpp \
        src/render/TerminalRenderer.cpp \
        src/render/TerminalWidthTables.cpp \
+       src/render/TerminalGraphemeTables.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
        src/js/JsValue.cpp \
@@ -189,7 +194,7 @@ DEEP_RANDOM ?= 300
 DEEP_ASAN_RANDOM ?= 150
 DEEP_ASAN_DEPTH ?= 10000
 
-.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-brotli fuzz-brotli verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
+.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
 
 all: $(TARGET)
 
@@ -215,6 +220,7 @@ verify-text-codec: $(TARGET)
 ## Compare the bytecode VM's answer with the tree-walker's, case by case.
 .PHONY: verify-bytecode
 verify-bytecode: $(BUILD_DIR)/bytecode_probe
+	@python3 tools/conformance/test_bytecode_probe.py $(BUILD_DIR)/bytecode_probe
 	@python3 tools/conformance/verify_bytecode_agreement.py $(BUILD_DIR)/bytecode_probe
 
 $(BUILD_DIR)/bytecode_probe: $(OBJS) tools/conformance/bytecode_probe.cpp
@@ -608,6 +614,59 @@ render-conformance: $(TARGET)
 	@python3 tools/conformance/render_check.py --binary $(TARGET) --suite tests/render/body-origin.json --no-self-test
 	@python3 tools/conformance/canvas_to_data_url.py --binary $(TARGET)
 
+## The same question, asked with pages nobody here wrote. A reftest states no
+## expectation: a page and its reference must paint the same pixels
+## (`<link rel="match">`), or must not (`rel="mismatch"`), and this binary paints
+## both halves. So the check is two renderings of one engine against each other —
+## no reference implementation to install, no font to have in common, and no
+## number for this repository to have guessed. 537 pairs of the
+## web-platform-tests `css/css-color` and `css/css-backgrounds` directories are
+## vendored in tests/wpt-reftests at one upstream commit; the run begins by
+## hashing every page against the blob ids `MANIFEST.txt` lists, in both
+## directions, so a test cannot be edited into passing and a page added by hand
+## is refused too (`tools/reference/diff_reference.py` cannot say this of its own
+## corpus, which is written here). `tests/wpt-reftests/README.md` says what was
+## left out and why. `ledger.txt` is the debt — the list of pairs it paints
+## apart — and it is checked as a list and not as a number, so fixing one pair and
+## breaking another cannot pass, and a pair that has stopped failing cannot keep
+## its line. Six controls, `--self-test`, prove the
+## comparison sees a difference of one step in one channel and that a pair with no
+## reference to compare is not counted as agreement; the run does not start until
+## they pass, and `--self-test` runs them alone.
+## `make reftests-write` refreshes tests/wpt-reftests/ledger.txt, the list of
+## pairs this engine paints apart, from a run — which is the only way a line
+## enters or leaves it, as `make reference-diff-write` is for the layout ledger.
+.PHONY: reftests reftests-write
+reftests: $(TARGET)
+	@python3 tools/reftests/run_reftests.py --binary $(TARGET)
+
+reftests-write: $(TARGET)
+	@python3 tools/reftests/run_reftests.py --binary $(TARGET) --write
+
+## The same shape of oracle, asked of the selector engine. `querySelectorAll`,
+## `matches` and `closest` are the most-used DOM calls in this repository's own
+## harnesses and nothing graded them: the trees are generated from a grammar
+## (`tools/selectors/gen_cases.py`, whose seed and count are the whole corpus),
+## the same program runs in Litebird, in jsdom's nwsapi and in Blink, and a
+## selector is graded only where the two references agree with each other. So no
+## expectation is recorded and none can be re-recorded to suit a change: the
+## ledger in `tests/selectors/ledger.txt` lists the answers this engine gives
+## that both references do not, and it may only fall. Ten controls
+## (`--self-test`) prove the comparison sees a wrong answer and does not count a
+## silence as agreement; they run before the grading and gate it.
+## `--mutation` proves the rest of the path on real engines: the engine is shown
+## a page with one class renamed and the references the page as written, and
+## every resulting difference must reach the failure list. The two references are
+## installed into `build/jsdom` and `build/reference`, the same pinned jsdom and
+## `@sparticuz/chromium` the DOM and layout lanes use, so the first run needs
+## npm and the network once and measures what those lanes measure.
+.PHONY: diff-selectors diff-selectors-write
+diff-selectors: $(TARGET)
+	@python3 tools/selectors/diff_selectors.py --binary $(TARGET)
+
+diff-selectors-write: $(TARGET)
+	@python3 tools/selectors/diff_selectors.py --binary $(TARGET) --write
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned
@@ -666,6 +725,26 @@ diff-xml: $(TARGET)
 	@python3 tools/fuzz/diff_xml.py --binary $(TARGET) --count $(XML_DIFF_COUNT)
 	@python3 tools/fuzz/xml_roundtrip.py --binary $(TARGET) --count $(XML_ROUNDTRIP_COUNT)
 
+## A page, laid out twice: once by the engine and once by Chromium, with every
+## named element's content box compared number for number. This is the witness
+## `make render-conformance` cannot be, because the assertions it grades were
+## written in this repository: a box wrong in the page and in the expectation
+## passes there and fails here. 26 pages and 116 boxes today, of which 19
+## disagree (see tests/reference/ledger.json, which may only fall);
+## `make reference-diff-write` refreshes it from a run, as `make metrics` does.
+## The harness is made to fail before it is trusted: six controls run first, and
+## tests/suites/704-*.cpp holds the dump format it parses to its shape.
+## Needs Node.js, npm, and the network the first time: @sparticuz/chromium 158
+## is installed into build/reference, with the three NSS libraries that package
+## ships itself, so no system package is needed. tools/reference/README.md says
+## what it cannot see.
+.PHONY: reference-diff reference-diff-write
+reference-diff: $(TARGET)
+	@python3 tools/reference/diff_reference.py --binary $(TARGET)
+
+reference-diff-write: $(TARGET)
+	@python3 tools/reference/diff_reference.py --binary $(TARGET) --write
+
 ## A grid of string expressions (subjects x methods, operators and regular
 ## expressions) evaluated by Litebird and by Node.js, results compared.
 ## Needs Node.js; there are no expectations to maintain.
@@ -717,19 +796,20 @@ diff-trees: $(TARGET)
 	@$(DIFF_TREES) --extras --fragments
 	@$(DIFF_TREES) --extras --fragments --no-scripting
 
-## Parser, layout, bitmap-renderer, and image-header mutation fuzzing, and
-## the same for XML: documents of the W3C suite (when `make xml-conformance`
-## has downloaded it) with bytes changed, cut short and pasted over, read as
-## bytes and through XMLHttpRequest, DOMParser and XMLSerializer.
+## Parser, layout, bitmap-renderer, image-header, colour, Brotli and mock-server
+## network mutation fuzzing, and the same for XML: documents of the W3C suite
+## (when `make xml-conformance` has downloaded it) with bytes changed, cut
+## short and pasted over, read as bytes and through XMLHttpRequest, DOMParser
+## and XMLSerializer.
 ##
-## Six parts that share nothing but the binaries they are given: each makes
+## Seven parts that share nothing but the binaries they are given: each makes
 ## its inputs from a seed of its own and keeps what it writes in a directory
 ## of its own. `make fuzz` runs them one after another, in this order, as it
 ## always has. `make -j4 fuzz` runs four at a time: until 25 November 2026
-## the six were six lines of one recipe, so CI's job for them, which has
-## four cores, used one of them for 193 to 266 seconds, and was the second
+## the first six were six lines of one recipe, so CI's job for them, which
+## has four cores, used one of them for 193 to 266 seconds, and was the second
 ## longest job of a run.
-FUZZ_PARTS := fuzz-pages fuzz-pipeline fuzz-xml fuzz-media fuzz-color fuzz-brotli
+FUZZ_PARTS := fuzz-pages fuzz-pipeline fuzz-xml fuzz-media fuzz-color fuzz-brotli fuzz-network
 .PHONY: fuzz $(FUZZ_PARTS)
 fuzz: $(FUZZ_PARTS)
 
@@ -898,9 +978,9 @@ asan-xml-generated:
 	ASAN_OPTIONS=detect_leaks=0 python3 tools/fuzz/diff_xml.py --binary build-asan/litebird --count $(XML_ASAN_DIFF_COUNT) --timeout 120 --expat-only
 	ASAN_OPTIONS=detect_leaks=0 python3 tools/fuzz/xml_roundtrip.py --binary build-asan/litebird --count $(XML_ASAN_ROUNDTRIP_COUNT) --timeout 900
 
-## The fuzz smoke run: mutated pages, XML documents, media, colours and Brotli
-## streams. With `make -j` its six parts run side by side (see `fuzz`), so
-## what each prints is kept together and shown when it ends
+## The fuzz smoke run: mutated pages, XML documents, media, colours, Brotli
+## streams and the wire. With `make -j` its seven parts run side by side (see
+## `fuzz`), so what each prints is kept together and shown when it ends
 ## (--output-sync), and one that fails does not stop the others
 ## (--keep-going): the step then names every part that failed, not the
 ## first.
@@ -1057,12 +1137,24 @@ verify-gc-stress-full: $(BINARY)
 fuzz-brotli: $(BROTLI_CHECK_TARGET)
 	@python3 tools/conformance/verify_brotli.py --binary $(BROTLI_CHECK_TARGET) --fuzz 2000 $(BROTLI_VERIFY_FLAGS)
 
+## Mock-server fuzzing of what a hostile HTTP server sends back: status lines,
+## headers, framing, encodings, redirects and drips, served by a loopback
+## server to the real CLI and graded on the exit code, the stated reason, the
+## rendered body and every request the engine sends (tools/fuzz/fuzz_network.py,
+## Phase 688). The iterations, seed and timeout are the fuzzer's own unless
+## FUZZ_NETWORK_FLAGS carries them, the way BROTLI_VERIFY_FLAGS does for
+## fuzz-brotli. Against a sanitizer build this is where a parse bug in a hostile
+## response is caught, which is why it is a part of `make fuzz` and of
+## `make asan-fuzz` and not only a step of CI.
+fuzz-network: $(TARGET)
+	@python3 tools/fuzz/fuzz_network.py --binary $(TARGET) $(FUZZ_NETWORK_FLAGS)
+
 clean:
 	rm -rf build build-asan build-tsan
 
 help:
 	@echo "Promise iterator check: make verify-promise-iterators (34 async cases, 3-second limit)"
-	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, clean"
+	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, fuzz-network, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, clean"
 	@echo "One suite alone: make suite SUITE=NAME (the word in TEST), or SUITE=tests/suites/N-yours.cpp; make asan-suite SUITE=... in the sanitizer build"
 	@echo "Not on a machine with less than 8 GB, a sandbox: asan, asan-unit, deep, and the suites' binary of a sanitizer build with CI's flags. CI runs them before every merge (tools/ci/enough_memory.sh)"
 	@echo "Parts of asan-core, which CI runs as jobs side by side: asan-build, asan-unit, asan-verify, asan-js, asan-dom, asan-xml, asan-wpt, asan-xml-generated, asan-fuzz"

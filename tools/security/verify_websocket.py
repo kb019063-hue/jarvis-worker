@@ -19,8 +19,9 @@ Verifies:
      reason, InvalidAccessError on invalid close code, InvalidStateError on
      send() while CONNECTING, readonly attributes, binaryType validation).
   5. Web Worker wss:// connection with inherited https:// Origin.
-  6. HTTP CONNECT through HTTPS_PROXY/https_proxy and ALL_PROXY/all_proxy,
-     uppercase/lowercase no_proxy host+port bypass, and fail-closed HTTP 407.
+  6. HTTP and HTTPS CONNECT proxies for wss://, including independently
+     verified proxy/origin TLS, fail-closed proxy certificate and HTTP 407
+     rejection, ALL_PROXY/all_proxy routing, no_proxy bypass, and no auth leak.
   7. Concurrent wss:// startup + immediate exit stability (--stress-runs).
 """
 from __future__ import annotations
@@ -452,8 +453,9 @@ class DualProtocolServer:
 class HttpConnectProxy:
     """A loopback HTTP proxy that records CONNECT and relays opaque TLS bytes."""
 
-    def __init__(self, response_code: int = 200):
+    def __init__(self, response_code: int = 200, ssl_context: ssl.SSLContext | None = None):
         self.response_code = response_code
+        self.ssl_context = ssl_context
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(("127.0.0.1", 0))
@@ -469,7 +471,9 @@ class HttpConnectProxy:
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
+        scheme = "https" if self.ssl_context is not None else "http"
+        host = "localhost" if self.ssl_context is not None else "127.0.0.1"
+        return f"{scheme}://{host}:{self.port}"
 
     def stop(self) -> None:
         self.stop_event.set()
@@ -520,6 +524,12 @@ class HttpConnectProxy:
         return host, port
 
     def _handle_conn(self, conn: socket.socket) -> None:
+        if self.ssl_context is not None:
+            try:
+                conn = self.ssl_context.wrap_socket(conn, server_side=True)
+            except (OSError, ssl.SSLError):
+                conn.close()
+                return
         conn.settimeout(3.0)
         upstream: socket.socket | None = None
         try:
@@ -1384,6 +1394,112 @@ setTimeout(pump, 1);
             check("HTTPS_PROXY is not applied to plain ws:// connections",
                   p2.returncode == 0 and p2_proxy_count == p1_proxy_count,
                   f"CONNECT requests before={p1_proxy_count} after={p2_proxy_count}")
+
+            # HTTPS proxy TLS is independently verified before CONNECT; the
+            # origin still gets its own verified TLS session inside the tunnel.
+            https_connect_proxy = HttpConnectProxy(
+                ssl_context=make_server_ssl_ctx(pki["valid_pem"], pki["valid_key"])
+            )
+            try:
+                https_proxy_html = f"""<!doctype html><meta charset="utf-8"><script>
+var pending = 2;
+function log(k, v) {{ console.log('WSCHECK:' + k + '=' + v); }}
+function pump() {{ if (pending <= 0) {{ log('done', '1'); return; }} fetch('/yield').then(pump, pump); }}
+var ws = new WebSocket('wss://127.0.0.1:{wss_valid.port}/https-proxy');
+ws.onopen = function() {{ ws.send('nested-tls'); }};
+ws.onmessage = function(e) {{ log('https_proxy_msg', e.data); ws.close(1000); }};
+ws.onerror = function(e) {{ log('https_proxy_err', e.message || 'error'); }};
+ws.onclose = function(e) {{ log('https_proxy_close', e.code + ':' + e.wasClean); pending--; }};
+var bad = new WebSocket('wss://127.0.0.1:{wss_wrong.port}/nested-wrong-origin');
+bad.onerror = function(e) {{ log('nested_origin_error', e.message || 'error'); }};
+bad.onclose = function(e) {{ log('nested_origin_close', e.code + ':' + e.wasClean); pending--; }};
+setTimeout(pump, 1);
+</script>"""
+                https_proxy_page = root / "https_proxy_page.html"
+                https_proxy_page.write_text(https_proxy_html, encoding="utf-8")
+                https_proxy_env = {
+                    **env_ca,
+                    "HTTPS_PROXY": https_connect_proxy.url,
+                    "https_proxy": "",
+                    "NO_PROXY": "localhost",
+                    "no_proxy": "localhost",
+                    "ALL_PROXY": "",
+                    "all_proxy": "",
+                }
+                https_proxy_result = run_cli(
+                    str(binary),
+                    [str(https_proxy_page), f"--url=https://localhost:{https_srv.port}/https-proxy-page", "--virtual-time-budget=2000"],
+                    args.timeout,
+                    env_extra=https_proxy_env,
+                )
+                https_proxy_checks = parse_checks(https_proxy_result.stdout + "\n" + https_proxy_result.stderr)
+                with https_connect_proxy.lock:
+                    https_proxy_requests = list(https_connect_proxy.requests)
+                https_proxy_ws = [r for r in https_proxy_requests if r["method"] == "CONNECT"]
+                with wss_valid.lock:
+                    https_proxy_upgrade = next((u for u in wss_valid.upgrades if u["path"] == "/https-proxy"), None)
+                with wss_wrong.lock:
+                    nested_wrong_upgrade = next((u for u in wss_wrong.upgrades if u["path"] == "/nested-wrong-origin"), None)
+                by_target = {r["target"]: r for r in https_proxy_ws}
+                check("HTTPS proxy TLS and nested origin TLS both verify through CONNECT",
+                      https_proxy_result.returncode == 0 and https_proxy_checks.get("done") == "1"
+                      and https_proxy_checks.get("https_proxy_msg") == "echo:nested-tls"
+                      and https_proxy_checks.get("https_proxy_close") == "1000:true"
+                      and "certificate verification failed (code 64" in https_proxy_checks.get("nested_origin_error", "")
+                      and https_proxy_checks.get("nested_origin_close") == "1006:false"
+                      and len(https_proxy_ws) == 2
+                      and by_target.get(valid_ip_authority, {}).get("status") == 200
+                      and by_target.get(valid_ip_authority, {}).get("headers") == {"host": valid_ip_authority}
+                      and by_target.get(f"127.0.0.1:{wss_wrong.port}", {}).get("status") == 200
+                      and all(r["headers"] == {"host": r["target"]} for r in https_proxy_ws)
+                      and https_proxy_upgrade is not None and nested_wrong_upgrade is None,
+                      f"checks={https_proxy_checks} requests={https_proxy_requests} valid_upgrade={https_proxy_upgrade is not None} wrong_upgrade={nested_wrong_upgrade is not None}")
+            finally:
+                https_connect_proxy.stop()
+
+            wrong_https_proxy = HttpConnectProxy(
+                ssl_context=make_server_ssl_ctx(pki["wrong_pem"], pki["wrong_key"])
+            )
+            try:
+                wrong_proxy_html = f"""<!doctype html><meta charset="utf-8"><script>
+var pending = 1;
+function log(k, v) {{ console.log('WSCHECK:' + k + '=' + v); }}
+function pump() {{ if (pending <= 0) {{ log('done', '1'); return; }} fetch('/yield').then(pump, pump); }}
+var ws = new WebSocket('wss://127.0.0.1:{wss_valid.port}/wrong-https-proxy');
+ws.onerror = function(e) {{ log('wrong_proxy_error', e.message || 'error'); }};
+ws.onclose = function(e) {{ log('wrong_proxy_close', e.code + ':' + e.wasClean); pending--; }};
+setTimeout(pump, 1);
+</script>"""
+                wrong_proxy_page = root / "wrong_https_proxy_page.html"
+                wrong_proxy_page.write_text(wrong_proxy_html, encoding="utf-8")
+                wrong_proxy_env = {
+                    **env_ca,
+                    "HTTPS_PROXY": wrong_https_proxy.url,
+                    "https_proxy": "",
+                    "NO_PROXY": "localhost",
+                    "no_proxy": "localhost",
+                    "ALL_PROXY": "",
+                    "all_proxy": "",
+                }
+                wrong_proxy_result = run_cli(
+                    str(binary),
+                    [str(wrong_proxy_page), f"--url=https://localhost:{https_srv.port}/wrong-proxy-page", "--virtual-time-budget=2000"],
+                    args.timeout,
+                    env_extra=wrong_proxy_env,
+                )
+                wrong_proxy_checks = parse_checks(wrong_proxy_result.stdout + "\n" + wrong_proxy_result.stderr)
+                with wrong_https_proxy.lock:
+                    wrong_proxy_requests = list(wrong_https_proxy.requests)
+                with wss_valid.lock:
+                    wrong_proxy_upgrade = next((u for u in wss_valid.upgrades if u["path"] == "/wrong-https-proxy"), None)
+                check("HTTPS proxy hostname mismatch fails closed before CONNECT or origin TLS",
+                      wrong_proxy_result.returncode == 0 and wrong_proxy_checks.get("done") == "1"
+                      and "certificate verification failed (code 62" in wrong_proxy_checks.get("wrong_proxy_error", "")
+                      and wrong_proxy_checks.get("wrong_proxy_close") == "1006:false"
+                      and not wrong_proxy_requests and wrong_proxy_upgrade is None,
+                      f"checks={wrong_proxy_checks} proxy_requests={wrong_proxy_requests} upgrade={wrong_proxy_upgrade is not None}")
+            finally:
+                wrong_https_proxy.stop()
 
             all_proxy_html = f"""<!doctype html><meta charset="utf-8"><script>
 var pending = 1;

@@ -1,0 +1,9 @@
+<!doctype html><title>inline-block boxes align on the baseline of their line</title><style>
+html,body{margin:0;padding:0}
+p{line-height:20px;font-size:16px;background:#eee;margin:0}
+span{display:inline-block;width:40px;background:#333}
+.i1{height:10px}.i2{height:30px}.t{vertical-align:top}.b{vertical-align:bottom}
+</style>
+<p id="p1"><span id="s1" class="i1"></span><span id="s2" class="i2"></span></p>
+<p id="p2"><span id="s3" class="i1 t"></span><span id="s4" class="i1"></span></p>
+<p id="p3"><span id="s5" class="i1 b"></span><span id="s6" class="i2"></span></p>

@@ -203,6 +203,17 @@ enum class BackgroundRepeat : uint8_t {
     NoRepeat
 };
 
+/// CSS `background-clip` (CSS Backgrounds 3 §3.7): the area a background
+/// paints in. The initial value is `border-box`. `text` (paint only under the
+/// glyphs) is not implemented: it is kept, and paints as the padding box did
+/// before this was read, so no page regresses to it.
+enum class BackgroundClip : uint8_t {
+    BorderBox,
+    PaddingBox,
+    ContentBox,
+    Text
+};
+
 /// CSS `background-size` (CSS Backgrounds 3 §3.9): the keywords, or an
 /// explicit one- or two-component size.
 enum class BackgroundSizeMode : uint8_t {
@@ -416,6 +427,11 @@ struct ComputedStyle {
     /// Rare slot; the painter tiles it by the fields below.
     std::string background_image_url;
     BackgroundRepeat background_repeat{BackgroundRepeat::Repeat};
+    /// `background-clip` as a list, one entry per layer; a shorter list repeats.
+    /// The colour paints the bottom-most layer's entry (CSS Backgrounds 3 §3.7),
+    /// and `background_image_layers` says which that is.
+    std::vector<BackgroundClip> background_clip_layers{BackgroundClip::BorderBox};
+    std::size_t background_image_layers{1};
     /// CSS `background-position`: two components, each a percentage of the
     /// free space (the keyword positions are 0% / 50% / 100%) or a px length.
     /// The initial value is `0% 0%`.
@@ -666,6 +682,17 @@ struct ComputedStyle {
     bool grid_auto_fit_columns{false};
     GridTrackDef grid_auto_fit_def;
 
+    // grid-auto-rows (CSS Grid §7.6): the list that sizes the implicit rows,
+    // cycled over them. `max_px < 0` is `auto`, a track sized by its content and
+    // not bounded; `max_px == min_px` is a fixed size. Empty is `auto` for all.
+    struct GridAutoRowDef {
+        float min_px{0.0f};
+        float max_px{-1.0f};
+
+        bool operator==(const GridAutoRowDef& other) const = default;
+    };
+    std::vector<GridAutoRowDef> grid_auto_rows;
+
     // Transitions and Animations
     float opacity{1.0f};
     std::string animation_name;
@@ -705,6 +732,11 @@ struct ComputedStyle {
     int grid_row_end{0};
     int grid_column_start{0};
     int grid_column_end{0};
+    // `span N` on a side: the count, with the side's line left at 0 (auto).
+    int grid_row_start_span{0};
+    int grid_row_end_span{0};
+    int grid_column_start_span{0};
+    int grid_column_end_span{0};
 
     // Containment
     uint8_t containment{0};
@@ -869,6 +901,7 @@ private:
     bool expand_shorthand(const std::string& prop, const std::string& val,
                           std::vector<std::pair<std::string, std::string>>& out) const;
     float parse_length(std::string_view val, float default_val = 0.0f) const;
+    bool parse_grid_auto_rows(std::string_view val, std::vector<ComputedStyle::GridAutoRowDef>& out) const;
     EdgeSizes parse_box_edges(std::string_view val, EdgeSizes* percent_out = nullptr) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial

@@ -1,0 +1,11 @@
+# The chats the person has retired, by the name their pull requests carry
+# (`Agent: NAME`). One a line: the name, the day (UTC), what was said and what
+# was open. A line is written on the person's word and on nothing else
+# (AGENTS.md, "Before starting", point 1), by the agent the person told.
+# `tools/ci/check_pr.py` reads the copy that `main` has: `claim N` and
+# `merge N` say NO to a pull request under one of these names, the list marks
+# it, and a landing session does not take it. A name here is never free again.
+Rowan  2026-11-25  retired at its own suggestion, its sandbox no longer worked; #367 closed, its task landed as #432
+Cedar  2026-12-03  the chat took the name Myna that day; both names retired, nothing open under this one
+Myna   2026-12-03  the chat that had been Cedar; #671 closed, one empty commit in it
+Vega   2026-12-03  nothing open: its last, #630, was merged on 30 November, and its row went on in #670 (Sanderling)

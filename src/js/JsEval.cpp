@@ -4084,24 +4084,50 @@ JsValue JsInterpreter::eval_unary(const UnaryExpr* expr, const EnvPtr& env) {
                             continue;
                         }
                         if (JsEnvironment::Binding* own = e->find_own(name)) {
-                            if (own->is_deletable) {
+                            if (own->is_deletable ||
+                                (e == m_global_env.get() && m_global_env->is_configurable_binding(*own))) {
                                 e->remove_own(name);
+                                if (e == m_global_env.get()) m_global_object.delete_property(name);
                                 return JsValue::make_boolean(true);
                             }
                             return JsValue::make_boolean(false);
                         }
                     }
                 } else if (JsEnvironment::Binding* b = env->lookup(name)) {
+                    // A binding in a declarative scope is not a property: only
+                    // what a sloppy `eval` made there (`is_deletable`) may go.
+                    // The global environment is different — it is the Global
+                    // Environment Record, and the name is an own property of
+                    // the global object, so the question is the one §19.1.1.4
+                    // asks of that property: is it configurable? That is
+                    // `is_configurable_binding`, the same table the property
+                    // form uses. Reading `is_deletable` alone here made a bare
+                    // `delete JSON` answer `false` and keep the name while
+                    // `delete globalThis.JSON` answered `true` and removed it:
+                    // two spellings of one [[Delete]], disagreeing.
+                    JsEnvironment* owner = nullptr;
+                    for (JsEnvironment* e = env.get(); e; e = e->parent_raw()) {
+                        if (e->find_own(name)) { owner = e; break; }
+                    }
                     if (b->is_deletable) {
-                        for (JsEnvironment* e = env.get(); e; e = e->parent_raw()) {
-                            if (JsEnvironment::Binding* own = e->find_own(name)) {
-                                if (own == b) {
-                                    e->remove_own(name);
-                                    return JsValue::make_boolean(true);
-                                }
-                                break;
-                            }
+                        if (owner) {
+                            owner->remove_own(name);
+                            return JsValue::make_boolean(true);
                         }
+                    }
+                    // The global environment holds two kinds of name, and only
+                    // one of them is a property of the global object: a
+                    // top-level `let`/`const`/`class` is a declarative binding
+                    // that no delete can reach, and the table says so
+                    // (`is_lexical`), exactly as it does for the property form.
+                    if (owner && owner == m_global_env.get() &&
+                        m_global_env->is_configurable_binding(*b)) {
+                        owner->remove_own(name);
+                        // The property has to go with the binding, or the name
+                        // would still be found on the global object by
+                        // `typeof`, by a property read, and by the next script.
+                        m_global_object.delete_property(name);
+                        return JsValue::make_boolean(true);
                     }
                     return JsValue::make_boolean(false);
                 }
@@ -4188,6 +4214,30 @@ JsValue JsInterpreter::eval_assign(const AssignExpr* expr, const EnvPtr& env) {
     return result;
 }
 
+/// The `super.m()` callee: the receiver, the base and the lookup, or the
+/// TypeError a nullish base gets. Kept out of `eval_call` itself so that every
+/// ordinary call level's frame is smaller; see
+/// `docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md`.
+void JsInterpreter::eval_super_member_callee(const SuperMemberExpr* super_member, const EnvPtr& env,
+                                             JsValue& fn, JsValue& this_val, std::string& computed_name) {
+    this_val = lookup_identifier("this", env);
+    JsValue key_val;
+    if (super_member->computed) key_val = evaluate(super_member->computed.get(), env);
+    JsValue base = super_base(env);
+    if (base.is_nullish()) {
+        std::string message = std::string("Cannot read properties of ") +
+            (base.type == JsType::Null ? "null" : "undefined");
+        if (super_member->computed) {
+            if (!key_val.is_object_like()) message += " (reading '" + js_to_property_key(key_val) + "')";
+        } else {
+            message += " (reading '" + super_member->property + "')";
+        }
+        js_throw_type_error(message);
+    }
+    computed_name = super_member->computed ? js_to_property_key(key_val) : super_member->property;
+    fn = get_with_receiver(base.property_cell(), computed_name, this_val);
+}
+
 JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
     const Expr* callee = expr->callee.get();
     JsValue this_val;
@@ -4228,27 +4278,14 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
             callee_name = &computed_name;
             break;
         }
-        case NodeKind::SuperMember: {
-            auto* super_member = static_cast<const SuperMemberExpr*>(callee);
-            this_val = lookup_identifier("this", env);
-            JsValue key_val;
-            if (super_member->computed) key_val = evaluate(super_member->computed.get(), env);
-            JsValue base = super_base(env);
-            if (base.is_nullish()) {
-                std::string message = std::string("Cannot read properties of ") +
-                    (base.type == JsType::Null ? "null" : "undefined");
-                if (super_member->computed) {
-                    if (!key_val.is_object_like()) message += " (reading '" + js_to_property_key(key_val) + "')";
-                } else {
-                    message += " (reading '" + super_member->property + "')";
-                }
-                js_throw_type_error(message);
-            }
-            computed_name = super_member->computed ? js_to_property_key(key_val) : super_member->property;
-            fn = get_with_receiver(base.property_cell(), computed_name, this_val);
+        case NodeKind::SuperMember:
+            // The arm with the most locals and no business in a hot frame:
+            // `eval_call` is 696 B and a `super.m()` call pays for the
+            // message strings every ordinary `f()` level does not need.
+            eval_super_member_callee(static_cast<const SuperMemberExpr*>(callee), env, fn, this_val,
+                                     computed_name);
             callee_name = &computed_name;
             break;
-        }
         case NodeKind::Identifier: {
             const std::string& name = static_cast<const IdentifierExpr*>(callee)->name;
             callee_name = &name;

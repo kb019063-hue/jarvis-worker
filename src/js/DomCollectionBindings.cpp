@@ -510,6 +510,21 @@ struct DatasetState : JsExotic {
             if (dataset_property_name(attribute.name, property)) out.push_back(property);
         }
     }
+    /// A data property `name`, as HTML §3.2.6.6 defines it: writable and
+    /// enumerable, configurable. Without this, `[[GetOwnProperty]]` answered
+    /// `undefined` for every name `keys` had just reported — a `dataset` was
+    /// in `Object.keys` and not in `Object.entries`, which asked the
+    /// descriptor of each key in turn and dropped the ones that came back
+    /// empty (Phase 716). `get` is the same test `has` uses, so a name the
+    /// map can read is a name it can describe.
+    bool computed_property(JsObject* self, const std::string& name, bool& enumerable,
+                           bool& writable) override {
+        JsValue ignored;
+        if (!get(self, name, ignored)) return false;
+        enumerable = true;
+        writable = true;
+        return true;
+    }
     void trace(Heap& heap) override { trace_node(heap, element.get()); }
 };
 

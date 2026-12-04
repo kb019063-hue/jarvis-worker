@@ -121,11 +121,15 @@ std::string js_describe_thrown(const JsValue& value) {
 
 JsThrow::JsThrow(JsValue thrown) : value(std::move(thrown)), m_description(js_describe_thrown(value)) {}
 
-JsValue js_make_error(JsErrorKind kind, const std::string& message) {
+JsValue js_make_bare_error(JsErrorKind kind) {
     JsObject* cell = Heap::default_heap().allocate_object();
     cell->prototype = JsIntrinsics::get().error_protos[static_cast<int>(kind)];
     cell->klass = ObjectClass::Error;
-    JsValue error = JsValue::make_object(cell);
+    return JsValue::make_object(cell);
+}
+
+JsValue js_make_error(JsErrorKind kind, const std::string& message) {
+    JsValue error = js_make_bare_error(kind);
     error.define_property("message", JsValue::make_string(message), PropertyMap::Hidden);
     // No own `stack`. `ObjectClass::Error` is the [[ErrorData]] slot, and the
     // accessor `Error.prototype.stack` (install_error_stack_accessor) reports
@@ -1138,7 +1142,13 @@ private:
     }
 
     bool unsupported(const JsValue& value) {
-        m_error = std::string("A ") + unsupported_clone_kind(value) + " could not be cloned.";
+        if (value.is_function()) {
+            const std::string description = value.to_string();
+            m_error = (description.empty() ? "a function" : description) +
+                      std::string(" could not be cloned.");
+        } else {
+            m_error = std::string("A ") + unsupported_clone_kind(value) + " could not be cloned.";
+        }
         return false;
     }
 

@@ -94,7 +94,8 @@
 #
 # State is in $WATCH_STATE (default /tmp/watch): lots.md (the rows of `table`), end (the hour), lot.heads
 # (lines "N SHORTSHA"), lot.main, lot.head, lot.asis, sentback (lines
-# "N SHORTSHA"), notits (lines "N SHORTSHA"), ignore (one number a line: a pull request that has no agent
+# "N SHORTSHA"), notits (lines "N SHORTSHA"), once (one number a line: what `once` merged), ignore (one
+# number a line: a pull request that has no agent
 # and is left alone, as #193 is), land/ (the bodies of the merges and the
 # notes).
 #
@@ -204,7 +205,7 @@ ruled_out() {  # ruled_out N FULLSHA [STATE]: GitHub refuses to merge #N as it i
   # which `gh pr merge` then refused ("the base branch policy prohibits the
   # merge", 11:34). #521, taken at 11:45 while its own run was going, was
   # BLOCKED then and CLEAN a minute later, and `land` merged it at 11:51.
-  local gs runs; gs="${3:-$(github_says "$1")}"
+  local gs runs ago; gs="${3:-$(github_says "$1")}"
   case "$gs" in
     BLOCKED)
       runs="$(runs_of "$2")"
@@ -212,6 +213,12 @@ ruled_out() {  # ruled_out N FULLSHA [STATE]: GitHub refuses to merge #N as it i
         WHY="GitHub reports BLOCKED though the run on its head ${2:0:7} passed: the rule on main wants something that run does not give (\`gh pr checks $1 --required\` shows what). The person has to be told"
       elif [[ "$runs" == *in_progress* || "$runs" == *queued* || "$runs" == *pending* ]]; then
         WHY="GitHub reports BLOCKED: the rule on main wants a passed run on its head ${2:0:7}, and that run is still going (${runs:0:90}). Wait for it"
+      elif [ -z "$runs" ] && ago="$(pushed_ago "$2")" && [ -n "$ago" ]; then
+        # A head that is seconds old has no run because GitHub has not begun
+        # it. #698 was pushed at 17:57:07 on 3 December 2026 and asked about
+        # at 17:57:09: "no run at all. It needs a push without the mark", and
+        # "its agent has to be told". Its run began in the same minute.
+        WHY="its head ${2:0:7} was committed $ago s ago, without the mark that skips CI, and GitHub has begun no run on it yet: look again in a minute. Nothing is to be told to its agent"
       else
         WHY="GitHub reports BLOCKED: the rule on main wants a passed run on its head ${2:0:7}, which has: ${runs:-no run at all}. It needs a push without the mark that skips CI (an empty commit will do) and that push's run to pass"
       fi
@@ -251,7 +258,14 @@ from_main_alone() {  # from_main_alone ASIS HEAD MAIN: the files in conflict, on
   rm -rf "$d"; return $bad
 }
 takeable() {  # takeable N FULLSHA; says why in $WHY
-  local runs wrong
+  local runs wrong was
+  # Its `Agent:` line has the name of a chat the person has retired
+  # (tools/ci/retired.txt, as main has it). Finished and green, it is still
+  # not taken, and nothing is posted on it: the person is told. On 3 December
+  # 2026 the person retired two chats, one of which had opened a pull request
+  # under a new name twelve hours before; nothing here knew either name.
+  was="$(retired_name "$1")"
+  [ -z "$was" ] || { WHY="its \`Agent:\` line names $was on the person's word (tools/ci/retired.txt): it is not taken, and the person is told"; return 1; }
   # What it adds where every pull request adds its own files is called by its
   # own number. #393 was taken on 25 November with a phase, a finding and a
   # suite called 387-..., which is #387's number; its agent renamed them two
@@ -358,6 +372,19 @@ wip_off_at() {  # wip_off_at N -> HH:MM:SS (UTC; with the day when it was not to
 # none, which the board's line and the table then say (#536 and #544 on 28
 # November; #533 that day gave its name in a sentence, and stood as "-").
 agent_of() { timeout 30 gh pr view "$1" --json body --jq '([.body | match("(?m)^Agent: *(\\w+)") | .captures[0].string] | first) // "no name given"' 2>/dev/null; }
+
+pushed_ago() {  # pushed_ago FULLSHA -> the seconds since that commit was made, when they are under 120 and its message has no mark that skips CI
+  local at ago
+  at="$(git log -1 --format=%ct "$1" 2>/dev/null)"; [ -n "$at" ] || return 0
+  ago=$(( $(date +%s) - at )); [ "$ago" -ge 0 ] && [ "$ago" -lt 120 ] || return 0
+  git log -1 --format=%B "$1" | grep -q -F -e '[skip ci]' -e '[ci skip]' -e '[no ci]' -e '[skip actions]' -e '[actions skip]' && return 0
+  echo "$ago"
+}
+retired_name() {  # retired_name N -> "NAME, retired on DAY" when #N's `Agent:` line has a name of tools/ci/retired.txt on main
+  local name; name="$(agent_of "$1")"
+  git show origin/main:tools/ci/retired.txt 2>/dev/null \
+    | awk -v n="$name" 'tolower($1) == tolower(n) && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { print $1 ", retired on " $2; exit }'
+}
 
 beat() {  # beat [due]: write the look into the status comment of the board; `due`: only when the last is a minute old
   # A watch counts as none 30 minutes after its last look (AGENTS.md,
@@ -995,6 +1022,7 @@ once)
   want="$(git rev-parse "$full^{tree}")"
   if timeout 60 gh pr merge "$n" --merge --match-head-commit "$full" --body-file "$STATE/land/once$n.txt" > "$STATE/land/once$n.out" 2>&1; then
     timeout 30 git fetch -q origin main
+    echo "$n" >> "$STATE/once"   # for `landed`: the run of its row is its own
     echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S'); main $(git rev-parse --short=7 origin/main), its tree $([ "$(git rev-parse 'origin/main^{tree}')" = "$want" ] && echo "the same as that head's" || echo "DIFFERENT")"
   else
     echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/once$n.out" | tr '\n' ' ')"; exit 4
@@ -1046,8 +1074,14 @@ landed)
   # on its own head: it was in no lot. On 29 November the row of #572 came
   # out as "? | ? | 13:06 | #572 Dunlin | ?" and was filled in by hand; after
   # a lot it would have been given that lot's run.
+  # And it can be in a lot's list and still have been merged at once: on 3
+  # December #722 was taken with #710 at 23:25, #710's head moved under the
+  # lot, and #722, with main in its head and every job passed on it, was
+  # merged with `once` while lot.heads still named both. Its row was given
+  # the run of that lot's head, which the next push had cancelled: "? | ? |
+  # 23:30 | #722 Whimbrel | ?" again. So `once` writes down what it merged.
   rowsha="$(cat "$STATE/lot.head" 2>/dev/null)"; atonce=""
-  if ! grep -q "^$1 " "$STATE/lot.heads" 2>/dev/null; then
+  if grep -qx "$1" "$STATE/once" 2>/dev/null || ! grep -q "^$1 " "$STATE/lot.heads" 2>/dev/null; then
     rowsha="$(timeout 30 gh pr view "$1" --json headRefOid --jq .headRefOid 2>/dev/null)"; atonce=" (at once: its own run, on its own head)"
   fi
   IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 tools/ci/run_report.py --row "$rowsha" 2>/dev/null)"
@@ -1138,8 +1172,22 @@ why)
   case "$(timeout 30 gh pr view "$n" --json title --jq .title 2> /dev/null)" in
     WIP*) echo "#$n is under WIP: its agent's to call finished, whatever is in it, and nobody else takes the WIP: off. What follows is for a line to its agent, or for the person: when it looks whole, a Continue in its chat may land it" ;;
   esac
-  if takeable "$n" "$full"; then echo "the landing session takes #$n at ${full:0:7}: $WHY"
-  else echo "the landing session does not take #$n at ${full:0:7}: $WHY"; fi
+  # Sent back at this head: it is left alone until its head is another
+  # commit, whatever `takeable` says of it, and `cands` passes over it. On 3
+  # December 2026 #710 went back at 19:44 UTC for a use after free in its
+  # suite, which the lot's run had found and its own run cannot. Asked two
+  # hours later, this began "the landing session takes #710 at 40f188b:
+  # green", which is what its own run is, above the NO of `merge 710` that
+  # said it had been sent back.
+  back=""
+  if grep -q "^$n ${full:0:7}$" "$STATE/sentback" 2>/dev/null; then
+    back="$(grep "^$n ${full:0:7} " "$STATE/sentback.when" 2>/dev/null | tail -1 | cut -d' ' -f3)"
+    back="it was sent back at this head${back:+ (${back:0:10} ${back:11:5} UTC)} and has not moved. It is left alone until its head is another commit; what it went back for is on the board (\`python3 tools/ci/check_pr.py landed $n\` prints it)"
+  fi
+  if takeable "$n" "$full"; then
+    if [ -n "$back" ]; then echo "the landing session does not take #$n at ${full:0:7}: $back. Apart from that: $WHY"
+    else echo "the landing session takes #$n at ${full:0:7}: $WHY"; fi
+  else echo "the landing session does not take #$n at ${full:0:7}: ${back:+$back. And: }$WHY"; fi
   said="$(timeout 150 python3 "${CHECK_PR:-tools/ci/check_pr.py}" merge "$n" 2>&1)"
   echo "$said" | grep -q -E "^(ok|NO)  " || { echo "why: \`check_pr.py merge $n\` could not be asked: $(echo "$said" | tail -1 | cut -c1-200)"; exit 9; }
   if echo "$said" | grep -q -E "^NO  "; then echo "\`check_pr.py merge $n\` says:"; echo "$said" | grep -E "^NO  " | cut -c1-600

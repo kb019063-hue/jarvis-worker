@@ -31,6 +31,8 @@ came_back_without_a_run() { [ "$BACK" = 1 ]; }  # main merged under the mark int
 code_was_green() { [ "$WAS" = 1 ]; }            # a commit before it was green, and only documents changed since
 github_says() { echo "$GS"; }                   # mergeStateStatus
 git() { :; }                                    # no file added under a wrong number, no merge tree to read
+retired_name() { echo "${RET:-}"; }             # the name of a retired chat in its `Agent:` line, and the day
+pushed_ago() { echo "${AGO:-}"; }               # the seconds since the head was committed, when it is that new and unmarked
 python3() { :; }
 failed=0; cases=0
 try() {  # try "what the case is" 0|1 "the first words of WHY"; G WAS BACK GS RUNS are set in front of it
@@ -59,6 +61,12 @@ G=0 WAS=0 BACK=0 GS=CLEAN   RUNS="" try "no rule; no run on the head and its cod
 G=0 WAS=0 BACK=0 GS=BLOCKED RUNS="" try "a rule; the same head, or documents pushed under the mark (#548): not taken, and what its agent is told" 1 "$no_run"
 G=0 WAS=1 BACK=0 GS=BLOCKED RUNS="completed/failure x1, completed/success x6" try "its own run failed: not taken, whatever was green before" 1 "its own run failed"
 G=0 WAS=1 BACK=0 GS=BEHIND  RUNS="" try "a rule that wants main in the branch: not taken, and the person has to be told" 1 "GitHub reports BEHIND: a rule on main wants main in the branch. No lot can land under that"
+# #698, 3 December 2026: asked about two seconds after its push
+AGO=2 G=0 WAS=0 BACK=0 GS=BLOCKED RUNS="" try "a rule; a head that is seconds old and has no run yet: not taken yet, and nothing to tell its agent" 1 "its head abc1234 was committed 2 s ago, without the mark that skips CI, and GitHub has begun no run on it yet: look again in a minute"
+AGO=2 G=0 WAS=0 BACK=0 GS=BLOCKED RUNS="in_progress/null x7" try "...and once its run has begun it is taken while it goes" 0 "eager: its own run is still going"
+# tools/ci/retired.txt: the chats the person has retired (3 December 2026)
+RET="Vega, retired on 2026-12-03" G=1 WAS=0 BACK=0 GS=CLEAN RUNS="$short" try "its own run passed, under the name of a chat the person retired: not taken, and the person is told" 1 "its \`Agent:\` line names Vega, retired on 2026-12-03 on the person's word"
+RET="" G=1 WAS=0 BACK=0 GS=CLEAN RUNS="$short" try "...and under any other name it is taken" 0 "green"
 
 # `runs_of`: what it makes of the check runs GitHub lists for a commit. Asked
 # with `jq`, which is what `gh api --jq` is; where there is none, not asked.

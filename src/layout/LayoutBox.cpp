@@ -1265,24 +1265,76 @@ void LayoutBox::layout_flex(float containing_width) {
     }
 
     if (is_row) {
+        // One layout() pass over every in-flow item first, so margins, borders,
+        // padding and heights are resolved (dimensions come out of layout()).
+        // The initial available width is the old heuristic; the spec's sizing
+        // below replaces what it measured.
+        for (auto& child : in_flow) {
+            const ComputedStyle& cs = *child->style;
+            float child_avail_w = (cs.width >= 0.0f)
+                                      ? cs.width
+                                      : (cs.is_inline_block() ? dimensions.content.width
+                                                              : (dimensions.content.width / in_flow.size()));
+            child->layout(child_avail_w);
+        }
+
+        // The flex base size and the hypothetical main size of every item
+        // (CSS Flexbox §9.2.3): `flex-basis` when it is a length, `width` behind
+        // it when that is set, and the content size (max-content) behind both —
+        // clamped by `min-width`/`max-width` with the box-sizing convention
+        // layout() applies to `width`.
+        struct FlexItemSize {
+            float base{0.0f};     // the flex base size, content-box terms
+            float hypo{0.0f};     // the hypothetical main size, content-box terms
+            float outer{0.0f};    // the hypothetical margin-box width
+            float min_size{0.0f}; // the shrink floor: min-width, content-box terms
+        };
+        std::vector<FlexItemSize> sizes(in_flow.size());
+        for (size_t i = 0; i < in_flow.size(); ++i) {
+            const auto& child = in_flow[i];
+            const ComputedStyle& cs = *child->style;
+            const auto& dim = child->dimensions;
+            float h_pb = dim.border.left + dim.border.right + dim.padding.left + dim.padding.right;
+            float h_marg = dim.margin.left + dim.margin.right;
+            float base;
+            if (cs.flex_basis >= 0.0f || cs.width >= 0.0f) {
+                float declared = (cs.flex_basis >= 0.0f) ? cs.flex_basis : cs.width;
+                base = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, declared - h_pb) : declared;
+            } else {
+                base = std::max(0.0f, max_content_width(*child, 0.0f) - h_pb);
+            }
+            float min_size = 0.0f;
+            float max_size = -1.0f;
+            if (cs.min_width >= 0.0f) {
+                min_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.min_width - h_pb)
+                                                                   : cs.min_width;
+            }
+            if (cs.max_width >= 0.0f) {
+                max_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.max_width - h_pb)
+                                                                   : cs.max_width;
+            }
+            float hypo = std::max(base, min_size);
+            if (max_size >= 0.0f) hypo = std::min(hypo, max_size);
+            sizes[i] = FlexItemSize{base, hypo, hypo + h_pb + h_marg, min_size};
+        }
+
         struct FlexLine {
             std::vector<std::shared_ptr<LayoutBox>> items;
-            float line_items_width{0.0f};
-            float total_grow{0.0f};
+            std::vector<FlexItemSize> item_sizes; // parallel to items
+            float line_items_width{0.0f};         // the hypothetical outer widths summed
+            float total_grow{0.0f};               // the clamped grow factors summed
             float max_height{0.0f};
         };
 
         std::vector<FlexLine> lines;
         if (is_multi_line) {
+            // Lines are collected by the hypothetical main size (§8.1), which is
+            // the size the item asks for, not the one the equal split gave it.
             FlexLine cur_line;
-            for (auto& child : in_flow) {
-                const ComputedStyle& cs = *child->style;
-                float child_avail_w = (cs.width >= 0.0f)
-                                          ? cs.width
-                                          : (cs.is_inline_block() ? dimensions.content.width
-                                                                  : (dimensions.content.width / in_flow.size()));
-                child->layout(child_avail_w);
-                float item_w = child->dimensions.margin_box().width;
+            for (size_t i = 0; i < in_flow.size(); ++i) {
+                const auto& child = in_flow[i];
+                const FlexItemSize& size = sizes[i];
+                float item_w = size.outer;
                 float item_h = child->dimensions.margin_box().height;
 
                 float test_w = cur_line.items.empty()
@@ -1295,8 +1347,9 @@ void LayoutBox::layout_flex(float containing_width) {
                 }
 
                 cur_line.items.push_back(child);
+                cur_line.item_sizes.push_back(size);
                 cur_line.line_items_width += item_w;
-                cur_line.total_grow += child->style->flex_grow;
+                cur_line.total_grow += std::max(0.0f, child->style->flex_grow);
                 cur_line.max_height = std::max(cur_line.max_height, item_h);
             }
             if (!cur_line.items.empty()) {
@@ -1304,39 +1357,75 @@ void LayoutBox::layout_flex(float containing_width) {
             }
         } else {
             FlexLine single;
-            for (auto& child : in_flow) {
-                const ComputedStyle& cs = *child->style;
-                float child_avail_w = (cs.width >= 0.0f)
-                                          ? cs.width
-                                          : (cs.is_inline_block() ? dimensions.content.width
-                                                                  : (dimensions.content.width / in_flow.size()));
-                child->layout(child_avail_w);
-                single.items.push_back(child);
-                single.line_items_width += child->dimensions.margin_box().width;
-                single.total_grow += child->style->flex_grow;
-                single.max_height = std::max(single.max_height, child->dimensions.margin_box().height);
+            for (size_t i = 0; i < in_flow.size(); ++i) {
+                single.items.push_back(in_flow[i]);
+                single.item_sizes.push_back(sizes[i]);
+                single.line_items_width += sizes[i].outer;
+                single.total_grow += std::max(0.0f, in_flow[i]->style->flex_grow);
+                single.max_height = std::max(single.max_height, in_flow[i]->dimensions.margin_box().height);
             }
             lines.push_back(std::move(single));
         }
 
-        // Resolve flex-grow along each line first so re-layout settles every
-        // line's hypothetical cross size before `align-content` distributes
-        // cross-axis space across lines (CSS Flexbox §9.3–§9.4).
+        // Resolve the flexible lengths of every line (CSS Flexbox §9.7): the
+        // gaps come out of the container before any share is computed, positive
+        // free space is shared by the grow factors, and negative free space is
+        // given up by the shrink factors weighted by the base size, floored at
+        // each item's min size, with a floored item's excess redistributed to
+        // the rest. This settles the line's cross size before `align-content`
+        // distributes cross-axis space across lines (CSS Flexbox §9.3–§9.4).
         std::vector<float> line_cross(lines.size(), 0.0f);
         std::vector<float> line_remaining_w(lines.size(), 0.0f);
         for (size_t li = 0; li < lines.size(); ++li) {
             auto& line = lines[li];
-            float total_gaps = (line.items.size() > 1) ? (line.items.size() - 1) * col_gap : 0.0f;
+            const size_t n = line.items.size();
+            float total_gaps = (n > 1) ? (n - 1) * col_gap : 0.0f;
             float free_space = dimensions.content.width - (line.line_items_width + total_gaps);
 
+            std::vector<float> final_w(n, 0.0f);
             if (free_space > 0.0f && line.total_grow > 0.0f) {
-                for (auto& child : line.items) {
-                    if (child->style->flex_grow > 0.0f) {
-                        float extra = (child->style->flex_grow / line.total_grow) * free_space;
-                        child->dimensions.content.width += extra;
-                        child->layout(child->dimensions.content.width);
-                    }
+                for (size_t i = 0; i < n; ++i) {
+                    float grow = std::max(0.0f, line.items[i]->style->flex_grow);
+                    final_w[i] = line.item_sizes[i].hypo + (grow / line.total_grow) * free_space;
                 }
+            } else if (free_space < 0.0f) {
+                float unmet = -free_space;
+                std::vector<float> given(n, 0.0f);
+                std::vector<bool> frozen(n, false);
+                for (int round = 0; round <= static_cast<int>(n) && unmet > 1e-4f; ++round) {
+                    float weight = 0.0f;
+                    for (size_t i = 0; i < n; ++i) {
+                        if (!frozen[i]) {
+                            weight += std::max(0.0f, line.items[i]->style->flex_shrink) * line.item_sizes[i].base;
+                        }
+                    }
+                    if (weight <= 0.0f) break;
+                    float round_deficit = unmet;
+                    bool gave = false;
+                    for (size_t i = 0; i < n; ++i) {
+                        if (frozen[i]) continue;
+                        float share = (std::max(0.0f, line.items[i]->style->flex_shrink) * line.item_sizes[i].base) /
+                                      weight * round_deficit;
+                        float room = std::max(0.0f, line.item_sizes[i].hypo - line.item_sizes[i].min_size - given[i]);
+                        float took = std::min(share, room);
+                        if (took > 0.0f) {
+                            given[i] += took;
+                            unmet -= took;
+                            gave = true;
+                        }
+                        if (given[i] >= room - 1e-6f) frozen[i] = true;
+                    }
+                    if (!gave) break;
+                }
+                for (size_t i = 0; i < n; ++i) {
+                    final_w[i] = std::max(0.0f, line.item_sizes[i].hypo - given[i]);
+                }
+            } else {
+                for (size_t i = 0; i < n; ++i) final_w[i] = line.item_sizes[i].hypo;
+            }
+
+            for (size_t i = 0; i < n; ++i) {
+                line.items[i]->dimensions.content.width = final_w[i];
             }
 
             float total_used_w = 0.0f;
@@ -1753,41 +1842,161 @@ void LayoutBox::layout_grid(float containing_width) {
         size_t r_end{1};
     };
     std::vector<ItemPlacement> placements(in_flow.size());
-    size_t auto_c = 0;
-    size_t auto_r = 0;
+    // The spec's order: items with both lines named are placed first and mark
+    // their cells; then items fixed to a row take the first free column in it;
+    // then items fixed to a column take the first free row; then the rest fill
+    // the remaining cells in source order. A spanning item therefore keeps its
+    // tracks, and the items after it fall in the cells it leaves.
+    enum class Lock { None, Column, Row, Both };
+    std::vector<Lock> lock(in_flow.size(), Lock::None);
+    std::vector<std::vector<bool>> occupied;
+    auto occupy = [&](size_t r, size_t c) {
+        if (occupied.size() <= r) occupied.resize(r + 1);
+        if (occupied[r].size() <= c) occupied[r].resize(c + 1, false);
+        occupied[r][c] = true;
+    };
+    auto is_occupied = [&](size_t r, size_t c) {
+        return r < occupied.size() && c < occupied[r].size() && occupied[r][c];
+    };
+    // Whether the cells [r0, r0+rows) x [c0, c0+cols) hold any placed item.
+    auto overlaps = [&](size_t r0, size_t rows, size_t c0, size_t cols) {
+        for (size_t r = r0; r < r0 + rows; ++r)
+            for (size_t c = c0; c < c0 + cols; ++c)
+                if (is_occupied(r, c)) return true;
+        return false;
+    };
     size_t max_placed_row = (max_area_row > 0) ? static_cast<size_t>(max_area_row) : ((in_flow.size() + num_cols - 1) / num_cols);
 
+    // One axis of an item. A start line gives a definite start (0-based); an
+    // end line with no start places the item so it ends there. Otherwise the
+    // start is automatic and the passes below find it. CSS Grid §8.3-§8.5.
+    struct GridAxis {
+        bool definite;
+        size_t start;
+        size_t span;
+    };
+    auto grid_axis = [](int start, int start_span, int end, int end_span) -> GridAxis {
+        if (start > 0 && end > 0) {
+            int a = std::min(start, end);
+            int b = std::max(start, end);
+            return {true, static_cast<size_t>(a - 1), static_cast<size_t>(std::max(1, b - a))};
+        }
+        if (start > 0) {
+            return {true, static_cast<size_t>(start - 1), static_cast<size_t>(end_span > 0 ? end_span : 1)};
+        }
+        if (end > 0) {
+            // The span counts back from the end line, and cannot go before line 1.
+            const size_t span = static_cast<size_t>(start_span > 0 ? start_span : 1);
+            const long first = static_cast<long>(end) - static_cast<long>(span);
+            if (first < 1) return {true, 0, static_cast<size_t>(std::max<long>(1, end - 1))};
+            return {true, static_cast<size_t>(first - 1), span};
+        }
+        return {false, 0, static_cast<size_t>(start_span > 0 ? start_span : (end_span > 0 ? end_span : 1))};
+    };
+
+    // How many tracks each item covers on each axis. Only a side with a line
+    // is fixed; the passes place the rest.
+    std::vector<size_t> col_span(in_flow.size(), 1);
+    std::vector<size_t> row_span(in_flow.size(), 1);
+
     for (size_t i = 0; i < in_flow.size(); ++i) {
-        auto& child = in_flow[i];
-        const ComputedStyle& cs = *child->style;
-        bool placed = false;
+        const ComputedStyle& cs = *in_flow[i]->style;
+        ItemPlacement& p = placements[i];
+        bool named = false;
         if (!cs.grid_area_name.empty()) {
             auto it = s.grid_named_areas.find(cs.grid_area_name);
             if (it != s.grid_named_areas.end()) {
-                placements[i].c_start = static_cast<size_t>(std::max(0, it->second.col_start - 1));
-                placements[i].c_end = std::max(placements[i].c_start + 1, static_cast<size_t>(it->second.col_end - 1));
-                placements[i].r_start = static_cast<size_t>(std::max(0, it->second.row_start - 1));
-                placements[i].r_end = std::max(placements[i].r_start + 1, static_cast<size_t>(it->second.row_end - 1));
-                placed = true;
+                p.c_start = static_cast<size_t>(std::max(0, it->second.col_start - 1));
+                p.c_end = std::max(p.c_start + 1, static_cast<size_t>(it->second.col_end - 1));
+                p.r_start = static_cast<size_t>(std::max(0, it->second.row_start - 1));
+                p.r_end = std::max(p.r_start + 1, static_cast<size_t>(it->second.row_end - 1));
+                named = true;
+                lock[i] = Lock::Both;
             }
         }
-        if (!placed && (cs.grid_column_start > 0 || cs.grid_row_start > 0)) {
-            size_t cs_idx = cs.grid_column_start > 0 ? static_cast<size_t>(cs.grid_column_start - 1) : 0;
-            size_t ce_idx = cs.grid_column_end > cs.grid_column_start ? static_cast<size_t>(cs.grid_column_end - 1) : cs_idx + 1;
-            size_t rs_idx = cs.grid_row_start > 0 ? static_cast<size_t>(cs.grid_row_start - 1) : 0;
-            size_t re_idx = cs.grid_row_end > cs.grid_row_start ? static_cast<size_t>(cs.grid_row_end - 1) : rs_idx + 1;
-            placements[i] = {cs_idx, ce_idx, rs_idx, re_idx};
-            placed = true;
+        if (!named) {
+            const GridAxis col = grid_axis(cs.grid_column_start, cs.grid_column_start_span,
+                                           cs.grid_column_end, cs.grid_column_end_span);
+            const GridAxis row = grid_axis(cs.grid_row_start, cs.grid_row_start_span,
+                                           cs.grid_row_end, cs.grid_row_end_span);
+            col_span[i] = col.span;
+            row_span[i] = row.span;
+            if (col.definite || row.definite) {
+                p = {col.start, col.start + col.span, row.start, row.start + row.span};
+                lock[i] = col.definite && row.definite ? Lock::Both : (col.definite ? Lock::Column : Lock::Row);
+            }
         }
-        if (!placed) {
-            placements[i] = {auto_c, auto_c + 1, auto_r, auto_r + 1};
-            auto_c++;
-            if (auto_c >= num_cols) {
+        if (lock[i] == Lock::Both) {
+            for (size_t r = p.r_start; r < p.r_end; ++r)
+                for (size_t c = p.c_start; c < std::min(p.c_end, num_cols); ++c)
+                    occupy(r, c);
+            max_placed_row = std::max(max_placed_row, p.r_end);
+        }
+    }
+
+    size_t auto_c = 0;
+    size_t auto_r = 0;
+
+    // Items fixed to a row: the first free run of columns in that row, from column 0.
+    for (size_t i = 0; i < in_flow.size(); ++i) {
+        if (lock[i] != Lock::Row) continue;
+        ItemPlacement& p = placements[i];
+        const size_t rows = p.r_end - p.r_start;
+        const size_t cols = std::min(col_span[i], num_cols);
+        size_t c = 0;
+        while (c + cols < num_cols && overlaps(p.r_start, rows, c, cols)) ++c;
+        p = {c, c + cols, p.r_start, p.r_start + rows};
+        for (size_t r = p.r_start; r < p.r_end; ++r)
+            for (size_t cc = c; cc < c + cols; ++cc) occupy(r, cc);
+        max_placed_row = std::max(max_placed_row, p.r_end);
+        if (p.r_start > auto_r) {
+            auto_r = p.r_start;
+            auto_c = c + cols;
+        } else if (p.r_start == auto_r) {
+            auto_c = std::max(auto_c, c + cols);
+        }
+    }
+
+    // The rest, in source order, on the one cursor (CSS Grid §8.5, step 4).
+    // An item fixed to a column moves the cursor to that column, down a row
+    // when the column is behind it, and on to the first row where its tracks
+    // are free. An automatic item takes the first run of its span after the
+    // cursor.
+    for (size_t i = 0; i < in_flow.size(); ++i) {
+        if (lock[i] == Lock::Column) {
+            ItemPlacement& p = placements[i];
+            const size_t c0 = std::min(p.c_start, num_cols - 1);
+            const size_t cols = std::max<size_t>(1, std::min(p.c_end, num_cols) - c0);
+            const size_t rows = row_span[i];
+            if (c0 < auto_c) auto_r++;
+            size_t r = auto_r;
+            while (overlaps(r, rows, c0, cols)) ++r;
+            p = {c0, c0 + cols, r, r + rows};
+            for (size_t rr = r; rr < r + rows; ++rr)
+                for (size_t c = c0; c < c0 + cols; ++c) occupy(rr, c);
+            max_placed_row = std::max(max_placed_row, r + rows);
+            auto_r = r;
+            auto_c = c0 + cols;
+            continue;
+        }
+        if (lock[i] != Lock::None) continue;
+        const size_t cols = std::min(col_span[i], num_cols);
+        const size_t rows = row_span[i];
+        while (true) {
+            if (auto_c + cols > num_cols) {
                 auto_c = 0;
                 auto_r++;
+            } else if (overlaps(auto_r, rows, auto_c, cols)) {
+                auto_c++;
+            } else {
+                break;
             }
         }
-        max_placed_row = std::max(max_placed_row, placements[i].r_end);
+        placements[i] = {auto_c, auto_c + cols, auto_r, auto_r + rows};
+        for (size_t rr = auto_r; rr < auto_r + rows; ++rr)
+            for (size_t c = auto_c; c < auto_c + cols; ++c) occupy(rr, c);
+        max_placed_row = std::max(max_placed_row, auto_r + rows);
+        auto_c += cols;
     }
 
     size_t num_rows = std::max(size_t(1), max_placed_row);
@@ -1815,6 +2024,19 @@ void LayoutBox::layout_grid(float containing_width) {
         }
     }
 
+    // Implicit rows (CSS Grid §7.6) take grid-auto-rows, cycled over the rows
+    // the explicit template does not name. A track is at least its minimum,
+    // and at most its maximum when it has one; a fixed track is its length.
+    // Its content may overflow it, as an explicit track's can.
+    const size_t explicit_rows = s.grid_template_rows.size();
+    for (size_t r = explicit_rows; r < num_rows && !s.grid_auto_rows.empty(); ++r) {
+        const ComputedStyle::GridAutoRowDef& track =
+            s.grid_auto_rows[(r - explicit_rows) % s.grid_auto_rows.size()];
+        float h = std::max(row_heights[r], track.min_px);
+        if (track.max_px >= 0.0f) h = std::min(h, std::max(track.max_px, track.min_px));
+        row_heights[r] = h;
+    }
+
     float container_inner_h = -1.0f;
     if (s.height >= 0.0f) {
         container_inner_h = (s.box_sizing == BoxSizing::BorderBox)
@@ -1833,18 +2055,21 @@ void LayoutBox::layout_grid(float containing_width) {
         if (s.align_content == AlignContent::Stretch && remaining_row > 0.0f) {
             // CSS Grid §11.8: `align-content: stretch` expands auto-sized rows
             // equally while leaving fixed-size row tracks unchanged.
+            // An implicit row stretches only when grid-auto-rows leaves it auto
+            // (a fixed or minmax-bounded track does not grow).
+            auto row_is_auto = [&](size_t r) {
+                if (r < s.grid_template_rows.size()) return s.grid_template_rows[r] < 0.0f;
+                if (s.grid_auto_rows.empty()) return true;
+                return s.grid_auto_rows[(r - s.grid_template_rows.size()) % s.grid_auto_rows.size()].max_px < 0.0f;
+            };
             size_t auto_rows = 0;
             for (size_t r = 0; r < num_rows; ++r) {
-                if (r >= s.grid_template_rows.size() || s.grid_template_rows[r] < 0.0f) {
-                    ++auto_rows;
-                }
+                if (row_is_auto(r)) ++auto_rows;
             }
             if (auto_rows > 0) {
                 float extra = remaining_row / static_cast<float>(auto_rows);
                 for (size_t r = 0; r < num_rows; ++r) {
-                    if (r >= s.grid_template_rows.size() || s.grid_template_rows[r] < 0.0f) {
-                        row_heights[r] += extra;
-                    }
+                    if (row_is_auto(r)) row_heights[r] += extra;
                 }
             }
         } else {

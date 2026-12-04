@@ -16,9 +16,11 @@ namespace litebird {
 /// East Asian character, a paired regional-indicator flag, or a combining
 /// sequence does not occupy the same space as an `a`.
 struct TerminalCell {
-    /// The grapheme cluster this cell draws: one base character and the marks
-    /// or joiners (§UAX #29) that belong to it. Empty for a cell that only
-    /// carries colour — the second half of a double-width character, or blank.
+    /// The grapheme cluster this cell draws: one base character and everything
+    /// UAX #29's Grapheme_Cluster_Break classes join to it — the marks, the
+    /// zero-width joiner's emoji sequences, the Hangul jamo. Empty for a cell
+    /// that only carries colour — the second half of a double-width
+    /// character, or blank.
     std::string cluster;
     /// The first code point of `cluster`, for a cell that must answer "what
     /// character is this" without parsing the cluster again.

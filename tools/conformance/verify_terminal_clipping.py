@@ -10,12 +10,19 @@ a terminal intentionally approximates geometry in 10x20 pixel cells.
     python3 tools/conformance/verify_terminal_clipping.py --source build/baseline/TerminalRenderer.cpp
 
 A pre-fix renderer should fail several cases. --self-test checks that malformed
-output and a changed expected cell are rejected. g++ (or $CXX) is required.
+output and a changed expected cell are rejected. g++ (or $CXX) is required,
+and Node.js, whose `Intl.Segmenter` supplies the UAX #29 class sets the
+verifier's cluster model is built from -- the same oracle
+`tools/gen_terminal_grapheme_tables.py` generated the renderer's tables from,
+asked through that script so the two share one derivation.
 
 The five original `unicode_*` cases were added in Phase 241, when a cell stopped
 being a byte. Phase 598 adds three regional-indicator cases: two adjacent
 indicators form one two-column flag, runs pair by parity, and a flag at the
-right edge is dropped whole. Against the renderer before Phase 241 the original
+right edge is dropped whole. Phase 628 adds six more, one per UAX #29 class
+the full Grapheme_Cluster_Break table newly decides (ZWJ emoji, a ZWJ before a
+plain letter, Hangul jamo, Prepend, a Control format character) and one for
+East_Asian_Width ambiguous. Against the renderer before Phase 241 the original
 file scores 26/31: every one of its five Unicode cases fails, and the 26 Phase
 183 cases still pass, because geometry was never the defect. To reproduce that
 measurement:
@@ -33,12 +40,15 @@ import argparse
 import os
 from pathlib import Path
 import re
-import unicodedata
 import shlex
 import subprocess
+import sys
 import tempfile
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import gen_terminal_grapheme_tables as gcb  # noqa: E402  (path set above)
 # One cell is one grapheme cluster, and a cluster is not a byte and not a code
 # point. The escape prefix is matched here; the characters after it are read one
 # code point at a time (below), because only the character data says whether the
@@ -97,50 +107,76 @@ def terminal_columns(text: str) -> int:
     return 2 if unicodedata.east_asian_width(base) in ("W", "F") else 1
 
 
-def joins(previous: str, current: str) -> bool:
-    """Whether `current` extends the cluster `previous` contains.
+class TerminalModel:
+    """UAX #29's grapheme-cluster rules, as the terminal renderer applies them.
 
-    Besides marks, variation selectors, joiners and modifiers, GB12/GB13 join a
-    regional indicator when an odd number of regional indicators precedes it.
-    The parity condition matters: four indicators are two flags, not one
-    four-code-point cell.
+    The class sets are the ones `tools/gen_terminal_grapheme_tables.py`
+    derived from Node's segmenter and generated the renderer's tables from; the
+    verifier asks the generator for them through `class_sets`, so the model and
+    the tables share one derivation. The rule order is UAX #29's own: the
+    break-after classes (GB4/GB5/GB6) are tested first, then the regional
+    indicator parity (GB12/GB13), then the joins (GB7-GB11, GB9).
     """
-    if not current:
+
+    def __init__(self, sets):
+        self.ext = sets["ext"]
+        # The emoji pictographs that join after a ZWJ (GB10): in the ZWJ-follow
+        # table but not in Extend.
+        self.extpict = sets["zwj_follow"] - sets["ext"]
+        self.control = sets["control"]
+        self.prepend = sets["prepend"]
+        self.hangul = sets["hangul"]
+
+    def joins(self, cluster_text: str, current: str, previous_is_glued_zwj: bool) -> bool:
+        """Whether `current` extends the cluster `cluster_text` contains.
+
+        Besides the classes above, GB12/GB13 join a regional indicator when an
+        odd number of regional indicators precedes it. The parity condition
+        matters: four indicators are two flags, not one four-code-point cell.
+        """
+        if not current:
+            return False
+        previous = ord(cluster_text[-1])
+        cp = ord(current[0])
+        if previous in self.control:
+            return False  # GB4/GB5/GB6: a Control breaks after itself
+        if cp in self.control:
+            return False  # GB5/GB6: a Control breaks before itself
+        if is_regional_indicator(current):
+            preceding = 0
+            for character in reversed(cluster_text):
+                if not is_regional_indicator(character):
+                    break
+                preceding += 1
+            return preceding % 2 == 1
+        if cp in self.ext:
+            return True  # GB7, and GB8 for the joiner itself
+        if previous == 0x200D and previous_is_glued_zwj and cp in self.extpict:
+            return True  # GB10: an ExtPict after a joiner glued to an ExtPict
+        if previous in self.hangul and cp in self.hangul:
+            if (self.hangul[previous], self.hangul[cp]) in gcb.HANGUL_JOIN:
+                return True  # GB11
+        if previous in self.prepend:
+            return True  # GB9: a Prepend never breaks before what follows
         return False
-    cp = ord(current[0])
-    if is_regional_indicator(current):
-        preceding = 0
-        for character in reversed(previous):
-            if not is_regional_indicator(character):
-                break
-            preceding += 1
-        return preceding % 2 == 1
-    if previous.endswith("\u200d"):
-        return True
-    if cp in (0xFE0E, 0xFE0F, 0x200D):
-        return True
-    if 0x1F3FB <= cp <= 0x1F3FF:
-        return True
-    if unicodedata.combining(current) != 0:
-        return True
-    if unicodedata.category(current) in ("Mn", "Me"):
-        return True
-    return False
 
 
-def read_cluster(row: bytes, pos: int):
+def read_cluster(row: bytes, pos: int, model: TerminalModel):
     """One cell's text from `row` at `pos`, as (text, next position)."""
     text, pos = read_codepoint(row, pos)
+    # Whether the last code point read is a zero-width joiner glued to a
+    # preceding ExtPict: the state GB10 needs, tracked as the cluster grows.
+    previous_is_glued_zwj = False
     while pos < len(row) and row[pos] != 0x1B and row[pos] != 0x0A:
         nxt, after = read_codepoint(row, pos)
-        if not joins(text, nxt):
+        if not model.joins(text, nxt, previous_is_glued_zwj):
             break
         text += nxt
         pos = after
         if nxt == "\u200d":
-            nxt2, after2 = read_codepoint(row, pos)
-            text += nxt2
-            pos = after2
+            previous_is_glued_zwj = ord(text[-2]) in model.extpict
+        else:
+            previous_is_glued_zwj = False
     return text, pos
 
 
@@ -154,7 +190,7 @@ YELLOW = (255, 255, 0)
 FOCUS = (245, 158, 11)
 
 
-def decode(stream: bytes, width: int, height: int):
+def decode(stream: bytes, width: int, height: int, model: TerminalModel):
     rows = stream.split(b"\x1b[0m\n")
     if len(rows) != height + 1 or rows[-1] != b"\x1b[0m":
         raise ValueError("wrong number of rows or missing final reset")
@@ -170,7 +206,7 @@ def decode(stream: bytes, width: int, height: int):
             bg = tuple(map(int, m.group(4, 5, 6)))
             bold = bool(m.group(7))
             pos = m.end()
-            text, pos = read_cluster(row, pos)
+            text, pos = read_cluster(row, pos, model)
             if bold:
                 if row[pos:pos + 5] != b"\x1b[22m":
                     raise ValueError("bold sequence was not closed")
@@ -367,18 +403,68 @@ def unicode_expectations():
     for x, ch in enumerate(["A", "\ufffd", "B", "\ufffd", "\ufffd"]):
         write(g, x, 0, ch=ch, fg=black)
     tests["unicode_malformed"] = g
+
+    g = [[(" ", DEFAULT, (30, 30, 30), False) for _ in range(5)] for _ in range(4)]
+    # A ZWJ emoji sequence is one grapheme cluster (GB8 joins the joiner to
+    # what precedes it, GB10 lets each ExtPict follow a joiner glued to an
+    # ExtPict) and takes two columns, like the pictograph that starts it.
+    write(g, 0, 0, ch="\U0001F468\u200d\U0001F469\u200d\U0001F467", fg=black)
+    write(g, 1, 0, ch=" ", fg=black)
+    tests["unicode_zwj_family"] = g
+
+    g = blank(dark=True)
+    # A ZWJ joins what precedes it, but a plain letter after the joiner is a
+    # new cell: GB10 lets only an ExtPict follow a joiner, and a ZWJ before a
+    # plain letter is two clusters in every engine.
+    write(g, 0, 0, ch="a\u200d", fg=black)
+    write(g, 1, 0, ch="b", fg=black)
+    tests["unicode_zwj_letter"] = g
+
+    g = [[(" ", DEFAULT, (30, 30, 30), False) for _ in range(5)] for _ in range(4)]
+    # GB11: L V T join into one cluster, T L does not. The Hangul jamo are
+    # wide, so each cluster occupies two columns.
+    write(g, 0, 0, ch="\u1100\u1161\u11A8", fg=black)
+    write(g, 1, 0, ch=" ", fg=black)
+    write(g, 2, 0, ch="\u1100", fg=black)
+    write(g, 3, 0, ch=" ", fg=black)
+    tests["unicode_hangul"] = g
+
+    g = blank(dark=True)
+    # GB9: a Prepend never breaks before what follows, so U+0600 joins the B
+    # that comes after it, while the A before it is a separate cell.
+    write(g, 0, 0, ch="a", fg=black)
+    write(g, 1, 0, ch="\u0600b", fg=black)
+    tests["unicode_prepend"] = g
+
+    g = blank(dark=True)
+    # U+2060 is a Control (GB6): it breaks the cluster before and after
+    # itself. Being a mark it takes no column of its own, so at the start of
+    # the row it is its own cell with its own character.
+    write(g, 0, 0, ch="\u2060", fg=black)
+    write(g, 1, 0, ch="a", fg=black)
+    write(g, 2, 0, ch="b", fg=black)
+    tests["unicode_control_cf"] = g
+
+    g = [[(" ", DEFAULT, (30, 30, 30), False) for _ in range(4)] for _ in range(4)]
+    # U+00B1 is East_Asian_Width ambiguous: one column, like the default, and
+    # now listed in the width table as the ambiguous class. 日 beside it is
+    # wide and takes two.
+    write(g, 0, 0, ch="±", fg=black)
+    write(g, 1, 0, ch="日", fg=black)
+    write(g, 2, 0, ch=" ", fg=black)
+    tests["unicode_ambiguous"] = g
     return tests
 
 
-def self_test():
+def self_test(model: TerminalModel):
     valid = (b"\x1b[38;2;220;220;220m\x1b[48;2;255;255;255m "
              b"\x1b[0m\n\x1b[0m")
-    got = decode(valid, 1, 1)
+    got = decode(valid, 1, 1, model)
     assert got == [[(" ", DEFAULT, WHITE, False)]]
     assert got != [[("X", DEFAULT, WHITE, False)]]
     for broken in (valid[:-1], valid.replace(b"220m", b"oops", 1), valid.replace(b"\x1b[0m\n", b"\n")):
         try:
-            decode(broken, 1, 1)
+            decode(broken, 1, 1, model)
         except ValueError:
             pass
         else:
@@ -389,12 +475,15 @@ def self_test():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default="src/render/TerminalRenderer.cpp")
+    parser.add_argument("--node", default="node",
+                        help="the Node.js binary the UAX #29 class sets are probed from")
     parser.add_argument("--self-test", action="store_true", help="test only the ANSI decoder")
     parser.add_argument("--include-dir", action="append", default=[],
                         help="an extra include directory in front of include/, for measuring a "
                              "pre-fix renderer whose header has a different cell structure")
     args = parser.parse_args()
-    self_test()
+    model = TerminalModel(gcb.class_sets(args.node))
+    self_test(model)
     if args.self_test:
         return 0
     source = Path(args.source)
@@ -408,9 +497,10 @@ def main():
             "-I", str(ROOT / "include"),
             str(ROOT / "tools/conformance/terminal_clipping_fixture.cpp"), str(source),
             # The renderer reads its column widths from a generated table and
-            # its combining classes from the Unicode tables, so a check that
-            # compiles the renderer has to compile those too or the link fails.
+            # its grapheme-cluster classes from another, so a check that
+            # compiles the renderer has to compile both or the link fails.
             str(ROOT / "src/render/TerminalWidthTables.cpp"),
+            str(ROOT / "src/render/TerminalGraphemeTables.cpp"),
             "-o", str(executable),
         ]
         subprocess.run(command, check=True, cwd=ROOT)
@@ -425,9 +515,10 @@ def main():
                 continue
             try:
                 widths = {"empty_viewport": 0, "unicode_latin": 11,
-                          "unicode_flags": 7, "unicode_flag_run": 3}
+                          "unicode_flags": 7, "unicode_flag_run": 3,
+                          "unicode_ambiguous": 4}
                 actual = decode(proc.stdout, widths.get(name, 5),
-                                0 if name == "empty_viewport" else 4)
+                                0 if name == "empty_viewport" else 4, model)
             except (ValueError, UnicodeDecodeError) as exc:
                 print(f"FAIL {name}: {exc}")
                 failures += 1

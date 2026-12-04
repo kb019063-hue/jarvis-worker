@@ -83,6 +83,44 @@ std::vector<std::string> reflected_own_keys(const JsValue& object, bool include_
     return object.own_keys(include_non_enumerable);
 }
 
+/// §20.1.2.10 `EnumerableOwnProperties(O, kind)`: the own *enumerable*
+/// properties, descriptor by descriptor, **as each key is reached**.
+///
+/// This is deliberately not `reflected_own_keys(object, false)` followed by a
+/// read of each key, which is what `Object.values`/`Object.entries` did. §7.3.24
+/// runs `[[GetOwnProperty]]` on each key of the `[[OwnPropertyKeys]]` list one
+/// at a time, and reading one of them can run a getter that changes the rest of
+/// the list — delete a later key, make it non-enumerable, or shrink an array out
+/// from under it. The list is a snapshot; the *answers* are not.
+///
+/// So a getter on `b` that does `delete this.c` must leave `c` out of
+/// `Object.entries({a, get b, c})`, and one that makes `c` non-enumerable must
+/// leave it out too, while a getter that makes `c` non-configurable but still
+/// enumerable must leave it in (the spec tests the descriptor and then reads).
+/// A key whose descriptor is gone is skipped rather than read as `undefined`,
+/// which is where `[["c", null]]` came from.
+///
+/// The pair is the key and its value. Symbol keys are not part of the pair list
+/// (§7.3.24 answers string keys only, which is why `Object.values({[s]: 2})` is
+/// `[]`).
+JsValue descriptor_for(const JsValue& object, const std::string& key);
+std::vector<std::pair<std::string, JsValue>> enumerable_own_properties(const JsValue& object) {
+    std::vector<std::pair<std::string, JsValue>> pairs;
+    for (const auto& key : reflected_own_keys(object, true)) {
+        // A symbol key can be in `own_keys` for a caller that asked for every
+        // key; `EnumerableOwnProperties` reports strings only.
+        JsValue symbol;
+        if (js_symbol_from_key(key, symbol)) continue;
+        // The descriptor, now, not when the list was taken.
+        const JsValue descriptor = descriptor_for(object, key);
+        if (descriptor.is_undefined()) continue;
+        const JsValue enumerable = descriptor.get_property("enumerable");
+        if (enumerable.type != JsType::Boolean || !enumerable.bool_val) continue;
+        pairs.emplace_back(key, object.get_property(key));
+    }
+    return pairs;
+}
+
 /// The own keys `[[OwnPropertyKeys]]` reports for `object`: the string keys in
 /// `own_keys`' order (indices ascending, then creation order), and after every
 /// one of them the symbols, in the order they were made.
@@ -1211,14 +1249,13 @@ std::string object_tag(const JsValue& value) {
         }
         if (cell->is_array) return "Array";
     }
-    // §20.1.3.6 step 16's builtinTag for a typed array is its
-    // [[TypedArrayName]], and Node v22.22.3 has it the same way: a tag on the
-    // view or on `%TypedArray%.prototype` — its own accessor answers undefined,
-    // but a script may replace that entry — names the view, and with no tag
-    // anywhere above it the slot does. Asking the slot *before* the tag would
-    // take a brand a script can still install away from it; asking it here
-    // gives a view its name in every case but the one a script has overridden.
-    if (const char* typed_array_name = js_typed_array_name(value)) return typed_array_name;
+    // A typed array's name is its @@toStringTag, the accessor on
+    // %TypedArray%.prototype (§23.2.3.38), and nothing else. §20.1.3.6's
+    // builtinTag for a view is "Object": a view is not on the list of
+    // objects with an internal slot that names a builtinTag. So with the
+    // accessor deleted, a view answers "[object Object]", which is what
+    // Node v22.22.3 answers (measured in Phase 711). The engine used to ask
+    // the slot here as a fallback and kept naming the view, which is wrong.
     return "Object";
 }
 
@@ -1307,9 +1344,14 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         throw_data_clone(value.to_string().c_str());
     }
     if (!value.is_object_like()) return value;
-    if (value.is_function() || value.dom_node_value()) {
-        throw_data_clone(value.is_function() ? "a function" : "a host object");
+    if (value.is_function()) {
+        // V8's clone refusal names the function's source description, not a
+        // generic kind. JsValue::to_string() preserves the parser's source
+        // range for script functions without changing Function#toString.
+        const std::string description = value.to_string();
+        throw_data_clone(description.empty() ? "a function" : description.c_str());
     }
+    if (value.dom_node_value()) throw_data_clone("a host object");
     auto it = state.seen.find(value.identity());
     if (it != state.seen.end()) return it->second;
 
@@ -1715,15 +1757,15 @@ void install_object_builtins(JsIntrinsics& realm) {
         const JsValue& object = js_arg(args, 0);
         if (object.is_nullish()) js_throw_type_error("Cannot convert undefined or null to object");
         std::vector<JsValue> values;
-        for (const auto& key : reflected_own_keys(object, false)) values.push_back(object.get_property(key));
+        for (const auto& item : enumerable_own_properties(object)) values.push_back(item.second);
         return JsValue::make_array(values);
     });
     js_define_method(object_ctor, "entries", 1, [](Args args) {
         const JsValue& object = js_arg(args, 0);
         if (object.is_nullish()) js_throw_type_error("Cannot convert undefined or null to object");
         std::vector<JsValue> entries;
-        for (const auto& key : reflected_own_keys(object, false)) {
-            entries.push_back(JsValue::make_array({JsValue::make_string(key), object.get_property(key)}));
+        for (const auto& item : enumerable_own_properties(object)) {
+            entries.push_back(JsValue::make_array({JsValue::make_string(item.first), item.second}));
         }
         return JsValue::make_array(entries);
     });
@@ -1930,10 +1972,26 @@ void install_object_builtins(JsIntrinsics& realm) {
         return result;
     });
     js_define_method(object_ctor, "fromEntries", 1, [](Args args) {
+        // §24.1.1.2 is AddEntriesFromIterable (§7.3.14) over a
+        // CreateDataPropertyOnObject adder, and that is two rules the engine
+        // used to break here. The entry is read in the order the standard
+        // names — `Get(entry, "0")`, then `ToPropertyKey`, then
+        // `Get(entry, "1")` — which a single call could not keep, because a
+        // C++ argument list is evaluated from the right; and the pair lands
+        // through `CreateDataProperty` (`js_create_data_property`), not
+        // `[[Set]]`: a setter a script put on `Object.prototype` is neither
+        // run nor consulted, where `set_property` walked the chain and ran it.
         JsValue result = JsValue::make_object();
         js_iterate(js_arg(args, 0), [&](const JsValue& entry) {
             if (!entry.is_object_like()) js_throw_type_error("Iterator value is not an entry object");
-            result.set_property(js_to_property_key(entry.get_property("0")), entry.get_property("1"));
+            const JsValue key = entry.get_property("0");
+            const JsValue value = entry.get_property("1");
+            // `adder` receives the *value* of "0"; `ToPropertyKey` runs inside
+            // `CreateDataPropertyOnObject`, after "1" has been read. That is
+            // the order §7.3.14 names and the one test262's
+            // `evaluation-order.js` compares: get "0", get "1", then the
+            // conversion, whose own effects therefore happen last.
+            (void)js_create_data_property(result, js_to_property_key(key), value);
             return true;
         });
         return result;
@@ -2372,9 +2430,22 @@ void install_error_builtins(JsIntrinsics& realm) {
         const char* name = kErrorNames[i];
 
         // Callable with or without `new`, as the built-in error types are.
+        //
+        // §19.5.1.1 and §19.5.6.1.1 define `message` **only** when the
+        // argument is not undefined, so `new Error()` and `Error()` have no own
+        // `message` at all — `hasOwnProperty('message')` is false and
+        // `.message` is whatever the prototype chain answers, which for a
+        // subclass whose prototype carries one is that value and not "".
+        // `js_make_error` installs the property (an error the engine throws
+        // needs one, since it has no script-visible argument), so the
+        // constructor asks for a bare error and defines it itself.
         JsValue ctor = js_make_native(name, 1, [kind](Args args) {
             const JsValue& message = js_arg(args, 0);
-            JsValue error = js_make_error(kind, message.is_undefined() ? std::string() : js_to_string(message));
+            JsValue error = js_make_bare_error(kind);
+            if (!message.is_undefined()) {
+                error.define_property("message", JsValue::make_string(js_to_string(message)),
+                                      PropertyMap::Hidden);
+            }
             const JsValue& options = js_arg(args, 1);
             if (options.is_object_like() && options.has_property("cause")) {
                 error.define_property("cause", options.get_property("cause"), PropertyMap::Hidden);

@@ -209,6 +209,13 @@ inline Vec3 hsl_to_srgb(double h_deg, double s_pct, double l_pct) {
     return {f(0.0), f(8.0), f(4.0)};
 }
 
+inline bool srgb_in_gamut(const Vec3& rgb) {
+    for (int i = 0; i < 3; ++i) {
+        if (!(rgb[i] >= -1e-6 && rgb[i] <= 1.0 + 1e-6)) return false;
+    }
+    return true;
+}
+
 inline Vec3 srgb_to_hsl(const Vec3& rgb, bool& hue_powerless) {
     const double r = rgb[0], g = rgb[1], b = rgb[2];
     const double mx = std::max({r, g, b});
@@ -1371,6 +1378,45 @@ bool parse_rgb_func(std::string_view args, CssColor& out, const ColorResolveCont
     return true;
 }
 
+// CSS Color 4 §7.1: "For historical reasons, if the saturation is less than
+// 0% it is clamped to 0% at parsed-value time, before being converted to an
+// sRGB color." Nothing else is clamped: a saturation above 100% and a
+// lightness outside [0, 100] convert as written, and the sRGB colour they
+// make can be outside the gamut. A component that is not a finite number has
+// no such reading, and keeps the clamped one it had, so no NaN is painted.
+inline double hsl_saturation(double v) {
+    if (!std::isfinite(v)) return clamp_channel(v, 0.0, 100.0);
+    return clamp_min(v, 0.0);
+}
+
+inline double hsl_lightness(double v) {
+    if (!std::isfinite(v)) return clamp_channel(v, 0.0, 100.0);
+    return v;
+}
+
+// An absolute hsl() is a legacy sRGB colour while its conversion is inside the
+// gamut. One that converts outside it is the colour `color(srgb ...)` spells
+// with the same three numbers, and is kept as that colour: the legacy rgb()
+// form cannot hold a component outside [0, 1], so it is painted (gamut
+// mapped, not clipped) and serialized exactly as the color() spelling is.
+bool store_absolute_hsl(double h, double s, double l, double alpha, CssColor& out) {
+    const Vec3 rgb = hsl_to_srgb(h, s, l);
+    out = CssColor{};
+    out.alpha = alpha;
+    if (srgb_in_gamut(rgb)) {
+        out.space = ColorSpace::Hsl;
+        out.legacy_srgb = true;
+        out.c[0] = h;
+        out.c[1] = s;
+        out.c[2] = l;
+        return true;
+    }
+    out.space = ColorSpace::Srgb;
+    out.legacy_srgb = false;
+    for (int i = 0; i < 3; ++i) out.c[i] = rgb[i];
+    return true;
+}
+
 bool parse_hsl_func(std::string_view args, CssColor& out, const ColorResolveContext& ctx, int depth) {
     if (has_top_level_comma(args)) {
         // Legacy comma-separated syntax: hsl(H, S%, L% [, A])
@@ -1389,16 +1435,9 @@ bool parse_hsl_func(std::string_view args, CssColor& out, const ColorResolveCont
             alpha = clamp_channel(pa.value, 0.0, 1.0);
         }
         const double h = normalize_hue(sanitize_nan_to_zero(ph.value));
-        const double s = clamp_channel(ps.value, 0.0, 100.0);
-        const double l = clamp_channel(pl.value, 0.0, 100.0);
-        out = CssColor{};
-        out.space = ColorSpace::Hsl;
-        out.legacy_srgb = true;
-        out.c[0] = h;
-        out.c[1] = s;
-        out.c[2] = l;
-        out.alpha = alpha;
-        return true;
+        const double s = hsl_saturation(ps.value);
+        const double l = hsl_lightness(pl.value);
+        return store_absolute_hsl(h, s, l, alpha, out);
     }
 
     // Modern space-separated syntax or relative `hsl(from <origin> h s l [/ a])`
@@ -1441,14 +1480,18 @@ bool parse_hsl_func(std::string_view args, CssColor& out, const ColorResolveCont
     }
 
     const double h = ph.is_none ? 0.0 : normalize_hue(sanitize_nan_to_zero(ph.value));
-    const double s = ps.is_none ? 0.0 : (is_relative ? clamp_min(ps.value, 0.0) : clamp_channel(ps.value, 0.0, 100.0));
-    const double l = pl.is_none ? 0.0 : (is_relative ? sanitize_nan_to_zero(pl.value) : clamp_channel(pl.value, 0.0, 100.0));
+    // A relative colour's channels are the origin's, already read; an absolute
+    // one is clamped only where §7.1 says so.
+    const double s = ps.is_none ? 0.0 : (is_relative ? clamp_min(ps.value, 0.0) : hsl_saturation(ps.value));
+    const double l = pl.is_none ? 0.0 : (is_relative ? sanitize_nan_to_zero(pl.value) : hsl_lightness(pl.value));
     const bool has_any_none = ph.is_none || ps.is_none || pl.is_none || alpha_missing;
 
-    if (!is_relative || has_any_none) {
+    if (has_any_none) {
+        // A missing component keeps the colour in HSL and out of the legacy
+        // sRGB set, so it serializes as it was written.
         out = CssColor{};
         out.space = ColorSpace::Hsl;
-        out.legacy_srgb = !is_relative && !has_any_none;
+        out.legacy_srgb = false;
         out.c[0] = h;
         out.c[1] = s;
         out.c[2] = l;
@@ -1459,6 +1502,8 @@ bool parse_hsl_func(std::string_view args, CssColor& out, const ColorResolveCont
         out.alpha_missing = alpha_missing;
         return true;
     }
+
+    if (!is_relative) return store_absolute_hsl(h, s, l, alpha, out);
 
     const Vec3 rgb = hsl_to_srgb(h, s, l);
 

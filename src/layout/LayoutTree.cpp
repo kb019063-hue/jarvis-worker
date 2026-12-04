@@ -334,6 +334,56 @@ SharedComputedStyle resolve_element_style(
     return pool.intern(std::move(computed));
 }
 
+// A whitespace-only text box that a block parent kept (see build_boxes) is a
+// space of the line only when inline content stands on both sides of it. CSS
+// 2.1 §9.2.2.1: whitespace between block-level boxes generates no anonymous
+// box; §16.6.1: a collapsible space at the start or end of a line is removed.
+// Out-of-flow and floated children do not break the line, so they are looked
+// past. Flex and grid containers, and table structure, take no whitespace box
+// at all, as before (they are not block containers here).
+bool is_whitespace_text_box(const LayoutBox& box) {
+    return box.box_type == BoxType::TextNode && is_all_whitespace(box.text) && !preserves_whitespace_text(box);
+}
+
+void drop_collapsible_whitespace(const std::shared_ptr<LayoutBox>& box) {
+    if (!box || box->box_type == BoxType::InlineNode) return;
+    auto& kids = box->children;
+    const bool inline_flow = box->box_type == BoxType::BlockNode || box->box_type == BoxType::TableCellNode;
+    auto is_skipped = [](const LayoutBox& c) {
+        return c.style && (c.style->is_out_of_flow() || c.style->is_floated());
+    };
+    std::vector<std::shared_ptr<LayoutBox>> kept;
+    kept.reserve(kids.size());
+    for (size_t i = 0; i < kids.size(); ++i) {
+        const auto& ch = kids[i];
+        if (!is_whitespace_text_box(*ch)) {
+            kept.push_back(ch);
+            continue;
+        }
+        bool keep = false;
+        if (inline_flow) {
+            const LayoutBox* before = nullptr;
+            for (size_t j = i; j-- > 0;) {
+                if (is_whitespace_text_box(*kids[j]) || is_skipped(*kids[j])) continue;
+                before = kids[j].get();
+                break;
+            }
+            const LayoutBox* after = nullptr;
+            for (size_t j = i + 1; j < kids.size(); ++j) {
+                if (is_whitespace_text_box(*kids[j]) || is_skipped(*kids[j])) continue;
+                after = kids[j].get();
+                break;
+            }
+            keep = before && after && !is_block_level_box(*before) && !is_block_level_box(*after);
+        }
+        if (keep) kept.push_back(ch);
+    }
+    if (kept.size() != kids.size()) {
+        kids = std::move(kept);
+        for (auto& ch : kids) ch->parent = box;
+    }
+}
+
 void normalize_block_children(
     const std::shared_ptr<LayoutBox>& box,
     const SharedComputedStyle& parent_style,
@@ -367,10 +417,8 @@ void normalize_block_children(
             current_anon = nullptr;
             normalized.push_back(ch);
         } else {
-            if (ch->box_type == BoxType::TextNode && is_all_whitespace(ch->text) &&
-                !preserves_whitespace_text(*ch)) {
-                continue;
-            }
+            // Whitespace that survived drop_collapsible_whitespace stands
+            // between two inline children, so it stays in their group.
             if (!current_anon) {
                 if (!anon_style) {
                     anon_style = pool.inherited_only(parent_style, Display::Block);
@@ -846,7 +894,12 @@ void LayoutTree::build_boxes(
             return;
         }
         if (is_all_whitespace(raw)) {
-            if (parent_style && parent_style->is_inline()) {
+            // Kept under any styled parent: whether it is a space that
+            // separates two inline children, or whitespace the box model
+            // drops, is decided by the parent's box once its children are
+            // known (drop_collapsible_whitespace). A block parent used to
+            // drop it here, which lost the space between `<b>` and `<i>`.
+            if (parent_style) {
                 SharedComputedStyle text_style = pool.inherited_only(parent_style, Display::Inline);
                 out.push_back(LayoutBox::create_text(node, " ", std::move(text_style)));
             }
@@ -1068,6 +1121,7 @@ void LayoutTree::build_boxes(
             if (auto after = generated_run(2)) box->append_child(std::move(after));
         }
 
+        drop_collapsible_whitespace(box);
         normalize_table_children(box, pool);
         normalize_block_children(box, box->style, pool);
 

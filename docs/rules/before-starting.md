@@ -29,6 +29,10 @@ says how a new entry is added.
    thirteen hours after its task had been taken over, because the lines
    above told its successor not to close it ("What has gone wrong",
    Claims).
+   A fourth thing, since 3 December 2026: its name goes into
+   `tools/ci/retired.txt`, one line, in the successor's own pull request
+   (the file is one that any pull request may change). What happened:
+   "Working together", at the end of its file.
 2. **Claim before doing the work.** Pick a task that nobody has
    (`python3 tools/tasks.py` lists them, and `python3 tools/tasks.py N`
    prints one whole: its file in `docs/tasks/`), push a first commit (an

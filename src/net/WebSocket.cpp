@@ -82,6 +82,7 @@ struct WsOpenSslApi {
     using SSL_METHOD = void;
     using SSL_CTX = void;
     using SSL = void;
+    using BIO = void;
     using X509_VERIFY_PARAM = void;
 
     void* ssl_handle{nullptr};
@@ -104,6 +105,13 @@ struct WsOpenSslApi {
     int (*X509_VERIFY_PARAM_set1_ip_asc_fn)(X509_VERIFY_PARAM*, const char*) = nullptr;
     int (*X509_VERIFY_PARAM_set_flags_fn)(X509_VERIFY_PARAM*, unsigned long) = nullptr;
     int (*SSL_connect_fn)(SSL*) = nullptr;
+    void (*SSL_set_bio_fn)(SSL*, BIO*, BIO*) = nullptr;
+    const BIO* (*BIO_s_mem_fn)() = nullptr;
+    BIO* (*BIO_new_fn)(const BIO*) = nullptr;
+    int (*BIO_read_fn)(BIO*, void*, int) = nullptr;
+    int (*BIO_write_fn)(BIO*, const void*, int) = nullptr;
+    long (*BIO_ctrl_pending_fn)(BIO*) = nullptr;
+    int (*BIO_free_fn)(BIO*) = nullptr;
     int (*SSL_read_fn)(SSL*, void*, int) = nullptr;
     int (*SSL_write_fn)(SSL*, const void*, int) = nullptr;
     int (*SSL_pending_fn)(const SSL*) = nullptr;
@@ -168,6 +176,13 @@ struct WsOpenSslApi {
                 load_ssl(out->X509_VERIFY_PARAM_set1_ip_asc_fn, "X509_VERIFY_PARAM_set1_ip_asc") &&
                 load_ssl(out->X509_VERIFY_PARAM_set_flags_fn, "X509_VERIFY_PARAM_set_flags") &&
                 load_ssl(out->SSL_connect_fn, "SSL_connect") &&
+                load_ssl(out->SSL_set_bio_fn, "SSL_set_bio") &&
+                load_ssl(out->BIO_s_mem_fn, "BIO_s_mem") &&
+                load_ssl(out->BIO_new_fn, "BIO_new") &&
+                load_ssl(out->BIO_read_fn, "BIO_read") &&
+                load_ssl(out->BIO_write_fn, "BIO_write") &&
+                load_ssl(out->BIO_ctrl_pending_fn, "BIO_ctrl_pending") &&
+                load_ssl(out->BIO_free_fn, "BIO_free") &&
                 load_ssl(out->SSL_read_fn, "SSL_read") &&
                 load_ssl(out->SSL_write_fn, "SSL_write") &&
                 load_ssl(out->SSL_shutdown_fn, "SSL_shutdown") &&
@@ -645,9 +660,347 @@ int poll_sock_or_wake(int sock,
     return -1;
 }
 
+bool configure_ws_tls(const WsOpenSslApi& api,
+                      std::string_view peer_host,
+                      std::string_view ca_bundle,
+                      int sock,
+                      WsOpenSslApi::BIO* rbio,
+                      WsOpenSslApi::BIO* wbio,
+                      WsOpenSslApi::SSL_CTX*& ctx_out,
+                      WsOpenSslApi::SSL*& ssl_out,
+                      std::string& error) {
+    if (!api.available) {
+        error = "TLS library (libssl.so.3) is unavailable on this host";
+        return false;
+    }
+    ctx_out = api.SSL_CTX_new_fn(api.TLS_client_method_fn());
+    if (!ctx_out) {
+        error = "Failed to initialize TLS context";
+        return false;
+    }
+    if (api.SSL_CTX_ctrl_fn) {
+        // SSL_CTRL_SET_MIN_PROTO_VERSION = 123, TLS1_2_VERSION = 0x0303.
+        (void)api.SSL_CTX_ctrl_fn(ctx_out, 123, 0x0303, nullptr);
+    }
+    if (!ca_bundle.empty()) {
+        const std::string path(ca_bundle);
+        if (api.SSL_CTX_load_verify_locations_fn(ctx_out, path.c_str(), nullptr) != 1) {
+            error = "Failed to load configured TLS CA bundle";
+            return false;
+        }
+    } else {
+        (void)api.SSL_CTX_set_default_verify_paths_fn(ctx_out);
+    }
+    api.SSL_CTX_set_verify_fn(ctx_out, 1, nullptr); // SSL_VERIFY_PEER
+    ssl_out = api.SSL_new_fn(ctx_out);
+    if (!ssl_out) {
+        error = "Failed to create TLS session";
+        return false;
+    }
+    if (sock >= 0) {
+        if (api.SSL_set_fd_fn(ssl_out, sock) != 1) {
+            error = "Failed to attach TLS session to socket";
+            return false;
+        }
+    } else {
+        api.SSL_set_bio_fn(ssl_out, rbio, wbio);
+    }
+
+    constexpr unsigned long kPartialChain = 0x80000UL;
+    auto* verify_param = api.SSL_get0_param_fn(ssl_out);
+    if (!verify_param || api.X509_VERIFY_PARAM_set_flags_fn(verify_param, kPartialChain) != 1) {
+        error = "Failed to configure TLS certificate verification";
+        return false;
+    }
+    const std::string host(peer_host);
+    if (is_ip_literal(host)) {
+        auto* param = api.SSL_get0_param_fn(ssl_out);
+        if (!param || api.X509_VERIFY_PARAM_set1_ip_asc_fn(param, host.c_str()) != 1) {
+            error = "Failed to configure TLS IP SAN check";
+            return false;
+        }
+    } else {
+        // SSL_CTRL_SET_TLSEXT_HOSTNAME = 55, TLSEXT_NAMETYPE_host_name = 0.
+        (void)api.SSL_ctrl_fn(ssl_out, 55, 0, const_cast<char*>(host.c_str()));
+        if (api.SSL_set1_host_fn(ssl_out, host.c_str()) != 1) {
+            error = "Failed to configure TLS hostname check";
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string ws_tls_verify_error(const WsOpenSslApi& api, WsOpenSslApi::SSL* ssl,
+                                std::string_view peer_host) {
+    const long verify_code = api.SSL_get_verify_result_fn(ssl);
+    if (verify_code != 0) {
+        std::string message = "TLS certificate verification failed (code " +
+                              std::to_string(verify_code);
+        if (api.X509_verify_cert_error_string_fn) {
+            message += ", ";
+            message += api.X509_verify_cert_error_string_fn(verify_code);
+        }
+        message += ") for " + std::string(peer_host);
+        return message;
+    }
+    return "TLS handshake failed for a reason other than a certificate for " +
+           std::string(peer_host);
+}
+
+bool handshake_ws_tls_socket(const WsOpenSslApi& api,
+                             WsOpenSslApi::SSL* ssl,
+                             int sock,
+                             int wake_rd,
+                             const std::atomic<bool>& stop_requested,
+                             std::string_view peer_host,
+                             std::string& error) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(kHandshakeTimeoutMs);
+    while (!stop_requested.load(std::memory_order_acquire)) {
+        const int rc = api.SSL_connect_fn(ssl);
+        if (rc == 1) {
+            if (api.SSL_get_verify_result_fn(ssl) == 0) return true;
+            error = ws_tls_verify_error(api, ssl, peer_host);
+            return false;
+        }
+        const int ssl_error = api.SSL_get_error_fn(ssl, rc);
+        if (ssl_error == 2 || ssl_error == 3) {
+            const int ready = poll_sock_or_wake(sock, wake_rd, ssl_error == 3,
+                                                 deadline, stop_requested);
+            if (ready > 0) continue;
+            error = ready == 0 ? "TLS handshake timed out for " + std::string(peer_host)
+                               : "TLS handshake interrupted for " + std::string(peer_host);
+            return false;
+        }
+        error = ws_tls_verify_error(api, ssl, peer_host);
+        return false;
+    }
+    error = "TLS handshake interrupted for " + std::string(peer_host);
+    return false;
+}
+
+struct WsTlsBridge {
+    WsOpenSslApi::SSL* proxy_ssl{nullptr};
+    WsOpenSslApi::BIO* inner_rbio{nullptr};
+    WsOpenSslApi::BIO* inner_wbio{nullptr};
+    std::vector<char> ciphertext;
+    std::size_t ciphertext_offset{0};
+    short poll_events{POLLIN};
+    bool failed{false};
+    std::string error;
+
+    bool has_pending_ciphertext(const WsOpenSslApi& api) const {
+        return ciphertext_offset < ciphertext.size() ||
+               (inner_wbio && api.BIO_ctrl_pending_fn(inner_wbio) > 0);
+    }
+};
+
+int flush_ws_tls_bridge(const WsOpenSslApi& api, WsTlsBridge& bridge) {
+    if (!bridge.proxy_ssl || !bridge.inner_wbio) return -1;
+    for (;;) {
+        if (bridge.ciphertext_offset >= bridge.ciphertext.size()) {
+            bridge.ciphertext.clear();
+            bridge.ciphertext_offset = 0;
+            const long pending = api.BIO_ctrl_pending_fn(bridge.inner_wbio);
+            if (pending <= 0) {
+                bridge.poll_events = POLLIN;
+                return 1;
+            }
+            bridge.ciphertext.resize(static_cast<std::size_t>(std::min<long>(pending, 8192)));
+            const int count = api.BIO_read_fn(bridge.inner_wbio, bridge.ciphertext.data(),
+                                               static_cast<int>(bridge.ciphertext.size()));
+            if (count <= 0) {
+                bridge.failed = true;
+                bridge.error = "Failed to read nested TLS output";
+                return -1;
+            }
+            bridge.ciphertext.resize(static_cast<std::size_t>(count));
+        }
+        const int remaining = static_cast<int>(bridge.ciphertext.size() - bridge.ciphertext_offset);
+        const int written = api.SSL_write_fn(bridge.proxy_ssl,
+            bridge.ciphertext.data() + bridge.ciphertext_offset, remaining);
+        if (written > 0) {
+            bridge.ciphertext_offset += static_cast<std::size_t>(written);
+            continue;
+        }
+        const int ssl_error = api.SSL_get_error_fn(bridge.proxy_ssl, written);
+        if (ssl_error == 2 || ssl_error == 3) {
+            bridge.poll_events = ssl_error == 3 ? POLLOUT : POLLIN;
+            return 0;
+        }
+        bridge.failed = true;
+        bridge.error = "TLS write to HTTPS proxy failed";
+        return -1;
+    }
+}
+
+int feed_ws_tls_bridge(const WsOpenSslApi& api, WsTlsBridge& bridge) {
+    if (!bridge.proxy_ssl || !bridge.inner_rbio) return -1;
+    char buffer[8192];
+    const int count = api.SSL_read_fn(bridge.proxy_ssl, buffer, sizeof(buffer));
+    if (count > 0) {
+        const int written = api.BIO_write_fn(bridge.inner_rbio, buffer, count);
+        if (written != count) {
+            bridge.failed = true;
+            bridge.error = "Failed to feed nested TLS input";
+            return -1;
+        }
+        bridge.poll_events = POLLIN;
+        return 1;
+    }
+    const int ssl_error = api.SSL_get_error_fn(bridge.proxy_ssl, count);
+    if (ssl_error == 2 || ssl_error == 3) {
+        bridge.poll_events = ssl_error == 3 ? POLLOUT : POLLIN;
+        return 0;
+    }
+    bridge.failed = true;
+    bridge.error = "TLS read from HTTPS proxy failed";
+    return -1;
+}
+
+int wait_ws_tls_bridge(int sock, int wake_rd, short events,
+                       std::chrono::steady_clock::time_point deadline,
+                       const std::atomic<bool>& stop_requested) {
+    while (!stop_requested.load(std::memory_order_acquire)) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) return 0;
+        const int timeout_ms = static_cast<int>(std::min<int64_t>(500,
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count() + 1));
+        pollfd pfds[2]{};
+        nfds_t count = 1;
+        pfds[0].fd = sock;
+        pfds[0].events = events;
+        if (wake_rd >= 0) {
+            pfds[1].fd = wake_rd;
+            pfds[1].events = POLLIN;
+            count = 2;
+        }
+        const int rc = ::poll(pfds, count, timeout_ms);
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (rc == 0) continue;
+        if (count == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+            char drain[64];
+            while (::read(wake_rd, drain, sizeof(drain)) > 0) {}
+            if (stop_requested.load(std::memory_order_acquire)) return -1;
+        }
+        if (pfds[0].revents & (events | POLLERR | POLLHUP | POLLNVAL)) return 1;
+    }
+    return -1;
+}
+
+bool handshake_ws_tls_nested(const WsOpenSslApi& api,
+                             WsOpenSslApi::SSL* ssl,
+                             WsTlsBridge& bridge,
+                             int sock,
+                             int wake_rd,
+                             const std::atomic<bool>& stop_requested,
+                             std::string_view peer_host,
+                             std::string& error) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(kHandshakeTimeoutMs);
+    while (!stop_requested.load(std::memory_order_acquire)) {
+        const int rc = api.SSL_connect_fn(ssl);
+        if (rc == 1) {
+            if (api.SSL_get_verify_result_fn(ssl) != 0) {
+                error = ws_tls_verify_error(api, ssl, peer_host);
+                return false;
+            }
+            for (;;) {
+                const int flushed = flush_ws_tls_bridge(api, bridge);
+                if (flushed > 0) return true;
+                if (flushed < 0) {
+                    error = bridge.error;
+                    return false;
+                }
+                const int ready = wait_ws_tls_bridge(sock, wake_rd, bridge.poll_events,
+                                                     deadline, stop_requested);
+                if (ready > 0) continue;
+                error = ready == 0 ? "TLS tunnel handshake timed out for " + std::string(peer_host)
+                                   : "TLS tunnel handshake interrupted for " + std::string(peer_host);
+                return false;
+            }
+        }
+        const int ssl_error = api.SSL_get_error_fn(ssl, rc);
+        const int flushed = flush_ws_tls_bridge(api, bridge);
+        if (flushed < 0) {
+            error = bridge.error;
+            return false;
+        }
+        if (ssl_error == 2) {
+            const int fed = feed_ws_tls_bridge(api, bridge);
+            if (fed > 0) continue;
+            if (fed < 0) {
+                error = bridge.error;
+                return false;
+            }
+        } else if (ssl_error != 3) {
+            error = ws_tls_verify_error(api, ssl, peer_host);
+            return false;
+        }
+        if (flushed == 0 || ssl_error == 2) {
+            const int ready = wait_ws_tls_bridge(sock, wake_rd, bridge.poll_events,
+                                                 deadline, stop_requested);
+            if (ready > 0) continue;
+            error = ready == 0 ? "TLS tunnel handshake timed out for " + std::string(peer_host)
+                               : "TLS tunnel handshake interrupted for " + std::string(peer_host);
+            return false;
+        }
+    }
+    error = "TLS tunnel handshake interrupted for " + std::string(peer_host);
+    return false;
+}
+
+struct WsTlsIoResult {
+    int count{-1};
+    int ssl_error{0};
+    bool failed{false};
+};
+
+WsTlsIoResult nested_ws_tls_io(const WsOpenSslApi& api,
+                               WsTlsBridge& bridge,
+                               WsOpenSslApi::SSL* inner_ssl,
+                               void* buffer,
+                               int size,
+                               bool writing) {
+    auto* bytes = static_cast<unsigned char*>(buffer);
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const int flushed = flush_ws_tls_bridge(api, bridge);
+        if (flushed < 0) return {-1, 0, true};
+        if (flushed == 0) return {-1, 2, false};
+        const int count = writing
+            ? api.SSL_write_fn(inner_ssl, bytes, size)
+            : api.SSL_read_fn(inner_ssl, bytes, size);
+        if (count > 0) {
+            const int out_flushed = flush_ws_tls_bridge(api, bridge);
+            if (out_flushed < 0) return {-1, 0, true};
+            return {count, 0, false};
+        }
+        const int ssl_error = api.SSL_get_error_fn(inner_ssl, count);
+        if (ssl_error == 2) {
+            const int fed = feed_ws_tls_bridge(api, bridge);
+            if (fed > 0) continue;
+            if (fed < 0) return {-1, 0, true};
+            return {count, 2, false};
+        }
+        if (ssl_error == 3) {
+            const int out_flushed = flush_ws_tls_bridge(api, bridge);
+            if (out_flushed < 0) return {-1, 0, true};
+            if (out_flushed > 0) continue;
+            return {count, 3, false};
+        }
+        return {count, ssl_error, false};
+    }
+    bridge.poll_events = POLLIN;
+    return {-1, 2, false};
+}
+
 struct WebSocketProxy {
     bool enabled{false};
     bool invalid{false};
+    bool tls{false};
     std::string host;
     uint16_t port{0};
     std::string error;
@@ -772,7 +1125,8 @@ WebSocketProxy websocket_proxy_for(bool secure, const std::string& target_host, 
 
     out.enabled = true;
     Url parsed;
-    if (!Url::parse(raw_proxy, nullptr, parsed) || parsed.scheme != "http" ||
+    if (!Url::parse(raw_proxy, nullptr, parsed) ||
+        (parsed.scheme != "http" && parsed.scheme != "https") ||
         !parsed.has_host || parsed.host.empty() || parsed.port == 0 || parsed.port > 65535 ||
         raw_proxy.find('@') != std::string::npos || !parsed.username.empty() || !parsed.password.empty() ||
         parsed.has_query || parsed.has_fragment ||
@@ -786,7 +1140,9 @@ WebSocketProxy websocket_proxy_for(bool secure, const std::string& target_host, 
     if (out.host.size() >= 2 && out.host.front() == '[' && out.host.back() == ']') {
         out.host = out.host.substr(1, out.host.size() - 2);
     }
-    out.port = parsed.port > 0 ? static_cast<uint16_t>(parsed.port) : static_cast<uint16_t>(80);
+    out.tls = parsed.scheme == "https";
+    out.port = parsed.port > 0 ? static_cast<uint16_t>(parsed.port)
+                               : static_cast<uint16_t>(out.tls ? 443 : 80);
     return out;
 }
 
@@ -839,6 +1195,8 @@ bool validate_connect_response(std::string_view response,
 
 bool establish_http_connect_tunnel(int sock,
                                   int wake_rd,
+                                  const WsOpenSslApi& ssl_api,
+                                  WsOpenSslApi::SSL* proxy_ssl,
                                   const std::string& target_authority,
                                   std::string_view proxy_authorization,
                                   const std::atomic<bool>& stop_requested,
@@ -858,6 +1216,25 @@ bool establish_http_connect_tunnel(int sock,
     request += "\r\n";
     std::size_t sent = 0;
     while (sent < request.size() && !stop_requested.load(std::memory_order_acquire)) {
+        if (proxy_ssl) {
+            const int n = ssl_api.SSL_write_fn(proxy_ssl, request.data() + sent,
+                                                static_cast<int>(request.size() - sent));
+            if (n > 0) {
+                sent += static_cast<std::size_t>(n);
+                continue;
+            }
+            const int ssl_error = ssl_api.SSL_get_error_fn(proxy_ssl, n);
+            if (ssl_error == 2 || ssl_error == 3) {
+                const int ready = poll_sock_or_wake(sock, wake_rd, ssl_error == 3,
+                                                     deadline, stop_requested);
+                if (ready > 0) continue;
+                error = ready == 0 ? "WebSocket HTTPS proxy CONNECT timed out"
+                                   : "WebSocket HTTPS proxy CONNECT interrupted";
+                return false;
+            }
+            error = "WebSocket HTTPS proxy CONNECT write failed";
+            return false;
+        }
         const ssize_t n = ::send(sock, request.data() + sent, request.size() - sent, MSG_NOSIGNAL);
         if (n > 0) {
             sent += static_cast<std::size_t>(n);
@@ -884,6 +1261,29 @@ bool establish_http_connect_tunnel(int sock,
     while (header_end == std::string::npos && response.size() < kMaxHandshakeBytes &&
            !stop_requested.load(std::memory_order_acquire)) {
         char byte = 0;
+        if (proxy_ssl) {
+            const int n = ssl_api.SSL_read_fn(proxy_ssl, &byte, 1);
+            if (n == 1) {
+                response.push_back(byte);
+                if (response.size() >= 4 &&
+                    response.compare(response.size() - 4, 4, "\r\n\r\n") == 0) {
+                    header_end = response.size() - 4;
+                }
+                continue;
+            }
+            const int ssl_error = ssl_api.SSL_get_error_fn(proxy_ssl, n);
+            if (ssl_error == 2 || ssl_error == 3) {
+                const int ready = poll_sock_or_wake(sock, wake_rd, ssl_error == 3,
+                                                     deadline, stop_requested);
+                if (ready > 0) continue;
+                error = ready == 0 ? "WebSocket HTTPS proxy CONNECT timed out"
+                                   : "WebSocket HTTPS proxy CONNECT interrupted";
+                return false;
+            }
+            error = n == 0 ? "WebSocket HTTPS proxy closed during CONNECT"
+                           : "WebSocket HTTPS proxy CONNECT read failed";
+            return false;
+        }
         const ssize_t n = ::recv(sock, &byte, 1, 0);
         if (n == 1) {
             response.push_back(byte);
@@ -1917,7 +2317,10 @@ void WebSocketObject::receiver_thread_loop() {
         return true;
     };
 
+    const WsOpenSslApi& ssl_api = WsOpenSslApi::instance();
     int sock = -1;
+    WsOpenSslApi::SSL_CTX* proxy_ssl_ctx = nullptr;
+    WsOpenSslApi::SSL* proxy_ssl = nullptr;
     if (proxy.enabled) {
         const std::string proxy_authority = websocket_connect_authority(proxy.host, proxy.port);
         const std::string target_authority = websocket_connect_authority(m_connect_host, m_port);
@@ -1932,13 +2335,33 @@ void WebSocketObject::receiver_thread_loop() {
                 finish_abnormal(connect_err.c_str());
                 return;
             }
+            WsOpenSslApi::SSL_CTX* attempt_ctx = nullptr;
+            WsOpenSslApi::SSL* attempt_ssl = nullptr;
+            if (proxy.tls) {
+                std::string tls_error;
+                const std::string trust = effective_ca_bundle();
+                if (!configure_ws_tls(ssl_api, proxy.host, trust, sock, nullptr, nullptr,
+                                      attempt_ctx, attempt_ssl, tls_error) ||
+                    !handshake_ws_tls_socket(ssl_api, attempt_ssl, sock, m_wake_fds[0],
+                                             m_stop_requested, proxy.host, tls_error)) {
+                    if (attempt_ssl) ssl_api.SSL_free_fn(attempt_ssl);
+                    if (attempt_ctx) ssl_api.SSL_CTX_free_fn(attempt_ctx);
+                    ::close(sock);
+                    sock = -1;
+                    finish_abnormal(tls_error.c_str());
+                    return;
+                }
+            }
 
             int status_code = 0;
             std::vector<std::pair<std::string, std::string>> connect_headers;
             std::string proxy_error;
-            if (establish_http_connect_tunnel(sock, m_wake_fds[0], target_authority,
-                                              proxy_authorization, m_stop_requested,
-                                              status_code, connect_headers, proxy_error)) {
+            if (establish_http_connect_tunnel(sock, m_wake_fds[0], ssl_api, attempt_ssl,
+                                              target_authority, proxy_authorization,
+                                              m_stop_requested, status_code, connect_headers,
+                                              proxy_error)) {
+                proxy_ssl_ctx = attempt_ctx;
+                proxy_ssl = attempt_ssl;
                 if (!attempted_realm.empty() && ascii_lower(attempted_scheme) == "digest") {
                     ResourceLoader::note_proxy_connect_success(
                         matched_authority, attempted_realm, connect_headers);
@@ -1946,6 +2369,8 @@ void WebSocketObject::receiver_thread_loop() {
                 break;
             }
 
+            if (attempt_ssl) ssl_api.SSL_free_fn(attempt_ssl);
+            if (attempt_ctx) ssl_api.SSL_CTX_free_fn(attempt_ctx);
             ::close(sock);
             sock = -1;
             if (status_code == 407 &&
@@ -1973,20 +2398,37 @@ void WebSocketObject::receiver_thread_loop() {
         }
     }
 
-    // RAII cleanup for socket + optional TLS session
-    const WsOpenSslApi& ssl_api = WsOpenSslApi::instance();
-    void* ssl_ctx = nullptr;
-    void* ssl = nullptr;
+    // RAII cleanup for socket + optional TLS sessions. When proxy_ssl exists,
+    // `ssl` is the independently verified origin session over memory BIOs.
+    WsOpenSslApi::SSL_CTX* ssl_ctx = nullptr;
+    WsOpenSslApi::SSL* ssl = nullptr;
+    WsTlsBridge tls_bridge;
+    tls_bridge.proxy_ssl = proxy_ssl;
     bool tls_fatal_error = false;
     auto cleanup_transport = [&]() {
         if (ssl) {
             if (!tls_fatal_error) (void)ssl_api.SSL_shutdown_fn(ssl);
             ssl_api.SSL_free_fn(ssl);
             ssl = nullptr;
+        } else {
+            if (tls_bridge.inner_rbio) ssl_api.BIO_free_fn(tls_bridge.inner_rbio);
+            if (tls_bridge.inner_wbio) ssl_api.BIO_free_fn(tls_bridge.inner_wbio);
         }
+        tls_bridge.inner_rbio = nullptr;
+        tls_bridge.inner_wbio = nullptr;
         if (ssl_ctx) {
             ssl_api.SSL_CTX_free_fn(ssl_ctx);
             ssl_ctx = nullptr;
+        }
+        if (proxy_ssl) {
+            if (!tls_fatal_error) (void)ssl_api.SSL_shutdown_fn(proxy_ssl);
+            ssl_api.SSL_free_fn(proxy_ssl);
+            proxy_ssl = nullptr;
+            tls_bridge.proxy_ssl = nullptr;
+        }
+        if (proxy_ssl_ctx) {
+            ssl_api.SSL_CTX_free_fn(proxy_ssl_ctx);
+            proxy_ssl_ctx = nullptr;
         }
         if (sock >= 0) {
             ::close(sock);
@@ -1994,113 +2436,67 @@ void WebSocketObject::receiver_thread_loop() {
         }
     };
 
-    // 2. Optional TLS handshake & strict hostname / IP SAN verification
+    // 2. Verify the origin TLS session. Through an HTTPS proxy the origin
+    //    session uses memory BIOs and its TLS records traverse proxy_ssl.
     if (m_secure) {
-        if (!ssl_api.available) {
-            cleanup_transport();
-            finish_abnormal("TLS library (libssl.so.3) is unavailable on this host");
-            return;
-        }
-        ssl_ctx = ssl_api.SSL_CTX_new_fn(ssl_api.TLS_client_method_fn());
-        if (!ssl_ctx) {
-            cleanup_transport();
-            finish_abnormal("Failed to initialize TLS context");
-            return;
-        }
-        if (ssl_api.SSL_CTX_ctrl_fn) {
-            // SSL_CTRL_SET_MIN_PROTO_VERSION = 123, TLS1_2_VERSION = 0x0303
-            (void)ssl_api.SSL_CTX_ctrl_fn(ssl_ctx, 123, 0x0303, nullptr);
-        }
-        const std::string custom_ca = effective_ca_bundle();
-        if (!custom_ca.empty()) {
-            if (ssl_api.SSL_CTX_load_verify_locations_fn(ssl_ctx, custom_ca.c_str(), nullptr) != 1) {
+        WsOpenSslApi::BIO* inner_rbio = nullptr;
+        WsOpenSslApi::BIO* inner_wbio = nullptr;
+        if (proxy_ssl) {
+            inner_rbio = ssl_api.BIO_new_fn(ssl_api.BIO_s_mem_fn());
+            inner_wbio = ssl_api.BIO_new_fn(ssl_api.BIO_s_mem_fn());
+            if (!inner_rbio || !inner_wbio) {
+                if (inner_rbio) ssl_api.BIO_free_fn(inner_rbio);
+                if (inner_wbio) ssl_api.BIO_free_fn(inner_wbio);
                 cleanup_transport();
-                finish_abnormal("Failed to load configured TLS CA bundle");
+                finish_abnormal("Failed to initialize nested TLS buffers");
                 return;
             }
-        } else {
-            (void)ssl_api.SSL_CTX_set_default_verify_paths_fn(ssl_ctx);
+            tls_bridge.inner_rbio = inner_rbio;
+            tls_bridge.inner_wbio = inner_wbio;
         }
-        // SSL_VERIFY_PEER = 1
-        ssl_api.SSL_CTX_set_verify_fn(ssl_ctx, 1, nullptr);
-
-        ssl = ssl_api.SSL_new_fn(ssl_ctx);
-        if (!ssl || ssl_api.SSL_set_fd_fn(ssl, sock) != 1) {
+        std::string tls_error;
+        const std::string trust = effective_ca_bundle();
+        if (!configure_ws_tls(ssl_api, m_connect_host, trust,
+                              proxy_ssl ? -1 : sock, inner_rbio, inner_wbio,
+                              ssl_ctx, ssl, tls_error)) {
             cleanup_transport();
-            finish_abnormal("Failed to create TLS session");
+            finish_abnormal(tls_error.c_str());
             return;
         }
-
-        // Match the HTTPS loader: an explicitly trusted intermediate or leaf
-        // may terminate the chain. Identity and validity remain mandatory.
-        constexpr unsigned long kPartialChain = 0x80000UL; // X509_V_FLAG_PARTIAL_CHAIN
-        auto* verify_param = ssl_api.SSL_get0_param_fn(ssl);
-        if (!verify_param || ssl_api.X509_VERIFY_PARAM_set_flags_fn(verify_param, kPartialChain) != 1) {
-            cleanup_transport();
-            finish_abnormal("Failed to configure TLS certificate verification");
-            return;
-        }
-
-        if (m_host_is_ip) {
-            void* param = ssl_api.SSL_get0_param_fn(ssl);
-            if (!param || ssl_api.X509_VERIFY_PARAM_set1_ip_asc_fn(param, m_connect_host.c_str()) != 1) {
-                cleanup_transport();
-                finish_abnormal("Failed to configure TLS IP SAN check");
-                return;
-            }
-        } else {
-            // SSL_CTRL_SET_TLSEXT_HOSTNAME = 55, TLSEXT_NAMETYPE_host_name = 0
-            (void)ssl_api.SSL_ctrl_fn(ssl, 55, 0, const_cast<char*>(m_connect_host.c_str()));
-            if (ssl_api.SSL_set1_host_fn(ssl, m_connect_host.c_str()) != 1) {
-                cleanup_transport();
-                finish_abnormal("Failed to configure TLS hostname check");
-                return;
-            }
-        }
-
-        const auto tls_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kHandshakeTimeoutMs);
         bool tls_ok = false;
-        while (!m_stop_requested.load(std::memory_order_acquire)) {
-            int rc = ssl_api.SSL_connect_fn(ssl);
-            if (rc == 1) {
-                tls_ok = (ssl_api.SSL_get_verify_result_fn(ssl) == 0);
-                break;
-            }
-            int serr = ssl_api.SSL_get_error_fn(ssl, rc);
-            if (serr == 2 /* SSL_ERROR_WANT_READ */ || serr == 3 /* SSL_ERROR_WANT_WRITE */) {
-                if (poll_sock_or_wake(sock, m_wake_fds[0], serr == 3, tls_deadline, m_stop_requested) <= 0) {
-                    tls_fatal_error = true;
-                    break;
-                }
-                continue;
-            }
-            tls_fatal_error = true;
-            break;
+        if (proxy_ssl) {
+            tls_ok = handshake_ws_tls_nested(ssl_api, ssl, tls_bridge, sock,
+                                             m_wake_fds[0], m_stop_requested,
+                                             m_connect_host, tls_error);
+        } else {
+            tls_ok = handshake_ws_tls_socket(ssl_api, ssl, sock, m_wake_fds[0],
+                                             m_stop_requested, m_connect_host,
+                                             tls_error);
         }
         if (!tls_ok) {
-            // Ask why, whichever way the handshake failed. A refused
-            // certificate usually fails SSL_connect itself rather than
-            // returning 1 with a non-zero verify result, so the reason is read
-            // after the loop rather than only on the rc==1 path -- and before
-            // cleanup_transport(), which may free the SSL object it needs.
-            // This is the same message the loader prints, from the same codes.
-            const long verify_code = ssl_api.SSL_get_verify_result_fn(ssl);
+            tls_fatal_error = true;
             cleanup_transport();
-            if (verify_code != 0) {
-                std::string message = "TLS certificate verification failed (code " +
-                                      std::to_string(verify_code);
-                if (ssl_api.X509_verify_cert_error_string_fn) {
-                    message += ", ";
-                    message += ssl_api.X509_verify_cert_error_string_fn(verify_code);
-                }
-                message += ")";
-                finish_abnormal(message.c_str());
-            } else {
-                finish_abnormal("TLS handshake failed for a reason other than a certificate");
-            }
+            finish_abnormal(tls_error.c_str());
             return;
         }
     }
+    WsOpenSslApi::SSL* app_ssl = m_secure ? ssl : proxy_ssl;
+    const bool tls_transport = app_ssl != nullptr;
+    auto write_app_tls = [&](const void* data, int size) -> WsTlsIoResult {
+        if (m_secure && proxy_ssl) {
+            return nested_ws_tls_io(ssl_api, tls_bridge, ssl,
+                                    const_cast<void*>(data), size, true);
+        }
+        const int count = ssl_api.SSL_write_fn(app_ssl, data, size);
+        return {count, count > 0 ? 0 : ssl_api.SSL_get_error_fn(app_ssl, count), false};
+    };
+    auto read_app_tls = [&](void* data, int size) -> WsTlsIoResult {
+        if (m_secure && proxy_ssl) {
+            return nested_ws_tls_io(ssl_api, tls_bridge, ssl, data, size, false);
+        }
+        const int count = ssl_api.SSL_read_fn(app_ssl, data, size);
+        return {count, count > 0 ? 0 : ssl_api.SSL_get_error_fn(app_ssl, count), false};
+    };
 
     // 3. RFC 6455 HTTP/1.1 101 Upgrade Handshake
     uint8_t key_bytes[16]{};
@@ -2137,16 +2533,26 @@ void WebSocketObject::receiver_thread_loop() {
     const auto hs_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kHandshakeTimeoutMs);
     size_t hs_sent = 0;
     while (hs_sent < handshake_req.size() && !m_stop_requested.load(std::memory_order_acquire)) {
-        if (m_secure) {
+        if (tls_transport) {
             int chunk = static_cast<int>(std::min<size_t>(handshake_req.size() - hs_sent, 16384u));
-            int n = ssl_api.SSL_write_fn(ssl, handshake_req.data() + hs_sent, chunk);
+            const WsTlsIoResult io = write_app_tls(handshake_req.data() + hs_sent, chunk);
+            const int n = io.count;
+            if (io.failed) {
+                tls_fatal_error = true;
+                break;
+            }
             if (n > 0) {
                 hs_sent += static_cast<size_t>(n);
                 continue;
             }
-            int serr = ssl_api.SSL_get_error_fn(ssl, n);
+            const int serr = io.ssl_error;
             if (serr == 2 || serr == 3) {
-                if (poll_sock_or_wake(sock, m_wake_fds[0], serr == 3, hs_deadline, m_stop_requested) <= 0) {
+                const int ready = (m_secure && proxy_ssl)
+                    ? wait_ws_tls_bridge(sock, m_wake_fds[0], tls_bridge.poll_events,
+                                         hs_deadline, m_stop_requested)
+                    : poll_sock_or_wake(sock, m_wake_fds[0], serr == 3,
+                                        hs_deadline, m_stop_requested);
+                if (ready <= 0) {
                     tls_fatal_error = true;
                     break;
                 }
@@ -2181,16 +2587,26 @@ void WebSocketObject::receiver_thread_loop() {
            rx_raw.size() < kMaxHandshakeBytes &&
            !m_stop_requested.load(std::memory_order_acquire)) {
         char buf[4096];
-        if (m_secure) {
-            int n = ssl_api.SSL_read_fn(ssl, buf, sizeof(buf));
+        if (tls_transport) {
+            const WsTlsIoResult io = read_app_tls(buf, sizeof(buf));
+            const int n = io.count;
+            if (io.failed) {
+                tls_fatal_error = true;
+                break;
+            }
             if (n > 0) {
                 rx_raw.append(buf, static_cast<size_t>(n));
                 header_end = rx_raw.find("\r\n\r\n");
                 continue;
             }
-            int serr = ssl_api.SSL_get_error_fn(ssl, n);
+            const int serr = io.ssl_error;
             if (serr == 2 || serr == 3) {
-                if (poll_sock_or_wake(sock, m_wake_fds[0], serr == 3, hs_deadline, m_stop_requested) <= 0) {
+                const int ready = (m_secure && proxy_ssl)
+                    ? wait_ws_tls_bridge(sock, m_wake_fds[0], tls_bridge.poll_events,
+                                         hs_deadline, m_stop_requested)
+                    : poll_sock_or_wake(sock, m_wake_fds[0], serr == 3,
+                                        hs_deadline, m_stop_requested);
+                if (ready <= 0) {
                     tls_fatal_error = true;
                     break;
                 }
@@ -2515,16 +2931,29 @@ void WebSocketObject::receiver_thread_loop() {
                 write_offset = 0;
                 continue;
             }
-            if (m_secure) {
+            if (tls_transport) {
                 int chunk = static_cast<int>(std::min<size_t>(rem, 16384u));
-                int n = ssl_api.SSL_write_fn(ssl, front.bytes.data() + write_offset, chunk);
+                const WsTlsIoResult io = write_app_tls(front.bytes.data() + write_offset, chunk);
+                const int n = io.count;
+                if (io.failed) {
+                    tls_fatal_error = true;
+                    if (!received_peer_close) {
+                        fatal_error = true;
+                        fatal_msg = "WebSocket TLS write error";
+                    }
+                    pending_write.clear();
+                    client_close_sent = true;
+                    break;
+                }
                 if (n > 0) {
                     write_offset += static_cast<size_t>(n);
                     continue;
                 }
-                int serr = ssl_api.SSL_get_error_fn(ssl, n);
-                if (serr == 3 /* WANT_WRITE */ || serr == 2 /* WANT_READ */) {
-                    ssl_want_write = (serr == 3);
+                const int serr = io.ssl_error;
+                if (serr == 3 || serr == 2) {
+                    ssl_want_write = (m_secure && proxy_ssl)
+                        ? (tls_bridge.poll_events & POLLOUT) != 0
+                        : (serr == 3);
                     break;
                 }
                 if (!received_peer_close) {
@@ -2569,20 +2998,29 @@ void WebSocketObject::receiver_thread_loop() {
         if (!received_peer_close && !fatal_error && !peer_eof) {
             while (frame_buf.size() < kMaxMessageBytes + 128) {
                 uint8_t buf[8192];
-                if (m_secure) {
-                    int n = ssl_api.SSL_read_fn(ssl, buf, sizeof(buf));
+                if (tls_transport) {
+                    const WsTlsIoResult io = read_app_tls(buf, sizeof(buf));
+                    const int n = io.count;
+                    if (io.failed) {
+                        tls_fatal_error = true;
+                        transport_read_err = true;
+                        transport_err_msg = "WebSocket TLS read error";
+                        break;
+                    }
                     if (n > 0) {
                         frame_buf.insert(frame_buf.end(), buf, buf + n);
-                        if (ssl_api.SSL_pending_fn && ssl_api.SSL_pending_fn(ssl) > 0) continue;
+                        if (ssl_api.SSL_pending_fn && ssl_api.SSL_pending_fn(app_ssl) > 0) continue;
                         break;
                     }
-                    int serr = ssl_api.SSL_get_error_fn(ssl, n);
-                    if (serr == 2 /* WANT_READ */) break;
-                    if (serr == 3 /* WANT_WRITE */) {
-                        ssl_want_write = true;
+                    const int serr = io.ssl_error;
+                    if (serr == 2) break; // WANT_READ
+                    if (serr == 3) {
+                        ssl_want_write = (m_secure && proxy_ssl)
+                            ? (tls_bridge.poll_events & POLLOUT) != 0
+                            : true;
                         break;
                     }
-                    if (serr == 6 /* ZERO_RETURN */) {
+                    if (serr == 6) {
                         peer_eof = true;
                         break;
                     }
@@ -2761,7 +3199,7 @@ void WebSocketObject::receiver_thread_loop() {
             std::lock_guard<std::mutex> lock(m_outbox_mutex);
             if (!m_outbox.empty() && !ssl_want_write) continue;
         }
-        if (m_secure && ssl_api.SSL_pending_fn && ssl_api.SSL_pending_fn(ssl) > 0 &&
+        if (tls_transport && ssl_api.SSL_pending_fn && ssl_api.SSL_pending_fn(app_ssl) > 0 &&
             !received_peer_close && !fatal_error) {
             continue;
         }
@@ -2784,7 +3222,9 @@ void WebSocketObject::receiver_thread_loop() {
         struct pollfd pfds[2]{};
         nfds_t nfds = 1;
         pfds[0].fd = sock;
-        pfds[0].events = (!pending_write.empty() || ssl_want_write) ? (POLLIN | POLLOUT) : POLLIN;
+        pfds[0].events = (m_secure && proxy_ssl)
+            ? tls_bridge.poll_events
+            : ((!pending_write.empty() || ssl_want_write) ? (POLLIN | POLLOUT) : POLLIN);
         if (m_wake_fds[0] >= 0) {
             pfds[1].fd = m_wake_fds[0];
             pfds[1].events = POLLIN;

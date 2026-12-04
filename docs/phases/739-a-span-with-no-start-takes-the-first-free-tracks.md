@@ -73,7 +73,7 @@ boxes graded, 28 pages agree and 0 boxes disagree. The ledger did not change.
   restored, the suite fails at line 49, the first case (`grid-column: span 2`,
   expected 200px). The working files were restored byte for byte and rebuilt.
 - `make suite SUITE=grid_span_takes_the_tracks_it_names` (Phase 723): still passes.
-- `make -j2 test`: exit 0, 759 PASSED, 0 FAILED.
+- `make -j2 test`: exit 0, 760 PASSED, 0 FAILED (after merging the current `main`).
 - `make -j2 wpt`: 9570/9824 subtests, unchanged; `css-grid` runs (60 lines).
 - `make -j2 render-conformance`: exit 0. Reftests 73/75 with the two recorded
   failures, 41/41 pages, canvas 45016/45016.

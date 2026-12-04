@@ -80,11 +80,12 @@ struct RowGroupSpan {
 };
 
 /// CSS 2.1 17.6.2.1 conflict resolution for shared cell, row and row-group
-/// edges. Width wins first, then style, then origin (cell over row over
-/// row-group); the winner's width, colour and style are handed to the touching
-/// cells, which each paint half. Row and row-group borders on shared horizontal
-/// edges are suppressed after participating so the edge is painted once.
-/// Outer edges and table/column origins remain outside this resolver.
+/// edges. Hidden wins over every non-hidden candidate; otherwise width wins
+/// first, then style, then origin (cell over row over row-group). The winner's
+/// width, colour and style are handed to touching cells, which paint each half.
+/// Row and row-group borders at shared horizontal edges are then suppressed,
+/// leaving one painted edge. Outer edges and table/column origins remain
+/// outside this resolver.
 struct ResolvedBorders {
     std::vector<EdgeSizes> widths;
     std::vector<EdgeColors> colors;
@@ -121,6 +122,10 @@ ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
     auto candidate_wins = [&](float width, BorderStyle style, int origin,
                               float current_width, BorderStyle current_style,
                               int current_origin) {
+        // CSS 2.1 §17.6.2.1: a hidden border suppresses every conflicting
+        // border before width, style, or origin can decide between the rest.
+        if (style == BorderStyle::Hidden && current_style != BorderStyle::Hidden) return true;
+        if (style != BorderStyle::Hidden && current_style == BorderStyle::Hidden) return false;
         if (width != current_width) return width > current_width;
         if (style_priority(style) != style_priority(current_style)) {
             return style_priority(style) > style_priority(current_style);

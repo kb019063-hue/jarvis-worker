@@ -128,6 +128,18 @@ isolated complete fuzz pass again, at the scores above. Fresh main/current
 strict comparisons again find **zero changed pixels across 119 pages**.
 Earlier-font CLI controls and refreshed isolated costs are being repeated.
 
+A second main refresh was required while those checks ran: AVIF work landed
+as main `152223cb`, merged as `5fdbd107`. Again, the font repair is unchanged.
+Fresh baseline binaries are `build/litebird-final-main-796` and
+`build/796-cli-final-main`; the repaired host is `build/796-cli`.
+On this final integrated tree, **26433 normal + 26433 canonical ASan/UBSan
+checks**, CLI **732/732**, all **802 engine suites + 114 cross-origin checks**,
+all required conformance/differential gates and isolated complete fuzz pass.
+Main's AVIF change removed one formerly recorded-failure render page; render
+is now **76/77 + 1 recorded failure**, body-origin **41/41**. The new strict
+main/current comparison has **77 + 41 = 118 pages, zero changed pixels**.
+Final earlier-font CLI controls and costs are being repeated.
+
 ## Controlled costs
 
 Run alone on implementation `c678f4c4` (documentation head `003e1dfa`):

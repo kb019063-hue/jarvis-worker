@@ -227,17 +227,18 @@ the trusted `error` event with its dispatch state). Its page now sets the handle
 expectation is changed, and all 66 pass. The first CI run of this pull request
 caught it, the step being one of "Build & unit tests".
 
-`make test` passes — all 771 engine test suites, the 770 of `main` and this
+`make test` passes — all 779 engine test suites, the 778 of `main` and this
 one — and nothing else moved: `make js-conformance` 1154/1158, `make
 dom-conformance` 678/678, `make conformance` 1973/1973, `make
 url-conformance` 1188/1188, `make wpt` 9570/9824 (254 fail as listed, 0 fail
-and are not listed), `make reftests` 323 agree / 179 disagree with the ledger
-at 179, `make diff-trees` 0 differ on each of its four runs. Each of those was
+and are not listed), `make reftests` 324 agree / 178 disagree with the ledger
+at 178, `make diff-trees` 0 differ on each of its four runs. Each of those was
 also run on `main`'s sources in the same sandbox and printed the same numbers.
 `make xml-conformance` (it downloads the W3C suite), `make diff-xml` (lxml)
 and `make fuzz` (the sanitizer build) do not run in the sandbox; the three
 mutation fuzzers were run against `build/litebird` instead — 400 parser
-mutations, 400 pipeline runs, 600 XML mutations — and found nothing.
+mutations, 700 pipeline runs (300 HTML inputs through layout and render, 100
+malformed or valid image cases), 600 XML mutations — and found nothing.
 
 ## What is still open
 

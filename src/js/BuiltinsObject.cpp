@@ -2414,9 +2414,22 @@ void install_error_builtins(JsIntrinsics& realm) {
         const char* name = kErrorNames[i];
 
         // Callable with or without `new`, as the built-in error types are.
+        //
+        // §19.5.1.1 and §19.5.6.1.1 define `message` **only** when the
+        // argument is not undefined, so `new Error()` and `Error()` have no own
+        // `message` at all — `hasOwnProperty('message')` is false and
+        // `.message` is whatever the prototype chain answers, which for a
+        // subclass whose prototype carries one is that value and not "".
+        // `js_make_error` installs the property (an error the engine throws
+        // needs one, since it has no script-visible argument), so the
+        // constructor asks for a bare error and defines it itself.
         JsValue ctor = js_make_native(name, 1, [kind](Args args) {
             const JsValue& message = js_arg(args, 0);
-            JsValue error = js_make_error(kind, message.is_undefined() ? std::string() : js_to_string(message));
+            JsValue error = js_make_bare_error(kind);
+            if (!message.is_undefined()) {
+                error.define_property("message", JsValue::make_string(js_to_string(message)),
+                                      PropertyMap::Hidden);
+            }
             const JsValue& options = js_arg(args, 1);
             if (options.is_object_like() && options.has_property("cause")) {
                 error.define_property("cause", options.get_property("cause"), PropertyMap::Hidden);

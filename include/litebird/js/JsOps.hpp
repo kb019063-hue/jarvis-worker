@@ -43,6 +43,15 @@ private:
 
 enum class JsErrorKind { Error, TypeError, RangeError, SyntaxError, ReferenceError, EvalError, URIError };
 
+/// An error of `kind` with no own `message`.
+///
+/// §19.5.1.1 defines `message` **only** when the argument is not undefined, so
+/// `new Error()` has none: `hasOwnProperty('message')` is false and `.message`
+/// is the prototype's. This is that object, and the constructor below adds the
+/// property itself when the script gave it one.
+JsValue js_make_bare_error(JsErrorKind kind);
+/// An error of `kind` carrying `message` as its own property: what the engine
+/// throws, since a throw has text and no script-visible argument.
 JsValue js_make_error(JsErrorKind kind, const std::string& message);
 /// The `stack` text an error reports, built from its own `name` and `message`
 /// when something reads `stack` for the first time.

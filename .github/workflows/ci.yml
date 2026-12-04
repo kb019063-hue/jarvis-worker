@@ -595,6 +595,13 @@ jobs:
         # Every expected output must be what a real engine prints. If this step
         # fails, an expectation is wrong; it says nothing about Litebird.
         run: python3 tools/conformance/run_js_conformance.py --reference "node -e" --quiet
+      - name: The test262 runner reads a file as it stands
+        # Two tests in built-ins/Function/prototype/toString/ are written with
+        # CR alone, because Function.prototype.toString must answer a source
+        # text unchanged. The runner read them with universal newlines, so it
+        # reported two failures the engine does not have (15,442 against the
+        # real 15,444). No engine and no suite: seconds.
+        run: make test262-runner-self-test
       - name: JavaScript scoreboard
         run: make js-conformance
       - name: Enforce the JavaScript floor

@@ -217,6 +217,12 @@ $(BUILD_DIR)/relative_navigation_fixture: $(OBJS) tools/conformance/relative_nav
 verify-text-codec: $(TARGET)
 	@python3 tools/conformance/verify_text_codec.py $(TARGET)
 
+## The test262 runner's own reading of a file: line terminators, and the
+## `includes:` block of a test written with CR alone. No engine, no suite.
+.PHONY: test262-runner-self-test
+test262-runner-self-test:
+	@python3 tools/conformance/test_run_test262_reader.py
+
 ## Compare the bytecode VM's answer with the tree-walker's, case by case.
 .PHONY: verify-bytecode
 verify-bytecode: $(BUILD_DIR)/bytecode_probe

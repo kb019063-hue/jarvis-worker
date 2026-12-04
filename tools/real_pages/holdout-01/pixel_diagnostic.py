@@ -32,8 +32,11 @@ def compare(reference, actual, regions):
         left, top, right, bottom = rect
         if right < left or bottom < top:
             raise ValueError(f'inverted rectangle {name!r}')
-        boxes[name] = (max(0, min(width, math.floor(left))), max(0, min(height, math.floor(top))),
-                       max(0, min(width, math.ceil(right))), max(0, min(height, math.ceil(bottom))))
+        l = max(0, min(width, math.floor(left)))
+        t = max(0, min(height, math.floor(top)))
+        r = l if right == left else max(0, min(width, math.ceil(right)))
+        d = t if bottom == top else max(0, min(height, math.ceil(bottom)))
+        boxes[name] = (l, t, r, d)
     a, b = ref.tobytes(), got.tobytes()
     count, outside = 0, 0
     channel = [0, 0, 0, 0]

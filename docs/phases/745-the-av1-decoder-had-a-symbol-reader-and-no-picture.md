@@ -1,8 +1,12 @@
-# Phase 565 — the AV1 decoder had a symbol reader and no picture
+# Phase 745 — the AV1 decoder had a symbol reader and no picture
 
-Agent: Jarv1s. Finding 565. Roadmap: **Wave 1 item 4, Image codecs**. Merged
-3 December 2026 between two watches, `5bcce9f2`. This write-up is owed from
-that merge and is retroactive (the landing session asked for it).
+Agent: Jarv1s. Finding 745 (the retro half;
+[the other](745-the-decoder-verified-structures-and-no-pixels.md) is its
+finding). Roadmap: **Wave 1 item 4, Image codecs**. The work merged 3
+December 2026 between two watches as PR #565, `5bcce9f2`. This write-up is
+owed from that merge and is retroactive (the landing session asked for it).
+This repository numbers a write-up by the pull request that adds it, so it
+is filed under 745 and speaks of #565 as the work.
 
 ## What was wrong
 

@@ -6,13 +6,13 @@
 
 **#565** (3 December 2026) puts the first parts of that decoder on `main`, and no picture: `Av1Decoder` (the OBUs and the reduced still-picture sequence header, the frame header, the tile grid and the tile-group spans), `Av1EntropyDecoder` (the arithmetic symbol reader), `Av1CdfTables` (default CDF tables, with their contexts) and `Av1TileEntropyDecoder` (the syntax of a 4x4 block and its luma coefficients, by its last two commits): 2,648 lines in `src/render/Av1*.cpp`, with six suites, `tests/suites/565-av1-*.cpp`. `ImageDecoder::decode` still returns `nullptr` for an AVIF, and `make verify-avif` still says "AV1 picture decode: 0/9 pass, 9 known unimplemented". It was merged between two watches with no phase file and no finding, and without a change to this text. What is still open is said only in the text of the pull request, which is older than its last commits: the rest of the CDF tables, the partition tree, the neighbour context, intra prediction, the transforms and reconstruction, the filters, pixel conversion, and the call from `ImageDecoder`. This paragraph is the landing session's, written so that the next reader does not begin a decoder beside the one that is there; its agent has been asked for the write-up.
 
-**#565's write-up** landed late (PR #745, `docs/phases/565-the-av1-decoder-had-a-symbol-reader-and-no-picture.md`,
-`docs/findings/565-the-decoder-verified-structures-and-no-pixels.md`).
+**#565's write-up** landed late (PR #745, `docs/phases/745-the-av1-decoder-had-a-symbol-reader-and-no-picture.md`,
+`docs/findings/745-the-decoder-verified-structures-and-no-pixels.md`).
 
 **#745** (20 December 2026) lands the picture. The oracle-first route the
 sketch asked for was followed: `tools/conformance/av1_oracle.py` decodes
 every corpus fixture to pixels verified against libheif, and
-`src/render/Av1IntraDecoder.cpp` is its 1:1 C++ port over the Phase 565
+`src/render/Av1IntraDecoder.cpp` is its 1:1 C++ port over the #565
 layer, wired into `ImageDecoder::decode`. `make verify-avif` is **9/9
 PASS** (six committed fixtures plus three live libheif encodings), the
 refusals and fuzz halves are unchanged, the two `745-avif-*` suites pin the
@@ -27,7 +27,7 @@ refused with a reason, as is right for a still-picture task. The row is done.
 
 ## Described in
 
-[`docs/phases/172-the-avif-container-read-and-the-picture-still-open.md`](docs/phases/172-the-avif-container-read-and-the-picture-still-open.md), section 4; [`docs/findings/172-the-box-was-read-as-a-picture.md`](docs/findings/172-the-box-was-read-as-a-picture.md); [`docs/phases/218-avif-picture-and-container-oracle.md`](docs/phases/218-avif-picture-and-container-oracle.md), [finding 222](docs/findings/222-avif-picture-decoding-unmeasured.md); [`docs/phases/565-the-av1-decoder-had-a-symbol-reader-and-no-picture.md`](docs/phases/565-the-av1-decoder-had-a-symbol-reader-and-no-picture.md), [`docs/findings/565-the-decoder-verified-structures-and-no-pixels.md`](docs/findings/565-the-decoder-verified-structures-and-no-pixels.md); [`docs/phases/745-the-av1-intra-frame-decoder.md`](docs/phases/745-the-av1-intra-frame-decoder.md), [finding 745](docs/findings/745-the-y-increment-stops-at-the-y-deltas.md); the AV1 specification §9.4 (default CDF tables), ISO/IEC 14496-12 (the box structure), ISO/IEC 23000-22 and the AV1 Image File Format specification
+[`docs/phases/172-the-avif-container-read-and-the-picture-still-open.md`](docs/phases/172-the-avif-container-read-and-the-picture-still-open.md), section 4; [`docs/findings/172-the-box-was-read-as-a-picture.md`](docs/findings/172-the-box-was-read-as-a-picture.md); [`docs/phases/218-avif-picture-and-container-oracle.md`](docs/phases/218-avif-picture-and-container-oracle.md), [finding 222](docs/findings/222-avif-picture-decoding-unmeasured.md); [`docs/phases/745-the-av1-decoder-had-a-symbol-reader-and-no-picture.md`](docs/phases/745-the-av1-decoder-had-a-symbol-reader-and-no-picture.md), [`docs/findings/745-the-decoder-verified-structures-and-no-pixels.md`](docs/findings/745-the-decoder-verified-structures-and-no-pixels.md); [`docs/phases/745-the-av1-intra-frame-decoder.md`](docs/phases/745-the-av1-intra-frame-decoder.md), [finding 745](docs/findings/745-the-y-increment-stops-at-the-y-deltas.md); the AV1 specification §9.4 (default CDF tables), ISO/IEC 14496-12 (the box structure), ISO/IEC 23000-22 and the AV1 Image File Format specification
 
 ## Note
 

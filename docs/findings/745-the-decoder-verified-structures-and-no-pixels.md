@@ -1,8 +1,8 @@
-# Finding 565 — the decoder verified structures and no pixels
+# Finding 745 — the decoder verified structures and no pixels
 
 ## What was wrong
 
-Phase 565 landed the verified halves of an AV1 decoder — headers, the
+PR #565 landed the verified halves of an AV1 decoder — headers, the
 arithmetic coder, the default CDF tables, one 4x4 block's syntax — and the
 picture those parts exist for still did not exist. `ImageDecoder::decode`
 returned `nullptr` for every AVIF while `make verify-avif` reported

@@ -37,5 +37,5 @@ independently verified against libheif, 3 live-encoded), 8/8 refusal paths,
 200 byte-flips crash-free; battery 760 suites including the
 `745-avif-intra-frame-decode` corpus pin and the
 `745-avif-decoder-refusals` pin; `make render-conformance` matches the AVIF
-`<img>` page. The CDF goldens from Phase 565 are unchanged, which pins that
+`<img>` page. The CDF goldens from PR #565 are unchanged, which pins that
 the new tables did not perturb the old ones.

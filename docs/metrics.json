@@ -28,29 +28,31 @@
     "js_conformance": {
       "pass": 1153,
       "command": "make js-conformance",
-      "date": "2026-11-25",
-      "note": "the total is the corpus on disk; only the pass count needs a run. 1137 before Phase 102, which fixed the two cases iteration.dat records for array destructuring; 1141 before Phase 114, which made `instanceof` ask Symbol.hasInstance and stopped prototypes.dat aborting on the case that asks for it; 1144 after Phase 140, which made the array methods ask Symbol.species (prototypes.dat, \"methods of a built-in make the subclass of the object they are called on\"); 1145 after merging main on 21 November, which fixed one iteration.dat case; 1146 after merging later main, which fixed another iteration.dat case; 1148 after Phase 224, which made import() parse (two cases of the corpus that await one); 1149 after merging main on 23 November, whose Array.prototype[Symbol.unscopables] work fixed one more; 1153 after Phase 416, which made a module's namespace getters resolve the binding rather than a copy of it (four corpus cases read an exported `let` again after the module changed it)"
+      "date": "2026-12-03",
+      "note": "the total is the corpus on disk; only the pass count needs a run. 1137 before Phase 102, which fixed the two cases iteration.dat records for array destructuring; 1141 before Phase 114, which made `instanceof` ask Symbol.hasInstance and stopped prototypes.dat aborting on the case that asks for it; 1144 after Phase 140, which made the array methods ask Symbol.species (prototypes.dat, \"methods of a built-in make the subclass of the object they are called on\"); 1145 after merging main on 21 November, which fixed one iteration.dat case; 1146 after merging later main, which fixed another iteration.dat case; 1148 after Phase 224, which made import() parse (two cases of the corpus that await one); 1149 after merging main on 23 November, whose Array.prototype[Symbol.unscopables] work fixed one more; 1153 after Phase 416, which made a module's namespace getters resolve the binding rather than a copy of it (four corpus cases read an exported `let` again after the module changed it); re-measured 3 December 2026 on the tree of Phase 722 (#732): 1153, unchanged, and the corpus on disk is still 1158"
     },
     "dom_conformance": {
       "pass": 678,
       "command": "make dom-conformance",
-      "date": "2026-11-20"
+      "date": "2026-12-03",
+      "note": "re-measured 3 December 2026 on the tree of Phase 722 (#732): 678 of 678, unchanged"
     },
     "everyday_probe": {
       "pass": 90,
       "of": 90,
       "command": "make js-conformance (the probe runs at the end of it)",
-      "date": "2026-11-20"
+      "date": "2026-12-03",
+      "note": "re-measured 3 December 2026 with the js corpus (#732): 90 of 90, unchanged"
     },
     "test262_default_directories": {
-      "before_pass": 14982,
+      "before_pass": 14993,
       "before_of": 15686,
-      "now_pass": 14993,
+      "now_pass": 15423,
       "now_of": 15686,
-      "fixed": 11,
+      "fixed": 430,
       "command": "python3 tools/conformance/run_test262.py --binary before=<branch point> --binary now=build/litebird",
-      "date": "2026-11-23",
-      "note": "the 21 default directories; 'before' is the commit the phase started from. Phase 199 fixed 11 with 0 lost (39 global names had hasOwnProperty true and no descriptor); both figures are of the tree it landed on, without and with that change (its author had 14969 and 14980 on c295b1c)"
+      "date": "2026-12-03",
+      "note": "the 21 default directories. 14,993 (95.6%) was Phase 199's figure of 23 November; 15,423 (98.3%) measured 3 December 2026 (#732) on the tree of Phase 722. 'before' is the ledger's previous figure, so that `fixed` is what the ten days between them fixed: 430 more pass, 0 lost. The 14982/14993 pair of Phase 199 and the run that produced it are in that phase's write-up"
     },
     "test262_class_directories": {
       "before_pass": 6832,
@@ -63,25 +65,25 @@
       "note": "language/statements/class, language/expressions/class, language/expressions/in"
     },
     "test262_whole_suite": {
-      "pass": 31220,
+      "pass": 37819,
       "of": 47967,
       "command": "python3 tools/conformance/run_test262.py built-ins language annexB",
-      "date": "2026-11-20",
-      "note": "modules are skipped by the runner; built-ins, language and annexB only"
+      "date": "2026-12-03",
+      "note": "modules are skipped by the runner; built-ins, language and annexB only. 31,220 when Phase 88 last measured it on 20 November; 37,819 (78.8%) measured 3 December 2026 (#732) on the tree of Phase 722 — the same figure on the two runs made that day, the branch point and six merges later, so the 6,599 are phases 89-722 and not the machine"
     },
     "url_conformance": {
       "pass": 1188,
       "of": 1188,
       "command": "make url-conformance",
-      "date": "2026-11-20",
-      "note": "the web-platform-tests url resources in tests/url: 904 parsing cases and 284 setter cases"
+      "date": "2026-12-03",
+      "note": "the web-platform-tests url resources in tests/url: 904 parsing cases and 284 setter cases; re-measured 3 December 2026 on the tree of Phase 722 (#732): 1,188 of 1,188, unchanged"
     },
     "wpt": {
       "pass": 9570,
       "of": 9824,
       "command": "make wpt",
-      "date": "2026-11-15",
-      "note": "dom/nodes, domparsing, encoding, css-flexbox and css-grid subtests; the 254 that fail are listed with a reason in tests/wpt; css-grid track resolution through a linked support sheet remains the largest bucket, and Phase 360 took serializer-redundant-xmlns off the list"
+      "date": "2026-12-03",
+      "note": "dom/nodes, domparsing, encoding, css-flexbox and css-grid subtests; the 254 that fail are listed with a reason in tests/wpt; css-grid track resolution through a linked support sheet remains the largest bucket, and Phase 360 took serializer-redundant-xmlns off the list; re-measured 3 December 2026 on the tree of Phase 722 (#732): 9,570 of 9,824, unchanged"
     }
   }
 }

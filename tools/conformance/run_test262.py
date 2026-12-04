@@ -29,6 +29,9 @@ How a test is run:
     are skipped; `raw` tests get no harness;
   - a test with a U+0000 in its source (seven in the suite, none in the
     default directories) cannot be one argument and is counted as `skip`;
+  - a test's source keeps its own line terminators, CR included: two files in
+    `built-ins/Function/prototype/toString/` are written with CR, and
+    `Function.prototype.toString` must answer them unchanged (§20.1.3.6);
   - a negative test passes when the run fails and names the expected error;
   - an async test passes when it prints Test262:AsyncTestComplete;
   - `$262` (other realms, agents, detached buffers) is not provided, so
@@ -117,7 +120,11 @@ def front_matter(source: str) -> dict:
     meta = {"flags": [], "includes": [], "features": [], "negative": None}
     if not found:
         return meta
-    lines = found.group(1).split("\n")
+    # Any line terminator, not just `\n`: a test may be written with CR alone
+    # (two are, in `built-ins/Function/prototype/toString/`), and splitting on
+    # `\n` alone makes such a file one long line, so **no** field of it is
+    # read — `includes:` came back empty and the test ran without its harness.
+    lines = re.split(r"\r\n|\r|\n", found.group(1))
     index = 0
     while index < len(lines):
         line = lines[index]
@@ -176,6 +183,23 @@ class Suite:
         if "onlyStrict" in flags:
             code = '"use strict";\n' + code
         return code
+
+
+def read_source(path: Path) -> str:
+    """A test's text exactly as the file holds it, line terminators included.
+
+    `Path.read_text` opens in universal-newline mode, so every `\r\n` and `\r`
+    becomes `\n` before the script is seen. That is right for reading a
+    configuration file and wrong for this one: `Function.prototype.toString`
+    must answer a function's source text unchanged (§20.1.3.6), and two tests
+    in `built-ins/Function/prototype/toString/` are written with CR alone to
+    prove it — `line-terminator-normalisation-CR.js` and
+    `line-terminator-normalisation-CR-LF.js`. Read that way they asked the
+    engine for `\n` and then compared it with `\r`, so both were counted as
+    failures the engine does not have. `newline=""` keeps what is in the file.
+    """
+    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as source:
+        return source.read()
 
 
 def run_one(binary: str, code: str, meta: dict, timeout: float) -> tuple[str, str]:
@@ -245,7 +269,7 @@ def main() -> int:
     files = sorted(set(files))
 
     def work(path: Path):
-        source = path.read_text(encoding="utf-8", errors="surrogateescape")
+        source = read_source(path)
         meta = front_matter(source)
         code = suite.script(source, meta)
         name = str(path.relative_to(tests_root))

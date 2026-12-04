@@ -50,6 +50,11 @@ struct AttributeMatch {
     std::string op; // "", "=", "~=", "|=", "^=", "$=", "*="
     std::string value;
     bool ignore_case{false};
+    /// The `s` flag: HTML 4.16.2 folds the *values* of its own list of
+    /// attribute names even where no `i` was written; `s` asks for that
+    /// folding to be undone (Phase 735). The rule itself is
+    /// `attribute_value_folds`, shared with the script matcher.
+    bool case_sensitive{false};
 };
 
 struct SimpleSelector {

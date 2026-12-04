@@ -5,25 +5,4 @@
 # fails as a REGRESSION. `make diff-selectors-write` writes it from a run,
 # and nothing else.
 # Last written: 3160 selectors graded over 400 cases, seed 1, references chromium + jsdom.
-case-0006 :: *[type=BUTTON], * > .delta:where(span, em) + section#e9.gamma:is(.beta, .gamma)
-case-0023 :: div[lang]:lang(en)
-case-0024 :: .odd[lang^=EN] [lang=EN]
-case-0045 :: span#e13.big:nth-child(2n+1) > #e1[title=ONE], .beta:lang(en), .alpha:is(.beta, .gamma)
-case-0047 :: .big[lang|=en]:first-of-type
-case-0048 :: .beta[data-kind|=en] + .beta, [lang|=en]
-case-0056 :: div:has(.alpha) *.alpha:lang(en), span#e11[title^="two words"]
-case-0067 :: #e10[type=TEXT] ~ .alpha
-case-0089 :: :lang(en), * :only-child ~ *#e12.gamma
-case-0094 :: a:lang(en)
-case-0096 :: *:lang(en)
-case-0119 :: .big[lang=EN]:lang(en)
-case-0147 :: *[lang=EN]
-case-0172 :: em[lang|=en]:not(.alpha), section:last-of-type #e13[lang=EN] ~ .big
-case-0175 :: *#e13.beta[title]:lang(en)
-case-0178 :: section:lang(en)
-case-0182 :: .big:lang(en)
-case-0245 :: [lang|=en]:not(.alpha)
-case-0254 :: *.beta:lang(en)
-case-0258 :: *.odd[lang=EN]
-case-0258 :: span[lang|=en]:where(span, em)
-case-0343 :: .delta:lang(en)
+

@@ -4,6 +4,7 @@
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/Text.hpp"
 #include "litebird/dom/AttributeList.hpp"
+#include "litebird/dom/Selector.hpp"
 #include "litebird/xml/XmlParser.hpp"
 #include "litebird/xml/XmlTools.hpp"
 #include "litebird/xml/XmlDom.hpp"

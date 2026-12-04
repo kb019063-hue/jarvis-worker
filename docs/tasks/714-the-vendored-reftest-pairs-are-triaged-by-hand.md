@@ -26,7 +26,7 @@ colour and the gradient paint the border box, and the list is read per layer;
 the rest are rounded corners, images, `text` and blend modes),
 `background-origin` beside it (7; one is fixed in
 [Phase 759](../phases/759-background-origin-positions-the-image.md), [finding](../findings/759-background-origin-was-parsed-and-never-read.md)
-and the rest wait on [the static position of an absolutely positioned box](absolutely-positioned-boxes-ignore-their-static-position.md)
+and the rest wait on [the static position of an absolutely positioned box](759-absolutely-positioned-boxes-ignore-their-static-position.md)
 and on `background-origin: inherit`), and PNG `iCCP` profiles
 ignored (4).
 

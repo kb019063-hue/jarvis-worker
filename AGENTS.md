@@ -628,7 +628,7 @@ was when the last watch ended.
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
-| **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
+| **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
 | | | | |
 | **Ask the cascade which selector wins** — the selector differential marks what each selector selects and reads the mark back, and it can therefore say which elements a rule applied to but not which of two rules that both applied won; 22 pairs of selectors in the first 60 cases hit one element, and the corpus already has the collision ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
 | | | | |

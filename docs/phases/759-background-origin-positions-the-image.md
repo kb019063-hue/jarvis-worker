@@ -48,7 +48,7 @@ change, and they fail for two reasons, not this one:
 - **The static position.** `background-origin-002`, `-003` and `-005` put a
   container at the origin of the page, where Chromium puts it below the
   paragraph; the image and the red square it must cover move with it. That is the
-  task in [absolutely-positioned-boxes-ignore-their-static-position](../tasks/absolutely-positioned-boxes-ignore-their-static-position.md).
+  task in [absolutely-positioned-boxes-ignore-their-static-position](../tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md).
 - **`inherit`.** `background-origin-008` uses `background-origin: inherit`, which
   the longhand refuses. The property is not inherited, so `inherit` must take the
   parent's value; this change does not do that (see the same gap in
@@ -84,5 +84,5 @@ change, and they fail for two reasons, not this one:
 `src/render/PaintCommand.cpp`, `tests/suites/759-background-origin-positions-the-image.cpp`,
 `tests/wpt-reftests/ledger.txt`, `AGENTS.md` (one new row under row 2),
 `docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md`,
-`docs/tasks/absolutely-positioned-boxes-ignore-their-static-position.md`,
+`docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md`,
 `docs/findings/759-background-origin-was-parsed-and-never-read.md`

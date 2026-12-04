@@ -2286,6 +2286,8 @@ std::mutex g_auth_mutex;
 std::unordered_map<std::string, AuthCredentials> g_auth_store;
 std::mutex g_auth_prompt_mutex;
 ResourceLoader::AuthPromptCallback g_auth_prompt_callback;
+std::mutex g_proxy_auth_prompt_mutex;
+ResourceLoader::ProxyAuthPromptCallback g_proxy_auth_prompt_callback;
 
 /// The proxy's protection space, kept apart from the origin's on purpose
 /// (RFC 9110 §11.7): a credential a server asked for must never be offered to
@@ -2760,25 +2762,19 @@ std::vector<HttpAuthChallengeInfo> auth_prompt_challenge_info(
     return offered;
 }
 
-bool auth_prompt_for_credentials(const std::string& origin,
-                                 const std::vector<AuthChallenge>& challenges,
-                                 std::string& out_realm,
-                                 AuthCredentials& out_credentials) {
+bool auth_prompt_with_callback(const std::string& authority,
+                               const std::vector<AuthChallenge>& challenges,
+                               const ResourceLoader::AuthPromptCallback& callback,
+                               std::string& out_realm,
+                               AuthCredentials& out_credentials) {
     const std::vector<HttpAuthChallengeInfo> offered = auth_prompt_challenge_info(challenges);
-    if (offered.empty()) return false;
-
-    ResourceLoader::AuthPromptCallback callback;
-    {
-        std::lock_guard<std::mutex> lock(g_auth_prompt_mutex);
-        callback = g_auth_prompt_callback;
-    }
-    if (!callback) return false;
+    if (offered.empty() || !callback) return false;
 
     std::string realm;
     std::string username;
     std::string password;
     try {
-        if (!callback(origin, offered, realm, username, password)) return false;
+        if (!callback(authority, offered, realm, username, password)) return false;
     } catch (...) {
         return false;
     }
@@ -2790,6 +2786,32 @@ bool auth_prompt_for_credentials(const std::string& origin,
     out_realm = std::move(realm);
     out_credentials = AuthCredentials{std::move(username), std::move(password)};
     return true;
+}
+
+bool auth_prompt_for_credentials(const std::string& origin,
+                                 const std::vector<AuthChallenge>& challenges,
+                                 std::string& out_realm,
+                                 AuthCredentials& out_credentials) {
+    ResourceLoader::AuthPromptCallback callback;
+    {
+        std::lock_guard<std::mutex> lock(g_auth_prompt_mutex);
+        callback = g_auth_prompt_callback;
+    }
+    return auth_prompt_with_callback(origin, challenges, callback, out_realm, out_credentials);
+}
+
+bool auth_prompt_for_proxy_credentials(const std::string& proxy_authority,
+                                       const std::vector<AuthChallenge>& challenges,
+                                       std::string& out_realm,
+                                       AuthCredentials& out_credentials) {
+    ResourceLoader::ProxyAuthPromptCallback callback;
+    {
+        std::lock_guard<std::mutex> lock(g_proxy_auth_prompt_mutex);
+        callback = g_proxy_auth_prompt_callback;
+    }
+    // Both public callback types intentionally have the same signature and
+    // challenge representation; each is snapshotted from its own lock/store.
+    return auth_prompt_with_callback(proxy_authority, challenges, callback, out_realm, out_credentials);
 }
 
 void auth_remember_stale_nonce(const std::vector<AuthChallenge>& challenges,
@@ -3013,13 +3035,35 @@ void retry_http_407_if_authorized(
     std::string attempted_realm;
     std::string attempted_scheme;
     std::string matched_authority;
-    if (!auth_proxy_authorization_for(challenges, proxy_authority, wire_method, digest_target,
-                                      body, proxy_authorization, &attempted_realm,
-                                      &attempted_scheme, /*retrying_stale=*/false,
-                                      &matched_authority) ||
-        !is_safe_header_value(proxy_authorization)) {
-        return;
+    bool have_proxy_authorization = auth_proxy_authorization_for(
+        challenges, proxy_authority, wire_method, digest_target, body,
+        proxy_authorization, &attempted_realm, &attempted_scheme,
+        /*retrying_stale=*/false, &matched_authority);
+    if (!have_proxy_authorization) {
+        std::string prompted_realm;
+        AuthCredentials prompted_credentials;
+        if (auth_prompt_for_proxy_credentials(proxy_authority, challenges,
+                                              prompted_realm, prompted_credentials)) {
+            ResourceLoader::set_proxy_credentials(proxy_authority, prompted_realm,
+                                                  prompted_credentials.username,
+                                                  prompted_credentials.password);
+            have_proxy_authorization = auth_proxy_authorization_for(
+                challenges, proxy_authority, wire_method, digest_target, body,
+                proxy_authorization, &attempted_realm, &attempted_scheme,
+                /*retrying_stale=*/false, &matched_authority);
+            if (!have_proxy_authorization || !is_safe_header_value(proxy_authorization)) {
+                std::lock_guard<std::mutex> lock(g_auth_mutex);
+                const auto key = auth_store_key(proxy_authority, prompted_realm);
+                auto stored = g_proxy_auth_store.find(key);
+                if (stored != g_proxy_auth_store.end() &&
+                    stored->second.username == prompted_credentials.username &&
+                    stored->second.password == prompted_credentials.password) {
+                    g_proxy_auth_store.erase(stored);
+                }
+            }
+        }
     }
+    if (!have_proxy_authorization || !is_safe_header_value(proxy_authorization)) return;
 
     std::unordered_map<std::string, std::string> retry_headers = base_wire_headers;
     retry_headers["Proxy-Authorization"] = std::move(proxy_authorization);
@@ -3124,6 +3168,11 @@ void ResourceLoader::set_auth_prompt_callback(AuthPromptCallback callback) {
     g_auth_prompt_callback = std::move(callback);
 }
 
+void ResourceLoader::set_proxy_auth_prompt_callback(ProxyAuthPromptCallback callback) {
+    std::lock_guard<std::mutex> lock(g_proxy_auth_prompt_mutex);
+    g_proxy_auth_prompt_callback = std::move(callback);
+}
+
 void ResourceLoader::set_auth_credentials(const std::string& origin, const std::string& realm,
                                          const std::string& username, const std::string& password) {
     std::lock_guard<std::mutex> lock(g_auth_mutex);
@@ -3204,12 +3253,33 @@ bool ResourceLoader::resolve_proxy_connect_407(
         std::string realm;
         std::string scheme;
         std::string matched;
-        if (!auth_proxy_authorization_for(challenges, proxy_authority, "CONNECT", target_authority,
-                                          std::string_view(), auth_val, &realm, &scheme,
-                                          /*retrying_stale=*/false, &matched) ||
-            !is_safe_header_value(auth_val)) {
-            return false;
+        bool have_authorization = auth_proxy_authorization_for(
+            challenges, proxy_authority, "CONNECT", target_authority,
+            std::string_view(), auth_val, &realm, &scheme,
+            /*retrying_stale=*/false, &matched);
+        if (!have_authorization) {
+            AuthCredentials prompted_credentials;
+            if (auth_prompt_for_proxy_credentials(proxy_authority, challenges,
+                                                  realm, prompted_credentials)) {
+                set_proxy_credentials(proxy_authority, realm, prompted_credentials.username,
+                                      prompted_credentials.password);
+                have_authorization = auth_proxy_authorization_for(
+                    challenges, proxy_authority, "CONNECT", target_authority,
+                    std::string_view(), auth_val, &realm, &scheme,
+                    /*retrying_stale=*/false, &matched);
+                if (!have_authorization || !is_safe_header_value(auth_val)) {
+                    std::lock_guard<std::mutex> lock(g_auth_mutex);
+                    const auto key = auth_store_key(proxy_authority, realm);
+                    auto stored = g_proxy_auth_store.find(key);
+                    if (stored != g_proxy_auth_store.end() &&
+                        stored->second.username == prompted_credentials.username &&
+                        stored->second.password == prompted_credentials.password) {
+                        g_proxy_auth_store.erase(stored);
+                    }
+                }
+            }
         }
+        if (!have_authorization || !is_safe_header_value(auth_val)) return false;
         attempted_realm = std::move(realm);
         attempted_scheme = std::move(scheme);
         matched_authority = std::move(matched);

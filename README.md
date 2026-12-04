@@ -60,7 +60,7 @@ standard now makes, which is 1,967 of the 1,973.
 | **`delete` in strict code** | The operator is ECMAScript `DeletePropertyOrThrow`: a property that is not configurable answers `false` in sloppy code and is a `TypeError` in strict code, with V8's words (`Cannot delete property 'x' of #<Object>`, `of [object Array]`, `of #<Map>`, …). An array's `length` is now refused at all — it is computed, not stored, and used to answer `true` without removing anything. `delete name` is answered rather than always `false`: a `var` is not deletable, a configurable property of the global object goes, a name that resolves to nothing is `true`, and `this` is `true`; in strict code it is the language's early `SyntaxError`. `Reflect.deleteProperty` keeps answering `false` in both modes (Phase 123, finding 128). Still open: an array index defined by a descriptor keeps no attributes of its own, so deleting one does not throw | `make test`, suite `a_strict_delete_refuses_what_it_cannot_remove` |
 | **Collection's answer, invariants checked** | The collector's answer is checked in-process and through the CLI: unreachable cycles of every shape are reclaimed (self, mutual, closure, self-containing array), a global-kept thread of a graph is untouched while the cyclic pile around it is reclaimed, and the live set stays flat across 24 churn rounds within 16 cells | `make test`, suites `gc_oracle_cycles_are_reclaimed`, `gc_oracle_retention_is_exact`, `gc_oracle_repeated_churn_stays_flat`; `make gc-oracle` |
 | **Automatic GC at safe points** | Per-agent allocation threshold (`kDefaultAutoGcMinThreshold = 8192` cells, growing geometrically as `max(min_threshold, surviving_agent_cells)` after each collection) triggers collection automatically at the existing statement and bytecode safe points without calling `gc()` (Phase 145, finding 150). Peak RSS on `for (var i = 0; i < 400000; i++) o = { a: i }` drops **412.4 → 18.1 MiB** (-95.6%) and 3,000,000 iterations finishes in **2.16 s at 18.0 MiB** (previously >3 GB). Still open: native-capture leaks (`o.b = f.bind(o)`, pending timers), event-loop turn safe points, and incremental/generational collection | `make test`, suites `automatic_gc_threshold_and_geometric_growth`, `automatic_gc_reclaims_churn_without_calling_gc`; `make gc-oracle`; `make verify-gc-stress` |
-| Engine unit tests | 778<!--metrics:unit_suites/int--> suites + 114 cross-origin/channel checks, all passing | `make test` |
+| Engine unit tests | 786<!--metrics:unit_suites/int--> suites + 114 cross-origin/channel checks, all passing | `make test` |
 | **Shared `ComputedStyle` & enum compaction** | At Phase 71, `LayoutBox` fell from 1,320 to **344 B** (352 B after the canvas metadata of Phase 170) and `InlineFragment` from 1,064 to **88 B**. They hold a 16-byte `SharedComputedStyle` deduplicated per layout build (`ComputedStylePool`), with copy-on-write percentage resolution and `uint8_t` enums/bitmasks (Phase 71, finding 77). Peak RSS on 100k `word <b>bold</b> ` drops **1,382.3 → 352.0 MiB** (-74.5%) with identical paint dumps | `make bench-styles`; `make test` |
 | **Map/Set iterator cursors** | A completed iterator unregisters its remapping cursor immediately; `new_cursor()` prunes abandoned partial iterators only at geometric registry sizes. Node-recorded cases keep two iterators live across compaction, insertion, `clear()`, and `done`; in two equal 8,192-loop batches in one process with no `gc()`, the later Map and Set batch may take no more than 2.25× the earlier one plus 40 ms, and both batches must sum every value | `make verify-collection-iterators`; `make bench-collections` |
 | **Per-glyph font fallback** | A codepoint the primary face does not cover is drawn from the next discovered system face that has it, loaded lazily (Phase 64). The oracle is the measured `cmap` coverage of two faces, not an assumption: `'A'` is in both DejaVuSans and the vendored Ahem, `'Ā'` in DejaVu only, `'一'` (`U+4E00`) in Ahem only | `make test`, suite `per_glyph_font_fallback` |
@@ -76,6 +76,7 @@ standard now makes, which is 1,967 of the 1,973.
 | **Isolated multiple-mark font fallback (Phase 734)** | A starter plus 1–31 nonzero-CCC marks atomically require full literal coverage or a single NFC equivalent in one named or installed face; configured CLI 2/26 → 26/26 ([phase](docs/phases/734-isolated-multimark-font-fallback.md)). | `make suite SUITE=tests/suites/734-multimark-font-fallback.cpp`, `python3 tests/font/734-check-multimark-render.py` after building its fixture host |
 | **CCC-zero font marks (Phase 742)** | Ordinary spacing/enclosing marks join the bounded fallback unit; literal shaping retains their advances. Configured CLI 2/26 → 26/26 ([phase](docs/phases/742-ccc-zero-marks-in-font-fallback.md)). | `make suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp`, `python3 tests/font/742-check-zero-ccc-render.py` after building its fixture host |
 | **Devanagari extension itemization (Phase 753)** | All 42 Unicode 17 Script=Devanagari extension characters keep Dev2 features and same-script fallback units across block boundaries. Configured CLI 3/83 → 83/83; full Indic shaping remains open ([phase](docs/phases/753-devanagari-extension-itemization.md)). | `make suite SUITE=tests/suites/753-devanagari-extension-itemization.cpp`; `python3 tests/font/753-check-devanagari-extension-render.py` after building its fixture host |
+| **Out-of-block Greek itemization (Phase 768)** | All 168 Unicode 17 Greek characters beyond the two core blocks retain Grek features and same-script fallback. Configured CLI 20/194 → 194/194 ([phase](docs/phases/768-greek-out-of-block-itemization.md)). | `make suite SUITE=tests/suites/768-greek-extension-itemization.cpp`; `python3 tests/font/768-check-greek-extension-render.py` after building its fixture host |
 | **`@font-face`** | A page brings its own typeface: the rule's `font-family` names a family the host may never have heard of, and the `src` list is fetched lazily, in order, until a source parses (Phase 74). The oracle is the vendored Ahem served through a `data:` URL, so the bytes arrive the way a browser's would — every glyph in it is exactly 1em wide, so four characters at 16 px lay out at 64.0 px or the rule did not take. A webfont outranks a host family of the same name, `format()` skips what the engine cannot read, and `local()` answers out of the host's own fonts | `make test`, suites `font_face_declares_the_family_the_page_names`, `font_face_brings_the_family_the_page_names` |
 | **HTTP/1.1 cookies, RFC 9111 cache, CORS preflight & `Request`** | Thread-safe RFC 6265bis `CookieJar` (`Domain`/host-only, `Path`, wall-clock `Max-Age`/`Expires`, `Secure`, `HttpOnly` script isolation, `SameSite`, `__Secure-`/`__Host-`) wired to HTTP `Set-Cookie`/`Cookie` across redirects after CORS checks; bounded LRU HTTP cache (`Cache-Control`, `ETag`/`If-None-Match`, `Last-Modified`/`If-Modified-Since`, `304` merge, `Vary`, unsafe invalidation); WHATWG Fetch CORS `OPTIONS` preflight + `Max-Age` cache, W3C mixed-content blocking, and `HeadersExotic` `fetch()` options (Phase 73); binary response bytes reach script through `Response.arrayBuffer()`, `Blob.arrayBuffer()` and XHR's `responseType = "arraybuffer"` (Phase 150, finding 155); WHATWG Fetch §5.4 `Request` constructor (`new Request(input, init)` across pages, Workers, and VM, relative URL resolution, validation, `HeadersGuard::Request`/`RequestNoCors`, `BufferSource`/`Blob`/`URLSearchParams`/`FormData` (`multipart/form-data`, Phase 488)/string bodies, `clone()`, `bodyUsed`, `text()`/`json()`/`arrayBuffer()`/`bytes()`/`blob()`, dependent `AbortSignal` linking, and `fetch(Request, init)`) with per-realm `.prototype` objects on `Request`/`Headers`/`Response` (Phase 173, finding 177); binary FormData serialization since Phase 488 ([phase](docs/phases/488-formdata-bodies-are-multipart.md)) | `make test`, 6 loopback HTTP/1.1 & Fetch suites, `python3 tools/conformance/verify_fetch_request.py` (10/10 vs Node.js v22.22.3) |
 | **HTTP authentication (`Basic` & `Digest`)** | A `401` is read rather than swallowed: RFC 9110 §11.6.1 challenges, RFC 7617 `Basic` and RFC 7616 `Digest` (`MD5`, `SHA-256`, `-sess`, `qop=auth`). Nothing is sent pre-emptively (RFC 7617 §2.2) — the first request carries no `Authorization`, and the hop is retried **once** with credentials held for that origin *and* that realm, so a password for one realm is never offered to another. MD5 (RFC 1321) and SHA-256 (FIPS 180-4) are written out and held to the RFCs' own published vectors, including all of RFC 7616 §3.9.1 (MD5 → `8ca523f5…`) and §3.9.2 (SHA-256 → `753927fa…`); a loopback server proves the wire, with request 1 carrying no credential and request 2 carrying exactly `Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==` (Phase 113, finding 117). Still open: `auth-int`, `SHA-512-256`, `userhash`, `Authentication-Info`/`nextnonce`, `407`/`Proxy-Authenticate` | `make test`, suite `http_authentication_basic_and_digest_challenges` |
@@ -113,7 +114,7 @@ make url-conformance # URL parsing and setters (web-platform-tests data)
 make xml-conformance # the XML parser: the W3C suite, downloaded the first time
 make wpt             # web-platform-tests for dom/nodes and domparsing, with testharness.js
 make diff-xml        # generated XML read here, by Expat and by libxml2; serialized trees read back
-make test            # 778<!--metrics:unit_suites/int--> engine suites + 114 cross-origin Window/Location/channel checks
+make test            # 786<!--metrics:unit_suites/int--> engine suites + 114 cross-origin Window/Location/channel checks
 make gc-oracle       # the collector's invariants through the CLI: cycles reclaimed, the live set flat, reached data intact
 make check-numbers   # the numbers above still divide and still count, and every marked figure and floor agrees (tools/ci/check_numbers.py)
 make check-suites    # every suite that runs script begins through TestPage, so two new ones merge cleanly (tools/ci/check_suites.py)
@@ -810,7 +811,7 @@ twice.
 # Build the main litebird CLI
 make
 
-# Run the 778<!--metrics:unit_suites/int--> engine test suites
+# Run the 786<!--metrics:unit_suites/int--> engine test suites
 make test
 
 # Check the collector's invariants through the CLI
@@ -881,14 +882,14 @@ make gc-oracle
 make test
 ```
 
-Output (778<!--metrics:unit_suites/int--> suites; the first and last lines shown):
+Output (786<!--metrics:unit_suites/int--> suites; the first and last lines shown):
 ```text
 === Running Litebird Browser Engine Test Suite ===
 
 Running test: a_suite_in_a_file_of_its_own_is_run_without_a_line_in_main... PASSED
 Running test: color_parsing... PASSED
 ...
-All 778<!--metrics:unit_suites/int--> engine test suites passed successfully!
+All 786<!--metrics:unit_suites/int--> engine test suites passed successfully!
 ```
 
 ```bash
@@ -1048,7 +1049,7 @@ between halves, `indexOf` between halves, and a `substring` piece read then
 completed) against Node.js under a one-second guard (`14 / 22 / 11 / 17 / 154 /
 17 ms`, versus `58 / 242 / 893 ms` at 5k/10k/20k for read-between-halves
 before), `make bench` runs all 45 cases, `make tsan` passes under TSan and
-ASan+UBSan, `make test` passes 778/778<!--metrics:unit_suites/pair--> suites, and `make diff-strings` prints
+ASan+UBSan, `make test` passes 786/786<!--metrics:unit_suites/pair--> suites, and `make diff-strings` prints
 `50485 / 50580`. Remaining nuances: in JS, `s += '\uD83D\uDE00'; s =
 s.substring(0, s.length - 1); s += '\uDE00'` still keeps `refs == 2` across
 the variable slot and operand temporary during `+=` (though single-owner C++

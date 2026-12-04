@@ -399,7 +399,10 @@ jobs:
         # land_test.sh runs watch.sh's `build` and `land` in a repository
         # it makes, against a `gh` that answers what each case says: what
         # is merged, in which order, and that nothing is when one of the
-        # lot cannot be. tasks.py reads the table "Open tasks" for an
+        # lot cannot be; and `hour`, which moves a watch's hour once.
+        # takeup_test.sh runs takeup.sh the same way: what is put back of
+        # a watch that was cut off, and what is left alone when the files
+        # are not the ones it expects. tasks.py reads the table "Open tasks" for an
         # agent, so that nobody has to read 277 KB to choose a row.
         # enough_memory.sh tells a machine as small as an agent's sandbox
         # that `make asan` and `make deep` are not run there, and
@@ -414,6 +417,7 @@ jobs:
           for f in tools/watch/*.sh; do bash -n "$f" || exit 1; done
           bash tools/watch/takeable_test.sh
           bash tools/watch/land_test.sh
+          bash tools/watch/takeup_test.sh
           bash tools/ci/logged.sh --self-test
           sh tools/ci/enough_memory.sh --self-test
           python3 tools/ci/one_suite.py --self-test

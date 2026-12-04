@@ -72,6 +72,30 @@ at U+03E2; configured CLI **9/153 → 153/153**. The focused suite passes
 **5589 normal + 5589 canonical ASan/UBSan checks**, no report. All nine unchanged controls pass
 before the fix; all Coptic features/matches and Coptic-Inherited fail before it.
 
+## Regression gates
+
+Implementation `36691e9e` (documentation head `e4589811`) against pristine
+main `cff89a38`:
+
+- Focused **5589 normal + 5589 canonical ASan/UBSan checks**, no report.
+- Full plain **788/788 engine suites + 114 cross-origin checks**, all pass.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824**, 254 listed
+  failures and zero unlisted. No floor or expectation ledger changed.
+- parse5 **6000** generated pages, zero corrected differences; XML **4000**
+  differential documents, zero differences where both references agree;
+  **3000** round trips unchanged.
+- Render **75/77 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
+  readback **45016/45016**. Strict pristine-main/current comparison across
+  **77 + 41** existing pages has **zero changed RGBA pixels**, tolerance zero.
+- Font/manifest regeneration is byte-identical; Python compilation, suite and
+  document shape, number checks and diff whitespace pass.
+
+Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-777 AFTER=build/litebird`;
+repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
 ## Still open
 
 General Script/ScriptExtensions itemization, the remaining legacy Greek block

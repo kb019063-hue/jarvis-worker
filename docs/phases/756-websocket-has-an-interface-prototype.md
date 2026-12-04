@@ -127,7 +127,7 @@ ran left the rest of their logs empty). The first CI run of this pull request
 caught it: `make security-websocket` is a step of "Build & unit tests", and
 the sandbox runs had not included it.
 
-`make test` passes — all 779 engine test suites, the 778 of `main` and this
+`make test` passes — all 780 engine test suites, the 779 of `main` and this
 one — and nothing else moved: `make js-conformance` 1154/1158, `make
 dom-conformance` 678/678, `make conformance` 1973/1973, `make
 url-conformance` 1188/1188, `make wpt` 9570/9824 (254 fail as listed, 0 fail

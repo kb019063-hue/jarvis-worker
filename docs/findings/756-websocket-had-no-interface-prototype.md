@@ -227,7 +227,7 @@ the trusted `error` event with its dispatch state). Its page now sets the handle
 expectation is changed, and all 66 pass. The first CI run of this pull request
 caught it, the step being one of "Build & unit tests".
 
-`make test` passes — all 779 engine test suites, the 778 of `main` and this
+`make test` passes — all 780 engine test suites, the 779 of `main` and this
 one — and nothing else moved: `make js-conformance` 1154/1158, `make
 dom-conformance` 678/678, `make conformance` 1973/1973, `make
 url-conformance` 1188/1188, `make wpt` 9570/9824 (254 fail as listed, 0 fail

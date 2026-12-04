@@ -647,3 +647,29 @@ area (**3/83 before → 83/83 after**). HarfBuzz shapes explicitly chosen script
 runs; it does not choose CSS fallback families. The synthetic outlines do not
 prove real-font Indic syllable/conjunct support. See
 [Phase 753](../../docs/phases/753-devanagari-extension-itemization.md).
+
+## Out-of-block Greek itemization (Phase 768, finding 768)
+
+The separate `tests/font/768-make-greek-extension-fixtures.py` oracle enumerates
+all 518 Unicode 17 Script=Greek scalars via Node 22.22.3 and cross-checks
+fontTools 4.69.1. It records the 168 characters outside the two recognized core
+blocks in nine ranges. Three Ahem-derived fonts use Grek-only substitutions
+and distinct physical-face metrics/anchors; HarfBuzz 12.1.0 / uharfbuzz 0.52.0
+predicts 194 exact glyph/position/advance/original-byte-cluster runs, including
+all extension features, all three musical-mark named/installed matches,
+17 non-Greek neighbors and three ordinary/Inherited/core-Greek controls.
+
+```sh
+PYTHONPATH=build/768-python-deps python3 tests/font/768-make-greek-extension-fixtures.py
+make suite SUITE=tests/suites/768-greek-extension-itemization.cpp
+python3 tests/font/768-build-cli-fixture.py
+python3 tests/font/768-check-greek-extension-render.py
+```
+
+The configured real CLI improves **20/194 → 194/194**, using predicted solid
+ink/area read back by the independent PNG reader, not an engine screenshot
+as reference. HarfBuzz shapes explicitly chosen runs, not CSS fallback.
+General Unicode classification/ScriptExtensions and pre-existing basic-block
+Coptic false positives remain open; this does not change the older shaping
+report's scope or claim universal real-font parity. See
+[Phase 768](../../docs/phases/768-greek-out-of-block-itemization.md).

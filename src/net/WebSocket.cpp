@@ -1351,30 +1351,22 @@ void WebSocketEventSink::shutdown() {
 }
 
 struct WebSocketObject::JsOwnerState {
-    struct ListenerEntry {
-        std::string type;
-        JsValue callback;
-        bool once{false};
-    };
-
     JsValue inst{JsValue::make_undefined()};
     uint64_t realm_id{0};
-    mutable std::mutex listeners_mutex;
-    std::vector<ListenerEntry> listeners;
     std::shared_ptr<WebSocketEventSink> sink;
     bool gc_registered{false};
 
+    // The script object, for as long as the connection is not closed: an open
+    // WebSocket is not garbage (WebSockets §"the WebSocket object is kept
+    // alive while the connection is open"). Its listeners and `on…` handlers
+    // are reachable from the object itself, so they need no root of their own.
     void register_gc_roots() {
         if (!sink || gc_registered) return;
         std::lock_guard<std::mutex> lock(sink->mutex);
         if (!sink->alive || !sink->loop) return;
-        // Called under Heap's lock during GC: only acquires listeners_mutex cleanly.
+        // Called under Heap's lock during GC.
         sink->loop->add_gc_root_provider(this, [this](std::vector<JsValue*>& roots) {
-            std::lock_guard<std::mutex> llock(listeners_mutex);
             if (!inst.is_undefined()) roots.push_back(&inst);
-            for (auto& entry : listeners) {
-                roots.push_back(&entry.callback);
-            }
         });
         gc_registered = true;
     }
@@ -1390,41 +1382,7 @@ struct WebSocketObject::JsOwnerState {
 
     void clear_on_owner() {
         unregister_gc_roots();
-        std::lock_guard<std::mutex> llock(listeners_mutex);
         inst = JsValue::make_undefined();
-        listeners.clear();
-    }
-
-    void add_listener(const std::string& type, JsValue fn, bool once) {
-        if (!fn.is_function() && !fn.is_object_like()) return;
-        std::lock_guard<std::mutex> llock(listeners_mutex);
-        for (const auto& existing : listeners) {
-            if (existing.type == type && strict_equals(existing.callback, fn)) return;
-        }
-        listeners.push_back(ListenerEntry{type, std::move(fn), once});
-    }
-
-    void remove_listener(const std::string& type, const JsValue& fn) {
-        std::lock_guard<std::mutex> llock(listeners_mutex);
-        for (auto it = listeners.begin(); it != listeners.end(); ++it) {
-            if (it->type == type && strict_equals(it->callback, fn)) {
-                listeners.erase(it);
-                return;
-            }
-        }
-    }
-
-    std::vector<ListenerEntry> snapshot_and_consume_once(const std::string& type) {
-        std::lock_guard<std::mutex> llock(listeners_mutex);
-        std::vector<ListenerEntry> out;
-        for (const auto& entry : listeners) {
-            if (entry.type == type) out.push_back(entry);
-        }
-        listeners.erase(
-            std::remove_if(listeners.begin(), listeners.end(),
-                           [&](const ListenerEntry& e) { return e.type == type && e.once; }),
-            listeners.end());
-        return out;
     }
 };
 
@@ -1906,65 +1864,12 @@ std::string WebSocketObject::origin_for_event() const {
     return m_event_origin;
 }
 
-void WebSocketObject::set_onopen(JsValue cb) {
-    if (m_owner_js && !m_owner_js->inst.is_undefined()) {
-        m_owner_js->inst.set_property("onopen", std::move(cb));
-    }
-}
-
-void WebSocketObject::set_onmessage(JsValue cb) {
-    if (m_owner_js && !m_owner_js->inst.is_undefined()) {
-        m_owner_js->inst.set_property("onmessage", std::move(cb));
-    }
-}
-
-void WebSocketObject::set_onerror(JsValue cb) {
-    if (m_owner_js && !m_owner_js->inst.is_undefined()) {
-        m_owner_js->inst.set_property("onerror", std::move(cb));
-    }
-}
-
-void WebSocketObject::set_onclose(JsValue cb) {
-    if (m_owner_js && !m_owner_js->inst.is_undefined()) {
-        m_owner_js->inst.set_property("onclose", std::move(cb));
-    }
-}
-
-void WebSocketObject::add_event_listener(const std::string& type, JsValue listener, bool once) {
-    if (m_owner_js) m_owner_js->add_listener(type, std::move(listener), once);
-}
-
-void WebSocketObject::remove_event_listener(const std::string& type, const JsValue& listener) {
-    if (m_owner_js) m_owner_js->remove_listener(type, listener);
-}
-
 void WebSocketObject::release_owner_js_on_owner() {
     if (std::this_thread::get_id() == m_owner_thread_id && m_owner_js) {
         m_owner_js->clear_on_owner();
     }
 }
 
-namespace {
-
-void invoke_ws_handler(const JsValue& fn, const JsValue& target, const JsValue& event) {
-    if (fn.is_function()) {
-        JsValue ignored;
-        (void)js_capture_throw([&]() { fn.call_with_this(target, {event}); }, ignored);
-    } else if (fn.is_object_like()) {
-        JsValue handle_event = fn.get_property("handleEvent");
-        if (handle_event.is_function()) {
-            JsValue ignored;
-            (void)js_capture_throw([&]() { handle_event.call_with_this(fn, {event}); }, ignored);
-        }
-    }
-}
-
-struct EndAtTargetEventDispatch {
-    const JsValue& event;
-    ~EndAtTargetEventDispatch() { dom::end_event_dispatch_at_target(event); }
-};
-
-} // namespace
 
 void WebSocketObject::dispatch_open_on_owner(const std::string& selected_protocol,
                                              const std::string& selected_extensions) {
@@ -1999,18 +1904,11 @@ void WebSocketObject::dispatch_open_on_owner(const std::string& selected_protoco
 
         JsValue target = self->m_owner_js->inst;
         dom::Realm& event_realm = realm ? *realm : dom::current_realm();
-        JsValue ev = dom::make_event(event_realm, "Event", "open", false, false);
-        if (!dom::begin_event_dispatch_at_target(ev, target, /*trusted=*/true)) return;
-        EndAtTargetEventDispatch finish_dispatch{ev};
-
-        JsValue onopen = target.get_property("onopen");
-        if (onopen.is_function()) invoke_ws_handler(onopen, target, ev);
-
-        auto list = self->m_owner_js->snapshot_and_consume_once("open");
-        for (const auto& entry : list) {
-            if (dom::event_immediate_stopped(ev)) break;
-            invoke_ws_handler(entry.callback, target, ev);
-        }
+        // The EventTarget dispatch: `onopen` and every listener registered
+        // with `addEventListener`, in the order and with the flags the DOM
+        // gives every other target.
+        dom::dispatch(event_realm, target, dom::make_event(event_realm, "Event", "open", false, false),
+                      /*trusted=*/true);
     });
 }
 
@@ -2051,17 +1949,7 @@ void WebSocketObject::dispatch_message_on_owner(const std::string& payload, bool
         JsValue ev = dom::make_event(event_realm, "MessageEvent", "message", false, false,
                                      {{"data", data_val},
                                       {"origin", JsValue::make_string(self->m_event_origin)}});
-        if (!dom::begin_event_dispatch_at_target(ev, target, /*trusted=*/true)) return;
-        EndAtTargetEventDispatch finish_dispatch{ev};
-
-        JsValue onmsg = target.get_property("onmessage");
-        if (onmsg.is_function()) invoke_ws_handler(onmsg, target, ev);
-
-        auto list = self->m_owner_js->snapshot_and_consume_once("message");
-        for (const auto& entry : list) {
-            if (dom::event_immediate_stopped(ev)) break;
-            invoke_ws_handler(entry.callback, target, ev);
-        }
+        dom::dispatch(event_realm, target, ev, /*trusted=*/true);
     });
 }
 
@@ -2097,36 +1985,14 @@ void WebSocketObject::dispatch_error_and_close_on_owner(const std::string& err_m
                 // Keep the existing diagnostic expando for callers while
                 // giving the event its proper Event interface and state.
                 err_ev.set_property("message", JsValue::make_string(err_msg));
-                if (dom::begin_event_dispatch_at_target(err_ev, target, /*trusted=*/true)) {
-                    EndAtTargetEventDispatch finish_dispatch{err_ev};
-
-                    JsValue onerr = target.get_property("onerror");
-                    if (onerr.is_function()) invoke_ws_handler(onerr, target, err_ev);
-
-                    auto err_list = self->m_owner_js->snapshot_and_consume_once("error");
-                    for (const auto& entry : err_list) {
-                        if (dom::event_immediate_stopped(err_ev)) break;
-                        invoke_ws_handler(entry.callback, target, err_ev);
-                    }
-                }
+                dom::dispatch(event_realm, target, err_ev, /*trusted=*/true);
             }
 
             JsValue close_ev = dom::make_event(event_realm, "CloseEvent", "close", false, false,
                                                {{"wasClean", JsValue::make_boolean(was_clean)},
                                                 {"code", JsValue::make_number(close_code)},
                                                 {"reason", JsValue::make_string(close_reason)}});
-            if (dom::begin_event_dispatch_at_target(close_ev, target, /*trusted=*/true)) {
-                EndAtTargetEventDispatch finish_dispatch{close_ev};
-
-                JsValue onclose = target.get_property("onclose");
-                if (onclose.is_function()) invoke_ws_handler(onclose, target, close_ev);
-
-                auto close_list = self->m_owner_js->snapshot_and_consume_once("close");
-                for (const auto& entry : close_list) {
-                    if (dom::event_immediate_stopped(close_ev)) break;
-                    invoke_ws_handler(entry.callback, target, close_ev);
-                }
-            }
+            dom::dispatch(event_realm, target, close_ev, /*trusted=*/true);
         }
         // Break inst <-> WebSocketObject reference cycle once close completes.
         self->release_owner_js_on_owner();
@@ -3253,60 +3119,200 @@ void WebSocketObject::receiver_thread_loop() {
 
 // ---------------------------------------------------------------------------
 // JavaScript constructor & instance bindings
+//
+// WebSockets IDL: `interface WebSocket : EventTarget`. The members live on the
+// interface prototype object, not on the instance: the four constants, the six
+// attributes as accessors, `send` and `close` as operations, and the four
+// event-handler attributes; `addEventListener`, `removeEventListener` and
+// `dispatchEvent` are inherited from `EventTarget`. An instance has no own
+// property at all, and what the prototype's members read `this` for is the
+// socket in the instance's `WebSocketExotic`.
 // ---------------------------------------------------------------------------
 
 namespace {
 
-JsValue attach_ws_js_instance(const std::shared_ptr<WebSocketObject>& ws) {
-    JsValue inst = JsValue::make_object(Heap::default_heap().allocate_object());
+/// The socket behind a script object. The object keeps the socket alive for as
+/// long as script can reach it; the socket's GC root (JsOwnerState) keeps the
+/// object alive while the connection is open, so neither is collected early.
+class WebSocketExotic final : public JsExotic {
+public:
+    explicit WebSocketExotic(std::shared_ptr<WebSocketObject> socket) : socket(std::move(socket)) {}
+    std::shared_ptr<WebSocketObject> socket;
+};
 
-    const uint8_t ro_flags = PropertyMap::Enumerable | PropertyMap::Configurable;
-    inst.define_accessor("url",
-        JsValue::make_native_function([ws](const std::vector<JsValue>&) {
-            return JsValue::make_string(ws->url());
-        }),
-        JsValue::make_undefined(), ro_flags);
-    inst.define_accessor("readyState",
-        JsValue::make_native_function([ws](const std::vector<JsValue>&) {
-            return JsValue::make_number(static_cast<int>(ws->js_ready_state()));
-        }),
-        JsValue::make_undefined(), ro_flags);
-    inst.define_accessor("protocol",
-        JsValue::make_native_function([ws](const std::vector<JsValue>&) {
-            return JsValue::make_string(ws->js_protocol());
-        }),
-        JsValue::make_undefined(), ro_flags);
-    inst.define_accessor("extensions",
-        JsValue::make_native_function([ws](const std::vector<JsValue>&) {
-            return JsValue::make_string(ws->js_extensions());
-        }),
-        JsValue::make_undefined(), ro_flags);
-    inst.define_accessor("bufferedAmount",
-        JsValue::make_native_function([ws](const std::vector<JsValue>&) {
-            return JsValue::make_number(static_cast<double>(ws->buffered_amount()));
-        }),
-        JsValue::make_undefined(), ro_flags);
-    inst.define_accessor("binaryType",
-        JsValue::make_native_function([ws](const std::vector<JsValue>&) {
-            return JsValue::make_string(ws->binary_type());
-        }),
-        JsValue::make_native_function([ws](const std::vector<JsValue>& args) {
-            if (!args.empty()) ws->set_binary_type(args[0].to_string());
+std::shared_ptr<WebSocketObject> socket_of(const JsValue& value) {
+    if (value.type != JsType::Object || !value.object_val || !value.object_val->exotic) return nullptr;
+    if (auto* exotic = dynamic_cast<WebSocketExotic*>(value.object_val->exotic.get())) return exotic->socket;
+    return nullptr;
+}
+
+/// The receiver of a prototype member, as Web IDL's brand check wants it: a
+/// TypeError for anything that is not a `WebSocket`.
+std::shared_ptr<WebSocketObject> require_socket_this(const char* what) {
+    std::shared_ptr<WebSocketObject> socket = socket_of(JsValue::current_this());
+    if (!socket) {
+        js_throw_type_error(std::string("Failed to execute '") + what +
+                            "' on 'WebSocket': Illegal invocation: the receiver is not a valid instance of WebSocket");
+    }
+    return socket;
+}
+
+// The prototype of the realm a socket is created in, so that
+// `WebSocketObject::create_js_instance` answers with the object the realm's
+// constructor holds. The constructor's own `prototype` property roots it. The
+// key is the realm's id, which is never given out twice: an address (of the
+// realm's intrinsics, as the Fetch registry is keyed) can be that of a realm
+// that has ended, and a stale entry would then hand out a freed prototype.
+// An entry is never erased; what it points at may be collected with its realm,
+// and nothing looks it up again.
+std::mutex& ws_protos_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::unordered_map<uint64_t, JsObject*>& ws_protos_map() {
+    static std::unordered_map<uint64_t, JsObject*> map;
+    return map;
+}
+
+void register_ws_proto(JsObject* proto) {
+    const uint64_t realm_id = dom::current_realm().id;
+    std::lock_guard<std::mutex> lock(ws_protos_mutex());
+    ws_protos_map()[realm_id] = proto;
+}
+
+JsObject* current_ws_proto() {
+    const uint64_t realm_id = dom::current_realm().id;
+    {
+        std::lock_guard<std::mutex> lock(ws_protos_mutex());
+        auto it = ws_protos_map().find(realm_id);
+        if (it != ws_protos_map().end()) return it->second;
+    }
+    // A realm that never installed the global still gets a prototype: the
+    // constructor that owns it is made here and kept alive by the
+    // prototype's `constructor`.
+    WebSocketObject::create_constructor(nullptr, nullptr);
+    std::lock_guard<std::mutex> lock(ws_protos_mutex());
+    auto it = ws_protos_map().find(realm_id);
+    return it != ws_protos_map().end() ? it->second : nullptr;
+}
+
+// An operation and an attribute of an interface prototype object, with the
+// attributes Web IDL gives them: { [[Writable]]: true, [[Enumerable]]: true,
+// [[Configurable]]: true } for the first, { [[Enumerable]]: true,
+// [[Configurable]]: true } for the second. The DOM's own helpers do it.
+//
+// The functions are made the way the DOM's interface methods are: a native
+// with no heap cell of its own, and the mark that says it is not a constructor
+// on the payload (`js_is_constructor` reads it there first). `js_make_method`
+// would give each one a cell, and a cell is one more object for the collector
+// to carry in *every* realm the engine makes: a full `make test` leaves the
+// cells of every realm its suites made standing, and
+// `automatic_gc_reclaims_churn_without_calling_gc` measures that heap (Phase
+// 756, finding 756).
+void define_ws_operation(JsObject* proto, const char* name, int length, JsValue::NativeFn fn) {
+    JsValue method = js_make_native(name, length, std::move(fn));
+    method.mark_not_constructor();
+    dom::define_method_value(proto, name, std::move(method));
+}
+
+void define_ws_getter(JsObject* proto, const char* name, JsValue::NativeFn getter) {
+    const std::string fn_name = std::string("get ") + name;
+    JsValue fn = js_make_native(fn_name.c_str(), 0, std::move(getter));
+    fn.mark_not_constructor();
+    dom::define_accessor_value(proto, name, fn, JsValue::make_undefined());
+}
+
+void define_ws_accessor(JsObject* proto, const char* name, JsValue::NativeFn getter, JsValue::NativeFn setter) {
+    const std::string getter_name = std::string("get ") + name;
+    const std::string setter_name = std::string("set ") + name;
+    JsValue getter_fn = js_make_native(getter_name.c_str(), 0, std::move(getter));
+    JsValue setter_fn = js_make_native(setter_name.c_str(), 1, std::move(setter));
+    getter_fn.mark_not_constructor();
+    setter_fn.mark_not_constructor();
+    dom::define_accessor_value(proto, name, getter_fn, setter_fn);
+}
+
+// A constant: { [[Writable]]: false, [[Enumerable]]: true, [[Configurable]]: false }.
+void define_ws_constant(JsObject* object, const char* name, double value) {
+    auto& entry = object->properties.entry(name);
+    entry.second = JsValue::make_number(value);
+    entry.setter.reset();
+    entry.flags = PropertyMap::Enumerable;
+}
+
+/// `onopen`, `onmessage`, `onerror`, `onclose`: the event handler of `type`
+/// for the receiver, kept where every other EventTarget's is.
+void define_ws_event_handler(JsObject* proto, const char* name, const char* type) {
+    const std::string member = name;
+    const std::string event_type = type;
+    define_ws_accessor(
+        proto, name,
+        [member, event_type](const std::vector<JsValue>&) {
+            require_socket_this(member.c_str());
+            return dom::get_event_handler(dom::current_realm(), JsValue::current_this(), event_type);
+        },
+        [member, event_type](const std::vector<JsValue>& args) {
+            require_socket_this(member.c_str());
+            dom::set_event_handler(dom::current_realm(), JsValue::current_this(), event_type,
+                                   args.empty() ? JsValue::make_undefined() : args[0]);
             return JsValue::make_undefined();
-        }),
-        ro_flags);
+        });
+}
 
-    inst.set_property("CONNECTING", JsValue::make_number(0));
-    inst.set_property("OPEN", JsValue::make_number(1));
-    inst.set_property("CLOSING", JsValue::make_number(2));
-    inst.set_property("CLOSED", JsValue::make_number(3));
+/// Fills `WebSocket.prototype`, built once per realm. `ctor` is its
+/// `constructor`; it is taken by reference because the value must be copied
+/// only after the constructor has finished being built (see
+/// `create_constructor`).
+void make_ws_prototype(JsObject* cell, const JsValue& ctor) {
+    if (!cell) return;
 
-    inst.set_property("onopen", JsValue::make_null());
-    inst.set_property("onmessage", JsValue::make_null());
-    inst.set_property("onerror", JsValue::make_null());
-    inst.set_property("onclose", JsValue::make_null());
+    // The interface prototype object of an interface that inherits another has
+    // that one's prototype as its own (Web IDL §3.7.4).
+    if (dom::find_interface("EventTarget")) {
+        if (JsObject* event_target = dom::current_realm().proto("EventTarget")) cell->prototype = event_target;
+    }
 
-    inst.set_property("send", JsValue::make_native_function([ws](const std::vector<JsValue>& sargs) {
+    // `constructor` first and `@@toStringTag` last, as Web IDL §3.7.4 has
+    // it; what the interface declares follows in the order of the IDL, which
+    // is the order `Object.getOwnPropertyNames` answers with.
+    auto& constructor = cell->properties.entry("constructor");
+    constructor.second = ctor;
+    constructor.setter.reset();
+    constructor.flags = PropertyMap::Hidden;
+
+    define_ws_operation(cell, "close", 0, [](const std::vector<JsValue>& cargs) {
+        std::shared_ptr<WebSocketObject> ws = require_socket_this("close");
+        int code = 1005;
+        std::string reason;
+        if (!cargs.empty() && !cargs[0].is_undefined()) {
+            double num = cargs[0].to_number();
+            if (!std::isfinite(num)) {
+                dom::throw_dom(dom::current_realm(), "InvalidAccessError",
+                               "Failed to execute 'close' on 'WebSocket': The close code is not a valid integer.");
+            }
+            int32_t truncated = static_cast<int32_t>(std::trunc(num));
+            uint16_t ucode = static_cast<uint16_t>(truncated & 0xFFFF);
+            if (ucode != 1000 && (ucode < 3000 || ucode > 4999)) {
+                dom::throw_dom(dom::current_realm(), "InvalidAccessError",
+                               "Failed to execute 'close' on 'WebSocket': The code must be either 1000, or between 3000 and 4999.");
+            }
+            code = static_cast<int>(ucode);
+        }
+        if (cargs.size() >= 2 && !cargs[1].is_undefined()) {
+            reason = cargs[1].to_string();
+            if (reason.size() > 123) {
+                dom::throw_dom(dom::current_realm(), "SyntaxError",
+                               "Failed to execute 'close' on 'WebSocket': The close reason must not be greater than 123 UTF-8 bytes.");
+            }
+            if (code == 1005) code = 1000;
+        }
+        ws->close(code, reason);
+        return JsValue::make_undefined();
+    });
+
+    define_ws_operation(cell, "send", 1, [](const std::vector<JsValue>& sargs) {
+        std::shared_ptr<WebSocketObject> ws = require_socket_this("send");
         if (sargs.empty()) {
             js_throw_type_error("Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.");
         }
@@ -3339,55 +3345,56 @@ JsValue attach_ws_js_instance(const std::shared_ptr<WebSocketObject>& ws) {
             ws->send(text);
         }
         return JsValue::make_undefined();
-    }));
+    });
 
-    inst.set_property("close", JsValue::make_native_function([ws](const std::vector<JsValue>& cargs) {
-        int code = 1005;
-        std::string reason;
-        if (!cargs.empty() && !cargs[0].is_undefined()) {
-            double num = cargs[0].to_number();
-            if (!std::isfinite(num)) {
-                dom::throw_dom(dom::current_realm(), "InvalidAccessError",
-                               "Failed to execute 'close' on 'WebSocket': The close code is not a valid integer.");
-            }
-            int32_t truncated = static_cast<int32_t>(std::trunc(num));
-            uint16_t ucode = static_cast<uint16_t>(truncated & 0xFFFF);
-            if (ucode != 1000 && (ucode < 3000 || ucode > 4999)) {
-                dom::throw_dom(dom::current_realm(), "InvalidAccessError",
-                               "Failed to execute 'close' on 'WebSocket': The code must be either 1000, or between 3000 and 4999.");
-            }
-            code = static_cast<int>(ucode);
-        }
-        if (cargs.size() >= 2 && !cargs[1].is_undefined()) {
-            reason = cargs[1].to_string();
-            if (reason.size() > 123) {
-                dom::throw_dom(dom::current_realm(), "SyntaxError",
-                               "Failed to execute 'close' on 'WebSocket': The close reason must not be greater than 123 UTF-8 bytes.");
-            }
-            if (code == 1005) code = 1000;
-        }
-        ws->close(code, reason);
-        return JsValue::make_undefined();
-    }));
+    define_ws_getter(cell, "readyState", [](const std::vector<JsValue>&) {
+        return JsValue::make_number(static_cast<int>(require_socket_this("readyState")->js_ready_state()));
+    });
+    define_ws_getter(cell, "bufferedAmount", [](const std::vector<JsValue>&) {
+        return JsValue::make_number(static_cast<double>(require_socket_this("bufferedAmount")->buffered_amount()));
+    });
+    define_ws_getter(cell, "url", [](const std::vector<JsValue>&) {
+        return JsValue::make_string(require_socket_this("url")->url());
+    });
+    define_ws_getter(cell, "extensions", [](const std::vector<JsValue>&) {
+        return JsValue::make_string(require_socket_this("extensions")->js_extensions());
+    });
+    define_ws_getter(cell, "protocol", [](const std::vector<JsValue>&) {
+        return JsValue::make_string(require_socket_this("protocol")->js_protocol());
+    });
 
-    inst.set_property("addEventListener", JsValue::make_native_function([ws](const std::vector<JsValue>& eargs) {
-        if (eargs.size() >= 2) {
-            bool once = false;
-            if (eargs.size() >= 3 && eargs[2].is_object_like()) {
-                once = eargs[2].get_property("once").is_truthy();
-            }
-            ws->add_event_listener(eargs[0].to_string(), eargs[1], once);
-        }
-        return JsValue::make_undefined();
-    }));
+    define_ws_event_handler(cell, "onopen", "open");
+    define_ws_event_handler(cell, "onerror", "error");
+    define_ws_event_handler(cell, "onclose", "close");
+    define_ws_event_handler(cell, "onmessage", "message");
 
-    inst.set_property("removeEventListener", JsValue::make_native_function([ws](const std::vector<JsValue>& eargs) {
-        if (eargs.size() >= 2) {
-            ws->remove_event_listener(eargs[0].to_string(), eargs[1]);
-        }
-        return JsValue::make_undefined();
-    }));
+    define_ws_accessor(
+        cell, "binaryType",
+        [](const std::vector<JsValue>&) {
+            return JsValue::make_string(require_socket_this("binaryType")->binary_type());
+        },
+        [](const std::vector<JsValue>& args) {
+            std::shared_ptr<WebSocketObject> ws = require_socket_this("binaryType");
+            if (!args.empty()) ws->set_binary_type(args[0].to_string());
+            return JsValue::make_undefined();
+        });
 
+    define_ws_constant(cell, "CONNECTING", 0);
+    define_ws_constant(cell, "OPEN", 1);
+    define_ws_constant(cell, "CLOSING", 2);
+    define_ws_constant(cell, "CLOSED", 3);
+
+    auto& tag = cell->properties.entry("@@toStringTag");
+    tag.second = JsValue::make_string("WebSocket");
+    tag.setter.reset();
+    tag.flags = PropertyMap::Configurable;
+}
+
+JsValue attach_ws_js_instance(const std::shared_ptr<WebSocketObject>& ws, JsObject* proto) {
+    JsValue inst = JsValue::make_object(Heap::default_heap().allocate_object());
+    if (!inst.object_val) return inst;
+    inst.object_val->exotic = std::make_shared<WebSocketExotic>(ws);
+    inst.object_val->prototype = proto;
     return inst;
 }
 
@@ -3401,7 +3408,7 @@ JsValue WebSocketObject::create_js_instance(std::string_view url,
     if (!ws->m_request_valid) {
         dom::throw_dom(dom::current_realm(), ws->m_validation_dom_error.c_str(), ws->m_validation_error);
     }
-    JsValue inst = attach_ws_js_instance(ws);
+    JsValue inst = attach_ws_js_instance(ws, current_ws_proto());
     ws->m_owner_js->inst = inst;
     ws->m_owner_js->realm_id = dom::current_realm().id;
     ws->connect();
@@ -3410,10 +3417,12 @@ JsValue WebSocketObject::create_js_instance(std::string_view url,
 
 JsValue WebSocketObject::create_constructor(std::function<WebSocketContext()> context_fn,
                                             std::shared_ptr<WebSocketEventSink> event_sink) {
-    JsValue ctor = JsValue::make_native_function(
+    JsValue ctor = js_make_native(
+        "WebSocket", 1,
         [context_fn = std::move(context_fn), event_sink = std::move(event_sink)](const std::vector<JsValue>& args) {
             if (!JsValue::current_is_construct()) {
-                js_throw_type_error("Failed to construct 'WebSocket': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+                // The wording every interface constructor of this engine uses.
+                js_throw_type_error("Class constructor WebSocket cannot be invoked without 'new'");
             }
             if (args.empty()) {
                 js_throw_type_error("Failed to construct 'WebSocket': 1 argument required, but only 0 present.");
@@ -3434,17 +3443,32 @@ JsValue WebSocketObject::create_constructor(std::function<WebSocketContext()> co
                 dom::throw_dom(dom::current_realm(), ws->m_validation_dom_error.c_str(),
                                "Failed to construct 'WebSocket': " + ws->m_validation_error);
             }
-            JsValue inst = attach_ws_js_instance(ws);
+            JsValue inst = attach_ws_js_instance(ws, current_ws_proto());
             ws->m_owner_js->inst = inst;
             ws->m_owner_js->realm_id = dom::current_realm().id;
             ws->connect();
             return inst;
         });
 
-    ctor.set_property("CONNECTING", JsValue::make_number(0));
-    ctor.set_property("OPEN", JsValue::make_number(1));
-    ctor.set_property("CLOSING", JsValue::make_number(2));
-    ctor.set_property("CLOSED", JsValue::make_number(3));
+    // The order here is the order of the Fetch interface constructors, and it
+    // is forced: `set_payload_captured` replaces the function's payload when
+    // the payload is shared, and a copy made before it — the prototype's
+    // `constructor` — would be a different function from the constructor
+    // (`WebSocket.prototype.constructor === WebSocket` was false, Phase 756).
+    JsValue proto = JsValue::make_object();
+    ctor.set_payload_captured({proto});
+    // The constructor's own properties stay in the table a native function
+    // keeps them in until something asks for a cell, for the reason given
+    // beside `define_ws_operation`. Web IDL §3.6.1: `prototype` is
+    // { [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: false },
+    // and a constant is { [[Enumerable]]: true }.
+    ctor.define_property("prototype", proto, 0);
+    ctor.define_property("CONNECTING", JsValue::make_number(0), PropertyMap::Enumerable);
+    ctor.define_property("OPEN", JsValue::make_number(1), PropertyMap::Enumerable);
+    ctor.define_property("CLOSING", JsValue::make_number(2), PropertyMap::Enumerable);
+    ctor.define_property("CLOSED", JsValue::make_number(3), PropertyMap::Enumerable);
+    register_ws_proto(proto.object_val);
+    make_ws_prototype(proto.object_val, ctor);
     return ctor;
 }
 

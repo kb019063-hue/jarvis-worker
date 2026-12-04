@@ -26,11 +26,13 @@ fontTools. Three generated Ahem-derived fonts distinguish physical faces,
 position marks and expose Dev2-only substitutions. HarfBuzz predicts 83 exact
 runs independently: all 42 extension feature witnesses, named and installed
 fallback for all 19 extension marks, and three unchanged controls. The focused
-suite compares glyph IDs, offsets, advances, font identities and original byte
+suite passes **3069 normal + 3069 canonical ASan/UBSan checks**, with no report,
+comparing glyph IDs, offsets, advances, font identities and original byte
 clusters; the configured unmodified CLI independently passes predicted ink and
 solid-area checks **3/83 → 83/83**.
 
-Commands, regression results and controlled costs are in
+Full **767-suite** regressions pass; strict existing RGBA pixels are unchanged
+across **117** pages. Commands, regression results and controlled costs are in
 [Phase 753](../phases/753-devanagari-extension-itemization.md).
 
 ## Still open

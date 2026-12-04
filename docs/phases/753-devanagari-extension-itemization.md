@@ -64,6 +64,30 @@ reader to compare predicted solid ink extent and black area, not a second
 engine rendering. Baseline focused suite fails check **16** on U+A8E0;
 configured CLI improves **3/83 → 83/83**.
 
+## Regression evidence
+
+On implementation `bdbf84db` (documentation head `651001ff`), compared with
+pristine main `fd483e2f`:
+
+- Focused **3069 normal + 3069 canonical ASan/UBSan checks**, no report.
+- Full plain **767/767 engine suites + 114 cross-origin checks**, all pass.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with 254 listed
+  failures and zero unlisted. No floor or expectation ledger changed.
+- parse5 differential: **6000** generated pages, zero corrected differences;
+  XML: **4000** documents, zero differences where both references agree;
+  **3000** round trips unchanged.
+- Render **74/76 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
+  readback **45016/45016**. Strict pristine-main/current comparisons across
+  **76 + 41** pages have **zero changed RGBA pixels**, tolerance zero.
+- Independent font/manifest regeneration is byte-identical; Python compilation,
+  document/suite shape, number checks and diff whitespace pass.
+
+Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-753 AFTER=build/litebird`;
+repeat the latter with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
 ## Still open
 
 General Unicode script itemization/ScriptExtensions, Indic syllable/conjunct

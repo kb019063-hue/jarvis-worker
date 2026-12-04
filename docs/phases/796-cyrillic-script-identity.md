@@ -74,8 +74,7 @@ matches fail before the change. All genuine-Inherited controls pass.
 The native baseline fails check **11428** at U+1C80; implementation
 `c678f4c4` (documentation head `bc1c149e`) passes **26433 normal + 26433
 canonical ASan/UBSan checks**, no report, and improves configured CLI
-**651/732 → 732/732**. Broad gate results follow below; earlier-font CLI controls and controlled
-costs are pending.
+**651/732 → 732/732**. Full gate and controlled-cost results follow below.
 
 ## Broad regression gates
 
@@ -100,6 +99,10 @@ pristine main `999cdde9`:
   media cases, **5009** colors; Brotli **53 valid / 49 cap / 6 invalid / 2000
   mutations**; network **57 curated + 150 mutations**, all **4** planted faults
   caught. **Zero findings.**
+- Earlier font CLI controls: 661 **12/12**, 669 **3/3**, 684 **11/11**, 686
+  **14/14**, 693 **14/14**, 707 **14/14**, 718 **15/15**, 721 **20/20**, 734
+  **26/26**, 742 **26/26**, 753 **83/83**, 768 **194/194**, 777 **153/153**,
+  788 **672/672**. All fourteen checks pass.
 - Font/manifest regeneration is byte-identical. Python compilation,
   suite/document shape, number and whitespace checks pass.
 
@@ -107,6 +110,35 @@ Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
 url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-796 AFTER=build/litebird`;
 repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
+## Controlled costs
+
+Run alone on implementation `c678f4c4` (documentation head `003e1dfa`):
+200-block pages, one warmup and **31** measured repetitions rotating
+pristine-main configured host / identical copied host / current host.
+Native child-process median wall milliseconds; current median peak RSS in KiB:
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 45.067 | 45.199 | 44.918 | 26412 |
+| Ordinary | 50.600 | 47.736 | 47.084 | 25820 |
+| Greek + Inherited | 44.251 | 43.802 | 44.530 | 25964 |
+| Latin + Inherited | 44.633 | 45.128 | 44.724 | 25936 |
+| Cyrillic + Inherited | 46.456 | 46.790 | 46.992 | 26024 |
+| Latin + genuine Inherited half mark | 46.759 | 45.741 | 45.604 | 26104 |
+| Latin + Cyrillic half mark (changed work) | 46.356 | 46.062 | 45.542 | 25988 |
+| Named supplementary mark (changed work) | 49.216 | 47.713 | 47.630 | 26084 |
+| Extension feature (changed work) | 49.052 | 48.413 | 51.156 | 25872 |
+| Installed supplementary mark (changed work) | 47.748 | 46.525 | 46.969 | 26088 |
+
+The first six cases assert identical decoded pixels. Their current medians
+vary **−6.9% to +1.2%** against main, versus identical-copy drift up to
+**5.7%** (ordinary case). **No speedup is claimed.** The last four assert
+changed pixels and are not identical-work regression comparisons. Peak RSS
+stays about 25–26 MiB; no memory-saving claim. Production CLI size remains
+**16768248 bytes**, configured host **16785696 bytes**, both unchanged.
+The predicate adds no allocation or retained cache. These process/layout
+measurements are observations, not performance floors.
 
 ## Still open
 

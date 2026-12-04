@@ -44,13 +44,13 @@ TEST(zero_ccc_marks_choose_a_complete_font_unit) {
         auto g=fr.shape_text(utf8(cp)+utf8(mark),20,400,installed?"base":"base,whole",false);require(!g.empty());
         for(const auto& glyph:g){if(!glyph.face||glyph.face->glyph_advance('Q',20)!=40||!glyph.glyph)std::cerr<<"inventory installed="<<installed<<" base="<<cp<<" mark="<<mark<<" glyph="<<glyph.glyph<<" sentinel="<<(glyph.face?glyph.face->glyph_advance('Q',20):0)<<"\n";require(glyph.face!=nullptr);equal(glyph.face->glyph_advance('Q',20),40);require(glyph.glyph!=0);require(bool(glyph.face_owner));}
     }
-    // The existing itemizer calls out-of-block Devanagari U+A8FF Common,
-    // not Dev2. Coverage alone must not bypass the same-script boundary.
+    // Phase 753 resolves this historical deferred case: U+A8FF is strong
+    // Devanagari, so the complete same-script unit now uses the whole face.
     auto deferred=oracle.get_property("deferred_itemization");
     for(const auto& row:deferred.array_elements()){
         fr.clear_webfonts();fr.set_fallbacks({});fr.register_webfont("base",{[&]{return base;}});fr.register_webfont("whole",{[&]{return whole;}});
         auto g=fr.shape_text(utf8(row.get_property("base").to_number())+utf8(row.get_property("mark").to_number()),20,400,"base,whole",false);
-        require(!g.empty());equal(g[0].face->glyph_advance('Q',20),20);
+        require(!g.empty());equal(g[0].face->glyph_advance('Q',20),40);
     }
     const std::string unit="B\xe2\x83\x9d";
     // Style/weight before coverage, complete original range intersection,

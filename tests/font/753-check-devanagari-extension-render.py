@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated multi-mark runs through a configured real CLI entry point via independently known ink/area.
+"""Devanagari extension runs through a configured real CLI entry point via independently known ink/area.
 
 Not an external-browser screenshot oracle. FontTools fixes the advances and
 outlines; the PNG reader is independent of the engine's renderer/writer.

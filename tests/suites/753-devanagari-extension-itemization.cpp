@@ -38,7 +38,9 @@ TEST(devanagari_extensions_keep_script_features_and_fallback_units) {
         fr.clear_webfonts();fr.set_fallbacks({});int first=0,later=0;
         fr.register_webfont("base",{[&]{return base;}});fr.register_webfont("first",{[&]{return base;}});
         std::vector<std::pair<uint32_t,uint32_t>> ranges={{0,0x10ffff}};
-        if(mode==2)ranges={{0x915,0x915}};if(mode==3)ranges={{0xa8ff,0xa8ff}};if(mode==4)ranges={{0x915,0x915},{0xa8ff,0xa8ff}};
+        if(mode==2)ranges={{0x915,0x915}};
+        if(mode==3)ranges={{0xa8ff,0xa8ff}};
+        if(mode==4)ranges={{0x915,0x915},{0xa8ff,0xa8ff}};
         fr.register_webfont("first",{[&]{++first;return whole;}},mode==0?700:400,mode==0?700:400,mode==1,ranges);
         if(mode==5)fr.register_webfont("first",{[&]{++first;return base;}});
         if(mode==6)fr.register_webfont("first",{[&]{++first;return std::vector<uint8_t>{};}});

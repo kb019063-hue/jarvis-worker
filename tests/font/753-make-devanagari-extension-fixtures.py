@@ -21,7 +21,7 @@ all_deva=properties['rows'];extensions=[r for r in all_deva if r['cp']>0x97f]
 assert all(script(r['cp'])=='Deva' for r in all_deva) # independent fontTools script data
 assert len(extensions)==42
 base_cps={0x915,0x41,0x42,0x51,0x58,0x3b1,0x410}
-extra_marks={0x301,0x951,0x20dd}
+extra_marks={0x301,0x951,0x20dd,0x34f,0x200c,0x200d,0xfe0f,0xe0100,0x1f3fb}
 manifest={'fonttools':version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),'node':properties['node'],'unicode':properties['unicode'],
           'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'all_devanagari':all_deva,'extensions':extensions,'fonts':{},'cases':[]}
 for label in ['base','whole','features']:

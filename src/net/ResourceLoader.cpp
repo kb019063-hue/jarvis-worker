@@ -2902,6 +2902,121 @@ bool auth_authorization_for(const std::vector<AuthChallenge>& challenges,
     return false;
 }
 
+/// Gives page-initiated requests the same challenge-driven origin-auth path as
+/// navigations, without sending credentials before a 401 or crossing the
+/// request's credentials mode. The callback attempt and credential attempt are
+/// each bounded across redirects for this one load.
+ResourceResponse retry_page_http_401_if_authorized(
+    ResourceResponse resp,
+    const std::string& hop_address,
+    const std::string& method,
+    const std::unordered_map<std::string, std::string>& base_headers,
+    const std::string& body,
+    CacheMode cache_mode,
+    const std::string& cache_partition,
+    bool ingest_cookies,
+    const std::function<bool(const ResourceResponse&, std::string&)>& allow_response_fn,
+    bool may_send_credentials,
+    bool& auth_attempted,
+    bool& auth_prompt_attempted) {
+    if (!may_send_credentials || auth_attempted || !resp.network_ok || resp.status_code != 401) {
+        return resp;
+    }
+
+    const std::vector<AuthChallenge> challenges = auth_note_challenge(resp);
+    if (challenges.empty()) return resp;
+
+    Url cur_url;
+    if (!Url::parse(hop_address, nullptr, cur_url)) return resp;
+    std::string authorization;
+    std::string attempted_realm;
+    std::string attempted_scheme;
+    bool have_authorization = auth_authorization_for(
+        challenges, cur_url.origin(), method, auth_request_target(cur_url), body,
+        authorization, &attempted_realm, &attempted_scheme);
+
+    if (!have_authorization && !auth_prompt_attempted) {
+        auth_prompt_attempted = true;
+        std::string prompted_realm;
+        AuthCredentials prompted_credentials;
+        if (auth_prompt_for_credentials(cur_url.origin(), challenges,
+                                        prompted_realm, prompted_credentials)) {
+            ResourceLoader::set_auth_credentials(cur_url.origin(), prompted_realm,
+                                                 prompted_credentials.username,
+                                                 prompted_credentials.password);
+            have_authorization = auth_authorization_for(
+                challenges, cur_url.origin(), method, auth_request_target(cur_url), body,
+                authorization, &attempted_realm, &attempted_scheme);
+            if (!have_authorization) {
+                // A syntactically safe credential may still be unusable for a
+                // particular scheme (for example, Basic forbids ':' in the
+                // username). Do not retain a pair that cannot answer this 401.
+                std::lock_guard<std::mutex> lock(g_auth_mutex);
+                const auto key = auth_store_key(cur_url.origin(), prompted_realm);
+                auto stored = g_auth_store.find(key);
+                if (stored != g_auth_store.end() &&
+                    stored->second.username == prompted_credentials.username &&
+                    stored->second.password == prompted_credentials.password) {
+                    g_auth_store.erase(stored);
+                }
+            }
+        }
+    }
+
+    if (!have_authorization || !is_safe_header_value(authorization)) return resp;
+
+    auth_attempted = true;
+    auto retry_headers = base_headers;
+    retry_headers["Authorization"] = authorization;
+    resp = execute_http_hop_with_cache(
+        hop_address, method, retry_headers, body, cache_mode, cache_partition,
+        ingest_cookies, allow_response_fn);
+    if (!resp.network_ok) return resp;
+
+    if (resp.status_code != 401) {
+        auth_note_authentication_info(resp, cur_url.origin(), challenges);
+        return resp;
+    }
+
+    const std::vector<AuthChallenge> retried_challenges = auth_note_challenge(resp);
+    const std::vector<AuthChallenge> stale_challenges =
+        ascii_lower(attempted_scheme) == "digest"
+            ? auth_stale_digest_challenges(retried_challenges, attempted_realm)
+            : std::vector<AuthChallenge>{};
+    if (!stale_challenges.empty()) {
+        auth_remember_stale_nonce(stale_challenges, cur_url.origin(), attempted_realm);
+        std::string stale_authorization;
+        if (auth_authorization_for(stale_challenges, cur_url.origin(), method,
+                                   auth_request_target(cur_url), body, stale_authorization,
+                                   nullptr, nullptr, /*retrying_stale=*/true) &&
+            is_safe_header_value(stale_authorization)) {
+            retry_headers["Authorization"] = std::move(stale_authorization);
+            resp = execute_http_hop_with_cache(
+                hop_address, method, retry_headers, body, cache_mode, cache_partition,
+                ingest_cookies, allow_response_fn);
+            if (!resp.network_ok) return resp;
+
+            if (resp.status_code == 401) {
+                const std::vector<AuthChallenge> final_challenges = auth_note_challenge(resp);
+                const std::vector<AuthChallenge> still_stale =
+                    auth_stale_digest_challenges(final_challenges, attempted_realm);
+                if (!still_stale.empty()) {
+                    auth_remember_stale_nonce(still_stale, cur_url.origin(), attempted_realm);
+                } else {
+                    std::lock_guard<std::mutex> lock(g_auth_mutex);
+                    g_auth_store.erase(auth_store_key(cur_url.origin(), attempted_realm));
+                }
+            } else {
+                auth_note_authentication_info(resp, cur_url.origin(), stale_challenges);
+            }
+        }
+    } else {
+        std::lock_guard<std::mutex> lock(g_auth_mutex);
+        g_auth_store.erase(auth_store_key(cur_url.origin(), attempted_realm));
+    }
+    return resp;
+}
+
 /// The value for `Proxy-Authorization`, from the challenges a `407` carried.
 ///
 /// Same ranking and the same refusal rules as the origin's helper above, but
@@ -3653,6 +3768,8 @@ ResourceResponse ResourceLoader::load_for_page(
         std::string cur_body = body;
         std::string effective_origin = doc_origin;
         bool tainted_cross_origin = false;
+        bool auth_attempted = false;
+        bool auth_prompt_attempted = false;
 
         for (int hop = 0; hop <= MaxRedirects; ++hop) {
             if (https_document && !is_potentially_trustworthy_url(cur_url)) {
@@ -3739,6 +3856,11 @@ ResourceResponse ResourceLoader::load_for_page(
             if (!resp.network_ok) {
                 return resp;
             }
+            resp = retry_page_http_401_if_authorized(
+                std::move(resp), hop_address, cur_method, hop_headers, cur_body,
+                context.cache_mode, cache_partition, send_credentials, check_cors,
+                send_credentials, auth_attempted, auth_prompt_attempted);
+            if (!resp.network_ok) return resp;
 
             if (is_redirect_status(resp.status_code)) {
                 auto loc_it = resp.headers.find("location");

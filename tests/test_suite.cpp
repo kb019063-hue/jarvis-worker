@@ -11349,12 +11349,15 @@ TEST(computed_style_answers_for_every_property) {
     assert(cs("a", "line-height") == "40px" && cs("a1", "line-height") == "40px");
     assert(cs("b", "line-height") == "15px" && cs("b1", "line-height") == "45px");
 
-    // A border or an outline that is drawn is a whole number of pixels wide
-    // and not less than one; one that is not drawn is 0px wide, whatever
-    // its width was declared to be (jsdom: 3px for an outline nobody drew).
+    // A border that is drawn is a whole number of pixels wide and not less
+    // than one; one that is not drawn is 0px wide, whatever its width was
+    // declared to be. An outline's width is the same whole number of pixels,
+    // but a style nobody drew does not zero it: `outline-width: 3.7px` with
+    // `outline-style: none` reads `3px` (Phase 781; jsdom 31 and Chromium 158
+    // both answer `3px` for `#b`, and `0px` for a border nobody drew).
     assert(cs("a", "border-top-width") == "1px");
     assert(cs("e", "border-top-width") == "2px" && cs("e", "border-left-width") == "1px");
-    assert(cs("e", "outline-width") == "3px" && cs("a", "outline-width") == "2px" && cs("b", "outline-width") == "0px");
+    assert(cs("e", "outline-width") == "3px" && cs("a", "outline-width") == "2px" && cs("b", "outline-width") == "3px");
 
     // Shorthands are given whole, the way browsers write them (jsdom leaves
     // the `none` and the `solid` out, and has `currentcolor none` for a

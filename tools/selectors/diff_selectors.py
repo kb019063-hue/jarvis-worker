@@ -1150,6 +1150,23 @@ def main(argv: list[str] | None = None) -> int:
     selectors = sum(len(case["selectors"]) for case in cases)
     pair_count = sum(len(case.get("pairs", [])) for case in cases)
     names = [case["name"] for case in cases]
+    # Which properties the run actually asks about. A property in the pool that
+    # no rule carries is a property this differential does not test, and until
+    # Phase 781 it could be silently unreachable: a case has at most twelve
+    # selectors, so a pool taken in order left every later member undrawn. The
+    # count is printed with the run's own numbers, and a pool member that never
+    # appears refuses the run: a lane cannot report agreement about a property
+    # it never asked for.
+    census = {name: 0 for name in gen_cases.MARKER_POOL}
+    for case in cases:
+        for marked in case.get("marks", ()):
+            census[marked] = census.get(marked, 0) + 1
+    undrawn = [name for name, drawn in census.items() if not drawn]
+    if undrawn and not args.filter:
+        print("diff_selectors: the pool holds properties no rule carries: "
+              + ", ".join(undrawn) + "\n  a mark nothing draws is a property this run does "
+              "not ask about; fix gen_cases.py", file=sys.stderr)
+        return 2
 
     workdir = Path(args.keep_workdir) if args.keep_workdir else None
     holder = tempfile.TemporaryDirectory(prefix="selectors-") if workdir is None else None
@@ -1230,6 +1247,15 @@ def main(argv: list[str] | None = None) -> int:
     if pairs_asked:
         print(f"  pairs: {pairs_asked} asked, {pairs_contested} of them with an element both "
               f"rules selected; {len(pair_failures)} disagree about which rule won")
+    drawn = [count for count in census.values() if count]
+    if drawn:
+        # "none left out" is a claim about the run, not about the pool: a
+        # filtered run asks the properties its cases happen to carry, and says so
+        # rather than borrowing the unfiltered run's line.
+        left_out = len(census) - len(drawn)
+        print(f"  marks: {len(drawn)} pooled properties, each drawn {min(drawn)} to {max(drawn)} "
+              f"times over the run"
+              + ("; the cases asked none of the other " + str(left_out) if left_out else ", none left out"))
     print(f"  cascade drift (this engine's two matchers, one page): {len(drift)} selector(s), "
           f"{len(blocking_drift)} of them on a selector the references could not grade")
     if drift and not blocking_drift:

@@ -5,7 +5,8 @@ Nothing here is an expectation. Each case is an HTML tree, a list of selectors
 drawn from the Selectors 4 grammar, and one program that asks four questions of
 each selector — which elements `document.querySelectorAll` returns, which of the
 elements answer true to `matches()`, what `closest()` finds from each, and which
-elements the *cascade* marks with it. The fourth question is asked because this
+elements the *cascade* marks with it — and one question per *pair*: of two rules
+that both select an element, which one the browser honours. The fourth question is asked because this
 engine has two selector implementations: `SelectorList::matches` for scripts and
 `StyleResolver::match_selector_impl` for the cascade, which share only a
 specificity call and the `:not()`/`:is()`/`:has()` argument match. The program is
@@ -127,28 +128,66 @@ CANARY_CLASS = "canary"
 # actualized against layout, and is not in `MARKER_POOL`.
 CANARY_ON = "translate"
 CANARY_OFF = "row-gap"
-CANARY_OK = "pos-ok,neg-ok"
+# The canary that carries a *pair*: two rules on the same property and the same
+# element, one at each mark. What it asserts is only that the element read one of
+# the two — never which one. It proves the page's sheet was applied to a property
+# two rules compete for, which is the mechanism the pair question needs; asserting
+# the winner here would record an expectation, and a real specificity bug in this
+# engine would then refuse the case instead of naming it as a disagreement.
+CANARY_PAIR = "text-indent"
+CANARY_OK = "pos-ok,neg-ok,pair-ok"
+
+# The mark a pair's two rules set, and the base the `*` rule leaves on every
+# element. The second mark is a value of its own and not the base value, and that
+# is a correction to the shape this task was opened with ("a winner at 7px, a
+# loser at 0px"): with the loser at the base, "the rule that lost was applied
+# here" and "no rule was applied here" are the same reading, and the report is
+# asked to tell a *did it apply* difference from a *which rule won* difference.
+# Two marks make both visible, and both were measured reading back as written.
+MARK_OTHER = "3px"
+# One property per pair, kept out of MARKER_POOL so that a pair rule and a solo
+# rule can never touch one property. Measured the way MARKER_POOL was: run as a
+# pair over 400 cases, and the three implementations read both marks back on
+# every element of every case, with nothing left at the base value and nothing
+# that read as anything else.
+PAIR_POOL = ("margin-right", "margin-bottom", "min-height", "max-height")
 
 
-def _element(rng: random.Random, depth: int, made: list[str], size: int) -> str:
-    """One element and its subtree, written as it is read: opened, filled, closed."""
+def _element(rng: random.Random, depth: int, made: list[str], size: int,
+             facts: list[dict], ancestors: tuple[str, ...] = ()) -> str:
+    """One element and its subtree, written as it is read: opened, filled, closed.
+
+    `facts` records, for every element, exactly what a selector may be built out
+    of — tag, classes, attribute values, and the ids of its ancestors — so that a
+    *pair* of selectors can be written that is certain to select one element
+    without a browser being asked first. Nothing here draws from `rng` that did
+    not draw before this existed: the tree, and the selector list drawn from it,
+    are the ones this corpus had.
+    """
     tag = rng.choice(TAGS)
     made.append(f"e{len(made) + 1}")
     attrs = f' id="{made[-1]}"'
+    classes: list[str] = []
+    values: dict[str, str] = {}
     if rng.random() < 0.62:
-        attrs += ' class="' + " ".join(rng.sample(CLASSES, rng.randint(1, 2))) + '"'
-    for key, values in ATTRS:
+        classes = rng.sample(CLASSES, rng.randint(1, 2))
+        attrs += ' class="' + " ".join(classes) + '"'
+    for key, values_of in ATTRS:
         if rng.random() < 0.28:
-            attrs += f' {key}="{rng.choice(values)}"'
+            values[key] = rng.choice(values_of)
+            attrs += f' {key}="{values[key]}"'
     if rng.random() < 0.10:
         attrs += " hidden"
+    facts.append({"id": made[-1], "tag": tag, "classes": list(classes),
+                  "attrs": values, "ancestors": ancestors})
     kids = ""
     if depth > 0 and rng.random() < 0.72:
         parts = []
         for _ in range(rng.randint(1, 3)):
             if len(made) >= size:
                 break                            # the budget is the whole tree's
-            parts.append(_element(rng, depth - 1, made, size))
+            parts.append(_element(rng, depth - 1, made, size, facts,
+                                  ancestors + (made[-1],)))
         kids = "".join(parts)
     return f"<{tag}{attrs}>{kids}</{tag}>"
 
@@ -171,7 +210,7 @@ def _add_class_to_first_element(body: str, klass: str) -> str:
     return tag + body[end + 1:]
 
 
-def build_tree(rng: random.Random, size: int, index: int) -> tuple[str, list[str]]:
+def build_tree(rng: random.Random, size: int, index: int) -> tuple[str, list[str], list[dict]]:
     """A canonical tree as HTML, and its element ids in document order.
 
     Every element gets an `id`, and the program prints ids rather than counts,
@@ -180,10 +219,11 @@ def build_tree(rng: random.Random, size: int, index: int) -> tuple[str, list[str
     have hidden it.
     """
     made: list[str] = []
+    facts: list[dict] = []
     parts = []
     while len(made) < size:
-        parts.append(_element(rng, 2 + (index % 3), made, size))
-    return "".join(parts), made
+        parts.append(_element(rng, 2 + (index % 3), made, size, facts))
+    return "".join(parts), made, facts
 
 
 def _value(raw: str) -> str:
@@ -202,6 +242,71 @@ def _value(raw: str) -> str:
     for ch in raw:
         ident = ident and (ch.isalnum() and ch.isascii() or ch in "-_")
     return raw if ident else '"' + raw.replace('"', '\\"') + '"'
+
+
+def _pair_for(rng: random.Random, facts: list[dict]) -> tuple[str, str, str, bool] | None:
+    """Two selectors that both pick out one element, and the shape that decides it.
+
+    The element is chosen from the tree and both selectors are built from what it
+    actually carries — its tag, its classes, one of its attribute values, an
+    ancestor's class — so the two rules are certain to reach the same element, and
+    whether they are *contested* there is a fact of the case and not a hope. Where
+    they also reach other elements the answer is a set, which is the interesting
+    part: the question is not "does a rule apply" but "which rule a browser honours
+    on the elements it applies to twice".
+
+    `tie` says the two selectors carry the same specificity, which is the case
+    where the *order* of the two rules alone decides — `--mutation` needs one of
+    those to swap, because swapping it changes the winner and nothing else in the
+    page.
+
+    No expectation is recorded here. Which of the two wins is whatever the three
+    implementations say; the generator only decides who is in the contest.
+    """
+    for _ in range(8):
+        e = rng.choice(facts)
+        classes = e["classes"]
+        options: list[tuple[str, str, str, bool]] = []
+        if len(classes) >= 2:
+            options.append(("two-classes", f".{classes[0]}", f".{classes[1]}", True))
+        if classes:
+            options.append(("id-then-class", f"#{e['id']}", f".{classes[0]}", False))
+            options.append(("class-then-id", f".{classes[0]}", f"#{e['id']}", False))
+            options.append(("tag-then-class", f"{e['tag']}.{classes[0]}", f".{classes[0]}", False))
+        if classes and e["attrs"]:
+            key, value = rng.choice(sorted(e["attrs"].items()))
+            options.append(("attribute-then-class", f"[{key}={_value(value)}]",
+                            f".{classes[0]}", True))
+            options.append(("class-then-attribute", f".{classes[0]}",
+                            f"[{key}={_value(value)}]", True))
+            spare = [name for name in CLASSES if name not in classes]
+            if spare:
+                options.append(("not-class", f".{classes[0]}:not(.{rng.choice(spare)})",
+                                f".{classes[0]}", False))
+        up = [name for fact in facts if fact["id"] in e["ancestors"] for name in fact["classes"]]
+        if classes and up:
+            options.append(("descendant", f".{rng.choice(up)} .{classes[0]}",
+                            f".{classes[0]}", False))
+            options.append(("child", f".{rng.choice(up)} > .{classes[0]}",
+                            f".{classes[0]}", False))
+        apart = [name for name in sorted({c for fact in facts for c in fact["classes"]})
+                 if name not in classes]
+        if apart:
+            # A pair that must not overlap at all: the id selects this element, the
+            # class another one. A harness that assumed a contest would still pass
+            # this, and that is what it is here to stop.
+            options.append(("apart", f"#{e['id']}", f".{rng.choice(apart)}", False))
+        if not options:
+            continue
+        ties = [option for option in options if option[3]]
+        loose = [option for option in options if not option[3] and option[0] != "apart"]
+        alone = [option for option in options if option[0] == "apart"]
+        roll = rng.random()
+        bucket = ties if roll < 0.5 else (loose if roll < 0.94 else alone)
+        if not bucket:
+            continue                 # this element cannot carry the shape asked for
+        return rng.choice(bucket)
+    return None
 
 
 def _compound(rng: random.Random) -> str:
@@ -242,8 +347,8 @@ def selector(rng: random.Random) -> str:
 
 
 def make_case(seed: int, index: int, size: int = 0) -> dict:
-    """One case: the page, the selectors drawn from the grammar, and one program
-    that asks three questions of each.
+    """One case: the page, the selectors drawn from the grammar, the pairs, and
+    one program that asks every question of each.
 
     `size` 0 takes its size from the case number, so a run of four hundred asks
     about trees of four shapes rather than four hundred of one.
@@ -251,7 +356,7 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
     rng = random.Random(f"litebird-selectors:{seed}:{index}")
     if not size:
         size = 10 + (index % 4) * 6
-    body, ids = build_tree(rng, size, index)
+    body, ids, facts = build_tree(rng, size, index)
     # The canary rides on the first element, by class and not by id: `<a>` around
     # a block child is duplicated by the HTML parser's adoption agency, so an id
     # written once in the page can be carried by two elements in the document —
@@ -272,13 +377,38 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
     # rule to a line: `diff_selectors.py --mutation` rewrites a line to plant a
     # cascade-only difference, and a rule it cannot find by name is a control that
     # fails loud.
+    # The pairs, and which rule of each is written first. One property per pair,
+    # the first rule at `MARK` and the second at `MARK_OTHER`: an element both
+    # selectors pick out reads whichever rule the browser honours there, and
+    # that reading is the answer. Drawn *after* the solo selectors, so the list
+    # the DOM columns ask about is the one this corpus has always asked about.
+    pairs: list[dict] = []
+    used = set(seen)
+    wanted = rng.randint(1, min(3, len(PAIR_POOL)))
+    tries = 0
+    while len(pairs) < wanted and tries < 40:
+        tries += 1
+        built = _pair_for(rng, facts)
+        if built is None:
+            continue
+        shape, first, second, tie = built
+        if first in used or second in used or first == second:
+            continue
+        pairs.append({"a": first, "b": second, "prop": PAIR_POOL[len(pairs)],
+                      "shape": shape, "tie": tie})
+        used.update((first, second))
     rules = [f"{sel} {{ {MARKER_POOL[i]}: {MARK} }}" for i, sel in enumerate(seen)]
-    base = "; ".join(f"{prop}: 0px" for prop in MARKER_POOL)
-    base += f"; {CANARY_ON}: 0px; {CANARY_OFF}: 0px"
+    rules += [f"{pair['a']} {{ {pair['prop']}: {MARK} }}" for pair in pairs]
+    rules += [f"{pair['b']} {{ {pair['prop']}: {MARK_OTHER} }}" for pair in pairs]
+    base = "; ".join(f"{prop}: 0px" for prop in
+                     list(MARKER_POOL) + [pair["prop"] for pair in pairs]
+                     + [CANARY_ON, CANARY_OFF, CANARY_PAIR])
     sheet = ("<style>* { " + base + " }\n"
              + "\n".join(rules)
              + f"\n.{CANARY_CLASS} {{ {CANARY_ON}: {MARK} }}"
-             + f"\n.{CANARY_CLASS}-missing {{ {CANARY_OFF}: {MARK} }}\n</style>")
+             + f"\n.{CANARY_CLASS}-missing {{ {CANARY_OFF}: {MARK} }}"
+             + f"\n.{CANARY_CLASS} {{ {CANARY_PAIR}: {MARK_OTHER} }}"
+             + f"\n.{CANARY_CLASS}.{CANARY_CLASS} {{ {CANARY_PAIR}: {MARK} }}\n</style>")
     html = ("<!DOCTYPE html><html><head><title>selector case</title>" + sheet + "</head><body>"
             + body + "</body></html>")
     lines = [
@@ -305,13 +435,26 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
         # with `0px` for everything and read as an engine whose cascade matches
         # nothing. `diff_selectors.py` refuses a case on a failed canary.
         "const MARK = " + json.dumps(list(MARKER_POOL[:len(seen)])) + ";",
+        # What a pair's two rules set, in the order the sheet writes them. The
+        # program reads both marks back and names which elements carry each, so
+        # "the second rule won here" and "the first rule won here" are two
+        # answers, and neither of them is a guess made by the harness.
+        "const PAIRS = " + json.dumps([[pair["a"], pair["b"], pair["prop"]]
+                                       for pair in pairs]) + ";",
+        "const PAIR_MARK = " + json.dumps([MARK, MARK_OTHER]) + ";",
         "const has = (e, c) => (' ' + e.className + ' ').indexOf(' ' + c + ' ') >= 0;",
         "OUT('CANARY=' + ask(() => { const hit = every.find(e => has(e, " + json.dumps(CANARY_CLASS) + "));",
         "  if (!hit) return 'pos-missing-element';",
         "  const on = getComputedStyle(hit)[" + json.dumps(CANARY_ON) + "] === " + json.dumps(MARK) + ";",
         "  const leak = every.some(e => getComputedStyle(e)[" + json.dumps(CANARY_OFF)
         + "] === " + json.dumps(MARK) + ");",
-        "  return (on ? 'pos-ok' : 'pos-miss') + ',' + (leak ? 'neg-leak' : 'neg-ok'); }));",
+        # The pair's own half: a property two rules compete for must read as one
+        # of them here. It does not say which, and must not — a case where this
+        # engine picks the wrong winner has to be graded and named, not refused.
+        "  const pair = getComputedStyle(hit)[\"" + CANARY_PAIR + "\"];",
+        "  const pairRead = pair === " + json.dumps(MARK) + " || pair === " + json.dumps(MARK_OTHER) + ";",
+        "  return (on ? 'pos-ok' : 'pos-miss') + ',' + (leak ? 'neg-leak' : 'neg-ok')"
+        " + ',' + (pairRead ? 'pair-ok' : 'pair-miss'); }));",
         "const STYLED = every.map(e => getComputedStyle(e));",
         "for (let i = 0; i < SELS.length; i++) {",
         "  const s = SELS[i];",
@@ -324,6 +467,28 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
         "  OUT(s + ' | hits=' + (hits || '-') + ' | matches=' + (yes || '-')"
         " + ' | closest=' + (near || '-') + ' | styled=' + (painted || '-'));",
         "}",
+        # The pair's members are asked the three DOM questions and not `styled`:
+        # what the cascade did with them is the pair line below, which says which
+        # of the two rules won where rather than only whether one applied. The
+        # three are still asked because the report classifies a pair difference by
+        # comparing what the cascade did with what *this engine's own* matcher
+        # says it should have done, and that comparison needs them.
+        "for (const pair of PAIRS) {",
+        "  for (const m of [pair[0], pair[1]]) {",
+        "    const hits = ask(() => Array.from(document.querySelectorAll(m)).map(e => e.id).join(','));",
+        "    const yes = ask(() => every.filter(e => e.matches(m)).map(e => e.id).join(','));",
+        "    const near = ask(() => every.map(e => { const c = e.closest(m);"
+        " return c ? c.id : '-'; }).join(','));",
+        "    OUT(m + ' | hits=' + (hits || '-') + ' | matches=' + (yes || '-')"
+        " + ' | closest=' + (near || '-'));",
+        "  }",
+        "}",
+        "for (let p = 0; p < PAIRS.length; p++) {",
+        "  const prop = PAIRS[p][2];",
+        "  const first = every.filter((e, j) => STYLED[j][prop] === PAIR_MARK[0]).map(e => e.id).join(',');",
+        "  const second = every.filter((e, j) => STYLED[j][prop] === PAIR_MARK[1]).map(e => e.id).join(',');",
+        "  OUT('PAIR:' + p + ' | a=' + (first || '-') + ' | b=' + (second || '-'));",
+        "}",
     ]
     # `OUT(s)` is the program's only way of saying anything, and each runner
     # supplies it: the engine and jsdom print what it is handed, and the
@@ -332,7 +497,7 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
     # program, three ways of hearing it.
     code = "\n".join(["function OUT(s) { console.log(s); }"] + lines)
     return {"name": f"case-{index:04d}", "html": html, "selectors": seen,
-            "ids": ids, "code": code}
+            "pairs": pairs, "ids": ids, "code": code}
 
 
 def make_cases(count: int, seed: int, size: int = 0) -> list[dict]:
@@ -362,6 +527,9 @@ def main(argv: list[str] | None = None) -> int:
         case = make_case(args.seed or 1, args.case, args.size)
         print(f"--- {case['name']}: the page\n{case['html']}")
         print(f"--- the selectors\n" + "\n".join(case["selectors"]))
+        for pair in case["pairs"]:
+            print(f"--- the pair ({pair['shape']}, tie={pair['tie']}, {pair['prop']}): "
+                  f"{pair['a']}  vs  {pair['b']}")
         print(f"--- the program\n{case['code']}")
         return 0
     if args.json:

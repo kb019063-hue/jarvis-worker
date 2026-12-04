@@ -1867,6 +1867,38 @@ void LayoutBox::layout_grid(float containing_width) {
     };
     size_t max_placed_row = (max_area_row > 0) ? static_cast<size_t>(max_area_row) : ((in_flow.size() + num_cols - 1) / num_cols);
 
+    // One axis of an item. A start line gives a definite start (0-based); an
+    // end line with no start places the item so it ends there. Otherwise the
+    // start is automatic and the passes below find it. CSS Grid §8.3-§8.5.
+    struct GridAxis {
+        bool definite;
+        size_t start;
+        size_t span;
+    };
+    auto grid_axis = [](int start, int start_span, int end, int end_span) -> GridAxis {
+        if (start > 0 && end > 0) {
+            int a = std::min(start, end);
+            int b = std::max(start, end);
+            return {true, static_cast<size_t>(a - 1), static_cast<size_t>(std::max(1, b - a))};
+        }
+        if (start > 0) {
+            return {true, static_cast<size_t>(start - 1), static_cast<size_t>(end_span > 0 ? end_span : 1)};
+        }
+        if (end > 0) {
+            // The span counts back from the end line, and cannot go before line 1.
+            const size_t span = static_cast<size_t>(start_span > 0 ? start_span : 1);
+            const long first = static_cast<long>(end) - static_cast<long>(span);
+            if (first < 1) return {true, 0, static_cast<size_t>(std::max<long>(1, end - 1))};
+            return {true, static_cast<size_t>(first - 1), span};
+        }
+        return {false, 0, static_cast<size_t>(start_span > 0 ? start_span : (end_span > 0 ? end_span : 1))};
+    };
+
+    // How many tracks each item covers on each axis. Only a side with a line
+    // is fixed; the passes place the rest.
+    std::vector<size_t> col_span(in_flow.size(), 1);
+    std::vector<size_t> row_span(in_flow.size(), 1);
+
     for (size_t i = 0; i < in_flow.size(); ++i) {
         const ComputedStyle& cs = *in_flow[i]->style;
         ItemPlacement& p = placements[i];
@@ -1882,15 +1914,17 @@ void LayoutBox::layout_grid(float containing_width) {
                 lock[i] = Lock::Both;
             }
         }
-        if (!named && (cs.grid_column_start > 0 || cs.grid_row_start > 0)) {
-            const bool has_col = cs.grid_column_start > 0;
-            const bool has_row = cs.grid_row_start > 0;
-            size_t cs_idx = has_col ? static_cast<size_t>(cs.grid_column_start - 1) : 0;
-            size_t ce_idx = cs.grid_column_end > cs.grid_column_start ? static_cast<size_t>(cs.grid_column_end - 1) : cs_idx + 1;
-            size_t rs_idx = has_row ? static_cast<size_t>(cs.grid_row_start - 1) : 0;
-            size_t re_idx = cs.grid_row_end > cs.grid_row_start ? static_cast<size_t>(cs.grid_row_end - 1) : rs_idx + 1;
-            p = {cs_idx, ce_idx, rs_idx, re_idx};
-            lock[i] = has_col && has_row ? Lock::Both : (has_col ? Lock::Column : Lock::Row);
+        if (!named) {
+            const GridAxis col = grid_axis(cs.grid_column_start, cs.grid_column_start_span,
+                                           cs.grid_column_end, cs.grid_column_end_span);
+            const GridAxis row = grid_axis(cs.grid_row_start, cs.grid_row_start_span,
+                                           cs.grid_row_end, cs.grid_row_end_span);
+            col_span[i] = col.span;
+            row_span[i] = row.span;
+            if (col.definite || row.definite) {
+                p = {col.start, col.start + col.span, row.start, row.start + row.span};
+                lock[i] = col.definite && row.definite ? Lock::Both : (col.definite ? Lock::Column : Lock::Row);
+            }
         }
         if (lock[i] == Lock::Both) {
             for (size_t r = p.r_start; r < p.r_end; ++r)
@@ -1903,58 +1937,66 @@ void LayoutBox::layout_grid(float containing_width) {
     size_t auto_c = 0;
     size_t auto_r = 0;
 
-    // Items fixed to a row: the first free column in that row, from column 0.
+    // Items fixed to a row: the first free run of columns in that row, from column 0.
     for (size_t i = 0; i < in_flow.size(); ++i) {
         if (lock[i] != Lock::Row) continue;
         ItemPlacement& p = placements[i];
         const size_t rows = p.r_end - p.r_start;
+        const size_t cols = std::min(col_span[i], num_cols);
         size_t c = 0;
-        while (c + 1 < num_cols && overlaps(p.r_start, rows, c, 1)) ++c;
-        p = {c, c + 1, p.r_start, p.r_start + rows};
-        for (size_t r = p.r_start; r < p.r_end; ++r) occupy(r, c);
+        while (c + cols < num_cols && overlaps(p.r_start, rows, c, cols)) ++c;
+        p = {c, c + cols, p.r_start, p.r_start + rows};
+        for (size_t r = p.r_start; r < p.r_end; ++r)
+            for (size_t cc = c; cc < c + cols; ++cc) occupy(r, cc);
         max_placed_row = std::max(max_placed_row, p.r_end);
         if (p.r_start > auto_r) {
             auto_r = p.r_start;
-            auto_c = c + 1;
+            auto_c = c + cols;
         } else if (p.r_start == auto_r) {
-            auto_c = std::max(auto_c, c + 1);
+            auto_c = std::max(auto_c, c + cols);
         }
     }
 
-    // The rest, in source order, on the one cursor. An item fixed to a column
-    // moves the cursor to that column, down a row when the column is behind it,
-    // and on to the first row where its columns are free; an auto item takes the
-    // first free cell after the cursor.
+    // The rest, in source order, on the one cursor (CSS Grid §8.5, step 4).
+    // An item fixed to a column moves the cursor to that column, down a row
+    // when the column is behind it, and on to the first row where its tracks
+    // are free. An automatic item takes the first run of its span after the
+    // cursor.
     for (size_t i = 0; i < in_flow.size(); ++i) {
         if (lock[i] == Lock::Column) {
             ItemPlacement& p = placements[i];
             const size_t c0 = std::min(p.c_start, num_cols - 1);
             const size_t cols = std::max<size_t>(1, std::min(p.c_end, num_cols) - c0);
+            const size_t rows = row_span[i];
             if (c0 < auto_c) auto_r++;
             size_t r = auto_r;
-            while (overlaps(r, 1, c0, cols)) ++r;
-            p = {c0, c0 + cols, r, r + 1};
-            for (size_t c = c0; c < c0 + cols; ++c) occupy(r, c);
-            max_placed_row = std::max(max_placed_row, r + 1);
+            while (overlaps(r, rows, c0, cols)) ++r;
+            p = {c0, c0 + cols, r, r + rows};
+            for (size_t rr = r; rr < r + rows; ++rr)
+                for (size_t c = c0; c < c0 + cols; ++c) occupy(rr, c);
+            max_placed_row = std::max(max_placed_row, r + rows);
             auto_r = r;
             auto_c = c0 + cols;
             continue;
         }
         if (lock[i] != Lock::None) continue;
+        const size_t cols = std::min(col_span[i], num_cols);
+        const size_t rows = row_span[i];
         while (true) {
-            if (auto_c >= num_cols) {
+            if (auto_c + cols > num_cols) {
                 auto_c = 0;
                 auto_r++;
-            } else if (is_occupied(auto_r, auto_c)) {
+            } else if (overlaps(auto_r, rows, auto_c, cols)) {
                 auto_c++;
             } else {
                 break;
             }
         }
-        placements[i] = {auto_c, auto_c + 1, auto_r, auto_r + 1};
-        occupy(auto_r, auto_c);
-        max_placed_row = std::max(max_placed_row, auto_r + 1);
-        auto_c++;
+        placements[i] = {auto_c, auto_c + cols, auto_r, auto_r + rows};
+        for (size_t rr = auto_r; rr < auto_r + rows; ++rr)
+            for (size_t c = auto_c; c < auto_c + cols; ++c) occupy(rr, c);
+        max_placed_row = std::max(max_placed_row, auto_r + rows);
+        auto_c += cols;
     }
 
     size_t num_rows = std::max(size_t(1), max_placed_row);

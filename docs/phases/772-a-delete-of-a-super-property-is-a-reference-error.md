@@ -116,8 +116,30 @@ is confirmed outside test262.
   checks, 0 failures.
 - `make dom-conformance`: 678/678 (100.0%), everyday probe 68/68.
 - `python3 tools/conformance/run_test262.py`: the run above.
+- `make verify-bytecode`: 798/798 agree, **48/48 still refused, 0 no longer
+  refused, 0 failure(s)**, and `--self-test` ok (14 readings and refusal
+  classification).
 - `python3 tools/ci/check_suites.py`, `check_docs.py`, `check_numbers.py`,
   `check_rows.py`: clean.
+
+## Also here: the eight witnesses #747 left failing
+
+`main` at `dc7f331` — the merge of Phase 747 — failed `make verify-bytecode`
+with "48/56 still refused, 8 no longer refused". Eight witnesses in
+`tools/conformance/verify_bytecode_agreement.py`'s `REFUSES` list name a name
+twice (`catch([a]){const a=3;a}` and seven relatives), so the **parser** now
+refuses them before the compiler is asked, and both paths answer the same
+`Identifier 'a' has already been declared` one layer earlier. The tool counts a
+witness that stopped being refused as a failure on purpose, so this was eight
+failures rather than eight quiet passes — and no CI job runs that target, which
+is why no run of #747 could show it.
+
+All eight were **taken out** rather than rewritten: each is a genuine
+SyntaxError in Node v22.22.3, and a `REFUSES` entry exists only for something
+the language allows and the compiler has not learned yet. Rewriting them would
+have changed what the corpus measures. The list is 48 of 48 refused, 798 of 798
+agree, 0 failures, with a comment at the head of `REFUSES` recording why they
+left. [Finding 772 (second)](../findings/772-a-refusal-witness-outlives-its-refusal.md).
 
 ## Still open
 
@@ -136,4 +158,6 @@ is confirmed outside test262.
 `src/js/JsEval.cpp` (`case JsTokenType::Delete`),
 `tests/suites/772-a-delete-of-a-super-property-is-a-reference-error.cpp`,
 `docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md`,
-`docs/findings/772-a-super-reference-has-no-delete.md`, `AGENTS.md`
+`docs/findings/772-a-super-reference-has-no-delete.md`,
+`docs/findings/772-a-refusal-witness-outlives-its-refusal.md`,
+`tools/conformance/verify_bytecode_agreement.py`, `AGENTS.md`

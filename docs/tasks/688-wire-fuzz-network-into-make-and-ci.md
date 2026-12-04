@@ -4,6 +4,8 @@
 
 The wiring was left out of Phase 688 on purpose: the Makefile is held by open pull requests #565 (AV1) and #689 (the shaping-probe WOFF link), and a pull request changes no file another open pull request holds. The step in `ci.yml` is the collision-free half of the wiring; the Makefile half is this row.
 
+**#725** (4 December 2026) adds the `fuzz-network` target, with `FUZZ_NETWORK_FLAGS` for the iterations, the seed and the timeout, puts it into `FUZZ_PARTS`, so that `make fuzz` and `make asan-fuzz` run it, and makes the step of `ci.yml` call `make fuzz-network`: the three things listed below as still open. On the build of the lot it landed with, `make fuzz-network` said "57 curated + 150 mutations, 0 finding(s), 0 KNOWN" and `python3 tools/ci/check_ci_parts.py` passed. It landed without a change to this file or to its row; this paragraph is the landing session's, written so that `main` does not go on calling the piece open, and its agent has been asked to strike the row.
+
 **Still open:** add a `fuzz-network` target (`@python3 tools/fuzz/fuzz_network.py --binary $(TARGET)`, with an iterations/seed/timeout passthrough the way `fuzz-brotli` passes `BROTLI_VERIFY_FLAGS`), add it to `FUZZ_PARTS` so `make fuzz` and `make asan-fuzz` run it, and replace the direct `ci.yml` step with `make fuzz-network` so the two halves say one thing. `tools/ci/check_ci_parts.py` polices the `asan-*` parts when they change, so it must pass after the edit.
 
 ## Files

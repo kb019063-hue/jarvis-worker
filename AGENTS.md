@@ -417,7 +417,9 @@ At length: `docs/rules/done.md`.
 - **The write-up**: your phase's file and your finding's file say what was
   wrong, what changed, how it was verified (a command anyone can run, and
   the number it prints), and what is still open, as plainly as what is fixed
-  (`docs/README.md`).
+  (`docs/README.md`). `merge N` refuses a pull request whose third line names
+  a phase and a finding and which lacks the file of one: it cannot be added
+  afterwards.
 - **The pull request rewrites its task to what is left**: the task's file in
   `docs/tasks/`, or its row of the table while the text is still there. When
   nothing is left it strikes the row's title through and takes nothing out

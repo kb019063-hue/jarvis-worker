@@ -1713,6 +1713,52 @@ def task_left_as_it_was(task: str | None, table: list[str], changed: list[str] |
     return problems
 
 
+def write_up_missing(number: int, phase: int | None, finding: int | None, changed: list[str] | None) -> list[str]:
+    """What is said of a pull request whose third line names a phase and a
+    finding, and which has no file for one of them: `docs/phases/P-...md`,
+    `docs/findings/F-...md`.
+
+    "The write-up: your phase's file and your finding's file say what was
+    wrong, what changed, how it was verified, and what is still open"
+    (AGENTS.md, "What done means"), and nothing asked whether the files were
+    there. Of the 160 newest merged pull requests on 4 December 2026 (#566
+    to #736), 143 are not a watch's own, and 138 of those name a phase or a
+    finding. Three of the 138 landed without a file that their third line
+    names: #702 (the WebSocket frames) has neither, and #602 and #696 have a
+    phase and no finding. #565, older than those 160 and merged between two
+    watches on 3 December (four files of an AV1 decoder), has neither. For
+    #702 and #565 a paragraph in the task's file is all that `main` says of
+    the work, and the landing session wrote it.
+
+    On 4 December #737 came finished the same way: "Phase and finding: this
+    pull request's number", a paragraph in its task's file that says "Phase
+    737" where the phases beside it have their two links, and neither file.
+    `merge 737` said NO to nothing. The landing session sent it back by hand,
+    two minutes after it was finished.
+
+    It cannot be mended afterwards: a file `737-...` is added by #737 and by
+    no other pull request (`unnumbered`, above). So `merge N` says it, before
+    the pull request is anybody's to land. A change that is no phase says so
+    in its third line (`No phase, no finding: why`), and is not asked.
+
+    `changed` is None when GitHub lists more files than it shows: then
+    nothing is known, and nothing said."""
+    if changed is None:
+        return []
+    lacking = [(kind, mine, folder) for kind, mine, folder in (("Phase", phase, "docs/phases"), ("finding", finding, "docs/findings"))
+               if mine is not None and not any(name.startswith(f"{folder}/{mine}-") for name in changed)]
+    if not lacking:
+        return []
+    says = " and ".join(f"{kind} {mine}" for kind, mine, _folder in lacking)
+    files = " nor ".join(f"`{folder}/{mine}-a-few-words.md`" for _kind, mine, folder in lacking) if len(lacking) > 1 \
+        else f"`{lacking[0][2]}/{lacking[0][1]}-a-few-words.md`"
+    return [f"its third line says {says}, and it has {'neither ' if len(lacking) > 1 else 'no '}{files}: the write-up is a part "
+            "of done (AGENTS.md, \"What done means\": what was wrong, what changed, how it was verified, with a command anyone "
+            "can run and the number it prints, and what is still open), and it cannot come afterwards, since a file under "
+            f"this number is added by #{number} alone. A change that is no phase says so in its third line "
+            "(`No phase, no finding: why`)"]
+
+
 def not_said_twice(said: list[str], problems: list[str]) -> list[str]:
     """`problems` (of `others_rows`) without what `said` (of `claim_problems`)
     has said of the same file: `claim N` asks both, and a file of the
@@ -2939,6 +2985,8 @@ def check_merge(number: int, landing: bool = False) -> int:
         report.no(problem)
     for problem in task_left_as_it_was(claim.get("task"), main_table(main_sha), pr_files):
         report.no(problem)
+    for problem in write_up_missing(number, claim["phase"], claim["finding"], pr_files):
+        report.no(problem)
     for kind, mine in (("Phase", claim["phase"]), ("finding", claim["finding"])):
         if mine is None:
             continue
@@ -4065,6 +4113,24 @@ def self_test() -> int:
          [[], [], []]),
         ("...and when GitHub does not show every file, nothing is said",
          task_left_as_it_was("The network fuzzer is not yet a make target or a sanitizer-run part", filed_table, None), []),
+        ("a finished pull request that names a phase and a finding and has neither file is told so (#737)",
+         write_up_missing(737, 737, 737, ["src/layout/FloatTableLayout.cpp", "docs/tasks/pixels-are-measured-since-phase-120.md",
+                                          "tests/suites/737-collapsed-table-row-group-border-origin.cpp"]),
+         ["its third line says Phase 737 and finding 737, and it has neither `docs/phases/737-a-few-words.md` nor "
+          "`docs/findings/737-a-few-words.md`: the write-up is a part of done (AGENTS.md, \"What done means\": what was wrong, "
+          "what changed, how it was verified, with a command anyone can run and the number it prints, and what is still open), "
+          "and it cannot come afterwards, since a file under this number is added by #737 alone. A change that is no phase "
+          "says so in its third line (`No phase, no finding: why`)"]),
+        ("...one that has the phase and not the finding is told of the finding (#696)",
+         [text[:text.index(":")] for text in write_up_missing(696, 696, 696, ["docs/phases/696-a-row.md", "src/a.cpp"])],
+         ["its third line says finding 696, and it has no `docs/findings/696-a-few-words.md`"]),
+        ("...one that has both is not, nor one that takes no numbers",
+         [write_up_missing(736, 736, 736, ["docs/findings/736-edges.md", "docs/phases/736-edges.md", "src/a.cpp"]),
+          write_up_missing(725, None, None, ["Makefile"])], [[], []]),
+        ("...a file of another number, or of another folder, is not its write-up",
+         [len(write_up_missing(737, 737, 737, changed)) for changed in
+          (["docs/phases/7370-x.md", "docs/findings/73-x.md"], ["tests/suites/737-x.cpp", "docs/tasks/737-x.md"])], [1, 1]),
+        ("...and when GitHub does not show every file, nothing is said", write_up_missing(737, 737, 737, None), []),
         ("a file with no table has no rows to change", rows_of_others("# Rules\n", "# Other rules\n", 609), []),
         ("two `Task:` lines that name one row name the same task, however each quotes it",
          same_task("Slots are properties: names that begin with a percent sign (docs/tasks/slots.md): all of it",

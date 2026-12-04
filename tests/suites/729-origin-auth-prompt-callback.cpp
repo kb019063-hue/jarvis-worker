@@ -112,6 +112,18 @@ TEST(net_origin_auth_prompt_callback_is_optional_and_scoped) {
     ResourceLoader::clear_http_cache();
     ResourceLoader::clear_http_connection_pool();
 
+    // Without a registered host hook the original fail-closed 401 behavior
+    // remains, with one anonymous request and no credential stored.
+    {
+        AuthServer server("Basic realm=\"no-hook\"", "", 1);
+        const ResourceResponse response = ResourceLoader::load_http(server.origin() + "/no-hook");
+        if (server.worker.joinable()) server.worker.join();
+        assert(response.status_code == 401);
+        assert(server.requests.size() == 1);
+        assert(server.requests[0].find("\r\nAuthorization:") == std::string::npos);
+        assert(ResourceLoader::auth_credential_count() == 0);
+    }
+
     // With no stored pair, the host receives only origin + supported scheme and
     // realm metadata. It selects an offered realm; the request is retried only
     // after an actual 401, and the resulting credential is stored in that realm.

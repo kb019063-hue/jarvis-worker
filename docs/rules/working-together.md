@@ -172,7 +172,10 @@ within the hour, and the first lot was started again four times.
    `cands`, `build`, `push`, `wait`, `land`, `once`, `taken`, `landed`,
    `sendback`; the file's first lines say what each does). Beside it in
    `tools/watch/`: `setup.sh` puts back what a watch works with in a
-   sandbox that is new, `poll.sh` is one look at everything that can
+   sandbox that is new, and takes up a watch whose turn was cut off
+   (`takeup.sh`: the head that was pushed last, the watch's own commits,
+   the carried, the rows of the lots that landed), `poll.sh` is one look
+   at everything that can
    change, `look.sh` is what of that has changed since the look before,
    with the lot and the sandbox, `sandbox.sh` builds the lot there and
    runs its suites and a member's own check, `readpr.sh N` is the
@@ -352,6 +355,14 @@ within the hour, and the first lot was started again four times.
      not only at the hour the status comment names: a watch that goes on
      with nothing to take keeps the person from the report, and the
      report is how they learn which chats wait for a word from them.
+     **And at that hour it does come**: the lot in test then is the last,
+     and what becomes finished behind it is left to its agent or to the
+     next watch. The hour is moved once at most (`watch.sh start` with
+     another hour moves it, and refuses the second move). On 4 December
+     a watch moved its hour four times, each time for a pull request
+     that had just become finished, and its turn was cut off in the
+     middle of a lot: for six hours the board said ON, seven finished
+     pull requests waited, and nobody had a report.
      `tools/watch/watch.sh endcheck N` asks first whether its own
      pull request is what its merge is to put on `main`, and asks
      GitHub too: on 29 November GitHub refused one that git in the

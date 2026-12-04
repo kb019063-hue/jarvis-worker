@@ -915,11 +915,17 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 std::string op(cv.substr(op_pos, op_len));
                 std::string_view rhs = css_trim_view(cv.substr(op_pos + op_len));
                 bool ignore_case = false;
+                bool case_sensitive = false;
                 // Check trailing case flag i or s (separated by space or closing quote)
                 if (rhs.size() >= 2 && (rhs.back() == 'i' || rhs.back() == 'I' || rhs.back() == 's' || rhs.back() == 'S')) {
                     char prev = rhs[rhs.size() - 2];
                     if (css_is_space(prev) || prev == '"' || prev == '\'') {
                         ignore_case = (rhs.back() == 'i' || rhs.back() == 'I');
+                        // Phase 735: the `s` flag is not the absence of `i`.
+                        // HTML 4.16.2 folds the values of its own list of
+                        // names even without `i`, and `s` is how a selector
+                        // asks for that folding to be undone.
+                        case_sensitive = (rhs.back() == 's' || rhs.back() == 'S');
                         rhs = css_trim_view(rhs.substr(0, rhs.size() - 1));
                     }
                 }
@@ -933,7 +939,7 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 } else {
                     s.attributes.emplace_back(k, "");
                 }
-                s.attribute_matches.push_back({std::move(k), std::move(op), std::move(v), ignore_case});
+                s.attribute_matches.push_back({std::move(k), std::move(op), std::move(v), ignore_case, case_sensitive});
             } else {
                 std::string k(css_trim_view(cv));
                 s.attributes.emplace_back(k, "");

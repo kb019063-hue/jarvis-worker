@@ -53,6 +53,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <typeindex>
 #include <unordered_map>
 #include <vector>
@@ -783,7 +784,10 @@ void set_attribute_from_script(Realm& realm, Element& element, const std::string
 // --- DomStyleBindings.cpp ---------------------------------------------------------
 void register_style_interfaces();
 JsValue inline_style(Realm& realm, Element& element);
-JsValue computed_style(Realm& realm, Element& element);
+/// `getComputedStyle(element, pseudoElt)`: the element's own computed style,
+/// or -- `pseudo_element` being "backdrop" -- the computed style of its
+/// `::backdrop` pseudo-element (CSS Positioned Layout 4 §7.2).
+JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element = {});
 /// `element.style = text`: the text becomes the style attribute's list.
 void set_inline_css_text(Realm& realm, Element& element, const std::string& text);
 

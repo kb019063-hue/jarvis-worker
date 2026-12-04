@@ -95,6 +95,14 @@ struct Compound {
     std::vector<std::string> classes;
     std::vector<AttributePart> attributes;
     std::vector<PseudoPart> pseudos;
+    /// The pseudo-element this compound ends in, when it names one that has a
+    /// cascade of its own: `::backdrop` (CSS Positioned Layout 4 §7.2). A
+    /// pseudo-element is the subject of its selector, so a compound that
+    /// names one matches no element; `pseudo_element_index` is the entry of
+    /// `pseudos` that stands for it, which the pseudo-element cascade leaves
+    /// out of the match and the specificity counts as a type.
+    std::string pseudo_element;
+    int pseudo_element_index{-1};
 };
 
 struct Complex {
@@ -126,6 +134,20 @@ public:
     /// types (attribute selectors and pseudo-classes count as classes), or -1
     /// when it matches none.
     long matching_specificity(const Element& element, const Node* scope = nullptr) const;
+
+    /// The specificity of the most specific selector of the list, whatever it
+    /// matches, packed as `matching_specificity` packs it: Selectors 4 §17 for
+    /// `:not()` and `:has()`, whose specificity is that of their argument.
+    long most_specific() const;
+
+    /// For the cascade of a pseudo-element: the specificity of the most
+    /// specific selector of the list whose *subject* compound names
+    /// `pseudo_element` (ASCII lower-case, no colons: "backdrop") and whose
+    /// every other part `element` matches, or -1 when there is none. The
+    /// pseudo-element itself is left out of the match, so the originating
+    /// element is matched by everything else the selector says.
+    long matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,
+                                         const Node* scope = nullptr) const;
 
     /// The descendants of `root` that match, in tree order; `root` itself is
     /// never among them. `first_only` stops at the first.

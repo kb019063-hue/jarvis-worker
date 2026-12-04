@@ -1000,7 +1000,8 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
 }
 } // namespace
 
-DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const Node* top_layer) {
+DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const Node* top_layer,
+                               const ComputedStyle* backdrop_style) {
     DisplayList list;
     if (root_box) {
         // CSS Color 4 §3.2: opacity on the root element (`<html>`) applies to
@@ -1020,11 +1021,20 @@ DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const
         TopLayer top{top_layer, nullptr};
         paint_atom(root_box, list, top);
         if (top.box) {
-            // The top layer: the UA's `::backdrop` over the whole viewport, and
-            // then the dialog's own subtree in front of it. Author styles reach
-            // the dialog but not the backdrop, which is why its colour is here
-            // and not in a stylesheet.
-            list.add(DrawBackdropCommand{Color(0, 0, 0, 26)});
+            // The top layer: the element's `::backdrop` over the whole
+            // viewport, and then the dialog's own subtree in front of it. The
+            // backdrop's colour is its computed `background-color`, which the
+            // UA sheet's `dialog::backdrop` rule and any author rule that
+            // names the pseudo-element gave it; its `opacity` multiplies the
+            // alpha. No style to ask means the UA's own colour.
+            DrawBackdropCommand backdrop{Color(0, 0, 0, 26)};
+            if (backdrop_style) {
+                Color color = backdrop_style->background_color;
+                const float opacity = std::clamp(backdrop_style->opacity, 0.0f, 1.0f);
+                color.a = static_cast<uint8_t>(std::clamp(std::lround(static_cast<float>(color.a) * opacity), 0L, 255L));
+                backdrop.color = color;
+            }
+            list.add(backdrop);
             TopLayer none;
             paint_atom(top.box, list, none);
         }

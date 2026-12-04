@@ -21,9 +21,11 @@ struct DrawCanvasCommand {
     std::optional<LinearGradient> gradient{std::nullopt};
 };
 
-/// The UA's `::backdrop`: a colour over the whole viewport, painted behind a
-/// modal dialog and in front of everything the document drew. The page cannot
-/// style it — there is no `::backdrop` selector — so the colour is the UA's.
+/// `::backdrop`: a colour over the whole viewport, painted behind an element
+/// in the top layer and in front of everything the document drew. The colour
+/// is the pseudo-element's computed `background-color` with its `opacity`
+/// folded into the alpha; with no style given it is the UA's own
+/// `rgba(0, 0, 0, 0.1)` (HTML §15.3.3).
 struct DrawBackdropCommand {
     Color color;
 };
@@ -158,7 +160,13 @@ public:
     /// `top_layer` is the element a modal dialog puts above everything else —
     /// its box is left out of the document walk and painted last, behind a
     /// backdrop. Null when no modal dialog is open.
-    static DisplayList build(const std::shared_ptr<LayoutBox>& root_box, const Node* top_layer = nullptr);
+    ///
+    /// `backdrop_style` is that element's `::backdrop` computed style
+    /// (`StyleResolver::resolve_backdrop`), whose `background-color` and
+    /// `opacity` are what the backdrop paints. Null paints the UA's own
+    /// colour, for a caller that has no resolver to ask.
+    static DisplayList build(const std::shared_ptr<LayoutBox>& root_box, const Node* top_layer = nullptr,
+                             const ComputedStyle* backdrop_style = nullptr);
 
 private:
     std::vector<PaintCommand> m_commands;

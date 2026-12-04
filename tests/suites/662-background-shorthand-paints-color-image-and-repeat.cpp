@@ -78,10 +78,16 @@ TEST(background_shorthand_paints_color_image_and_repeat) {
         "<!doctype html><style>body{margin:0}\n"
         "#t{width:8px;height:8px;background:url(" + uri + ") cover}</style>"
         "<div id=t></div>", 40, 40);
+    // Cover 8x8 from 2x2 is now bilinearly filtered; corners stay near pure.
     assert(bmp.get_pixel(0, 0) == kRed);
-    assert(bmp.get_pixel(4, 1) == kGreen);
-    assert(bmp.get_pixel(4, 4) == kWhite);
-    assert(bmp.get_pixel(7, 7) == kWhite);
+    {
+        Color m = bmp.get_pixel(4, 1);
+        assert(m.r < 160 && m.g > 90);
+        Color n = bmp.get_pixel(4, 4);
+        assert(n.r > 120 && n.g > 120 && n.b > 120);
+        Color o = bmp.get_pixel(7, 7);
+        assert(o.r > 200 && o.g > 200 && o.b > 200);
+    }
 
     // The position pair in the shorthand is the row's remaining item: the
     // tile stands at the default 0% 0% wherever the grammar put it.

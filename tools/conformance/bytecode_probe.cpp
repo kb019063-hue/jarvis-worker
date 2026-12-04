@@ -22,6 +22,8 @@
 //     ast threw <message>  the tree-walker threw
 //     vm threw <message>   the VM threw while running
 //     vm compile-error <message>   bytecode compilation failed
+//     ast/vm value-unprintable <message>   result conversion threw
+//     ast/vm threw-unprintable <message>   thrown-value conversion threw
 //
 // Each path uses a fresh interpreter over the same document; script globals
 // from the first path must not leak into the second.
@@ -97,6 +99,26 @@ std::string one_line(std::string text) {
     return text;
 }
 
+// Conversion is observer code, not the script completion: it can itself
+// throw, even when the original completion was already a throw. Never try to
+// stringify the conversion exception recursively; what() is a safe engine
+// diagnostic and neither unprintable status is evidence of agreement.
+void print_completion(const char* side, const char* status, const JsValue& value) {
+    CompletionRoot root;
+    root.value = value;
+    std::string text;
+    try {
+        text = root.value.to_string();
+    } catch (const std::exception& error) {
+        std::cout << side << ' ' << status << "-unprintable " << one_line(error.what()) << "\n";
+        return;
+    } catch (...) {
+        std::cout << side << ' ' << status << "-unprintable unknown conversion error\n";
+        return;
+    }
+    std::cout << side << ' ' << status << ' ' << one_line(text) << "\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -129,10 +151,9 @@ int main(int argc, char** argv) {
                 }
             }
             if (pending) std::rethrow_exception(pending);
-            const std::string answer = result.value.to_string();
-            std::cout << "ast value " << one_line(answer) << "\n";
+            print_completion("ast", "value", result.value);
         } catch (const JsThrow& thrown) {
-            std::cout << "ast threw " << one_line(thrown.value.to_string()) << "\n";
+            print_completion("ast", "threw", thrown.value);
         } catch (const JsStackOverflow&) {
             std::cout << "ast threw RangeError: Maximum call stack size exceeded\n";
         } catch (const std::exception& error) {
@@ -150,7 +171,7 @@ int main(int argc, char** argv) {
         try {
             interpreter.compile_to_bytecode(source);
         } catch (const JsThrow& thrown) {
-            std::cout << "vm threw " << one_line(thrown.value.to_string()) << "\n";
+            print_completion("vm", "threw", thrown.value);
             return 0;
         } catch (const JsStackOverflow&) {
             std::cout << "vm threw RangeError: Maximum call stack size exceeded\n";
@@ -160,10 +181,10 @@ int main(int argc, char** argv) {
             return 0;
         }
         try {
-            const std::string answer = interpreter.eval_bytecode(source).to_string();
-            std::cout << "vm value " << one_line(answer) << "\n";
+            JsValue result = interpreter.eval_bytecode(source);
+            print_completion("vm", "value", result);
         } catch (const JsThrow& thrown) {
-            std::cout << "vm threw " << one_line(thrown.value.to_string()) << "\n";
+            print_completion("vm", "threw", thrown.value);
         } catch (const JsStackOverflow&) {
             std::cout << "vm threw RangeError: Maximum call stack size exceeded\n";
         } catch (const std::exception& error) {

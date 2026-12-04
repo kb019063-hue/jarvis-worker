@@ -1288,6 +1288,7 @@ void LayoutBox::layout_flex(float containing_width) {
             float hypo{0.0f};     // the hypothetical main size, content-box terms
             float outer{0.0f};    // the hypothetical margin-box width
             float min_size{0.0f}; // the shrink floor: min-width, content-box terms
+            float max_size{-1.0f}; // negative means no maximum
         };
         std::vector<FlexItemSize> sizes(in_flow.size());
         for (size_t i = 0; i < in_flow.size(); ++i) {
@@ -1313,9 +1314,10 @@ void LayoutBox::layout_flex(float containing_width) {
                 max_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.max_width - h_pb)
                                                                    : cs.max_width;
             }
+            if (max_size >= 0.0f) max_size = std::max(max_size, min_size);
             float hypo = std::max(base, min_size);
             if (max_size >= 0.0f) hypo = std::min(hypo, max_size);
-            sizes[i] = FlexItemSize{base, hypo, hypo + h_pb + h_marg, min_size};
+            sizes[i] = FlexItemSize{base, hypo, hypo + h_pb + h_marg, min_size, max_size};
         }
 
         struct FlexLine {
@@ -1384,9 +1386,56 @@ void LayoutBox::layout_flex(float containing_width) {
 
             std::vector<float> final_w(n, 0.0f);
             if (free_space > 0.0f && line.total_grow > 0.0f) {
+                // Flexbox §9.7: freeze inflexible items, distribute from the
+                // flex bases, clamp violations, and repeat with the remaining
+                // free space. Factor sums below one intentionally leave space
+                // unused; do not normalize those factors up to one.
+                std::vector<bool> frozen(n, false);
+                float fixed_outer = total_gaps;
                 for (size_t i = 0; i < n; ++i) {
-                    float grow = std::max(0.0f, line.items[i]->style->flex_grow);
-                    final_w[i] = line.item_sizes[i].hypo + (grow / line.total_grow) * free_space;
+                    const auto& size = line.item_sizes[i];
+                    fixed_outer += size.outer - size.hypo;
+                    final_w[i] = size.base;
+                    if (line.items[i]->style->flex_grow <= 0.0f || size.base > size.hypo) {
+                        frozen[i] = true;
+                        final_w[i] = size.hypo;
+                    }
+                }
+                float initial_free = dimensions.content.width - fixed_outer;
+                for (float width : final_w) initial_free -= width;
+                for (size_t round = 0; round <= n; ++round) {
+                    float remaining = dimensions.content.width - fixed_outer;
+                    float factors = 0.0f;
+                    for (size_t i = 0; i < n; ++i) {
+                        remaining -= frozen[i] ? final_w[i] : line.item_sizes[i].base;
+                        if (!frozen[i]) factors += std::max(0.0f, line.items[i]->style->flex_grow);
+                    }
+                    if (factors <= 0.0f) break;
+                    if (factors < 1.0f && std::abs(initial_free * factors) < std::abs(remaining))
+                        remaining = initial_free * factors;
+                    float violation = 0.0f;
+                    std::vector<float> corrections(n, 0.0f);
+                    for (size_t i = 0; i < n; ++i) {
+                        if (frozen[i]) continue;
+                        const auto& size = line.item_sizes[i];
+                        const float candidate = size.base + remaining *
+                            std::max(0.0f, line.items[i]->style->flex_grow) / factors;
+                        float clamped = std::max(candidate, size.min_size);
+                        if (size.max_size >= 0.0f) clamped = std::min(clamped, size.max_size);
+                        final_w[i] = clamped;
+                        corrections[i] = clamped - candidate;
+                        violation += corrections[i];
+                    }
+                    if (std::abs(violation) < 1e-5f) break;
+                    bool froze = false;
+                    for (size_t i = 0; i < n; ++i) {
+                        if (!frozen[i] && ((violation > 0.0f && corrections[i] > 0.0f) ||
+                                           (violation < 0.0f && corrections[i] < 0.0f))) {
+                            frozen[i] = true;
+                            froze = true;
+                        }
+                    }
+                    if (!froze) break;
                 }
             } else if (free_space < 0.0f) {
                 float unmet = -free_space;

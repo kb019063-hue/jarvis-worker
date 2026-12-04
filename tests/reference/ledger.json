@@ -40,6 +40,11 @@
       "disagree": 0,
       "max_dev": 0.0
     },
+    "flex-grow-max-width": {
+      "boxes": 15,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
     "flex-grow-shrink": {
       "boxes": 6,
       "disagree": 0,
@@ -162,6 +167,6 @@
     "version": "158.0.8127.0"
   },
   "font_probe_px": 138.109,
-  "measured": "2026-12-03",
+  "measured": "2026-12-04",
   "refused": {}
 }

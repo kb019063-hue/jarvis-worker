@@ -96,6 +96,17 @@ url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-753 AFTER=build/litebird`;
 repeat the latter with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
 
+## Integration rerun
+
+Merged then-current main `34cf0289` cleanly as `9bb82db8`. On that combined
+tree, canonical own-suite ASan/UBSan again passes **3069** checks, full plain
+**769/769 engine suites + 114 cross-origin checks** pass, and all conformance,
+parse5/XML differential, round-trip, render and Canvas gates above pass again
+with the same scores. The rebuilt configured CLI again passes **83/83**.
+The strict before/after pixels and cost table below remain explicitly scoped
+to the earlier pristine-main `fd483e2f` / implementation `bdbf84db` pair;
+they do not attribute unrelated Canvas/network integration changes to this fix.
+
 ## Controlled costs
 
 Run alone after fuzzing with implementation `bdbf84db`, the pinned fixtures and

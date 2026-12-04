@@ -1,15 +1,29 @@
 #!/usr/bin/env python3
 """Selector matching, asked the same questions in three implementations.
 
-The engine answers a CSS selector three ways — `document.querySelectorAll`,
-`Element.matches`, `Element.closest` — and every witness this repository has for
-those answers is a test someone here wrote. `tests/wpt` grades the *parsing* of
-grid and flexbox; `tools/conformance/verify_svg_class_name.py` checks one
-`getElementsByClassName` shape; nothing asks whether the set of elements a
-selector picks out is the set the standard picks out. That is a large surface to
-leave ungraded: selectors are ~2000 lines in `src/dom/Selector.cpp`, they are on
-the path of every style rule in every page, and they are the kind of code where
-one wrong branch is invisible until someone reads the specification against it.
+The engine answers a CSS selector four ways — `document.querySelectorAll`,
+`Element.matches`, `Element.closest`, and what its *cascade* marks with it — and
+every witness this repository had for those answers, before Phase 733, was a test
+someone here wrote. `tests/wpt` grades the *parsing* of grid and flexbox;
+`tools/conformance/verify_svg_class_name.py` checks one `getElementsByClassName`
+shape; nothing asked whether the set of elements a selector picks out is the set
+the standard picks out. That is a large surface to leave ungraded: 980 lines of
+matching in `src/dom/Selector.cpp`, they are on the path of every style rule in
+every page, and they are the kind of code where one wrong branch is invisible
+until someone reads the specification against it.
+
+The fourth question is there because this engine has two selector
+implementations, not one: `SelectorList::matches` answers for scripts and
+`StyleResolver::match_selector_impl` decides what applies, and a change to either
+can leave the other behind, which is a defect no test of the DOM API can see. The
+cascade is asked without being told to answer: each selector gets a rule that
+sets one property no other rule of the case touches, and the program reads the
+property back (`gen_cases.py`'s `MARKER_POOL` says how those properties were
+chosen and what had to be dropped). So `styled` is graded like any other column —
+against what the two references' own cascades say — and separately from that the
+engine's `matches` and `styled` are compared with *each other*, which needs no
+reference at all and therefore still holds on a selector the references cannot
+agree about.
 
 So: generate a tree and a selector from the grammar, print the answers in
 Litebird, and print the same answers in **two other implementations** —
@@ -33,15 +47,18 @@ Usage
 -----
     python3 tools/selectors/diff_selectors.py                       # 400 cases
     python3 tools/selectors/diff_selectors.py --self-test           # the controls
-    python3 tools/selectors/diff_selectors.py --mutation --count 240  # the perturbed-tree control
+    python3 tools/selectors/diff_selectors.py --mutation --count 240  # the perturbed-page control
     python3 tools/selectors/diff_selectors.py --count 40 --filter case-0007 --verbose
     python3 tools/selectors/diff_selectors.py --write               # refresh the ledger
 
-Exits 0 when every graded selector agrees and when the disagreements are exactly
+Exits 0 when every graded answer agrees and when the disagreements are exactly
 the ones `tests/selectors/ledger.txt` records; 1 on a new one, on a recorded one
-that has healed, on a case the engine could not run, and on a tree the three
-engines did not build the same; 2 when a reference could not be installed or run
-at all — an oracle that silently ran with one reference is worse than none.
+that has healed, on a case the engine could not run, on a tree the three engines
+did not build the same, on a page whose stylesheet did not apply (the `CANARY=`
+line — an instrument that reads nothing grades nothing), and on a cascade that
+disagrees with the script side where the differential could not reach; 2 when a
+reference could not be installed or run at all — an oracle that silently ran with
+one reference is worse than none.
 """
 
 from __future__ import annotations
@@ -75,7 +92,9 @@ JSDOM_RUNNER = REPO / "tools" / "conformance" / "jsdom_run.mjs"
 CHROMIUM_DRIVER = HERE / "select_ask.cjs"
 PAGE_URL = "https://example.test/selector-case.html"
 MAX_PAGE_MS = 4000
-FIELDS = ("hits", "matches", "closest")
+FIELDS = ("hits", "matches", "closest", "styled")
+CANARY_OK = gen_cases.CANARY_OK                # the instrument read in this engine
+CASCADE_FIELD = "styled"
 # The constructs the report counts failures against, longest first so `:nth-child`
 # is not counted as a bare `:`.
 CONSTRUCTS = (":has(", ":is(", ":where(", ":not(", ":nth-last-", ":nth-of-type", ":nth-child",
@@ -88,6 +107,7 @@ class Answer:
     """What one implementation said about one case."""
 
     order: str | None = None            # the tree, before any selector was asked
+    canary: str = ""                    # the instrument's own answer, `CANARY_OK` if it read
     answers: dict[str, str] = dataclasses.field(default_factory=dict)
     error: str = ""                     # why it cannot be believed, or ""
     ran: bool = True                    # False: the process did not produce output
@@ -96,8 +116,12 @@ class Answer:
     def usable(self) -> bool:
         return self.ran and self.order is not None
 
+    @property
+    def instrument_ok(self) -> bool:
+        return self.canary == CANARY_OK
 
-def parse_output(text: str) -> tuple[str | None, dict[str, str]]:
+
+def parse_output(text: str) -> tuple[str | None, dict[str, str], str]:
     """The ORDER line and the `{selector: answers}` of a program's output.
 
     The engine colours what it prints to a terminal and the references do not,
@@ -106,30 +130,51 @@ def parse_output(text: str) -> tuple[str | None, dict[str, str]]:
     `--self-test` is the check that this function does its job.
     """
     order = None
+    canary = ""
     answers: dict[str, str] = {}
     for raw in ANSI.sub("", text).splitlines():
         line = raw.rstrip()
-        if line.startswith("ORDER="):
+        if line.startswith("CANARY="):
+            canary = line[len("CANARY="):]
+        elif line.startswith("ORDER="):
             order = line[len("ORDER="):]
         elif " | hits=" in line:
             # The selector is the text before the first field, and the three
             # answers keep their names, so a report can say which of them moved.
             selector, _, rest = line.partition(" | hits=")
             answers[selector] = "hits=" + rest
-    return order, answers
+    return order, answers, canary
 
 
 def split_fields(value: str) -> dict[str, str]:
-    """`hits=…, matches=…, closest=…` — a difference is named per question.
+    """`hits=…, matches=…, closest=…, styled=…` — a difference named per question.
 
     "The answers differ" makes a reader diff two strings by eye; "the `matches`
-    answer differs, the other two agree" says the engine's `querySelectorAll` is
+    answer differs, the other three agree" says the engine's `querySelectorAll` is
     right and its `matches` is not, which is a different function to go read.
     """
     out: dict[str, str] = {}
     for chunk in value.split(" | "):
         name, _, rest = chunk.partition("=")
         out[name] = rest
+    return out
+
+
+def field_of(answers: dict[str, Answer], selector: str, field: str) -> dict[str, str]:
+    """What each of these implementations said in one column about one selector.
+
+    A missing line or a missing column is left out rather than guessed at: the
+    report then says which column was not graded, and an absent answer never
+    becomes a difference.
+    """
+    out: dict[str, str] = {}
+    for name, answer in answers.items():
+        line = answer.answers.get(selector)
+        if line is None:
+            continue
+        value = split_fields(line).get(field)
+        if value is not None:
+            out[name] = value
     return out
 
 
@@ -153,13 +198,14 @@ def run_engine(binary: str, case: dict, workdir: Path, timeout: int) -> Answer:
     except OSError as error:
         return Answer(error=f"the engine could not be run: {error}", ran=False)
     text = done.stdout.decode("utf-8", "replace")
-    order, answers = parse_output(text)
+    order, answers, canary = parse_output(text)
     error = ""
     if done.returncode != 0:
         tail = [line for line in ANSI.sub("", done.stderr.decode("utf-8", "replace")).splitlines()
                 if line.strip()]
         error = f"exited {done.returncode}" + (f": {tail[-1][:160]}" if tail else "")
-    return Answer(order=order, answers=answers, error=error, ran=bool(text.strip()))
+    return Answer(order=order, canary=canary, answers=answers, error=error,
+                  ran=bool(text.strip()))
 
 
 def run_jsdom(cases: list[dict], jsdom_dir: Path, jobs: int, timeout: int) -> dict[str, Answer]:
@@ -189,8 +235,8 @@ def run_jsdom(cases: list[dict], jsdom_dir: Path, jobs: int, timeout: int) -> di
             return [(c["name"], Answer(error=f"jsdom failed: {tail}", ran=False)) for c in batch]
         out = []
         for case, answer in zip(batch, json.loads(done.stdout.decode("utf-8"))):
-            order, answers = parse_output(answer.get("output") or "")
-            out.append((case["name"], Answer(order=order, answers=answers,
+            order, answers, canary = parse_output(answer.get("output") or "")
+            out.append((case["name"], Answer(order=order, canary=canary, answers=answers,
                                              error=answer.get("error") or "")))
         return out
 
@@ -235,8 +281,9 @@ def run_chromium(cases: list[dict], reference_dir: str, timeout: int) -> dict[st
         if "error" in entry and not entry.get("output"):
             answers[name] = Answer(error=str(entry["error"]), ran=False)
             continue
-        order, parsed = parse_output(entry.get("output") or "")
-        answers[name] = Answer(order=order, answers=parsed, error=entry.get("error") or "")
+        order, parsed, canary = parse_output(entry.get("output") or "")
+        answers[name] = Answer(order=order, canary=canary, answers=parsed,
+                               error=entry.get("error") or "")
     return answers
 
 
@@ -247,9 +294,14 @@ def run_chromium(cases: list[dict], reference_dir: str, timeout: int) -> dict[st
 
 @dataclasses.dataclass
 class Outcome:
+    """What one case came to. `graded` counts selectors, `answers` fields."""
+
     graded: int = 0
+    answers: int = 0
+    answers_by_selector: dict[str, bool] = dataclasses.field(default_factory=dict)
     failures: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     excluded: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    drift: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     refused: list[tuple[str, str]] = dataclasses.field(default_factory=list)
 
 
@@ -295,48 +347,91 @@ def grade_case(case: dict, engine: Answer, refs: dict[str, Answer],
                             f"the tree itself differs: the engines list "
                             f"{len((engine.order or '').split(',')) if engine.order else 0} "
                             f"elements, the references {len(tree.split(','))} "
-                            f"— a parser question, so no selector answer here is graded"))
+                            f"\u2014 a parser question, so no selector answer here is graded"))
         return out
 
+    # The cascade column is graded only against an implementation whose own
+    # instrument read: the canary rules are in the same page for all three, so a
+    # reference that cannot see a `<style>` rule has no styled column to be
+    # believed on, and its other three answers are still wanted. Losing the
+    # instrument is not a Litebird failure, and it is not a licence to grade
+    # `styled` against nothing either \u2014 the field is dropped, named, and counted.
+    if not engine.instrument_ok:
+        out.refused.append((case["name"],
+                            f"the cascade instrument did not read here: CANARY="
+                            f"{engine.canary or 'absent'} \u2014 the tree and the three DOM answers "
+                            f"are not graded on a page whose stylesheet was not applied"))
+        return out
+    # Two, or none. One implementation's cascade, however well its instrument
+    # read, is an opinion about what a selector matches, and this lane grades
+    # nothing on an opinion: the same rule that refuses to run with one reference
+    # refuses to run the cascade column with one cascade.
+    clean = [name for name, answer in usable.items() if answer.instrument_ok]
+    cascade_refs = usable if len(clean) == len(usable) else {}
+    broken = [f"{name} ({usable[name].canary or 'absent'})" for name in usable
+              if not usable[name].instrument_ok]
+    if broken:
+        out.excluded.append((case["name"],
+                             "the cascade instrument did not read in "
+                             + ", ".join(broken) + ": the styled field is not graded there"))
+
     for selector in selectors:
-        given = {name: answer.answers.get(selector) for name, answer in usable.items()}
-        answered = {name: value for name, value in given.items() if value is not None}
-        if not answered:
-            out.excluded.append((f"{case['name']} :: {selector}",
-                                 "no reference could answer it: "
-                                 + "; ".join(f"{n}: {a.error}" for n, a in usable.items()
-                                             if a.error)[:180]))
-            continue
-        if len(set(answered.values())) > 1:
-            out.excluded.append((f"{case['name']} :: {selector}",
-                                 "the references differ among themselves ("
-                                 + "; ".join(f"{n}={v[:40]}" for n, v in answered.items())
-                                 + ")"))
-            continue
-        expected = next(iter(answered.values()))
-        if all(part.split("=", 1)[-1].startswith("THREW:") for part in expected.split(" | ")):
+        key = f"{case['name']} :: {selector}"
+        probe = next(iter(usable.values())).answers.get(selector)
+        if probe is not None and all(value.startswith("THREW:")
+                                    for value in split_fields(probe).values()):
             # Every implementation rejects it, which is a fact about my grammar and
             # not about anybody: counting it as agreement would let an unsupported
             # construct hide inside the pass total.
-            out.excluded.append((f"{case['name']} :: {selector}",
-                                 "no implementation can parse it, so it grades nothing: "
-                                 + expected[:80]))
+            out.excluded.append((key, "no implementation can parse it, so it grades nothing: "
+                                 + probe[:80]))
             continue
-        out.graded += 1
-        actual = engine.answers.get(selector)
-        key = f"{case['name']} :: {selector}"
-        if actual is None:
+        engine_line = engine.answers.get(selector)
+        if engine_line is None:
+            out.graded += 1
             out.failures.append((key, "the engine printed nothing for it"
                                  + (f" ({engine.error})" if engine.error else "")))
             continue
-        if actual == expected:
-            continue
-        want, got = split_fields(expected), split_fields(actual)
-        which = [field for field in FIELDS if want.get(field) != got.get(field)]
-        detail = "; ".join(f"the {field} answer is {got.get(field, 'absent')!r}, "
-                           f"the references say {want.get(field, 'absent')!r}"
-                           for field in (which or list(FIELDS)))
-        out.failures.append((key, detail))
+        want = split_fields(engine_line)          # the engine's own four answers
+        differs: list[str] = []
+        for field in FIELDS:
+            sources = cascade_refs if field == CASCADE_FIELD else usable
+            values = field_of(sources, selector, field)
+            if not values:
+                out.excluded.append((key, f"no reference answered the {field} field"))
+                continue
+            if len(set(values.values())) > 1:
+                out.excluded.append((key, f"the references differ among themselves on the "
+                                     f"{field} field ("
+                                     + "; ".join(f"{n}={v[:36]}" for n, v in values.items())
+                                     + ")"))
+                continue
+            expected = next(iter(values.values()))
+            if not out.answers_by_selector.get(selector):
+                out.graded += 1
+            out.answers_by_selector[selector] = True
+            out.answers += 1
+            got = want.get(field)
+            if got == expected:
+                continue
+            differs.append(f"the {field} answer is {got!r}, the references say {expected!r}")
+        if differs:
+            out.failures.append((key, "; ".join(differs)))
+        # The reference-free half: this engine's two selector implementations
+        # must not disagree about the same page, whatever the references say.
+        # `matches` answers with the DOM matcher and `styled` with the cascade's,
+        # both over the same walk in the same order, so the two strings must be
+        # equal \u2014 and they are compared here rather than only where a reference
+        # happens to be usable, which is the point: a construct nwsapi and Blink
+        # disagree about is excluded from the differential and still graded here.
+        mine = split_fields(engine_line)
+        dom, casc = mine.get("matches"), mine.get(CASCADE_FIELD)
+        if (dom is not None and casc is not None and dom != casc
+                and not any(v.startswith("THREW:") for v in (dom, casc))):
+            out.drift.append((key, f"this engine's cascade marks {casc!r} where its "
+                                   f"Element.matches says {dom!r} \u2014 the same selector, the same "
+                                   f"page, two matcher implementations "
+                                   f"(`SelectorList::matches`, `StyleResolver::match_selector_impl`)"))
     return out
 
 
@@ -353,7 +448,13 @@ def read_ledger(path: Path) -> set[str]:
 
 
 def write_ledger(path: Path, keys: list[str], summary: str) -> None:
-    """`make diff-selectors-write`, and nothing else, touches this file."""
+    """`make diff-selectors-write`, and nothing else, touches this file.
+
+    Cascade drift is not written here even when it is what made the run red. A
+    ledger line means "this engine answers differently from two that agree", and
+    a self-contradiction is not that: there is no third opinion to catch it up
+    to, so recording it would only teach the check to tolerate it.
+    """
     header = [
         "# The selector answers this engine gives that its two references, agreeing",
         "# with each other, do not. One `case :: selector` per line. A debt, not a",
@@ -366,6 +467,22 @@ def write_ledger(path: Path, keys: list[str], summary: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(header) + "\n" + "\n".join(sorted(keys)) + "\n",
                     encoding="utf-8")
+
+
+def drift_that_stands_alone(drift: list[tuple[str, str]],
+                            failures: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The drift the differential did not already name.
+
+    A cascade that disagrees with the script side is, whenever the references
+    could be asked about that selector, also a differential failure — so
+    counting it twice would only train a reader to ignore the line. What is left
+    is the half nothing else sees: a selector the references could not grade, or
+    could not grade in that column, where the engine's two matchers still owed
+    each other an answer and gave two. That is what this returns, and what the
+    run is red about.
+    """
+    caught = {key for key, _why in failures}
+    return [pair for pair in drift if pair[0] not in caught]
 
 
 def constructs(selector: str) -> list[str]:
@@ -384,92 +501,144 @@ def constructs(selector: str) -> list[str]:
 
 
 def self_test() -> int:
-    """Nine judgements about made-up answers, whose right answers are known.
+    """Fourteen judgements about made-up answers, whose right answers are known.
 
     Nothing here needs an engine: the controls are about the comparing, because
     the failure a differential oracle can have that no other kind can is to
-    grade nothing and report it as agreement. Control 8 is the one that dies
-    first if `--no-jsdom`/`--no-chromium` ever quietly runs with one reference;
-    control 7 is the one that dies if an unanswerable selector starts being
-    counted as a pass.
+    grade nothing and report it as agreement. The one that dies first if
+    `--no-jsdom`/`--no-self-test` ever quietly runs with one reference is control
+    10; the one that dies if an unanswerable selector starts being counted as a
+    pass is control 7; the three that exist for the cascade column are 11 to 13,
+    and they are the reason it was worth adding — a column graded against nothing,
+    or a `styled` difference smoothed into "the references disagree", would each
+    have looked like a lane that merely found no bugs.
     """
     case = {"name": "case-0001", "selectors": ["div .a", "p > span", "x:y(z)", "a.b"],
             "html": "", "code": "", "ids": []}
-    engine_ok = Answer(order="e1,e2", answers={"div .a": "hits=e1 | matches=e1 | closest=e1",
-                                               "p > span": "hits=e2 | matches=- | closest=e2",
-                                               # A selector no implementation accepts: it
-                                               # grades nothing, and saying "agree" about
-                                               # three SyntaxErrors would be a lie.
-                                               "x:y(z)": "hits=THREW:SyntaxError | "
-                                                         "matches=THREW:SyntaxError | "
-                                                         "closest=THREW:SyntaxError",
-                                               "a.b": "hits=- | matches=- | closest=-,-"})
-    ref = lambda **over: Answer(order=over.get("order", "e1,e2"),
-                                answers={**engine_ok.answers, **over.get("answers", {})},
-                                error=over.get("error", ""), ran=over.get("ran", True))
+    # Every answer carries four columns. `styled` repeats what `matches` said,
+    # because both are the same walk over the same elements in the same order and
+    # a fabricated disagreement between them would make every control about drift.
+    engine_ok = Answer(
+        order="e1,e2", canary=CANARY_OK,
+        answers={"div .a": "hits=e1 | matches=e1 | closest=e1 | styled=e1",
+                 "p > span": "hits=e2 | matches=- | closest=e2 | styled=-",
+                 # A selector no implementation accepts: it grades nothing, and
+                 # saying "agree" about four SyntaxErrors would be a lie.
+                 "x:y(z)": "hits=THREW:SyntaxError | matches=THREW:SyntaxError"
+                           " | closest=THREW:SyntaxError | styled=THREW:SyntaxError",
+                 "a.b": "hits=- | matches=- | closest=-,- | styled=-"})
+
+    def ref(**over):
+        return Answer(order=over.get("order", "e1,e2"), canary=over.get("canary", CANARY_OK),
+                      answers={**engine_ok.answers, **over.get("answers", {})},
+                      error=over.get("error", ""), ran=over.get("ran", True))
+
     checks: list[tuple[str, bool]] = []
+    BOTH = ("chromium", "jsdom")
 
     def check(name: str, ok: bool) -> None:
         checks.append((name, ok))
 
-    # 1. three agree
-    BOTH = ("chromium", "jsdom")
+    # 1. three agree, and the unparseable one is not counted among them
     one = grade_case(case, engine_ok, {"jsdom": ref(), "chromium": ref()}, BOTH)
     check("agreement grades as agreement, and nothing-parseable is not graded",
-          one.graded == 3 and not one.failures
+          one.graded == 3 and one.answers == 12 and not one.failures
           and any("no implementation can parse it" in why for _k, why in one.excluded))
     # 2. one id differs in one field of one selector
-    bad = Answer(order="e1,e2", answers={**engine_ok.answers,
-                                         "div .a": "hits=e1,e2 | matches=e1 | closest=e1"})
+    bad = Answer(order="e1,e2", canary=CANARY_OK,
+                 answers={**engine_ok.answers,
+                          "div .a": "hits=e1,e2 | matches=e1 | closest=e1 | styled=e1"})
     two = grade_case(case, bad, {"jsdom": ref(), "chromium": ref()}, BOTH)
     check("one extra id in one answer is a failure",
           len(two.failures) == 1 and "the hits answer is" in two.failures[0][1]
           and "matches" not in two.failures[0][1])
     # 3. the references differ among themselves → excluded, and not graded
     three = grade_case(case, bad, {"jsdom": ref(),
-                                   "chromium": ref(answers={"div .a": "hits=e2 | matches=e1 | closest=e1"})}, BOTH)
+                                   "chromium": ref(answers={"div .a": "hits=e2 | matches=e1"
+                                                            " | closest=e1 | styled=e1"})}, BOTH)
     check("a difference between the references is not a verdict",
-          not three.failures and any("differ among themselves" in why for _k, why in three.excluded)
-          and three.graded == 2)
+          not three.failures and any("differ among themselves on the hits field" in why
+                                     for _k, why in three.excluded)
+          and three.graded == 3 and three.answers == 11)
     # 4. the engine said nothing at all
-    four = grade_case(case, Answer(ran=False, error="exited 70"), {"jsdom": ref(), "chromium": ref()}, BOTH)
+    four = grade_case(case, Answer(ran=False, error="exited 70"),
+                      {"jsdom": ref(), "chromium": ref()}, BOTH)
     check("a refusal is not a pass", not four.graded and not four.failures and len(four.refused) == 1)
     # 5. no reference answered at all
-    five = grade_case(case, engine_ok, {"jsdom": Answer(ran=False), "chromium": Answer(ran=False)}, BOTH)
+    five = grade_case(case, engine_ok, {"jsdom": Answer(ran=False), "chromium": Answer(ran=False)},
+                      BOTH)
     check("no reference at all refuses the case instead of passing it",
           not five.graded and not five.failures and len(five.refused) == 1)
     # 6. the colours the engine prints with are not part of the answer
     coloured = "\n".join(
         f"\x1b[1;32m{line}\x1b[0m" for line in
-        ["ORDER=e1,e2"] + [f"{sel} | {val}" for sel, val in engine_ok.answers.items()])
-    order, answers = parse_output(coloured)
+        ["ORDER=e1,e2", f"CANARY={CANARY_OK}"]
+        + [f"{sel} | {val}" for sel, val in engine_ok.answers.items()])
+    order, answers, canary = parse_output(coloured)
     check("an ANSI-painted answer equals a plain one",
-          order == "e1,e2" and answers == engine_ok.answers)
+          order == "e1,e2" and canary == CANARY_OK and answers == engine_ok.answers)
     # 7. the engine stopped half way through: the rest is a failure, not a pass
-    half = Answer(order="e1,e2", answers={"div .a": engine_ok.answers["div .a"]})
+    half = Answer(order="e1,e2", canary=CANARY_OK, answers={"div .a": engine_ok.answers["div .a"]})
     seven = grade_case(case, half, {"jsdom": ref(), "chromium": ref()}, BOTH)
     check("a selector the engine never answered is a failure",
           len(seven.failures) == 2 and all("printed nothing" in why for _k, why in seven.failures)
           and any("x:y(z)" in key for key, _why in seven.excluded))
     # 8. a different tree is refused, and no selector is graded on top of it
-    eight = grade_case(case, Answer(order="e1", answers=engine_ok.answers),
-                      {"jsdom": ref(), "chromium": ref()}, BOTH)
+    eight = grade_case(case, Answer(order="e1", canary=CANARY_OK, answers=engine_ok.answers),
+                       {"jsdom": ref(), "chromium": ref()}, BOTH)
     check("a case whose tree differs is refused, not graded",
           not eight.graded and not eight.failures and any("tree itself differs" in why
                                                           for _k, why in eight.refused))
-    # 9. the generator is a function of its seed, and its trees are the tags said
+    # 9. the same seed and number give the same case, in five tags only
     a = gen_cases.make_case(7, 3)
     b = gen_cases.make_case(7, 3)
-    tags = set(re.findall(r"<(/?\w+)", a["html"]))
+    tree = a["html"][a["html"].index("<body>"):]      # the sheet is not the tree
+    tags = set(re.findall(r"<(\w+)", tree))           # opening tags only
     check("the same seed and number give the same case, in five tags only",
-          a == b and tags <= {"/html", "/head", "/body", "/title", "html", "head", "title",
-                              "body", *gen_cases.TAGS, *(f"/{t}" for t in gen_cases.TAGS)})
+          a == b and tags == {"body", *gen_cases.TAGS})
     # 10. a reference that went quiet is refused, not dropped: this is the check
-    # that the oracle cannot be narrowed to one implementation by an install
-    # that failed.
+    # that the oracle cannot be narrowed to one implementation by an install that
+    # failed.
     ten = grade_case(case, engine_ok, {"jsdom": ref()}, BOTH)
     check("a reference that did not answer is refused, not graded alone",
           not ten.graded and len(ten.refused) == 1 and "did not answer" in ten.refused[0][1])
+    # 11. a difference only the cascade can see
+    cascade_only = Answer(order="e1,e2", canary=CANARY_OK,
+                          answers={**engine_ok.answers,
+                                   "div .a": "hits=e1 | matches=e1 | closest=e1 | styled=-"})
+    eleven = grade_case(case, cascade_only, {"jsdom": ref(), "chromium": ref()}, BOTH)
+    check("a cascade-only difference is reported, and says so",
+          len(eleven.failures) == 1 and "the styled answer is" in eleven.failures[0][1]
+          and "hits" not in eleven.failures[0][1]
+          and any("cascade marks" in why for _k, why in eleven.drift))
+    # 12. one reference's instrument did not read: the styled field goes, the
+    # selector stays, because the other three answers are still two witnesses.
+    twelve = grade_case(case, engine_ok,
+                        {"jsdom": ref(), "chromium": ref(canary="pos-miss,neg-ok")}, BOTH)
+    check("a broken instrument costs one field and not the selector",
+          twelve.graded == 3 and twelve.answers == 9 and not twelve.failures
+          and any("styled field is not graded" in why for _k, why in twelve.excluded))
+    # 13. drift where no reference could have said: the selector is excluded from
+    # the differential, and the engine is still answerable for its two matchers.
+    both_drift = Answer(order="e1,e2", canary=CANARY_OK,
+                        answers={**engine_ok.answers,
+                                 "p > span": "hits=e2 | matches=e2 | closest=e2 | styled=-"})
+    thirteen = grade_case(case, both_drift,
+                          {"jsdom": ref(answers={"p > span": "hits=e2 | matches=e2 | closest=e2"
+                                                 " | styled=e2"}),
+                           "chromium": ref(answers={"p > span": "hits=e2 | matches=e2 | closest=e2"
+                                                     " | styled=-"})}, BOTH)
+    check("the engine's two matchers are answerable even when the references are not",
+          any("p > span" in key and "cascade marks" in why for key, why in thirteen.drift)
+          and not [1 for key, _w in thirteen.failures if "p > span" in key]
+          and any("on the styled field" in why for key, why in thirteen.excluded
+                  if "p > span" in key))
+
+    # 14. the policy above, on lists this control makes up: a cascade difference
+    # the differential already failed is context, one it could not reach is not.
+    fourteen = drift_that_stands_alone([("k1", "a"), ("k2", "b")], [("k1", "already failed")])
+    check("drift already named by the differential is not counted twice, and the rest is",
+          [key for key, _why in fourteen] == ["k2"])
 
     width = max(len(name) for name, _ in checks)
     failed = 0
@@ -479,11 +648,6 @@ def self_test() -> int:
         failed += 0 if ok else 1
     print(f"  {len(checks) - failed}/{len(checks)} controls pass")
     return 1 if failed else 0
-
-
-# --------------------------------------------------------------------------- #
-# The mutation control: the same run, with one implementation's tree perturbed
-# --------------------------------------------------------------------------- #
 
 
 def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[str]) -> int:
@@ -497,6 +661,14 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
     untouched, so the case is still graded: a differential that noticed the
     perturbation only through the ORDER line would have caught the wrong thing.
 
+    A second perturbation rides along, and it is the one the cascade column
+    exists for: the first marker rule of each page is retargeted at a class the
+    tree does not have, so the engine's own stylesheet ends up saying something
+    its `Element.matches` does not. Nothing about the tree moves, so no
+    comparison of the two references and nothing else in the lane would have
+    noticed it — it is visible in the `styled` column and nowhere else, which is
+    why the control requires it there, by name.
+
     What this does NOT show is that Litebird is wrong about anything; the engine
     is reading a different document on purpose. The claim is the narrower one a
     test needs — that a disagreement between the engine and two agreeing
@@ -507,6 +679,14 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
     harness's own failure list covers all of it, and unless the mutation was
     exercised at all.
     """
+    def sabotaged_html(case: dict) -> str:
+        """The page the control hands the engine: renamed class, dead first rule."""
+        first = case["selectors"][0]
+        html = case["html"].replace("alpha", "alphb")
+        return html.replace(f"{first} {{ {gen_cases.MARKER_POOL[0]}: {gen_cases.MARK} }}",
+                            f".{gen_cases.CANARY_CLASS}-missing "
+                            f"{{ {gen_cases.MARKER_POOL[0]}: {gen_cases.MARK} }}", 1)
+
     workdir = Path(tempfile.mkdtemp(prefix="selectors-mutation-"))
     refs: dict[str, dict[str, Answer]] = {}
     try:
@@ -522,13 +702,15 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
 
         def engine_of(case: dict) -> tuple[str, Answer]:
             moved = dict(case)
-            moved["html"] = case["html"].replace("alpha", "alphb")
+            moved["html"] = sabotaged_html(case)
             return case["name"], run_engine(args.binary, moved, workdir, args.timeout)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             engines = dict(pool.map(engine_of, cases))
 
         direct: set[str] = set()
+        cascade_only: set[str] = set()
+        planted = 0
         refused: list[str] = []
         for case in cases:
             answers = {name: ref[case["name"]] for name, ref in refs.items()}
@@ -537,13 +719,25 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
                 refused.append(case["name"])
                 continue
             engine = engines[case["name"]]
+            if engine.instrument_ok and engine.answers:
+                planted += sabotaged_html(case) != case["html"]
             for selector in case["selectors"]:
                 given = {name: ref.answers.get(selector) for name, ref in answers.items()}
                 agreed = set(given.values())
                 if len(agreed) != 1 or None in agreed:
                     continue
-                if engine.answers.get(selector) != next(iter(agreed)):
-                    direct.add(f"{case['name']} :: {selector}")
+                agreed = next(iter(agreed))
+                if engine.answers.get(selector) != agreed:
+                    key = f"{case['name']} :: {selector}"
+                    direct.add(key)
+                    if selector == case["selectors"][0]:
+                        want = split_fields(agreed)
+                        got = split_fields(engine.answers.get(selector) or "")
+                        if (all(want.get(field) == got.get(field)
+                                for field in FIELDS if field != CASCADE_FIELD)
+                                and want.get(CASCADE_FIELD) not in (None, "-")
+                                and want.get(CASCADE_FIELD) != got.get(CASCADE_FIELD)):
+                            cascade_only.add(key)
         outcomes = {case["name"]: grade_case(case, engines[case["name"]],
                                              {name: ref[case["name"]] for name, ref in refs.items()},
                                              requested)
@@ -564,14 +758,35 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
     if extra:
         print(f"  {len(extra)} further difference(s) reported that the control did not expect —")
         print(f"      real gaps this corpus happens to show too, e.g. {extra[0].split(' :: ')[1][:60]}")
+    details = {key: why for name in outcomes for key, why in outcomes[name].failures}
+    missed_cascade = sorted(cascade_only - reported)
+    named = sorted(key for key in cascade_only
+                   if f"the {CASCADE_FIELD} answer" in details.get(key, ""))
+    drift_keys = {key for name in outcomes for key, _why in outcomes[name].drift}
+    also_drift = sorted(cascade_only & drift_keys)
+    print(f"      the reference-free drift check named {len(also_drift)} of them too"
+          + ("" if len(also_drift) == len(cascade_only)
+             else "  <-- one witness of the cascade is gone, and a control that needs"
+                  " one of two is a control that has one"))
+    print(f"  {len(cascade_only)} of them a difference in the cascade column alone, of "
+          f"{planted} page(s) whose rule was retargeted:")
+    print(f"      {len(cascade_only) - len(missed_cascade)} reported, and named as `styled` in "
+          f"{len(named)}")
+    if missed_cascade:
+        print(f"      MISSED {len(missed_cascade)}: {', '.join(missed_cascade[:3])}")
+    if cascade_only and len(named) != len(cascade_only):
+        print("      a cascade-only difference reported without naming its field is a report "
+              "that cannot be acted on")
     if unexplained:
         print(f"  {len(unexplained)} case(s) refused instead of graded: {', '.join(unexplained[:4])}")
-    vacuous = len(direct) < 20
-    ok = not missed and not unexplained and not vacuous
+    vacuous = len(direct) < 20 or len(cascade_only) < 20
+    ok = (not missed and not unexplained and not vacuous and not missed_cascade
+          and len(named) == len(cascade_only) and len(also_drift) == len(cascade_only))
     print(f"  {'the differential notices a wrong answer, per selector and per question' if ok else 'CONTROL FAILED'}")
     if vacuous:
-        print("  (the mutation moved too few answers for this corpus to prove anything;"
-              " raise --count)")
+        print("  (the mutation moved too few answers — "
+              f"{len(direct)} in total, {len(cascade_only)} in the cascade column alone, "
+              "against a floor of 20 — for this corpus to prove anything; raise --count)")
     return 0 if ok else 1
 
 
@@ -688,7 +903,10 @@ def main(argv: list[str] | None = None) -> int:
     failures = [(key, detail) for name in names for key, detail in outcomes[name].failures]
     excluded = [(key, why) for name in names for key, why in outcomes[name].excluded]
     refused = [(key, why) for name in names for key, why in outcomes[name].refused]
+    drift = [(key, why) for name in names for key, why in outcomes[name].drift]
     graded = sum(outcomes[name].graded for name in names)
+    answered = sum(outcomes[name].answers for name in names)
+    blocking_drift = drift_that_stands_alone(drift, failures)
     tally: dict[str, int] = {}
     for key, _detail in failures:
         for construct in constructs(key.split(" :: ", 1)[1] if " :: " in key else key):
@@ -699,8 +917,8 @@ def main(argv: list[str] | None = None) -> int:
     now = {key for key, _ in failures}
     new = sorted(now - recorded)
     gone = sorted(recorded - now)
-    summary = (f"{graded} selectors graded over {len(cases)} cases, seed {args.seed}, "
-               f"references {' + '.join(sorted(references))}")
+    summary = (f"{answered} answers over {graded} selectors and {len(cases)} cases, seed "
+               f"{args.seed}, references {' + '.join(sorted(references))}")
     if args.write:
         write_ledger(path, sorted(now), summary)
 
@@ -713,11 +931,20 @@ def main(argv: list[str] | None = None) -> int:
           f"against {' and '.join(versions)}")
     unparseable = [pair for pair in excluded if "no implementation can parse" in pair[1]]
     references_differ = len(excluded) - len(unparseable)
-    print(f"  {graded} graded: {graded - len(failures)} agree, {len(failures)} disagree; "
-          f"{len(refused)} cases refused; not graded: {references_differ} because the "
-          f"references differ among themselves, {len(unparseable)} because the generator "
-          f"wrote something nobody can parse"
+    print(f"  {graded} selectors, {answered} answers graded: {graded - len(failures)} agree, "
+          f"{len(failures)} disagree; {len(refused)} cases refused; not graded: "
+          f"{references_differ} because the references differ among themselves, "
+          f"{len(unparseable)} because the generator wrote something nobody can parse"
           + ("  <-- a grammar bug, fix gen_cases.py" if unparseable else ""))
+    print(f"  cascade drift (this engine's two matchers, one page): {len(drift)} selector(s), "
+          f"{len(blocking_drift)} of them on a selector the references could not grade")
+    if drift and not blocking_drift:
+        print("      every one of them is also a disagreement above, so this line adds nothing")
+    elif blocking_drift:
+        print("      these are the failures: nothing else in the lane, and no reference, could see them")
+    else:
+        print("      the cascade and the script side answer the same, on every selector asked")
+
     if tally:
         print("  disagreements by construct: "
               + ", ".join(f"{name} {count}" for name, count in
@@ -734,6 +961,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  FAIL {key}\n       {detail}")
     if len(failures) > args.show:
         print(f"  ... {len(failures) - args.show} more")
+    for key, why in blocking_drift[:args.show]:
+        print(f"  DRIFT {key}\n       {why}")
     for key, why in refused[:8]:
         print(f"  REFUSED {key}: {why}")
     for key in new[:8]:
@@ -748,8 +977,9 @@ def main(argv: list[str] | None = None) -> int:
     # Recorded debt is not a red run — that is what recording it means. What
     # reddens it is a difference nobody recorded, a recorded line that has
     # started agreeing (so the file is now a floor on what is broken), and a
-    # case that could not be graded at all.
-    return 1 if new or gone or refused else 0
+    # case that could not be graded at all, and a cascade that disagrees with the
+    # script side of the same engine where no reference could have said so.
+    return 1 if new or gone or refused or blocking_drift else 0
 
 
 if __name__ == "__main__":

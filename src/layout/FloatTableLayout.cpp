@@ -72,12 +72,19 @@ struct PlacedCell {
     std::size_t colspan{1};
 };
 
-/// CSS 2.1 17.6.2.1 conflict resolution for shared cell and row edges. Width
-/// wins first, then style, then origin (cell over row); the winner's width,
-/// colour and style are handed to the touching cells, which each paint half.
-/// Row borders on shared horizontal edges are suppressed after participating
-/// so the edge is painted once. Outer edges and table/row-group/column origins
-/// are still outside this resolver.
+/// A row group and the half-open row range it covers in the flattened grid.
+struct RowGroupSpan {
+    std::shared_ptr<LayoutBox> box;
+    std::size_t first_row{0};
+    std::size_t last_row{0};
+};
+
+/// CSS 2.1 17.6.2.1 conflict resolution for shared cell, row and row-group
+/// edges. Width wins first, then style, then origin (cell over row over
+/// row-group); the winner's width, colour and style are handed to the touching
+/// cells, which each paint half. Row and row-group borders on shared horizontal
+/// edges are suppressed after participating so the edge is painted once.
+/// Outer edges and table/column origins remain outside this resolver.
 struct ResolvedBorders {
     std::vector<EdgeSizes> widths;
     std::vector<EdgeColors> colors;
@@ -86,6 +93,7 @@ struct ResolvedBorders {
 
 ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
                                           const std::vector<std::shared_ptr<LayoutBox>>& row_boxes,
+                                          const std::vector<RowGroupSpan>& row_groups,
                                           std::size_t row_count,
                                           std::size_t column_count) {
     const std::size_t n = placed.size();
@@ -223,24 +231,34 @@ ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
                     winning_origin = 2;
                 }
             }
-            // A row's bottom/top edge participates below the cell origin in
-            // the precedence order. The row border itself is suppressed after
-            // resolution, so only the shared cell edge paints the winner.
-            const auto consider_row = [&](const std::shared_ptr<LayoutBox>& row, int side) {
-                if (!row) return;
-                const auto& border = row->style->border_width;
+            const auto consider_box_edge = [&](const std::shared_ptr<LayoutBox>& box,
+                                               int side, int origin) {
+                if (!box) return;
+                const auto& border = box->style->border_width;
                 const float width = side == 2 ? border.bottom : border.top;
                 const BorderStyle style = side == 2
-                    ? row->style->border_style.bottom : row->style->border_style.top;
-                if (candidate_wins(width, style, 1, winner, winning_style, winning_origin)) {
+                    ? box->style->border_style.bottom : box->style->border_style.top;
+                if (candidate_wins(width, style, origin, winner, winning_style, winning_origin)) {
                     winner = width;
-                    winner_color = row->style->border_color;
+                    winner_color = box->style->border_color;
                     winning_style = style;
-                    winning_origin = 1;
+                    winning_origin = origin;
                 }
             };
-            if (b - 1 < row_boxes.size()) consider_row(row_boxes[b - 1], 2);
-            if (b < row_boxes.size()) consider_row(row_boxes[b], 0);
+            // A row's bottom/top edge participates below the cell origin. A
+            // row-group contributes only at the top or bottom of its span and
+            // ranks below both cells and rows. Container edges are suppressed
+            // after resolution, so only touching cell edges paint the winner.
+            if (b - 1 < row_boxes.size()) consider_box_edge(row_boxes[b - 1], 2, 1);
+            if (b < row_boxes.size()) consider_box_edge(row_boxes[b], 0, 1);
+            for (const auto& group : row_groups) {
+                if (group.first_row < group.last_row && group.first_row == b) {
+                    consider_box_edge(group.box, 0, 0);
+                }
+                if (group.first_row < group.last_row && group.last_row == b) {
+                    consider_box_edge(group.box, 2, 0);
+                }
+            }
             for (const auto& [i, side] : members) relax(i, side, winner, winner_color, winning_style);
         }
     }
@@ -552,11 +570,6 @@ void LayoutBox::layout_table(float containing_width) {
     // 1. Gather the row grid, flattening row groups and synthesising rows for
     //    cells that are direct children of the table, plus table columns and
     //    column groups (CSS 2.1 §17.2 / §17.5.1).
-    struct RowGroupSpan {
-        std::shared_ptr<LayoutBox> box;
-        std::size_t first_row{0};
-        std::size_t last_row{0}; // exclusive
-    };
     struct ColumnSpan {
         std::shared_ptr<LayoutBox> box;
         std::size_t first_col{0};
@@ -699,28 +712,47 @@ void LayoutBox::layout_table(float containing_width) {
     // Collapsed tables: resolve the shared edges first (widest wins), handing
     // the winner to every cell on the edge, then each cell paints half.
     if (collapsed) {
-        const ResolvedBorders resolved = resolve_collapsed_borders(placed, row_boxes, row_count, column_count);
+        const ResolvedBorders resolved =
+            resolve_collapsed_borders(placed, row_boxes, row_groups, row_count, column_count);
         for (std::size_t i = 0; i < placed.size(); ++i) {
             placed[i].box->border_override = resolved.widths[i];
             placed[i].box->border_paint_override = LayoutBox::BorderPaintOverride{
                 resolved.colors[i], resolved.styles[i]};
         }
-        const auto suppress_row_edge = [](const std::shared_ptr<LayoutBox>& row, bool top) {
-            if (!row) return;
-            if (!row->border_override) row->border_override = row->style->border_width;
-            row->border_paint_override = LayoutBox::BorderPaintOverride{
-                EdgeColors(row->style->border_color), row->style->border_style};
+        const auto prepare_container_border = [](const std::shared_ptr<LayoutBox>& box) {
+            if (!box) return;
+            box->border_override = box->style->border_width;
+            box->border_paint_override = LayoutBox::BorderPaintOverride{
+                EdgeColors(box->style->border_color), box->style->border_style};
+        };
+        for (const auto& row : row_boxes) prepare_container_border(row);
+        for (const auto& group : row_groups) prepare_container_border(group.box);
+
+        const auto suppress_container_edge = [](const std::shared_ptr<LayoutBox>& box, bool top) {
+            if (!box) return;
             if (top) {
-                row->border_override->top = 0.0f;
-                row->border_paint_override.styles.top = BorderStyle::None;
+                box->border_override->top = 0.0f;
+                box->border_paint_override.styles.top = BorderStyle::None;
             } else {
-                row->border_override->bottom = 0.0f;
-                row->border_paint_override.styles.bottom = BorderStyle::None;
+                box->border_override->bottom = 0.0f;
+                box->border_paint_override.styles.bottom = BorderStyle::None;
             }
         };
         for (std::size_t boundary = 1; boundary < row_count; ++boundary) {
-            if (boundary - 1 < row_boxes.size()) suppress_row_edge(row_boxes[boundary - 1], false);
-            if (boundary < row_boxes.size()) suppress_row_edge(row_boxes[boundary], true);
+            if (boundary - 1 < row_boxes.size()) {
+                suppress_container_edge(row_boxes[boundary - 1], false);
+            }
+            if (boundary < row_boxes.size()) {
+                suppress_container_edge(row_boxes[boundary], true);
+            }
+            for (const auto& group : row_groups) {
+                if (group.first_row < group.last_row && group.first_row == boundary) {
+                    suppress_container_edge(group.box, true);
+                }
+                if (group.first_row < group.last_row && group.last_row == boundary) {
+                    suppress_container_edge(group.box, false);
+                }
+            }
         }
     }
     for (auto& entry : placed) entry.box->border_scale = collapsed ? 0.5f : 1.0f;

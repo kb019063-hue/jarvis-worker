@@ -400,6 +400,30 @@ if (!skip_cell_chrome && s.box_shadow.has_shadow &&
     list.add(shadow);
 }
 
+// background-clip (CSS Backgrounds 3 §3.7): the colour and the gradient paint
+// the clip area. The initial value is the border box, so a transparent or
+// translucent border shows the background beneath it. `text` paints the
+// padding box, as it did before background-clip was read.
+Rect bg_clip_rect = box->dimensions.padding_box();
+float bg_clip_radius = s.border_radius;
+// The bottom-most layer's entry: the list repeats, and the layers are the images.
+BackgroundClip bg_clip = BackgroundClip::BorderBox;
+if (!s.background_clip_layers.empty()) {
+    const std::size_t layers = std::max<std::size_t>(1, s.background_image_layers);
+    bg_clip = s.background_clip_layers[(layers - 1) % s.background_clip_layers.size()];
+}
+if (bg_clip == BackgroundClip::BorderBox) {
+    bg_clip_rect = box->dimensions.border_box();
+} else if (bg_clip == BackgroundClip::ContentBox) {
+    bg_clip_rect = box->dimensions.content;
+    // The curve of the outer edge is inset by the border and padding on each side.
+    const float inset = std::max({box->dimensions.border.top + box->dimensions.padding.top,
+                                  box->dimensions.border.right + box->dimensions.padding.right,
+                                  box->dimensions.border.bottom + box->dimensions.padding.bottom,
+                                  box->dimensions.border.left + box->dimensions.padding.left});
+    bg_clip_radius = std::max(0.0f, s.border_radius - inset);
+}
+
 // 1. Background (solid color, then background-image gradient on top)
 if (!skip_cell_chrome && !box->background_propagated && !s.background_color.is_transparent()) {
     DrawRectCommand cmd;
@@ -410,17 +434,17 @@ if (!skip_cell_chrome && !box->background_propagated && !s.background_color.is_t
                         std::max(0.0f, border_box.height - 2.0f));
         cmd.border_radius = std::max(0.0f, s.border_radius - 1.0f);
     } else {
-        cmd.rect = box->dimensions.padding_box();
-        cmd.border_radius = s.border_radius;
+        cmd.rect = bg_clip_rect;
+        cmd.border_radius = bg_clip_radius;
     }
     cmd.color = s.background_color;
     list.add(cmd);
 }
 if (!skip_cell_chrome && !box->background_propagated && s.background_gradient) {
     DrawRectCommand cmd;
-    cmd.rect = box->dimensions.padding_box();
+    cmd.rect = bg_clip_rect;
     cmd.color = Color::transparent();
-    cmd.border_radius = s.border_radius;
+    cmd.border_radius = bg_clip_radius;
     cmd.gradient = s.background_gradient;
     list.add(cmd);
 }

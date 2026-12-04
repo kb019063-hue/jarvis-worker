@@ -2918,6 +2918,29 @@
       "note": "Width takes precedence before origin; this exact-pixel check also prevents either border from being painted as an extra band."
     },
     {
+      "name": "collapsed_table_wider_row_group_border_wins_shared_edge",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}tbody.group{border-bottom:4px solid #00ff00}td{width:40px;height:20px;padding:0}#first{border-bottom:2px solid #ff0000}</style></head><body><table><tbody class=\"group\"><tr><td id=\"first\"></td></tr></tbody><tbody><tr><td id=\"second\"></td></tr></tbody></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 40,
+          "height": 4,
+          "colour": "#00ff00",
+          "describe": "the wider row-group border wins and is painted as one shared band"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 24,
+          "colour": "#ffffff",
+          "describe": "neither the cell nor the group paints a second border band"
+        }
+      ],
+      "note": "A four-pixel row-group border outranks the two-pixel cell border; exact pixels check both winner propagation and single painting."
+    },
+    {
       "name": "bidi_rtl_reorders_inline_atomic_boxes",
       "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:60px;height:20px;direction:rtl;unicode-bidi:embed;font-size:0;line-height:20px;background:#eeeeee}.box{display:inline-block;width:10px;height:10px;vertical-align:top}.red{background:#ff0000}.green{background:#00ff00}.blue{background:#0000ff}</style></head><body><div class=\"line\"><i class=\"box red\"></i><i class=\"box green\"></i><i class=\"box blue\"></i></div></body></html>",
       "assert": [

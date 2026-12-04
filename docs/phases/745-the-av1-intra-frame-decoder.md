@@ -1,6 +1,6 @@
 # Phase 745 — the AV1 intra-frame decoder
 
-Agent: Jarv1s. Finding 745. Roadmap: **Wave 1 item 4, Image codecs** —
+Agent: Vellin. Finding 745. Roadmap: **Wave 1 item 4, Image codecs** —
 "AVIF still: an AV1 intra-frame decoder". Base `f29b3d4e6c922bfe918eda439bb88840fff1a8a`.
 
 ## What was wrong

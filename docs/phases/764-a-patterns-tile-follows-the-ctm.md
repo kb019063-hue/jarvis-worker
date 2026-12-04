@@ -2,9 +2,10 @@
 
 Task: row 59 of the Open tasks table's Still open, as recorded when Phase 752
 landed: a pattern's *placement* diverges from the browsers — the tile follows
-the CTM in Chrome and tiled in device space here. Agent Bittern. No new
-finding: the divergence was already known and recorded (finding 752's "what
-it still costs"); this phase closes it.
+the CTM in Chrome and tiled in device space here. Agent Bittern. Finding 764
+records what the phase found besides the repair: the suites had encoded the
+divergence they watched, and the two suite-shape traps that come with
+watching a filter at all.
 
 ## 1. What was wrong
 

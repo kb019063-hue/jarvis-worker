@@ -80,8 +80,36 @@ TEST(av1_default_cdfs_match_normative_tables_and_select_contexts) {
     for (unsigned context = 0; context < 3; ++context) {
         add_row(cdfs.dc_sign_luma(context));
     }
-    assert(value_count == 2219);
-    assert(hash == 0xc55727a1010fbe86ull);
+    for (unsigned bsize_ctx = 0; bsize_ctx < 7; ++bsize_ctx) {
+        for (unsigned context = 0; context < 3; ++context) {
+            add_row(cdfs.pal_y_mode(bsize_ctx, context));
+        }
+    }
+    for (unsigned context = 0; context < 2; ++context) add_row(cdfs.pal_uv_mode(context));
+    for (unsigned bsize_ctx = 0; bsize_ctx < 7; ++bsize_ctx) {
+        add_row(cdfs.pal_y_size(bsize_ctx));
+        add_row(cdfs.pal_uv_size(bsize_ctx));
+    }
+    for (unsigned size_minus_2 = 0; size_minus_2 < 7; ++size_minus_2) {
+        for (unsigned color_context = 0; color_context < 5; ++color_context) {
+            add_row(cdfs.pal_y_color(size_minus_2, color_context));
+            add_row(cdfs.pal_uv_color(size_minus_2, color_context));
+        }
+    }
+    assert(value_count == 2820);
+    assert(hash == 0x21c3d2148654dc83ull);
+
+    // Palette_Color_Context scores (10): only 2 and 5..8 map to contexts.
+    for (unsigned score = 0; score < 9; ++score) {
+        unsigned context = 99;
+        const bool has = Av1CdfContext::palette_color_context(score, context);
+        constexpr int kMap[9] = {-1, -1, 0, -1, -1, 4, 3, 2, 1};
+        assert(has == (kMap[score] >= 0));
+        if (has) assert(context == static_cast<unsigned>(kMap[score]));
+    }
+    assert(Av1CdfContext::palette_color_multiplier(0) == 1);
+    assert(Av1CdfContext::palette_color_multiplier(1) == 2);
+    assert(Av1CdfContext::palette_color_multiplier(2) == 2);
 
     constexpr unsigned kIntraModeContexts[] = {0, 1, 2, 3, 4, 4, 4, 4, 3, 0, 1, 2, 0};
     for (unsigned mode = 0; mode < 13; ++mode) {

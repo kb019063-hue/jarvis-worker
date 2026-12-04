@@ -81,6 +81,21 @@ public:
     /// DC sign context 0..2 for q-context 0, luma.
     std::span<uint16_t> dc_sign_luma(unsigned context);
 
+    /// Palette (spec 10:1755-1920). bsizeCtx = Mi_WL + Mi_HL - 2 for the
+    /// 8x8..64x64 palette-eligible sizes; color_context is 0..4 from
+    /// palette_color_context(); size_minus_2 selects the palette size 2..8.
+    std::span<uint16_t> pal_y_mode(unsigned bsize_ctx, unsigned context);
+    std::span<uint16_t> pal_uv_mode(unsigned context);
+    std::span<uint16_t> pal_y_size(unsigned bsize_ctx);
+    std::span<uint16_t> pal_uv_size(unsigned bsize_ctx);
+    std::span<uint16_t> pal_y_color(unsigned size_minus_2, unsigned color_context);
+    std::span<uint16_t> pal_uv_color(unsigned size_minus_2, unsigned color_context);
+    /// 10 Palette_Color_Context: score -> symbol context 0..4 (false when the
+    /// score has no context).
+    static bool palette_color_context(unsigned score, unsigned& context);
+    /// 10 Color_Weight: { 1, 2, 2 } for Y, U, V.
+    static unsigned palette_color_multiplier(unsigned plane);
+
 private:
     Av1CdfContext() = default;
 
@@ -109,6 +124,12 @@ private:
     std::array<uint16_t, 26 * 5> coeff_base_4x4_luma_{};
     std::array<uint16_t, 21 * 5> coeff_br_4x4_luma_{};
     std::array<uint16_t, 3 * 3> dc_sign_luma_{};
+    std::array<uint16_t, 63> pal_y_mode_{};
+    std::array<uint16_t, 6> pal_uv_mode_{};
+    std::array<uint16_t, 56> pal_y_size_{};
+    std::array<uint16_t, 56> pal_uv_size_{};
+    std::array<uint16_t, 210> pal_y_color_{};
+    std::array<uint16_t, 210> pal_uv_color_{};
 };
 
 } // namespace litebird

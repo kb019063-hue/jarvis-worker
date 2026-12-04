@@ -66,5 +66,5 @@ TEST(greek_core_uses_script_not_block_membership) {
     auto supplementary=fr.shape_text(utf8(0x3b1)+utf8(0x10140)+"X",20,400,"whole",false);require(supplementary.size()==3);require(supplementary[1].cluster==2&&supplementary[2].cluster==6);
     std::string definitions;const char* hex="0123456789ABCDEF";for(int i=0;i<2;++i){const auto& font=i?whole:base;std::string data="data:font/ttf,";for(auto b:font){data+='%';data+=hex[b>>4];data+=hex[b&15];}definitions+="@font-face{font-family:"+std::string(i?"whole":"base")+";src:url('"+data+"')}";}
     auto doc=HtmlParser::parse("<style>"+definitions+"</style><div id=x style='font:20px base,whole'>"+unit+"XX</div>");auto resolver=DocumentStyles::build_resolver(*doc,nullptr,400,100);auto root=LayoutTree::build(doc,resolver,400,100);auto el=doc->get_element_by_id("x");require(bool(root)&&bool(el));equal(laid_out_width(root,el->first_child()),80);
-    std::cout<<"Greek cores: "<<checks<<" checks, "<<oracle.get_property("extensions").array_elements().size()<<" Unicode17 Greek scalars + "<<cases.array_elements().size()<<" expected runs passed\n";
+    std::cout<<"Greek core: "<<checks<<" checks, "<<oracle.get_property("extensions").array_elements().size()<<" Unicode17 Greek scalars + "<<cases.array_elements().size()<<" expected runs passed\n";
 }

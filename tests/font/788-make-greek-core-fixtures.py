@@ -71,7 +71,7 @@ feature mkmk { pos mark mark788 <anchor 0 300> mark @TOP; pos mark altmark788 <a
 contracts=[]
 for r in extensions:
     cp=r['cp'];text='\u03b1'+chr(cp)+'X'
-    # Every extension must select grek-only features even next to Latin.
+    # Every Greek scalar must select grek-only features even next to Latin.
     contracts.append(('feature-'+f'{cp:X}',text,'features','features',[],True))
     if r['mark']:
         for mode in ['named','installed']:

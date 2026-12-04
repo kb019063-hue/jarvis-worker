@@ -40,7 +40,7 @@ def main():
         ('unassigned-latin','font-family:features','A\u0378XA\u1fffX',True),
         ('common-greek','font-family:features','\u03b1\u0374\u03b1\u03b1\u0387\u03b1',False),
         ('mixed','font-family:features','\u03b1\u0374XA\u1fff\u03b1',True),
-        ('installed','font-family:base','\u03b1\u1d242X\u03b1\u1d242X',False),
+        ('installed','font-family:base','\u03b1\U0001d242X\u03b1\U0001d242X',False),
     ]:
         paths=[str(ROOT/'tests/font/788-whole.ttf')] if label=='installed' else []
         html=directory/(label+'.html')

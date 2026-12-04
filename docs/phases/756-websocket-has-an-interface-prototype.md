@@ -13,6 +13,7 @@ the "`WebSocket.prototype` remains tracked in the host-constructor row" of its
 | `include/litebird/net/WebSocket.hpp` | the six methods that fed the socket's own listener list are gone (`set_onopen` … `remove_event_listener`) |
 | `src/js/JsOps.cpp` | the comment of `js_ordinary_has_instance`: three host constructors are left without a `prototype`, not six |
 | `tests/suites/756-websocket-has-an-interface-prototype.cpp` | one suite: 36 checks of the shape, then a socket against a loopback server |
+| `tools/security/verify_websocket.py` | the page registers `onopen` and `onerror` before their two listeners, which is the order the DOM's dispatch needs; no expectation is changed |
 | `docs/tasks/websocket-binary-frames-permessage-deflate-typed-event.md` | the **Still open** line, the files and the write-ups |
 
 ## What changed
@@ -35,6 +36,16 @@ the DOM's event-handler store; and `open`, `message`, `error` and `close` are
 dispatched by `dom::dispatch`, the same code that dispatches a click. The
 constructor is `WebSocket` of `length` 1, its `prototype` is not writable and
 not configurable, and the four constants are on it and on the prototype.
+
+One thing changes for a page that used both: an event handler attribute is now
+a listener like any other, in the order it was first set, where before it ran
+before every listener of the socket. `ws.addEventListener('open', a);
+ws.onopen = b` calls `a` and then `b`, as it does for an element and for an
+`XMLHttpRequest` here, and as it does in a browser; `ws.onopen = b;
+ws.addEventListener('open', a)` calls `b` and then `a`.
+`tools/security/verify_websocket.py` registered its two listeners first and
+expected `property,first`; its page now sets the handler attribute first, and
+what it expects is unchanged.
 
 The shape is Node's (v22.22.3, undici's `WebSocket`), property by property:
 names and their order, `length`s, and the `writable` / `enumerable` /
@@ -107,6 +118,14 @@ $ make suite SUITE=websocket_has_an_interface_prototype_and_its_instances_have_n
 Running test: websocket_has_an_interface_prototype_and_its_instances_have_none... websocket shape: FAILED: WebSocket.prototype is undefined, and an interface prototype object is what this suite is about
 test_suite: ./tests/suites/756-websocket-has-an-interface-prototype.cpp:222: ...: Assertion `result == "36 ok"' failed.
 ```
+
+`make security-websocket` passes, 66 checks and 0 failures; before the page
+was put in the DOM's order it reported 11, all of them the sockets whose
+handler attribute was set after two listeners (`ip_open_callback_order` was
+`first`, where the check wants `property,first`, and the handlers that never
+ran left the rest of their logs empty). The first CI run of this pull request
+caught it: `make security-websocket` is a step of "Build & unit tests", and
+the sandbox runs had not included it.
 
 `make test` passes — all 771 engine test suites, the 770 of `main` and this
 one — and nothing else moved: `make js-conformance` 1154/1158, `make

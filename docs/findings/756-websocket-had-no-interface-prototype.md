@@ -67,8 +67,8 @@ as well (as it does not); the constructor's `name` was `""` and its `length`
 
 ## What changed
 
-`src/net/WebSocket.cpp`, `include/litebird/net/WebSocket.hpp`, and a comment in
-`src/js/JsOps.cpp`.
+`src/net/WebSocket.cpp`, `include/litebird/net/WebSocket.hpp`, a comment in
+`src/js/JsOps.cpp`, and the page `tools/security/verify_websocket.py` builds.
 
 **The interface prototype object.** `WebSocket.prototype` is built once per
 realm by `create_constructor`, and its [[Prototype]] is the realm's
@@ -105,7 +105,10 @@ is empty, `ws.send === WebSocket.prototype.send`, and
 `dom::dispatch` with `trusted = true`; nothing else. `onopen`, `onmessage`,
 `onerror` and `onclose` are accessors over `dom::get_event_handler` and
 `dom::set_event_handler`, so a handler is stored where every other
-`EventTarget`'s is and is called in the order it was set. `addEventListener`,
+`EventTarget`'s is and is called in the order it was set. That order is a
+change for a page that used both: the handler attribute was called before
+every listener of the socket, and it is now a listener — `addEventListener`
+first, then the attribute, or the other way round, as the DOM has it. `addEventListener`,
 `removeEventListener` and `dispatchEvent` are inherited, with `capture`,
 `once`, `passive` and `signal`. `JsOwnerState` lost its listener list, its
 mutex and its `snapshot_and_consume_once`; the GC root it registers while the
@@ -210,6 +213,19 @@ The eight suites that were already there — the RFC 6455 handshake, the
 handshake security checks, the upgrade's cookies, TLS origin and mixed
 content, binary frames, `permessage-deflate`, CONNECT tunneling, proxy
 routing — pass unchanged.
+
+`make security-websocket` (`tools/security/verify_websocket.py`, 66 checks)
+passes, and it is where the change of order showed: its page registered two
+listeners and then the handler attribute, and expected the attribute to run
+first. With the DOM's dispatch the first listener ran and
+`stopImmediatePropagation` kept the attribute from running at all, so the
+socket that sends on `open` never sent, and 11 checks failed: the five of
+that socket (handshake and echo, the trusted `message`, `close` and `open`
+events, the dispatch state after `open`) and the six of the fail-closed
+sockets (untrusted CA, wrong SAN, expired certificate, plaintext peer, and
+the trusted `error` event with its dispatch state). Its page now sets the handler attribute before the two listeners; no
+expectation is changed, and all 66 pass. The first CI run of this pull request
+caught it, the step being one of "Build & unit tests".
 
 `make test` passes — all 771 engine test suites, the 770 of `main` and this
 one — and nothing else moved: `make js-conformance` 1154/1158, `make

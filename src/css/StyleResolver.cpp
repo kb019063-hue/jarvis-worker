@@ -890,7 +890,7 @@ std::size_t ComputedStylePool::unique_count() const {
 
 StyleSheet StyleResolver::default_user_agent_stylesheet() {
     const char* ua_css = R"(
-        table { display: table; border-collapse: separate; }
+        table { display: table; border-collapse: separate; border-spacing: 2px; }
         caption { display: table-caption; }
         colgroup { display: table-column-group; }
         col { display: table-column; }
@@ -4183,6 +4183,63 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         }
     } else if (prop == "grid-template-areas") {
         parse_grid_template_areas(val, style.grid_named_areas);
+    } else if (prop == "grid-column" || prop == "grid-row" || prop == "grid-column-start" ||
+               prop == "grid-column-end" || prop == "grid-row-start" || prop == "grid-row-end") {
+        // Placement along one axis. A line is a positive integer or `auto`.
+        // `span N` on the end side is start + N, which the layout reads as N
+        // tracks; a span with no start line to count from is left as auto, as
+        // before. Named lines are not handled here.
+        const bool column = prop.find("column") != std::string::npos;
+        const bool shorthand = prop == "grid-column" || prop == "grid-row";
+        const bool end_side = prop.size() > 4 && prop.compare(prop.size() - 4, 4, "-end") == 0;
+        int& start = column ? style.grid_column_start : style.grid_row_start;
+        int& end = column ? style.grid_column_end : style.grid_row_end;
+        // Returns 1 for an integer line, 2 for `auto`, 3 for `span N`, 0 otherwise.
+        auto read = [](std::string text, int& n) -> int {
+            css_trim(text);
+            if (text == "auto") { n = 0; return 2; }
+            if (text.compare(0, 4, "span") == 0) {
+                std::istringstream in(text.substr(4));
+                int count = 0;
+                std::string rest;
+                if ((in >> count) && count >= 1 && !(in >> rest)) { n = count; return 3; }
+                return 0;
+            }
+            try {
+                size_t used = 0;
+                n = std::stoi(text, &used);
+                return (used == text.size() && n > 0) ? 1 : 0;
+            } catch (...) {
+                return 0;
+            }
+        };
+        std::vector<std::string> parts;
+        if (shorthand) {
+            std::stringstream ss(val);
+            std::string part;
+            while (std::getline(ss, part, '/')) parts.push_back(part);
+        } else {
+            parts.push_back(val);
+        }
+        int n = 0;
+        if (shorthand && parts.size() >= 2) {
+            if (int kind = read(parts[0], n); kind == 1 || kind == 2) start = n;
+            int kind = read(parts[1], n);
+            if (kind == 3) end = start > 0 ? start + n : 0;
+            else if (kind == 1 || kind == 2) end = n;
+        } else if (end_side) {
+            int kind = read(parts[0], n);
+            if (kind == 3) end = start > 0 ? start + n : 0;
+            else if (kind == 1 || kind == 2) end = n;
+        } else {
+            // A start longhand, or a lone shorthand value: a line sets the start,
+            // and the end is reset so the single line is one track.
+            int kind = read(parts[0], n);
+            if (kind == 1 || kind == 2) {
+                start = n;
+                if (shorthand) end = 0;
+            }
+        }
     } else if (prop == "grid-area") {
         if (val.find('/') != std::string::npos) {
             std::stringstream ss(val);

@@ -88,6 +88,8 @@
 
 **Phase 713** ([phase](../phases/713-bytecode-checkpoint.md), [finding](../findings/713-bytecode-checkpoint.md)) adds the normal-completion host script microtask checkpoint to `eval_bytecode`, keeping its result rooted during queued work. Twelve new Node-checked cases bring the oracle to **786 agree, 56 refuse**, and the Phase 703 checkpoint witness now agrees. An uncaught exception still bypasses the checkpoint and VM-global synchronization; other guarded compiler forms remain open. `tests/suites/713-bytecode-checkpoint.cpp` checks nesting, subsequent reads and GC.
 
+**Phase 727** ([phase](../phases/727-bytecode-abrupt-checkpoint.md), [finding](../findings/727-bytecode-abrupt-checkpoint.md)) preserves uncaught bytecode exceptions through the outer script checkpoint and publishes partial VM globals before queued jobs, while the AST probe also checkpoints abrupt completions and roots its result. Twelve new direct throw/checkpoint cases match Node, AST and VM. An outer host scope itself unwinding still suppresses its checkpoint; compiler refusals and other VM gaps remain. `tests/suites/727-bytecode-abrupt-checkpoint.cpp` checks nesting, globals, GC, native exceptions and refusal boundaries.
+
 ## Files
 
 `src/js/BytecodeCompiler.cpp`, `include/litebird/js/BytecodeCompiler.hpp`, `tools/conformance/bytecode_probe.cpp`, `tools/conformance/verify_bytecode_agreement.py`, `tests/suites/259-bytecode-agrees-with-the-tree-walker.cpp`, `Makefile`, `src/js/VM.cpp`, `include/litebird/js/OpCode.hpp`, `tests/suites/273-the-vm-says-what-type.cpp`, `tests/suites/291-the-vm-switches-on-a-discriminant.cpp`, `tests/suites/384-the-vm-spreads-an-object.cpp`, `tests/suites/397-the-vm-calls-a-tagged-template.cpp`

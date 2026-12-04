@@ -173,9 +173,11 @@ within the hour, and the first lot was started again four times.
    `sendback`; the file's first lines say what each does). Beside it in
    `tools/watch/`: `setup.sh` puts back what a watch works with in a
    sandbox that is new, `poll.sh` is one look at everything that can
-   change, `readpr.sh N` is the reading of a pull request before it is
-   taken, and `mkbody.sh` writes the text of the watch's own pull
-   request at the end. At every look,
+   change, `look.sh` is what of that has changed since the look before,
+   with the lot and the sandbox, `sandbox.sh` builds the lot there and
+   runs its suites and a member's own check, `readpr.sh N` is the
+   reading of a pull request before it is taken, and `mkbody.sh` writes
+   the text of the watch's own pull request at the end. At every look,
    five minutes apart or less:
    - its `watch.sh` writes the time of the look into the status comment
      of the board. **Nobody else writes that comment**: every agent's
@@ -194,8 +196,8 @@ within the hour, and the first lot was started again four times.
      in, in the order of their numbers, and nothing else: `git merge-tree`
      of `main` and the heads, one after the other, gives the same tree.
      One push, one CI run. `make -j2 all && make -j2 test` in the sandbox
-     says in two to four minutes what the run will say in five about the
-     unit suites of the plain build;
+     (`tools/watch/sandbox.sh`) says in two to four minutes what the run
+     will say in five about the unit suites of the plain build;
    - **the run passes and `main` has not moved:** each of them is merged as
      it is, in that order, and `main` has, file for file, the tree the run
      passed on. The command is `gh pr merge N --merge --match-head-commit

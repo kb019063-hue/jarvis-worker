@@ -40,6 +40,25 @@ condition in C++ and a statement costs no JS level; only *depth* costs. A loop
 whose body recurses once per level fails at 2,300 levels, which is the same
 4 KB a level.
 
+**The ceiling scales with the stack, and that is not where the limit is.** The
+same `d(n)` bisection on the same binary under different process stack limits:
+
+| `ulimit -s` | deepest `d(n)` before Phase 728 | after Phase 728 |
+| ---: | ---: | ---: |
+| 8 MiB (default) | 1,838 | 1,914 |
+| 16 MiB | 3,944 | 4,109 |
+| 32 MiB | 4,998 | 4,998 |
+
+So `kStackBudgetBytes` and `kStackReserveBytes` are not the ceiling — the
+whole stack minus the reserve is, and raising the budget on an 8 MiB process
+changes nothing. Growth stops paying near 4,750, where `kMaxCallDepth`'s
+~5,200-level equivalent (20,000 guard increments at ~3.85 a level) appears.
+**Enlarging the stack therefore cannot reach Node's 9,636**; the rest has to
+come from bytes per level.
+
+Against Node v22.22.3 on the same 8 MiB stack: **9,636** levels, i.e. **761
+bytes a level**, against this engine's 4,055 before Phase 728 and 3,830 after.
+
 **What a fix would be.** The three ways, in the order worth trying:
 1. **Fewer native units per level.** `evaluate`'s arms already tail-call into
    `eval_binary`/`eval_call`/`eval_conditional`, and `eval_call` is 696 B by
@@ -65,6 +84,21 @@ expression (`js_check_stack`), which row 63 lists as ~2% of a profile and
 frames are ~8× fatter, so its ceiling is proportionally lower — Phase 691's
 sibling work measured 4,055 B here and the same script's ASan ceiling would be
 about 230).
+
+**Phase 728** ([phase](../phases/728-a-js-call-reaches-node-depth.md),
+[finding](../findings/728-the-hot-call-frame-carried-a-cold-arm.md)) took the
+largest of the ten frames: `eval_call` carried the `super.m()` arm's two
+`JsValue`s and its three-way `std::string` message, which no ordinary call
+executes. It is now `eval_super_member_callee`, `eval_call` is **696 → 536 B**,
+and the ceiling **1,838 → 1,914**. The suite is
+`tests/suites/728-a-js-call-reaches-node-depth.cpp`, which holds the ceiling at
+`>= 1850` and fails on the reverted tree.
+
+**Still open:** 3,830 B a level against Node's 761. The next cheap step is
+`combine_binary` (104 B) folded into `eval_binary` (96 B) on the short-chain
+path, worth roughly 100 levels; `invoke_function`'s 392 B and the `native_fn`
+hop are unmeasured individually; and matching Node at all is a redesign of how
+`evaluate` recurses per expression, not a frame-size problem.
 
 ## Files
 

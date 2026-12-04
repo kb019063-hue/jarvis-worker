@@ -11,7 +11,11 @@ of the ledger by itself: a page recorded with disagreements that now has none
 prints `FIXED` and fails the build until its entry comes out, and
 `make reference-diff-write` rewrites the file from the run.
 
-## 1. `flex-grow` is a weight, and `flex-basis` is a size
+## 1. ~~`flex-grow` is a weight, and `flex-basis` is a size~~ — **done in Phase 710**
+
+**Done in [Phase 710](../phases/710-flex-grow-is-a-weight-and-flex-basis-is-a-size.md), [finding 710](../findings/710-flex-grow-was-shared-equally.md):** the row path now sizes every item by `flex-basis`, then `width`, then the content size (§9.2.3), clamped by `min`/`max-width`; collects lines by that hypothetical size; subtracts `column-gap × (count − 1)` before any share; shares positive free space by the grow factors, with `flex-grow: 0` taking no part; and resolves negative free space by the shrink factors weighted by the base size, floored at min-width, the floored item's excess falling to the rest. `flex-grow-weighted` and `flex-grow-shrink` agree with Chromium box for box and the ledger was rewritten from the run: 23 boxes disagreeing → 15, 23 agreeing pages → 25, and no page that agreed before disagrees now. The suite is `tests/suites/710-flex-grow-is-a-weight-and-flex-basis-is-a-size.cpp` (eight blocks: the four grow rows, the weighted shrink, the min-width floor, the hypothetical-size clamp, the wrapping line). What §9.7 would also want — the post-growth `max-width` clamp with redistribution, percentage bases against the container, a re-measured item — is recorded in the phase doc and asked by no page yet.
+
+What the defect was, as found:
 
 `src/layout/LayoutBox.cpp` — the flex sizing and `distribute_justify`. A line
 divides `remaining` by the item count and gives every item an equal share:
@@ -44,23 +48,25 @@ implicit rows leaves the container 6px tall — the gap alone — and its items 
 high. Explicit tracks are already right, which is why no test noticed.
 `grid-auto-flow` (6 boxes) reproduces it, and `make wpt` runs `css-grid`.
 
-## 3. A grid item that spans tracks is given the first track alone
+## 3. A grid item that spans tracks is given the first track alone — fixed in Phase 723
 
-`grid-column: 1 / span 2` across `100px 1fr 2fr` with `gap: 8px` is 100px wide
-in the engine and 202.656 in the reference: the span neither sums the tracks it
-crosses nor adds the gaps between them, and the item placed after it lands in
-the column the spanning item should have taken. `grid-tracks` (2 boxes) and
-`grid-auto-flow` (`#e`, `#c5`) carry it.
+**Done in Phase 723** ([`docs/phases/723-grid-span-takes-its-tracks.md`](docs/phases/723-grid-span-takes-its-tracks.md), finding 723): `grid-column` and `grid-row` (and their longhands) are applied, a `span N` on the end side counts its tracks, and auto placement skips the cells that items placed before it hold. `grid-tracks` and `grid-auto-flow` now record 0 disagreements. What is still open is listed in that phase.
 
-## 4. The UA sheet gives a table no `border-spacing`
+`grid-column: 1 / span 2` across `100px 1fr 2fr` with `gap: 8px` was 100px wide
+in the engine and 202.656 in the reference: the span neither summed the tracks it
+crossed nor added the gap between them, and the item placed after it landed in
+the column the spanning item should have taken.
 
-`ComputedStyle` defaults `border_spacing_x`/`_y` to 0 and nothing overrides it,
-so a separate-border table that declares nothing puts its cells at `x=0` where
-HTML's CSS rendering section puts them at `x=2` (`table { border-spacing: 2px }`
-is the hint; `border-collapse: separate` is the other half of it). A declared
-value is applied correctly, so this is one line of the UA sheet and not a
-property. `table-ua-spacing` (7 boxes) reproduces it; `table-cells`, which
-declares `border-spacing: 0`, already agrees to the pixel.
+## 4. The UA sheet gives a table no `border-spacing` — fixed in Phase 709
+
+`ComputedStyle` defaulted `border_spacing_x`/`_y` to 0 and the layout UA sheet
+had no override, so a separate-border table that declared nothing put its
+cells at `x=0` where HTML's CSS rendering section puts them at `x=2`. Phase 709
+added the `border-spacing: 2px` UA default and aligned row and row-group boxes
+to the grid inside the table's outer gaps. `table-ua-spacing` now records 0
+disagreements across all 7 boxes; `table-cells`, which declares
+`border-spacing: 0`, still agrees. See [Phase 709](../phases/709-ua-table-border-spacing.md)
+and [finding 709](../findings/709-ua-table-border-spacing-default.md).
 
 ## Not defects, and recorded so nobody re-litigates them
 

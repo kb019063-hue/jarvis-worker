@@ -1,0 +1,4081 @@
+{
+  "fonttools": "4.69.1",
+  "uharfbuzz": "0.52.0",
+  "harfbuzz": "12.1.0",
+  "node": "v22.22.3",
+  "unicode": "17.0",
+  "source_sha256": "b719ecb31c5b21fc573c03f6421c74ac63c271a5a3ff841e34f9705fb94b8448",
+  "all_devanagari": [
+    {
+      "cp": 2304,
+      "mark": true
+    },
+    {
+      "cp": 2305,
+      "mark": true
+    },
+    {
+      "cp": 2306,
+      "mark": true
+    },
+    {
+      "cp": 2307,
+      "mark": true
+    },
+    {
+      "cp": 2308,
+      "mark": false
+    },
+    {
+      "cp": 2309,
+      "mark": false
+    },
+    {
+      "cp": 2310,
+      "mark": false
+    },
+    {
+      "cp": 2311,
+      "mark": false
+    },
+    {
+      "cp": 2312,
+      "mark": false
+    },
+    {
+      "cp": 2313,
+      "mark": false
+    },
+    {
+      "cp": 2314,
+      "mark": false
+    },
+    {
+      "cp": 2315,
+      "mark": false
+    },
+    {
+      "cp": 2316,
+      "mark": false
+    },
+    {
+      "cp": 2317,
+      "mark": false
+    },
+    {
+      "cp": 2318,
+      "mark": false
+    },
+    {
+      "cp": 2319,
+      "mark": false
+    },
+    {
+      "cp": 2320,
+      "mark": false
+    },
+    {
+      "cp": 2321,
+      "mark": false
+    },
+    {
+      "cp": 2322,
+      "mark": false
+    },
+    {
+      "cp": 2323,
+      "mark": false
+    },
+    {
+      "cp": 2324,
+      "mark": false
+    },
+    {
+      "cp": 2325,
+      "mark": false
+    },
+    {
+      "cp": 2326,
+      "mark": false
+    },
+    {
+      "cp": 2327,
+      "mark": false
+    },
+    {
+      "cp": 2328,
+      "mark": false
+    },
+    {
+      "cp": 2329,
+      "mark": false
+    },
+    {
+      "cp": 2330,
+      "mark": false
+    },
+    {
+      "cp": 2331,
+      "mark": false
+    },
+    {
+      "cp": 2332,
+      "mark": false
+    },
+    {
+      "cp": 2333,
+      "mark": false
+    },
+    {
+      "cp": 2334,
+      "mark": false
+    },
+    {
+      "cp": 2335,
+      "mark": false
+    },
+    {
+      "cp": 2336,
+      "mark": false
+    },
+    {
+      "cp": 2337,
+      "mark": false
+    },
+    {
+      "cp": 2338,
+      "mark": false
+    },
+    {
+      "cp": 2339,
+      "mark": false
+    },
+    {
+      "cp": 2340,
+      "mark": false
+    },
+    {
+      "cp": 2341,
+      "mark": false
+    },
+    {
+      "cp": 2342,
+      "mark": false
+    },
+    {
+      "cp": 2343,
+      "mark": false
+    },
+    {
+      "cp": 2344,
+      "mark": false
+    },
+    {
+      "cp": 2345,
+      "mark": false
+    },
+    {
+      "cp": 2346,
+      "mark": false
+    },
+    {
+      "cp": 2347,
+      "mark": false
+    },
+    {
+      "cp": 2348,
+      "mark": false
+    },
+    {
+      "cp": 2349,
+      "mark": false
+    },
+    {
+      "cp": 2350,
+      "mark": false
+    },
+    {
+      "cp": 2351,
+      "mark": false
+    },
+    {
+      "cp": 2352,
+      "mark": false
+    },
+    {
+      "cp": 2353,
+      "mark": false
+    },
+    {
+      "cp": 2354,
+      "mark": false
+    },
+    {
+      "cp": 2355,
+      "mark": false
+    },
+    {
+      "cp": 2356,
+      "mark": false
+    },
+    {
+      "cp": 2357,
+      "mark": false
+    },
+    {
+      "cp": 2358,
+      "mark": false
+    },
+    {
+      "cp": 2359,
+      "mark": false
+    },
+    {
+      "cp": 2360,
+      "mark": false
+    },
+    {
+      "cp": 2361,
+      "mark": false
+    },
+    {
+      "cp": 2362,
+      "mark": true
+    },
+    {
+      "cp": 2363,
+      "mark": true
+    },
+    {
+      "cp": 2364,
+      "mark": true
+    },
+    {
+      "cp": 2365,
+      "mark": false
+    },
+    {
+      "cp": 2366,
+      "mark": true
+    },
+    {
+      "cp": 2367,
+      "mark": true
+    },
+    {
+      "cp": 2368,
+      "mark": true
+    },
+    {
+      "cp": 2369,
+      "mark": true
+    },
+    {
+      "cp": 2370,
+      "mark": true
+    },
+    {
+      "cp": 2371,
+      "mark": true
+    },
+    {
+      "cp": 2372,
+      "mark": true
+    },
+    {
+      "cp": 2373,
+      "mark": true
+    },
+    {
+      "cp": 2374,
+      "mark": true
+    },
+    {
+      "cp": 2375,
+      "mark": true
+    },
+    {
+      "cp": 2376,
+      "mark": true
+    },
+    {
+      "cp": 2377,
+      "mark": true
+    },
+    {
+      "cp": 2378,
+      "mark": true
+    },
+    {
+      "cp": 2379,
+      "mark": true
+    },
+    {
+      "cp": 2380,
+      "mark": true
+    },
+    {
+      "cp": 2381,
+      "mark": true
+    },
+    {
+      "cp": 2382,
+      "mark": true
+    },
+    {
+      "cp": 2383,
+      "mark": true
+    },
+    {
+      "cp": 2384,
+      "mark": false
+    },
+    {
+      "cp": 2389,
+      "mark": true
+    },
+    {
+      "cp": 2390,
+      "mark": true
+    },
+    {
+      "cp": 2391,
+      "mark": true
+    },
+    {
+      "cp": 2392,
+      "mark": false
+    },
+    {
+      "cp": 2393,
+      "mark": false
+    },
+    {
+      "cp": 2394,
+      "mark": false
+    },
+    {
+      "cp": 2395,
+      "mark": false
+    },
+    {
+      "cp": 2396,
+      "mark": false
+    },
+    {
+      "cp": 2397,
+      "mark": false
+    },
+    {
+      "cp": 2398,
+      "mark": false
+    },
+    {
+      "cp": 2399,
+      "mark": false
+    },
+    {
+      "cp": 2400,
+      "mark": false
+    },
+    {
+      "cp": 2401,
+      "mark": false
+    },
+    {
+      "cp": 2402,
+      "mark": true
+    },
+    {
+      "cp": 2403,
+      "mark": true
+    },
+    {
+      "cp": 2406,
+      "mark": false
+    },
+    {
+      "cp": 2407,
+      "mark": false
+    },
+    {
+      "cp": 2408,
+      "mark": false
+    },
+    {
+      "cp": 2409,
+      "mark": false
+    },
+    {
+      "cp": 2410,
+      "mark": false
+    },
+    {
+      "cp": 2411,
+      "mark": false
+    },
+    {
+      "cp": 2412,
+      "mark": false
+    },
+    {
+      "cp": 2413,
+      "mark": false
+    },
+    {
+      "cp": 2414,
+      "mark": false
+    },
+    {
+      "cp": 2415,
+      "mark": false
+    },
+    {
+      "cp": 2416,
+      "mark": false
+    },
+    {
+      "cp": 2417,
+      "mark": false
+    },
+    {
+      "cp": 2418,
+      "mark": false
+    },
+    {
+      "cp": 2419,
+      "mark": false
+    },
+    {
+      "cp": 2420,
+      "mark": false
+    },
+    {
+      "cp": 2421,
+      "mark": false
+    },
+    {
+      "cp": 2422,
+      "mark": false
+    },
+    {
+      "cp": 2423,
+      "mark": false
+    },
+    {
+      "cp": 2424,
+      "mark": false
+    },
+    {
+      "cp": 2425,
+      "mark": false
+    },
+    {
+      "cp": 2426,
+      "mark": false
+    },
+    {
+      "cp": 2427,
+      "mark": false
+    },
+    {
+      "cp": 2428,
+      "mark": false
+    },
+    {
+      "cp": 2429,
+      "mark": false
+    },
+    {
+      "cp": 2430,
+      "mark": false
+    },
+    {
+      "cp": 2431,
+      "mark": false
+    },
+    {
+      "cp": 43232,
+      "mark": true
+    },
+    {
+      "cp": 43233,
+      "mark": true
+    },
+    {
+      "cp": 43234,
+      "mark": true
+    },
+    {
+      "cp": 43235,
+      "mark": true
+    },
+    {
+      "cp": 43236,
+      "mark": true
+    },
+    {
+      "cp": 43237,
+      "mark": true
+    },
+    {
+      "cp": 43238,
+      "mark": true
+    },
+    {
+      "cp": 43239,
+      "mark": true
+    },
+    {
+      "cp": 43240,
+      "mark": true
+    },
+    {
+      "cp": 43241,
+      "mark": true
+    },
+    {
+      "cp": 43242,
+      "mark": true
+    },
+    {
+      "cp": 43243,
+      "mark": true
+    },
+    {
+      "cp": 43244,
+      "mark": true
+    },
+    {
+      "cp": 43245,
+      "mark": true
+    },
+    {
+      "cp": 43246,
+      "mark": true
+    },
+    {
+      "cp": 43247,
+      "mark": true
+    },
+    {
+      "cp": 43248,
+      "mark": true
+    },
+    {
+      "cp": 43249,
+      "mark": true
+    },
+    {
+      "cp": 43250,
+      "mark": false
+    },
+    {
+      "cp": 43251,
+      "mark": false
+    },
+    {
+      "cp": 43252,
+      "mark": false
+    },
+    {
+      "cp": 43253,
+      "mark": false
+    },
+    {
+      "cp": 43254,
+      "mark": false
+    },
+    {
+      "cp": 43255,
+      "mark": false
+    },
+    {
+      "cp": 43256,
+      "mark": false
+    },
+    {
+      "cp": 43257,
+      "mark": false
+    },
+    {
+      "cp": 43258,
+      "mark": false
+    },
+    {
+      "cp": 43259,
+      "mark": false
+    },
+    {
+      "cp": 43260,
+      "mark": false
+    },
+    {
+      "cp": 43261,
+      "mark": false
+    },
+    {
+      "cp": 43262,
+      "mark": false
+    },
+    {
+      "cp": 43263,
+      "mark": true
+    },
+    {
+      "cp": 72448,
+      "mark": false
+    },
+    {
+      "cp": 72449,
+      "mark": false
+    },
+    {
+      "cp": 72450,
+      "mark": false
+    },
+    {
+      "cp": 72451,
+      "mark": false
+    },
+    {
+      "cp": 72452,
+      "mark": false
+    },
+    {
+      "cp": 72453,
+      "mark": false
+    },
+    {
+      "cp": 72454,
+      "mark": false
+    },
+    {
+      "cp": 72455,
+      "mark": false
+    },
+    {
+      "cp": 72456,
+      "mark": false
+    },
+    {
+      "cp": 72457,
+      "mark": false
+    }
+  ],
+  "extensions": [
+    {
+      "cp": 43232,
+      "mark": true
+    },
+    {
+      "cp": 43233,
+      "mark": true
+    },
+    {
+      "cp": 43234,
+      "mark": true
+    },
+    {
+      "cp": 43235,
+      "mark": true
+    },
+    {
+      "cp": 43236,
+      "mark": true
+    },
+    {
+      "cp": 43237,
+      "mark": true
+    },
+    {
+      "cp": 43238,
+      "mark": true
+    },
+    {
+      "cp": 43239,
+      "mark": true
+    },
+    {
+      "cp": 43240,
+      "mark": true
+    },
+    {
+      "cp": 43241,
+      "mark": true
+    },
+    {
+      "cp": 43242,
+      "mark": true
+    },
+    {
+      "cp": 43243,
+      "mark": true
+    },
+    {
+      "cp": 43244,
+      "mark": true
+    },
+    {
+      "cp": 43245,
+      "mark": true
+    },
+    {
+      "cp": 43246,
+      "mark": true
+    },
+    {
+      "cp": 43247,
+      "mark": true
+    },
+    {
+      "cp": 43248,
+      "mark": true
+    },
+    {
+      "cp": 43249,
+      "mark": true
+    },
+    {
+      "cp": 43250,
+      "mark": false
+    },
+    {
+      "cp": 43251,
+      "mark": false
+    },
+    {
+      "cp": 43252,
+      "mark": false
+    },
+    {
+      "cp": 43253,
+      "mark": false
+    },
+    {
+      "cp": 43254,
+      "mark": false
+    },
+    {
+      "cp": 43255,
+      "mark": false
+    },
+    {
+      "cp": 43256,
+      "mark": false
+    },
+    {
+      "cp": 43257,
+      "mark": false
+    },
+    {
+      "cp": 43258,
+      "mark": false
+    },
+    {
+      "cp": 43259,
+      "mark": false
+    },
+    {
+      "cp": 43260,
+      "mark": false
+    },
+    {
+      "cp": 43261,
+      "mark": false
+    },
+    {
+      "cp": 43262,
+      "mark": false
+    },
+    {
+      "cp": 43263,
+      "mark": true
+    },
+    {
+      "cp": 72448,
+      "mark": false
+    },
+    {
+      "cp": 72449,
+      "mark": false
+    },
+    {
+      "cp": 72450,
+      "mark": false
+    },
+    {
+      "cp": 72451,
+      "mark": false
+    },
+    {
+      "cp": 72452,
+      "mark": false
+    },
+    {
+      "cp": 72453,
+      "mark": false
+    },
+    {
+      "cp": 72454,
+      "mark": false
+    },
+    {
+      "cp": 72455,
+      "mark": false
+    },
+    {
+      "cp": 72456,
+      "mark": false
+    },
+    {
+      "cp": 72457,
+      "mark": false
+    }
+  ],
+  "fonts": {
+    "base": {
+      "sha256": "c807590b74d55bbdd0b70132e7064f0449a52ef533ee3c7047e851ae7e816a2b",
+      "cmap": {
+        "410": 58,
+        "41": 58,
+        "42": 58,
+        "3B1": 58,
+        "51": 58,
+        "915": 58,
+        "58": 58,
+        "20": 3
+      },
+      "sentinel": 20.0
+    },
+    "whole": {
+      "sha256": "4bcea1f310933fbd455ae24322c9f9b8e8f87ff86829ea2191c0f2ca5d88f9a7",
+      "cmap": {
+        "410": 59,
+        "41": 59,
+        "42": 59,
+        "3B1": 59,
+        "51": 59,
+        "915": 59,
+        "58": 58,
+        "20": 3,
+        "A8E0": 278,
+        "A8E1": 278,
+        "A8E2": 278,
+        "A8E3": 278,
+        "A8E4": 278,
+        "A8E5": 278,
+        "A8E6": 278,
+        "A8E7": 278,
+        "A8E8": 278,
+        "A8E9": 278,
+        "A8EA": 278,
+        "A8EB": 278,
+        "A8EC": 278,
+        "A8ED": 278,
+        "A8EE": 278,
+        "A8EF": 278,
+        "A8F0": 278,
+        "A8F1": 278,
+        "A8F2": 280,
+        "A8F3": 280,
+        "A8F4": 280,
+        "A8F5": 280,
+        "A8F6": 280,
+        "A8F7": 280,
+        "A8F8": 280,
+        "A8F9": 280,
+        "A8FA": 280,
+        "A8FB": 280,
+        "A8FC": 280,
+        "A8FD": 280,
+        "A8FE": 280,
+        "A8FF": 278,
+        "11B00": 280,
+        "11B01": 280,
+        "11B02": 280,
+        "11B03": 280,
+        "11B04": 280,
+        "11B05": 280,
+        "11B06": 280,
+        "11B07": 280,
+        "11B08": 280,
+        "11B09": 280,
+        "951": 278,
+        "20DD": 278,
+        "301": 278
+      },
+      "sentinel": 40.0
+    },
+    "features": {
+      "sha256": "5edb84546015a8a6373ef629591fd1a2a6036e1a7f027c63220c9c6832dd90f2",
+      "cmap": {
+        "410": 59,
+        "41": 59,
+        "42": 59,
+        "3B1": 59,
+        "51": 59,
+        "915": 59,
+        "58": 58,
+        "20": 3,
+        "A8E0": 278,
+        "A8E1": 278,
+        "A8E2": 278,
+        "A8E3": 278,
+        "A8E4": 278,
+        "A8E5": 278,
+        "A8E6": 278,
+        "A8E7": 278,
+        "A8E8": 278,
+        "A8E9": 278,
+        "A8EA": 278,
+        "A8EB": 278,
+        "A8EC": 278,
+        "A8ED": 278,
+        "A8EE": 278,
+        "A8EF": 278,
+        "A8F0": 278,
+        "A8F1": 278,
+        "A8F2": 280,
+        "A8F3": 280,
+        "A8F4": 280,
+        "A8F5": 280,
+        "A8F6": 280,
+        "A8F7": 280,
+        "A8F8": 280,
+        "A8F9": 280,
+        "A8FA": 280,
+        "A8FB": 280,
+        "A8FC": 280,
+        "A8FD": 280,
+        "A8FE": 280,
+        "A8FF": 278,
+        "11B00": 280,
+        "11B01": 280,
+        "11B02": 280,
+        "11B03": 280,
+        "11B04": 280,
+        "11B05": 280,
+        "11B06": 280,
+        "11B07": 280,
+        "11B08": 280,
+        "11B09": 280,
+        "951": 278,
+        "20DD": 278,
+        "301": 278
+      },
+      "sentinel": 40.0
+    }
+  },
+  "cases": [
+    {
+      "name": "feature-A8E0",
+      "text": "क꣠X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E0",
+      "text": "क꣠X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E0",
+      "text": "क꣠X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8E1",
+      "text": "क꣡X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E1",
+      "text": "क꣡X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E1",
+      "text": "क꣡X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8E2",
+      "text": "क꣢X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E2",
+      "text": "क꣢X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E2",
+      "text": "क꣢X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8E3",
+      "text": "क꣣X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E3",
+      "text": "क꣣X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E3",
+      "text": "क꣣X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8E4",
+      "text": "क꣤X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E4",
+      "text": "क꣤X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E4",
+      "text": "क꣤X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8E5",
+      "text": "क꣥X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E5",
+      "text": "क꣥X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E5",
+      "text": "क꣥X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8E6",
+      "text": "क꣦X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E6",
+      "text": "क꣦X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E6",
+      "text": "क꣦X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8E7",
+      "text": "क꣧X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E7",
+      "text": "क꣧X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E7",
+      "text": "क꣧X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8E8",
+      "text": "क꣨X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E8",
+      "text": "क꣨X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E8",
+      "text": "क꣨X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8E9",
+      "text": "क꣩X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8E9",
+      "text": "क꣩X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8E9",
+      "text": "क꣩X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8EA",
+      "text": "क꣪X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8EA",
+      "text": "क꣪X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8EA",
+      "text": "क꣪X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8EB",
+      "text": "क꣫X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8EB",
+      "text": "क꣫X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8EB",
+      "text": "क꣫X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8EC",
+      "text": "क꣬X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8EC",
+      "text": "क꣬X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8EC",
+      "text": "क꣬X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8ED",
+      "text": "क꣭X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8ED",
+      "text": "क꣭X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8ED",
+      "text": "क꣭X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8EE",
+      "text": "क꣮X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8EE",
+      "text": "क꣮X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8EE",
+      "text": "क꣮X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8EF",
+      "text": "क꣯X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8EF",
+      "text": "क꣯X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8EF",
+      "text": "क꣯X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8F0",
+      "text": "क꣰X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8F0",
+      "text": "क꣰X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8F0",
+      "text": "क꣰X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8F1",
+      "text": "क꣱X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8F1",
+      "text": "क꣱X",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8F1",
+      "text": "क꣱X",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-A8F2",
+      "text": "कꣲX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8F3",
+      "text": "कꣳX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8F4",
+      "text": "कꣴX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8F5",
+      "text": "कꣵX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8F6",
+      "text": "कꣶX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8F7",
+      "text": "कꣷX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8F8",
+      "text": "क꣸X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8F9",
+      "text": "क꣹X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8FA",
+      "text": "क꣺X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8FB",
+      "text": "कꣻX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8FC",
+      "text": "क꣼X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8FD",
+      "text": "कꣽX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8FE",
+      "text": "कꣾX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-A8FF",
+      "text": "कꣿX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    },
+    {
+      "name": "named-A8FF",
+      "text": "कꣿX",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "installed-A8FF",
+      "text": "कꣿX",
+      "families": "base,trap",
+      "installed": [
+        "whole"
+      ],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "feature-11B00",
+      "text": "क𑬀X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-11B01",
+      "text": "क𑬁X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-11B02",
+      "text": "क𑬂X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-11B03",
+      "text": "क𑬃X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-11B04",
+      "text": "क𑬄X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-11B05",
+      "text": "क𑬅X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-11B06",
+      "text": "क𑬆X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-11B07",
+      "text": "क𑬇X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-11B08",
+      "text": "क𑬈X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "feature-11B09",
+      "text": "क𑬉X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1400
+    },
+    {
+      "name": "ordinary",
+      "text": "XXX",
+      "families": "base,whole",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 1200
+    },
+    {
+      "name": "latin-inherited",
+      "text": "A॑X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 816
+    },
+    {
+      "name": "basic-devanagari",
+      "text": "क॑X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": true,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60,
+      "black_area": 832
+    }
+  ]
+}

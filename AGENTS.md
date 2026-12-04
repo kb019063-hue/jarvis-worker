@@ -638,10 +638,6 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
 | | | | |
-| ~~**Ask the cascade which selector wins**~~ **Done in Phase 773** ([phase](docs/phases/773-the-selector-differential-asks-which-of-two-rules-wins.md), [finding](docs/findings/773-a-rule-that-loses-on-the-base-value-is-not-visible.md)) ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
-| | | | |
-| ~~**The three properties the selector differential could not use**~~ **Done in Phase 781** ([phase](docs/phases/781-three-computed-values-the-differential-can-ask.md), [finding](docs/findings/781-a-pool-nobody-drew-from-is-a-decoration.md)) ([task](docs/tasks/781-the-three-computed-values-the-differential-could-not-use.md)) | | | |
-| | | | |
 | **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
 | | | | |
 | **A column rule's width is zeroed by a style of `none`, where both references keep it** ([task](docs/tasks/781-a-column-rule-width-is-zeroed-by-a-style-of-none.md)) | | | |
@@ -802,11 +798,7 @@ was when the last watch ended.
 | | | | |
 | **An inline-block sits on the line since Phase 274** ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
 | | | | |
-| ~~**A whitespace-only text node between two inline elements of a block is dropped, so the space is lost (Phase 698, finding 698)**~~ **Done in Phase 698** ([phase](docs/phases/698-a-space-between-inline-siblings-is-kept.md), [finding 698](docs/findings/698-the-space-was-dropped-by-the-block-that-held-it.md)), checked closed in [Phase 785](docs/phases/785-close-the-stale-open-rows.md) ([task](docs/tasks/698-a-whitespace-only-text-node-between-inline-siblings-is-dropped.md)) | | | |
-| | | | |
 | **An array's non-writable `length` was written through, since Phase 428** ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
-| | | | |
-| ~~**Four `Object.prototype` methods (`hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `valueOf`) refused `null`/`undefined` receivers, since Phase 445**~~ **Done in Phase 445** ([phase](docs/phases/445-the-receiver-that-had-to-be-an-object.md), [finding 445](docs/findings/445-a-false-answer-where-an-object-was-required.md)), checked closed in [Phase 785](docs/phases/785-close-the-stale-open-rows.md) ([task](docs/tasks/four-object-prototype-methods-hasownproperty-isprototypeof.md)) | | | |
 | | | | |
 | **The wrapper prototypes carry their internal slots since Phase 638** ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
 | | | | |

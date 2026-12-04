@@ -784,11 +784,11 @@ was when the last watch ended.
 | | | | |
 | **An inline-block sits on the line since Phase 274** ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
 | | | | |
-| **A whitespace-only text node between two inline elements of a block is dropped, so the space is lost (Phase 698, finding 698)** ([task](docs/tasks/698-a-whitespace-only-text-node-between-inline-siblings-is-dropped.md)) | | | |
+| ~~**A whitespace-only text node between two inline elements of a block is dropped, so the space is lost (Phase 698, finding 698)**~~ **Done in Phase 698** ([phase](docs/phases/698-a-space-between-inline-siblings-is-kept.md), [finding 698](docs/findings/698-the-space-was-dropped-by-the-block-that-held-it.md)) ([task](docs/tasks/698-a-whitespace-only-text-node-between-inline-siblings-is-dropped.md)) | | | |
 | | | | |
 | **An array's non-writable `length` was written through, since Phase 428** ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
 | | | | |
-| **Four `Object.prototype` methods (`hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `valueOf`) refused `null`/`undefined` receivers, since Phase 445** ([task](docs/tasks/four-object-prototype-methods-hasownproperty-isprototypeof.md)) | | | |
+| ~~**Four `Object.prototype` methods (`hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `valueOf`) refused `null`/`undefined` receivers, since Phase 445**~~ **Done in Phase 445** ([phase](docs/phases/445-the-receiver-that-had-to-be-an-object.md), [finding 445](docs/findings/445-a-false-answer-where-an-object-was-required.md)) ([task](docs/tasks/four-object-prototype-methods-hasownproperty-isprototypeof.md)) | | | |
 | | | | |
 | **The wrapper prototypes carry their internal slots since Phase 638** ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
 | | | | |

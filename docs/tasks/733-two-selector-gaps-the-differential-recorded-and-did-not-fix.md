@@ -61,7 +61,8 @@ that is a bigger change to `run` than an oracle should arrive with.
 `src/css/StyleResolver.cpp`, `src/css/CssParser.cpp`,
 `include/litebird/css/StyleSheet.hpp`, `tests/test_suite.cpp` (one include),
 `tests/suites/735-lang-matches-and-html-attribute-values-fold-case.cpp`,
-`tests/selectors/ledger.txt` (emptied).
+`tests/selectors/ledger.txt` (emptied), `tools/selectors/diff_selectors.py`
+(the mutation control's case cap, 120 → 240).
 
 ## Described in
 
@@ -75,8 +76,12 @@ Pseudo-class" and "Attribute selectors", RFC 5646 §2.1.
 
 Closed for both gaps and for the two matchers agreeing on them by construction.
 The differential still grades the script side only; the cascade-side column stays
-refused. The `:lang()` argument grammar and the `s` flag are deliberate
-divergences from Selectors 4 and Chrome made to stay with the two oracles that
-grade this engine — if an oracle adopts the specification's grammar, the
-differential will refuse the case ("the references differ among themselves")
-rather than fail it, and that is the signal to revisit.
+refused. The mutation control's case cap moved with the emptied ledger — with
+the engine correct, one class rename moves 17 answers over 120 cases, under the
+control's floor of 20, and it failed as vacuous; 240 cases move 26, every one
+noticed, and the floor did not move. The `:lang()` argument grammar and the
+`s` flag are deliberate divergences from Selectors 4 and Chrome made to stay
+with the two oracles that grade this engine — if an oracle adopts the
+specification's grammar, the differential will refuse the case ("the references
+differ among themselves") rather than fail it, and that is the signal to
+revisit.

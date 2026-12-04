@@ -41,6 +41,7 @@ drift apart again.
 | `tests/test_suite.cpp` | one include, `litebird/dom/Selector.hpp`, so a suite may name `SelectorList` |
 | `tests/suites/735-lang-matches-and-html-attribute-values-fold-case.cpp` | the suite: 30 `select` queries and a `matches` pair over `SelectorList`, 23 `color_of` queries over `resolve_style` |
 | `tests/selectors/ledger.txt` | the 22 lines, deleted by `make diff-selectors-write` |
+| `tools/selectors/diff_selectors.py` | the mutation control's case cap, 120 → 240 — the only change outside the two matchers, and a consequence of emptying the ledger (below) |
 
 `:lang()` now walks up for the nearest `lang` (an HTML document) or `xml:lang`
 (an XML document), stops at the first element carrying it, and treats an empty
@@ -66,6 +67,25 @@ made to stay with the two oracles, and [the finding](../findings/735-the-nearest
 records it with the measurements. The `s` flag is a second, smaller one: Chrome
 158 rejects `[type=button s]` outright, and this engine has always parsed it and
 now gives it the meaning the standard describes.
+
+## The control that grades the grade, recalibrated
+
+The differential's perturbed-tree control renames the class `alpha` to `alphb`
+in the engine's copy of every page — the references get the pages as generated —
+and refuses to believe its own result unless the perturbation moved at least 20
+answers, because a control that moves three proves nothing. The floor of 20 was
+calibrated on a corpus where the engine itself was wrong on about ten selectors,
+and those wrong answers counted towards what moved: Phase 733 measured 27.
+
+Emptying the ledger emptied those ten. The perturbation now moves 17 answers
+over 120 cases — below the floor, so the control failed as *vacuous* in CI, with
+all 17 of them, as the run said, in the harness's failure list. The control's
+own advice is to raise `--count`, and the cap of 120 at the call site is what
+made that advice impossible to follow. The cap is now 240, which moves 26,
+every one noticed. The floor did not move and the count is deterministic — the
+seed, the corpus and both pinned references fix it — so this is not a number
+tuned to pass: a differential that swallowed wrong answers would still report
+`MISSED`, and a perturbation that moved fewer than 20 still fails the run.
 
 ## How it was verified
 

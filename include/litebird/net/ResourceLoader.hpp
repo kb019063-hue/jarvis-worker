@@ -90,8 +90,9 @@ struct ResourceRequestContext {
 
 class ResourceLoader {
 public:
-    /// Optional host hook for origin HTTP authentication during load_http()
-    /// navigations. Called after a 401 when no stored credential can answer it.
+    /// Optional host hook for origin HTTP authentication during navigation and
+    /// page-initiated HTTP(S) requests. Called after a 401 when no stored
+    /// credential can answer it; page requests respect their credentials mode.
     /// The callback chooses an offered
     /// realm, fills UTF-8 username/password outputs, and returns true to retry.
     /// Returning false (or throwing) cancels authentication. Called without

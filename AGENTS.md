@@ -630,8 +630,6 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
 | | | | |
-| ~~**Two selector gaps the differential recorded and did not fix**~~ **Done in Phase 735** ([phase](docs/phases/735-lang-matches-and-html-attribute-values-fold-case.md), [finding](docs/findings/735-the-nearest-language-and-the-forty-six-names.md)) ([task](docs/tasks/733-two-selector-gaps-the-differential-recorded-and-did-not-fix.md)) | | | |
-| | | | |
 | **Ask the cascade which selector wins** — the selector differential marks what each selector selects and reads the mark back, and it can therefore say which elements a rule applied to but not which of two rules that both applied won; 22 pairs of selectors in the first 60 cases hit one element, and the corpus already has the collision ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
 | | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
@@ -797,5 +795,3 @@ was when the last watch ended.
 | **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
-| | | | |
-| ~~**The network fuzzer is not yet a make target or a sanitizer-run part**~~ **Done in Phase 749** ([phase](docs/phases/749-the-network-fuzzer-row-is-struck.md), [finding](docs/findings/749-the-row-went-on-saying-open.md)) ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | | | |

@@ -3589,6 +3589,24 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
     if (std::abs(m_ctm.determinant()) < 1e-6f) return;
     const Rect bbox = m_ctm.map_rect(Rect(dx, dy, dest_wf, dest_hf));
     const TransformMatrix2D inv = m_ctm.inverse();
+    // For an axis-aligned transform each device pixel maps to an axis-aligned
+    // box in image space, including reflections. Use the same quality choices
+    // as the identity path, based on that box rather than on the untransformed
+    // destination size. A rotated or sheared pixel has a parallelogram
+    // footprint, which the rectangular box sampler cannot represent.
+    const bool axis_aligned = inv.b == 0.0f && inv.c == 0.0f;
+    const float sx_scale = std::abs(inv.a) * static_cast<float>(img->width) / dest_wf;
+    const float sy_scale = std::abs(inv.d) * static_cast<float>(img->height) / dest_hf;
+    // The box sampler walks its footprint; bound its work and int conversions
+    // for tiny transforms or huge images. Larger footprints keep the previous
+    // bilinear path until a bounded large-footprint sampler is available.
+    const bool bounded_footprint = std::isfinite(sx_scale) && std::isfinite(sy_scale) &&
+                                   sx_scale <= 64.0f && sy_scale <= 64.0f;
+    const bool downscaling = sx_scale > 1.0f || sy_scale > 1.0f;
+    const bool use_box = axis_aligned && bounded_footprint && image_smoothing_enabled &&
+                         image_smoothing_quality != "low" && downscaling;
+    const bool use_bicubic = axis_aligned && bounded_footprint && image_smoothing_enabled &&
+                             image_smoothing_quality == "high" && !downscaling;
     // Same Phase 693 extension as the identity branch: the destination's own
     // extent, walked over the canvas — and, during a capture, every source
     // band — as merged bounded intervals, so a transformed draw of enormous
@@ -3614,9 +3632,13 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                     const float u = (up.x - dx) / dest_wf;
                     const float v = (up.y - dy) / dest_hf;
                     if (u < 0.0f || u >= 1.0f || v < 0.0f || v >= 1.0f) continue;
-                    set_pixel_safe(px, py, sample_image_bilinear(*img, u * static_cast<float>(img->width),
-                                                                 v * static_cast<float>(img->height),
-                                                                 image_smoothing_enabled));
+                    const float ix = u * static_cast<float>(img->width);
+                    const float iy = v * static_cast<float>(img->height);
+                    Color color;
+                    if (use_box) color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                    else if (use_bicubic) color = sample_image_bicubic(*img, ix, iy);
+                    else color = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
+                    set_pixel_safe(px, py, color);
                 }
             }
         }

@@ -35,9 +35,10 @@ std::shared_ptr<ImageData> box_background_image(const LayoutBox& box) {
 /// tile size from `background-size`, the offset from `background-position`
 /// (a percentage of the free space, or a px length), and the repetition
 /// `background-repeat` asks for. The caller clips to the background area.
-void emit_background_tiles(DisplayList& list, const Rect& area, const ComputedStyle& s,
+void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip, const ComputedStyle& s,
                            const std::shared_ptr<ImageData>& image) {
     if (!image || !image->is_valid() || area.width <= 0.0f || area.height <= 0.0f) return;
+    if (clip.width <= 0.0f || clip.height <= 0.0f) return;
     const float natural_w = static_cast<float>(image->width);
     const float natural_h = static_cast<float>(image->height);
 
@@ -107,18 +108,18 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const ComputedSt
         const float steps = std::floor((area_min - origin) / tile);
         return origin + steps * tile;
     };
-    const float start_x = repeat_x ? first_below(origin_x, tile_w, area.x) : origin_x;
-    const float start_y = repeat_y ? first_below(origin_y, tile_h, area.y) : origin_y;
+    const float start_x = repeat_x ? first_below(origin_x, tile_w, clip.x) : origin_x;
+    const float start_y = repeat_y ? first_below(origin_y, tile_h, clip.y) : origin_y;
 
-    list.add(PushClipCommand{area, s.border_radius});
+    list.add(PushClipCommand{clip, s.border_radius});
     // The guards bound a degenerate tile (an image of one pixel under
     // `cover` on a huge area) to a finite number of commands.
     float ty = start_y;
     int guard_y = 0;
-    while (ty < area.y + area.height && guard_y++ < 4096) {
+    while (ty < clip.y + clip.height && guard_y++ < 4096) {
         float tx = start_x;
         int guard_x = 0;
-        while (tx < area.x + area.width && guard_x++ < 4096) {
+        while (tx < clip.x + clip.width && guard_x++ < 4096) {
             DrawImageCommand cmd;
             cmd.rect = Rect(tx, ty, tile_w, tile_h);
             cmd.image = image;
@@ -442,7 +443,15 @@ if (!skip_cell_chrome && !box->background_propagated && s.background_gradient) {
 // 1b. A `url()` background image (Phase 662): tiles of the decoded bitmap,
 // clipped to the background area, over the color and under the borders.
 if (!skip_cell_chrome && !box->background_propagated && !s.background_image_url.empty()) {
-    emit_background_tiles(list, box->dimensions.padding_box(), s, box_background_image(*box));
+    // The image is positioned and sized in its origin box, and clipped to the
+    // background-clip area (the colour's rule, the bottom-most layer).
+    Rect origin_rect = box->dimensions.padding_box();
+    if (!s.background_origin_layers.empty()) {
+        const BackgroundOrigin origin = s.background_origin_layers.front();
+        if (origin == BackgroundOrigin::BorderBox) origin_rect = box->dimensions.border_box();
+        else if (origin == BackgroundOrigin::ContentBox) origin_rect = box->dimensions.content;
+    }
+    emit_background_tiles(list, origin_rect, bg_clip_rect, s, box_background_image(*box));
 }
 
 // 2. Borders

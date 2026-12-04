@@ -214,6 +214,14 @@ enum class BackgroundClip : uint8_t {
     Text
 };
 
+/// CSS `background-origin` (CSS Backgrounds 3 §3.8): the box a background
+/// image is positioned and sized against. The initial value is `padding-box`.
+enum class BackgroundOrigin : uint8_t {
+    BorderBox,
+    PaddingBox,
+    ContentBox
+};
+
 /// CSS `background-size` (CSS Backgrounds 3 §3.9): the keywords, or an
 /// explicit one- or two-component size.
 enum class BackgroundSizeMode : uint8_t {
@@ -432,6 +440,9 @@ struct ComputedStyle {
     /// and `background_image_layers` says which that is.
     std::vector<BackgroundClip> background_clip_layers{BackgroundClip::BorderBox};
     std::size_t background_image_layers{1};
+    /// `background-origin` as a list, one entry per layer. The `url()` image is
+    /// positioned by the first entry (the topmost layer).
+    std::vector<BackgroundOrigin> background_origin_layers{BackgroundOrigin::PaddingBox};
     /// CSS `background-position`: two components, each a percentage of the
     /// free space (the keyword positions are 0% / 50% / 100%) or a px length.
     /// The initial value is `0% 0%`.

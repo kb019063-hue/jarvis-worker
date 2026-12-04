@@ -20,5 +20,7 @@ Inherited controls. The configured host uses unmodified `src/main.cpp`;
 PNG ink/area expectations are not copied from the engine. Baseline CLI
 **651/732** and native check **11428** at U+1C80 reproduce the defect; corrected
 **26433 normal + 26433 canonical ASan/UBSan checks**, no report, and CLI
-**732/732** pass. Broader regressions and controlled costs are pending. See the [phase write-up](../phases/796-cyrillic-script-identity.md)
+**732/732** pass. All **798 engine suites** and required conformance,
+differential and fuzz gates pass; strict **119-page** RGBA comparison changes
+**zero pixels**. Earlier-font CLI controls and costs are pending. See the [phase write-up](../phases/796-cyrillic-script-identity.md)
 for commands, results, costs and limitations.

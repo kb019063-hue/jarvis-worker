@@ -74,7 +74,39 @@ matches fail before the change. All genuine-Inherited controls pass.
 The native baseline fails check **11428** at U+1C80; implementation
 `c678f4c4` (documentation head `bc1c149e`) passes **26433 normal + 26433
 canonical ASan/UBSan checks**, no report, and improves configured CLI
-**651/732 → 732/732**. Broader regressions and controlled costs are pending.
+**651/732 → 732/732**. Broad gate results follow below; earlier-font CLI controls and controlled
+costs are pending.
+
+## Broad regression gates
+
+Implementation `c678f4c4`, verification/documentation head `28e0ce33`, against
+pristine main `999cdde9`:
+
+- All **798 engine suites + 114 cross-origin checks** pass, including earlier
+  Greek core/extension and Coptic repertoire suites.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with **254**
+  listed failures and **zero unlisted**. No floor or expectation ledger changed.
+- parse5 **6000** generated pages, **zero** corrected differences. XML
+  **4000** differential documents, **zero** differences where both references
+  agree, plus **3000** unchanged round trips.
+- Render **76/78 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
+  readback **45016/45016**.
+- Strict pristine-main/current RGBA comparison across **78 + 41 = 119 pages**:
+  **zero changed pixels**, tolerance zero.
+
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents + **600** mutations (pool **3074**), **2400**
+  media cases, **5009** colors; Brotli **53 valid / 49 cap / 6 invalid / 2000
+  mutations**; network **57 curated + 150 mutations**, all **4** planted faults
+  caught. **Zero findings.**
+- Font/manifest regeneration is byte-identical. Python compilation,
+  suite/document shape, number and whitespace checks pass.
+
+Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-796 AFTER=build/litebird`;
+repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
 
 ## Still open
 

@@ -172,7 +172,10 @@ within the hour, and the first lot was started again four times.
    `cands`, `build`, `push`, `wait`, `land`, `once`, `taken`, `landed`,
    `sendback`; the file's first lines say what each does). Beside it in
    `tools/watch/`: `setup.sh` puts back what a watch works with in a
-   sandbox that is new, `poll.sh` is one look at everything that can
+   sandbox that is new, and takes up a watch whose turn was cut off
+   (`takeup.sh`: the head that was pushed last, the watch's own commits,
+   the carried, the rows of the lots that landed), `poll.sh` is one look
+   at everything that can
    change, `look.sh` is what of that has changed since the look before,
    with the lot and the sandbox, `sandbox.sh` builds the lot there and
    runs its suites and a member's own check, `readpr.sh N` is the

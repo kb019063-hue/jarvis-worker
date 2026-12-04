@@ -699,3 +699,26 @@ in the old Greek block now use `copt`; the other 36 legacy false positives and
 full Script/ScriptExtensions remain open. This does not alter earlier shaping
 reports or claim universal real-font parity. See
 [Phase 777](../../docs/phases/777-coptic-script-itemization.md).
+
+## Exact Greek core identity (Phase 788, finding 788)
+
+`tests/font/788-make-greek-core-fixtures.py` cross-checks Node/fontTools
+Unicode 17 Script=Greek (518 characters) and all 36 remaining non-Greek core
+scalars. HarfBuzz shapes explicit runs: **672** contracts include every
+positive, every negative in Latin/Greek/both mixed contexts, all Greek-mark
+named/installed cases and ordinary/Inherited controls. Greek-only `ccmp` and
+face sentinels distinguish script choice from cmap coverage. Configured
+unmodified CLI baseline **564/672** and focused check **18880** reproduce the
+bug; the corrected suite passes **24262 normal + 24262 canonical ASan/UBSan
+checks**, no report, and configured CLI **672/672**.
+
+```sh
+PYTHONPATH=build/788-python-deps python3 tests/font/788-make-greek-core-fixtures.py
+make suite SUITE=tests/suites/788-greek-core-itemization.cpp
+python3 tests/font/788-build-cli-fixture.py
+python3 tests/font/788-check-greek-core-render.py
+```
+
+This closes the Greek-core false-positive remainder of Phases 768/777,
+not general Script/ScriptExtensions. See
+[Phase 788](../../docs/phases/788-greek-core-script-identity.md).

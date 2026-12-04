@@ -8,15 +8,17 @@
 
 **Phase 729** ([phase](../phases/729-origin-auth-prompt-callback.md), [finding](../findings/729-origin-auth-prompt-callback.md)) adds an optional `ResourceLoader::set_auth_prompt_callback` for origin `401` challenges in `load_http` navigations. The callback sees only the origin and supported scheme/realm choices, can cancel, and may supply credentials for an offered realm. Output is checked before credentials enter the origin store; no credential is sent before a challenge, and proxy `407` responses never invoke this callback.
 
-**Still open:** proxy `407` prompting is not implemented; callers still use `set_proxy_credentials`. The new callback serves `load_http` navigations only; page-initiated subresource requests do not use it. Digest challenges with charsets other than UTF-8 remain out of scope; `Basic` remains unnormalized because RFC 7617 does not require normalization.
+**Phase 760** ([phase](../phases/760-proxy-auth-prompt-callback.md), [finding](../findings/760-proxy-407-had-no-embedder-prompt.md)) adds a separate `ResourceLoader::set_proxy_auth_prompt_callback` for supported proxy `407` challenges. It receives the proxy authority and offered scheme/realm choices, may provide credentials for an offered realm, and writes only to the proxy credential store. Existing stored proxy credentials are tried first; the callback also serves HTTP `CONNECT` challenges through the shared resolver. Missing, cancelled, throwing, unoffered, unsafe, or unsupported prompts fail closed, and the origin `401` callback is never used.
+
+**Still open:** origin prompting serves `load_http` navigations only; page-initiated subresource requests do not use it. Digest challenges with charsets other than UTF-8 remain out of scope; `Basic` remains unnormalized because RFC 7617 does not require normalization.
 
 ## Files
 
-`src/net/ResourceLoader.cpp` (`g_proxy_auth_store`, `auth_proxy_authorization_for`, `http_proxy_for`, `resolve_proxy_connect_407`, `retry_http_407_if_authorized`), `include/litebird/net/ResourceLoader.hpp`, `tests/suites/434-proxy-authorization.cpp`, `tests/suites/492-http-websocket-proxy-routing.cpp`, `tests/suites/729-origin-auth-prompt-callback.cpp`, `tools/security/verify_https.py`, `tests/test_suite.cpp`
+`src/net/ResourceLoader.cpp` (`g_proxy_auth_store`, `auth_proxy_authorization_for`, `http_proxy_for`, `resolve_proxy_connect_407`, `retry_http_407_if_authorized`), `include/litebird/net/ResourceLoader.hpp`, `tests/suites/434-proxy-authorization.cpp`, `tests/suites/492-http-websocket-proxy-routing.cpp`, `tests/suites/729-origin-auth-prompt-callback.cpp`, `tests/suites/760-proxy-auth-prompt-callback.cpp`, `tools/security/verify_https.py`, `tests/test_suite.cpp`
 
 ## Described in
 
-`docs/phases/113-http-authentication-challenges.md`, `docs/phases/115-the-rest-of-http-authentications-challenge.md`, `docs/phases/162-digest-stale-retries.md`, `docs/phases/434-proxy-authorization.md`, `docs/phases/492-http-https-websocket-proxy-routing-and-digest-407.md`, `docs/phases/729-origin-auth-prompt-callback.md`, `docs/findings/117-a-401-was-just-a-failed-load.md`, `docs/findings/120-a-published-vector-can-be-wrong.md`, `docs/findings/167-stale-digest-nonce-is-not-a-refusal.md`, `docs/findings/492-http-https-websocket-proxy-routing-and-digest-407.md`, `docs/findings/729-origin-auth-prompt-callback.md`
+`docs/phases/113-http-authentication-challenges.md`, `docs/phases/115-the-rest-of-http-authentications-challenge.md`, `docs/phases/162-digest-stale-retries.md`, `docs/phases/434-proxy-authorization.md`, `docs/phases/492-http-https-websocket-proxy-routing-and-digest-407.md`, `docs/phases/729-origin-auth-prompt-callback.md`, `docs/phases/760-proxy-auth-prompt-callback.md`, `docs/findings/117-a-401-was-just-a-failed-load.md`, `docs/findings/120-a-published-vector-can-be-wrong.md`, `docs/findings/167-stale-digest-nonce-is-not-a-refusal.md`, `docs/findings/492-http-https-websocket-proxy-routing-and-digest-407.md`, `docs/findings/729-origin-auth-prompt-callback.md`, `docs/findings/760-proxy-407-had-no-embedder-prompt.md`
 
 ## Note
 

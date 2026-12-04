@@ -411,8 +411,12 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
                                  "text-decoration-color"}) {
             rules[name] = {ValueKind::Color, {}};
         }
+        // A column rule's width takes the same three keywords and the same
+        // lengths as the other two (Phase 790): jsdom 31 and Chromium 158 both
+        // refuse a negative length and a percentage for it, as they do for an
+        // outline, where this engine kept whatever was written.
         for (const char* name : {"border-top-width", "border-right-width", "border-bottom-width",
-                                 "border-left-width", "outline-width"}) {
+                                 "border-left-width", "outline-width", "column-rule-width"}) {
             rules[name] = {ValueKind::BorderWidth, {}};
         }
         for (const char* name : {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"}) {
@@ -4897,25 +4901,25 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     double px = 0;
     const bool is_length = length_px(realm, from, text, px, &block);
     if (name.size() > 6 && name.compare(name.size() - 6, 6, "-width") == 0) {
-        // A border or a column rule that is not drawn has no width, whatever
-        // was declared for it: that is CSS Backgrounds 3 §4.1 and CSS
-        // Multi-column 1 §4, and what both references answer for a border.
-        // One that is drawn has a whole number of pixels, and not less than
-        // one.
+        // A border that is not drawn has no width, whatever was declared for
+        // it: that is CSS Backgrounds 3 §4.1, and what both references answer
+        // for a border. One that is drawn has a whole number of pixels, and
+        // not less than one.
         //
-        // An outline is the exception, and it is the one Phase 781 changed.
-        // CSS UI 4 §2.1's computed-value line says `0` when the outline style
-        // is `none`, and this engine used to say that; but jsdom 31 and
-        // Chromium 158 both answer `7px` for `outline-width: 7px` with no
-        // style at all, and `0px` for `border-top-width: 7px` with no style.
-        // The selector differential's oracle is what ships, not the spec text,
-        // so the outline's width is not zeroed here. The rounding below is
-        // still the outline's: 7.4px reads `7px` here and in both references,
-        // and 0.4px reads `1px`.
+        // An outline and a column rule are the exceptions. CSS UI 4 §2.1 and
+        // CSS Multi-column 1 §4 both say `0` when the style is `none`, and
+        // this engine said that for both until Phase 781 (the outline) and
+        // Phase 790 (the column rule); but jsdom 31 and Chromium 158 answer
+        // `7px` for `outline-width: 7px` and for `column-rule-width: 7px`
+        // with no style at all, and `0px` for `border-top-width: 7px` with no
+        // style. The selector differential's oracle is what ships, not the
+        // spec text, so neither width is zeroed here. The rounding below is
+        // still theirs: 7.4px reads `7px` here and in both references, and
+        // 0.4px reads `1px`.
         const std::string style_name = name.substr(0, name.size() - 5) + "style";
-        // Whether the style decides the width: for a border and a column
-        // rule it does, for an outline it does not (see above).
-        const bool drawn_decides = name != "outline-width";
+        // Whether the style decides the width: for a border it does, for an
+        // outline and a column rule it does not (see above).
+        const bool drawn_decides = name != "outline-width" && name != "column-rule-width";
         if (*initial_value(style_name)) {
             std::string style;
             const Found found = declared_in(block, style_name, style);

@@ -37,6 +37,8 @@ Reproduces: `flex-grow-weighted`, `flex-grow-shrink` (4 boxes each).
 and must keep agreeing; `make wpt` runs `css-flexbox`, and
 `make render-conformance` has the flex pages from Phase 122.
 
+**Phase 761** ([phase](../phases/761-flex-growth-freezes-at-maximum.md), [finding](../findings/761-flex-growth-passed-the-maximum.md)) handles the post-growth `max-width` clamp and redistribution for row flex lines, and respects grow-factor sums below one. The new 22-box reference page agrees with Chromium. Column sizing, shrink-side maximum violations, percentage bases and descendant re-layout remain open.
+
 ## 2. `grid-auto-rows` never reaches the implicit rows
 
 **Done in Phase 712** ([`docs/phases/712-grid-auto-rows-reach-the-implicit-rows.md`](docs/phases/712-grid-auto-rows-reach-the-implicit-rows.md), finding 712): the implicit rows take `grid-auto-rows`, cycled over them, and `grid-auto-flow` now disagrees on one box (`#e`, section 3). What is still open is listed in that phase.
@@ -48,9 +50,9 @@ implicit rows leaves the container 6px tall — the gap alone — and its items 
 high. Explicit tracks are already right, which is why no test noticed.
 `grid-auto-flow` (6 boxes) reproduces it, and `make wpt` runs `css-grid`.
 
-## 3. A grid item that spans tracks is given the first track alone — fixed in Phase 723, and Phase 739 takes two of its open items
+## 3. A grid item that spans tracks is given the first track alone — fixed in Phase 723; Phases 739 and 758 take its open items
 
-**Done in Phase 723** ([`docs/phases/723-grid-span-takes-its-tracks.md`](docs/phases/723-grid-span-takes-its-tracks.md), finding 723): `grid-column` and `grid-row` (and their longhands) are applied, a `span N` on the end side counts its tracks, and auto placement skips the cells that items placed before it hold. `grid-tracks` and `grid-auto-flow` now record 0 disagreements. What is still open is listed in that phase. [Phase 739](docs/phases/739-a-span-with-no-start-takes-the-first-free-tracks.md) (finding 739) takes two of what Phase 723 left open: a `span N` with no start line takes the first free run of tracks, and a span on the end side is kept as its own count, so the order of the longhands does not matter. Named lines, implicit columns, and explicit rows that no item reaches remain open, as Phase 739 lists.
+**Done in Phase 723** ([`docs/phases/723-grid-span-takes-its-tracks.md`](docs/phases/723-grid-span-takes-its-tracks.md), finding 723): `grid-column` and `grid-row` (and their longhands) are applied, a `span N` on the end side counts its tracks, and auto placement skips the cells that items placed before it hold. `grid-tracks` and `grid-auto-flow` now record 0 disagreements. What is still open is listed in that phase. [Phase 739](docs/phases/739-a-span-with-no-start-takes-the-first-free-tracks.md) (finding 739) takes two of what Phase 723 left open: a `span N` with no start line takes the first free run of tracks, and a span on the end side is kept as its own count, so the order of the longhands does not matter. [Phase 758](docs/phases/758-an-explicit-grid-row-is-part-of-the-height.md) (finding 758) takes the third: an explicit row that no item reaches is part of the grid's height, and an empty grid with explicit rows is that tall too. Named lines and implicit columns remain open, as Phase 739 lists.
 
 `grid-column: 1 / span 2` across `100px 1fr 2fr` with `gap: 8px` was 100px wide
 in the engine and 202.656 in the reference: the span neither summed the tracks it

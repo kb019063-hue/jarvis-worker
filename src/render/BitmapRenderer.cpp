@@ -290,6 +290,43 @@ static SnappedEdges snap_edges(const Rect& r) {
             static_cast<int>(std::lround(r.y + r.height))};
 }
 
+/// Distance from a point to the centre line of a sine wave of amplitude
+/// `amplitude` and period `period`, centred on `y` with a crest at `x`.
+///
+/// The point is taken in the wave's own terms -- `v` is how far it lies from
+/// the centre line, counted in amplitudes -- and the nearest crest is where
+/// `sin(k*du)` reaches 1. Three crests are tried, the one nearest the point
+/// and its neighbours, since a point between two crests is nearest to one of
+/// those and a crest outside that window is farther than one inside it. Each
+/// crest is refined by sampling either side of it: a wave's amplitude is at
+/// most half a stroke, so the curve never turns sharply, and a fiftieth of a
+/// pixel is finer than the ink can resolve.
+///
+/// The sampling has to be per-crest. An earlier version fixed the crest from
+/// the point's own column and sampled only around that one, which is right
+/// only where the point is nearly under the crest and wrong by a whole
+/// amplitude at the trough -- the line came out flat (Phase 748).
+static float wave_centerline_distance(float px, float py, float x, float y, float amplitude,
+                                      float period) {
+    if (!(period > 0.0f) || !(amplitude > 0.0f)) return std::abs(py - y);
+    constexpr float two_pi = 6.2831853f;
+    constexpr float quarter_pi = 1.5707963f;
+    const float k = two_pi / period;
+    const float u = px - x;
+    const float v = (py - y) / amplitude;
+    const float nearest_crest = (k * u - quarter_pi) / two_pi;
+    float best = 1e30f;
+    for (int i = -1; i <= 1; ++i) {
+        const float u0 = (quarter_pi + two_pi * (nearest_crest + static_cast<float>(i))) / k;
+        for (int j = -20; j <= 20; ++j) {
+            const float du = u0 + static_cast<float>(j) * 0.02f;
+            const float dy = amplitude * (std::sin(k * du) - v);
+            best = std::min(best, (du - u) * (du - u) + dy * dy);
+        }
+    }
+    return std::sqrt(best);
+}
+
 static float rounded_box_sdf(float px, float py, float x, float y, float w, float h, float r) {
     float cx = x + w / 2.0f;
     float cy = y + h / 2.0f;
@@ -450,6 +487,41 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                         c.a = static_cast<uint8_t>(c.a * shadow_alpha * 0.6f);
                         set_pixel(x, y, c);
                     }
+                }
+            }
+        } else if constexpr (std::is_same_v<T, DrawWaveCommand>) {
+            // The wave is geometry, not a list of rectangles: coverage from the
+            // distance to the stroked sine, one pixel at a time, as the shadow
+            // above does with a rounded box.
+            const auto m = current_transform();
+            const auto top_left = m.map_point(arg.x, arg.y);
+            const auto bottom_right = m.map_point(arg.x + arg.width, arg.y);
+            const float scale =
+                arg.width > 0.0f ? std::fabs(bottom_right.x - top_left.x) / arg.width : 1.0f;
+            const float half = 0.5f * arg.thickness * std::max(scale, 0.01f);
+            const float amplitude = arg.amplitude * std::max(scale, 0.01f);
+            const float period = arg.period * std::max(scale, 0.01f);
+            const float x0f = std::min(top_left.x, bottom_right.x);
+            const float x1f = std::max(top_left.x, bottom_right.x);
+            const int y_lo = std::clamp(
+                static_cast<int>(std::floor(top_left.y - amplitude - half)), 0, m_height);
+            const int y_hi = std::clamp(
+                static_cast<int>(std::ceil(top_left.y + amplitude + half)), 0, m_height);
+            const int x_lo = std::clamp(static_cast<int>(std::floor(x0f - half)), 0, m_width);
+            const int x_hi = std::clamp(static_cast<int>(std::ceil(x1f + half)), 0, m_width);
+            for (int y = y_lo; y < y_hi; ++y) {
+                for (int x = x_lo; x < x_hi; ++x) {
+                    const float px = static_cast<float>(x) + 0.5f;
+                    const float py = static_cast<float>(y) + 0.5f;
+                    if (px < x0f - half || px > x1f + half) continue;
+                    const float dist =
+                        wave_centerline_distance(px, py, top_left.x, top_left.y, amplitude, period);
+                    // Soft edge one pixel wide, as the rounded box has.
+                    const float cov = std::clamp(half + 0.5f - dist, 0.0f, 1.0f);
+                    if (cov <= 0.0f) continue;
+                    Color c = arg.color;
+                    c.a = static_cast<uint8_t>(static_cast<float>(c.a) * cov);
+                    set_pixel(x, y, c);
                 }
             }
         } else if constexpr (std::is_same_v<T, DrawRectCommand>) {

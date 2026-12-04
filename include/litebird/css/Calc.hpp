@@ -194,42 +194,53 @@ private:
 
     bool factor(CalcNode& out, int depth) {
         if (depth > kMaxDepth) return false;
-        skip();
-        if (m_at >= m_text.size()) return false;
-        if (eat('+')) return factor(out, depth);
-        if (eat('-')) {
-            CalcNode inner;
-            if (!factor(inner, depth)) return false;
-            out = negate(std::move(inner));
-            return true;
+        // Signs are counted in a loop and not recursed into. One stack frame
+        // per sign is a crash a declaration does not earn: `calc(` followed by
+        // two hundred thousand `-` and a length is a value this parser is
+        // asked about, and the length parser's own evaluator reads the signs
+        // in a loop for the same reason. An odd number of `-` negates whatever
+        // follows, which is the whole of what the recursion ever did.
+        bool negated = false;
+        for (;;) {
+            skip();
+            if (m_at >= m_text.size()) return false;
+            if (m_text[m_at] == '+') {
+                ++m_at;
+                continue;
+            }
+            if (m_text[m_at] == '-') {
+                ++m_at;
+                negated = !negated;
+                continue;
+            }
+            break;
         }
         const char c = m_text[m_at];
+        CalcNode value;
         if (c == '(') {
             ++m_at;
-            CalcNode inner;
-            if (!sum(inner, depth + 1)) return false;
+            if (!sum(value, depth + 1)) return false;
             if (!eat(')')) return false;
-            out = std::move(inner);
-            return true;
-        }
-        if (std::isdigit(static_cast<unsigned char>(c)) || c == '.') return number(out);
-        std::string ident;
-        if (!identifier(ident)) return false;
-        if (!eat('(')) return false; // a bare identifier is not a value here
-        CalcNode function;
-        function.kind = CalcNode::Function;
-        function.function = ident;
-        if (!eat(')')) {
-            for (;;) {
-                CalcNode arg;
-                if (!sum(arg, depth + 1)) return false;
-                function.children.push_back(std::move(arg));
-                if (eat(',')) continue;
-                if (!eat(')')) return false;
-                break;
+        } else if (std::isdigit(static_cast<unsigned char>(c)) || c == '.') {
+            if (!number(value)) return false;
+        } else {
+            std::string ident;
+            if (!identifier(ident)) return false;
+            if (!eat('(')) return false; // a bare identifier is not a value here
+            value.kind = CalcNode::Function;
+            value.function = ident;
+            if (!eat(')')) {
+                for (;;) {
+                    CalcNode arg;
+                    if (!sum(arg, depth + 1)) return false;
+                    value.children.push_back(std::move(arg));
+                    if (eat(',')) continue;
+                    if (!eat(')')) return false;
+                    break;
+                }
             }
         }
-        out = std::move(function);
+        out = negated ? negate(std::move(value)) : std::move(value);
         return true;
     }
 

@@ -98,14 +98,6 @@ public:
     static std::string ca_bundle_for_testing();
     static bool is_valid_utf8(std::string_view bytes);
 
-    void set_onopen(JsValue cb);
-    void set_onmessage(JsValue cb);
-    void set_onerror(JsValue cb);
-    void set_onclose(JsValue cb);
-
-    void add_event_listener(const std::string& type, JsValue listener, bool once = false);
-    void remove_event_listener(const std::string& type, const JsValue& listener);
-
     // Testing helper: create in-process loopback WebSocket server
     struct LoopbackServer {
         int listen_fd{-1};

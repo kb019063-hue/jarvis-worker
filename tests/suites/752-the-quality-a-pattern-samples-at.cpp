@@ -1,8 +1,10 @@
 // Phase 752, finding 752: the quality a pattern samples at, and its sheared
-// scale. A pattern's tile is placed in device space and magnified by its own
-// `setTransform` alone; the footprint of one device pixel in tile space — the
-// per-axis length of the inverse's columns — is what decides whether a filter
-// runs and which one. The scale used to be the longer axis of the *CTM's*
+// scale. The footprint of one device pixel in tile space — the per-axis
+// length of the inverse's columns — is what decides whether a filter runs
+// and which one. (When this phase landed the tile was placed in device
+// space and magnified by its own `setTransform` alone; Phase 764 places it
+// by the CTM composed with the `setTransform`, and this suite's CTM cases
+// moved there.) The scale used to be the longer axis of the *CTM's*
 // inverse, inverted besides: a scaled fill bilinear-streaked its 1:1 tiles
 // (the clamp stretched the edge column across every tile), a magnified tile
 // was never filtered at all, `imageSmoothingQuality` selected nothing, and a
@@ -37,11 +39,11 @@ TEST(a_pattern_samples_at_the_quality_its_footprint_asks_for) {
                        "var pg = cc.getContext('2d'); pg.imageSmoothingEnabled = true;";
 
     // ----------------------------------------------------------------
-    // 1. A 1:1 pattern is its own pixels, and a scaled CTM changes
-    //    nothing: the tile is placed in device space, so the fill under
-    //    scale(4, 4) tiles exactly as the identity one does. The old
-    //    CTM-derived scale filtered these 1:1 tiles and the clamp
-    //    streaked the edge column across them.
+    // 1. A 1:1 pattern is its own pixels: the identity fill is exact under
+    //    every quality. The old CTM-derived scale filtered these 1:1 tiles
+    //    and the clamp streaked the edge column across them. What a
+    //    *transformed* CTM does to the tile is Phase 764's — there the tile
+    //    follows the CTM — and is no longer asserted here.
     // ----------------------------------------------------------------
     const std::string identity = fill(js, std::string(base) +
                                      "var pat = pg.createPattern(tile, 'repeat');");
@@ -57,26 +59,6 @@ TEST(a_pattern_samples_at_the_quality_its_footprint_asks_for) {
     if (identity != expected_tile) std::cerr << "identity fill:\n" << identity << "\n";
     assert(identity == expected_tile);
 
-    const std::string scaled = fill(js, std::string(base) +
-                                    "pg.scale(4, 4);"
-                                    "var pat = pg.createPattern(tile, 'repeat');");
-    if (scaled != expected_tile) std::cerr << "scale(4,4) fill:\n" << scaled << "\n";
-    assert(scaled == expected_tile);
-
-    const std::string scaled_medium = fill(js, std::string(base) +
-                                           "pg.imageSmoothingQuality = 'medium';"
-                                           "pg.scale(4, 4);"
-                                           "var pat = pg.createPattern(tile, 'repeat');");
-    assert(scaled_medium == expected_tile);
-
-    // A sheared CTM: the tile is still 1:1 where it lands, whatever the
-    // fill's shape. The old scale read the shear's 1.41 axis norm out of the
-    // CTM's inverse and blurred: at (2, 2) the clamped stencil sat on the
-    // black edge column and answered 0. The rect shears into a parallelogram
-    // whose row y covers device x = 0..y, tiled exactly.
-    const std::string sheared = fill(js, std::string(base) +
-                                     "pg.transform(1, 0, 1, 1, 0, 0);"
-                                     "var pat = pg.createPattern(tile, 'repeat');");
     auto pixel = [](const std::string& canvas, int x, int y) {
         // The nth line, its nth comma-separated value.
         std::size_t line = 0;
@@ -88,13 +70,6 @@ TEST(a_pattern_samples_at_the_quality_its_footprint_asks_for) {
         for (int i = 0; i < x; ++i) at = canvas.find(',', at) + 1;
         return std::atoi(canvas.c_str() + at);
     };
-    std::cerr << "sheared canvas:\n" << sheared << "\n";
-    assert(pixel(sheared, 0, 0) == 255); // covered, tile (0,0) white
-    assert(pixel(sheared, 2, 2) == 255); // was 0 under the blurred scale
-    assert(pixel(sheared, 1, 1) == 255); // covered, tile (1,1) white
-    assert(pixel(sheared, 1, 2) == 0);   // covered, tile (1,0) black
-    assert(pixel(sheared, 4, 5) == 0);   // covered, tile (0,1) black
-    assert(pixel(sheared, 5, 5) == 255);
 
     // ----------------------------------------------------------------
     // 2. A magnified tile is filtered: `setTransform(4, 0, 0, 4, 0, 0)`

@@ -89,8 +89,12 @@ public:
     /// space, read off the inverse of the pattern's own transform per axis; it
     /// decides whether a filter runs at all (a 1:1 tile is its own pixels) and
     /// which one — `low` bilinear, `medium`/`high` a box on a downscale,
-    /// `high` bicubic on an upscale (Phase 752).
-    Color sample_at_device(float x, float y, bool smooth = false,
+    /// `high` bicubic on an upscale (Phase 752). The tile is placed by the
+    /// context's CTM composed with the pattern's own `setTransform` (Phase
+    /// 764), so the caller hands over that composition's inverse and both the
+    /// tile point and the footprint are taken from it.
+    Color sample_at_device(float x, float y, const TransformMatrix2D& inverse_placement,
+                           bool smooth = false,
                            const std::string& quality = "low") const;
     Color sample_at(int px, int py) const;
     /// The tile's colour at a **tile-space** point, taken bilinearly from the

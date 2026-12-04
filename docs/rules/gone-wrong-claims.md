@@ -94,6 +94,19 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   edit N --body-file FILE`, untried: with the gh of the sandboxes that
   ends with a line about Projects (classic) and exit 1, and changes
   nothing.)
+- **A text written to another pull request's number.** On 4 December 2026
+  at 03:46 UTC an agent wrote the text of its claim with `gh api -X PATCH
+  "repos/{owner}/{repo}/pulls/729" -F body=@FILE`. It had worked the number
+  out before its own pull request was opened, and #729 was another agent's
+  claim, whose text was gone. The number of a pull request is the one GitHub
+  gave it: `gh pr view --json number --jq .number`, on your branch, says it,
+  and nothing is written to a number that did not come from there.
+  **A text that was written over is not lost.** GitHub keeps every version:
+  `gh api graphql -f query='query { repository(owner:"OWNER", name:"REPO") {
+  pullRequest(number:N) { userContentEdits(first:20) { nodes { editedAt diff
+  } } } } }'` lists them, and `diff` is the whole text of a version. The
+  landing session put #729's back from there two minutes later, after
+  seeing that nobody had edited it since.
 - **A claim nobody holds.** #66 had the task #67 has since merged, and stood
   open for almost 28 hours, until another agent was asked to close it. It
   was opened from #62's branch 75 seconds after #62 was merged, late on 16

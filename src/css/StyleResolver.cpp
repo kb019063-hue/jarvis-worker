@@ -1228,7 +1228,15 @@ static bool match_attr_operator(const std::shared_ptr<Element>& element, const A
     if (am.op.empty()) return true;
     std::string found = element->get_attribute(am.name);
     std::string wanted = am.value;
-    if (am.ignore_case) {
+    // Phase 735: HTML 4.16.2 folds the *values* of its own list of attribute
+    // names on an HTML element in an HTML document — `lang` and `type` among
+    // them — whatever the `i` flag asks, and the `s` flag folds none of them.
+    // The rule is the script matcher's, asked from the same function: the two
+    // matchers were missing it in the same way, and Phase 733's differential
+    // graded both omissions.
+    std::string name_lower(am.name);
+    for (char& c : name_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (attribute_value_folds(*element, name_lower, am.ignore_case, am.case_sensitive)) {
         for (char& c : found) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         for (char& c : wanted) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
@@ -1450,6 +1458,33 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                         }
                     }
                 }
+            } else if (name == "lang") {
+                // Selectors 4 `:lang()` (Phase 735): the element's content
+                // language — the nearest `lang` on the element or an ancestor,
+                // in an HTML document — against the one language range of the
+                // argument. The range is read per match the way an uncompiled
+                // `:not()` argument is; the language lookup and the range rule
+                // are the script matcher's, from the same functions, so the
+                // two paths cannot disagree about what a language is. An
+                // argument that is not one bare range — a list, a quote, a
+                // wildcard, anything Chrome 158 and nwsapi both reject —
+                // matches nothing, the way an invalid selector styles nothing
+                // here.
+                std::string lang;
+                bool matched = false;
+                if (element_language(*element, lang)) {
+                    std::size_t b = 0, e = arg.size();
+                    while (b < e && css_is_space(arg[b])) ++b;
+                    while (e > b && css_is_space(arg[e - 1])) --e;
+                    std::string range(arg, b, e - b);
+                    bool ok = !range.empty();
+                    for (char& c : range) {
+                        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        ok = ok && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-');
+                    }
+                    matched = ok && language_range_matches(range, lang);
+                }
+                if (!matched) return false;
             } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
                 return false;
             }

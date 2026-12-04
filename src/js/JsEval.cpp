@@ -29,6 +29,13 @@ namespace {
 
 const std::vector<const std::string*> kNoLabels;
 
+/// The "is not a function" refusal, out of `eval_call`: the message's string
+/// temporaries enlarge the frame every ordinary call level pays for, and the
+/// refusal runs only when a script called something that was not one.
+[[noreturn]] void throw_not_a_function(const std::string* callee_name) {
+    js_throw_type_error((callee_name ? *callee_name : std::string("expression")) + " is not a function");
+}
+
 // A computed read evaluates its key expression first, then requires a
 // coercible base, and only then performs ToPropertyKey. In particular, an
 // object key's conversion can run arbitrary script and must not run when the
@@ -1208,64 +1215,12 @@ JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>
             env->define("this", js_to_object(this_val)); // sloppy mode: a primitive receiver is wrapped
         }
         if (node->uses_arguments) {
-            JsValue arguments = JsValue::make_array(args);
-            arguments.object_val->klass = ObjectClass::Arguments;
-            // §10.4.4: an arguments object's [[Prototype]] is
-            // %Object.prototype%, not %Array.prototype% — it is an ordinary
-            // object that happens to have index properties and a `length`,
-            // not an Array exotic object. `make_array` installed
-            // Array.prototype, so `Object.getPrototypeOf(arguments)` was
-            // wrong and every inherited name came out of the wrong place:
-            // `arguments.push` was a function, `Array.isArray(arguments)` was
-            // refused only by the class check above, and the `#<Array>` in a
-            // delete refusal's message where V8 says `#<Object>` (Phase 123's
-            // row, finding 286).
-            //
-            // §10.4.4.7 gives the object its own `@@iterator` — *the same
-            // function object* as %Array.prototype.values% — because it no
-            // longer inherits one. Without it `[...arguments]`, `for…of` over
-            // `arguments` and `yield* arguments` all stop working, which is
-            // what 75 test262 cases said when the prototype alone was changed.
-            JsObject* object_proto = JsIntrinsics::get().object_proto;
-            JsObject* array_proto = JsIntrinsics::get().array_proto;
-            arguments.object_val->prototype = object_proto;
-            if (array_proto != nullptr) {
-                for (const char* key : {"@@iterator", "Symbol.iterator"}) {
-                    const auto found = array_proto->properties.find(key);
-                    if (found == array_proto->properties.end()) continue;
-                    arguments.define_property(key, found->second, PropertyMap::Writable | PropertyMap::Configurable);
-                }
-            }
-            // §10.4.4.6: an own `callee` holding the function being run. It is
-            // writable and configurable and does not enumerate, and in strict
-            // code the object does not have it at all — which the `else` below
-            // leaves alone, so `arguments.callee` there is `undefined` because
-            // nothing has the name, not because it was set to undefined.
-            //
-            // §10.4.4.2's mapping comes with it, for the sloppy case only: a
-            // strict function's parameters and its `arguments` are separate
-            // from the first line. It needs simple parameters (an identifier
-            // each) because §10.4.4 says so, and a function value to name.
-            if (!node->is_strict) {
-                if (callee.is_function()) {
-                    auto& callee_entry = arguments.object_val->properties.entry("callee");
-                    callee_entry.second = callee;
-                    callee_entry.flags = PropertyMap::Writable | PropertyMap::Configurable;
-                }
-                if (node->simple_params && !node->is_arrow && !node->is_method && !node->is_generator &&
-                    !node->is_async) {
-                    std::vector<std::string> parameter_names;
-                    parameter_names.reserve(node->params.size());
-                    for (const auto& param : node->params) {
-                        parameter_names.push_back(param.target && param.target->kind == Pattern::Kind::Identifier
-                                                      ? param.target->name
-                                                      : std::string());
-                    }
-                    arguments.object_val->exotic =
-                        std::make_shared<MappedArguments>(env, std::move(parameter_names));
-                }
-            }
-            env->define("arguments", arguments);
+            // Out of `invoke_function` itself: the block carried the
+            // mapped-arguments vector and the parameter-name copy that only a
+            // function which reads `arguments` needs, and every ordinary call
+            // level paid for their locals all the same (Phase 728's precedent
+            // on `eval_call`'s `super.m()` arm).
+            env->define("arguments", make_arguments_object(*node, callee, args, env));
         }
         if (node->is_class_constructor || node->uses_new_target) {
             env->define("%fn", callee);
@@ -1364,6 +1319,72 @@ JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>
         }
     }
     return result;
+}
+
+/// The §10.4.4 `arguments` object, out of `invoke_function` so the frame
+/// every ordinary call level pays for stays small: its own locals (the
+/// parameter-name vector, the exotic's shared pointer) belong to the functions
+/// that read `arguments` and to no other call.
+JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsValue& callee,
+                                             const std::vector<JsValue>& args, const EnvPtr& env) {
+    JsValue arguments = JsValue::make_array(args);
+    arguments.object_val->klass = ObjectClass::Arguments;
+    // §10.4.4: an arguments object's [[Prototype]] is
+    // %Object.prototype%, not %Array.prototype% — it is an ordinary
+    // object that happens to have index properties and a `length`,
+    // not an Array exotic object. `make_array` installed
+    // Array.prototype, so `Object.getPrototypeOf(arguments)` was
+    // wrong and every inherited name came out of the wrong place:
+    // `arguments.push` was a function, `Array.isArray(arguments)` was
+    // refused only by the class check above, and the `#<Array>` in a
+    // delete refusal's message where V8 says `#<Object>` (Phase 123's
+    // row, finding 286).
+    //
+    // §10.4.4.7 gives the object its own `@@iterator` — *the same
+    // function object* as %Array.prototype.values% — because it no
+    // longer inherits one. Without it `[...arguments]`, `for…of` over
+    // `arguments` and `yield* arguments` all stop working, which is
+    // what 75 test262 cases said when the prototype alone was changed.
+    JsObject* object_proto = JsIntrinsics::get().object_proto;
+    JsObject* array_proto = JsIntrinsics::get().array_proto;
+    arguments.object_val->prototype = object_proto;
+    if (array_proto != nullptr) {
+        for (const char* key : {"@@iterator", "Symbol.iterator"}) {
+            const auto found = array_proto->properties.find(key);
+            if (found == array_proto->properties.end()) continue;
+            arguments.define_property(key, found->second, PropertyMap::Writable | PropertyMap::Configurable);
+        }
+    }
+    // §10.4.4.6: an own `callee` holding the function being run. It is
+    // writable and configurable and does not enumerate, and in strict
+    // code the object does not have it at all — which the `else` below
+    // leaves alone, so `arguments.callee` there is `undefined` because
+    // nothing has the name, not because it was set to undefined.
+    //
+    // §10.4.4.2's mapping comes with it, for the sloppy case only: a
+    // strict function's parameters and its `arguments` are separate
+    // from the first line. It needs simple parameters (an identifier
+    // each) because §10.4.4 says so, and a function value to name.
+    if (!node.is_strict) {
+        if (callee.is_function()) {
+            auto& callee_entry = arguments.object_val->properties.entry("callee");
+            callee_entry.second = callee;
+            callee_entry.flags = PropertyMap::Writable | PropertyMap::Configurable;
+        }
+        if (node.simple_params && !node.is_arrow && !node.is_method && !node.is_generator &&
+            !node.is_async) {
+            std::vector<std::string> parameter_names;
+            parameter_names.reserve(node.params.size());
+            for (const auto& param : node.params) {
+                parameter_names.push_back(param.target && param.target->kind == Pattern::Kind::Identifier
+                                              ? param.target->name
+                                              : std::string());
+            }
+            arguments.object_val->exotic =
+                std::make_shared<MappedArguments>(env, std::move(parameter_names));
+        }
+    }
+    return arguments;
 }
 
 JsValue JsInterpreter::run_function_body(const FunctionNode& node, const EnvPtr& env) {
@@ -3959,13 +3980,12 @@ JsValue JsInterpreter::eval_binary_chain(const BinaryExpr* expr, const EnvPtr& e
     return acc;
 }
 
-JsValue JsInterpreter::eval_binary(const BinaryExpr* expr, const EnvPtr& env) {
-    // Short chains recurse (no allocation); long ones are walked in a loop.
-    if (expr->left_chain >= 8) return eval_binary_chain(expr, env);
-    return combine_binary(expr, evaluate(expr->left.get(), env), env);
-}
-
 /// Finishes one binary operator whose left operand is already evaluated.
+/// `evaluate`'s Binary arm tail-calls this after evaluating the left operand,
+/// so one operator on a recursion level costs one native frame; it used to go
+/// through `eval_binary`, whose own frame every level nested once more
+/// (docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md, the fold
+/// Phase 728 gave `eval_call`'s `super.m()` arm the shape of).
 JsValue JsInterpreter::combine_binary(const BinaryExpr* expr, JsValue left, const EnvPtr& env) {
     // Short-circuit operators evaluate their right side only when needed and
     // yield an operand, not a boolean.
@@ -4238,6 +4258,21 @@ void JsInterpreter::eval_super_member_callee(const SuperMemberExpr* super_member
     fn = get_with_receiver(base.property_cell(), computed_name, this_val);
 }
 
+JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr& env) {
+    // §13.3.12 step 6 runs ToString on the specifier first and throws
+    // its error at the call site; step 7 hands the result to the host,
+    // which answers a Promise. This engine has no module loader, so
+    // what the host answers is a rejection -- but the rejection still
+    // has to arrive as a promise, not as a throw, and the specifier is
+    // still coerced, which is the order a page can observe.
+    JsValue specifier = evaluate(expr->specifier.get(), env);
+    const std::string text = js_to_string(specifier);
+    JsValue error = js_make_error(JsErrorKind::TypeError,
+                                  "'import()' is not available: this engine does not load modules (asked for '" +
+                                      text + "')");
+    return Promise::make_rejected(error);
+}
+
 JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
     const Expr* callee = expr->callee.get();
     JsValue this_val;
@@ -4312,9 +4347,7 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
     }
 
     std::vector<JsValue> args = eval_arguments(expr->args, env);
-    if (!fn.is_function()) {
-        js_throw_type_error((callee_name ? *callee_name : std::string("expression")) + " is not a function");
-    }
+    if (!fn.is_function()) throw_not_a_function(callee_name);
     // Whether `eval` is the direct one is decided here, not inside it: the
     // standard asks whether the callee reference is the identifier `eval`,
     // bound to the function the realm installed, and that is exactly a callee
@@ -4901,8 +4934,15 @@ JsValue JsInterpreter::evaluate(const Expr* expr, const EnvPtr& env) {
             return lookup_identifier(id->name, env);
         }
 
-        case NodeKind::Binary:
-            return eval_binary(static_cast<const BinaryExpr*>(expr), env);
+        case NodeKind::Binary: {
+            // Short chains recurse (no allocation); long ones are walked in a
+            // loop. The check lives in the arm so the short path is one tail
+            // call into `combine_binary` — the fold that `eval_binary`'s
+            // pass-through frame used to stand in the way of.
+            auto* binary = static_cast<const BinaryExpr*>(expr);
+            if (binary->left_chain >= 8) return eval_binary_chain(binary, env);
+            return combine_binary(binary, evaluate(binary->left.get(), env), env);
+        }
 
         case NodeKind::Unary:
             return eval_unary(static_cast<const UnaryExpr*>(expr), env);
@@ -4944,20 +4984,8 @@ JsValue JsInterpreter::evaluate(const Expr* expr, const EnvPtr& env) {
         case NodeKind::New:
             return eval_new(static_cast<const NewExpr*>(expr), env);
 
-        case NodeKind::ImportCall: {
-            // §13.3.12 step 6 runs ToString on the specifier first and throws
-            // its error at the call site; step 7 hands the result to the host,
-            // which answers a Promise. This engine has no module loader, so
-            // what the host answers is a rejection -- but the rejection still
-            // has to arrive as a promise, not as a throw, and the specifier is
-            // still coerced, which is the order a page can observe.
-            JsValue specifier = evaluate(static_cast<const ImportCallExpr*>(expr)->specifier.get(), env);
-            const std::string text = js_to_string(specifier);
-            JsValue error = js_make_error(JsErrorKind::TypeError,
-                                          "'import()' is not available: this engine does not load modules (asked for '" +
-                                              text + "')");
-            return Promise::make_rejected(error);
-        }
+        case NodeKind::ImportCall:
+            return eval_import_call(static_cast<const ImportCallExpr*>(expr), env);
 
         case NodeKind::ObjectLiteral:
             return eval_object_literal(static_cast<const ObjectLiteralExpr*>(expr), env);

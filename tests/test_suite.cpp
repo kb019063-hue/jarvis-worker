@@ -10945,10 +10945,10 @@ TEST(page_scripts_run_by_the_rules_of_a_page_load) {
         "</body>");
     assert(js.eval("log.join()").to_string() ==
            "first:first:loading:1:null:null:T,any case, spaces around,language,empty type,sees:early:null:11,"
-           "inserted,inserter:SCRIPT:added,state:interactive");
+           "inserted,inserter:SCRIPT:added,state:interactive,module");
     assert(js.eval("document.readyState").to_string() == "interactive");
     js.notify_document_loaded();
-    assert(js.eval("log.slice(8).join()").to_string() == "DOMContentLoaded:null,state:complete,load");
+    assert(js.eval("log.slice(9).join()").to_string() == "DOMContentLoaded:null,state:complete,load");
 
     // A script may take apart the tree the parser is working in. The parser
     // goes on inserting into the elements it has open, wherever they are

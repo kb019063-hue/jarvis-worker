@@ -32721,7 +32721,23 @@ TEST(automatic_gc_reclaims_churn_without_calling_gc) {
         // Automatic GC must have fired multiple times and kept the live heap
         // bounded far below the 60,000+ objects allocated in the loop.
         assert(auto_after_interp > auto_before);
-        assert(alive_without_manual_gc < base_alive + 2 * Heap::kDefaultAutoGcMinThreshold);
+        // The bound is the alive the heap sizes a threshold at, not the floor
+        // alone: a collection sizes the next threshold at max(min_threshold,
+        // the alive it saw) (Heap.cpp, reset_auto_gc_after_collect_locked), so
+        // when the suites before this one leave more than min_threshold
+        // standing on the main agent -- every TestPage and every worker leaves
+        // some, and the count grows with the suite files -- one generation
+        // between two collections is that alive, and the fixed
+        // base + 2 * min_threshold this used to assert was a generation the
+        // heap could not have kept, however well it collected. The bound is
+        // base + twice the larger of the floor and the standing cells: the old
+        // number while standing cells stay under min_threshold, base + 2 *
+        // base once they pass it. What the assertion says is what it always
+        // said: the live heap does not grow with the 40000 iterations -- only
+        // the standing cells and one generation.
+        const size_t auto_gc_generation =
+            std::max(static_cast<size_t>(Heap::kDefaultAutoGcMinThreshold), base_alive);
+        assert(alive_without_manual_gc < base_alive + 2 * auto_gc_generation);
 
         // Bytecode VM safe point: allocate >10,000 objects in a VM loop without
         // calling gc() and verify automatic collection fires there as well.

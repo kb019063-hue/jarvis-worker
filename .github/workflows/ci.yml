@@ -1520,9 +1520,9 @@ jobs:
       - name: Build
         run: make -j"$(nproc)"
       - name: The comparison is made to fail before it is trusted
-        # Ten judgements about answers this job made up, whose right answers are
-        # known without asking the engine: agreement reads as agreement, one id
-        # added to one of the three answers is a failure named by its question,
+        # Fourteen judgements about answers this job made up, whose right answers
+        # are known without asking the engine: agreement reads as agreement, one
+        # id added to one of the four answers is a failure named by its question,
         # a difference between the two references is not a verdict, a silence is
         # not a pass, an ANSI-painted answer equals a plain one, a selector the
         # engine never answered is a failure, a tree the engines disagree about
@@ -1533,19 +1533,25 @@ jobs:
         # agreement.
         run: python3 tools/selectors/diff_selectors.py --binary build/litebird --self-test
       - name: Every selector, asked in three implementations
-        # 400 generated trees and 3,160 selectors, run as the same program in
-        # Litebird, in jsdom's nwsapi and in Blink; a selector is graded only
-        # where the two references agree, and tests/selectors/ledger.txt holds
-        # the answers this engine gives that both of them do not. No expectation
-        # is recorded anywhere, so there is nothing to re-record when a change
-        # is made: the ledger may only fall.
+        # 400 generated trees and 3,160 selectors — 12,640 answers, four per
+        # selector — run as the same program in Litebird, in jsdom's nwsapi and in
+        # Blink; a selector is graded only where the two references agree, and
+        # tests/selectors/ledger.txt holds the answers this engine gives that both
+        # of them do not. No expectation is recorded anywhere, so there is nothing
+        # to re-record when a change is made: the ledger may only fall. The fourth
+        # column asks what the cascade marks with the same selector, which is the
+        # engine's second implementation of it.
         run: make diff-selectors
-      - name: The perturbed-tree control
+      - name: The perturbed-page control
         # The end-to-end half of "this can fail": the engine is given a page with
-        # one class renamed and the references the page as written, and every
-        # difference that produces must reach the failure list. It costs a few
-        # seconds and it is the only step here that proves the harness would
-        # notice an engine that started disagreeing tomorrow.
+        # one class renamed *and* one marker rule retargeted at a class the tree
+        # has no element carrying, and the references get the page as written.
+        # Every difference that produces must reach the failure list, and the ones
+        # the retargeted rule causes must arrive in the cascade column and be
+        # named there — that half is also required of the reference-free drift
+        # check, so a harness that lost both witnesses cannot pass this step.
+        # It costs a few seconds and it is the only step here that proves the
+        # harness would notice an engine that started disagreeing tomorrow.
         run: python3 tools/selectors/diff_selectors.py --binary build/litebird --mutation --no-self-test
       - name: What failed, as annotations
         # As in the first of these jobs.

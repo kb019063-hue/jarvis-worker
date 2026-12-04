@@ -2,17 +2,29 @@
 """Cases for the selector differential: a tree, a grammar, and one program.
 
 Nothing here is an expectation. Each case is an HTML tree, a list of selectors
-drawn from the Selectors 4 grammar, and one program that asks three questions of
+drawn from the Selectors 4 grammar, and one program that asks four questions of
 each selector — which elements `document.querySelectorAll` returns, which of the
-elements answer true to `matches()`, and what `closest()` finds from each. The
-program is the *same text* in every engine, so the answer is whatever a correct
-implementation gives, and the only judgement in the oracle is "do they agree".
+elements answer true to `matches()`, what `closest()` finds from each, and which
+elements the *cascade* marks with it. The fourth question is asked because this
+engine has two selector implementations: `SelectorList::matches` for scripts and
+`StyleResolver::match_selector_impl` for the cascade, which share only a
+specificity call and the `:not()`/`:is()`/`:has()` argument match. The program is
+the *same text* in every engine, so an answer is whatever a correct implementation
+gives, and the only judgement in the oracle is "do they agree".
+
+The cascade is asked without asking it to say anything: each selector gets a rule
+that sets one property no other rule of this case touches, and the program reads
+that property back. One property per selector, so no two rules compete for an
+element and the answer for each selector is separately visible; and a `*` rule
+that zeroes the whole pool first, so an element that nothing marked reads `0px`
+rather than inheriting a mark from its parent. `MARKER_POOL` says how the
+properties were chosen.
 That is the shape of `make diff-strings` and `make diff-xml` applied to the
 selector engine: no recorded output, no fixture to tune, nothing to re-record
 when a behaviour changes, and no way to pass by agreeing with a guess.
 
 The trees are made of tags whose parsing is not in question — `div`, `span`,
-`section`, `ul`, `li`, `em`, `a`, each explicitly closed, nothing that a parser
+`section`, `em`, `a`, each explicitly closed, nothing that a parser
 may complete, imply or reparent — because a differential of *selectors* must not
 be a differential of *parsers* wearing a hat. `diff_selectors.py` asserts the
 document order of ids agrees across the engines before it compares a single
@@ -78,6 +90,39 @@ PSEUDO_SIMPLE = (":first-child", ":last-child", ":only-child", ":empty", ":root"
 
 COMBINATORS = (" ", " > ", " + ", " ~ ")
 
+# One property per selector, for the cascade question. These are the properties
+# that read back exactly as written in all three implementations (`0px` where the
+# `*` rule left them alone and `7px` where a rule set them), that are not
+# inherited, and that the layout does not actualize into something else —
+# `width` and `height` are out because jsdom answers them with the value layout
+# would have used and, having no layout, says `auto`: an element Blink marks and
+# jsdom does not is an instrument disagreement, not a selector finding. The
+# three inherited members of the pool are safe for the same reason the rest are:
+# the `*` rule gives every element its own declaration, so nothing inherits.
+# `width` and `height` were kept only after that was measured, and
+# `outline-width` and the four `border-*-width` were dropped because they read
+# `0px` through a rule that set `7px`: a border width without a border style is
+# no width at all, in this engine and in both references alike. `block-size` and
+# `inline-size` were in and are out for the opposite reason — the two references
+# did not read them the same way, Blink actualizing a logical size to the box it
+# resolved to, which is one case where the *instrument* was the disagreement and
+# no selector was in question at all. That was found by counting the answers the
+# references would not agree on, so it is worth saying plainly: a property the
+# three read differently is not a weaker test, it is a test of nothing, and the
+# pool is what the corpus measured, not what looks inert.
+MARKER_POOL = ("outline-offset", "padding-left", "padding-right", "padding-top",
+               "padding-bottom", "margin-left", "margin-top", "min-width", "max-width",
+               "tab-size", "column-gap", "letter-spacing", "word-spacing")
+MARK = "7px"
+CANARY_CLASS = "canary"
+# The two rules that prove the instrument is reading: one the tree must satisfy,
+# one it must not. They keep properties of their own so that a marker rule for a
+# selector can never be what makes them pass, and they reach the element by class
+# rather than by id, because an id is not unique once the parser has finished.
+CANARY_ON = "text-underline-offset"
+CANARY_OFF = "row-gap"
+CANARY_OK = "pos-ok,neg-ok"
+
 
 def _element(rng: random.Random, depth: int, made: list[str], size: int) -> str:
     """One element and its subtree, written as it is read: opened, filled, closed."""
@@ -100,6 +145,24 @@ def _element(rng: random.Random, depth: int, made: list[str], size: int) -> str:
             parts.append(_element(rng, depth - 1, made, size))
         kids = "".join(parts)
     return f"<{tag}{attrs}>{kids}</{tag}>"
+
+
+def _add_class_to_first_element(body: str, klass: str) -> str:
+    """Put `klass` on the first element of a generated tree, as written.
+
+    Written as surgery on the string rather than threaded through the tree
+    builder, because the canary must not be a thing a selector can reach: the
+    class is not in `CLASSES`, so no generated selector mentions it and no
+    answer in the case changes because it is there.
+    """
+    end = body.index(">")                       # the first start tag's own `>`:
+    # every attribute value this generator writes is quoted and holds no `>`.
+    tag = body[:end + 1]
+    if ' class="' in tag:
+        tag = tag.replace(' class="', f' class="{klass} ', 1)
+    else:
+        tag = tag[:-1] + f' class="{klass}">'
+    return tag + body[end + 1:]
 
 
 def build_tree(rng: random.Random, size: int, index: int) -> tuple[str, list[str]]:
@@ -183,13 +246,35 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
     if not size:
         size = 10 + (index % 4) * 6
     body, ids = build_tree(rng, size, index)
-    html = ("<!DOCTYPE html><html><head><title>selector case</title></head><body>"
-            + body + "</body></html>")
+    # The canary rides on the first element, by class and not by id: `<a>` around
+    # a block child is duplicated by the HTML parser's adoption agency, so an id
+    # written once in the page can be carried by two elements in the document —
+    # see the note on TAGS. `className` is not a selector, so the instrument does
+    # not lean on the thing it is there to make trustworthy.
+    body = _add_class_to_first_element(body, CANARY_CLASS)
     seen: list[str] = []
-    while len(seen) < rng.randint(6, 12):
+    while len(seen) < rng.randint(6, min(12, len(MARKER_POOL))):
         candidate = selector(rng)
         if candidate not in seen and len(candidate) < 90:
             seen.append(candidate)
+    if len(seen) > len(MARKER_POOL):        # one property per selector, no reuse
+        raise ValueError(f"{len(seen)} selectors, {len(MARKER_POOL)} marker properties")
+    # Each selector gets one rule, each rule one property of the pool, and the
+    # canaries two properties none of the rules uses — all of it in one `<style>`,
+    # because a second one opened inside the first is text to a raw-text element,
+    # and the rules it "swallowed" came back as content in the tree. Written one
+    # rule to a line: `diff_selectors.py --mutation` rewrites a line to plant a
+    # cascade-only difference, and a rule it cannot find by name is a control that
+    # fails loud.
+    rules = [f"{sel} {{ {MARKER_POOL[i]}: {MARK} }}" for i, sel in enumerate(seen)]
+    base = "; ".join(f"{prop}: 0px" for prop in MARKER_POOL)
+    base += f"; {CANARY_ON}: 0px; {CANARY_OFF}: 0px"
+    sheet = ("<style>* { " + base + " }\n"
+             + "\n".join(rules)
+             + f"\n.{CANARY_CLASS} {{ {CANARY_ON}: {MARK} }}"
+             + f"\n.{CANARY_CLASS}-missing {{ {CANARY_OFF}: {MARK} }}\n</style>")
+    html = ("<!DOCTYPE html><html><head><title>selector case</title>" + sheet + "</head><body>"
+            + body + "</body></html>")
     lines = [
         "const SELS = " + json.dumps(seen) + ";",
         # The tree, stated before any selector is asked: the same list of ids in
@@ -206,13 +291,32 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
         # comparable across engines where the message is not.
         "function ask(f) { try { return String(f()); } catch (e) {"
         " return 'THREW:' + (e && e.name ? e.name : typeof e); } }",
-        "for (const s of SELS) {",
+        # The instrument, before anything is measured with it: an element the case
+        # marks must read marked, and nothing may read marked where the rule names
+        # an id the tree does not have. A page whose cascade does not run at all —
+        # an engine that never restyled after `<style>` was added, a stylesheet
+        # this case's own text broke — would otherwise answer the fourth question
+        # with `0px` for everything and read as an engine whose cascade matches
+        # nothing. `diff_selectors.py` refuses a case on a failed canary.
+        "const MARK = " + json.dumps(list(MARKER_POOL[:len(seen)])) + ";",
+        "const has = (e, c) => (' ' + e.className + ' ').indexOf(' ' + c + ' ') >= 0;",
+        "OUT('CANARY=' + ask(() => { const hit = every.find(e => has(e, " + json.dumps(CANARY_CLASS) + "));",
+        "  if (!hit) return 'pos-missing-element';",
+        "  const on = getComputedStyle(hit)[" + json.dumps(CANARY_ON) + "] === " + json.dumps(MARK) + ";",
+        "  const leak = every.some(e => getComputedStyle(e)[" + json.dumps(CANARY_OFF)
+        + "] === " + json.dumps(MARK) + ");",
+        "  return (on ? 'pos-ok' : 'pos-miss') + ',' + (leak ? 'neg-leak' : 'neg-ok'); }));",
+        "const STYLED = every.map(e => getComputedStyle(e));",
+        "for (let i = 0; i < SELS.length; i++) {",
+        "  const s = SELS[i];",
+        "  const painted = ask(() => every.filter((e, j) => STYLED[j][MARK[i]] === "
+        + json.dumps(MARK) + ").map(e => e.id).join(','));",
         "  const hits = ask(() => Array.from(document.querySelectorAll(s)).map(e => e.id).join(','));",
         "  const yes = ask(() => every.filter(e => e.matches(s)).map(e => e.id).join(','));",
         "  const near = ask(() => every.map(e => { const c = e.closest(s);"
         " return c ? c.id : '-'; }).join(','));",
         "  OUT(s + ' | hits=' + (hits || '-') + ' | matches=' + (yes || '-')"
-        " + ' | closest=' + (near || '-'));",
+        " + ' | closest=' + (near || '-') + ' | styled=' + (painted || '-'));",
         "}",
     ]
     # `OUT(s)` is the program's only way of saying anything, and each runner

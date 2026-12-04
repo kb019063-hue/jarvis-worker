@@ -641,14 +641,17 @@ def read_ledger(path: Path) -> set[str]:
 def write_ledger(path: Path, keys: list[str], summary: str) -> None:
     """`make diff-selectors-write`, and nothing else, touches this file.
 
-    Cascade drift is not written here even when it is what made the run red. A
+    A pair's line names both of its rules, because a pair is one question and half
+    of it is not an answer. Cascade drift is not written here even when it is what
+    made the run red. A
     ledger line means "this engine answers differently from two that agree", and
     a self-contradiction is not that: there is no third opinion to catch it up
     to, so recording it would only teach the check to tolerate it.
     """
     header = [
         "# The selector answers this engine gives that its two references, agreeing",
-        "# with each other, do not. One `case :: selector` per line. A debt, not a",
+        "# with each other, do not. One `case :: selector` per line, and `case :: A + B`",
+        "# for a pair of rules on one property that share an element. A debt, not a",
         "# scoreboard: it may only fall; a line whose answer has started agreeing",
         "# fails the run until it is deleted, and a disagreement that is not here",
         "# fails as a REGRESSION. `make diff-selectors-write` writes it from a run,",

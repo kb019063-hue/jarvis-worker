@@ -16,12 +16,14 @@
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/JsInterpreter.hpp"
+#include "litebird/js/Promise.hpp"
 #include "litebird/js/Storage.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/js/Worker.hpp"
 
 #include <cstdlib>
 #include <deque>
+#include <optional>
 #include <thread>
 
 namespace litebird {
@@ -2248,11 +2250,108 @@ void set_script_runner(Realm& realm, ScriptRunner runner) {
 
 void reset_module_graph(Realm& realm, JsInterpreter* interpreter) {
     WindowPart& part = realm.part<WindowPart>();
-    if (interpreter) {
-        part.module_graph = std::make_shared<ScriptModuleGraph>(*interpreter);
-    } else {
+    if (!interpreter) {
         part.module_graph.reset();
+        if (auto* existing = static_cast<JsInterpreter*>(find_interpreter_for_realm(realm.id))) {
+            existing->set_dynamic_import_handler(nullptr);
+        }
+        return;
     }
+
+    part.module_graph = std::make_shared<ScriptModuleGraph>(*interpreter);
+    const uint64_t realm_id = realm.id;
+    interpreter->set_dynamic_import_handler(
+        [realm_id](const std::string& specifier,
+                   const JsInterpreter::ScriptOrModuleRecord& referrer) -> JsValue {
+            Realm* r = find_realm(realm_id);
+            if (!r || !r->alive || !r->document) {
+                return Promise::make_rejected(js_make_error(
+                    JsErrorKind::TypeError,
+                    "Failed to dynamically import module: browsing context is detached"));
+            }
+            WindowPart& wp = r->part<WindowPart>();
+            if (!wp.module_graph) {
+                return Promise::make_rejected(js_make_error(
+                    JsErrorKind::TypeError,
+                    "'import()' is not available: scripting is disabled"));
+            }
+
+            ResourceRequestContext ctx;
+            ctx.document_url = r->document->url();
+            if ((ctx.document_url == "about:srcdoc" || ctx.document_url == "about:blank") &&
+                !r->document->inherited_origin_url().empty() && !r->document->has_opaque_origin()) {
+                ctx.document_url = r->document->inherited_origin_url();
+            }
+
+            std::string referrer_base;
+            if (referrer.has_script && !referrer.base_url.empty()) {
+                referrer_base = referrer.base_url;
+                ctx.include_credentials = referrer.include_credentials;
+                ctx.omit_credentials = referrer.omit_credentials;
+            } else {
+                referrer_base = ctx.document_url;
+                Url base;
+                if (document_base_url(*r, *r->document, base)) {
+                    referrer_base = base.href();
+                }
+            }
+            ctx.base_url = referrer_base;
+            ctx.mode = RequestMode::Cors;
+
+            std::string resolved_url;
+            if (!resolve_module_specifier_url(specifier, referrer_base, resolved_url)) {
+                return Promise::make_rejected(js_make_error(
+                    JsErrorKind::TypeError,
+                    "Failed to resolve module specifier '" + specifier +
+                        "': Relative references must start with either \"/\", \"./\", or \"../\"."));
+            }
+
+            auto promise = std::make_shared<PromiseData>();
+            JsValue promise_obj = Promise::create_promise_instance(promise);
+            std::weak_ptr<Document> weak_doc = r->document;
+            std::shared_ptr<ScriptModuleGraph> graph = wp.module_graph;
+            const bool cached = graph->is_cached_record(resolved_url);
+
+            auto job = [realm_id, weak_doc, graph, resolved_url, ctx, promise]() {
+                Realm* active_realm = find_realm(realm_id);
+                if (!active_realm || !active_realm->alive || !active_realm->document) return;
+                auto orig_doc = weak_doc.lock();
+                if (!orig_doc || active_realm->document != orig_doc) return;
+                if (active_realm->part<WindowPart>().module_graph != graph) return;
+
+                JsIntrinsics* prev = &JsIntrinsics::get();
+                if (active_realm->intrinsics) JsIntrinsics::set_current(active_realm->intrinsics);
+                struct RestoreIntrinsics {
+                    JsIntrinsics* p;
+                    ~RestoreIntrinsics() { JsIntrinsics::set_current(p); }
+                } restore_guard{prev};
+
+                JsScriptScope script_scope;
+                auto prev_current = orig_doc->current_script();
+                orig_doc->set_current_script(nullptr);
+                ModuleEvalResult res = graph->import_resolved(resolved_url, ctx);
+                if (active_realm->alive && active_realm->document == orig_doc) {
+                    orig_doc->set_current_script(prev_current);
+                }
+
+                if (res.status == ModuleEvalStatus::Completed) {
+                    Promise::resolve(promise, res.module_namespace);
+                } else if (res.status == ModuleEvalStatus::AbruptCompletion) {
+                    Promise::reject(promise, res.error);
+                } else {
+                    Promise::reject(promise, js_make_error(
+                        JsErrorKind::TypeError,
+                        "Failed to fetch dynamically imported module: " + resolved_url));
+                }
+            };
+
+            if (cached) {
+                EventLoop::default_loop().post_microtask(std::move(job));
+            } else {
+                EventLoop::default_loop().post_task(std::move(job));
+            }
+            return promise_obj;
+        });
 }
 
 namespace {
@@ -2581,7 +2680,16 @@ void run_inserted_script(Realm& realm, Element& script) {
             if (part.run_script && document_of(*r, *script_ref) == r->document) {
                 auto previous = r->document->current_script();
                 r->document->set_current_script(script_ref);
+                std::optional<JsInterpreter::ScriptOrModuleScope> script_scope;
+                if (auto* interp = static_cast<JsInterpreter*>(find_interpreter_for_realm(r->id))) {
+                    script_scope.emplace(
+                        *interp,
+                        JsInterpreter::ScriptOrModuleRecord{
+                            true, !resp.url.empty() ? resp.url : context.base_url,
+                            context.include_credentials, false});
+                }
                 part.run_script(source);
+                script_scope.reset();
                 if (r->alive && r->document) r->document->set_current_script(previous);
             }
             if (r->alive) fire(*r, object, "load");
@@ -2600,7 +2708,26 @@ void run_inserted_script(Realm& realm, Element& script) {
     if (!part.run_script || document_of(realm, script) != realm.document) return;
     auto previous = realm.document->current_script();
     realm.document->set_current_script(shared(script));
+    std::optional<JsInterpreter::ScriptOrModuleScope> inline_scope;
+    if (auto* interp = static_cast<JsInterpreter*>(find_interpreter_for_realm(realm.id))) {
+        std::string inline_base = realm.document->url();
+        if ((inline_base == "about:srcdoc" || inline_base == "about:blank") &&
+            !realm.document->inherited_origin_url().empty() && !realm.document->has_opaque_origin()) {
+            inline_base = realm.document->inherited_origin_url();
+        }
+        Url base;
+        if (document_base_url(realm, *realm.document, base)) {
+            inline_base = base.href();
+        }
+        const bool include_creds =
+            script.has_attribute("crossorigin") &&
+            ascii_lower(strip_ascii_space(script.get_attribute("crossorigin"))) == "use-credentials";
+        inline_scope.emplace(
+            *interp,
+            JsInterpreter::ScriptOrModuleRecord{true, std::move(inline_base), include_creds, false});
+    }
     part.run_script(source);
+    inline_scope.reset();
     if (realm.alive && realm.document) realm.document->set_current_script(previous);
 }
 

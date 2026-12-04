@@ -798,6 +798,13 @@ void JsInterpreter::name_function(JsValue& fn, const std::string& name) const {
     }
 }
 
+JsInterpreter::ScriptOrModuleRecord JsInterpreter::active_script_or_module() const {
+    for (auto it = m_script_or_module_stack.rbegin(); it != m_script_or_module_stack.rend(); ++it) {
+        if (it->has_script) return *it;
+    }
+    return {};
+}
+
 JsValue JsInterpreter::make_function(const std::shared_ptr<FunctionNode>& node, const EnvPtr& env,
                                      const std::string& name_hint) {
     JsValue fn;
@@ -814,6 +821,7 @@ JsValue JsInterpreter::make_function(const std::shared_ptr<FunctionNode>& node, 
     fd.is_strict = node->is_strict;
     fd.is_constructor = !node->is_arrow && !node->is_method && !node->is_async && !node->is_generator;
     fd.body = node->body;
+    fd.script_or_module = active_script_or_module();
     if (node->simple_params) fd.params = node->simple_param_names();
 
     // The entry point deliberately does not capture the function value itself:
@@ -1180,6 +1188,8 @@ JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>
                                        const std::vector<JsValue>& args, const JsValue* new_target) {
     CallDepthGuard depth_guard(*this);
     JsIntrinsics::set_current(m_realm.get());
+    const auto* callee_fd = callee.function_data();
+    ScriptOrModuleScope script_scope(*this, callee_fd ? callee_fd->script_or_module : ScriptOrModuleRecord{});
 
     if (node->is_class_constructor && !is_construct) {
         js_throw_type_error("Class constructor " + node->name + " cannot be invoked without 'new'");
@@ -1395,6 +1405,55 @@ JsValue JsInterpreter::run_function_body(const FunctionNode& node, const EnvPtr&
     return JsValue::make_undefined();
 }
 
+namespace {
+
+struct GeneratorScriptEntry {
+    JsInterpreter* interp{nullptr};
+    JsInterpreter::ScriptOrModuleRecord record;
+};
+
+std::mutex& generator_script_mutex() {
+    static std::mutex m;
+    return m;
+}
+
+std::unordered_map<const GeneratorData*, GeneratorScriptEntry>& generator_script_table() {
+    static auto* table = new std::unordered_map<const GeneratorData*, GeneratorScriptEntry>();
+    return *table;
+}
+
+void register_generator_script(const GeneratorData* frame,
+                               JsInterpreter* interp,
+                               JsInterpreter::ScriptOrModuleRecord record) {
+    std::lock_guard<std::mutex> lock(generator_script_mutex());
+    generator_script_table()[frame] = GeneratorScriptEntry{interp, std::move(record)};
+}
+
+void unregister_generator_script(const GeneratorData* frame) {
+    std::lock_guard<std::mutex> lock(generator_script_mutex());
+    generator_script_table().erase(frame);
+}
+
+bool lookup_generator_script(const GeneratorData* frame, GeneratorScriptEntry& out) {
+    std::lock_guard<std::mutex> lock(generator_script_mutex());
+    auto& table = generator_script_table();
+    auto it = table.find(frame);
+    if (it == table.end()) return false;
+    out = it->second;
+    return true;
+}
+
+} // namespace
+
+void JsInterpreter::release_generator_scripts() {
+    std::lock_guard<std::mutex> lock(generator_script_mutex());
+    auto& table = generator_script_table();
+    for (auto it = table.begin(); it != table.end();) {
+        if (it->second.interp == this) it = table.erase(it);
+        else ++it;
+    }
+}
+
 // Prepares a suspendable frame for `node`'s body. The OS thread is started
 // lazily on the first resume() so an unstarted generator owns no thread at
 // all; once started, the thread parks at each suspension point and runs only
@@ -1404,6 +1463,9 @@ std::shared_ptr<GeneratorData> JsInterpreter::spawn_frame(const std::shared_ptr<
     auto frame = std::make_shared<GeneratorData>();
     frame->is_coroutine = is_coroutine;
     frame->frame_env = env;
+    register_generator_script(
+        frame.get(), this,
+        m_script_or_module_stack.empty() ? ScriptOrModuleRecord{} : m_script_or_module_stack.back());
 
     // Forget frames that no longer exist before remembering another one.
     if (m_generators.size() >= 64 && (m_generators.size() & (m_generators.size() - 1)) == 0) {
@@ -1467,11 +1529,21 @@ std::shared_ptr<GeneratorData> JsInterpreter::spawn_frame(const std::shared_ptr<
 namespace {
 
 bool resume_frame(GeneratorData& frame, JsValue sent) {
+    GeneratorScriptEntry entry;
+    const bool has_entry = lookup_generator_script(&frame, entry);
+    std::optional<JsInterpreter::ScriptOrModuleScope> script_scope;
+    if (has_entry && entry.interp) {
+        script_scope.emplace(*entry.interp, std::move(entry.record));
+    }
+    bool ok = false;
     try {
-        return frame.resume(std::move(sent));
+        ok = frame.resume(std::move(sent));
     } catch (const std::system_error&) {
+        if (frame.is_done) unregister_generator_script(&frame);
         js_throw_error(JsErrorKind::RangeError, "Too many suspended functions: out of threads");
     }
+    if (frame.is_done) unregister_generator_script(&frame);
+    return ok;
 }
 
 JsValue generator_result_object(const JsValue& value, bool done) {
@@ -1897,6 +1969,7 @@ JsValue JsInterpreter::call_legacy_function(const JsValue& fn, const std::vector
     if (!body) return JsValue::make_undefined();
 
     CallDepthGuard depth_guard(*this);
+    ScriptOrModuleScope script_scope(*this, fd->script_or_module);
     auto env = std::make_shared<JsEnvironment>(fd->closure ? fd->closure : m_global_env);
     env->define("this", this_val ? *this_val : JsValue::make_undefined());
     for (size_t i = 0; i < fd->params.size(); ++i) {
@@ -4259,14 +4332,16 @@ void JsInterpreter::eval_super_member_callee(const SuperMemberExpr* super_member
 }
 
 JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr& env) {
-    // §13.3.12 step 6 runs ToString on the specifier first and throws
-    // its error at the call site; step 7 hands the result to the host,
-    // which answers a Promise. This engine has no module loader, so
-    // what the host answers is a rejection -- but the rejection still
-    // has to arrive as a promise, not as a throw, and the specifier is
-    // still coerced, which is the order a page can observe.
+    // ECMA-262 §13.3.12: capture GetActiveScriptOrModule() at the call site,
+    // evaluate and ToString-coerce the specifier synchronously, then delegate
+    // to HostLoadImportedModule when a Document or Worker module graph is
+    // attached (falling back to a rejected Promise on a bare interpreter).
+    const ScriptOrModuleRecord referrer = active_script_or_module();
     JsValue specifier = evaluate(expr->specifier.get(), env);
     const std::string text = js_to_string(specifier);
+    if (m_dynamic_import_handler) {
+        return m_dynamic_import_handler(text, referrer);
+    }
     JsValue error = js_make_error(JsErrorKind::TypeError,
                                   "'import()' is not available: this engine does not load modules (asked for '" +
                                       text + "')");

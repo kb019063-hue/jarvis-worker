@@ -352,6 +352,14 @@ within the hour, and the first lot was started again four times.
      not only at the hour the status comment names: a watch that goes on
      with nothing to take keeps the person from the report, and the
      report is how they learn which chats wait for a word from them.
+     **And at that hour it does come**: the lot in test then is the last,
+     and what becomes finished behind it is left to its agent or to the
+     next watch. The hour is moved once at most (`watch.sh start` with
+     another hour moves it, and refuses the second move). On 4 December
+     a watch moved its hour four times, each time for a pull request
+     that had just become finished, and its turn was cut off in the
+     middle of a lot: for six hours the board said ON, seven finished
+     pull requests waited, and nobody had a report.
      `tools/watch/watch.sh endcheck N` asks first whether its own
      pull request is what its merge is to put on `main`, and asks
      GitHub too: on 29 November GitHub refused one that git in the

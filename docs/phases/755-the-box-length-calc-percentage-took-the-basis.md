@@ -128,9 +128,11 @@ survives the cascade and is resolved where the containing block is named.
   reverted and nothing else touched, the new suite fails at its first
   assertion (`302` comes back as the viewport's share), which is the proof
   that the suite is testing the change and not the tree.
-- **`make -j2 test`: all 774 engine test suites pass** (773 on `main` and this
+- **`make -j2 test`: all 779 engine test suites pass** (778 on `main` and this
   one; the count is the landing session's to publish), and the cross-origin
-  suite's 114 checks pass with 0 failures.
+  suite's 114 checks pass with 0 failures. `main` has moved twice under this
+  branch — 61 commits by the last count, five of them new phases in the same
+  three files — and the merge is clean and the suites still pass on it.
 - **`make diff-selectors`: 3160 selectors asked against jsdom 31.0.0 (nwsapi)
   and Blink — 3160 selectors, 12640 answers graded: 3160 agree, 0 disagree**,
   0 cases refused and 0 left ungraded because the references differ among

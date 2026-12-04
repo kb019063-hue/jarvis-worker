@@ -95,8 +95,61 @@ characters, not a nonzero-CCC restriction. The pinned source is CSSWG commit
 The existing optional installed-search policy and single-NFC branch are
 unchanged; this broadens only the recognized ordinary-mark slice.
 
-Final regressions, fuzz and isolated costs will be recorded after their runs.
-No speedup is claimed.
+## Final regression gates
+
+On implementation `ef9bb914` (documentation-only head `392274dc`), compared
+with pristine main **`f29b3d4e`**:
+
+- Focused **3909 normal + 3909 canonical ASan/UBSan checks**, no report.
+- Full plain **759/759 engine suites + 114 cross-origin checks**, all pass.
+- HTML **1973/1973**, JS **1153/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with 254 listed
+  failures and zero unlisted. No floor or expectation ledger changed.
+- parse5 differential **6000** generated pages, zero corrected differences;
+  XML **4000** documents, zero differences where both references agree;
+  **3000** round trips unchanged.
+- Render **73/75 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
+  readback **45016/45016**. Strict pristine-main/current comparison across
+  **75 + 41** pages has **zero changed RGBA pixels**, tolerance zero.
+- Earlier font CLI 661 **12/12**, 669 **3/3**, 684 **11/11**, 686 **14/14**,
+  707 **14/14**, 693 **14/14**, 718 **15/15**, 721 **20/20**, 734 **26/26**.
+  New configured CLI 742 **2/26 → 26/26**.
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents + **600** mutations, **2400** media,
+  **5009** colors; Brotli **53** valid / **49** cap / **6** invalid / **2000**
+  mutations; network **57** curated + **150** mutations, all four planted
+  faults caught. No findings.
+- `make metrics`, number/document/suite shape, Python compilation, diff
+  whitespace and deterministic font/manifest regeneration checks pass.
+
+## Controlled costs
+
+Run alone after fuzzing: 200-block pages, one warmup and **31 measured
+repetitions per binary**, rotating exact-main configured host / identical
+copied host / current host. The first four cases assert identical decoded
+pixels. The last four assert deliberately changed pixels and **are not
+identical work**. Native child-process median wall milliseconds; current
+median peak RSS in KiB:
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 43.914 | 44.532 | 43.418 | 26112 |
+| Ordinary text | 42.181 | 41.613 | 41.071 | 25316 |
+| Nonzero-CCC pair | 41.505 | 40.647 | 39.699 | 25484 |
+| Excluded continuation | 41.275 | 40.269 | 40.780 | 25408 |
+| Named zero-CCC (changed work) | 40.431 | 39.675 | 41.111 | 25516 |
+| Named mixed (changed work) | 39.997 | 39.380 | 39.203 | 25460 |
+| Spacing Mc (changed work) | 41.621 | 40.877 | 41.485 | 25480 |
+| Installed (changed work) | 41.621 | 40.776 | 40.920 | 25480 |
+
+Unchanged-work medians vary about **−4.4% to −1.1%** against main, versus up
+to **2.4%** identical-copy drift. **No speedup is claimed** from these small
+process/layout differences; the changed-work cases are not regression
+comparisons. Peak RSS remains about 25–26 MiB; no memory-saving claim.
+Production CLI **16563504 → 16562792 bytes (−712)**; configured host
+**16580912 → 16576104 (−4808)** includes its linked setup, not production
+binary size. The matcher adds no allocation or retained cache. The persisted
+harness reproduces the measurement; these times are not performance floors.
 
 ## Still open
 

@@ -31,7 +31,10 @@ The focused suite passes **3909 normal + 3909 canonical ASan/UBSan checks**,
 no report; configured CLI improves **2/26 → 26/26**.
 Configured real CLI solid area/ink extent is predicted independently and read
 back by the independent PNG reader. HarfBuzz shapes the chosen run, not CSS
-family fallback. Full gates and measured costs are recorded in
+family fallback. Full **759-suite** regressions pass; strict existing pixels
+are identical across **116** pages, and isolated fuzzing has no findings.
+The isolated 31-repeat main/copy/current measurements disclose copy drift and
+changed-work cases, without a speedup claim. Full gates and costs are in
 [Phase 742](../phases/742-ccc-zero-marks-in-font-fallback.md).
 
 ## Still open

@@ -93,7 +93,8 @@ minus non-mark extras, default ignorables, joins and selectors. Full physical
 member coverage and literal shaping retain spacing advances; all existing
 style/range/order/lazy/cap/owner/cluster contracts are preserved. Independent
 Unicode/fontTools/Node data enumerates **141** representative CCC-zero marks,
-with **26** explicit HarfBuzz/CLI contracts. See
+with **26** explicit HarfBuzz/CLI contracts, **3909** normal/sanitizer checks,
+and configured CLI **2/26 → 26/26**. See
 [phase](../phases/742-ccc-zero-marks-in-font-fallback.md) and
 [finding](../findings/742-zero-combining-class-was-not-a-mark.md).
 

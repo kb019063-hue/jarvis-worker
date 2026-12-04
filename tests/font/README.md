@@ -383,6 +383,7 @@ make -j2 asan-suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp
 python3 tests/font/742-measure-zero-ccc-cost.py --before build/742-cli-before --reps 31
 ```
 
+Focused **3909 normal/ASan checks** pass; configured CLI **2/26 → 26/26**.
 Default ignorables, selectors, joins, halfwidth modifiers and emoji modifiers
 remain outside this slice. The 32-input-scalar bound, representation-specific
 ranges and no-prefix boundary behavior remain. See

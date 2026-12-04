@@ -314,6 +314,33 @@ std::string parse_css_url_value(std::string_view raw) {
     return std::string(inner);
 }
 
+/// The comma-separated items of a value, split only at commas outside
+/// parentheses, so `linear-gradient(red, blue), none` is two items. Each item
+/// is trimmed of the spaces around it.
+std::vector<std::string> split_top_level_commas(std::string_view value) {
+    std::vector<std::string> items;
+    std::string current;
+    int depth = 0;
+    for (char c : value) {
+        if (c == '(') depth++;
+        if (c == ')' && depth > 0) depth--;
+        if (c == ',' && depth == 0) {
+            items.push_back(current);
+            current.clear();
+            continue;
+        }
+        current.push_back(c);
+    }
+    items.push_back(current);
+    for (auto& item : items) {
+        std::string_view v(item);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.remove_prefix(1);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.remove_suffix(1);
+        item = std::string(v);
+    }
+    return items;
+}
+
 bool parse_background_repeat(std::string_view val_lower, BackgroundRepeat& out) {
     // A single keyword, or the two-token form that means one-axis tiling.
     if (val_lower == "repeat") { out = BackgroundRepeat::Repeat; return true; }
@@ -2519,6 +2546,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         std::string found_image;
         std::string found_repeat;
         std::string found_size;
+        std::string found_clip;
         for (const auto& token : split_tokens(trim(val))) {
             std::string lower(token);
             for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2539,6 +2567,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 found_repeat = lower;
                 continue;
             }
+            // The shorthand resets background-clip to its initial value unless a
+            // box keyword is given (CSS Backgrounds 3 §3.11).
+            if (lower == "border-box" || lower == "padding-box" || lower == "content-box") {
+                found_clip = lower;
+                continue;
+            }
             if (lower == "fixed" || lower == "scroll" ||
                 lower == "local" || lower == "cover" || lower == "contain") {
                 if (lower == "cover" || lower == "contain") found_size = lower;
@@ -2552,6 +2586,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         out.emplace_back("background-image", found_image.empty() ? "none" : found_image);
         if (!found_repeat.empty()) out.emplace_back("background-repeat", found_repeat);
         if (!found_size.empty()) out.emplace_back("background-size", found_size);
+        out.emplace_back("background-clip", found_clip.empty() ? "border-box" : found_clip);
         return true;
     }
 
@@ -3557,6 +3592,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_color = parsed;
         }
     } else if (prop == "background-image") {
+        // One layer per comma-separated image; the count tells background-clip which
+        // list entry is the bottom-most layer's.
+        style.background_image_layers = val_lower == "initial" || val_lower == "unset"
+            ? 1 : split_top_level_commas(val_lower).size();
         if (val_lower == "none" || val_lower == "initial" || val_lower == "unset") {
             style.has_background_image = false;
             style.background_gradient.reset();
@@ -3590,6 +3629,25 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_repeat = BackgroundRepeat::Repeat;
         } else if (val_lower != "inherit" && parse_background_repeat(val_lower, repeat)) {
             style.background_repeat = repeat;
+        }
+    } else if (prop == "background-clip") {
+        // Not inherited, so `inherit` is refused like the other background longhands.
+        // A list is one entry per layer; any entry it cannot read drops the whole
+        // declaration, as an invalid value does.
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_clip_layers = {BackgroundClip::BorderBox};
+        } else if (val_lower != "inherit") {
+            std::vector<BackgroundClip> layers;
+            bool valid = true;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                const std::string& word = item;
+                if (word == "border-box") layers.push_back(BackgroundClip::BorderBox);
+                else if (word == "padding-box") layers.push_back(BackgroundClip::PaddingBox);
+                else if (word == "content-box") layers.push_back(BackgroundClip::ContentBox);
+                else if (word == "text") layers.push_back(BackgroundClip::Text);
+                else { valid = false; break; }
+            }
+            if (valid && !layers.empty()) style.background_clip_layers = std::move(layers);
         }
     } else if (prop == "background-position") {
         BackgroundComponent x{}, y{};

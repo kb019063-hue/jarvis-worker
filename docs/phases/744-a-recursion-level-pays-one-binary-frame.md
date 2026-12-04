@@ -90,8 +90,12 @@ alignment. That residual is the next measurement's subject, not this one's.
 - `make -j2 test`: **758 engine test suites passed** (757 before; the suite
   count is the landing session's to publish), cross-origin suite 114 checks.
 - test262 two-binary (`before=main`, `now=build/litebird`,
-  `built-ins language annexB`): no case that passed before fails now —
-  the counts are in the pull request.
+  `built-ins language annexB`, 47,967 tests, 830 skipped): the pass sets are
+  identical both ways — **37,827 pass, 0 pass in now and not in before, 0
+  pass in before and not in now**, the runner's own exit criterion. One case
+  moved from `timeout` to `fail` between the two phases; the `before` phase
+  ran while other checks used this box, both states are not-pass, and the
+  case is one of the 10,131 the engine fails anyway.
 
 ## 5. What is still open
 

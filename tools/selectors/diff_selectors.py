@@ -765,7 +765,9 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
     drift_keys = {key for name in outcomes for key, _why in outcomes[name].drift}
     also_drift = sorted(cascade_only & drift_keys)
     print(f"      the reference-free drift check named {len(also_drift)} of them too"
-          + ("" if len(also_drift) == len(cascade_only) else "  <-- both witnesses missed"))
+          + ("" if len(also_drift) == len(cascade_only)
+             else "  <-- one witness of the cascade is gone, and a control that needs"
+                  " one of two is a control that has one"))
     print(f"  {len(cascade_only)} of them a difference in the cascade column alone, of "
           f"{planted} page(s) whose rule was retargeted:")
     print(f"      {len(cascade_only) - len(missed_cascade)} reported, and named as `styled` in "

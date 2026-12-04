@@ -628,6 +628,8 @@ was when the last watch ended.
 | | | | |
 | ~~**Two selector gaps the differential recorded and did not fix**~~ **Done in Phase 735** ([phase](docs/phases/735-lang-matches-and-html-attribute-values-fold-case.md), [finding](docs/findings/735-the-nearest-language-and-the-forty-six-names.md)) ([task](docs/tasks/733-two-selector-gaps-the-differential-recorded-and-did-not-fix.md)) | | | |
 | | | | |
+| **Ask the cascade which selector wins** — the selector differential marks what each selector selects and reads the mark back, and it can therefore say which elements a rule applied to but not which of two rules that both applied won; 22 pairs of selectors in the first 60 cases hit one element, and the corpus already has the collision ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
+| | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, one remains open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |

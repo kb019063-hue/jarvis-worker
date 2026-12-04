@@ -150,6 +150,22 @@ def main(probe: str, check_node: bool = False) -> int:
             else:
                 raise AssertionError(f'invalid probe result was accepted: {code}, {stdout!r}')
 
+    # These former refusals are now early syntax errors on both paths. The
+    # AST currently exposes a native parser diagnostic; the VM's preliminary
+    # compilation exposes a compile error, so compare each explicit channel.
+    for case in oracle.EARLY_ERRORS:
+        message = "Identifier 'a' has already been declared (line 1)"
+        actual = oracle.run_probe(probe, case.source)
+        if actual != {'ast': 'err:native:' + message, 'vm': 'compile:' + message}:
+            raise AssertionError(f'{case.source!r}: expected early error, got {actual!r}')
+        if check_node:
+            code = ('try{new Function(' + json.dumps(case.source) +
+                    ');console.log("accepted")}catch(e){console.log(e.name)}')
+            node = subprocess.run(['node', '-e', code], capture_output=True,
+                                  text=True, timeout=10, check=True)
+            if node.stdout != 'SyntaxError\n':
+                raise AssertionError(f'{case.source!r}: Node did not report SyntaxError: {node.stdout!r}')
+
     # A real refusal is marked at compilation, never guessed from a throw.
     refused = oracle.run_probe(probe, 'try{throw []}catch([a=1]){a}')
     if refused.get('ast') != 'ok:number:1' or not oracle.is_refusal(refused.get('vm', '')):

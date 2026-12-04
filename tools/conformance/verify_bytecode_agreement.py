@@ -1016,7 +1016,6 @@ REFUSES: list[Case] = [
     Case("try{throw [1]}catch([a]){{const a=3,b=4;a}}", "const multiple declarations"),
     Case("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{const a=3;a}}}", "const shadow inside switch"),
     Case("try{throw [1]}catch([a]){{const [...a]=String(3);a}}", "const rest source expression"),
-    Case("try{throw [1]}catch([a]){const a=3;a}", "const same scope"),
     Case("try{throw [1]}catch([a]){{let [...a]=[a];a}}", "rest reads shadow before init"),
     Case("try{throw [1]}catch([a]){{let [,...a]=[3,a];a}}", "elided rest reads shadow"),
     Case("try{throw [1]}catch([a]){{let [...a]=String(3);a}}", "rest nonliteral source"),
@@ -1024,8 +1023,6 @@ REFUSES: list[Case] = [
     Case("try{throw [1]}catch([a]){{let [...[a]]=[3];a}}", "rest nested target"),
     Case("try{throw [1]}catch([a]){{a;let [...a]=[3];a}}", "read before rest binding"),
     Case("try{throw [1]}catch([a]){{let [...a]=[3],b=4;a}}", "rest multiple declarators"),
-    Case("try{throw [1]}catch([a]){{var [...a]=[3];a}}", "var rest redeclaration"),
-    Case("try{throw [1]}catch([a]){let [...a]=[3];a}", "rest same catch scope"),
     Case("try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}", "rest spread source"),
     Case("try{throw [1]}catch([a]){{let [,a=a]=[3];a}}", "elision default"),
     Case("try{throw [1]}catch([a]){{let [,a]=[3,a];a}}", "elision nonliteral"),
@@ -1039,20 +1036,15 @@ REFUSES: list[Case] = [
     Case("try{throw [1]}catch([a]){{let [[a]]=[[3]];a}}", "nested binding"),
     Case("try{throw [1]}catch([a]){{let [a,b]=[3,4];a}}", "multiple bindings"),
     Case("try{throw [1]}catch([a]){{a;let [a]=[3];a}}", "read before binding"),
-    Case("try{throw [1]}catch([a]){{var [a]=[3];a}}", "var conflict"),
     Case("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let [a]=[3];a}}}", "active switch"),
     Case("try{throw [1]}catch([a]){{a;let a=3}}", "read before declaration"),
     Case("try{throw [1]}catch([a]){{let a=a;a}}", "self-referential initializer"),
     Case("try{throw [1]}catch([a]){{let a=String(3);a}}", "side-effectful initializer"),
-    Case("try{throw [1]}catch([a]){{var a=3;a}}", "nested var redeclaration"),
     Case("try{throw [1]}catch([a]){{let a=3,b=4;a}}", "multiple declarators"),
     Case("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let a=3;a}}}", "declaration in active switch"),
     Case("switch(2){case 1:let x=3;case 2:try{throw [1]}catch([a]){{let a=3;a}}}", "switch enclosing catch"),
     Case("try{throw [1]}catch([a]){for(let a=3;a<4;a++){}}", "shadow after direct loop initializer"),
     Case("var x=1;try{throw [2]}catch([x]){eval(\"x\")}", "direct eval cannot see catch local"),
-    Case("try{throw [1,2]}catch([a,a]){a}", "duplicate array catch names"),
-    Case("try{throw [1]}catch([a]){let a=3;a}", "catch body lexical redeclaration"),
-    Case("try{throw [1]}catch([a]){var a=3;a}", "catch body var redeclaration"),
     Case("try{throw []}catch([a=1]){a}", "catch array default and TDZ"),
     Case("try{throw [[]]}catch([[a=1]]){a}", "nested catch array default"),
     Case("try{throw {a:1}}catch({a}){a}", "object catch binding"),
@@ -1061,6 +1053,20 @@ REFUSES: list[Case] = [
     Case("try{throw 3}catch(e){function f(){return e}f()}", "function in catch would capture its binding"),
     Case("while(true){try{1;throw 2}catch(e){break}}", "script catch jump with expression completion"),
     Case("while(true){try{1;try{break}finally{}}catch(e){}}", "script live-handler jump with expression completion"),
+]
+
+
+# Phase 747 made these invalid programs early errors rather than compiler
+# refusal witnesses. test_bytecode_probe.py checks both paths and Node.
+EARLY_ERRORS: list[Case] = [
+    Case("try{throw [1]}catch([a]){const a=3;a}", "const same scope"),
+    Case("try{throw [1]}catch([a]){{var [...a]=[3];a}}", "var rest redeclaration"),
+    Case("try{throw [1]}catch([a]){let [...a]=[3];a}", "rest same catch scope"),
+    Case("try{throw [1]}catch([a]){{var [a]=[3];a}}", "var conflict"),
+    Case("try{throw [1]}catch([a]){{var a=3;a}}", "nested var redeclaration"),
+    Case("try{throw [1,2]}catch([a,a]){a}", "duplicate array catch names"),
+    Case("try{throw [1]}catch([a]){let a=3;a}", "catch body lexical redeclaration"),
+    Case("try{throw [1]}catch([a]){var a=3;a}", "catch body var redeclaration"),
 ]
 
 

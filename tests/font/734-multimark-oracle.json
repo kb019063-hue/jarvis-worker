@@ -5838,9 +5838,11 @@
       "name": "named-named-before-installed",
       "mode": "named",
       "text": "ǺXX",
-      "families": "base,whole,composite",
+      "families": "base,whole",
       "direction": "ltr",
-      "installed": [],
+      "installed": [
+        "composite"
+      ],
       "canonical": false,
       "unit_length": 3,
       "rows": [

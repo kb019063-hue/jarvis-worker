@@ -73,7 +73,7 @@ contracts=[
     ('supplementary-mark','B\U0001d165\u0323XX','whole','base,whole',False),
     ('hebrew','\u05d0\u05b0\u05b1\u05d0\u05d0','whole','base,whole',False),
     ('skip-partial','B\u030a\u0323XX','whole','base,partial,whole',False),
-    ('named-before-installed','A\u030a\u0301XX','whole','base,whole,composite',False),
+    ('named-before-installed','A\u030a\u0301XX','whole','base,whole',False),
     ('canonical-before-literal','A\u030a\u0301XX','composite','base,composite,whole',True),
 ]
 for mode in ['named','installed']:
@@ -100,7 +100,7 @@ for mode in ['named','installed']:
                     pixels.update((x,y) for x in range(l,r) for y in range(bottom,top))
                 pen+=adv
         manifest['cases'].append({'name':mode+'-'+name,'mode':mode,'text':text,'families':families if mode=='named' else 'base,trap',
-            'direction':direction,'installed':[label] if mode=='installed' and n else [],'canonical':canonical,'unit_length':n,'rows':rows,
+            'direction':direction,'installed':[label] if mode=='installed' and n else ['composite'] if name=='named-before-installed' else [],'canonical':canonical,'unit_length':n,'rows':rows,
             'ink_extent':max(x for x,y in pixels)-min(x for x,y in pixels)+1,'black_area':len(pixels)})
 (HERE/'734-multimark-oracle.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
 print('fontTools',version,'Unicode',ud.unidata_version,'HarfBuzz',hb.version_string(),len(inventory),'canonical multi-mark sequences,',len(manifest['cases']),'expected runs')

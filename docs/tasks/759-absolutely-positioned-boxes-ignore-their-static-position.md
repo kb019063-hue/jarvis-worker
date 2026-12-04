@@ -5,6 +5,26 @@ CSS 2.1 §10.6.4: when an absolutely positioned box has `top`, `right`,
 its *static position*. This engine places every such box at the top-left of
 its containing block, whatever came before it.
 
+**Done in Phase 774** ([phase](../phases/774-an-absolutely-positioned-box-with-no-offsets-takes-its-static-position.md),
+[finding](../findings/774-an-absolutely-positioned-box-was-placed-at-the-corner-of-its-containing-block.md)).
+`layout_block` now records the flow cursor where it skips an out-of-flow child,
+and `resolve_out_of_flow_positions` reads it back on both axes for a box that
+states no offset, measured against Chromium 158 rather than guessed at: the
+record is relative to the parent's content origin because a box inside an
+absolutely positioned box is placed before that box's own children are, the
+horizontal answer is the parent's *content* edge and not the containing block's
+padding-box edge, and the static position is the top of the **margin** box, so
+out-of-flow margins add instead of collapsing. `abspos-static.html` grows from 4
+graded boxes to 19 and every one agrees exactly; `make reference-diff` is 30
+pages, 180 boxes, 0 disagree; `make test` is 784 suites passing; and five
+`css-backgrounds/background-origin` reftest pairs moved from disagreeing to
+agreeing with none that agreed before moving. Three things beside this row are
+left named in the phase doc and not fixed here: the user-agent sheet's
+`p { margin: 8px 0 }` where the standard says `1em` — which is why the repro
+below is still 15px out, a plain `<div style="margin-top:16px">` in its place
+being exact — an absolutely positioned box with `width:auto` that does not
+shrink to fit, and an out-of-flow box inside an inline formatting context.
+
 Repro:
 
     <body style="margin:8px"><p>Some text here</p>

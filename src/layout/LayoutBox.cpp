@@ -863,6 +863,18 @@ void LayoutBox::layout_block(float containing_width) {
     for (auto& child : children) {
         const ComputedStyle& cs = *child->style;
         if (cs.is_out_of_flow()) {
+            // CSS 2.1 §10.6.4: before handing this box to the out-of-flow pass,
+            // record where the flow would have put it. This loop is the only
+            // place that knows the cursor while the box is still among its
+            // siblings, and the pass runs later, once the document body has
+            // been placed. Out-of-flow margins do not collapse (§8.3.1), so the
+            // cursor plus the margin still pending from the sibling before it is
+            // the whole answer; the box's own margin is added by the pass, which
+            // has the resolved dimensions. Stored relative to this box's content
+            // origin because a box inside an absolutely positioned box is placed
+            // before that box's own children are laid out, so the parent moves
+            // after the record is made.
+            child->static_offset_y = y_cursor + pending_margin.value();
             continue; // Handled in out-of-flow pass
         }
         if (cs.is_table_column() || cs.is_table_column_group()) {
@@ -3023,6 +3035,19 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             float margin_left = d.margin.left;
             float margin_right = d.margin.right;
             float y = cb.y + d.margin.top + d.border.top + d.padding.top;
+            // CSS 2.1 §10.6.4 and §10.3.7: a box that states no offset on an
+            // axis is placed at its *static position*, where the flow would have
+            // put it, not at the corner of its containing block. `layout_block`
+            // recorded that position while the box was still among its siblings;
+            // the parent's content origin is read back here because the parent
+            // may have moved since — a box inside an absolutely positioned box
+            // is placed before that box's own children are laid out. Horizontally
+            // the parent's content edge is the answer even when the containing
+            // block is not the parent: `padding-left: 20px` on a positioned
+            // parent puts the static position 20px in, while the containing
+            // block's padding box starts at the parent's border edge.
+            const auto static_parent = box->parent.lock();
+            const bool at_static = static_parent && box->static_offset_y >= 0.0f;
             if (bs.has_left && bs.has_right && bs.margin_left_auto && bs.margin_right_auto &&
                 solved_width < 0.0f) {
                 const float space = cb.width - inset.left - inset.right;
@@ -3037,11 +3062,16 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             } else if (bs.has_bottom) {
                 y = (cb.y + cb.height) - inset.bottom - d.margin.bottom - d.border.bottom -
                     d.padding.bottom - d.content.height;
+            } else if (at_static) {
+                y = static_parent->dimensions.content.y + box->static_offset_y +
+                    d.margin.top + d.border.top + d.padding.top;
             }
             float x = cb.x + margin_left + d.border.left + d.padding.left;
             if (bs.has_left) x += inset.left;
             else if (bs.has_right) x = (cb.x + cb.width) - inset.right - margin_right -
                                        d.border.right - d.padding.right - d.content.width;
+            else if (at_static) x = static_parent->dimensions.content.x + margin_left +
+                                    d.border.left + d.padding.left;
             box->shift_position(x - box->dimensions.content.x, y - box->dimensions.content.y);
         }
 

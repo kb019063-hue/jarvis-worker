@@ -4,7 +4,9 @@
 # and not in /tmp, where they were written again at the start of every watch
 # until 24 November 2026.
 #
-#   tools/watch/watch.sh start "YYYY-MM-DD HH:MM"   the hour the status comment names; the first look
+#   tools/watch/watch.sh start "YYYY-MM-DD HH:MM"   the hour the status comment names; the first look.
+#                                        With another hour while a watch is on, it moves the hour:
+#                                        once (`hour`, below, says why, and what `anyway` is for)
 #   tools/watch/watch.sh look            the beat, and what changed since the look before. (The beat
 #                                        is also written by `cands`, `lot`, `full`, `land`, `taken`,
 #                                        `landed` and `sendback`, when the last is a minute old.)
@@ -443,15 +445,52 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   # that is fresh still says "over".
   local ends; ends="$(date -u -d "$end" +%s 2>/dev/null)"
   if [ -n "$ends" ] && [ $((ends - now)) -lt 600 ]; then
-    echo "the watch is announced until $end UTC, $(( (ends - now) / 60 )) minute(s) from now: \`start \"YYYY-MM-DD HH:MM\"\` again to go on past it" >&2
+    # Until 4 December 2026 this line said "`start` again to go on past it",
+    # and that day it was done four times in a row (see `hour`).
+    echo "the watch is announced until $end UTC, $(( (ends - now) / 60 )) minute(s) from now: the lot in test is the last (\`land last\`, then the end), and no other is begun. \`start\` with another hour moves it, once" >&2
   fi
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in cands|lot|full|land|taken|landed|sendback) beat due ;; esac
 case "$cmd" in
+hour)
+  # The hour a watch ends at: `start` asks this before anything else.
+  #
+  # It is said once, at the start, and on the board. Given again with
+  # another hour it is moved, and that is done one time: the second move is
+  # refused. On 4 December 2026 a watch that began at 03:02 moved its hour
+  # four times (from 04:05 to 04:20, 04:35, 04:50 and 05:00), because each
+  # time a pull request had just become finished. The turn was cut off at
+  # 04:55 with a lot pushed and nobody told. For six hours the board said a
+  # watch was on, seven finished pull requests waited, and what had landed
+  # had no closing merge and no report. A watch that ends when it said, with
+  # one lot left to the next, costs its agent one Continue; one that is cut
+  # off costs everybody the hours.
+  #
+  # So: the lot in test at the hour is the last, and what becomes finished
+  # behind it is left to its agent or to the next watch. `anyway` after the
+  # hour moves it all the same; the reason goes into the report.
+  # (tools/watch/land_test.sh asks each of these.)
+  new="${1:?hour \"YYYY-MM-DD HH:MM\" [anyway]}"
+  at="$(date -u -d "$new" +%s 2>/dev/null)" || at=""
+  [ -n "$at" ] || { echo "hour: \"$new\" is no hour: \"YYYY-MM-DD HH:MM\", UTC. Nothing changed"; exit 9; }
+  [ "$at" -gt "$(date +%s)" ] || { echo "hour: $new UTC is past (it is $(date -u '+%Y-%m-%d %H:%M')). Nothing changed"; exit 9; }
+  old="$(cat "$STATE/end" 2>/dev/null)"
+  if [ -z "$old" ]; then
+    : > "$STATE/end.moves"   # a watch begins: `off` took the hour away, or the sandbox is new
+  elif [ "$old" != "$new" ]; then
+    if [ -s "$STATE/end.moves" ] && [ "${2:-}" != "anyway" ]; then
+      echo "hour: not moved, it stays $old UTC. It was moved once already ($(tail -1 "$STATE/end.moves")), and a watch moves its hour one time: the lot in test at $old is the last (\`land last\`, then the end), and what is finished behind it is left to its agent or to the next watch. (\`start \"$new\" anyway\` moves it, and the report says why.)"
+      exit 8
+    fi
+    echo "from $old to $new, at $(date -u +%H:%M)" >> "$STATE/end.moves"
+    echo "hour: moved from $old to $new UTC. It is not moved again: the lot in test at $new is the last"
+  fi
+  echo "$new" > "$STATE/end" ;;
+
 start)
-  echo "$1" > "$STATE/end"
+  "$0" hour "$@" || exit 8
   # What earlier watches sent back is on the board and nowhere else: $STATE
   # is new with every sandbox. `cands` reads $STATE/sentback, so without
   # these lines a pull request that was sent back in the watch before, and
@@ -1161,7 +1200,7 @@ sendback)
 off)
   # The end of a watch. The hour is taken away first: a `cands` or a `lot`
   # after this would otherwise write "WATCH ON" again.
-  rm -f "$STATE/end" "$STATE/beat.at"
+  rm -f "$STATE/end" "$STATE/end.moves" "$STATE/beat.at"
   timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" ;;
 
 notits)

@@ -554,6 +554,14 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   commit that tree:
   `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, then
   `git reset --hard origin/BRANCH`.
+  **It comes back detached from its own branch too**: `git log --oneline
+  -1` shows the branch's base and not your commit, while the branch on
+  `origin` has everything and the pull request lists it. That is the
+  sandbox, not lost work: `git rev-parse HEAD` against
+  `git ls-remote origin refs/heads/BRANCH` says so before you redo
+  anything. Nothing reads your tree before it merges — `check_pr.py merge
+  N` asks GitHub, which knows only the pushed commit — so a tree that
+  does not hold what CI tested signs nothing.
 - **The clone is shallow: `git fetch --unshallow origin` before a merge, a
   `git merge-base` or a `git log`.** "refusing to merge unrelated
   histories", or a commit of `main` that "is not an ancestor", is that and
@@ -711,6 +719,8 @@ was when the last watch ended.
 | **An Error made without a message has no own `message` property** ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
+| | | | |
+| **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |

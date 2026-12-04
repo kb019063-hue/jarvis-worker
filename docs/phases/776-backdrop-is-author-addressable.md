@@ -51,7 +51,12 @@ and `src/css/CssParser.cpp` (the cascade's own parser, kept in step by hand):
   `parse`, which is a `SyntaxError`; the cascade's parser marks the selector
   `invalid` and the rule is kept without it, so one bad selector of a list
   does not take the others with it. The rest of the text up to the next `,` or
-  `{` is still consumed, so `::backdrop span { … }` drops one selector.
+  `{` is still consumed, so `::backdrop span { … }` drops one selector. For an
+  argument of `:is()`, `:not()`, `:where()`, `:matches()` and `:has()` the
+  cascade's parser asks the script matcher a second time, with the
+  pseudo-class around the argument: the argument alone is a selector list,
+  the two together are not when the argument names a pseudo-element, and that
+  is what makes the selector invalid.
 - Specificity counts it as a type: `::backdrop` (0,0,1), `dialog::backdrop`
   (0,0,2), `.x::backdrop` (0,1,1), `#d::backdrop` and `#w ::backdrop` (1,0,1).
 - `SelectorList::matching_specificity_for_pseudo(element, "backdrop")` asks
@@ -110,8 +115,11 @@ declaration is read-only (`NoModificationAllowedError`).
 ## 3. Verification
 
 - **`tests/suites/776-backdrop-is-author-addressable.cpp`**, one test in four
-  parts. (1) The selector in both matchers: 16 rules written, 8 kept; the
-  specificities above; the forms that are not selectors; what
+  parts. (1) The selector in both matchers: 16 rules written, 8 kept, and of a
+  second sheet `:not(::backdrop)`, `:is(::backdrop)`, `:where(::backdrop)` and
+  `:has(::backdrop)` dropped while `::backdrop span, dialog::backdrop` keeps
+  its second selector; the specificities above; the forms that are not
+  selectors; what
   `matching_specificity_for_pseudo` answers for `::backdrop`,
   `dialog::backdrop`, `#w ::backdrop`, `div ::backdrop`; `::before span`
   still parses, as it did. (2) The layout resolver: the UA sheet alone gives
@@ -129,7 +137,8 @@ declaration is read-only (`NoModificationAllowedError`).
   second argument's other values, `cssRules.length`, `querySelectorAll`,
   `matches`, the read-only declaration.
 
-  `make suite SUITE=tests/suites/776-backdrop-is-author-addressable.cpp`
+  `make suite SUITE=tests/suites/776-backdrop-is-author-addressable.cpp` →
+  `one_suite: 1 suite(s) passed, each alone: backdrop_is_author_addressable`.
 
 - **Chromium 158** (the reference harness's browser, `build/reference`), as
   the oracle for the computed styles and the selector grammar. The engine
@@ -154,12 +163,13 @@ declaration is read-only (`NoModificationAllowedError`).
   | inheritance | from the originating element (`font-size: 11px`, `color: rgb(3,3,3)` in the probe) | from nothing: initial values (the Fullscreen definition; [csswg#7845](https://github.com/w3c/csswg-drafts/issues/7845) is open) |
   | a non-modal element's backdrop | `position: absolute`, `display: block`, `rgba(0, 0, 0, 0)` | initial values: `position: static`, `display: inline`, `rgba(0, 0, 0, 0)` — no UA rule applies |
 
-- **The checks**, at the merge of `main` `5c4f4d76`: `make test` — all 787
+- **The checks**, at the merge of `main` `db77a374`: `make test` — all 789
   engine suites, cross-origin 114 checks; `make conformance` 1973/1973;
   `make js-conformance` 1154/1158; `make dom-conformance` 678/678;
   `make url-conformance` 1188/1188; `make wpt` 9570/9824 (254 as listed);
-  `make diff-trees` 0 differ; `make reftests` and `make security-websocket`
-  at their recorded values; `make -j2 asan-suite SUITE=tests/suites/776-backdrop-is-author-addressable.cpp`
+  `make diff-trees` 0 differ; `make reftests` 502 pairs, 329 agree and 173
+  disagree, 0 ungraded; `make security-websocket` 66 checks;
+  `make -j2 asan-suite SUITE=tests/suites/776-backdrop-is-author-addressable.cpp`
   under ASan/UBSan.
 
 ## 4. What is still open

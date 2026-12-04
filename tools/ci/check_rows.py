@@ -99,6 +99,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -431,13 +432,24 @@ def plain(text: str) -> str:
     return " ".join(re.sub(r"[`'\"‘’“”*~]", "", text).lower().split()).rstrip(".")
 
 
-def rows_named(tasks: list[str], lines: list[str]) -> set[int]:
+def rows_named(tasks: list[str], lines: list[str], heading=None) -> set[int]:
     """Indexes of the rows that a claim's `Task:` line names: the row's bold
     title stands in the line, whatever the line puts around it and however
     it quotes it (`Task: AGENTS.md row — 'with' statements are a parse
     error (ECMA-262 …)` names the row **`with` statements are a parse
     error.**). A title of fewer than 16 letters names nothing: it would be
-    found in lines that only happen to use its words."""
+    found in lines that only happen to use its words.
+
+    With `heading` (a function that gives the heading of a row's file:
+    `heading_of`), a row is named by its file as well: the line has the
+    file's path, or the file's heading. The heading of a task's file is the
+    title its row had when the text was moved there, and a row's title is
+    rewritten by every pull request that does a piece of it. On 4 December
+    2026 #738's line began "The vendored reftest pairs are triaged by hand",
+    which is the heading of `docs/tasks/714-...md`; the row was called
+    "Reftest pairs from web-platform-tests are graded by pixel agreement
+    since Phase 714" by then, so the line named no row, and the question
+    `merge N` asks of a pull request that names one was not asked."""
     span = table_span(lines)
     if span is None:
         return set()
@@ -445,9 +457,14 @@ def rows_named(tasks: list[str], lines: list[str]) -> set[int]:
     held = set()
     for i in range(*span):
         title = title_of(lines[i])
-        if title is None or len(plain(title)) < 16:
+        if title is not None and len(plain(title)) >= 16 and any(plain(title) in line for line in said):
+            held.add(i)
             continue
-        if any(plain(title) in line for line in said):
+        path = task_file(lines[i]) if heading is not None else None
+        if path is None:
+            continue
+        of_file = plain(heading(lines[i]) or "")
+        if any(path in task for task in tasks if task) or (len(of_file) >= 16 and any(of_file in line for line in said)):
             held.add(i)
     return held
 
@@ -458,6 +475,13 @@ def text_of(row: str) -> str:
     if path is None or not (ROOT / path).is_file():
         return ""
     return (ROOT / path).read_text(encoding="utf-8")
+
+
+def heading_of(row: str) -> str:
+    """The heading of a row's file, its first line without the `# `; nothing
+    when the row has no file, or the file is not here."""
+    first = text_of(row).split("\n", 1)[0]
+    return first[2:].strip() if first.startswith("# ") else ""
 
 
 def rows_like(tasks: list[str], lines: list[str]) -> set[int]:
@@ -497,6 +521,40 @@ def _git(*args: str) -> str:
     if done.returncode != 0:
         sys.exit(f"git {' '.join(args)} failed: {done.stderr.strip()[:200]}")
     return done.stdout
+
+
+def fetch_head(number: int, ref: str, fetch=None, wait=time.sleep, tries: int = 5, pause: float = 3.0) -> int:
+    """The head of pull request #N, fetched to `ref`: how many times it was
+    asked for. It is asked again, a few seconds later, when GitHub says it has
+    no such ref, and only that.
+
+    A pull request is in the list of the open ones a few seconds before its
+    `refs/pull/N/head` can be fetched. On 4 December 2026 at 03:06:59 #742
+    was seconds old when the landing session's `watch.sh full 735` came to
+    this step: "couldn't find remote ref refs/pull/742/head", the step
+    stopped, and `full` with it, with the lot built and nothing pushed. The
+    same command half a minute later went through. A lot that is not built
+    while the next command of the line goes on is what `taken` had to be
+    made safe against on 25 November.
+
+    Any other failure stops at once, as before, and so does this one when
+    the ref has not come after `tries` times: what an open pull request
+    holds is not guessed."""
+    def real(n: int, to: str) -> tuple[int, str]:
+        done = subprocess.run(["git", "fetch", "-q", "origin", f"+refs/pull/{n}/head:{to}"],
+                              cwd=ROOT, capture_output=True, text=True)
+        return done.returncode, done.stderr.strip()
+
+    fetch = fetch or real
+    for asked in range(1, tries + 1):
+        code, said = fetch(number, ref)
+        if code == 0:
+            return asked
+        if "couldn't find remote ref" not in said or asked == tries:
+            sys.exit(f"git fetch -q origin +refs/pull/{number}/head:{ref} failed"
+                     f"{f' {asked} times' if asked > 1 else ''}: {said[:200]}")
+        wait(pause)
+    return tries
 
 
 def lines_changed(old: list[str], diff: str) -> set[str]:
@@ -613,6 +671,7 @@ def self_test() -> int:
     long_cell = "**A long first task.** It did this. **Still open:** the `x | y` rest."
     long_row = f"| {long_cell} | `src/a.cpp` |  | a note |"
     c_row = "| **The third of the tasks** words | f | d | n |"
+    filed = head + ["| **Reftest pairs are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-pairs.md)) | | | |"]
     checks: list[tuple[str, object, object]] = [
         ("an empty row is pipes and spaces", is_empty_row("| | | | |"), True),
         ("and may be written tight", is_empty_row("||||"), True),
@@ -638,6 +697,15 @@ def self_test() -> int:
         ("however it quotes it", rows_named(["AGENTS.md row — 'the SECOND task of three' (ECMA-262)"], table), {9}),
         ("a line that names no row holds none", rows_named(["Implement PBKDF2 in SubtleCrypto"], table), set()),
         ("a short title names nothing", rows_named(["c", "**c**"], table), set()),
+        ("a line that has the heading of a row's file names no row, as before (#738)",
+         rows_named(["The vendored pairs are triaged by hand: the piece this takes"], filed), set()),
+        ("...and names it when the files are asked",
+         rows_named(["The vendored pairs are triaged by hand: the piece this takes"], filed, lambda row: "The vendored pairs are triaged by hand"), {8}),
+        ("...and so does a line that has the file's path",
+         rows_named(["section 3 of docs/tasks/714-the-vendored-pairs.md, the first two"], filed, lambda row: ""), {8}),
+        ("...a row with no file is named by its title alone, and a short heading names nothing",
+         [rows_named(["The heading of some file, long enough"], table, lambda row: "The heading of some file, long enough"),
+          rows_named(["graded: by hand"], filed, lambda row: "by hand")], [set(), set()]),
         ("a line that names no row is about the one it shares words with",
          rows_like(["Finish the longest first tasks: words about nothing"], head + ["| **A long first task.** words, nothing, longest, tasks | f | d | n |", EMPTY_ROW, b]), {8}),
         ("one shared word is too few", rows_like(["Finish the longest ones"], head + ["| **A long first task.** words, nothing, longest, tasks | f | d | n |", EMPTY_ROW, b]), set()),
@@ -727,6 +795,31 @@ def self_test() -> int:
          sorted(split(head + [long_row], taken={"a-long-first-task.md"})[1]), ["docs/tasks/a-long-first-task-2.md"]),
         ("a row that cannot be read as four cells is named and left", split(head + ["| **A long first task.** | f | d |"])[2:], (0, [8])),
     ]
+
+    def fetched(answers: list[tuple[int, str]]) -> tuple[object, int, int]:
+        """What `fetch_head` does when GitHub answers these, one after another:
+        what it returned (or the word it stopped with), how often it asked, how often it waited."""
+        asked, waited = [], []
+
+        def fetch(n: int, ref: str) -> tuple[int, str]:
+            asked.append(n)
+            return answers[min(len(asked), len(answers)) - 1]
+        try:
+            got: object = fetch_head(742, "refs/remotes/origin/pr742", fetch, waited.append)
+        except SystemExit as stop:
+            got = str(stop).split(" failed", 1)[-1]
+        return got, len(asked), len(waited)
+
+    no_ref = (128, "fatal: couldn't find remote ref refs/pull/742/head")
+    checks += [
+        ("a pull request whose head GitHub has is fetched once", fetched([(0, "")]), (1, 1, 0)),
+        ("one that is seconds old is asked for again until its ref is there (#742)", fetched([no_ref, no_ref, (0, "")]), (3, 3, 2)),
+        ("...and after five times that is a failure",
+         fetched([no_ref]), (" 5 times: fatal: couldn't find remote ref refs/pull/742/head", 5, 4)),
+        ("any other failure stops at once",
+         fetched([(128, "fatal: unable to access 'https://github.com/': Could not resolve host"), (0, "")]),
+         (": fatal: unable to access 'https://github.com/': Could not resolve host", 1, 0)),
+    ]
     failed = 0
     for what, got, want in checks:
         if got != want:
@@ -768,7 +861,7 @@ def main(arguments: list[str]) -> int:
             if pr["number"] in merged:
                 continue
             ref = f"refs/remotes/origin/pr{pr['number']}"
-            _git("fetch", "-q", "origin", f"+refs/pull/{pr['number']}/head:{ref}")
+            fetch_head(pr["number"], ref)
             tasks = _TASK.findall(pr["body"] or "")
             mine = rows_a_ref_holds(ref, lines) | rows_named(tasks, lines)
             mine = mine or rows_like(tasks, lines)

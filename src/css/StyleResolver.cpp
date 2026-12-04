@@ -2608,6 +2608,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         std::string found_repeat;
         std::string found_size;
         std::string found_clip;
+        std::vector<std::string> found_boxes;
         for (const auto& token : split_tokens(trim(val))) {
             std::string lower(token);
             for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2630,8 +2631,9 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             }
             // The shorthand resets background-clip to its initial value unless a
             // box keyword is given (CSS Backgrounds 3 §3.11).
+            // One box keyword sets both the origin and the clip; two set the origin, then the clip.
             if (lower == "border-box" || lower == "padding-box" || lower == "content-box") {
-                found_clip = lower;
+                found_boxes.push_back(lower);
                 continue;
             }
             if (lower == "fixed" || lower == "scroll" ||
@@ -2647,6 +2649,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         out.emplace_back("background-image", found_image.empty() ? "none" : found_image);
         if (!found_repeat.empty()) out.emplace_back("background-repeat", found_repeat);
         if (!found_size.empty()) out.emplace_back("background-size", found_size);
+        if (!found_boxes.empty()) {
+            found_clip = found_boxes.back();
+            out.emplace_back("background-origin", found_boxes.front());
+        } else {
+            out.emplace_back("background-origin", "padding-box");
+        }
         out.emplace_back("background-clip", found_clip.empty() ? "border-box" : found_clip);
         return true;
     }
@@ -3706,6 +3714,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_repeat = BackgroundRepeat::Repeat;
         } else if (val_lower != "inherit" && parse_background_repeat(val_lower, repeat)) {
             style.background_repeat = repeat;
+        }
+    } else if (prop == "background-origin") {
+        // The same list grammar as background-clip, and the same refusal of `inherit`.
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_origin_layers = {BackgroundOrigin::PaddingBox};
+        } else if (val_lower != "inherit") {
+            std::vector<BackgroundOrigin> layers;
+            bool valid = true;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                if (item == "border-box") layers.push_back(BackgroundOrigin::BorderBox);
+                else if (item == "padding-box") layers.push_back(BackgroundOrigin::PaddingBox);
+                else if (item == "content-box") layers.push_back(BackgroundOrigin::ContentBox);
+                else { valid = false; break; }
+            }
+            if (valid && !layers.empty()) style.background_origin_layers = std::move(layers);
         }
     } else if (prop == "background-clip") {
         // Not inherited, so `inherit` is refused like the other background longhands.

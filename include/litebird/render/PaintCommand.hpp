@@ -44,6 +44,25 @@ struct DrawShadowCommand {
     Color color;
 };
 
+/// One `text-decoration-style: wavy` line, as the curve it is. A wave is not a
+/// column of rectangles: at a thickness of 1px the amplitude is half a pixel,
+/// so a one-pixel sampling staircase collapses to two positions and the line
+/// reads as flat, which is what it did until Phase 729. The rasterizer strokes
+/// the sine directly, with coverage, so the crests are round at any thickness.
+struct DrawWaveCommand {
+    /// The line runs from `x` to `x + width`; the wave centre is at `y`, which
+    /// is the top edge the flat styles use plus half a thickness.
+    float x{0.0f};
+    float width{0.0f};
+    float y{0.0f};
+    /// Peak displacement either side of `y`.
+    float amplitude{0.0f};
+    /// The distance between crests.
+    float period{0.0f};
+    float thickness{0.0f};
+    Color color;
+};
+
 struct DrawBorderCommand {
     Rect rect;
     EdgeSizes width;
@@ -119,7 +138,7 @@ struct PushOpacityCommand {
 
 struct PopOpacityCommand {};
 
-using PaintCommand = std::variant<DrawCanvasCommand, DrawBackdropCommand, DrawRectCommand, DrawShadowCommand, DrawBorderCommand, DrawTextCommand, DrawImageCommand, PushTransformCommand, PopTransformCommand, PushClipCommand, PopClipCommand, PushOpacityCommand, PopOpacityCommand>;
+using PaintCommand = std::variant<DrawCanvasCommand, DrawBackdropCommand, DrawRectCommand, DrawShadowCommand, DrawWaveCommand, DrawBorderCommand, DrawTextCommand, DrawImageCommand, PushTransformCommand, PopTransformCommand, PushClipCommand, PopClipCommand, PushOpacityCommand, PopOpacityCommand>;
 
 class DisplayList {
 public:

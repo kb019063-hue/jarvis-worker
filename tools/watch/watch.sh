@@ -96,8 +96,8 @@
 # (lines "N SHORTSHA"), lot.main, lot.head, lot.asis, sentback (lines
 # "N SHORTSHA"), notits (lines "N SHORTSHA"), once (one number a line: what `once` merged), ignore (one
 # number a line: a pull request that has no agent
-# and is left alone, as #193 is), land/ (the bodies of the merges and the
-# notes).
+# and is left alone, as #193 is), lot.pushed (when the lot's head was pushed,
+# in seconds), land/ (the bodies of the merges and the notes).
 #
 # Nothing here pushes to anybody else's branch or closes a pull request.
 
@@ -332,6 +332,21 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
   # again without it; main still gets only a tree a whole run passed on.
   # A head with no run at all is not taken this way: a claim's empty commit
   # under a title that has lost its WIP: would be merged as the pull request.
+  # Not when its head was pushed after it was made ready: its agent has
+  # not done with it. `WIP:` comes off and `gh pr ready` is run with the last
+  # push ("Working together", point 3), so a push after that is a sign of
+  # more to come, and a push under the lot costs every pull request in it a
+  # new run. On 4 December 2026 #751 was made ready at 04:20 and pushed to
+  # at 04:22; it was taken at 04:25 with #701 and #729 while its run went,
+  # a commit came at 04:27, and the lot was built again without it. The
+  # same agent's #733 had done the same on 3 December. Such a head is taken
+  # when its own run has passed (`green`, above): it has stood for a run's
+  # length by then.
+  local late; late="$(pushed_after_ready "$1" "$2")"
+  if [ -n "$late" ] && [ -n "$runs" ]; then
+    WHY="it was $late UTC, and its own run is still going: its agent may not have done with it. It is taken when that run has passed and the head is still the same"
+    return 1
+  fi
   WHY="eager: its own run is still going"
   [ "${WATCH_EAGER:-1}" = "1" ] && [ -n "$runs" ] && return 0
   # No run at all. Under a rule on main that is said as GitHub's refusal,
@@ -361,6 +376,21 @@ open_ones() {  # "N FULLSHA fin|WIP|WIP-no-draft|draft MERGEABLE..." of every op
     --jq '.[] | select((.title | test("^(BOARD|WATCH):")) | not) | "\(.number) \(.headRefOid) \(if (.title | test("^WIP")) then (if .isDraft then "WIP" else "WIP-no-draft" end) elif .isDraft then "draft" else "fin" end) \(.mergeable)"' | sort -n
 }
 fetch_pr() { timeout 60 git fetch -q origin "+refs/pull/$1/head:refs/remotes/origin/pr$1"; }
+pushed_after_ready() {  # pushed_after_ready N FULLSHA -> "made ready HH:MM and pushed to at HH:MM" when #N's head was pushed after #N was last made ready; nothing otherwise
+  # The push is the one that put FULLSHA on the branch (GitHub's activity of
+  # the branch; a commit's own date is when it was made, not when it came).
+  # Nothing is said when either time cannot be read, or the pull request was
+  # never a draft: `takeable` then does what it did before.
+  local ready branch pushed
+  ready="$(timeout 30 gh api "repos/$R/issues/$1/events?per_page=100" --jq '[.[] | select(.event == "ready_for_review") | .created_at] | last // empty' 2>/dev/null)"
+  [ -n "$ready" ] || return 0
+  branch="$(timeout 30 gh pr view "$1" --json headRefName --jq .headRefName 2>/dev/null)"
+  [ -n "$branch" ] || return 0
+  pushed="$(timeout 30 gh api "repos/$R/activity?ref=refs/heads/$branch&per_page=30" --jq "[.[] | select(.after == \"$2\") | .timestamp] | first // empty" 2>/dev/null)"
+  [ -n "$pushed" ] || return 0
+  [[ "${pushed:0:19}" > "${ready:0:19}" ]] && echo "made ready ${ready:11:5} and pushed to at ${pushed:11:5}"
+  return 0
+}
 wip_off_at() {  # wip_off_at N -> HH:MM:SS (UTC; with the day when it was not today) at which the last change of #N's title took WIP: off; nothing when it did not
   # A title that loses its WIP: is its agent's word that the work is
   # finished ("Working together", point 3). The first 100 events of the pull
@@ -744,7 +774,7 @@ alone)
 
 push)
   git rev-parse HEAD > "$STATE/lot.head"
-  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S' ;;
+  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S'; date +%s > "$STATE/lot.pushed" ;;
 
 lot)
   [ -s "$STATE/lot.head" ] || { echo "no lot"; exit 4; }
@@ -776,6 +806,17 @@ lot)
   done < "$STATE/lot.heads"
   runs="$(runs_of "$head")"
   echo "lot $(date -u '+%H:%M:%S') ${head:0:7} main $main_now: ${runs:-no check runs yet}"
+  # No run, minutes after the push: GitHub is late with it, and it comes. On
+  # 4 December 2026 the head pushed at 00:40:40 had no run at 00:43, and the
+  # landing session put the label `lot` on its pull request and took it off,
+  # which starts a run as a push does. GitHub was late with both: one run
+  # came at 00:45:12 and the other at 00:51:29, and the second ended the
+  # first, six minutes in, with 14 of its 21 jobs passed. (`main`'s run after
+  # that watch's last merge came twelve minutes late.) So this says to wait.
+  if [ -z "$runs" ] && [ -s "$STATE/lot.pushed" ]; then
+    late=$(( $(date +%s) - $(cat "$STATE/lot.pushed") ))
+    [ "$late" -lt 90 ] || echo "lot: no run $((late / 60)) min $((late % 60)) s after the push: GitHub is late with it. Wait for it: a run started another way (the label \`lot\` on and off) comes as well, late too, and ends this one"
+  fi
   if whole "$head"; then
     # READY is "`land` will merge it". Under the rule on main it will not
     # while a run is going on a member's own head: GitHub goes by the last

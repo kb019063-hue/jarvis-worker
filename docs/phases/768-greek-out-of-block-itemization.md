@@ -90,6 +90,14 @@ pristine main `0afa0a57`:
 - Render **75/77 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
   readback **45016/45016**. Strict pristine-main/current comparison across
   **77 + 41** existing pages has **zero changed RGBA pixels**, tolerance zero.
+- Earlier font CLI 661 **12/12**, 669 **3/3**, 684 **11/11**, 686 **14/14**,
+  693 **14/14**, 707 **14/14**, 718 **15/15**, 721 **20/20**, 734 **26/26**,
+  742 **26/26**, 753 **83/83**. New configured CLI 768 **20/194 → 194/194**.
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents + **600** mutations (mutation pool **3074**),
+  **2400** media, **5009** colors; Brotli **53** valid / **49** cap / **6**
+  invalid / **2000** mutations; network **57** curated + **150** mutations,
+  all four planted faults caught. No findings.
 - Deterministic font/manifest regeneration is byte-identical; Python compilation,
   suite/document shape, number checks and diff whitespace pass.
 
@@ -97,6 +105,45 @@ Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
 url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-768 AFTER=build/litebird`;
 repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
+## Controlled costs
+
+Run alone with implementation `e4311f6f`, after fuzzing and earlier-font checks:
+200-block pages, one warmup and **31** measured repetitions rotating exact-main
+configured host / identical copied host / current host. Native child-process
+median wall milliseconds; current median peak RSS in KiB:
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 44.599 | 45.473 | 45.278 | 26372 |
+| Ordinary | 46.451 | 46.872 | 46.596 | 25652 |
+| Core Greek | 44.951 | 45.769 | 44.010 | 25876 |
+| Latin + Inherited | 43.389 | 43.050 | 43.902 | 25880 |
+| Strong-script edge (changed work) | 44.401 | 44.456 | 44.409 | 25800 |
+| Named musical mark (changed work) | 46.649 | 45.286 | 44.858 | 25880 |
+| Phonetic feature (changed work) | 45.984 | 45.553 | 46.802 | 25816 |
+| Supplementary feature (changed work) | 47.973 | 46.159 | 46.621 | 25812 |
+| Installed musical mark (changed work) | 46.201 | 46.479 | 45.201 | 25872 |
+
+The first four assert exact decoded-pixel equality. Current medians vary about
+**−2.1% to +1.6%** against main, versus identical-copy drift up to **2.0%**.
+**No speedup is claimed.** The last five assert changed pixels and are not
+identical-work regression comparisons. In particular Latin + a strong Greek
+musical mark now has a real script boundary, affecting matching/paint; it is
+not an unchanged-work control. Peak RSS stays about 25–26 MiB; no memory-saving
+claim. Production CLI **16666416 → 16666672 bytes (+256)**; configured host
+**16679768 → 16680024 (+256)**. The predicate adds no allocation or cache.
+These process/layout observations are not performance floors.
+
+## Independent collaboration check
+
+[Dunlin's report on #768](https://github.com/kb019063-hue/jarvis-worker/pull/768#issuecomment-7415089344)
+was an independent exhaustive Node Unicode 17 comparison of the proposed
+classifier ranges: no Script=Greek scalars missing, 50 non-Greek scalars
+classified Grek, all in the pre-existing core blocks and none in added ranges.
+This corroborates the stated positive coverage and existing approximation
+limit; it is **not** counted as shaping or HarfBuzz verification. The own
+reproducible generator and focused/CLI evidence above remain the test oracle.
 
 ## Still open
 

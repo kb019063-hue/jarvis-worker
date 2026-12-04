@@ -31,7 +31,9 @@ original UTF-8 cluster rows are checked by the focused suite: **7065 normal
 + 7065 canonical ASan/UBSan checks** pass with no report. Configured CLI
 improves **20/194 → 194/194**.
 
-Commands and results are in
+Full **783-suite** regressions pass, strict existing pixels are unchanged
+across **118** pages, and isolated full fuzzing has no findings. Commands,
+controlled main/copy/current costs and results are in
 [Phase 768](../phases/768-greek-out-of-block-itemization.md).
 
 ## Still open

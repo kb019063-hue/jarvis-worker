@@ -113,6 +113,8 @@ existing core blocks to all **168** other Unicode 17 Script=Greek characters
 in nine ranges. It retains Inherited behavior and existing matching policy;
 independent Grek-only features and three musical-mark named/installed
 contracts distinguish correct script selection from mere cmap coverage.
+Focused **7065 normal/sanitizer checks** and configured CLI **20/194 → 194/194**
+pass, including 17 adjacent non-Greek controls.
 The old block approximations (including Coptic false positives) and full
 Script/ScriptExtensions itemization remain open. See
 [phase](../phases/768-greek-out-of-block-itemization.md) and

@@ -51,9 +51,14 @@ which moves both at once. The suite asks both halves by hand — 30 `select` que
 and a `matches` pair over `SelectorList`, 23 `color_of` queries over `resolve_style` —
 because a fix that only answered the DOM
 API would be half a fix. Grading the cascade side *automatically* for every
-generated selector (the fourth column section 3 proposed) is still refused for the
+generated selector (the fourth column section 3 proposed) was refused here for the
 reason Phase 733 gave: it needs the property's cascade context read honestly, and
-that is a bigger change to `run` than an oracle should arrive with.
+that is a bigger change to `run` than an oracle should arrive with. **It is not
+refused any more** — [Phase 751](../phases/751-the-selector-differential-asks-its-engines-second-matcher.md)
+built that column, and it was built the way the refusal asked it to be: the
+property is never read as a *value*, only as a mark, one per selector so no rule
+competes, with a canary per page and [a measurement of which properties the mark
+can be read through at all](../findings/751-the-marker-pool-is-what-the-corpus-measured.md).
 
 ## Files
 
@@ -68,6 +73,8 @@ that is a bigger change to `run` than an oracle should arrive with.
 
 [Phase 735](../phases/735-lang-matches-and-html-attribute-values-fold-case.md),
 [finding 735](../findings/735-the-nearest-language-and-the-forty-six-names.md),
+[Phase 751](../phases/751-the-selector-differential-asks-its-engines-second-matcher.md),
+[finding 751](../findings/751-the-marker-pool-is-what-the-corpus-measured.md),
 [finding 733](../findings/733-the-engine-never-matches-lang-and-reads-html-attribute-values-byte-for-byte.md);
 HTML 4.16.2 "Case-sensitivity of selectors", Selectors 4 "The Language
 Pseudo-class" and "Attribute selectors", RFC 5646 §2.1.
@@ -75,11 +82,16 @@ Pseudo-class" and "Attribute selectors", RFC 5646 §2.1.
 ## Note
 
 Closed for both gaps and for the two matchers agreeing on them by construction.
-The differential still grades the script side only; the cascade-side column stays
-refused. The mutation control's case cap moved with the emptied ledger — with
-the engine correct, one class rename moves 17 answers over 120 cases, under the
-control's floor of 20, and it failed as vacuous; 240 cases move 26, every one
-noticed, and the floor did not move. The `:lang()` argument grammar and the
+The differential graded the script side only and the cascade-side column stayed
+refused; that refusal is what [Phase 751](../phases/751-the-selector-differential-asks-its-engines-second-matcher.md)
+took, so the sentence above is history rather than a limit. The mutation
+control's case cap moved with the emptied ledger — with the engine correct, one
+class rename moves 17 answers over 120 cases, under the control's floor of 20, and
+it failed as vacuous; 240 cases move 26, every one noticed, and the floor did not
+move. The same control on the same 240 pages after Phase 751 moves 57, of which 31
+are differences in the cascade column alone: the generator consumes more
+randomness now, so a `case-00NN` at seed 1 is not the case those earlier counts
+were taken over. The `:lang()` argument grammar and the
 `s` flag are deliberate divergences from Selectors 4 and Chrome made to stay
 with the two oracles that grade this engine — if an oracle adopts the
 specification's grammar, the differential will refuse the case ("the references

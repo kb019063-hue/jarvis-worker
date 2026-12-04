@@ -171,6 +171,26 @@ jobs:
           key: ccache-plain-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Engine test suites
         run: make test
+      - name: The bytecode VM answers as the tree-walker does, and refuses what its list says it refuses
+        # `make verify-bytecode` was in the Makefile since Phase 259 and in no
+        # job. On 4 December 2026 #747 made a duplicate declaration the
+        # SyntaxError it is. Eight of the programs that the list in
+        # tools/conformance/verify_bytecode_agreement.py holds because the
+        # bytecode compiler refuses them declare a name twice: the parser
+        # refused them first from then on, and the check counts a program on
+        # that list that is no longer refused as a failure. No run said so.
+        # The landing session's sandbox ran the target, the pull request
+        # went back for it, and it was merged all the same at the head it
+        # went back at: the rule on `main` asks for this job, and this job
+        # did not ask the question. `main` failed the target for 35
+        # minutes, on every branch that had `main` in it, until #772 took
+        # the eight out.
+        # It is here, and not in a job of its own, because this is one of
+        # the two jobs that rule asks for, and every push gets it: a head
+        # that fails it cannot be merged. It compiles one more file, links
+        # it with the objects of the build above and runs some 850 short
+        # programs: six seconds in the landing session's sandbox.
+        run: make verify-bytecode
       - name: Shell labels cannot inject terminal controls
         run: make verify-terminal-shell-safety
       - name: Worker error diagnostics cannot inject terminal controls

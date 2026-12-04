@@ -826,8 +826,9 @@ wsIp.binaryType = 'bogus';
 log('ip_ro', wsIp.url + '|' + wsIp.binaryType);
 var savedOpenEvent = null;
 var openCallbackOrder = [];
-wsIp.addEventListener('open', function(e) {{ openCallbackOrder.push('first'); e.stopImmediatePropagation(); }});
-wsIp.addEventListener('open', function(e) {{ openCallbackOrder.push('second'); }});
+// An event handler attribute is a listener like any other, in the order it was first set
+// (DOM): it is set before the two listeners, so it runs first, and the stopImmediatePropagation
+// of the next one keeps the third from running.
 wsIp.onopen = function(e) {{
   openCallbackOrder.push('property');
   savedOpenEvent = e;
@@ -835,6 +836,8 @@ wsIp.onopen = function(e) {{
   log('ip_proto', wsIp.protocol);
   wsIp.send('hi-ip');
 }};
+wsIp.addEventListener('open', function(e) {{ openCallbackOrder.push('first'); e.stopImmediatePropagation(); }});
+wsIp.addEventListener('open', function(e) {{ openCallbackOrder.push('second'); }});
 wsIp.onmessage = function(e) {{
   log('ip_message_event', (e instanceof MessageEvent) + ':' + (e instanceof Event) + ':' + e.type + ':' + (e.ports ? e.ports.length : -1) + ':' + (e.target === wsIp) + ':' + (e.currentTarget === wsIp) + ':' + e.eventPhase + ':' + e.isTrusted + ':' + (typeof e.composedPath === 'function' ? e.composedPath().length : -1));
   log('ip_msg', e.data);
@@ -886,8 +889,7 @@ function expectTlsFail(tag, url) {{
   var errorCallbackOrder = [];
   var savedErrorEvent = null;
   var s = new WebSocket(url);
-  s.addEventListener('error', function(e) {{ errorCallbackOrder.push('first'); e.stopImmediatePropagation(); }});
-  s.addEventListener('error', function(e) {{ errorCallbackOrder.push('second'); }});
+  // As above: the handler attribute first, then the two listeners.
   s.onerror = function(e) {{
     errorCallbackOrder.push('property');
     savedErrorEvent = e;
@@ -896,6 +898,8 @@ function expectTlsFail(tag, url) {{
       log('tls_error_event', (e instanceof Event) + ':' + (e instanceof MessageEvent) + ':' + e.type + ':' + (e.target === s) + ':' + (e.currentTarget === s) + ':' + e.eventPhase + ':' + e.isTrusted + ':' + (typeof e.composedPath === 'function' ? e.composedPath().length : -1) + ':' + (typeof e.message === 'string' && e.message.length > 0));
     }}
   }};
+  s.addEventListener('error', function(e) {{ errorCallbackOrder.push('first'); e.stopImmediatePropagation(); }});
+  s.addEventListener('error', function(e) {{ errorCallbackOrder.push('second'); }});
   s.onclose = function(e) {{
     seq.push('close:' + e.code + ':' + e.wasClean);
     log(tag, seq.join(','));

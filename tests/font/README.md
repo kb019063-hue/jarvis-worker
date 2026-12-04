@@ -388,3 +388,66 @@ Default ignorables, selectors, joins, halfwidth modifiers and emoji modifiers
 remain outside this slice. The 32-input-scalar bound, representation-specific
 ranges and no-prefix boundary behavior remain. See
 [Phase 742](../../docs/phases/742-ccc-zero-marks-in-font-fallback.md).
+
+## Phase 753: Devanagari extension script identity
+
+`753-make-devanagari-extension-fixtures.py` generates Ahem-derived
+`753-{base,whole,features}.ttf` and `753-devanagari-extension-oracle.json`.
+The public-domain/CC0 source is attributed above; the manifest records its
+hash, all generated hashes, cmaps and versions. Node 22.22.3 / Unicode 17
+exhaustively inventories Script=Devanagari, cross-checked with fontTools 4.69.1.
+All **42** out-of-basic-block characters (U+A8E0..A8FF, U+11B00..11B09)
+have Dev2-only feature witnesses. The **19** extension marks each have named
+and configured-installed matching contracts. With three controls, there are
+**83** independent HarfBuzz 12.1.0 / uharfbuzz 0.52.0 expected runs.
+
+```sh
+PYTHONPATH=build/753-python-deps python3 tests/font/753-make-devanagari-extension-fixtures.py
+make suite SUITE=tests/suites/753-devanagari-extension-itemization.cpp
+python3 tests/font/753-build-cli-fixture.py
+python3 tests/font/753-check-devanagari-extension-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/753-devanagari-extension-itemization.cpp
+# Alone, with a pristine-main configured host saved before engine edits:
+python3 tests/font/753-measure-devanagari-extension-cost.py --before build/753-cli-before --reps 31
+```
+
+The host configures existing public APIs then runs the unmodified CLI entry
+point. Independent predicted solid ink area/extent improves **3/83 → 83/83**.
+The suite checks exact glyph, position, advance, byte-cluster and face rows,
+plus matching/lifetime/layout policy. This resolves Phase 742's deferred
+U+A8FF case, not general script itemization, ScriptExtensions, Indic syllables
+or universal real-font shaping parity. See
+[Phase 753](../../docs/phases/753-devanagari-extension-itemization.md).
+
+## Phase 768: Greek outside its core blocks
+
+`768-make-greek-extension-fixtures.py` exhausts Node 22.22.3 / Unicode 17
+Script=Greek (518 scalars, 168 outside U+0370..03FF and U+1F00..1FFF), with
+fontTools 4.69.1 script cross-checks. It generates three public-domain/CC0
+Ahem-derived `768-{base,whole,features}.ttf` fonts and
+`768-greek-extension-oracle.json`; source/generated hashes, cmaps, versions,
+nine extension ranges and 17 non-Greek neighbors are recorded. The feature
+font's Grek-only substitutions distinguish script identity from cmap coverage.
+
+HarfBuzz 12.1.0 / uharfbuzz 0.52.0 predicts 194 exact contracts: 168 extension
+features, named/installed matching for each of three musical marks, 17 neighbor
+controls and three ordinary/Inherited/core-Greek controls. The configured host
+runs the unmodified CLI entry point using public font configuration; predicted
+solid ink extent and area are read back independently. CLI **20/194 → 194/194**.
+
+```sh
+PYTHONPATH=build/768-python-deps python3 tests/font/768-make-greek-extension-fixtures.py
+make suite SUITE=tests/suites/768-greek-extension-itemization.cpp
+python3 tests/font/768-build-cli-fixture.py
+python3 tests/font/768-check-greek-extension-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/768-greek-extension-itemization.cpp
+# Alone, using the configured pristine-main host saved before engine edits:
+python3 tests/font/768-measure-greek-extension-cost.py --before build/768-cli-before --reps 31
+```
+
+General Unicode Script/ScriptExtensions, pre-existing Coptic false positives
+in the core Greek block, larger/cross-member matching and platform discovery
+remain open. These synthetic witnesses are not universal real-font parity.
+See [Phase 768](../../docs/phases/768-greek-out-of-block-itemization.md).

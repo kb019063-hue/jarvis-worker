@@ -224,6 +224,30 @@ def gh_json(path: str, missing=None):
     return json.loads(result.stdout)
 
 
+def of_run(check_runs: list[dict], identity: int) -> list[dict]:
+    """The check runs of a commit that are the jobs of run `identity`: a
+    commit can have had several runs, and each job's check run says in
+    `details_url` which run it was a job of."""
+    mark = f"/actions/runs/{identity}/"
+    return [check for check in check_runs if mark in (check.get("details_url") or "")]
+
+
+def jobs_for_row(identity: int, head: str) -> list[dict]:
+    """The jobs of a run for `--row`: as GitHub lists them, and when it does
+    not list them, the check runs of the head commit that are that run's.
+    A check run has what `row_of` reads: `conclusion` and `completed_at`.
+
+    On 4 December 2026, from 00:34 UTC for more than forty minutes, GitHub
+    answered 502 to `actions/runs/RUN/jobs` while the run itself and the
+    check runs of its head could be read. `watch.sh landed` wrote the row of
+    the lot it had just landed as "| ? | ? | 00:34 | #733 Shearwater | ? |",
+    and the row was written by hand, from those check runs."""
+    listed = gh_json(f"{REPO}/actions/runs/{identity}/jobs?per_page=100", {})
+    if "jobs" in listed:
+        return listed["jobs"]
+    return of_run(gh_json(f"{REPO}/commits/{head}/check-runs?per_page=100")["check_runs"], identity)
+
+
 def newest_run_on(head: str, called: str) -> int:
     runs = gh_json(f"{REPO}/actions/runs?head_sha={head}&per_page=30")["workflow_runs"]
     if not runs:
@@ -319,6 +343,11 @@ def self_test() -> int:
                   counted == ["run 7 (#386, abcdef1, begun 02:00:00): 1 with a machine, 1 without",
                               "at once: 1 jobs with a machine, 1 waiting for one, in 1 run(s)"]))
     cases.append(("no row while a job is going", row_of(run, going) == ""))
+    checks = [dict(check, details_url=f"https://github.com/o/r/actions/runs/{7 if at < len(short) else 70}/job/{at}")
+              for at, check in enumerate(short + short)]
+    cases.append(("the check runs of a commit that are one run's jobs", [check["id"] for check in of_run(checks, 7)] == [1, 2, 3]
+                  and len(of_run(checks, 70)) == 3 and of_run(checks, 8) == []))
+    cases.append(("...give the same row when GitHub does not list the jobs", row_of(run, of_run(checks, 7)) == "02:00\t02:04\t7, 4.0 min"))
 
     failed_count = 0
     for name, ok in cases:
@@ -344,8 +373,7 @@ def main(arguments: list[str]) -> int:
         return 0
     if len(rest) == 2 and rest[0] == "--row":
         identity = newest_run_on(rest[1], "")
-        cells = row_of(gh_json(f"{REPO}/actions/runs/{identity}"),
-                       gh_json(f"{REPO}/actions/runs/{identity}/jobs?per_page=100")["jobs"])
+        cells = row_of(gh_json(f"{REPO}/actions/runs/{identity}"), jobs_for_row(identity, rest[1]))
         print(cells)
         return 0 if cells else 3
     if len(rest) == 2 and rest[0] == "--run" and rest[1].isdigit():

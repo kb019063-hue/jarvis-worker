@@ -60,8 +60,9 @@ to assert against.
 
 ## What it still costs
 
-A pattern's placement still diverges from the browsers: the tile does not
-follow the CTM, so a scaled fill shows more, smaller tiles than Chrome would.
 Footprints past 64 tile pixels on an axis clamp instead of mipping. And the
 filtered values are the filters' own arithmetic — cross-checked against an
-independent walk of the same arithmetic, not against a browser's pixels.
+independent walk of the same arithmetic, not against a browser's pixels. The
+placement divergence this finding recorded as open — the tile not following
+the CTM — is closed by Phase 764
+(`docs/phases/764-a-patterns-tile-follows-the-ctm.md`).

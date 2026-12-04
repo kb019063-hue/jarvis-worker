@@ -1160,7 +1160,13 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x2D00u && cp <= 0x2D2Fu)) {
         return kTagGeor;
     }
-    if ((cp >= 0x0370u && cp <= 0x03FFu) || (cp >= 0x1F00u && cp <= 0x1FFFu)) return kTagGrek;
+    // Unicode 17 Script=Greek also includes phonetic letters and ancient
+    // symbols/music outside the core blocks. Keep Inherited handling above.
+    if ((cp >= 0x0370u && cp <= 0x03FFu) || (cp >= 0x1F00u && cp <= 0x1FFFu) ||
+        (cp >= 0x1D26u && cp <= 0x1D2Au) || (cp >= 0x1D5Du && cp <= 0x1D61u) ||
+        (cp >= 0x1D66u && cp <= 0x1D6Au) || cp == 0x1DBFu ||
+        cp == 0x2126u || cp == 0xAB65u || (cp >= 0x10140u && cp <= 0x1018Eu) ||
+        cp == 0x101A0u || (cp >= 0x1D200u && cp <= 0x1D245u)) return kTagGrek;
     if ((cp >= 0x3040u && cp <= 0x30FFu) || (cp >= 0x31F0u && cp <= 0x31FFu) ||
         (cp >= 0xFF66u && cp <= 0xFF9Fu)) {
         return kTagKana;
@@ -1176,7 +1182,11 @@ uint32_t classify_codepoint_script(uint32_t cp) {
     }
     if (cp >= 0x0E00u && cp <= 0x0E7Fu) return kTagThai;
     if (cp >= 0x0E80u && cp <= 0x0EFFu) return kTagLao;
-    if (cp >= 0x0900u && cp <= 0x097Fu) return kTagDev2;
+    // Unicode 17 Script=Devanagari also spans both extension blocks.
+    // Keep Inherited signs above contextual; these ranges are strong script.
+    if ((cp >= 0x0900u && cp <= 0x097Fu) ||
+        (cp >= 0xA8E0u && cp <= 0xA8FFu) ||
+        (cp >= 0x11B00u && cp <= 0x11B09u)) return kTagDev2;
     if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
         cp == 0x00AAu || cp == 0x00BAu ||
         (cp >= 0x00C0u && cp <= 0x00D6u) || (cp >= 0x00D8u && cp <= 0x00F6u) ||

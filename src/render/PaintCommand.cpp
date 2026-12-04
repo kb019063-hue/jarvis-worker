@@ -35,9 +35,10 @@ std::shared_ptr<ImageData> box_background_image(const LayoutBox& box) {
 /// tile size from `background-size`, the offset from `background-position`
 /// (a percentage of the free space, or a px length), and the repetition
 /// `background-repeat` asks for. The caller clips to the background area.
-void emit_background_tiles(DisplayList& list, const Rect& area, const ComputedStyle& s,
+void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip, const ComputedStyle& s,
                            const std::shared_ptr<ImageData>& image) {
     if (!image || !image->is_valid() || area.width <= 0.0f || area.height <= 0.0f) return;
+    if (clip.width <= 0.0f || clip.height <= 0.0f) return;
     const float natural_w = static_cast<float>(image->width);
     const float natural_h = static_cast<float>(image->height);
 
@@ -107,18 +108,18 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const ComputedSt
         const float steps = std::floor((area_min - origin) / tile);
         return origin + steps * tile;
     };
-    const float start_x = repeat_x ? first_below(origin_x, tile_w, area.x) : origin_x;
-    const float start_y = repeat_y ? first_below(origin_y, tile_h, area.y) : origin_y;
+    const float start_x = repeat_x ? first_below(origin_x, tile_w, clip.x) : origin_x;
+    const float start_y = repeat_y ? first_below(origin_y, tile_h, clip.y) : origin_y;
 
-    list.add(PushClipCommand{area, s.border_radius});
+    list.add(PushClipCommand{clip, s.border_radius});
     // The guards bound a degenerate tile (an image of one pixel under
     // `cover` on a huge area) to a finite number of commands.
     float ty = start_y;
     int guard_y = 0;
-    while (ty < area.y + area.height && guard_y++ < 4096) {
+    while (ty < clip.y + clip.height && guard_y++ < 4096) {
         float tx = start_x;
         int guard_x = 0;
-        while (tx < area.x + area.width && guard_x++ < 4096) {
+        while (tx < clip.x + clip.width && guard_x++ < 4096) {
             DrawImageCommand cmd;
             cmd.rect = Rect(tx, ty, tile_w, tile_h);
             cmd.image = image;
@@ -200,11 +201,13 @@ PaintRole paint_role(const LayoutBox& box) {
 // fragment's own left edge and stops half a stroke short of its right edge, so
 // the pieces of one word join up instead of leaving gaps.
 //
-// A stroke is drawn from rectangles only. `solid` is one; `double` is two of
+// Four styles are drawn from rectangles: `solid` is one; `double` is two of
 // the stroke's thickness with a gap of one; `dashed` dashes of three strokes
-// with gaps of two; `dotted` round dots of one stroke with gaps of one; and
-// `wavy` one-pixel columns that follow a sine of a stroke's amplitude and a
-// four-stroke period. Those are the UA's choices: CSS leaves them open.
+// with gaps of two; and `dotted` round dots of one stroke with gaps of one.
+// Those are the UA's choices: CSS leaves them open. `wavy` is not a rectangle
+// at all -- its amplitude is half a stroke, so sampled in one-pixel columns it
+// degenerates to a two-position staircase -- and it is emitted as
+// `DrawWaveCommand`, a sine the rasterizer strokes with coverage.
 // ---------------------------------------------------------------------------
 namespace {
 
@@ -258,12 +261,19 @@ void stroke_decoration_line(TextDecorationStyle style, float x, float width, flo
         return;
     }
     case TextDecorationStyle::Wavy: {
-        const float period = 4.0f * t;
-        const float two_pi = 6.2831853f;
-        for (float p = 0.0f; p < width; p += 1.0f) {
-            const float top = y + 0.5f * t * std::sin(two_pi * p / period);
-            rect(x + p, top, std::min(1.0f, width - p), t, 0.0f);
-        }
+        // The curve itself, not a column of one-pixel rectangles: the
+        // rasterizer strokes the sine with coverage so the crests are round.
+        DrawWaveCommand wave;
+        wave.x = x;
+        wave.width = width;
+        // `y` is the line's top edge, as for the flat styles; the wave swings
+        // about the middle of a stroke there.
+        wave.y = y + 0.5f * t;
+        wave.amplitude = 0.5f * t;
+        wave.period = 4.0f * t;
+        wave.thickness = t;
+        wave.color = color;
+        list.add(wave);
         return;
     }
     }
@@ -442,7 +452,15 @@ if (!skip_cell_chrome && !box->background_propagated && s.background_gradient) {
 // 1b. A `url()` background image (Phase 662): tiles of the decoded bitmap,
 // clipped to the background area, over the color and under the borders.
 if (!skip_cell_chrome && !box->background_propagated && !s.background_image_url.empty()) {
-    emit_background_tiles(list, box->dimensions.padding_box(), s, box_background_image(*box));
+    // The image is positioned and sized in its origin box, and clipped to the
+    // background-clip area (the colour's rule, the bottom-most layer).
+    Rect origin_rect = box->dimensions.padding_box();
+    if (!s.background_origin_layers.empty()) {
+        const BackgroundOrigin origin = s.background_origin_layers.front();
+        if (origin == BackgroundOrigin::BorderBox) origin_rect = box->dimensions.border_box();
+        else if (origin == BackgroundOrigin::ContentBox) origin_rect = box->dimensions.content;
+    }
+    emit_background_tiles(list, origin_rect, bg_clip_rect, s, box_background_image(*box));
 }
 
 // 2. Borders

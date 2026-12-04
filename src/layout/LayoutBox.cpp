@@ -577,25 +577,32 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     const float height_basis = (containing_height > 0.0f) ? containing_height : -1.0f;
 
     ComputedStyle updated = *style;
-    auto apply = [](float& pixels, float percent, float basis) {
+    // A percentage is a share of the basis; a `calc()` that kept its
+    // percentage also carries the length part it knew while the cascade ran
+    // (CSS Values 4 §10.1), and the two are added here. A bare percentage
+    // contributes nothing to the length, which is what it has always been
+    // worth. Adding rather than assigning keeps this idempotent: layout runs
+    // more than once over the same box, and the share is recomputed from the
+    // style every time, never from the last answer.
+    auto apply = [](float& pixels, float percent, float calc_static, float basis) {
         if (percent < 0.0f) return;
-        pixels = (basis >= 0.0f) ? basis * percent / 100.0f : -1.0f;
+        pixels = (basis >= 0.0f) ? basis * percent / 100.0f + calc_static : -1.0f;
     };
-    auto apply_edges = [&](EdgeSizes& pixels, const EdgeSizes& percent, float basis) {
-        apply(pixels.top, percent.top, basis);
-        apply(pixels.right, percent.right, basis);
-        apply(pixels.bottom, percent.bottom, basis);
-        apply(pixels.left, percent.left, basis);
+    auto apply_edges = [&](EdgeSizes& pixels, const EdgeSizes& percent, const EdgeSizes& calc_static, float basis) {
+        apply(pixels.top, percent.top, calc_static.top, basis);
+        apply(pixels.right, percent.right, calc_static.right, basis);
+        apply(pixels.bottom, percent.bottom, calc_static.bottom, basis);
+        apply(pixels.left, percent.left, calc_static.left, basis);
     };
 
-    apply(updated.width, updated.width_percent, width_basis);
-    apply(updated.min_width, updated.min_width_percent, width_basis);
-    apply(updated.max_width, updated.max_width_percent, width_basis);
-    apply(updated.height, updated.height_percent, height_basis);
-    apply(updated.min_height, updated.min_height_percent, height_basis);
-    apply(updated.max_height, updated.max_height_percent, height_basis);
-    apply_edges(updated.margin, updated.margin_percent, width_basis);
-    apply_edges(updated.padding, updated.padding_percent, width_basis);
+    apply(updated.width, updated.width_percent, updated.calc_parts.width, width_basis);
+    apply(updated.min_width, updated.min_width_percent, updated.calc_parts.min_width, width_basis);
+    apply(updated.max_width, updated.max_width_percent, updated.calc_parts.max_width, width_basis);
+    apply(updated.height, updated.height_percent, updated.calc_parts.height, height_basis);
+    apply(updated.min_height, updated.min_height_percent, updated.calc_parts.min_height, height_basis);
+    apply(updated.max_height, updated.max_height_percent, updated.calc_parts.max_height, height_basis);
+    apply_edges(updated.margin, updated.margin_percent, updated.calc_parts.margin, width_basis);
+    apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis);
 
     if (!(updated == *style)) {
         style = std::make_shared<const ComputedStyle>(std::move(updated));
@@ -856,6 +863,18 @@ void LayoutBox::layout_block(float containing_width) {
     for (auto& child : children) {
         const ComputedStyle& cs = *child->style;
         if (cs.is_out_of_flow()) {
+            // CSS 2.1 §10.6.4: before handing this box to the out-of-flow pass,
+            // record where the flow would have put it. This loop is the only
+            // place that knows the cursor while the box is still among its
+            // siblings, and the pass runs later, once the document body has
+            // been placed. Out-of-flow margins do not collapse (§8.3.1), so the
+            // cursor plus the margin still pending from the sibling before it is
+            // the whole answer; the box's own margin is added by the pass, which
+            // has the resolved dimensions. Stored relative to this box's content
+            // origin because a box inside an absolutely positioned box is placed
+            // before that box's own children are laid out, so the parent moves
+            // after the record is made.
+            child->static_offset_y = y_cursor + pending_margin.value();
             continue; // Handled in out-of-flow pass
         }
         if (cs.is_table_column() || cs.is_table_column_group()) {
@@ -1288,6 +1307,7 @@ void LayoutBox::layout_flex(float containing_width) {
             float hypo{0.0f};     // the hypothetical main size, content-box terms
             float outer{0.0f};    // the hypothetical margin-box width
             float min_size{0.0f}; // the shrink floor: min-width, content-box terms
+            float max_size{-1.0f}; // negative means no maximum
         };
         std::vector<FlexItemSize> sizes(in_flow.size());
         for (size_t i = 0; i < in_flow.size(); ++i) {
@@ -1313,9 +1333,10 @@ void LayoutBox::layout_flex(float containing_width) {
                 max_size = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, cs.max_width - h_pb)
                                                                    : cs.max_width;
             }
+            if (max_size >= 0.0f) max_size = std::max(max_size, min_size);
             float hypo = std::max(base, min_size);
             if (max_size >= 0.0f) hypo = std::min(hypo, max_size);
-            sizes[i] = FlexItemSize{base, hypo, hypo + h_pb + h_marg, min_size};
+            sizes[i] = FlexItemSize{base, hypo, hypo + h_pb + h_marg, min_size, max_size};
         }
 
         struct FlexLine {
@@ -1384,9 +1405,56 @@ void LayoutBox::layout_flex(float containing_width) {
 
             std::vector<float> final_w(n, 0.0f);
             if (free_space > 0.0f && line.total_grow > 0.0f) {
+                // Flexbox §9.7: freeze inflexible items, distribute from the
+                // flex bases, clamp violations, and repeat with the remaining
+                // free space. Factor sums below one intentionally leave space
+                // unused; do not normalize those factors up to one.
+                std::vector<bool> frozen(n, false);
+                float fixed_outer = total_gaps;
                 for (size_t i = 0; i < n; ++i) {
-                    float grow = std::max(0.0f, line.items[i]->style->flex_grow);
-                    final_w[i] = line.item_sizes[i].hypo + (grow / line.total_grow) * free_space;
+                    const auto& size = line.item_sizes[i];
+                    fixed_outer += size.outer - size.hypo;
+                    final_w[i] = size.base;
+                    if (line.items[i]->style->flex_grow <= 0.0f || size.base > size.hypo) {
+                        frozen[i] = true;
+                        final_w[i] = size.hypo;
+                    }
+                }
+                float initial_free = dimensions.content.width - fixed_outer;
+                for (float width : final_w) initial_free -= width;
+                for (size_t round = 0; round <= n; ++round) {
+                    float remaining = dimensions.content.width - fixed_outer;
+                    float factors = 0.0f;
+                    for (size_t i = 0; i < n; ++i) {
+                        remaining -= frozen[i] ? final_w[i] : line.item_sizes[i].base;
+                        if (!frozen[i]) factors += std::max(0.0f, line.items[i]->style->flex_grow);
+                    }
+                    if (factors <= 0.0f) break;
+                    if (factors < 1.0f && std::abs(initial_free * factors) < std::abs(remaining))
+                        remaining = initial_free * factors;
+                    float violation = 0.0f;
+                    std::vector<float> corrections(n, 0.0f);
+                    for (size_t i = 0; i < n; ++i) {
+                        if (frozen[i]) continue;
+                        const auto& size = line.item_sizes[i];
+                        const float candidate = size.base + remaining *
+                            std::max(0.0f, line.items[i]->style->flex_grow) / factors;
+                        float clamped = std::max(candidate, size.min_size);
+                        if (size.max_size >= 0.0f) clamped = std::min(clamped, size.max_size);
+                        final_w[i] = clamped;
+                        corrections[i] = clamped - candidate;
+                        violation += corrections[i];
+                    }
+                    if (std::abs(violation) < 1e-5f) break;
+                    bool froze = false;
+                    for (size_t i = 0; i < n; ++i) {
+                        if (!frozen[i] && ((violation > 0.0f && corrections[i] > 0.0f) ||
+                                           (violation < 0.0f && corrections[i] < 0.0f))) {
+                            frozen[i] = true;
+                            froze = true;
+                        }
+                    }
+                    if (!froze) break;
                 }
             } else if (free_space < 0.0f) {
                 float unmet = -free_space;
@@ -1753,6 +1821,16 @@ void LayoutBox::layout_grid(float containing_width) {
 
     if (in_flow.empty()) {
         float h = (s.height >= 0.0f) ? s.height : 0.0f;
+        if (s.height < 0.0f && !s.grid_template_rows.empty()) {
+            // With nothing placed, the explicit tracks still make the grid: each
+            // fixed track is its length, and the gaps sit between the tracks
+            // (CSS Grid §7.2). A track that is auto or fr is empty here.
+            float tracks = 0.0f;
+            for (float r : s.grid_template_rows) tracks += std::max(0.0f, r);
+            const float gap = s.grid_row_gap > 0.0f ? s.grid_row_gap : s.gap;
+            tracks += gap * static_cast<float>(s.grid_template_rows.size() - 1);
+            h = tracks;
+        }
         if (s.box_sizing == BoxSizing::BorderBox && s.height >= 0.0f) {
             h = std::max(0.0f, h - v_padding_border);
         }
@@ -1999,7 +2077,10 @@ void LayoutBox::layout_grid(float containing_width) {
         auto_c += cols;
     }
 
-    size_t num_rows = std::max(size_t(1), max_placed_row);
+    // The explicit template is always there, even the rows no item reaches: an
+    // empty `grid-template-rows` track is still a track of the grid (CSS Grid §7.2),
+    // so it counts in the grid's height and in the gaps between tracks.
+    size_t num_rows = std::max({size_t(1), max_placed_row, s.grid_template_rows.size()});
     std::vector<float> row_heights(num_rows, 0.0f);
 
     for (size_t i = 0; i < in_flow.size(); ++i) {
@@ -2954,6 +3035,19 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             float margin_left = d.margin.left;
             float margin_right = d.margin.right;
             float y = cb.y + d.margin.top + d.border.top + d.padding.top;
+            // CSS 2.1 §10.6.4 and §10.3.7: a box that states no offset on an
+            // axis is placed at its *static position*, where the flow would have
+            // put it, not at the corner of its containing block. `layout_block`
+            // recorded that position while the box was still among its siblings;
+            // the parent's content origin is read back here because the parent
+            // may have moved since — a box inside an absolutely positioned box
+            // is placed before that box's own children are laid out. Horizontally
+            // the parent's content edge is the answer even when the containing
+            // block is not the parent: `padding-left: 20px` on a positioned
+            // parent puts the static position 20px in, while the containing
+            // block's padding box starts at the parent's border edge.
+            const auto static_parent = box->parent.lock();
+            const bool at_static = static_parent && box->static_offset_y >= 0.0f;
             if (bs.has_left && bs.has_right && bs.margin_left_auto && bs.margin_right_auto &&
                 solved_width < 0.0f) {
                 const float space = cb.width - inset.left - inset.right;
@@ -2968,11 +3062,16 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             } else if (bs.has_bottom) {
                 y = (cb.y + cb.height) - inset.bottom - d.margin.bottom - d.border.bottom -
                     d.padding.bottom - d.content.height;
+            } else if (at_static) {
+                y = static_parent->dimensions.content.y + box->static_offset_y +
+                    d.margin.top + d.border.top + d.padding.top;
             }
             float x = cb.x + margin_left + d.border.left + d.padding.left;
             if (bs.has_left) x += inset.left;
             else if (bs.has_right) x = (cb.x + cb.width) - inset.right - margin_right -
                                        d.border.right - d.padding.right - d.content.width;
+            else if (at_static) x = static_parent->dimensions.content.x + margin_left +
+                                    d.border.left + d.padding.left;
             box->shift_position(x - box->dimensions.content.x, y - box->dimensions.content.y);
         }
 

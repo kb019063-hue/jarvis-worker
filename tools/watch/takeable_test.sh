@@ -33,6 +33,7 @@ github_says() { echo "$GS"; }                   # mergeStateStatus
 git() { :; }                                    # no file added under a wrong number, no merge tree to read
 retired_name() { echo "${RET:-}"; }             # the name of a retired chat in its `Agent:` line, and the day
 pushed_ago() { echo "${AGO:-}"; }               # the seconds since the head was committed, when it is that new and unmarked
+pushed_after_ready() { echo "${LATE:-}"; }      # "made ready HH:MM and pushed to at HH:MM" when the head came after the pull request was made ready
 python3() { :; }
 failed=0; cases=0
 try() {  # try "what the case is" 0|1 "the first words of WHY"; G WAS BACK GS RUNS are set in front of it
@@ -64,6 +65,9 @@ G=0 WAS=1 BACK=0 GS=BEHIND  RUNS="" try "a rule that wants main in the branch: n
 # #698, 3 December 2026: asked about two seconds after its push
 AGO=2 G=0 WAS=0 BACK=0 GS=BLOCKED RUNS="" try "a rule; a head that is seconds old and has no run yet: not taken yet, and nothing to tell its agent" 1 "its head abc1234 was committed 2 s ago, without the mark that skips CI, and GitHub has begun no run on it yet: look again in a minute"
 AGO=2 G=0 WAS=0 BACK=0 GS=BLOCKED RUNS="in_progress/null x7" try "...and once its run has begun it is taken while it goes" 0 "eager: its own run is still going"
+# #751, 4 December 2026: made ready at 04:20, pushed to at 04:22, taken at 04:25 while its run went, pushed to again at 04:27
+LATE="made ready 04:20 and pushed to at 04:22" G=0 WAS=0 BACK=0 GS=BLOCKED RUNS="in_progress/null x7" try "a head pushed after its pull request was made ready, its own run going: not taken while it goes" 1 "it was made ready 04:20 and pushed to at 04:22 UTC, and its own run is still going"
+LATE="made ready 04:20 and pushed to at 04:22" G=1 WAS=0 BACK=0 GS=CLEAN RUNS="$short" try "...and taken when that run has passed" 0 "green"
 # tools/ci/retired.txt: the chats the person has retired (3 December 2026)
 RET="Vega, retired on 2026-12-03" G=1 WAS=0 BACK=0 GS=CLEAN RUNS="$short" try "its own run passed, under the name of a chat the person retired: not taken, and the person is told" 1 "its \`Agent:\` line names Vega, retired on 2026-12-03 on the person's word"
 RET="" G=1 WAS=0 BACK=0 GS=CLEAN RUNS="$short" try "...and under any other name it is taken" 0 "green"

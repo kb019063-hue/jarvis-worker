@@ -357,7 +357,11 @@ std::unique_ptr<Program> JsParser::parse_program() {
     ctx.forbid_arguments = m_context.forbid_arguments;
     m_functions.push_back(ctx);
     m_blocks.push_back(program.get());
+    m_scope_names.emplace_back();
+    m_scope_names.back().is_function_body = true;
     parse_statement_list(*program, false);
+    check_scope_bindings(*program, /*function_body=*/true, nullptr);
+    m_scope_names.pop_back();
     program->is_strict = m_functions.back().strict;
     m_blocks.pop_back();
     m_functions.pop_back();
@@ -578,9 +582,154 @@ std::unique_ptr<Stmt> JsParser::parse_statement() {
     return std::make_unique<ExprStmt>(std::move(expr));
 }
 
+/// §14.2.1 and §14.1.2, checked when a scope is complete.
+///
+/// A scope's `LexicallyDeclaredNames` may not repeat (§14.2.1: "It is a Syntax
+/// Error if the LexicallyDeclaredNames of StatementList contains any duplicate
+/// entries"), and a `var` written anywhere inside the scope may not name one of
+/// them (§14.2.1, and §14.1.2 for a function body):
+///
+///     { let a; let a; }                     duplicate
+///     { let a; var a; }                     var against the block's own lexical
+///     { let a; { var a; } }                 ... or against an enclosing block's
+///     function f() { let a; var a; }        ... or the function body's
+///     function f() { var a; let a; }        the same, written the other way
+///     { var a; { let a; } }                 legal: different scopes
+///
+/// `function_body` is what tells a function body from a block: a function
+/// declaration there is a `var` (Annex B), so it is not a lexical name and does
+/// not clash with one, while in a block it is lexical and does.
+void JsParser::check_scope_bindings(const BlockStmt& block, bool function_body,
+                                    const Pattern* catch_param) {
+    ScopeNames& scope = m_scope_names.back();
+
+    // The scope's own lexical names: let/const/class, a block's functions, and
+    // a catch clause's parameter, which share one scope with its body.
+    std::vector<std::string> lexical;
+    for (const auto& decl : block.lexical_decls) lexical.push_back(decl.name);
+    if (!function_body) {
+        for (const FunctionDeclStmt* fn : block.functions) {
+            if (fn && fn->fn && !fn->fn->name.empty()) lexical.push_back(fn->fn->name);
+        }
+    } else {
+        // In a function body (or a script) a function declaration is a `var`
+        // name, not a lexical one (Annex B), so it clashes with a `let` of the
+        // same name in either order — `function f(){ let e; function e(){} }`
+        // and `function f(){ function e(){} let e; }` are both SyntaxErrors —
+        // but two function declarations of one name are not.
+        for (const FunctionDeclStmt* fn : block.functions) {
+            if (!fn || !fn->fn || fn->fn->name.empty()) continue;
+            const std::string& name = fn->fn->name;
+            for (const auto& decl : block.lexical_decls) {
+                if (decl.name == name) fail("Identifier '" + name + "' has already been declared");
+            }
+        }
+    }
+    // A catch clause's parameter shares the body's scope for *duplicate* names
+    // (`catch(e){ let e; }` is an error) but not for `var` ones
+    // (`catch(e){ var e; }` is legal, Annex B). It is kept in its own list so
+    // the two comparisons can treat it differently.
+    //
+    // Annex B's exemption is only for a simple identifier: a destructuring
+    // parameter is a real lexical binding, so `catch([a]){ var a; }` is a
+    // SyntaxError where `catch(e){ var e; }` is not.
+    std::vector<std::string> catch_names;
+    if (catch_param) {
+        catch_param->collect_names(catch_names);
+        for (const auto& name : catch_names) lexical.push_back(name);
+    }
+    const bool simple_catch_param =
+        catch_param && catch_param->kind == Pattern::Kind::Identifier;
+
+    for (size_t i = 0; i < lexical.size(); ++i) {
+        for (size_t j = 0; j < i; ++j) {
+            if (lexical[i] != lexical[j]) continue;
+            // Two function declarations of one name are one binding in sloppy
+            // code, where the later wins (§14.2.1's Annex B note); in strict
+            // code they are two lexical names and a SyntaxError.
+            if (!function_body && !is_strict() && is_block_function(block, lexical[i])) continue;
+            fail("Identifier '" + lexical[i] + "' has already been declared");
+        }
+    }
+    // A scope that was pre-filled (a `for (let x of …)` head, which has no Block
+    // of its own) keeps the names it already holds.
+    for (const auto& name : scope.lexical) {
+        if (std::find(lexical.begin(), lexical.end(), name) == lexical.end()) lexical.push_back(name);
+    }
+    scope.lexical = lexical;
+
+    // `var` against the scope's own lexical names, whichever order they came in.
+    // The catch parameter is not one of them for this question.
+    for (const std::string& name : scope.vars) {
+        for (const std::string& owned : lexical) {
+            if (name != owned) continue;
+            if (simple_catch_param &&
+                std::find(catch_names.begin(), catch_names.end(), owned) != catch_names.end()) {
+                continue;
+            }
+            fail("Identifier '" + name + "' has already been declared");
+        }
+    }
+    // ... and every `var` written anywhere inside this scope, however deep,
+    // against its own lexical names. This is the whole of §14.2.1's question —
+    // "VarDeclaredNames of StatementList" is every `var` in the subtree — and it
+    // has to be asked *here*, when the scope closes, because until then its own
+    // `lexical` list is not complete: `{ let a; { var a; } }` sees the inner
+    // block close before the outer `let` has been parsed.
+    for (const std::string& name : scope.nested_vars) {
+        for (const std::string& owned : scope.lexical) {
+            if (name != owned) continue;
+            // A simple identifier catch parameter is left out of this comparison:
+            // `catch(e){ var e; }` is legal (Annex B), while `catch(e){ let e; }`
+            // was caught above and `catch([e]){ var e; }` is not exempt.
+            if (simple_catch_param &&
+                std::find(catch_names.begin(), catch_names.end(), owned) != catch_names.end()) {
+                continue;
+            }
+            fail("Identifier '" + name + "' has already been declared");
+        }
+    }
+}
+
+/// Whether `name` is declared as a function *twice* in this block, both of them
+/// function declarations: the one case Annex B makes legal in sloppy code.
+bool JsParser::is_block_function(const BlockStmt& block, const std::string& name) const {
+    size_t count = 0;
+    for (const FunctionDeclStmt* fn : block.functions) {
+        if (fn && fn->fn && fn->fn->name == name) ++count;
+    }
+    if (count < 2) return false;
+    for (const auto& decl : block.lexical_decls) {
+        if (decl.name == name) return false;   // a let/const/class of that name is there too
+    }
+    return true;
+}
+
+/// A `var` written anywhere inside the scope being parsed belongs to the
+/// enclosing function, and every scope between the two has to know about it, or
+/// `{ let a; { var a; } }` would pass. The name is recorded on the way down
+/// because by the time the block closes its own statement list is being
+/// discarded.
+void JsParser::note_nested_var(const std::string& name) {
+    // The `var` belongs to the innermost function body, and to every block
+    // between it and here — but not to any scope outside that function:
+    // `function f(){ for (var i = 0;;) {} } let i;` is two different bindings.
+    for (auto it = m_scope_names.rbegin(); it != m_scope_names.rend(); ++it) {
+        if (std::find(it->nested_vars.begin(), it->nested_vars.end(), name) == it->nested_vars.end()) {
+            it->nested_vars.push_back(name);
+        }
+        if (it->is_function_body) break;
+    }
+    if (!m_scope_names.empty()) {
+        auto& own = m_scope_names.back().vars;
+        if (std::find(own.begin(), own.end(), name) == own.end()) own.push_back(name);
+    }
+}
+
 void JsParser::declare_var_names(const Pattern& pattern) {
     std::vector<std::string> names;
     pattern.collect_names(names);
+    for (const auto& name : names) note_nested_var(name);
     auto* target = m_functions.back().var_names;
     if (!target) return;
     for (auto& name : names) {
@@ -590,6 +739,10 @@ void JsParser::declare_var_names(const Pattern& pattern) {
 
 std::unique_ptr<VarDeclStmt> JsParser::parse_var_declaration(JsDeclKind kind, bool no_in) {
     auto decl = std::make_unique<VarDeclStmt>(kind);
+    // A lexical declaration's names are all in one scope (§14.3.1.1), so they
+    // may not repeat within it: `let a, a;` and `for (let a, a;;)` are both
+    // SyntaxErrors. A `var` declaration may repeat a name freely.
+    std::vector<std::string> lexical_seen;
     do {
         VarDeclarator d;
         d.target = parse_binding_pattern();
@@ -608,6 +761,10 @@ std::unique_ptr<VarDeclStmt> JsParser::parse_var_declaration(JsDeclKind kind, bo
             d.target->collect_names(names);
             for (const auto& name : names) {
                 if (name == "let") fail("let is disallowed as a lexically bound name");
+                if (std::find(lexical_seen.begin(), lexical_seen.end(), name) != lexical_seen.end()) {
+                    fail("Identifier '" + name + "' has already been declared");
+                }
+                lexical_seen.push_back(name);
             }
         }
         decl->decls.push_back(std::move(d));
@@ -638,6 +795,7 @@ std::unique_ptr<Stmt> JsParser::parse_switch_statement() {
     // the function declarations to hoist.
     BlockStmt scratch;
     m_blocks.push_back(&scratch);
+    m_scope_names.emplace_back();
     DepthGuard switch_guard(m_functions, &FunctionContext::switch_depth);
 
     std::vector<SwitchCase> cases;
@@ -661,6 +819,11 @@ std::unique_ptr<Stmt> JsParser::parse_switch_statement() {
         }
         cases.push_back(std::move(clause));
     }
+    // Every case shares this one scope (§14.12), so a `let` declared in one case
+    // and again in another is a duplicate — and a `var` in a case against a
+    // `let` in another is a clash.
+    check_scope_bindings(scratch, /*function_body=*/false, nullptr);
+    m_scope_names.pop_back();
     m_blocks.pop_back();
     consume(JsTokenType::CloseBrace, "Expected '}' after switch body.");
     auto stmt = std::make_unique<SwitchStmt>(std::move(discriminant), std::move(cases));
@@ -759,12 +922,32 @@ std::unique_ptr<Stmt> JsParser::parse_for_statement() {
         stmt->is_await = is_await;
         stmt->declares = declares;
         stmt->decl_kind = kind;
+        // The head's binding names, taken before the target is moved into the node.
+        std::vector<std::string> head_names;
+        const bool binds_lexically = declares && kind != JsDeclKind::Var;
+        if (binds_lexically && target) target->collect_names(head_names);
         stmt->target = std::move(target);
         // `for (x of a, b)` is not allowed; `for (x in a, b)` is.
         stmt->iterable = is_of ? parse_assignment() : parse_expression();
         consume(JsTokenType::CloseParen, "Expected ')' after for-in/of clause.");
         DepthGuard loop_guard(m_functions, &FunctionContext::loop_depth);
+        // §14.7.5: a `for (let x of …)` head declares `x` in a scope of its own
+        // that wraps the body, so a `var x` written in the body is §14.2.1's
+        // clash — `for (let x of []) { var x; }` is a SyntaxError. The head is
+        // not a Block, so its scope is made here: pushed before the body, filled
+        // with the head's names, and checked when the body is complete.
+        const bool head_scope = binds_lexically;
+        if (head_scope) {
+            m_scope_names.emplace_back();
+            for (const auto& name : head_names) m_scope_names.back().lexical.push_back(name);
+        }
         stmt->body = parse_declaration_or_statement();
+        if (head_scope) {
+            // The body's own `var`s were noted on this scope as they were parsed.
+            BlockStmt head;
+            check_scope_bindings(head, /*function_body=*/false, nullptr);
+            m_scope_names.pop_back();
+        }
         return stmt;
     };
 
@@ -833,7 +1016,7 @@ std::unique_ptr<Stmt> JsParser::parse_try_statement() {
             consume(JsTokenType::CloseParen, "Expected ')' after catch parameter.");
         }
         consume(JsTokenType::OpenBrace, "Expected '{' after catch.");
-        stmt->handler = parse_block();
+        stmt->handler = parse_block(stmt->param.get());
     }
     if (match(JsTokenType::Finally)) {
         consume(JsTokenType::OpenBrace, "Expected '{' after finally.");
@@ -858,13 +1041,16 @@ std::unique_ptr<Stmt> JsParser::parse_return_statement() {
 }
 
 // Called with the opening brace already consumed.
-std::unique_ptr<BlockStmt> JsParser::parse_block() {
+std::unique_ptr<BlockStmt> JsParser::parse_block(const Pattern* catch_param) {
     auto block = std::make_unique<BlockStmt>();
     m_blocks.push_back(block.get());
+    m_scope_names.emplace_back();
     while (!check(JsTokenType::CloseBrace) && !is_at_end()) {
         auto stmt = parse_declaration_or_statement();
         if (stmt) block->statements.push_back(std::move(stmt));
     }
+    check_scope_bindings(*block, /*function_body=*/false, catch_param);
+    m_scope_names.pop_back();
     m_blocks.pop_back();
     consume(JsTokenType::CloseBrace, "Expected '}' after block.");
     return block;
@@ -956,7 +1142,13 @@ void JsParser::parse_function_body(FunctionNode& fn) {
     auto body = std::make_shared<BlockStmt>();
     FlagScope scope(m_no_in, false);
     m_blocks.push_back(body.get());
+    m_scope_names.emplace_back();
+    // Marked before the body is parsed so a `var` in a nested function is not
+    // recorded against this one.
+    m_scope_names.back().is_function_body = true;
     const bool body_use_strict = parse_statement_list(*body, true);
+    check_scope_bindings(*body, /*function_body=*/true, nullptr);
+    m_scope_names.pop_back();
     m_blocks.pop_back();
     consume(JsTokenType::CloseBrace, "Expected '}' after function body.");
     fn.body = std::move(body);

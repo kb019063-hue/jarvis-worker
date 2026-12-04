@@ -399,7 +399,10 @@ jobs:
         # land_test.sh runs watch.sh's `build` and `land` in a repository
         # it makes, against a `gh` that answers what each case says: what
         # is merged, in which order, and that nothing is when one of the
-        # lot cannot be. tasks.py reads the table "Open tasks" for an
+        # lot cannot be; and `hour`, which moves a watch's hour once.
+        # takeup_test.sh runs takeup.sh the same way: what is put back of
+        # a watch that was cut off, and what is left alone when the files
+        # are not the ones it expects. tasks.py reads the table "Open tasks" for an
         # agent, so that nobody has to read 277 KB to choose a row.
         # enough_memory.sh tells a machine as small as an agent's sandbox
         # that `make asan` and `make deep` are not run there, and
@@ -414,6 +417,7 @@ jobs:
           for f in tools/watch/*.sh; do bash -n "$f" || exit 1; done
           bash tools/watch/takeable_test.sh
           bash tools/watch/land_test.sh
+          bash tools/watch/takeup_test.sh
           bash tools/ci/logged.sh --self-test
           sh tools/ci/enough_memory.sh --self-test
           python3 tools/ci/one_suite.py --self-test
@@ -1520,17 +1524,19 @@ jobs:
       - name: Build
         run: make -j"$(nproc)"
       - name: The comparison is made to fail before it is trusted
-        # Fourteen judgements about answers this job made up, whose right answers
+        # Eighteen judgements about answers this job made up, whose right answers
         # are known without asking the engine: agreement reads as agreement, one
         # id added to one of the four answers is a failure named by its question,
         # a difference between the two references is not a verdict, a silence is
         # not a pass, an ANSI-painted answer equals a plain one, a selector the
         # engine never answered is a failure, a tree the engines disagree about
-        # is refused rather than graded, and a reference that went quiet is not
-        # permission to grade against one implementation. Grading 3,160 selectors
-        # is worth nothing without this step, because the failure a differential
-        # can have that no other kind can is to compare nothing and report it as
-        # agreement.
+        # is refused rather than graded, a reference that went quiet is not
+        # permission to grade against one implementation, and a pair whose winner
+        # this engine picked wrong is reported as a wrong winner while a pair whose
+        # rules reached the wrong elements is reported as something else. Grading
+        # 3,160 selectors and 794 pairs is worth nothing without this step, because
+        # the failure a differential can have that no other kind can is to compare
+        # nothing and report it as agreement.
         run: python3 tools/selectors/diff_selectors.py --binary build/litebird --self-test
       - name: Every selector, asked in three implementations
         # 400 generated trees and 3,160 selectors — 12,640 answers, four per
@@ -1540,16 +1546,19 @@ jobs:
         # of them do not. No expectation is recorded anywhere, so there is nothing
         # to re-record when a change is made: the ledger may only fall. The fourth
         # column asks what the cascade marks with the same selector, which is the
-        # engine's second implementation of it.
+        # engine's second implementation of it. The pairs are the fifth: two rules
+        # on one property and a mark each, so that an element both select has to
+        # read one of the two, and which one is specificity and declaration order.
         run: make diff-selectors
       - name: The perturbed-page control
         # The end-to-end half of "this can fail": the engine is given a page with
-        # one class renamed *and* one marker rule retargeted at a class the tree
-        # has no element carrying, and the references get the page as written.
-        # Every difference that produces must reach the failure list, and the ones
-        # the retargeted rule causes must arrive in the cascade column and be
-        # named there — that half is also required of the reference-free drift
-        # check, so a harness that lost both witnesses cannot pass this step.
+        # one class renamed *and* the two rules of one tie pair exchanged, and the
+        # references get the page as written. Every difference that produces must
+        # reach the failure list; the exchanged-pair ones must arrive in the pair
+        # column, be named there as a wrong winner, and must *not* be named by the
+        # reference-free drift check — both rules still reach elements this engine's
+        # own matcher selects, so only a reference can see the winner move. That is
+        # what shows the two witnesses are not copies of one another.
         # It costs a few seconds and it is the only step here that proves the
         # harness would notice an engine that started disagreeing tomorrow.
         run: python3 tools/selectors/diff_selectors.py --binary build/litebird --mutation --no-self-test

@@ -417,7 +417,9 @@ At length: `docs/rules/done.md`.
 - **The write-up**: your phase's file and your finding's file say what was
   wrong, what changed, how it was verified (a command anyone can run, and
   the number it prints), and what is still open, as plainly as what is fixed
-  (`docs/README.md`).
+  (`docs/README.md`). `merge N` refuses a pull request whose third line names
+  a phase and a finding and which lacks the file of one: it cannot be added
+  afterwards.
 - **The pull request rewrites its task to what is left**: the task's file in
   `docs/tasks/`, or its row of the table while the text is still there. When
   nothing is left it strikes the row's title through and takes nothing out
@@ -552,6 +554,14 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   commit that tree:
   `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, then
   `git reset --hard origin/BRANCH`.
+  **It comes back detached from its own branch too**: `git log --oneline
+  -1` shows the branch's base and not your commit, while the branch on
+  `origin` has everything and the pull request lists it. That is the
+  sandbox, not lost work: `git rev-parse HEAD` against
+  `git ls-remote origin refs/heads/BRANCH` says so before you redo
+  anything. Nothing reads your tree before it merges — `check_pr.py merge
+  N` asks GitHub, which knows only the pushed commit — so a tree that
+  does not hold what CI tested signs nothing.
 - **The clone is shallow: `git fetch --unshallow origin` before a merge, a
   `git merge-base` or a `git log`.** "refusing to merge unrelated
   histories", or a commit of `main` that "is not an ancestor", is that and
@@ -626,11 +636,11 @@ was when the last watch ended.
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
-| ~~**Two selector gaps the differential recorded and did not fix**~~ **Done in Phase 735** ([phase](docs/phases/735-lang-matches-and-html-attribute-values-fold-case.md), [finding](docs/findings/735-the-nearest-language-and-the-forty-six-names.md)) ([task](docs/tasks/733-two-selector-gaps-the-differential-recorded-and-did-not-fix.md)) | | | |
+| **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
 | | | | |
-| **Ask the cascade which selector wins** — the selector differential marks what each selector selects and reads the mark back, and it can therefore say which elements a rule applied to but not which of two rules that both applied won; 22 pairs of selectors in the first 60 cases hit one element, and the corpus already has the collision ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
+| ~~**Ask the cascade which selector wins**~~ **Done in Phase 773** ([phase](docs/phases/773-the-selector-differential-asks-which-of-two-rules-wins.md), [finding](docs/findings/773-a-rule-that-loses-on-the-base-value-is-not-visible.md)) ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
 | | | | |
-| **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, and a grid span since Phases 723 and 739; named grid lines, implicit grid columns and explicit empty rows remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
+| **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |
 | | | | |
@@ -707,6 +717,10 @@ was when the last watch ended.
 | **`Object.values` and `Object.entries` are told a key is still there** ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
 | | | | |
 | **An Error made without a message has no own `message` property** ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
+| | | | |
+| **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
+| | | | |
+| **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
@@ -793,5 +807,3 @@ was when the last watch ended.
 | **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
-| | | | |
-| ~~**The network fuzzer is not yet a make target or a sanitizer-run part**~~ **Done in Phase 749** ([phase](docs/phases/749-the-network-fuzzer-row-is-struck.md), [finding](docs/findings/749-the-row-went-on-saying-open.md)) ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | | | |

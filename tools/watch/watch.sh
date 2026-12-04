@@ -4,7 +4,9 @@
 # and not in /tmp, where they were written again at the start of every watch
 # until 24 November 2026.
 #
-#   tools/watch/watch.sh start "YYYY-MM-DD HH:MM"   the hour the status comment names; the first look
+#   tools/watch/watch.sh start "YYYY-MM-DD HH:MM"   the hour the status comment names; the first look.
+#                                        With another hour while a watch is on, it moves the hour:
+#                                        once (`hour`, below, says why, and what `anyway` is for)
 #   tools/watch/watch.sh look            the beat, and what changed since the look before. (The beat
 #                                        is also written by `cands`, `lot`, `full`, `land`, `taken`,
 #                                        `landed` and `sendback`, when the last is a minute old.)
@@ -96,8 +98,8 @@
 # (lines "N SHORTSHA"), lot.main, lot.head, lot.asis, sentback (lines
 # "N SHORTSHA"), notits (lines "N SHORTSHA"), once (one number a line: what `once` merged), ignore (one
 # number a line: a pull request that has no agent
-# and is left alone, as #193 is), land/ (the bodies of the merges and the
-# notes).
+# and is left alone, as #193 is), lot.pushed (when the lot's head was pushed,
+# in seconds), land/ (the bodies of the merges and the notes).
 #
 # Nothing here pushes to anybody else's branch or closes a pull request.
 
@@ -332,6 +334,21 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
   # again without it; main still gets only a tree a whole run passed on.
   # A head with no run at all is not taken this way: a claim's empty commit
   # under a title that has lost its WIP: would be merged as the pull request.
+  # Not when its head was pushed after it was made ready: its agent has
+  # not done with it. `WIP:` comes off and `gh pr ready` is run with the last
+  # push ("Working together", point 3), so a push after that is a sign of
+  # more to come, and a push under the lot costs every pull request in it a
+  # new run. On 4 December 2026 #751 was made ready at 04:20 and pushed to
+  # at 04:22; it was taken at 04:25 with #701 and #729 while its run went,
+  # a commit came at 04:27, and the lot was built again without it. The
+  # same agent's #733 had done the same on 3 December. Such a head is taken
+  # when its own run has passed (`green`, above): it has stood for a run's
+  # length by then.
+  local late; late="$(pushed_after_ready "$1" "$2")"
+  if [ -n "$late" ] && [ -n "$runs" ]; then
+    WHY="it was $late UTC, and its own run is still going: its agent may not have done with it. It is taken when that run has passed and the head is still the same"
+    return 1
+  fi
   WHY="eager: its own run is still going"
   [ "${WATCH_EAGER:-1}" = "1" ] && [ -n "$runs" ] && return 0
   # No run at all. Under a rule on main that is said as GitHub's refusal,
@@ -361,6 +378,21 @@ open_ones() {  # "N FULLSHA fin|WIP|WIP-no-draft|draft MERGEABLE..." of every op
     --jq '.[] | select((.title | test("^(BOARD|WATCH):")) | not) | "\(.number) \(.headRefOid) \(if (.title | test("^WIP")) then (if .isDraft then "WIP" else "WIP-no-draft" end) elif .isDraft then "draft" else "fin" end) \(.mergeable)"' | sort -n
 }
 fetch_pr() { timeout 60 git fetch -q origin "+refs/pull/$1/head:refs/remotes/origin/pr$1"; }
+pushed_after_ready() {  # pushed_after_ready N FULLSHA -> "made ready HH:MM and pushed to at HH:MM" when #N's head was pushed after #N was last made ready; nothing otherwise
+  # The push is the one that put FULLSHA on the branch (GitHub's activity of
+  # the branch; a commit's own date is when it was made, not when it came).
+  # Nothing is said when either time cannot be read, or the pull request was
+  # never a draft: `takeable` then does what it did before.
+  local ready branch pushed
+  ready="$(timeout 30 gh api "repos/$R/issues/$1/events?per_page=100" --jq '[.[] | select(.event == "ready_for_review") | .created_at] | last // empty' 2>/dev/null)"
+  [ -n "$ready" ] || return 0
+  branch="$(timeout 30 gh pr view "$1" --json headRefName --jq .headRefName 2>/dev/null)"
+  [ -n "$branch" ] || return 0
+  pushed="$(timeout 30 gh api "repos/$R/activity?ref=refs/heads/$branch&per_page=30" --jq "[.[] | select(.after == \"$2\") | .timestamp] | first // empty" 2>/dev/null)"
+  [ -n "$pushed" ] || return 0
+  [[ "${pushed:0:19}" > "${ready:0:19}" ]] && echo "made ready ${ready:11:5} and pushed to at ${pushed:11:5}"
+  return 0
+}
 wip_off_at() {  # wip_off_at N -> HH:MM:SS (UTC; with the day when it was not today) at which the last change of #N's title took WIP: off; nothing when it did not
   # A title that loses its WIP: is its agent's word that the work is
   # finished ("Working together", point 3). The first 100 events of the pull
@@ -413,15 +445,52 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   # that is fresh still says "over".
   local ends; ends="$(date -u -d "$end" +%s 2>/dev/null)"
   if [ -n "$ends" ] && [ $((ends - now)) -lt 600 ]; then
-    echo "the watch is announced until $end UTC, $(( (ends - now) / 60 )) minute(s) from now: \`start \"YYYY-MM-DD HH:MM\"\` again to go on past it" >&2
+    # Until 4 December 2026 this line said "`start` again to go on past it",
+    # and that day it was done four times in a row (see `hour`).
+    echo "the watch is announced until $end UTC, $(( (ends - now) / 60 )) minute(s) from now: the lot in test is the last (\`land last\`, then the end), and no other is begun. \`start\` with another hour moves it, once" >&2
   fi
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in cands|lot|full|land|taken|landed|sendback) beat due ;; esac
 case "$cmd" in
+hour)
+  # The hour a watch ends at: `start` asks this before anything else.
+  #
+  # It is said once, at the start, and on the board. Given again with
+  # another hour it is moved, and that is done one time: the second move is
+  # refused. On 4 December 2026 a watch that began at 03:02 moved its hour
+  # four times (from 04:05 to 04:20, 04:35, 04:50 and 05:00), because each
+  # time a pull request had just become finished. The turn was cut off at
+  # 04:55 with a lot pushed and nobody told. For six hours the board said a
+  # watch was on, seven finished pull requests waited, and what had landed
+  # had no closing merge and no report. A watch that ends when it said, with
+  # one lot left to the next, costs its agent one Continue; one that is cut
+  # off costs everybody the hours.
+  #
+  # So: the lot in test at the hour is the last, and what becomes finished
+  # behind it is left to its agent or to the next watch. `anyway` after the
+  # hour moves it all the same; the reason goes into the report.
+  # (tools/watch/land_test.sh asks each of these.)
+  new="${1:?hour \"YYYY-MM-DD HH:MM\" [anyway]}"
+  at="$(date -u -d "$new" +%s 2>/dev/null)" || at=""
+  [ -n "$at" ] || { echo "hour: \"$new\" is no hour: \"YYYY-MM-DD HH:MM\", UTC. Nothing changed"; exit 9; }
+  [ "$at" -gt "$(date +%s)" ] || { echo "hour: $new UTC is past (it is $(date -u '+%Y-%m-%d %H:%M')). Nothing changed"; exit 9; }
+  old="$(cat "$STATE/end" 2>/dev/null)"
+  if [ -z "$old" ]; then
+    : > "$STATE/end.moves"   # a watch begins: `off` took the hour away, or the sandbox is new
+  elif [ "$old" != "$new" ]; then
+    if [ -s "$STATE/end.moves" ] && [ "${2:-}" != "anyway" ]; then
+      echo "hour: not moved, it stays $old UTC. It was moved once already ($(tail -1 "$STATE/end.moves")), and a watch moves its hour one time: the lot in test at $old is the last (\`land last\`, then the end), and what is finished behind it is left to its agent or to the next watch. (\`start \"$new\" anyway\` moves it, and the report says why.)"
+      exit 8
+    fi
+    echo "from $old to $new, at $(date -u +%H:%M)" >> "$STATE/end.moves"
+    echo "hour: moved from $old to $new UTC. It is not moved again: the lot in test at $new is the last"
+  fi
+  echo "$new" > "$STATE/end" ;;
+
 start)
-  echo "$1" > "$STATE/end"
+  "$0" hour "$@" || exit 8
   # What earlier watches sent back is on the board and nowhere else: $STATE
   # is new with every sandbox. `cands` reads $STATE/sentback, so without
   # these lines a pull request that was sent back in the watch before, and
@@ -744,7 +813,7 @@ alone)
 
 push)
   git rev-parse HEAD > "$STATE/lot.head"
-  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S' ;;
+  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S'; date +%s > "$STATE/lot.pushed" ;;
 
 lot)
   [ -s "$STATE/lot.head" ] || { echo "no lot"; exit 4; }
@@ -776,6 +845,17 @@ lot)
   done < "$STATE/lot.heads"
   runs="$(runs_of "$head")"
   echo "lot $(date -u '+%H:%M:%S') ${head:0:7} main $main_now: ${runs:-no check runs yet}"
+  # No run, minutes after the push: GitHub is late with it, and it comes. On
+  # 4 December 2026 the head pushed at 00:40:40 had no run at 00:43, and the
+  # landing session put the label `lot` on its pull request and took it off,
+  # which starts a run as a push does. GitHub was late with both: one run
+  # came at 00:45:12 and the other at 00:51:29, and the second ended the
+  # first, six minutes in, with 14 of its 21 jobs passed. (`main`'s run after
+  # that watch's last merge came twelve minutes late.) So this says to wait.
+  if [ -z "$runs" ] && [ -s "$STATE/lot.pushed" ]; then
+    late=$(( $(date +%s) - $(cat "$STATE/lot.pushed") ))
+    [ "$late" -lt 90 ] || echo "lot: no run $((late / 60)) min $((late % 60)) s after the push: GitHub is late with it. Wait for it: a run started another way (the label \`lot\` on and off) comes as well, late too, and ends this one"
+  fi
   if whole "$head"; then
     # READY is "`land` will merge it". Under the rule on main it will not
     # while a run is going on a member's own head: GitHub goes by the last
@@ -1120,7 +1200,7 @@ sendback)
 off)
   # The end of a watch. The hour is taken away first: a `cands` or a `lot`
   # after this would otherwise write "WATCH ON" again.
-  rm -f "$STATE/end" "$STATE/beat.at"
+  rm -f "$STATE/end" "$STATE/end.moves" "$STATE/beat.at"
   timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" ;;
 
 notits)

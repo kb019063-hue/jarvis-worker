@@ -2,6 +2,7 @@
 #include <unordered_set>
 #include <algorithm>
 #include "litebird/css/CssParser.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/css/GridGrammar.hpp"
 #include "litebird/text/Bidi.hpp"
 #include "litebird/css/CssText.hpp"
@@ -592,6 +593,18 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, hash_float(max_height_percent));
     hash_edges(h, margin_percent);
     hash_edges(h, padding_percent);
+    // The length part of a `calc()` that kept its percentage. Not part of the
+    // proof -- `operator==` compares it -- but two styles that differ only in
+    // it should not land in the same bucket either.
+    hash_combine(h, hash_float(calc_parts.width));
+    hash_combine(h, hash_float(calc_parts.height));
+    hash_combine(h, hash_float(calc_parts.min_width));
+    hash_combine(h, hash_float(calc_parts.max_width));
+    hash_combine(h, hash_float(calc_parts.min_height));
+    hash_combine(h, hash_float(calc_parts.max_height));
+    hash_edges(h, calc_parts.margin);
+    hash_edges(h, calc_parts.padding);
+    hash_edges(h, calc_parts.inset);
     hash_edges(h, border_width);
     hash_combine(h, static_cast<std::size_t>(border_style.top));
     hash_combine(h, static_cast<std::size_t>(border_style.right));
@@ -1919,6 +1932,55 @@ static bool is_percentage_value(std::string_view val) {
     return false;
 }
 
+/// The properties whose percentage is a share of the containing block -- which
+/// CSS 2.1 §10.3.7 and following name and the cascade is not told what is. A
+/// `calc()` in one of them keeps its percentage rather than being made a share
+/// of the viewport: the length part is stored apart from the share and
+/// `LayoutBox::resolve_percentages` adds the two once the block is named. This
+/// is the half finding 199 left open, and `font-size` and `line-height` are
+/// not here because their basis is the font, which the cascade does have.
+static bool defers_its_percentage(std::string_view prop) {
+    static const std::string_view kBoxLengths[] = {
+        "width",       "height",      "min-width",      "max-width",
+        "min-height",  "max-height",  "margin-top",     "margin-right",
+        "margin-bottom", "margin-left", "padding-top",  "padding-right",
+        "padding-bottom", "padding-left", "top",        "right",
+        "bottom",      "left",
+    };
+    for (const std::string_view name : kBoxLengths) {
+        if (prop == name) return true;
+    }
+    return false;
+}
+
+/// Splits a math function that carries a percentage into the length part it
+/// already knows and the share it is waiting on a containing block for
+/// (CSS Values 4 §10.1: `calc(50% + 2px)` is both at once). `em` and `rem` are
+/// what those two units mean here.
+///
+/// False -- and the caller then answers the value the way it always has -- for
+/// anything that cannot be split without a basis this does not have: no math
+/// function, no percentage in it, a unit nothing here resolves (a viewport
+/// unit, a font metric), or a `min()`/`max()`/`clamp()` comparing a percentage
+/// against a length, which needs the basis before it can compare at all.
+static bool split_calc_percentage(std::string_view value, float em, float rem,
+                                  float& pixels, float& percent) {
+    litebird::CalcNode node;
+    if (!litebird::calc_parse(std::string(value), node)) return false;
+    litebird::CalcContext ctx;
+    ctx.em = em;
+    ctx.rem = rem;
+    litebird::CalcTriple triple;
+    if (!litebird::calc_eval(node, ctx, triple) || !triple.dimension) return false;
+    // A calculation with no percentage left in it is a length, and a length is
+    // the cascade's to answer -- `resolve_calc_functions` does it, and does it
+    // for every property, not only these.
+    if (triple.percent == 0.0) return false;
+    pixels = static_cast<float>(triple.px);
+    percent = static_cast<float>(triple.percent);
+    return true;
+}
+
 EdgeSizes StyleResolver::parse_box_edges(std::string_view val, EdgeSizes* percent_out) const {
     std::vector<float> nums;
     std::vector<bool> is_pct;
@@ -2499,12 +2561,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             for (char c : token) lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
             if (lowered == "none" || lowered == "hidden") {
                 saw_none_or_hidden = true;
+                out.emplace_back(prop == "border" ? "border-style" : prop + "-style", lowered);
                 continue;
             }
             if (lowered == "solid" || lowered == "dashed" || lowered == "dotted" ||
                 lowered == "double" || lowered == "groove" || lowered == "ridge" ||
-                lowered == "inset" || lowered == "outset" || lowered == "none" ||
-                lowered == "hidden") {
+                lowered == "inset" || lowered == "outset") {
                 // A style with no width of its own is `medium` (CSS 2.1 8.5.1).
                 // It used to be dropped outright, which is why `border: solid`
                 // -- how the HTML rendering standard writes the dialog border
@@ -2533,7 +2595,6 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         }
         if (saw_none_or_hidden && !saw_width) {
             out.emplace_back(prop == "border" ? "border-width" : prop + "-width", "0px");
-            out.emplace_back(prop == "border" ? "border-style" : prop + "-style", "none");
         }
         return true;
     }
@@ -2547,6 +2608,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         std::string found_repeat;
         std::string found_size;
         std::string found_clip;
+        std::vector<std::string> found_boxes;
         for (const auto& token : split_tokens(trim(val))) {
             std::string lower(token);
             for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2569,8 +2631,9 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             }
             // The shorthand resets background-clip to its initial value unless a
             // box keyword is given (CSS Backgrounds 3 §3.11).
+            // One box keyword sets both the origin and the clip; two set the origin, then the clip.
             if (lower == "border-box" || lower == "padding-box" || lower == "content-box") {
-                found_clip = lower;
+                found_boxes.push_back(lower);
                 continue;
             }
             if (lower == "fixed" || lower == "scroll" ||
@@ -2586,6 +2649,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         out.emplace_back("background-image", found_image.empty() ? "none" : found_image);
         if (!found_repeat.empty()) out.emplace_back("background-repeat", found_repeat);
         if (!found_size.empty()) out.emplace_back("background-size", found_size);
+        if (!found_boxes.empty()) {
+            found_clip = found_boxes.back();
+            out.emplace_back("background-origin", found_boxes.front());
+        } else {
+            out.emplace_back("background-origin", "padding-box");
+        }
         out.emplace_back("background-clip", found_clip.empty() ? "border-box" : found_clip);
         return true;
     }
@@ -3308,7 +3377,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     if (val.find("var(") != std::string::npos) {
         val = resolve_var_functions(val, style.custom_properties);
     }
-    if (val.find('(') != std::string::npos) {
+    // A `calc()` in one of the properties whose percentage is a share of the
+    // containing block keeps that percentage. The cascade is not told what the
+    // block is, and answering with the viewport laid `width: calc(50% + 2px)`
+    // out at half the page instead of half its block -- finding 199's open
+    // half. The length part is kept apart from the share here and
+    // `LayoutBox::resolve_percentages` adds the two when the block is named,
+    // the way a bare percentage has always been carried.
+    bool deferred = false;
+    float deferred_pixels = 0.0f;
+    float deferred_percent = -1.0f;
+    if (val.find('(') != std::string::npos && defers_its_percentage(prop) &&
+        split_calc_percentage(val, m_em_base, m_root_font_size, deferred_pixels, deferred_percent)) {
+        deferred = true;
+    }
+    if (!deferred && val.find('(') != std::string::npos) {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -3318,10 +3401,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // to 402px and laid out a 502px line box for one character.
         //
         // Every other property is measured against the containing block,
-        // which is layout's to know and not the cascade's. Those still get
-        // the viewport, which is the wrong basis and the one finding 199
-        // leaves open: an unparsed `calc()` at least leaves no box behind,
-        // and a `calc()` of percentages gets a basis layout can supply.
+        // which is layout's to know and not the cascade's. Those that take a
+        // percentage at all were kept out of the branch above and carry their
+        // share to layout; what is left here is a `calc()` of a length, and
+        // the comparisons -- `min()`, `max()`, `clamp()` -- whose operands
+        // have to be the same kind before they can be compared, which needs
+        // the basis first and has none. Those still get the viewport.
         float basis = m_viewport_width;
         if (prop == "font-size") basis = m_em_base;
         else if (prop == "line-height") basis = style.font_size;
@@ -3630,6 +3715,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else if (val_lower != "inherit" && parse_background_repeat(val_lower, repeat)) {
             style.background_repeat = repeat;
         }
+    } else if (prop == "background-origin") {
+        // The same list grammar as background-clip, and the same refusal of `inherit`.
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_origin_layers = {BackgroundOrigin::PaddingBox};
+        } else if (val_lower != "inherit") {
+            std::vector<BackgroundOrigin> layers;
+            bool valid = true;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                if (item == "border-box") layers.push_back(BackgroundOrigin::BorderBox);
+                else if (item == "padding-box") layers.push_back(BackgroundOrigin::PaddingBox);
+                else if (item == "content-box") layers.push_back(BackgroundOrigin::ContentBox);
+                else { valid = false; break; }
+            }
+            if (valid && !layers.empty()) style.background_origin_layers = std::move(layers);
+        }
     } else if (prop == "background-clip") {
         // Not inherited, so `inherit` is refused like the other background longhands.
         // A list is one entry per layer; any entry it cannot read drops the whole
@@ -3671,22 +3771,30 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "width" || prop == "height" || prop == "min-width" ||
                prop == "max-width" || prop == "min-height" || prop == "max-height") {
         // A percentage is recorded as a percentage and left "auto" in pixels;
-        // layout resolves it against the containing block.
-        const bool pct = is_percentage_value(val);
-        const float length = parse_length(val, -1.0f);
+        // layout resolves it against the containing block. A `calc()` that
+        // kept its percentage records both halves and layout adds them.
         float* pixels = &style.width;
         float* percent = &style.width_percent;
-        if (prop == "height") { pixels = &style.height; percent = &style.height_percent; }
-        else if (prop == "min-width") { pixels = &style.min_width; percent = &style.min_width_percent; }
-        else if (prop == "max-width") { pixels = &style.max_width; percent = &style.max_width_percent; }
-        else if (prop == "min-height") { pixels = &style.min_height; percent = &style.min_height_percent; }
-        else if (prop == "max-height") { pixels = &style.max_height; percent = &style.max_height_percent; }
-        if (pct) {
-            *percent = length;
+        float* calc_static = &style.calc_parts.width;
+        if (prop == "height") { pixels = &style.height; percent = &style.height_percent; calc_static = &style.calc_parts.height; }
+        else if (prop == "min-width") { pixels = &style.min_width; percent = &style.min_width_percent; calc_static = &style.calc_parts.min_width; }
+        else if (prop == "max-width") { pixels = &style.max_width; percent = &style.max_width_percent; calc_static = &style.calc_parts.max_width; }
+        else if (prop == "min-height") { pixels = &style.min_height; percent = &style.min_height_percent; calc_static = &style.calc_parts.min_height; }
+        else if (prop == "max-height") { pixels = &style.max_height; percent = &style.max_height_percent; calc_static = &style.calc_parts.max_height; }
+        if (deferred) {
             *pixels = -1.0f;
+            *percent = deferred_percent;
+            *calc_static = deferred_pixels;
         } else {
-            *pixels = length;
-            *percent = -1.0f;
+            const bool pct = is_percentage_value(val);
+            const float length = parse_length(val, -1.0f);
+            if (pct) {
+                *percent = length;
+                *pixels = -1.0f;
+            } else {
+                *pixels = length;
+                *percent = -1.0f;
+            }
         }
         // `width: fit-content` is a width the cascade cannot compute on its own;
         // record the keyword (CSS Sizing 3 §5.1) and let layout measure it.
@@ -3701,17 +3809,26 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val == "absolute") style.position = Position::Absolute;
         else if (val == "fixed") style.position = Position::Fixed;
     } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left") {
-        auto inset = [&](float& px, float& percent, bool& set) {
+        auto inset = [&](float& px, float& percent, bool& set, float& calc_static) {
+            set = val != "auto";
+            if (deferred) {
+                // `top: calc(10% + 4px)`: the 4px is known here, the tenth is
+                // of a containing block this does not have, and
+                // `used_insets` adds the two where the box is placed.
+                px = 0.0f;
+                percent = deferred_percent;
+                calc_static = deferred_pixels;
+                return;
+            }
             const float number = parse_length(val, 0.0f);
             const bool pct = is_percentage_value(val);
             px = pct ? 0.0f : number;
             percent = pct ? number : 0.0f;
-            set = val != "auto";
         };
-        if (prop == "top") inset(style.top, style.inset_percent.top, style.has_top);
-        else if (prop == "right") inset(style.right, style.inset_percent.right, style.has_right);
-        else if (prop == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom);
-        else inset(style.left, style.inset_percent.left, style.has_left);
+        if (prop == "top") inset(style.top, style.inset_percent.top, style.has_top, style.calc_parts.inset.top);
+        else if (prop == "right") inset(style.right, style.inset_percent.right, style.has_right, style.calc_parts.inset.right);
+        else if (prop == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom, style.calc_parts.inset.bottom);
+        else inset(style.left, style.inset_percent.left, style.has_left, style.calc_parts.inset.left);
     } else if (prop == "z-index") {
         try {
             style.z_index = std::stoi(val);
@@ -3739,13 +3856,18 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         bool* is_auto = nullptr;
         float* pixels = nullptr;
         float* percent = nullptr;
-        if (prop == "margin-top") { is_auto = &style.margin_top_auto; pixels = &style.margin.top; percent = &style.margin_percent.top; }
-        else if (prop == "margin-right") { is_auto = &style.margin_right_auto; pixels = &style.margin.right; percent = &style.margin_percent.right; }
-        else if (prop == "margin-bottom") { is_auto = &style.margin_bottom_auto; pixels = &style.margin.bottom; percent = &style.margin_percent.bottom; }
-        else { is_auto = &style.margin_left_auto; pixels = &style.margin.left; percent = &style.margin_percent.left; }
+        float* calc_static = nullptr;
+        if (prop == "margin-top") { is_auto = &style.margin_top_auto; pixels = &style.margin.top; percent = &style.margin_percent.top; calc_static = &style.calc_parts.margin.top; }
+        else if (prop == "margin-right") { is_auto = &style.margin_right_auto; pixels = &style.margin.right; percent = &style.margin_percent.right; calc_static = &style.calc_parts.margin.right; }
+        else if (prop == "margin-bottom") { is_auto = &style.margin_bottom_auto; pixels = &style.margin.bottom; percent = &style.margin_percent.bottom; calc_static = &style.calc_parts.margin.bottom; }
+        else { is_auto = &style.margin_left_auto; pixels = &style.margin.left; percent = &style.margin_percent.left; calc_static = &style.calc_parts.margin.left; }
 
         if (val == "auto") {
             *is_auto = true;
+        } else if (deferred) {
+            *percent = deferred_percent;   // the share is layout's
+            *pixels = 0.0f;
+            *calc_static = deferred_pixels;
         } else if (is_percentage_value(val)) {
             *percent = parse_length(val, 0.0f);   // resolved by layout
             *pixels = 0.0f;
@@ -3759,12 +3881,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                prop == "padding-bottom" || prop == "padding-left") {
         float* pixels = nullptr;
         float* percent = nullptr;
-        if (prop == "padding-top") { pixels = &style.padding.top; percent = &style.padding_percent.top; }
-        else if (prop == "padding-right") { pixels = &style.padding.right; percent = &style.padding_percent.right; }
-        else if (prop == "padding-bottom") { pixels = &style.padding.bottom; percent = &style.padding_percent.bottom; }
-        else { pixels = &style.padding.left; percent = &style.padding_percent.left; }
+        float* calc_static = nullptr;
+        if (prop == "padding-top") { pixels = &style.padding.top; percent = &style.padding_percent.top; calc_static = &style.calc_parts.padding.top; }
+        else if (prop == "padding-right") { pixels = &style.padding.right; percent = &style.padding_percent.right; calc_static = &style.calc_parts.padding.right; }
+        else if (prop == "padding-bottom") { pixels = &style.padding.bottom; percent = &style.padding_percent.bottom; calc_static = &style.calc_parts.padding.bottom; }
+        else { pixels = &style.padding.left; percent = &style.padding_percent.left; calc_static = &style.calc_parts.padding.left; }
 
-        if (is_percentage_value(val)) {
+        if (deferred) {
+            *percent = deferred_percent;   // the share is layout's
+            *pixels = 0.0f;
+            *calc_static = deferred_pixels;
+        } else if (is_percentage_value(val)) {
             *percent = parse_length(val, 0.0f);   // resolved by layout
             *pixels = 0.0f;
         } else {

@@ -1,8 +1,9 @@
 # The selector answers this engine gives that its two references, agreeing
-# with each other, do not. One `case :: selector` per line. A debt, not a
+# with each other, do not. One `case :: selector` per line, and `case :: A + B`
+# for a pair of rules on one property that share an element. A debt, not a
 # scoreboard: it may only fall; a line whose answer has started agreeing
 # fails the run until it is deleted, and a disagreement that is not here
 # fails as a REGRESSION. `make diff-selectors-write` writes it from a run,
 # and nothing else.
-# Last written: 12640 answers over 3160 selectors and 400 cases, seed 1, references chromium + jsdom.
+# Last written: 18992 answers over 5542 questions and 400 cases, seed 1, references chromium + jsdom.
 

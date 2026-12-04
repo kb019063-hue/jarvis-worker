@@ -652,12 +652,6 @@
       "script": "Cyrl"
     },
     {
-      "base": 2325,
-      "mark": 43263,
-      "category": "Mn",
-      "script": "Deva"
-    },
-    {
       "base": 65,
       "mark": 118528,
       "category": "Mn",
@@ -1070,6 +1064,14 @@
       "mark": 118598,
       "category": "Mn",
       "script": "Zinh"
+    }
+  ],
+  "deferred_itemization": [
+    {
+      "base": 2325,
+      "mark": 43263,
+      "category": "Mn",
+      "script": "Deva"
     }
   ],
   "cases": [

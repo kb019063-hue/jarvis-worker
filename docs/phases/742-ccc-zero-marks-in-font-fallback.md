@@ -1,0 +1,90 @@
+# Phase 742: zero canonical combining class does not mean “not a mark”
+
+## What was wrong
+
+The roadmap's Tier 1 font-fallback matcher used nonzero canonical combining
+class as its mark predicate. That omits many ordinary Unicode Mn/Mc/Me marks,
+including enclosing signs and spacing vowel signs. A nominal base cmap hit
+could therefore hide a later named or installed font supporting the full unit.
+Pristine main `f29b3d4e` passes **2/26** configured CLI contracts.
+
+## What changed
+
+Reuse the existing HarfBuzz-derived Unicode 17 grapheme-continuation table,
+whose contents are Mn/Mc/Me plus explicitly listed extra components. Exclude
+those extras (join controls, halfwidth modifier letters, emoji modifiers and
+tag components), default ignorables and every recognized variation selector.
+The remaining ordinary marks, regardless of CCC, extend the isolated font
+matching unit. No property table is duplicated and no new allocation or cache
+is introduced. The existing 32-input-scalar bound and separate 32-scalar NFD
+temporary bound remain unchanged.
+
+The selected physical face must cover all original scalars and ranges, or the
+single NFC equivalent and its range. Style/weight precedes coverage, named
+family order precedes installed search, newest matching members precede older
+ones. Canonical-only matches substitute the NFC scalar with original byte
+clusters; literal matches shape original input. Spacing marks keep their font's
+advance: recognizing a mark for selection is not permission to zero its width.
+Existing owners, lazy sources, failure memoization, discovery order/caps,
+nominal APIs and selector policy are reused.
+
+A following excluded continuation rejects the entire candidate without a
+prefix match. Leading marks and join-control prefixes remain excluded. This
+is **not general UAX #29 segmentation**, complete script itemization, Indic
+conjunct matching, emoji presentation policy or broader shaping support.
+
+## Independent evidence
+
+`742-make-zero-ccc-fixtures.py` uses fontTools 4.69.1, Python Unicode 14.0.0
+CCC/category, fontTools script data and Node's Unicode 17 default-ignorable
+property. Its **141** ordinary CCC-zero marks cover representative Inherited,
+Common, Cyrillic, Devanagari, Thaana, Thai and Lao scripts. It is not claimed to
+enumerate all Unicode 17 scripts or marks. Inventory cases assert face choice
+and nonmissing glyphs in named and installed paths, **not full shaping parity
+for every inventory script**. A separate out-of-block Devanagari U+A8FF
+negative records the existing itemization gap (Common rather than Dev2); it
+has actual cmap coverage but cannot bypass the same-script boundary. That
+script-itemization work remains open, not fixed or silently counted as a pass.
+
+Three public-domain/CC0 Ahem-derived fonts supply base-only, partial and whole
+coverage. The manifest records hashes, cmap, versions and **26** explicit
+CSS selection contracts. uharfbuzz 0.52.0 / HarfBuzz 12.1.0 independently shapes
+those selected literal runs: glyph IDs, advances, x/y offsets and source byte
+clusters are checked. HarfBuzz does not implement CSS family matching. Spacing
+Mc glyphs retain 20px advances, separately from zero-advance Mn/Me mark glyphs.
+Independent fontTools rectangle bounds plus HB positions predict CLI solid
+black area and ink extent, read back by the independent PNG reader. This is
+not another browser's screenshot oracle.
+
+The test-only configured host supplies deterministic primary/fallback faces
+through existing public objects, then invokes the unmodified application entry
+point. It is not a production switch or default platform font discovery.
+
+```sh
+python3 -m pip install --target build/742-python-deps fonttools==4.69.1 uharfbuzz==0.52.0 lxml
+PYTHONPATH=build/742-python-deps python3 tests/font/742-make-zero-ccc-fixtures.py
+# Pristine main, before edits:
+make -j2 all
+cp build/litebird build/litebird-before-742
+python3 tests/font/742-build-cli-fixture.py --output build/742-cli-before
+python3 tests/font/742-check-zero-ccc-render.py --binary build/742-cli-before
+# After edits:
+make -j2 all
+make suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp
+python3 tests/font/742-build-cli-fixture.py
+python3 tests/font/742-check-zero-ccc-render.py
+# After pushing; own canonical sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp
+# Run alone after other gates:
+python3 tests/font/742-measure-zero-ccc-cost.py --before build/742-cli-before --reps 31
+```
+
+Final normal/sanitizer, regressions, fuzz and isolated costs will be recorded
+after their runs. No speedup is claimed.
+
+## Still open
+
+Full UAX #29, Indic conjuncts and CCC-zero script-specific shaping, cross-script
+or over-bound matching units, cross-member aggregation, general shaping
+support beyond nominal cmap, platform discovery and asynchronous loading remain
+open under task 656. Within-face normalization is not changed by this phase.

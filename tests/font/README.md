@@ -355,3 +355,35 @@ positions, read back by the independent PNG reader, not browser screenshot
 parity. Scope is 1–31 nonzero-CCC marks after a starter in one itemized script,
 not complete UAX #29 or cross-member aggregation. See
 [Phase 734](../../docs/phases/734-isolated-multimark-font-fallback.md).
+
+
+## Phase 742: ordinary marks with CCC zero
+
+`742-make-zero-ccc-fixtures.py` generates Ahem-derived
+`742-{base,partial,whole}.ttf` and `742-zero-ccc-oracle.json` with pinned
+fontTools 4.69.1 / Python Unicode 14.0.0 / uharfbuzz 0.52.0 (HB 12.1.0),
+using Node v22.22.3's Unicode 17 default-ignorable property. The source Ahem is
+public-domain/CC0 as attributed above. The manifest records hashes, cmap,
+versions and **141** ordinary CCC-zero marks from representative scripts.
+Inventory checks prove named/installed face selection and nonmissing glyphs,
+not general script shaping parity. **26** explicit HarfBuzz expected runs
+check glyph/advance/offset/cluster rows, including spacing Mc advances.
+The configured CLI host invokes the unmodified entry point through existing
+public objects with deterministic primary/fallback fonts; the independent PNG
+reader compares fontTools/HB-predicted solid area and ink, not another browser.
+
+```sh
+PYTHONPATH=build/742-python-deps python3 tests/font/742-make-zero-ccc-fixtures.py
+make suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp
+python3 tests/font/742-build-cli-fixture.py
+python3 tests/font/742-check-zero-ccc-render.py
+# After pushing, canonical own-suite sanitizer:
+make -j2 asan-suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp
+# Alone, with a pristine-main configured host saved before engine edits:
+python3 tests/font/742-measure-zero-ccc-cost.py --before build/742-cli-before --reps 31
+```
+
+Default ignorables, selectors, joins, halfwidth modifiers and emoji modifiers
+remain outside this slice. The 32-input-scalar bound, representation-specific
+ranges and no-prefix boundary behavior remain. See
+[Phase 742](../../docs/phases/742-ccc-zero-marks-in-font-fallback.md).

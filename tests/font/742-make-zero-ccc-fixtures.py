@@ -22,12 +22,17 @@ candidates=[cp for cp in range(0x110000) if ud.category(chr(cp)).startswith('M')
 node=subprocess.run(['node','-e',r'''let s='';process.stdin.on('data',c=>s+=c);process.stdin.on('end',()=>console.log(JSON.stringify({node:process.version,unicode:process.versions.unicode,ordinary:JSON.parse(s).filter(c=>!(/\p{Default_Ignorable_Code_Point}/u.test(String.fromCodePoint(c))))})));'''],input=json.dumps(candidates),text=True,capture_output=True,check=True)
 properties=json.loads(node.stdout)
 inventory=[{'base':bases[script(cp)],'mark':cp,'category':ud.category(chr(cp)),'script':script(cp)} for cp in properties['ordinary']]
-base_cps={r['base'] for r in inventory}|{ord(c) for c in 'ABXQ'}|{0x1f600}
-mark_cps={r['mark'] for r in inventory}|{0x301,0x323,0x20dd,0x20de,0x1abe,0x93e,0x903,0x1cf00}
+# Existing itemization treats the out-of-block Devanagari U+A8FF as Common,
+# not Dev2. Keep its actual cmap coverage, but record a deferred negative
+# rather than expanding script itemization in this matching-only change.
+deferred=[r for r in inventory if r['mark']==0xa8ff]
+inventory=[r for r in inventory if r['mark']!=0xa8ff]
+base_cps={r['base'] for r in inventory+deferred}|{ord(c) for c in 'ABXQ'}|{0x1f600}
+mark_cps={r['mark'] for r in inventory+deferred}|{0x301,0x323,0x20dd,0x20de,0x1abe,0x93e,0x903,0x1cf00}
 excluded={0x34f,0x200c,0x200d,0x180b,0x180f,0xfe00,0xfe0e,0xfe0f,0xe0100,0xe0020,0x1f3fb,0xff9e,0xff9f}
 manifest={'fonttools':version,'unicode':ud.unidata_version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),
           'node':properties['node'],'node_unicode':properties['unicode'],'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),
-          'fonts':{},'inventory':inventory,'cases':[]}
+          'fonts':{},'inventory':inventory,'deferred_itemization':deferred,'cases':[]}
 for label in ['base','partial','whole']:
     f=TTFont(source,recalcTimestamp=False);old=f.getBestCmap();x,y,space=[old[ord(c)] for c in 'XY '];upem=f['head'].unitsPerEm
     for name,(_,bearing) in list(f['hmtx'].metrics.items()):f['hmtx'].metrics[name]=(upem,bearing)

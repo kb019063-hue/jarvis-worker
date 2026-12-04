@@ -87,8 +87,19 @@ and configured CLI improves **2/26 → 26/26**.
 See [phase](../phases/734-isolated-multimark-font-fallback.md) and
 [finding](../findings/734-a-second-mark-disabled-font-cluster-matching.md).
 
+**Phase 742 (finding 742)** includes ordinary Mn/Mc/Me marks with CCC zero
+in the same bounded isolated matcher, using the existing continuation tables
+minus non-mark extras, default ignorables, joins and selectors. Full physical
+member coverage and literal shaping retain spacing advances; all existing
+style/range/order/lazy/cap/owner/cluster contracts are preserved. Independent
+Unicode/fontTools/Node data enumerates **141** representative CCC-zero marks,
+with **26** explicit HarfBuzz/CLI contracts. See
+[phase](../phases/742-ccc-zero-marks-in-font-fallback.md) and
+[finding](../findings/742-zero-combining-class-was-not-a-mark.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
-Complete UAX #29/CCC-zero and script-specific cluster matching, runs over
+Complete UAX #29/Indic-conjunct and script-specific cluster matching (including
+U+A8FF Devanagari out-of-block itemization), runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,
 installed matching for larger clusters and shaping-run coverage beyond nominal
 cmap remain open. Other base/mark sequences can still split across fonts.

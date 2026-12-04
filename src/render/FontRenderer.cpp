@@ -5686,6 +5686,17 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cp, [](const CccRange& range, uint32_t c) { return range.hi < c; });
         return r != kCccRanges + kCccRangesCount && r->lo <= cp ? r->ccc : 0;
     };
+    // The shared continuation table is Mn/Mc/Me plus the listed non-mark
+    // grapheme components. CCC is an ordering property, not a mark test:
+    // ordinary spacing/enclosing marks often have CCC zero. Keep selectors,
+    // joiners, default ignorables and emoji/modifier components out of this
+    // bounded matching slice; the boundary check still rejects their prefix.
+    const auto matching_mark = [](uint32_t cp) {
+        return is_grapheme_continuation(cp) && !is_default_ignorable(cp) &&
+               !is_variation_selector(cp) && !is_join_control(cp) &&
+               !(cp >= 0xFF9Eu && cp <= 0xFF9Fu) &&
+               !(cp >= 0x1F3FBu && cp <= 0x1F3FFu);
+    };
     const auto canonical_cluster = [&ccc](std::span<const uint32_t> cluster) -> uint32_t {
         using namespace unicode::tables;
         const auto compose = [](uint32_t a, uint32_t b) -> uint32_t {
@@ -5730,7 +5741,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             result = compose(result, nfd[i]);
             // We only need a SINGLE NFC scalar. Any uncomposed component
             // would remain in the output, so fail rather than returning a
-            // composed prefix. Hangul + a nonzero-CCC mark cannot be single.
+            // composed prefix. Hangul + an ordinary combining mark cannot be single.
             if (!result) return 0;
         }
         return result;
@@ -5747,16 +5758,16 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         if (k < combining_cluster_end) {
             face = cur_face;
             shear = cur_shear;
-        } else if (k + 1 < cps.size() && ccc(cps[k + 1]) != 0 &&
+        } else if (k + 1 < cps.size() && matching_mark(cps[k + 1]) &&
                    cp >= 0x20u && !is_default_ignorable(cp) && !is_grapheme_continuation(cp) &&
                    ccc(cp) == 0 && (k == 0 || !is_join_control(cps[k - 1]))) {
             // This is not general UAX #29 segmentation: accept only a starter
-            // followed by 1..31 nonzero-CCC marks of the same itemized script.
+            // followed by 1..31 ordinary marks of the same itemized script.
             // Look one past the bound so an overlong unit cannot match a prefix.
             constexpr std::size_t max_cluster_scalars = 32u;
             std::size_t end = k + 1u;
             bool same_script = true;
-            while (end < cps.size() && end - k <= max_cluster_scalars && ccc(cps[end]) != 0) {
+            while (end < cps.size() && end - k <= max_cluster_scalars && matching_mark(cps[end])) {
                 same_script = same_script && scripts[end] == sc;
                 ++end;
             }

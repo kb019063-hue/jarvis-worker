@@ -1255,6 +1255,27 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     constructor.define_property("prototype", proto_value, 0);
     js_define_hidden(proto, "constructor", constructor);
 
+    // §23.2.2.3 get %TypedArray%[@@species]: "Return the this value." It is
+    // the same one-line accessor Array, Map, Set, Promise and RegExp carry, and
+    // it belongs on %TypedArray% because that is where SpeciesConstructor
+    // looks when it is given the shared constructor itself. Without it a view's
+    // `constructor[Symbol.species]` is undefined, so a subclass that names no
+    // species and a built-in view both fall out of SpeciesConstructor's first
+    // branch and the typed-array methods that make a new view of the receiver's
+    // type read `undefined` where `this` should be. Note what it does *not*
+    // mean here: being inherited by every concrete constructor is the point —
+    // `Int8Array[Symbol.species]` is `Int8Array` through this getter — and the
+    // methods that build a result still take the receiver's own prototype, as
+    // the comment further down says, because `%TypedArray%.prototype.map` has
+    // no species step of its own to make.
+    JsValue species_getter =
+        js_make_native("get [Symbol.species]", 0, [](Args) { return JsValue::current_this(); });
+    // A getter has [[Call]] and not [[Construct]]: without this the species
+    // getter could be `new`-ed, and the standard says it cannot.
+    species_getter.function_cell()->not_constructor = true;
+    constructor.define_accessor(kSymbolSpeciesKey, species_getter,
+                                JsValue::make_undefined(), PropertyMap::Configurable);
+
     // §23.2.3.38 (%TypedArray%.prototype[@@toStringTag], the get accessor):
     // TypedArrayName(this), or undefined for a receiver that is not a view. It
     // is *one* accessor on the shared prototype and not a data property on each
@@ -1612,9 +1633,15 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // The iterating half of the prototype. Every callback takes
     // `(value, index, typedArray)`, and every one that makes a new view makes
     // it of the receiver's own element type and prototype, so a subclass stays
-    // a subclass. There is no `Symbol.species` in the engine yet, so the
-    // receiver stands in for what a species constructor would have returned;
-    // the phase write-up records that rather than pretending otherwise.
+    // a subclass. §23.2.3's iterating methods have no species step: they take
+    // the intrinsic for the element type and set the result's prototype from
+    // the receiver, which is what these do — so `map` and `filter` on a
+    // subclass already returned the subclass before `[@@species]` existed.
+    // (`%TypedArray%` carries `[@@species]` now; see above. Two of these get
+    // the result's prototype wrong on a subclass, both older than this comment
+    // and neither about species: `slice` drops the subclass, and `toSorted`,
+    // `toReversed` and `with` keep it where §23.2.3.30 and its neighbours say
+    // to use `%TypedArray%`'s intrinsic — their own rows.)
     auto receiver_proto = [](const std::shared_ptr<TypedArrayData>& data) -> JsObject* {
         JsObject* self = JsValue::current_this().object_val.get();
         if (self && self->prototype) return self->prototype;

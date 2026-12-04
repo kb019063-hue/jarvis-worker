@@ -60,7 +60,7 @@ standard now makes, which is 1,967 of the 1,973.
 | **`delete` in strict code** | The operator is ECMAScript `DeletePropertyOrThrow`: a property that is not configurable answers `false` in sloppy code and is a `TypeError` in strict code, with V8's words (`Cannot delete property 'x' of #<Object>`, `of [object Array]`, `of #<Map>`, …). An array's `length` is now refused at all — it is computed, not stored, and used to answer `true` without removing anything. `delete name` is answered rather than always `false`: a `var` is not deletable, a configurable property of the global object goes, a name that resolves to nothing is `true`, and `this` is `true`; in strict code it is the language's early `SyntaxError`. `Reflect.deleteProperty` keeps answering `false` in both modes (Phase 123, finding 128). Still open: an array index defined by a descriptor keeps no attributes of its own, so deleting one does not throw | `make test`, suite `a_strict_delete_refuses_what_it_cannot_remove` |
 | **Collection's answer, invariants checked** | The collector's answer is checked in-process and through the CLI: unreachable cycles of every shape are reclaimed (self, mutual, closure, self-containing array), a global-kept thread of a graph is untouched while the cyclic pile around it is reclaimed, and the live set stays flat across 24 churn rounds within 16 cells | `make test`, suites `gc_oracle_cycles_are_reclaimed`, `gc_oracle_retention_is_exact`, `gc_oracle_repeated_churn_stays_flat`; `make gc-oracle` |
 | **Automatic GC at safe points** | Per-agent allocation threshold (`kDefaultAutoGcMinThreshold = 8192` cells, growing geometrically as `max(min_threshold, surviving_agent_cells)` after each collection) triggers collection automatically at the existing statement and bytecode safe points without calling `gc()` (Phase 145, finding 150). Peak RSS on `for (var i = 0; i < 400000; i++) o = { a: i }` drops **412.4 → 18.1 MiB** (-95.6%) and 3,000,000 iterations finishes in **2.16 s at 18.0 MiB** (previously >3 GB). Still open: native-capture leaks (`o.b = f.bind(o)`, pending timers), event-loop turn safe points, and incremental/generational collection | `make test`, suites `automatic_gc_threshold_and_geometric_growth`, `automatic_gc_reclaims_churn_without_calling_gc`; `make gc-oracle`; `make verify-gc-stress` |
-| Engine unit tests | 786<!--metrics:unit_suites/int--> suites + 114 cross-origin/channel checks, all passing | `make test` |
+| Engine unit tests | 789<!--metrics:unit_suites/int--> suites + 114 cross-origin/channel checks, all passing | `make test` |
 | **Shared `ComputedStyle` & enum compaction** | At Phase 71, `LayoutBox` fell from 1,320 to **344 B** (352 B after the canvas metadata of Phase 170) and `InlineFragment` from 1,064 to **88 B**. They hold a 16-byte `SharedComputedStyle` deduplicated per layout build (`ComputedStylePool`), with copy-on-write percentage resolution and `uint8_t` enums/bitmasks (Phase 71, finding 77). Peak RSS on 100k `word <b>bold</b> ` drops **1,382.3 → 352.0 MiB** (-74.5%) with identical paint dumps | `make bench-styles`; `make test` |
 | **Map/Set iterator cursors** | A completed iterator unregisters its remapping cursor immediately; `new_cursor()` prunes abandoned partial iterators only at geometric registry sizes. Node-recorded cases keep two iterators live across compaction, insertion, `clear()`, and `done`; in two equal 8,192-loop batches in one process with no `gc()`, the later Map and Set batch may take no more than 2.25× the earlier one plus 40 ms, and both batches must sum every value | `make verify-collection-iterators`; `make bench-collections` |
 | **Per-glyph font fallback** | A codepoint the primary face does not cover is drawn from the next discovered system face that has it, loaded lazily (Phase 64). The oracle is the measured `cmap` coverage of two faces, not an assumption: `'A'` is in both DejaVuSans and the vendored Ahem, `'Ā'` in DejaVu only, `'一'` (`U+4E00`) in Ahem only | `make test`, suite `per_glyph_font_fallback` |
@@ -71,6 +71,7 @@ standard now makes, which is 1,967 of the 1,973.
 | **Canonical font-pair equivalence (Phase 721)** | Isolated base-plus-mark pairs recognize single NFC equivalents beyond direct composition (aliases and reordering), emitting the supported canonical glyph only when that representation wins. Literal shaping and original byte clusters are retained. Configured real CLI ink/area improves 7/20 → 20/20 ([phase](docs/phases/721-canonical-nfc-font-pairs.md)) | `make suite SUITE=tests/suites/721-normalized-font-pairs.cpp`, `python3 tests/font/721-check-normalized-pair-render.py` after building its fixture host |
 | **`Object.fromEntries` reads an entry in order and defines** (Phase 740) | §24.1.1.2's adder is `CreateDataPropertyOnObject`, and three rules of §7.3.14 step 3 come with it: `Get(entry, "0")` then `Get(entry, "1")`, `ToPropertyKey` **inside** the adder (so after both reads), and `CreateDataProperty` rather than `[[Set]]`, which is what an inherited setter answers to. On `f29b3d4` the pair was one call of `set_property` — right to left argument evaluation, the conversion hoisted in front, and the prototype chain walked — so an entry of getters ran its effects backwards and an `Object.prototype` setter made `fromEntries` throw. `built-ins/Object/fromEntries` **23/25 → 25/25** ([phase](docs/phases/740-fromentries-define-semantics-and-entry-order.md), [finding](docs/findings/740-the-one-line-that-read-the-value-first.md)) | `make test262` (the directory), `make test`, suite `740-fromentries-define-semantics-and-entry-order` |
 | **`Object` ignores its argument when a subclass is what is made** (Phase 763) | §20.1.1.1 step 1 is a `return`: when NewTarget is neither undefined nor the constructor itself — a subclass through `super(…)`, or `Reflect.construct(Object, args, Other)` — the argument is not read, not coerced and its own properties are not copied. The constructor answered step 3 to every call, so `class O extends Object {}; new O({a: 1}).a` was `1` where Node says `undefined`, and a `Reflect.construct` naming a plain function as NewTarget ran that function's body, which the standard does not. Two predicates are needed, not one: `current_new_target()` is null for both `Object(x)` and `new Object(x)`, and only `current_is_construct()` separates “no object is made, the answer is `x`” from “an object is made, `x`'s own properties fill it”. `built-ins/Object` **3333 → 3334 of 3411**; the js corpus is 1154/1158 on both binaries and this phase claims no gain there ([phase](docs/phases/763-object-ignores-its-argument-for-a-subclass.md), [finding](docs/findings/763-the-constructor-that-answered-step-3.md)) | `make test262` (the directory), `make test`, suite `763-object-ignores-its-argument-for-a-subclass` |
+| **`%TypedArray%` grows its species accessor** (Phase 775) | §23.2.2.3 is one sentence — "Return the this value" — and the engine never had it: `Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int8Array), Symbol.species)` was `undefined`, so every concrete constructor inherited `undefined` for `Symbol.species` (`Int8Array[Symbol.species]` was `undefined` where Node says `Int8Array`). Array, Map, Set, Promise and RegExp each install the same four-line getter; the abstract typed-array class, which is where §7.3.20 SpeciesConstructor looks, was the one that did not. It is an accessor with `set` undefined, `enumerable: false`, `configurable: true`, a getter named "get [Symbol.species]" of `length` 0 and no `[[Construct]]`, and it returns its receiver, so a subclass that names no species is its own. The code comment that claimed a missing species lookup excused the receiver's-prototype result of the typed-array methods is corrected: §23.2.3 has no species step, so the comment was false about the reason (separate, older prototype bugs were found while checking that and are left for their own rows: `slice` drops a subclass, and `toSorted`/`toReversed`/`with` keep one where Node returns the base type). `built-ins/TypedArray/Symbol.species` **0 → 4 of 4**, `built-ins/TypedArray` 709 → 713 of 1,453 ([phase](docs/phases/775-typedarray-and-the-species-accessor-it-never-grew.md), [finding](docs/findings/775-the-species-accessor-and-the-number-that-said-it-was-not.md)) | `make test262` (the directory), `make test`, suite `775-typedarray-symbol-species` |
 | **`StringToNumber` trims every `WhiteSpace`** (Phase 767) | §12.2's `WhiteSpace` is the ASCII controls, NBSP, ZWNBSP and every code point of Unicode's `Zs` — which is U+1680 OGHAM SPACE MARK and U+205F MEDIUM MATHEMATICAL SPACE as well as the block at U+2000. `StringToNumber` trims the run before reading a numeral, and the engine writes that table four times: the lexer's, `trim`'s, the numeric-literal reader's were right; `js_string_to_number`'s decodes UTF-8 by prefix and had neither of the two characters whose bytes leave the `E2 80` block, so `Number("12\u205F")` was `NaN`, `+x` was `NaN`, and `"\u205F" < 1` was `false` where every browser says the number. It is the single path for `Number(x)`, `+x`, `==`, `<` and `sort`'s default comparator, so the two characters reached every implicit conversion of a string. `built-ins/Number` **334 → 337 of 340** ([phase](docs/phases/767-stringtonumber-and-the-two-spaces.md), [finding](docs/findings/767-the-table-copied-four-times.md)) | `make test262` (the directory), `make test`, suite `767-stringtonumber-trims-every-whitespace` |
 | **Isolated multiple-mark font fallback (Phase 734)** | A starter plus 1–31 nonzero-CCC marks atomically require full literal coverage or a single NFC equivalent in one named or installed face; configured CLI 2/26 → 26/26 ([phase](docs/phases/734-isolated-multimark-font-fallback.md)). | `make suite SUITE=tests/suites/734-multimark-font-fallback.cpp`, `python3 tests/font/734-check-multimark-render.py` after building its fixture host |
 | **CCC-zero font marks (Phase 742)** | Ordinary spacing/enclosing marks join the bounded fallback unit; literal shaping retains their advances. Configured CLI 2/26 → 26/26 ([phase](docs/phases/742-ccc-zero-marks-in-font-fallback.md)). | `make suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp`, `python3 tests/font/742-check-zero-ccc-render.py` after building its fixture host |
@@ -113,7 +114,7 @@ make url-conformance # URL parsing and setters (web-platform-tests data)
 make xml-conformance # the XML parser: the W3C suite, downloaded the first time
 make wpt             # web-platform-tests for dom/nodes and domparsing, with testharness.js
 make diff-xml        # generated XML read here, by Expat and by libxml2; serialized trees read back
-make test            # 786<!--metrics:unit_suites/int--> engine suites + 114 cross-origin Window/Location/channel checks
+make test            # 789<!--metrics:unit_suites/int--> engine suites + 114 cross-origin Window/Location/channel checks
 make gc-oracle       # the collector's invariants through the CLI: cycles reclaimed, the live set flat, reached data intact
 make check-numbers   # the numbers above still divide and still count, and every marked figure and floor agrees (tools/ci/check_numbers.py)
 make check-suites    # every suite that runs script begins through TestPage, so two new ones merge cleanly (tools/ci/check_suites.py)
@@ -163,9 +164,9 @@ Read the number for what it is:
   strings, arrays, regular expressions, dates, JSON), not every clause of the
   specification. The official suite scores lower: of the 47,967<!--metrics:t262.full.total/num--> tests in
   its `built-ins`, `language` and `annexB` directories that are not modules,
-  37,833<!--metrics:t262.full.pass/num--> pass (78.9%<!--metrics:t262.full/pct-->; 29,450 / 61.4% last recorded before Phase 88, 27,872 /
+  37,880<!--metrics:t262.full.pass/num--> pass (79.0%<!--metrics:t262.full/pct-->; 29,450 / 61.4% last recorded before Phase 88, 27,872 /
   58.1% before Phase 55, 26,012 / 54.2% before Phase 44); of the 15,686
-  on functions, classes and objects, 15,423<!--metrics:t262.default.now/num--> pass (98.3%<!--metrics:t262.default/pct-->; 14,993<!--metrics:t262.default.before/num--> / 95.6%<!--metrics:t262.default.before_pct/pct-->
+  on functions, classes and objects, 15,444<!--metrics:t262.default.now/num--> pass (98.5%<!--metrics:t262.default/pct-->; 14,993<!--metrics:t262.default.before/num--> / 95.6%<!--metrics:t262.default.before_pct/pct-->
   before Phase 88, 12,359 / 78.8% before Phase 59, 10,835 / 69.1% before
   Phase 44). `make test262` runs the
   latter. It is used for what a change moved between two builds, not as a
@@ -810,7 +811,7 @@ twice.
 # Build the main litebird CLI
 make
 
-# Run the 786<!--metrics:unit_suites/int--> engine test suites
+# Run the 789<!--metrics:unit_suites/int--> engine test suites
 make test
 
 # Check the collector's invariants through the CLI
@@ -881,14 +882,14 @@ make gc-oracle
 make test
 ```
 
-Output (786<!--metrics:unit_suites/int--> suites; the first and last lines shown):
+Output (789<!--metrics:unit_suites/int--> suites; the first and last lines shown):
 ```text
 === Running Litebird Browser Engine Test Suite ===
 
 Running test: a_suite_in_a_file_of_its_own_is_run_without_a_line_in_main... PASSED
 Running test: color_parsing... PASSED
 ...
-All 786<!--metrics:unit_suites/int--> engine test suites passed successfully!
+All 789<!--metrics:unit_suites/int--> engine test suites passed successfully!
 ```
 
 ```bash
@@ -1048,7 +1049,7 @@ between halves, `indexOf` between halves, and a `substring` piece read then
 completed) against Node.js under a one-second guard (`14 / 22 / 11 / 17 / 154 /
 17 ms`, versus `58 / 242 / 893 ms` at 5k/10k/20k for read-between-halves
 before), `make bench` runs all 45 cases, `make tsan` passes under TSan and
-ASan+UBSan, `make test` passes 786/786<!--metrics:unit_suites/pair--> suites, and `make diff-strings` prints
+ASan+UBSan, `make test` passes 789/789<!--metrics:unit_suites/pair--> suites, and `make diff-strings` prints
 `50485 / 50580`. Remaining nuances: in JS, `s += '\uD83D\uDE00'; s =
 s.substring(0, s.length - 1); s += '\uDE00'` still keeps `refs == 2` across
 the variable slot and operand temporary during `+=` (though single-owner C++

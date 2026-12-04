@@ -126,7 +126,7 @@ unstated vertical axis still at the static position.
 make suite SUITE=tests/suites/774-...cpp
   absolutely_positioned_boxes_with_no_offsets_take_their_static_position... PASSED
 make test
-  All 784 engine test suites passed successfully!
+  All 787 engine test suites passed successfully!
 ```
 
 Five reftest pairs the engine painted apart now agree, and none that agreed

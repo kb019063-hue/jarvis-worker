@@ -16,7 +16,7 @@ horizontal answer is the parent's *content* edge and not the containing block's
 padding-box edge, and the static position is the top of the **margin** box, so
 out-of-flow margins add instead of collapsing. `abspos-static.html` grows from 4
 graded boxes to 19 and every one agrees exactly; `make reference-diff` is 30
-pages, 180 boxes, 0 disagree; `make test` is 784 suites passing; and five
+pages, 180 boxes, 0 disagree; `make test` is 787 suites passing; and five
 `css-backgrounds/background-origin` reftest pairs moved from disagreeing to
 agreeing with none that agreed before moving. Three things beside this row are
 left named in the phase doc and not fixed here: the user-agent sheet's

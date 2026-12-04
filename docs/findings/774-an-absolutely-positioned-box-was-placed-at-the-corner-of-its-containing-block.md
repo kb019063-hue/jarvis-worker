@@ -59,7 +59,7 @@ write and each was wrong:
 absolute-positioning page growing from 4 boxes to 19, and every one of them
 agrees with Chromium 158 exactly, with no slack asked for. The whole corpus is
 30 pages, 180 boxes, 0 disagree — unchanged from before the fix, which is what
-says the change reached nothing it should not have. `make test` is 784 suites
+says the change reached nothing it should not have. `make test` is 787 suites
 passing. Five reftest pairs moved from disagreeing to agreeing
 (`css-backgrounds/background-origin-002`, `-003`, `-004`, `-005`, `-007`) and
 none that agreed before has moved; the ledger's rule that a paid debt is deleted

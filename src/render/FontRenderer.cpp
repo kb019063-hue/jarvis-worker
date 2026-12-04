@@ -1176,7 +1176,11 @@ uint32_t classify_codepoint_script(uint32_t cp) {
     }
     if (cp >= 0x0E00u && cp <= 0x0E7Fu) return kTagThai;
     if (cp >= 0x0E80u && cp <= 0x0EFFu) return kTagLao;
-    if (cp >= 0x0900u && cp <= 0x097Fu) return kTagDev2;
+    // Unicode 17 Script=Devanagari also spans both extension blocks.
+    // Keep Inherited signs above contextual; these ranges are strong script.
+    if ((cp >= 0x0900u && cp <= 0x097Fu) ||
+        (cp >= 0xA8E0u && cp <= 0xA8FFu) ||
+        (cp >= 0x11B00u && cp <= 0x11B09u)) return kTagDev2;
     if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
         cp == 0x00AAu || cp == 0x00BAu ||
         (cp >= 0x00C0u && cp <= 0x00D6u) || (cp >= 0x00D8u && cp <= 0x00F6u) ||

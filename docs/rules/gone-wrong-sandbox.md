@@ -95,3 +95,28 @@ says how a new entry is added.
   asan-suite` fits a sandbox by itself (1.8 GB, measured that night), and
   so does `make test`; the two together do not. `AGENTS.md` says since
   then: one heavy thing at a time.
+
+- **4 December 2026: a sandbox came back detached from its own branch,
+  on the turn that was to merge it.** #747's agent had pushed
+  `80c6b8b` — Phase 747, its suite, three documents, the row — and the
+  pull request was green on all ten checks. The next turn, the one the
+  person opened with "Watch is active get your pr merged", began with
+  `git log --oneline -1`, which answered `4740451`: the branch's base,
+  with none of the work, and `git status` clean, so nothing looked
+  missing. That is the rule above ("It can be replaced in the middle of
+  the work") with its own particular lie — the restore rule had been
+  followed, and the tree still was not the branch's. `git ls-remote`
+  said `80c6b8bcabff` at `refs/heads/arena/c5c0ee13-jarvis-worker`, and
+  `gh pr view 747 --json headRefOid` agreed, so the work was whole on
+  GitHub and only the checkout was stale; `git fetch origin BRANCH`
+  then `git reset --hard 80c6b8bcabff` put it back, and the tree was
+  clean against the commit CI had passed on. Had it been merged from
+  there instead, the merge would have put on `main` the tree of the
+  pushed commit — `main` is written from what `origin` has — so the
+  merge would have been correct and the agent would not have been able
+  to see the files it was signing for. Nothing in the tools asks the
+  local tree: `check_pr.py merge N` reads GitHub, and the "same tree"
+  reasoning at the end of it compares the head commit with `git
+  merge-tree`, both from `origin`. So the check before a merge is two
+  hashes: `git rev-parse HEAD` and
+  `git ls-remote origin refs/heads/BRANCH`, which must be equal.

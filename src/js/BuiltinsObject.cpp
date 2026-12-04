@@ -1972,10 +1972,26 @@ void install_object_builtins(JsIntrinsics& realm) {
         return result;
     });
     js_define_method(object_ctor, "fromEntries", 1, [](Args args) {
+        // §24.1.1.2 is AddEntriesFromIterable (§7.3.14) over a
+        // CreateDataPropertyOnObject adder, and that is two rules the engine
+        // used to break here. The entry is read in the order the standard
+        // names — `Get(entry, "0")`, then `ToPropertyKey`, then
+        // `Get(entry, "1")` — which a single call could not keep, because a
+        // C++ argument list is evaluated from the right; and the pair lands
+        // through `CreateDataProperty` (`js_create_data_property`), not
+        // `[[Set]]`: a setter a script put on `Object.prototype` is neither
+        // run nor consulted, where `set_property` walked the chain and ran it.
         JsValue result = JsValue::make_object();
         js_iterate(js_arg(args, 0), [&](const JsValue& entry) {
             if (!entry.is_object_like()) js_throw_type_error("Iterator value is not an entry object");
-            result.set_property(js_to_property_key(entry.get_property("0")), entry.get_property("1"));
+            const JsValue key = entry.get_property("0");
+            const JsValue value = entry.get_property("1");
+            // `adder` receives the *value* of "0"; `ToPropertyKey` runs inside
+            // `CreateDataPropertyOnObject`, after "1" has been read. That is
+            // the order §7.3.14 names and the one test262's
+            // `evaluation-order.js` compares: get "0", get "1", then the
+            // conversion, whose own effects therefore happen last.
+            (void)js_create_data_property(result, js_to_property_key(key), value);
             return true;
         });
         return result;

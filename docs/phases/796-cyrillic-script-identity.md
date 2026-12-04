@@ -111,6 +111,23 @@ url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-796 AFTER=build/litebird`;
 repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
 
+## Integration with newer main
+
+The first short CI passed on `76f6bf02`. With no watch active, the merge
+helper required the newer main's code changes before landing. Main
+`ca26bf1b` merged without conflict as `facdfe57`. Its font renderer is
+byte-identical to original main `999cdde9`; the Cyrillic repair is unchanged.
+A fresh baseline was built using that main's font renderer and integrated
+objects, then the exact repaired source was restored and rebuilt. Baselines:
+`build/litebird-main-refreshed-796`, `build/796-cli-main-refreshed`.
+
+On integrated `facdfe57`, **26433 normal + 26433 canonical ASan/UBSan checks**
+pass, no report; CLI remains **732/732**. All **800 engine suites + 114
+cross-origin checks**, required conformance/differential/render gates and
+isolated complete fuzz pass again, at the scores above. Fresh main/current
+strict comparisons again find **zero changed pixels across 119 pages**.
+Earlier-font CLI controls and refreshed isolated costs are being repeated.
+
 ## Controlled costs
 
 Run alone on implementation `c678f4c4` (documentation head `003e1dfa`):

@@ -554,6 +554,14 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   commit that tree:
   `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, then
   `git reset --hard origin/BRANCH`.
+  **It comes back detached from its own branch too**: `git log --oneline
+  -1` shows the branch's base and not your commit, while the branch on
+  `origin` has everything and the pull request lists it. That is the
+  sandbox, not lost work: `git rev-parse HEAD` against
+  `git ls-remote origin refs/heads/BRANCH` says so before you redo
+  anything. Nothing reads your tree before it merges — `check_pr.py merge
+  N` asks GitHub, which knows only the pushed commit — so a tree that
+  does not hold what CI tested signs nothing.
 - **The clone is shallow: `git fetch --unshallow origin` before a merge, a
   `git merge-base` or a `git log`.** "refusing to merge unrelated
   histories", or a commit of `main` that "is not an ancestor", is that and

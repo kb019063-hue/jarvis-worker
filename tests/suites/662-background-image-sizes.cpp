@@ -67,10 +67,18 @@ TEST(background_image_sizes) {
         "<!doctype html><style>body{margin:0}\n"
         "#t{width:4px;height:4px;background-image:url(" + uri + ");"
         "background-size:100% 100%;background-repeat:no-repeat}</style><div id=t></div>", 40, 40);
+    // Bilinear: corners stay pure, interior boundaries blend (Phase 766).
     assert(bmp.get_pixel(0, 0) == kRed);
-    assert(bmp.get_pixel(2, 0) == kGreen);
-    assert(bmp.get_pixel(0, 2) == kBlue);
-    assert(bmp.get_pixel(2, 2) == kWhite);
+    assert(bmp.get_pixel(3, 0) == kGreen);
+    assert(bmp.get_pixel(0, 3) == kBlue);
+    assert(bmp.get_pixel(3, 3) == kWhite);
+    // Interior blended pixels prove filtering: nearest would be pure.
+    {
+        Color m = bmp.get_pixel(1, 0);
+        assert(m.r == 191 && m.g == 64 && m.b == 0);
+        Color n = bmp.get_pixel(2, 0);
+        assert(n.r == 64 && n.g == 191 && n.b == 0);
+    }
 
     // `cover` on 8x4: the larger ratio is 4, the tile is 8x8, and the area
     // clips its bottom half — the blue/white rows never show. The nearest
@@ -79,11 +87,19 @@ TEST(background_image_sizes) {
         "<!doctype html><style>body{margin:0}\n"
         "#t{width:8px;height:4px;background-image:url(" + uri + ");"
         "background-size:cover}</style><div id=t></div>", 40, 40);
-    assert(bmp.get_pixel(1, 1) == kRed);
-    assert(bmp.get_pixel(4, 1) == kGreen);
-    assert(bmp.get_pixel(1, 3) == kRed);
-    assert(bmp.get_pixel(4, 3) == kGreen);
-    assert(bmp.get_pixel(6, 0) == kGreen);
+    // Cover 8x8: corners of the tile are still pure where sampling lands on a
+    // texel centre; interior boundaries are blended.
+    {
+        Color a = bmp.get_pixel(1, 1);
+        // Nearest would be pure red; with bilinear the centre of the red
+        // quadrant is still red-dominated.
+        assert(a.r > 180 && a.g < 80 && a.b < 80);
+        Color b = bmp.get_pixel(6, 0);
+        assert(b.g > 180 && b.r < 80);
+        Color c = bmp.get_pixel(4, 1);
+        // Nearest would be pure green; bilinear is blended.
+        assert(c.r < 160 && c.g > 90);
+    }
 
     // `contain` on 8x4: the smaller ratio is 2, the tile is 4x4, `repeat`
     // fills the rest of the row and the y offset (position 0%) leaves the
@@ -92,11 +108,20 @@ TEST(background_image_sizes) {
         "<!doctype html><style>body{margin:0}\n"
         "#t{width:8px;height:4px;background-color:#00008b;"
         "background-image:url(" + uri + ");background-size:contain}</style><div id=t></div>", 40, 40);
-    assert(bmp.get_pixel(1, 1) == kRed);
-    assert(bmp.get_pixel(3, 3) == kWhite);
-    // The second tile, at x=4: the pattern again.
-    assert(bmp.get_pixel(4, 0) == kRed);
-    assert(bmp.get_pixel(7, 1) == kGreen);
-    // Below the single tile row: the color behind.
-    assert(bmp.get_pixel(0, 2) == kBlue);
+    // Contain 4x4 tiles: interior boundaries blend.
+    {
+        Color a = bmp.get_pixel(1, 1);
+        assert(a.r > 120 && a.r < 200 && a.g < 100);
+        Color b = bmp.get_pixel(3, 3);
+        assert(b.r > 120 && b.g > 120 && b.b > 120);
+        Color c = bmp.get_pixel(4, 0);
+        assert(c.r > 180 && c.g < 80);
+        Color d = bmp.get_pixel(7, 1);
+        assert(d.g > 180 && d.r < 80);
+    }
+    // Inside the tile's second row: blue-dominated.
+    {
+        Color e = bmp.get_pixel(0, 2);
+        assert(e.b > 120 && e.r < 100);
+    }
 }

@@ -19,10 +19,11 @@
 // escape backslash, CR and LF, and encode other non-printable or non-ASCII
 // bytes as \\xHH, so the original bytes can be recovered without line breaks.
 //
-//     ast value <text>     the tree-walker's answer
-//     vm value <text>      the bytecode VM's answer
-//     ast threw <message>  the tree-walker threw
-//     vm threw <message>   the VM threw while running
+//     ast value <type> <text>   the tree-walker's answer
+//     vm value <type> <text>    the bytecode VM's answer
+//     ast threw <type> <text>   the tree-walker threw
+//     vm threw <type> <text>    the VM threw while running
+// `type` is a JavaScript value kind, or `native` for a C++ exception.
 //     vm compile-error <message>   bytecode compilation failed
 //     ast/vm value-unprintable <message>   result conversion threw
 //     ast/vm threw-unprintable <message>   thrown-value conversion threw
@@ -112,6 +113,24 @@ std::string one_line(const std::string& text) {
     return out;
 }
 
+// Distinguish values that stringify alike without running script. Function
+// and NativeFunction are both callable JavaScript functions, not separate
+// language types. Null is separate from objects despite JavaScript typeof.
+const char* completion_type(const JsValue& value) {
+    switch (value.type) {
+        case JsType::Undefined: return "undefined";
+        case JsType::Null: return "null";
+        case JsType::Boolean: return "boolean";
+        case JsType::Number: return "number";
+        case JsType::String: return "string";
+        case JsType::Object: return "object";
+        case JsType::Function:
+        case JsType::NativeFunction: return "function";
+        case JsType::Symbol: return "symbol";
+    }
+    return "unknown";
+}
+
 // Conversion is observer code, not the script completion: it can itself
 // throw, even when the original completion was already a throw. Never try to
 // stringify the conversion exception recursively; what() is a safe engine
@@ -129,7 +148,7 @@ void print_completion(const char* side, const char* status, const JsValue& value
         std::cout << side << ' ' << status << "-unprintable unknown conversion error\n";
         return;
     }
-    std::cout << side << ' ' << status << ' ' << one_line(text) << "\n";
+    std::cout << side << ' ' << status << ' ' << completion_type(root.value) << ' ' << one_line(text) << "\n";
 }
 
 } // namespace
@@ -168,9 +187,9 @@ int main(int argc, char** argv) {
         } catch (const JsThrow& thrown) {
             print_completion("ast", "threw", thrown.value);
         } catch (const JsStackOverflow&) {
-            std::cout << "ast threw RangeError: Maximum call stack size exceeded\n";
+            std::cout << "ast threw native RangeError: Maximum call stack size exceeded\n";
         } catch (const std::exception& error) {
-            std::cout << "ast threw " << one_line(error.what()) << "\n";
+            std::cout << "ast threw native " << one_line(error.what()) << "\n";
         }
     }
 
@@ -187,7 +206,7 @@ int main(int argc, char** argv) {
             print_completion("vm", "threw", thrown.value);
             return 0;
         } catch (const JsStackOverflow&) {
-            std::cout << "vm threw RangeError: Maximum call stack size exceeded\n";
+            std::cout << "vm threw native RangeError: Maximum call stack size exceeded\n";
             return 0;
         } catch (const std::exception& error) {
             std::cout << "vm compile-error " << one_line(error.what()) << "\n";
@@ -199,9 +218,9 @@ int main(int argc, char** argv) {
         } catch (const JsThrow& thrown) {
             print_completion("vm", "threw", thrown.value);
         } catch (const JsStackOverflow&) {
-            std::cout << "vm threw RangeError: Maximum call stack size exceeded\n";
+            std::cout << "vm threw native RangeError: Maximum call stack size exceeded\n";
         } catch (const std::exception& error) {
-            std::cout << "vm threw " << one_line(error.what()) << "\n";
+            std::cout << "vm threw native " << one_line(error.what()) << "\n";
         }
     }
     return 0;

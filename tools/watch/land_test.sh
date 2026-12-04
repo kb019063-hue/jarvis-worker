@@ -331,5 +331,35 @@ world && top src/7.txt "7, and its line end" && (cd "$W/clone" && "$script" alon
   && LOT="$(cat "$W/state/lot.head")" && checks "$LOT" whole
 try "...the lot built again without that commit: \`land last\` lands it" 0 "its tree is the lot's" "7 8" lot last
 
+# The hour of a watch (`hour`, which `start` asks first): said once, moved
+# once. No GitHub is asked.
+hourtry() {  # hourtry "what the case is" STATUS "words in what it printed" "the hour that stands then" HOUR [anyway]
+  local out rc
+  out="$(cd "$W/clone" && "$script" hour "${@:5}" 2>&1)"; rc=$?
+  cases=$((cases + 1))
+  if [ "$rc" = "$2" ] && [[ "$out" == *"$3"* ]] && [ "$(cat "$W/state/end" 2>/dev/null)" = "$4" ]; then echo "  [ok  ] $1"
+  else
+    echo "  [FAIL] $1"; echo "         wanted status $2, the hour '$4', and the words '$3'"
+    echo "         got    status $rc, the hour '$(cat "$W/state/end" 2>/dev/null)', and:"; echo "$out" | sed 's/^/           /'
+    failed=$((failed + 1))
+  fi
+}
+H1="$(date -u -d '+1 hour' '+%Y-%m-%d %H:%M')"; H2="$(date -u -d '+2 hours' '+%Y-%m-%d %H:%M')"
+H3="$(date -u -d '+3 hours' '+%Y-%m-%d %H:%M')"; H4="$(date -u -d '+4 hours' '+%Y-%m-%d %H:%M')"
+world
+hourtry "the hour of a watch, said at its start" 0 "" "$H1" "$H1"
+hourtry "...said again, the same: nothing is moved" 0 "" "$H1" "$H1"
+hourtry "...another hour: moved, and told that this was the one move" 0 "It is not moved again" "$H2" "$H2"
+hourtry "...the same hour again after the move: no second move" 0 "" "$H2" "$H2"
+hourtry "...a third hour (4 December: four moves, and the turn was cut off in a lot): refused, the hour stays, and what to do is said" 8 \
+    "the lot in test at $H2 is the last" "$H2" "$H3"
+hourtry "...and it stays refused, with another hour as well" 8 "It was moved once already (from $H1 to $H2" "$H2" "$H4"
+hourtry "...\`anyway\` moves it all the same" 0 "moved from $H2 to $H3" "$H3" "$H3" anyway
+hourtry "an hour that is past: refused, nothing changed" 9 "is past" "$H3" "$(date -u -d '-1 hour' '+%Y-%m-%d %H:%M')"
+hourtry "words that are no hour: refused, nothing changed" 9 "is no hour" "$H3" "in a while"
+rm -f "$W/state/end"   # what \`off\` does at the end of a watch, and what a new sandbox is
+hourtry "the next watch (\`off\` took the hour away): its hour is taken" 0 "" "$H1" "$H1"
+hourtry "...and its one move is its own" 0 "moved from $H1 to $H4" "$H4" "$H4"
+
 echo "$((cases - failed))/$cases pass"
 [ "$failed" -eq 0 ]

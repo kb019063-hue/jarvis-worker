@@ -554,6 +554,14 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   commit that tree:
   `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, then
   `git reset --hard origin/BRANCH`.
+  **It comes back detached from its own branch too**: `git log --oneline
+  -1` shows the branch's base and not your commit, while the branch on
+  `origin` has everything and the pull request lists it. That is the
+  sandbox, not lost work: `git rev-parse HEAD` against
+  `git ls-remote origin refs/heads/BRANCH` says so before you redo
+  anything. Nothing reads your tree before it merges — `check_pr.py merge
+  N` asks GitHub, which knows only the pushed commit — so a tree that
+  does not hold what CI tested signs nothing.
 - **The clone is shallow: `git fetch --unshallow origin` before a merge, a
   `git merge-base` or a `git log`.** "refusing to merge unrelated
   histories", or a commit of `main` that "is not an ancestor", is that and
@@ -630,7 +638,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
 | | | | |
-| **Ask the cascade which selector wins** — the selector differential marks what each selector selects and reads the mark back, and it can therefore say which elements a rule applied to but not which of two rules that both applied won; 22 pairs of selectors in the first 60 cases hit one element, and the corpus already has the collision ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
+| ~~**Ask the cascade which selector wins**~~ **Done in Phase 773** ([phase](docs/phases/773-the-selector-differential-asks-which-of-two-rules-wins.md), [finding](docs/findings/773-a-rule-that-loses-on-the-base-value-is-not-visible.md)) ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
 | | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
@@ -711,6 +719,8 @@ was when the last watch ended.
 | **An Error made without a message has no own `message` property** ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
+| | | | |
+| **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |

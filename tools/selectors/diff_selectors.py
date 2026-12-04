@@ -25,6 +25,20 @@ engine's `matches` and `styled` are compared with *each other*, which needs no
 reference at all and therefore still holds on a selector the references cannot
 agree about.
 
+The fifth question is the one a cascade is actually for, and it is asked of a
+*pair*: two rules on one property, the first at `7px` and the second at `3px`, both
+selecting an element the generator built them from. An element they both select
+reads whichever rule the browser honours there, so the two answers — "the first
+rule's marks" and "the second rule's marks" — are specificity and declaration
+order, read without an API and compared like any other column. The two marks are
+different lengths and neither is the base value on purpose: a rule that *lost* has
+to be as visible as a rule that applied, or the report could not tell "this engine
+applied a different set of rules" from "it applied the same rules and picked the
+other winner", and those are two different bugs. The report says which of the two
+it thinks it is, and it decides that by comparing what the cascade did with what
+this engine's own `Element.matches` says the two rules should have reached — so a
+pair is also answerable with no reference in sight.
+
 So: generate a tree and a selector from the grammar, print the answers in
 Litebird, and print the same answers in **two other implementations** —
 jsdom's `nwsapi`, and Chromium's Blink. A disagreement is graded only when the
@@ -93,6 +107,11 @@ CHROMIUM_DRIVER = HERE / "select_ask.cjs"
 PAGE_URL = "https://example.test/selector-case.html"
 MAX_PAGE_MS = 4000
 FIELDS = ("hits", "matches", "closest", "styled")
+# A pair's members are asked the DOM questions and not `styled`: what the cascade
+# did with them is the pair's own answer, which says which of the two rules won
+# where rather than only whether one of them applied.
+DOM_FIELDS = ("hits", "matches", "closest")
+PAIR_FIELDS = ("a", "b")                       # the first rule's marks, the second's
 CANARY_OK = gen_cases.CANARY_OK                # the instrument read in this engine
 CASCADE_FIELD = "styled"
 # The constructs the report counts failures against, longest first so `:nth-child`
@@ -138,6 +157,12 @@ def parse_output(text: str) -> tuple[str | None, dict[str, str], str]:
             canary = line[len("CANARY="):]
         elif line.startswith("ORDER="):
             order = line[len("ORDER="):]
+        elif line.startswith("PAIR:") and " | a=" in line:
+            # A pair answers for two rules at once, so it has fields of its own
+            # (`a`, `b`) and not the four a selector is asked; it is kept in the
+            # same map because every question about an answer is asked the same way.
+            name, _, rest = line.partition(" | a=")
+            answers[name] = "a=" + rest
         elif " | hits=" in line:
             # The selector is the text before the first field, and the three
             # answers keep their names, so a report can say which of them moved.
@@ -292,6 +317,61 @@ def run_chromium(cases: list[dict], reference_dir: str, timeout: int) -> dict[st
 # --------------------------------------------------------------------------- #
 
 
+def id_set(line: str | None, field: str) -> set[str] | None:
+    """The ids one field of one answer line names, or None when it names nothing.
+
+    `-` is the program's word for "no elements" and becomes the empty set; a
+    `THREW:` value, a missing field or a missing line is not an answer at all and
+    becomes None. "The engine said nothing selected" and "the engine said nothing"
+    are different facts, and a pair check that confused them would read a rule
+    matching nothing as a rule that was never asked.
+    """
+    if line is None:
+        return None
+    value = split_fields(line).get(field)
+    if value is None or value.startswith("THREW:"):
+        return None
+    return {name for name in value.split(",") if name and name != "-"}
+
+
+def _names(ids: set[str]) -> str:
+    return ", ".join(sorted(ids)) if ids else "nothing"
+
+
+def pair_kind(mine_a: set[str] | None, mine_b: set[str] | None,
+              matches_a: set[str] | None, matches_b: set[str] | None) -> str:
+    """Say whether a pair that disagrees with its references applied the wrong
+    rules or applied the right ones and picked the wrong winner.
+
+    The distinction is made with *this engine's own* `Element.matches` answers and
+    nothing else, so it holds whatever the references said, and it is the thing a
+    reader needs first: a rule reaching an element its own matcher does not select
+    is a matcher disagreement; two rules reaching the same element and the wrong
+    one being honoured is a specificity or order disagreement, and the two are
+    different code.
+
+    Where the engine did not answer `matches` for a member, the kind is unknown and
+    says so rather than guessing.
+    """
+    if mine_a is None or mine_b is None:
+        return "this engine printed no pair answer to compare with"
+    if matches_a is None or matches_b is None:
+        return ("which of the two moved cannot be attributed: this engine did not "
+                "answer `matches` for a member of the pair")
+    applied, selected = mine_a | mine_b, matches_a | matches_b
+    unmarked, invented = selected - applied, applied - selected
+    if unmarked or invented:
+        return ("a difference in what applied: this engine's own matcher selects "
+                + _names(selected) + " and its cascade marked " + _names(applied)
+                + (f"; selected but unmarked: {_names(unmarked)}" if unmarked else "")
+                + (f"; marked but not selected: {_names(invented)}" if invented else ""))
+    contested = matches_a & matches_b
+    return ("a difference in which rule won: both rules applied to the elements this "
+            "engine's own matcher selects, and the other rule was honoured on "
+            + _names(contested) + ("" if contested else " (nothing, so the two marks "
+                                   "were bound to the wrong rules)"))
+
+
 @dataclasses.dataclass
 class Outcome:
     """What one case came to. `graded` counts selectors, `answers` fields."""
@@ -303,6 +383,8 @@ class Outcome:
     excluded: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     drift: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     refused: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    pairs_asked: int = 0                     # pairs this case put to the engines
+    pairs_contested: int = 0                 # of them, ones an element sits in both halves of
 
 
 def grade_case(case: dict, engine: Answer, refs: dict[str, Answer],
@@ -432,6 +514,116 @@ def grade_case(case: dict, engine: Answer, refs: dict[str, Answer],
                                    f"Element.matches says {dom!r} \u2014 the same selector, the same "
                                    f"page, two matcher implementations "
                                    f"(`SelectorList::matches`, `StyleResolver::match_selector_impl`)"))
+    for index, pair in enumerate(case.get("pairs", [])):
+        key = f"{case['name']} :: {pair['a']} + {pair['b']}"
+        out.pairs_asked += 1
+        # The members are asked the three DOM questions, graded like any selector:
+        # they are selectors, and the pair asks nothing of them that the DOM does
+        # not. What they are not asked is `styled` — the pair's own line answers
+        # for that, and answers it better, since it says which of the two rules won
+        # where instead of only whether one of them applied.
+        for member in (pair["a"], pair["b"]):
+            member_key = f"{case['name']} :: {member}"
+            probe = next(iter(usable.values())).answers.get(member)
+            if probe is not None and all(value.startswith("THREW:")
+                                        for value in split_fields(probe).values()):
+                out.excluded.append((member_key, "no implementation can parse it, so "
+                                     "it grades nothing: " + probe[:80]))
+                continue
+            engine_line = engine.answers.get(member)
+            if engine_line is None:
+                out.graded += 1
+                out.failures.append((member_key, "the engine printed nothing for it"
+                                     + (f" ({engine.error})" if engine.error else "")))
+                continue
+            differs = []
+            for field in DOM_FIELDS:
+                values = field_of(usable, member, field)
+                if not values:
+                    out.excluded.append((member_key, f"no reference answered the {field} field"))
+                    continue
+                if len(set(values.values())) > 1:
+                    out.excluded.append((member_key, f"the references differ among "
+                                         f"themselves on the {field} field ("
+                                         + "; ".join(f"{n}={v[:36]}" for n, v in values.items())
+                                         + ")"))
+                    continue
+                expected = next(iter(values.values()))
+                if not out.answers_by_selector.get(member):
+                    out.graded += 1
+                out.answers_by_selector[member] = True
+                out.answers += 1
+                got = split_fields(engine_line).get(field)
+                if got != expected:
+                    differs.append(f"the {field} answer is {got!r}, the references say {expected!r}")
+            if differs:
+                out.failures.append((member_key, "; ".join(differs)))
+
+        # The pair itself: two fields, the first rule's marks and the second's.
+        # Graded only against cascades whose own instrument read, by the same "two
+        # cascades or none" policy the `styled` column is graded by.
+        line = engine.answers.get(f"PAIR:{index}")
+        graded_fields = 0
+        differs = []
+        for field in PAIR_FIELDS:
+            values = field_of(cascade_refs, f"PAIR:{index}", field)
+            if not values:
+                out.excluded.append((key, f"no reference answered the {field} field of the pair"))
+                continue
+            if len(set(values.values())) > 1:
+                out.excluded.append((key, f"the references differ among themselves on the "
+                                     f"pair's {field} answer ("
+                                     + "; ".join(f"{n}={v[:36]}" for n, v in values.items())
+                                     + ")"))
+                continue
+            expected = next(iter(values.values()))
+            graded_fields += 1
+            out.answers += 1
+            got = split_fields(line or "").get(field)
+            if got != expected:
+                differs.append(f"the {field} answer is {got!r}, the references say {expected!r}")
+        if graded_fields:
+            out.graded += 1
+        if line is None:
+            out.graded += not graded_fields
+            out.failures.append((key, "the engine printed no pair answer for it"))
+        elif differs:
+            mine_a = id_set(line, "a")
+            mine_b = id_set(line, "b")
+            out.failures.append((key, "; ".join(differs) + " — " + pair_kind(
+                mine_a, mine_b, id_set(engine.answers.get(pair["a"]), "matches"),
+                id_set(engine.answers.get(pair["b"]), "matches"))))
+
+        # Is there an element both rules reach? A fact about the page, taken from a
+        # reference that answered, and reported beside the count of pairs so that a
+        # run which asked 800 questions about pairs nobody contested is visible as
+        # such instead of reading as coverage.
+        for answer in usable.values():
+            left = id_set(answer.answers.get(pair["a"]), "matches")
+            right = id_set(answer.answers.get(pair["b"]), "matches")
+            if left is not None and right is not None:
+                out.pairs_contested += bool(left & right)
+                break
+
+        # The reference-free half of the pair question, as the `styled` column has
+        # one: whatever the references say, this engine's cascade and this engine's
+        # own matcher must tell the same story about the same two rules. A pair
+        # that marks an element its own matcher does not select is a contradiction
+        # nobody has to be asked about — and it cannot see a wrong *winner*, since
+        # both marks still land on elements both matchers accept. That is the half
+        # the references are needed for, and the mutation control keeps the two
+        # apart on purpose.
+        ma = id_set(engine.answers.get(pair["a"]), "matches")
+        mb = id_set(engine.answers.get(pair["b"]), "matches")
+        mine_a = id_set(line, "a") if line is not None else None
+        mine_b = id_set(line, "b") if line is not None else None
+        if ma is not None and mb is not None and mine_a is not None and mine_b is not None:
+            applied, selected = mine_a | mine_b, ma | mb
+            if (applied != selected or mine_a - ma or mine_b - mb):
+                out.drift.append((key,
+                                  f"the cascade marks {_names(applied)} with two rules this "
+                                  f"engine's own `Element.matches` says select {_names(selected)} "
+                                  f"— the same page, two matcher implementations"))
     return out
 
 
@@ -450,14 +642,17 @@ def read_ledger(path: Path) -> set[str]:
 def write_ledger(path: Path, keys: list[str], summary: str) -> None:
     """`make diff-selectors-write`, and nothing else, touches this file.
 
-    Cascade drift is not written here even when it is what made the run red. A
+    A pair's line names both of its rules, because a pair is one question and half
+    of it is not an answer. Cascade drift is not written here even when it is what
+    made the run red. A
     ledger line means "this engine answers differently from two that agree", and
     a self-contradiction is not that: there is no third opinion to catch it up
     to, so recording it would only teach the check to tolerate it.
     """
     header = [
         "# The selector answers this engine gives that its two references, agreeing",
-        "# with each other, do not. One `case :: selector` per line. A debt, not a",
+        "# with each other, do not. One `case :: selector` per line, and `case :: A + B`",
+        "# for a pair of rules on one property that share an element. A debt, not a",
         "# scoreboard: it may only fall; a line whose answer has started agreeing",
         "# fails the run until it is deleted, and a disagreement that is not here",
         "# fails as a REGRESSION. `make diff-selectors-write` writes it from a run,",
@@ -501,7 +696,7 @@ def constructs(selector: str) -> list[str]:
 
 
 def self_test() -> int:
-    """Fourteen judgements about made-up answers, whose right answers are known.
+    """Eighteen judgements about made-up answers, whose right answers are known.
 
     Nothing here needs an engine: the controls are about the comparing, because
     the failure a differential oracle can have that no other kind can is to
@@ -514,7 +709,7 @@ def self_test() -> int:
     have looked like a lane that merely found no bugs.
     """
     case = {"name": "case-0001", "selectors": ["div .a", "p > span", "x:y(z)", "a.b"],
-            "html": "", "code": "", "ids": []}
+            "pairs": [], "html": "", "code": "", "ids": []}
     # Every answer carries four columns. `styled` repeats what `matches` said,
     # because both are the same walk over the same elements in the same order and
     # a fabricated disagreement between them would make every control about drift.
@@ -640,6 +835,53 @@ def self_test() -> int:
     check("drift already named by the differential is not counted twice, and the rest is",
           [key for key, _why in fourteen] == ["k2"])
 
+    # 15. a pair, agreed by everybody: the second rule won the element both rules
+    # select, and that is graded as agreement rather than read as silence.
+    pair_case = {"name": "case-0002", "selectors": [],
+                 "pairs": [{"a": ".x", "b": ".y", "prop": "margin-right",
+                            "shape": "two-classes", "tie": True}],
+                 "html": "", "code": "", "ids": []}
+    pair_answers = {".x": "hits=e1,e2 | matches=e1,e2 | closest=e1",
+                    ".y": "hits=e2,e3 | matches=e2,e3 | closest=e3",
+                    "PAIR:0": "a=e1 | b=e2,e3"}
+
+    def pair_engine(**over):
+        return Answer(order="e1,e2,e3", canary=CANARY_OK,
+                      answers={**pair_answers, **over.get("answers", {})})
+
+    fifteen = grade_case(pair_case, pair_engine(),
+                         {"jsdom": pair_engine(), "chromium": pair_engine()}, BOTH)
+    check("a pair both references and this engine agree about is graded, and knows it was contested",
+          not fifteen.failures and fifteen.pairs_asked == 1 and fifteen.pairs_contested == 1
+          and fifteen.answers == 8 and fifteen.graded == 3)
+    # 16. both rules applied to the same elements and the wrong one was honoured:
+    # the failure has to say which of the two, not only that something moved.
+    sixteen = grade_case(pair_case, pair_engine(
+        answers={"PAIR:0": "a=e1,e2 | b=e3"}),
+        {"jsdom": pair_engine(), "chromium": pair_engine()}, BOTH)
+    check("a wrong winner is named as a winner, and as a field of the pair",
+          len(sixteen.failures) == 1 and "the a answer" in sixteen.failures[0][1]
+          and "which rule won" in sixteen.failures[0][1]
+          and sixteen.failures[0][0].endswith(".x + .y"))
+    # 17. the rules reached the wrong elements at all: same pair, other verdict.
+    seventeen = grade_case(pair_case, pair_engine(
+        answers={"PAIR:0": "a=e1 | b=-"}),
+        {"jsdom": pair_engine(), "chromium": pair_engine()}, BOTH)
+    check("a pair that applied to the wrong elements is told apart from a wrong winner",
+          len(seventeen.failures) == 1 and "what applied" in seventeen.failures[0][1]
+          and "which rule won" not in seventeen.failures[0][1])
+    # 18. a pair the references cannot agree about is excluded from grading, and
+    # this engine's own two matchers are still answerable for it.
+    eighteen = grade_case(pair_case, pair_engine(
+        answers={"PAIR:0": "a=e1,e9 | b=e2,e3"}),
+        {"jsdom": pair_engine(answers={"PAIR:0": "a=e1 | b=e2,e3"}),
+         "chromium": pair_engine(answers={"PAIR:0": "a=e2 | b=e1,e3"})}, BOTH)
+    check("a pair the references disagree about is excluded, and the engine's own two matchers still answer",
+          any("pair's a answer" in why for _k, why in eighteen.excluded)
+          and any("case-0002 :: .x + .y" == key and "cascade marks" in why
+                  for key, why in eighteen.drift)
+          and not eighteen.failures)
+
     width = max(len(name) for name, _ in checks)
     failed = 0
     print("Controls (made-up answers, right answers known by construction):")
@@ -680,12 +922,36 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
     exercised at all.
     """
     def sabotaged_html(case: dict) -> str:
-        """The page the control hands the engine: renamed class, dead first rule."""
-        first = case["selectors"][0]
+        """The page the control hands the engine: a renamed class, and one pair reordered.
+
+        The class rename is the perturbation no hand-written case could fake: every
+        answer about a selector touching `.alpha` becomes the answer for a tree the
+        references were not describing, while the ids and their order are untouched,
+        so the case is still graded.
+
+        The second perturbation is the one the pair column exists for, and it is a
+        reordering rather than a re-marking on purpose. The two rules of a *tie* pair
+        exchange places in the sheet: each rule keeps its own mark, so every element
+        only one of them selects still reads the mark of the rule that selects it,
+        the union of marked elements is untouched, and this engine's own `matches`
+        still tells the same story \u2014 only the element they both select moves from
+        one mark to the other. A swap of the marks instead would move the uncontested
+        elements too, the reference-free drift check would catch that, and the control
+        would prove the wrong witness.
+        """
         html = case["html"].replace("alpha", "alphb")
-        return html.replace(f"{first} {{ {gen_cases.MARKER_POOL[0]}: {gen_cases.MARK} }}",
-                            f".{gen_cases.CANARY_CLASS}-missing "
-                            f"{{ {gen_cases.MARKER_POOL[0]}: {gen_cases.MARK} }}", 1)
+        for pair in case.get("pairs", []):
+            if not pair["tie"] or "alpha" in pair["a"] or "alpha" in pair["b"]:
+                continue
+            first = f'{pair["a"]} {{ {pair["prop"]}: {gen_cases.MARK} }}'
+            second = f'{pair["b"]} {{ {pair["prop"]}: {gen_cases.MARK_OTHER} }}'
+            lines = html.split("\n")
+            if first not in lines or second not in lines:
+                continue
+            before, after = lines.index(first), lines.index(second)
+            lines[before], lines[after] = lines[after], lines[before]
+            return "\n".join(lines)
+        return html
 
     workdir = Path(tempfile.mkdtemp(prefix="selectors-mutation-"))
     refs: dict[str, dict[str, Answer]] = {}
@@ -709,8 +975,10 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
             engines = dict(pool.map(engine_of, cases))
 
         direct: set[str] = set()
-        cascade_only: set[str] = set()
+        pair_only: set[str] = set()
+        resolution_only: set[str] = set()
         planted = 0
+        pages_with_a_swap = 0
         refused: list[str] = []
         for case in cases:
             answers = {name: ref[case["name"]] for name, ref in refs.items()}
@@ -721,72 +989,88 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
             engine = engines[case["name"]]
             if engine.instrument_ok and engine.answers:
                 planted += sabotaged_html(case) != case["html"]
-            for selector in case["selectors"]:
-                given = {name: ref.answers.get(selector) for name, ref in answers.items()}
-                agreed = set(given.values())
-                if len(agreed) != 1 or None in agreed:
+            pages_with_a_swap += sabotaged_html(case) != case["html"].replace("alpha", "alphb")
+
+            def agreed(key: str) -> str | None:
+                """What both references answered for one line, or None if they differ."""
+                given = {name: ref.answers.get(key) for name, ref in answers.items()}
+                return next(iter(given.values())) if len(set(given.values())) == 1 else None
+
+            asked = list(case["selectors"])
+            asked += [member for pair in case.get("pairs", []) for member in (pair["a"], pair["b"])]
+            for key_name in asked:
+                want = agreed(key_name)
+                if want is None:
                     continue
-                agreed = next(iter(agreed))
-                if engine.answers.get(selector) != agreed:
-                    key = f"{case['name']} :: {selector}"
-                    direct.add(key)
-                    if selector == case["selectors"][0]:
-                        want = split_fields(agreed)
-                        got = split_fields(engine.answers.get(selector) or "")
-                        if (all(want.get(field) == got.get(field)
-                                for field in FIELDS if field != CASCADE_FIELD)
-                                and want.get(CASCADE_FIELD) not in (None, "-")
-                                and want.get(CASCADE_FIELD) != got.get(CASCADE_FIELD)):
-                            cascade_only.add(key)
+                if engine.answers.get(key_name) != want:
+                    direct.add(f"{case['name']} :: {key_name}")
+            for index, pair in enumerate(case.get("pairs", [])):
+                key = f"{case['name']} :: {pair['a']} + {pair['b']}"
+                want = agreed(f"PAIR:{index}")
+                got = engine.answers.get(f"PAIR:{index}")
+                if want is None or got is None or got == want:
+                    continue
+                direct.add(key)
+                # The pair column alone: both rules' own DOM answers are what the
+                # references said, so nothing but the cascade moved.
+                if (engine.answers.get(pair["a"]) == agreed(pair["a"])
+                        and engine.answers.get(pair["b"]) == agreed(pair["b"])):
+                    pair_only.add(key)
+                    want_a, want_b = id_set(want, "a") or set(), id_set(want, "b") or set()
+                    got_a, got_b = id_set(got, "a") or set(), id_set(got, "b") or set()
+                    if want_a | want_b == got_a | got_b:
+                        resolution_only.add(key)
         outcomes = {case["name"]: grade_case(case, engines[case["name"]],
                                              {name: ref[case["name"]] for name, ref in refs.items()},
                                              requested)
                     for case in cases}
-        reported = {key for name in (case["name"] for case in cases)
-                    for key, _why in outcomes[name].failures}
+        details = {key: why for name in outcomes for key, why in outcomes[name].failures}
+        reported = set(details)
+        drift_keys = {key for name in outcomes for key, _why in outcomes[name].drift}
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
     missed = sorted(direct - reported)
-    unexplained = [name for name in refused]
+    missed_cascade = sorted(pair_only - reported)
+    named = sorted(key for key in pair_only
+                   if "the a answer" in details.get(key, "") or "the b answer" in details.get(key, ""))
+    called = sorted(key for key in resolution_only if "which rule won" in details.get(key, ""))
+    mislaid = sorted(key for key in resolution_only if "what applied" in details.get(key, ""))
+    also_drift = sorted(resolution_only & drift_keys)
+    unexplained = list(refused)
     extra = sorted(reported - direct - ledger)
-    print("Mutation control — the engine is shown a page with one class renamed,")
-    print("the references the page as written:")
-    print(f"  {len(direct)} selector(s) where the two references agree and the engine does not:")
+    print("Mutation control \u2014 the engine is shown a page with one class renamed, and")
+    print("with the two rules of one tie pair exchanged; the references the page as written:")
+    print(f"  {len(direct)} answer(s) where the two references agree and the engine does not:")
     print(f"      {len(direct) - len(missed)} of them are in the harness's failure list"
           + (f"; MISSED {len(missed)}: {', '.join(missed[:3])}" if missed else ""))
-    if extra:
-        print(f"  {len(extra)} further difference(s) reported that the control did not expect —")
-        print(f"      real gaps this corpus happens to show too, e.g. {extra[0].split(' :: ')[1][:60]}")
-    details = {key: why for name in outcomes for key, why in outcomes[name].failures}
-    missed_cascade = sorted(cascade_only - reported)
-    named = sorted(key for key in cascade_only
-                   if f"the {CASCADE_FIELD} answer" in details.get(key, ""))
-    drift_keys = {key for name in outcomes for key, _why in outcomes[name].drift}
-    also_drift = sorted(cascade_only & drift_keys)
-    print(f"      the reference-free drift check named {len(also_drift)} of them too"
-          + ("" if len(also_drift) == len(cascade_only)
-             else "  <-- one witness of the cascade is gone, and a control that needs"
-                  " one of two is a control that has one"))
-    print(f"  {len(cascade_only)} of them a difference in the cascade column alone, of "
-          f"{planted} page(s) whose rule was retargeted:")
-    print(f"      {len(cascade_only) - len(missed_cascade)} reported, and named as `styled` in "
+    print(f"  {len(pair_only)} pair(s) only the pair column can see, of {pages_with_a_swap} "
+          "page(s) whose pair was reordered:")
+    print(f"      {len(pair_only) - len(missed_cascade)} reported, and named as `a`/`b` in "
           f"{len(named)}")
     if missed_cascade:
         print(f"      MISSED {len(missed_cascade)}: {', '.join(missed_cascade[:3])}")
-    if cascade_only and len(named) != len(cascade_only):
-        print("      a cascade-only difference reported without naming its field is a report "
-              "that cannot be acted on")
+    print(f"  {len(resolution_only)} of those with the union of marked elements unchanged \u2014 "
+          "a difference in which rule won:")
+    print(f"      {len(called)} called a wrong winner, {len(mislaid)} mislaid as an "
+          "applied-set difference")
+    print(f"      the reference-free drift check named {len(also_drift)} of them, and must name "
+          "none: both rules still reach elements this engine's own matcher selects, so only "
+          "a reference can say the wrong one was honoured")
+    if extra:
+        print(f"  {len(extra)} further difference(s) reported that the control did not expect \u2014")
+        print(f"      real gaps this corpus happens to show too, e.g. {extra[0].split(' :: ')[1][:60]}")
     if unexplained:
         print(f"  {len(unexplained)} case(s) refused instead of graded: {', '.join(unexplained[:4])}")
-    vacuous = len(direct) < 20 or len(cascade_only) < 20
+    vacuous = len(direct) < 20 or len(resolution_only) < 20
     ok = (not missed and not unexplained and not vacuous and not missed_cascade
-          and len(named) == len(cascade_only) and len(also_drift) == len(cascade_only))
-    print(f"  {'the differential notices a wrong answer, per selector and per question' if ok else 'CONTROL FAILED'}")
+          and len(named) == len(pair_only) and len(called) == len(resolution_only)
+          and not mislaid and not also_drift)
+    print(f"  {'the differential notices a wrong answer, per selector, per pair, and per question' if ok else 'CONTROL FAILED'}")
     if vacuous:
-        print("  (the mutation moved too few answers — "
-              f"{len(direct)} in total, {len(cascade_only)} in the cascade column alone, "
-              "against a floor of 20 — for this corpus to prove anything; raise --count)")
+        print("  (the mutation moved too few answers \u2014 "
+              f"{len(direct)} in total, {len(resolution_only)} pure winner differences, "
+              "against a floor of 20 \u2014 for this corpus to prove anything; raise --count)")
     return 0 if ok else 1
 
 
@@ -864,6 +1148,7 @@ def main(argv: list[str] | None = None) -> int:
         print("no cases match", file=sys.stderr)
         return 2
     selectors = sum(len(case["selectors"]) for case in cases)
+    pair_count = sum(len(case.get("pairs", [])) for case in cases)
     names = [case["name"] for case in cases]
 
     workdir = Path(args.keep_workdir) if args.keep_workdir else None
@@ -917,7 +1202,7 @@ def main(argv: list[str] | None = None) -> int:
     now = {key for key, _ in failures}
     new = sorted(now - recorded)
     gone = sorted(recorded - now)
-    summary = (f"{answered} answers over {graded} selectors and {len(cases)} cases, seed "
+    summary = (f"{answered} answers over {graded} questions and {len(cases)} cases, seed "
                f"{args.seed}, references {' + '.join(sorted(references))}")
     if args.write:
         write_ledger(path, sorted(now), summary)
@@ -927,15 +1212,24 @@ def main(argv: list[str] | None = None) -> int:
         versions.append(f"jsdom {JSDOM_VERSION} (nwsapi)")
     if not args.no_chromium:
         versions.append("Blink")
-    print(f"Selector differential — {len(cases)} cases, {selectors} selectors asked, "
-          f"against {' and '.join(versions)}")
+    print(f"Selector differential — {len(cases)} cases, {selectors} selectors and "
+          f"{pair_count} pairs asked, against {' and '.join(versions)}")
     unparseable = [pair for pair in excluded if "no implementation can parse" in pair[1]]
     references_differ = len(excluded) - len(unparseable)
-    print(f"  {graded} selectors, {answered} answers graded: {graded - len(failures)} agree, "
+    print(f"  {graded} questions ({selectors} selectors, {pair_count * 2} pair members, "
+          f"{pair_count} pairs), {answered} answers: {graded - len(failures)} agree, "
           f"{len(failures)} disagree; {len(refused)} cases refused; not graded: "
           f"{references_differ} because the references differ among themselves, "
           f"{len(unparseable)} because the generator wrote something nobody can parse"
           + ("  <-- a grammar bug, fix gen_cases.py" if unparseable else ""))
+    pairs_asked = sum(outcomes[name].pairs_asked for name in names)
+    pairs_contested = sum(outcomes[name].pairs_contested for name in names)
+    pair_keys = {f"{case['name']} :: {pair['a']} + {pair['b']}"
+                 for case in cases for pair in case.get("pairs", [])}
+    pair_failures = [pair for pair in failures if pair[0] in pair_keys]
+    if pairs_asked:
+        print(f"  pairs: {pairs_asked} asked, {pairs_contested} of them with an element both "
+              f"rules selected; {len(pair_failures)} disagree about which rule won")
     print(f"  cascade drift (this engine's two matchers, one page): {len(drift)} selector(s), "
           f"{len(blocking_drift)} of them on a selector the references could not grade")
     if drift and not blocking_drift:

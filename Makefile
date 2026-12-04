@@ -656,13 +656,23 @@ reftests-write: $(TARGET)
 ## engine has two selector implementations — one for scripts, one in the style
 ## resolver — and its two answers are also compared with each other, which needs
 ## no reference and so holds even on a selector the references cannot agree about.
-## Fourteen controls (`--self-test`) prove the comparison sees a wrong answer and
+## Eighteen controls (`--self-test`) prove the comparison sees a wrong answer and
 ## does not count a silence as agreement; they run before the grading and gate it.
+## A fifth question is asked of a *pair*: two rules on one property, the first at
+## `7px` and the second at `3px`, both built from one element of the tree, so an
+## element they both select has to read one of the two marks and which one is
+## specificity and declaration order. The two marks are different lengths and
+## neither is the base value, so a rule that lost is as visible as one that
+## applied: the report says whether a pair disagreement is about *what applied* or
+## about *which rule won*, and decides that against this engine's own `matches`,
+## so the pair question has a witness that needs no reference as well.
 ## `--mutation` proves the rest of the path on real engines: the engine is shown
-## a page with one class renamed *and* one marker rule retargeted at a class the
-## tree does not have, the references get the page as written, and every
-## difference must reach the failure list — the second kind in the cascade column
-## only, named as such. The two references are
+## a page with one class renamed *and* the two rules of one tie pair exchanged, so
+## that the union of marked elements does not move and only the winner does; the
+## references get the page as written, and every difference must reach the failure
+## list — the exchanged-pair ones in the pair column only, named as a wrong winner,
+## and *not* named by the reference-free check, which is what shows the two
+## witnesses are not copies of each other. The two references are
 ## installed into `build/jsdom` and `build/reference`, the same pinned jsdom and
 ## `@sparticuz/chromium` the DOM and layout lanes use, so the first run needs
 ## npm and the network once and measures what those lanes measure.

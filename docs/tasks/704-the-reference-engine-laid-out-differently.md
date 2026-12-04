@@ -37,7 +37,7 @@ Reproduces: `flex-grow-weighted`, `flex-grow-shrink` (4 boxes each).
 and must keep agreeing; `make wpt` runs `css-flexbox`, and
 `make render-conformance` has the flex pages from Phase 122.
 
-**Phase 761** ([phase](../phases/761-flex-growth-freezes-at-maximum.md), [finding](../findings/761-flex-growth-passed-the-maximum.md)) handles the post-growth `max-width` clamp and redistribution for row flex lines, and respects grow-factor sums below one. The new 15-box reference page agrees with Chromium. Column sizing, shrink-side maximum violations, percentage bases and descendant re-layout remain open.
+**Phase 761** ([phase](../phases/761-flex-growth-freezes-at-maximum.md), [finding](../findings/761-flex-growth-passed-the-maximum.md)) handles the post-growth `max-width` clamp and redistribution for row flex lines, and respects grow-factor sums below one. The new 22-box reference page agrees with Chromium. Column sizing, shrink-side maximum violations, percentage bases and descendant re-layout remain open.
 
 ## 2. `grid-auto-rows` never reaches the implicit rows
 

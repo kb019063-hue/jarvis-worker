@@ -14,7 +14,7 @@ and gaps are taken out before sharing. A minimum greater than a maximum wins.
 This does not replace the separate shrink and column algorithms.
 
 `make reference-diff` compares the new `flex-grow-max-width` page and the
-existing reference corpus against Chromium 158: 29 pages, 144 named boxes,
+existing reference corpus against Chromium 158: 29 pages, 151 named boxes,
 zero disagreements. On the old engine the first pair was 200/200 against
 100/300. `make suite SUITE=tests/suites/761-flex-growth-honors-maximums.cpp`
 passes 1/1; its assertions include repeated caps, factors below one, gaps,

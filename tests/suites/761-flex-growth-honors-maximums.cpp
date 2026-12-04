@@ -34,4 +34,12 @@ TEST(flex_growth_honors_maximums) {
     test("flex-basis:200px;max-width:100px|", {100,300});
     test("min-width:150px|", {200,200});
     test("box-sizing:border-box;padding:10px;border:5px solid;max-width:100px|", {70,300});
+    // The first cap freezes in round one; the second is only reached after
+    // its share has been redistributed. Min-width wins over a smaller max.
+    test("max-width:50px|max-width:140px|", {50,140,210});
+    test("min-width:160px;max-width:80px|", {160,240});
+    test("flex-grow:0;flex-basis:50px;max-width:30px|flex-grow:0;flex-basis:50px", {30,50});
+    test("flex-basis:150px;max-width:160px|flex-basis:150px|flex-basis:150px",
+         {160,230,400}, "flex-wrap:wrap;gap:10px");
+
 }

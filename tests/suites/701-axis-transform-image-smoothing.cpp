@@ -34,12 +34,16 @@ TEST(canvas_image_quality_survives_axis_aligned_transforms) {
     assert(S(R"JS((function(){var c=document.createElement('canvas');c.width=12;c.height=3;var g=c.getContext('2d');
       g.translate(1,1);g.imageSmoothingQuality='high';g.drawImage(src,0,0);
       var d=g.getImageData(1,1,4,1).data;return [d[0],d[4],d[8],d[12]].join(',')})())JS")=="255,0,255,0");
-    // Rotations and shears keep the old bilinear path; large axis-aligned
-    // footprints are also deliberately bounded rather than walked unboundedly.
+    // Rotations and shears followed the quality like the axis-aligned cases
+    // do until Phase 779 generalised the footprint to their parallelograms —
+    // this used to assert they kept the old bilinear path at every quality
+    // (`low` equal to `high`); they differ now, and 779's suite pins their
+    // values. Large axis-aligned footprints are also deliberately bounded
+    // rather than walked unboundedly.
     assert(S(R"JS((function(){function draw(q,mode){var c=document.createElement('canvas');c.width=8;c.height=8;var g=c.getContext('2d');
       g.imageSmoothingQuality=q;if(mode===0){g.translate(4,0);g.rotate(Math.PI/2)}else{g.transform(1,0,0.25,1,0,0)}
       g.drawImage(src,0,0,6,6);return Array.from(g.getImageData(0,0,8,8).data).join(',')}
-      return draw('low',0)===draw('high',0)&&draw('low',1)===draw('high',1)})())JS")=="true");
+      return draw('low',0)!==draw('high',0)&&draw('low',1)!==draw('high',1)})())JS")=="true");
     assert(S(R"JS((function(){var c=document.createElement('canvas');c.width=129;c.height=129;var g=c.getContext('2d');
       for(var y=0;y<129;y++)for(var x=0;x<129;x++){g.fillStyle=(x+y)%2?'black':'white';g.fillRect(x,y,1,1)}
       function draw(q){var d=document.createElement('canvas');d.width=3;d.height=3;var h=d.getContext('2d');

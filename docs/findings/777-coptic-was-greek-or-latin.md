@@ -25,7 +25,8 @@ emits three deterministic Ahem-derived faces plus **153** HarfBuzz contracts:
 neighbor controls and four ordinary/Inherited-script cases. Distinct face
 metrics, glyphs, anchors and advances prevent coverage-only false passes.
 The real CLI entry point improves **9/153 → 153/153**, with predicted solid
-ink/area checked by an independent PNG decoder.
+ink/area checked by an independent PNG decoder. Focused **5589 normal +
+5589 canonical ASan/UBSan checks** pass with no report.
 
 Commands and further results are in
 [Phase 777](../phases/777-coptic-script-itemization.md).

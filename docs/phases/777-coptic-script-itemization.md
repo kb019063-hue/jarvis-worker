@@ -68,7 +68,8 @@ The configured host uses existing public APIs to set deterministic primary and
 fallback fonts, then invokes unmodified `src/main.cpp`. The independent PNG
 reader compares fontTools/HarfBuzz-predicted solid ink extent/black area, not
 an engine screenshot as reference. Baseline focused suite fails check **7**
-at U+03E2; configured CLI **9/153 → 153/153**. All nine unchanged controls pass
+at U+03E2; configured CLI **9/153 → 153/153**. The focused suite passes
+**5589 normal + 5589 canonical ASan/UBSan checks**, no report. All nine unchanged controls pass
 before the fix; all Coptic features/matches and Coptic-Inherited fail before it.
 
 ## Still open

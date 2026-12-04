@@ -41,6 +41,10 @@ struct AttributePart {
     char op{0};                 // 0 presence, '=' exact, '~' word, '|' prefix-dash, '^', '$', '*'
     std::string value;
     bool ignore_case{false};
+    /// The `s` flag. HTML 4.16.2 folds the *values* of its own list of
+    /// attribute names even where no `i` was written; `s` asks for that
+    /// folding to be undone and the comparison made case-sensitive again.
+    bool case_sensitive{false};
     /// `[*|name]`: an attribute with this local name in any namespace, or
     /// in none. Without it (`[name]` and `[|name]`) only an attribute in no
     /// namespace: `[xlink\:href]` is not the xlink:href of an SVG element.
@@ -58,6 +62,10 @@ enum class Pseudo {
     /// property of the tree, so it is answered from the document at match time
     /// the way `:target` and `:focus` are.
     Modal,
+    /// `:lang()`: the element is in one of the language ranges in the
+    /// argument. Selectors 4; the language is the nearest `lang` or
+    /// `xml:lang` attribute on the element or an ancestor (Phase 735).
+    Lang,
     Never                       // a pseudo-element, or a state nothing here is ever in
 };
 
@@ -67,6 +75,13 @@ struct PseudoPart {
     int b{0};
     std::shared_ptr<SelectorList> list;     // :not, :is, :where, :has, and `of S`
     bool no_specificity{false};             // :where(): matches like :is(), counts for nothing
+    /// `:lang()`'s language range, ASCII lowercased at parse time: a language
+    /// tag carries no case (RFC 5646 section 2.1), and the comparison is
+    /// ASCII case-insensitive whatever the selector wrote. One bare range:
+    /// Selectors 4 also allows a comma-separated list, quoted strings and
+    /// escaped wildcards, but the two references of the differential reject
+    /// all three (measured, Phase 735), and the engine follows them.
+    std::string lang_range;
 };
 
 struct Compound {
@@ -80,6 +95,14 @@ struct Compound {
     std::vector<std::string> classes;
     std::vector<AttributePart> attributes;
     std::vector<PseudoPart> pseudos;
+    /// The pseudo-element this compound ends in, when it names one that has a
+    /// cascade of its own: `::backdrop` (CSS Positioned Layout 4 §7.2). A
+    /// pseudo-element is the subject of its selector, so a compound that
+    /// names one matches no element; `pseudo_element_index` is the entry of
+    /// `pseudos` that stands for it, which the pseudo-element cascade leaves
+    /// out of the match and the specificity counts as a type.
+    std::string pseudo_element;
+    int pseudo_element_index{-1};
 };
 
 struct Complex {
@@ -112,6 +135,20 @@ public:
     /// when it matches none.
     long matching_specificity(const Element& element, const Node* scope = nullptr) const;
 
+    /// The specificity of the most specific selector of the list, whatever it
+    /// matches, packed as `matching_specificity` packs it: Selectors 4 §17 for
+    /// `:not()` and `:has()`, whose specificity is that of their argument.
+    long most_specific() const;
+
+    /// For the cascade of a pseudo-element: the specificity of the most
+    /// specific selector of the list whose *subject* compound names
+    /// `pseudo_element` (ASCII lower-case, no colons: "backdrop") and whose
+    /// every other part `element` matches, or -1 when there is none. The
+    /// pseudo-element itself is left out of the match, so the originating
+    /// element is matched by everything else the selector says.
+    long matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,
+                                         const Node* scope = nullptr) const;
+
     /// The descendants of `root` that match, in tree order; `root` itself is
     /// never among them. `first_only` stops at the first.
     std::vector<std::shared_ptr<Element>> select(const Node& root, bool first_only) const;
@@ -128,5 +165,50 @@ private:
 
 /// CSS.escape(): `text` written as a CSS identifier.
 std::string css_escape_identifier(std::string_view text);
+
+// ---------------------------------------------------------------------------
+// The two rules the cascade's matcher shares with the script matcher (Phase
+// 735). The stylesheet cascade has its own selector type and its own matcher,
+// "kept in step by hand" — and the two selector gaps Phase 733's differential
+// recorded were each missing from both matchers in the same way. The rule,
+// once per gap, lives here so the two cannot drift apart on it again.
+// ---------------------------------------------------------------------------
+
+/// Whether `element` is an HTML element (not a foreign one) in an HTML
+/// document, or an element of no document at all: the gate both case rules
+/// below ask. `names_ignore_case` in src/dom/Selector.cpp is the same gate
+/// for attribute and element *names*.
+bool element_in_html_document(const Element& element);
+
+/// HTML 4.16.2: the attribute *values* an attribute selector on an HTML
+/// element in an HTML document matches ASCII case-insensitively, whatever the
+/// element and whatever meaning the attribute has there — `lang` and `type`
+/// among the forty-six names, `data-kind` and `title` not. `name_lower` is
+/// the attribute name already ASCII lowercased. The `i` flag folds every
+/// attribute and the `s` flag folds none; this is the rule between them.
+bool html_attribute_value_ignore_case(std::string_view name_lower);
+
+/// The whole value rule for one attribute comparison: `ignore_case` is the
+/// `i` flag and folds every attribute, `case_sensitive` the `s` flag and
+/// folds none, and between them the forty-six names fold on an HTML element
+/// in an HTML document. `name_lower` as above.
+bool attribute_value_folds(const Element& element, std::string_view name_lower,
+                           bool ignore_case, bool case_sensitive);
+
+/// Selectors 4 `:lang()`: the element's content language — in an HTML
+/// document the nearest non-empty `lang` attribute on the element or an
+/// ancestor, in an XML document the nearest non-empty `xml:lang`, ASCII
+/// lowercased — and false when the element is in no language. The walk stops
+/// at the first element carrying the attribute: an empty value is no language
+/// there and is not inherited past (measured, Phase 735).
+bool element_language(const Element& element, std::string& lang_out);
+
+/// Whether a language range matches a language, both already ASCII lowercased:
+/// the two are equal, or the range is the language up to a subtag boundary,
+/// `en` matching `en-gb` and `en-us` but not `enc-bc`. A range or a language
+/// that is not well-formed — an empty subtag anywhere, `en-`, `-en`, `en--gb`
+/// — matches nothing, which is what Selectors 4 says of tags that are not
+/// valid and what both references do (measured, Phase 735).
+bool language_range_matches(std::string_view range_lower, std::string_view lang_lower);
 
 } // namespace litebird

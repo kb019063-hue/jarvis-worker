@@ -69,6 +69,21 @@ TEST(the_bytecode_vm_destructures_a_nested_catch_shadow) {
     const std::string max_array = sized(255);
     agree(max_array.c_str(), "true");
     const std::string too_large = sized(256);
+    // These clash with the destructuring catch parameter itself, so they are a
+    // SyntaxError before the bytecode compiler is reached (Phase 747).
+    for (const char* source : {
+        "try{throw [1]}catch([a]){{var [a]=[3];a}}",
+        "try{throw [1]}catch([a]){let [a]=[3];a}",
+    }) {
+        TestPage page;
+        bool refused = false;
+        try { page.js.eval_bytecode(source); }
+        catch (const std::exception& e) {
+            refused = std::string(e.what()).find("Identifier 'a' has already been declared") !=
+                      std::string::npos;
+        }
+        assert(refused);
+    }
     // TDZ, more complex patterns, declarations and switches stay guarded.
     for (const char* source : {
         "try{throw [1]}catch([a]){{let [a]=[a];a}}",
@@ -79,8 +94,6 @@ TEST(the_bytecode_vm_destructures_a_nested_catch_shadow) {
         "try{throw [1]}catch([a]){{let [a,b]=[3,4];a}}",
         "try{throw [1]}catch([a]){{let [a]=[3],b=4;a}}",
         "try{throw [1]}catch([a]){{a;let [a]=[3];a}}",
-        "try{throw [1]}catch([a]){{var [a]=[3];a}}",
-        "try{throw [1]}catch([a]){let [a]=[3];a}",
         "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let [a]=[3];a}}}",
         "try{throw [1]}catch([a]){{let [a]=[...[3]];a}}",
         too_large.c_str(),

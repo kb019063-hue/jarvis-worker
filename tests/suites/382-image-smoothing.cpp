@@ -143,7 +143,7 @@ TEST(image_smoothing_is_a_pair_of_live_properties_that_change_how_an_image_is_sa
             "  g.restore();"
             "  var d = g.getImageData(0, 0, 32, 32).data;"
             "  var out = [];"
-            "  for (var x = 0; x < 6; x++) { var i = x * 4; out.push(d[i] + ',' + d[i+1] + ',' + d[i+2]); }"
+            "  for (var x = 0; x < 10; x++) { var i = x * 4; out.push(d[i] + ',' + d[i+1] + ',' + d[i+2]); }"
             "  return out.join(' | ');"
             "}");
     // At 1:1 there is no interpolation to do, so the tile is exact and turning
@@ -152,7 +152,19 @@ TEST(image_smoothing_is_a_pair_of_live_properties_that_change_how_an_image_is_sa
     const std::string pat_1to1_off = js.eval("patRow(false, false)").to_string();
     assert(pat_1to1_on == pat_1to1_off);
     assert(pat_1to1_on.find("255,0,0 | 255,0,0 | 0,255,0") == 0);
-    // Magnified, the two settings differ: smoothing interpolates the tile edge.
+    // Magnified *by the CTM*, the tile follows the CTM now (Phase 764): the
+    // 4x4 tile draws 4x, its red/green edge lands at device x = 8, and the
+    // two settings differ there — smoothing blends across the boundary, and
+    // at the canvas' left edge its stencil wraps into the tile's green
+    // column, 159,96 then 223,32, where nearest repeats the red blocks. The
+    // first six pixels are pure red under both, which is why the difference
+    // needs ten. (This used to assert a difference that was the CTM-derived
+    // scale's clamp streak — Phase 752, finding 752 — then, with the streak
+    // gone and the CTM unapplied, equality; under Phase 764's placement the
+    // difference is real for the reason the spec gives.)
     assert(js.eval("patRow(true, true)").to_string() != js.eval("patRow(false, true)").to_string());
+    assert(js.eval("patRow(true, true)").to_string() ==
+           "159,96,0 | 223,32,0 | 255,0,0 | 255,0,0 | 255,0,0 | 255,0,0"
+           " | 223,32,0 | 159,96,0 | 96,159,0 | 32,223,0");
     js.eval("g.imageSmoothingEnabled = true;");
 }

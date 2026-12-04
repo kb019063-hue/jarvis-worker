@@ -1,7 +1,9 @@
 # Finding 199 — a calc() percentage was a share of the viewport
 
-Status: **resolved for `font-size` and `line-height`; open for every box
-length.** Phase 195, `docs/phases/195-a-percentage-of-what-the-declaration-began-with.md`.
+Status: **resolved for `font-size` and `line-height` (Phase 195) and for every
+box length (Phase 755); open for the comparisons.** Phase 195,
+`docs/phases/195-a-percentage-of-what-the-declaration-began-with.md`; Phase
+755, `docs/phases/755-the-box-length-calc-percentage-took-the-basis.md`.
 
 ## The finding
 
@@ -74,13 +76,35 @@ comparison needs two lengths.
    contradicts.
 3. The suite pins what is still wrong (`calc(100% - 40px)` in a 600px block
    lays out 760, the viewport less 40) so that fixing it is a change in one
-   place rather than a mystery.
+   place rather than a mystery. **Phase 755 made that change**, and the
+   assertion is the one that moved: it now expects 560, the block less 40.
+
+## Resolved for the box lengths in Phase 755
+
+The fix is the one this finding predicted, and it is in
+[`docs/phases/755-the-box-length-calc-percentage-took-the-basis.md`](../phases/755-the-box-length-calc-percentage-took-the-basis.md)
+and [finding 755](../findings/755-the-cascade-answered-a-box-length-before-the-block-was-named.md):
+a `calc()` in one of the eighteen properties whose percentage is a share of
+the containing block keeps that percentage, the cascade stores the length part
+apart in `ComputedStyle::calc_parts`, and `LayoutBox::resolve_percentages`
+adds the two where the block is named — the way a bare percentage already
+does. The fear recorded here, that the ~100 places reading those fields as
+pixels would have to be taught, did not come true: they read the *resolved*
+fields, and `resolve_percentages` was already the place a percentage met its
+basis, so what changed is one argument to two lambdas and a field beside them.
 
 ## Still open
 
-A `calc()` percentage in `width`, `height`, `min-/max-*`, `margin-*`,
-`padding-*` and the insets still resolves against the viewport. The resolved
-value is stored in `ComputedStyle` and read as a pixel length in about a
-hundred places in the layout, so the fix is a change to what those fields
-mean — a `calc()` that keeps its percentage through to
-`LayoutBox::resolve_percentages`, the way a bare percentage already does.
+- **The comparisons.** A `min()`, `max()` or `clamp()` comparing a percentage
+  against a length in a box length still resolves against the viewport,
+  because the comparison needs the basis before it can be made and the
+  cascade has none. Fixing it means resolving the comparison in layout, which
+  is a change to what `resolve_calc_functions` answers rather than to what it
+  is given.
+- **A table cell's own percentage pass.** `FloatTableLayout` computes a
+  percentage cell width against the table's width (CSS 2.1 §17.5.2) and reads
+  `width_percent` directly, so the length part of a `calc()` there is dropped.
+- **The reported value.** `getComputedStyle`'s `width` and `height` still
+  answer a `calc()` as text where a browser answers the used value. The box
+  behind it is right now, which makes this the last of the two resolvers
+  disagreeing rather than the first — the thing point 2 above was about.

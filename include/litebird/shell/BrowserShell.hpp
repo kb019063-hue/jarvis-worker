@@ -138,6 +138,9 @@ private:
     StyleResolver m_resolver;
     std::shared_ptr<LayoutBox> m_layout_root;
     DisplayList m_display_list;
+    /// The `::backdrop` style of the modal dialog the last layout built, kept
+    /// for as long as the display list that paints it.
+    ComputedStyle m_backdrop_style;
     std::unique_ptr<JsInterpreter> m_js_engine;
 
     std::vector<InteractiveElement> m_interactive_elements;

@@ -132,6 +132,7 @@ JsInterpreter::~JsInterpreter() {
         }
     }
     m_generators.clear();
+    release_generator_scripts();
     // The DOM side of the realm lets go of its objects; functions made for
     // it stay callable and do nothing.
     if (m_realm && m_realm->dom_realm) {
@@ -216,15 +217,41 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
     struct DeferredScript {
         std::shared_ptr<Element> element;
+        bool is_module{false};
+        bool is_external{false};
         bool ok{false};
         std::string source;
+        ResourceRequestContext module_context;
+        ScriptOrModuleRecord classic_record;
     };
     std::vector<DeferredScript> deferred_scripts;
     std::size_t external_script_fetches = 0;
     static constexpr std::size_t kMaxExternalScriptFetches = 256;
 
-    auto fetch_external_script = [&](const std::shared_ptr<Element>& script, std::string& source_out) -> bool {
+    auto make_inline_script_record = [&](const Element& script) {
+        ScriptOrModuleRecord rec;
+        rec.has_script = true;
+        rec.base_url = document->url();
+        if ((rec.base_url == "about:srcdoc" || rec.base_url == "about:blank") &&
+            !document->inherited_origin_url().empty() && !document->has_opaque_origin()) {
+            rec.base_url = document->inherited_origin_url();
+        }
+        Url base;
+        if (dom::document_base_url(dom::realm_of(*m_realm), *document, base)) {
+            rec.base_url = base.href();
+        }
+        if (script.has_attribute("crossorigin") &&
+            dom::ascii_lower(dom::strip_ascii_space(script.get_attribute("crossorigin"))) == "use-credentials") {
+            rec.include_credentials = true;
+        }
+        return rec;
+    };
+
+    auto fetch_external_script = [&](const std::shared_ptr<Element>& script,
+                                     std::string& source_out,
+                                     ScriptOrModuleRecord& record_out) -> bool {
         source_out.clear();
+        record_out = {};
         const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
         if (raw_src.empty() || external_script_fetches >= kMaxExternalScriptFetches) {
             return false;
@@ -253,6 +280,10 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
+
+        record_out.has_script = true;
+        record_out.base_url = !resp.url.empty() ? resp.url : ctx.base_url;
+        record_out.include_credentials = ctx.include_credentials;
 
         std::string chosen_charset;
         MimeType mime;
@@ -283,22 +314,56 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
     if (!scripting) {
         dom::set_script_runner(dom::realm_of(*m_realm), nullptr);
+        dom::reset_module_graph(dom::realm_of(*m_realm), nullptr);
+    } else {
+        dom::reset_module_graph(dom::realm_of(*m_realm), this);
     }
 
     HtmlParser::parse_into(document, html, scripting, [&](const std::shared_ptr<Element>& script) {
         if (!scripting) return;
         // Not in the page (inside a <template>, or an earlier script took
-        // its parent out) or not a classic JavaScript script.
+        // its parent out) or an unsupported script block type.
         if (!script->is_connected() || script->owner_document() != document) return;
-        if (!dom::is_classic_script(*script)) return;
+        const dom::ScriptElementKind kind = dom::classify_script_element(*script);
+        if (kind == dom::ScriptElementKind::Unsupported) return;
+
+        if (kind == dom::ScriptElementKind::Module) {
+            dom::Realm& realm = dom::realm_of(*m_realm);
+            ResourceRequestContext mod_ctx = dom::make_module_request_context(realm, *document, *script);
+            if (script->has_attribute("src")) {
+                const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
+                if (script->has_attribute("async")) {
+                    dom::schedule_async_module_script(realm, script, /*is_external=*/true, raw_src, std::move(mod_ctx));
+                    return;
+                }
+                deferred_scripts.push_back(DeferredScript{script, /*is_module=*/true, /*is_external=*/true,
+                                                          true, raw_src, std::move(mod_ctx), {}});
+                return;
+            }
+            const std::string source = script->text_content();
+            if (source.empty()) return;
+            if (script->has_attribute("async")) {
+                dom::schedule_async_module_script(realm, script, /*is_external=*/false, source, std::move(mod_ctx));
+                return;
+            }
+            deferred_scripts.push_back(DeferredScript{script, /*is_module=*/true, /*is_external=*/false,
+                                                      true, source, std::move(mod_ctx), {}});
+            return;
+        }
+
+        // HTML §4.12.1.1: `nomodule` and legacy `for`+`event` suppress classic scripts only.
+        if (script->has_attribute("nomodule")) return;
+        if (script->has_attribute("for") && script->has_attribute("event")) return;
 
         if (script->has_attribute("src")) {
             // HTML Standard §4.12.1.1: inline fallback text inside <script src="...">
             // never executes even if fetching `src` fails.
             std::string ext_source;
-            const bool fetched = fetch_external_script(script, ext_source);
+            ScriptOrModuleRecord ext_record;
+            const bool fetched = fetch_external_script(script, ext_source, ext_record);
             if (script->has_attribute("defer") && !script->has_attribute("async")) {
-                deferred_scripts.push_back(DeferredScript{script, fetched, std::move(ext_source)});
+                deferred_scripts.push_back(DeferredScript{script, /*is_module=*/false, /*is_external=*/true,
+                                                          fetched, std::move(ext_source), {}, std::move(ext_record)});
                 return;
             }
             if (!fetched) {
@@ -312,7 +377,10 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             }
             auto previous = document->current_script();
             document->set_current_script(script);
-            eval_ast(ext_source);
+            {
+                ScriptOrModuleScope script_scope(*this, std::move(ext_record));
+                eval_ast(ext_source);
+            }
             document->set_current_script(previous);
             fire_script_event_if_observed(script, "load");
             return;
@@ -320,6 +388,7 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
         const std::string source = script->text_content();
         if (source.empty()) return;
+        ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
         if (before) before(source);
         {
             // The JavaScript stack is empty, so what earlier scripts left
@@ -330,15 +399,24 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
         }
         auto previous = document->current_script();
         document->set_current_script(script);
-        eval_ast(source);
+        {
+            ScriptOrModuleScope script_scope(*this, std::move(inline_record));
+            eval_ast(source);
+        }
         document->set_current_script(previous);
     });
     notify_document_interactive();
 
-    // Execute parser-inserted `defer` external scripts in document order after
-    // readyState becomes "interactive" and before DOMContentLoaded.
+    // Execute parser-inserted deferred classic scripts and non-`async` module
+    // scripts in document FIFO order after readyState becomes "interactive"
+    // and before DOMContentLoaded.
     for (const auto& def : deferred_scripts) {
         if (!def.element || !def.element->is_connected() || def.element->owner_document() != document) continue;
+        if (def.is_module) {
+            dom::execute_module_script(dom::realm_of(*m_realm), def.element, def.is_external,
+                                       def.source, def.module_context, before);
+            continue;
+        }
         if (!def.ok) {
             fire_script_event_if_observed(def.element, "error");
             continue;
@@ -346,7 +424,10 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
         if (before) before(def.source);
         auto previous = document->current_script();
         document->set_current_script(def.element);
-        eval_ast(def.source);
+        {
+            ScriptOrModuleScope script_scope(*this, def.classic_record);
+            eval_ast(def.source);
+        }
         document->set_current_script(previous);
         fire_script_event_if_observed(def.element, "load");
     }
@@ -359,6 +440,7 @@ dom::Realm& JsInterpreter::dom_realm() {
 void JsInterpreter::set_document(std::shared_ptr<Document> doc) {
     m_document = std::move(doc);
     m_vm.set_document(m_document);
+    if (!m_document) set_dynamic_import_handler(nullptr);
     init_builtins();
 }
 
@@ -424,21 +506,49 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
     if (!scripting) {
         dom::set_script_runner(dom::realm_of(*m_realm), nullptr);
+        dom::reset_module_graph(dom::realm_of(*m_realm), nullptr);
         notify_document_interactive();
         return true;
     }
+    dom::reset_module_graph(dom::realm_of(*m_realm), this);
 
     struct DeferredScript {
         std::shared_ptr<Element> element;
+        bool is_module{false};
+        bool is_external{false};
         bool ok{false};
         std::string source;
+        ResourceRequestContext module_context;
+        ScriptOrModuleRecord classic_record;
     };
     std::vector<DeferredScript> deferred_scripts;
     std::size_t external_script_fetches = 0;
     static constexpr std::size_t kMaxExternalScriptFetches = 256;
 
-    auto fetch_external_script = [&](const std::shared_ptr<Element>& script, std::string& source_out) -> bool {
+    auto make_inline_script_record = [&](const Element& script) {
+        ScriptOrModuleRecord rec;
+        rec.has_script = true;
+        rec.base_url = document->url();
+        if ((rec.base_url == "about:srcdoc" || rec.base_url == "about:blank") &&
+            !document->inherited_origin_url().empty() && !document->has_opaque_origin()) {
+            rec.base_url = document->inherited_origin_url();
+        }
+        Url base;
+        if (dom::document_base_url(dom::realm_of(*m_realm), *document, base)) {
+            rec.base_url = base.href();
+        }
+        if (script.has_attribute("crossorigin") &&
+            dom::ascii_lower(dom::strip_ascii_space(script.get_attribute("crossorigin"))) == "use-credentials") {
+            rec.include_credentials = true;
+        }
+        return rec;
+    };
+
+    auto fetch_external_script = [&](const std::shared_ptr<Element>& script,
+                                     std::string& source_out,
+                                     ScriptOrModuleRecord& record_out) -> bool {
         source_out.clear();
+        record_out = {};
         const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
         if (raw_src.empty() || external_script_fetches >= kMaxExternalScriptFetches) return false;
         ++external_script_fetches;
@@ -465,6 +575,10 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
+
+        record_out.has_script = true;
+        record_out.base_url = !resp.url.empty() ? resp.url : ctx.base_url;
+        record_out.include_credentials = ctx.include_credentials;
 
         std::string chosen_charset;
         MimeType mime;
@@ -503,13 +617,43 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
     for (const auto& script : scripts) {
         if (!script->is_connected() || script->owner_document() != document) continue;
-        if (!dom::is_classic_script(*script)) continue;
+        const dom::ScriptElementKind kind = dom::classify_script_element(*script);
+        if (kind == dom::ScriptElementKind::Unsupported) continue;
+
+        if (kind == dom::ScriptElementKind::Module) {
+            dom::Realm& realm = dom::realm_of(*m_realm);
+            ResourceRequestContext mod_ctx = dom::make_module_request_context(realm, *document, *script);
+            if (script->has_attribute("src")) {
+                const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
+                if (script->has_attribute("async")) {
+                    dom::schedule_async_module_script(realm, script, /*is_external=*/true, raw_src, std::move(mod_ctx));
+                    continue;
+                }
+                deferred_scripts.push_back(DeferredScript{script, /*is_module=*/true, /*is_external=*/true,
+                                                          true, raw_src, std::move(mod_ctx), {}});
+                continue;
+            }
+            const std::string source = script->text_content();
+            if (source.empty()) continue;
+            if (script->has_attribute("async")) {
+                dom::schedule_async_module_script(realm, script, /*is_external=*/false, source, std::move(mod_ctx));
+                continue;
+            }
+            deferred_scripts.push_back(DeferredScript{script, /*is_module=*/true, /*is_external=*/false,
+                                                      true, source, std::move(mod_ctx), {}});
+            continue;
+        }
+
+        if (script->has_attribute("nomodule")) continue;
+        if (script->has_attribute("for") && script->has_attribute("event")) continue;
 
         if (script->has_attribute("src")) {
             std::string ext_source;
-            const bool fetched = fetch_external_script(script, ext_source);
+            ScriptOrModuleRecord ext_record;
+            const bool fetched = fetch_external_script(script, ext_source, ext_record);
             if (script->has_attribute("defer") && !script->has_attribute("async")) {
-                deferred_scripts.push_back(DeferredScript{script, fetched, std::move(ext_source)});
+                deferred_scripts.push_back(DeferredScript{script, /*is_module=*/false, /*is_external=*/true,
+                                                          fetched, std::move(ext_source), {}, std::move(ext_record)});
                 continue;
             }
             if (!fetched) {
@@ -523,7 +667,10 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             }
             auto previous = document->current_script();
             document->set_current_script(script);
-            eval_ast(ext_source);
+            {
+                ScriptOrModuleScope script_scope(*this, std::move(ext_record));
+                eval_ast(ext_source);
+            }
             document->set_current_script(previous);
             fire_script_event_if_observed(script, "load");
             continue;
@@ -531,6 +678,7 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
         const std::string source = script->text_content();
         if (source.empty()) continue;
+        ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
         if (before) before(source);
         {
             JsIntrinsics::set_current(m_realm.get());
@@ -538,7 +686,10 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
         }
         auto previous = document->current_script();
         document->set_current_script(script);
-        eval_ast(source);
+        {
+            ScriptOrModuleScope script_scope(*this, std::move(inline_record));
+            eval_ast(source);
+        }
         document->set_current_script(previous);
     }
 
@@ -546,6 +697,11 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
     for (const auto& def : deferred_scripts) {
         if (!def.element || !def.element->is_connected() || def.element->owner_document() != document) continue;
+        if (def.is_module) {
+            dom::execute_module_script(dom::realm_of(*m_realm), def.element, def.is_external,
+                                       def.source, def.module_context, before);
+            continue;
+        }
         if (!def.ok) {
             fire_script_event_if_observed(def.element, "error");
             continue;
@@ -553,7 +709,10 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
         if (before) before(def.source);
         auto previous = document->current_script();
         document->set_current_script(def.element);
-        eval_ast(def.source);
+        {
+            ScriptOrModuleScope script_scope(*this, def.classic_record);
+            eval_ast(def.source);
+        }
         document->set_current_script(previous);
         fire_script_event_if_observed(def.element, "load");
     }
@@ -1114,6 +1273,7 @@ void JsInterpreter::init_builtins() {
         dom::set_script_runner(realm, [this, alive](const std::string& source) {
             if (alive->load()) eval_ast(source);
         });
+        dom::reset_module_graph(realm, this);
     }
 
     // Everything declared up to here came from the engine: the library, the

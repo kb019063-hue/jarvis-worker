@@ -21,9 +21,11 @@ struct DrawCanvasCommand {
     std::optional<LinearGradient> gradient{std::nullopt};
 };
 
-/// The UA's `::backdrop`: a colour over the whole viewport, painted behind a
-/// modal dialog and in front of everything the document drew. The page cannot
-/// style it — there is no `::backdrop` selector — so the colour is the UA's.
+/// `::backdrop`: a colour over the whole viewport, painted behind an element
+/// in the top layer and in front of everything the document drew. The colour
+/// is the pseudo-element's computed `background-color` with its `opacity`
+/// folded into the alpha; with no style given it is the UA's own
+/// `rgba(0, 0, 0, 0.1)` (HTML §15.3.3).
 struct DrawBackdropCommand {
     Color color;
 };
@@ -41,6 +43,25 @@ struct DrawShadowCommand {
     float y_offset{0.0f};
     float blur{0.0f};
     float border_radius{0.0f};
+    Color color;
+};
+
+/// One `text-decoration-style: wavy` line, as the curve it is. A wave is not a
+/// column of rectangles: at a thickness of 1px the amplitude is half a pixel,
+/// so a one-pixel sampling staircase collapses to two positions and the line
+/// reads as flat, which is what it did until Phase 729. The rasterizer strokes
+/// the sine directly, with coverage, so the crests are round at any thickness.
+struct DrawWaveCommand {
+    /// The line runs from `x` to `x + width`; the wave centre is at `y`, which
+    /// is the top edge the flat styles use plus half a thickness.
+    float x{0.0f};
+    float width{0.0f};
+    float y{0.0f};
+    /// Peak displacement either side of `y`.
+    float amplitude{0.0f};
+    /// The distance between crests.
+    float period{0.0f};
+    float thickness{0.0f};
     Color color;
 };
 
@@ -119,7 +140,7 @@ struct PushOpacityCommand {
 
 struct PopOpacityCommand {};
 
-using PaintCommand = std::variant<DrawCanvasCommand, DrawBackdropCommand, DrawRectCommand, DrawShadowCommand, DrawBorderCommand, DrawTextCommand, DrawImageCommand, PushTransformCommand, PopTransformCommand, PushClipCommand, PopClipCommand, PushOpacityCommand, PopOpacityCommand>;
+using PaintCommand = std::variant<DrawCanvasCommand, DrawBackdropCommand, DrawRectCommand, DrawShadowCommand, DrawWaveCommand, DrawBorderCommand, DrawTextCommand, DrawImageCommand, PushTransformCommand, PopTransformCommand, PushClipCommand, PopClipCommand, PushOpacityCommand, PopOpacityCommand>;
 
 class DisplayList {
 public:
@@ -139,7 +160,13 @@ public:
     /// `top_layer` is the element a modal dialog puts above everything else —
     /// its box is left out of the document walk and painted last, behind a
     /// backdrop. Null when no modal dialog is open.
-    static DisplayList build(const std::shared_ptr<LayoutBox>& root_box, const Node* top_layer = nullptr);
+    ///
+    /// `backdrop_style` is that element's `::backdrop` computed style
+    /// (`StyleResolver::resolve_backdrop`), whose `background-color` and
+    /// `opacity` are what the backdrop paints. Null paints the UA's own
+    /// colour, for a caller that has no resolver to ask.
+    static DisplayList build(const std::shared_ptr<LayoutBox>& root_box, const Node* top_layer = nullptr,
+                             const ComputedStyle* backdrop_style = nullptr);
 
 private:
     std::vector<PaintCommand> m_commands;

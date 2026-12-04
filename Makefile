@@ -219,6 +219,12 @@ $(BUILD_DIR)/relative_navigation_fixture: $(OBJS) tools/conformance/relative_nav
 verify-text-codec: $(TARGET)
 	@python3 tools/conformance/verify_text_codec.py $(TARGET)
 
+## The test262 runner's own reading of a file: line terminators, and the
+## `includes:` block of a test written with CR alone. No engine, no suite.
+.PHONY: test262-runner-self-test
+test262-runner-self-test:
+	@python3 tools/conformance/test_run_test262_reader.py
+
 ## Compare the bytecode VM's answer with the tree-walker's, case by case.
 .PHONY: verify-bytecode
 verify-bytecode: $(BUILD_DIR)/bytecode_probe
@@ -646,19 +652,35 @@ reftests-write: $(TARGET)
 	@python3 tools/reftests/run_reftests.py --binary $(TARGET) --write
 
 ## The same shape of oracle, asked of the selector engine. `querySelectorAll`,
-## `matches` and `closest` are the most-used DOM calls in this repository's own
-## harnesses and nothing graded them: the trees are generated from a grammar
-## (`tools/selectors/gen_cases.py`, whose seed and count are the whole corpus),
-## the same program runs in Litebird, in jsdom's nwsapi and in Blink, and a
-## selector is graded only where the two references agree with each other. So no
-## expectation is recorded and none can be re-recorded to suit a change: the
-## ledger in `tests/selectors/ledger.txt` lists the answers this engine gives
-## that both references do not, and it may only fall. Ten controls
-## (`--self-test`) prove the comparison sees a wrong answer and does not count a
-## silence as agreement; they run before the grading and gate it.
+## `matches`, `closest` and the cascade are the most-used DOM calls in this
+## repository's own harnesses and nothing graded them: the trees are generated
+## from a grammar (`tools/selectors/gen_cases.py`, whose seed and count are the
+## whole corpus), the same program runs in Litebird, in jsdom's nwsapi and in
+## Blink, and a selector is graded only where the two references agree with each
+## other. So no expectation is recorded and none can be re-recorded to suit a
+## change: the ledger in `tests/selectors/ledger.txt` lists the answers this
+## engine gives that both references do not, and it may only fall. The cascade is
+## asked by marking what a rule matches and reading the mark back, because this
+## engine has two selector implementations — one for scripts, one in the style
+## resolver — and its two answers are also compared with each other, which needs
+## no reference and so holds even on a selector the references cannot agree about.
+## Eighteen controls (`--self-test`) prove the comparison sees a wrong answer and
+## does not count a silence as agreement; they run before the grading and gate it.
+## A fifth question is asked of a *pair*: two rules on one property, the first at
+## `7px` and the second at `3px`, both built from one element of the tree, so an
+## element they both select has to read one of the two marks and which one is
+## specificity and declaration order. The two marks are different lengths and
+## neither is the base value, so a rule that lost is as visible as one that
+## applied: the report says whether a pair disagreement is about *what applied* or
+## about *which rule won*, and decides that against this engine's own `matches`,
+## so the pair question has a witness that needs no reference as well.
 ## `--mutation` proves the rest of the path on real engines: the engine is shown
-## a page with one class renamed and the references the page as written, and
-## every resulting difference must reach the failure list. The two references are
+## a page with one class renamed *and* the two rules of one tie pair exchanged, so
+## that the union of marked elements does not move and only the winner does; the
+## references get the page as written, and every difference must reach the failure
+## list — the exchanged-pair ones in the pair column only, named as a wrong winner,
+## and *not* named by the reference-free check, which is what shows the two
+## witnesses are not copies of each other. The two references are
 ## installed into `build/jsdom` and `build/reference`, the same pinned jsdom and
 ## `@sparticuz/chromium` the DOM and layout lanes use, so the first run needs
 ## npm and the network once and measures what those lanes measure.

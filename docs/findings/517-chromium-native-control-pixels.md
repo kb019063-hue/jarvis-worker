@@ -54,3 +54,59 @@ native-theme controls has not been isolated from other pixels in the open-state
 image. Closing the gap likely requires a pixel-grounded implementation of the
 relevant theme paint behavior, followed by repeated holdout comparison; no
 parity claim is made here.
+
+## Phase-independent diagnostic on `cff89a38` (4 December)
+
+The H3-only runners and `pixel_diagnostic.py` now permit a fresh, exact-RGBA
+comparison and count differences within Chromium's own element rectangles.
+This is **not** a rendering fix, and a pixel inside an element's rectangle is
+not proof that the element painted it: shifted geometry, text, background and
+antialiasing can all contribute. Rectangles are rounded outward and overlap;
+region counts must not be added. The outside count is outside their *union*.
+
+On the clean engine tree `cff89a38` (claim commit `7b28196` is empty), Linux,
+800×600, the frozen MDN revision and fresh HeadlessChrome 131.0.6778.0:
+
+| H3 frame | different RGBA pixels | in Chromium update-button rectangle | in dialog rectangle | outside all rectangles |
+|---|---:|---:|---:|---:|
+| before | 747 | 747 | 0 | 0 |
+| open | 4,609 | 747 | 3,414 | 448 |
+| after | 747 | 747 | 0 | 0 |
+
+In the open frame, the nested rectangles count 173 in the select, 483 in
+Cancel, 561 in Confirm, and 1,059 in the label. The reference dialog rectangle
+contains all four and overlaps their counts. All 4,609 differences affect RGB;
+none affect alpha. Both H3 interaction checks pass (six native observations,
+including real clicks, return value and focus); the fresh reference frames are
+byte-for-byte equal in pixel content to all three committed Chromium 131 frames
+in `results-rerun06/oracle-frames/`. These numbers are not comparable as a
+measured change against the old 730/2,987/730 without repeating the old tree
+in this environment. The strict full-frame gate is still **not met**.
+
+Reproduce (the H3-only capture uses the pinned GitHub revision; the full capture
+script in the holdout README is an alternative):
+
+```sh
+R=build/holdout; H=tools/real_pages/holdout-01
+mkdir -p "$R/sites/H3/htmldialogelement-basic" "$R/run" "$R/runtime"
+gh api 'repos/mdn/dom-examples/contents/htmldialogelement-basic/index.html?ref=a2c57197c219bd1c87d48aa901f4c2a24b249658' --jq .content | base64 -d > "$R/sites/H3/htmldialogelement-basic/index.html"
+printf a2c57197c219bd1c87d48aa901f4c2a24b249658 > "$R/sites/H3/.revision"
+python3 -m pip install --target build/python-deps Pillow
+npm install --prefix "$R/node" --no-save @sparticuz/chromium@131.0.1 puppeteer-core@23.11.1
+node -e "const z=require('zlib'),f=require('fs');f.writeFileSync(process.argv[2],z.brotliDecompressSync(f.readFileSync(process.argv[1])))" "$R/node/node_modules/@sparticuz/chromium/bin/al2023.tar.br" "$R/runtime/libs.tar"
+tar xf "$R/runtime/libs.tar" -C "$R/runtime"
+make -j2 all
+g++ -std=c++20 -Iinclude "$H/drive.cpp" $(find build -mindepth 2 -name '*.o') -o "$R/driver"
+python3 "$H/h3_native.py" "$R/sites/H3" "$R/run" "$R/driver"
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" node "$H/h3_reference_regions.cjs" "$R/sites/H3" "$R/run"
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/test_pixel_diagnostic.py"
+for stage in before open after; do
+  PYTHONPATH="$PWD/build/python-deps" python3 "$H/pixel_diagnostic.py" "$R/run/H3-ref-$stage.png" "$R/run/H3-lite-$stage.png" --regions "$R/run/h3-regions.json"
+done
+```
+
+The diagnostic rejects unequal image sizes and malformed rectangles and never
+uses a tolerance or ignores alpha. It reports the union separately, rather
+than silently double-counting overlapping regions. It does not compare a
+browser's own and Litebird's element geometry or attribute cause; it narrows
+where to investigate next without claiming a native-theme defect is isolated.

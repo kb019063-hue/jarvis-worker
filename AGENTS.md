@@ -417,7 +417,9 @@ At length: `docs/rules/done.md`.
 - **The write-up**: your phase's file and your finding's file say what was
   wrong, what changed, how it was verified (a command anyone can run, and
   the number it prints), and what is still open, as plainly as what is fixed
-  (`docs/README.md`).
+  (`docs/README.md`). `merge N` refuses a pull request whose third line names
+  a phase and a finding and which lacks the file of one: it cannot be added
+  afterwards.
 - **The pull request rewrites its task to what is left**: the task's file in
   `docs/tasks/`, or its row of the table while the text is still there. When
   nothing is left it strikes the row's title through and takes nothing out
@@ -552,6 +554,14 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   commit that tree:
   `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, then
   `git reset --hard origin/BRANCH`.
+  **It comes back detached from its own branch too**: `git log --oneline
+  -1` shows the branch's base and not your commit, while the branch on
+  `origin` has everything and the pull request lists it. That is the
+  sandbox, not lost work: `git rev-parse HEAD` against
+  `git ls-remote origin refs/heads/BRANCH` says so before you redo
+  anything. Nothing reads your tree before it merges — `check_pr.py merge
+  N` asks GitHub, which knows only the pushed commit — so a tree that
+  does not hold what CI tested signs nothing.
 - **The clone is shallow: `git fetch --unshallow origin` before a merge, a
   `git merge-base` or a `git log`.** "refusing to merge unrelated
   histories", or a commit of `main` that "is not an ancestor", is that and
@@ -626,9 +636,13 @@ was when the last watch ended.
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
-| **Two selector gaps the differential recorded and did not fix** ([task](docs/tasks/733-two-selector-gaps-the-differential-recorded-and-did-not-fix.md)) | `src/dom/Selector.cpp`, `src/css/StyleResolver.cpp` | | |
+| **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
 | | | | |
-| **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, one remains open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
+| **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
+| | | | |
+| ~~**A column rule's width is zeroed by a style of `none`, where both references keep it**~~ **Done in Phase 790** ([phase](docs/phases/790-a-column-rules-width-is-not-zeroed-by-its-style.md), [finding](docs/findings/790-the-zero-was-hiding-a-property-with-no-grammar.md)) ([task](docs/tasks/781-a-column-rule-width-is-zeroed-by-a-style-of-none.md)) | | | |
+| | | | |
+| **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |
 | | | | |
@@ -698,13 +712,17 @@ was when the last watch ended.
 | | | | |
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| **The global object's `[[Delete]]` agrees with its own `[[GetOwnProperty]]`, since Phase 431** ([task](docs/tasks/the-global-objects-delete-agrees-with-its-own.md)) | | | |
+| ~~**The global object's `[[Delete]]` agrees with its own `[[GetOwnProperty]]`, since Phase 431**~~ **Done in Phase 431**, its clauses closed in [Phase 690](docs/phases/690-the-implicit-global-was-already-configurable.md) and [Phase 706](docs/phases/706-a-bare-delete-asks-the-same-table-as-the-property-form.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/431-two-answers-from-one-object.md)) ([task](docs/tasks/the-global-objects-delete-agrees-with-its-own.md)) | | | |
 | | | | |
 | **The default constructor of a subclass no longer iterates its arguments** ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
 | | | | |
 | **`Object.values` and `Object.entries` are told a key is still there** ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
 | | | | |
 | **An Error made without a message has no own `message` property** ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
+| | | | |
+| **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
+| | | | |
+| **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
@@ -748,7 +766,7 @@ was when the last watch ended.
 | | | | |
 | **`roundRect` preserves elliptical corner radii since Phase 454** ([task](docs/tasks/roundrect-preserves-elliptical-corner-radii-since-phase-454.md)) | | | |
 | | | | |
-| **`roundRect` rejects invalid radius lists before changing a path since Phase 466** ([task](docs/tasks/roundrect-rejects-invalid-radius-lists-before-changing-a.md)) | | | |
+| ~~**`roundRect` rejects invalid radius lists before changing a path since Phase 466**~~ **Done in Phase 466**, its negative-dimension clause closed in [Phase 475](docs/phases/475-roundrect-negative-dimensions-flip-corners.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/466-roundrect-validates-radii.md)) ([task](docs/tasks/roundrect-rejects-invalid-radius-lists-before-changing-a.md)) | | | |
 | | | | |
 | **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
@@ -768,6 +786,8 @@ was when the last watch ended.
 | | | | |
 | **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
 | | | | |
+| **`:is()` and `:not()` in a `::before` or `::after` rule count as one class** ([task](docs/tasks/776-is-and-not-in-generated-content-rules-count-as-one-class.md)) | | | |
+| | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
@@ -776,13 +796,9 @@ was when the last watch ended.
 | | | | |
 | **Missing Latin composites use covered canonical parts (Phase 240, finding 244).** ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
 | | | | |
-| **An inline-block sits on the line since Phase 274** ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
+| ~~**An inline-block sits on the line since Phase 274**~~ **Done in Phase 274**, its baseline padding closed in [Phase 503](docs/phases/503-inline-block-baseline-padding.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/274-an-inline-block-sits-on-the-line.md)) ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
 | | | | |
-| **A whitespace-only text node between two inline elements of a block is dropped, so the space is lost (Phase 698, finding 698)** ([task](docs/tasks/698-a-whitespace-only-text-node-between-inline-siblings-is-dropped.md)) | | | |
-| | | | |
-| **An array's non-writable `length` was written through, since Phase 428** ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
-| | | | |
-| **Four `Object.prototype` methods (`hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `valueOf`) refused `null`/`undefined` receivers, since Phase 445** ([task](docs/tasks/four-object-prototype-methods-hasownproperty-isprototypeof.md)) | | | |
+| ~~**An array's non-writable `length` was written through, since Phase 428**~~ **Done in Phase 428**, its sparse-index clause closed in [Phase 680](docs/phases/680-array-length-shrink-deletes-sparse-indices.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/428-an-array-length-that-may-not-be-written.md)) ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
 | | | | |
 | **The wrapper prototypes carry their internal slots since Phase 638** ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
 | | | | |
@@ -792,4 +808,4 @@ was when the last watch ended.
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
 | | | | |
-| **The network fuzzer is not yet a make target or a sanitizer-run part** ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | `Makefile`, `.github/workflows/ci.yml` | | |
+| **The uncaught report of a thrown object never asks its `toString`** ([task](docs/tasks/782-the-uncaught-report-never-asks-the-thrown-tostring.md)) | | | |

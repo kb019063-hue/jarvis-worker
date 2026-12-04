@@ -1,8 +1,112 @@
 <!doctype html><title>an absolutely positioned box with no offsets uses its static position</title><style>
 html,body{margin:0;padding:0}
+/* The first container is the shape this page used to pin, and the reason the
+   defect survived it: #a is first in #w, so the point where the flow left the
+   cursor and the origin of the containing block are the same point, and a box
+   placed at either is placed at both. #b and #c state offsets, so they never
+   asked the question. */
 #w{position:relative;width:300px;height:200px;background:#eee}
 #a{position:absolute;background:#c00;width:60px;height:30px}
 #b{position:absolute;left:20px;top:40px;background:#0c0;width:60px;height:30px}
 #c{position:absolute;left:10px;right:20px;top:90px;background:#00c;height:20px}
+
+/* Everything below places an absolute box that states no offset somewhere the
+   flow has already moved past. .f is a block of stated height, so the cursor
+   when the box is reached is a number this page can state; .s is the box under
+   test. Nothing here is graded through a font: where text appears it sits in a
+   box whose width and height are both stated, so the glyph advances cannot move
+   an edge this page measures. */
+.f{width:120px;height:40px;background:#bbb}
+.s{position:absolute;width:60px;height:24px;background:#c00}
 </style>
 <div id="w"><div id="a"></div><div id="b"></div><div id="c"></div></div>
+
+<!-- s1: after one block. The cursor is 40px down, so that is the static
+     position; the origin of the containing block is 0. -->
+<div style="position:relative;width:300px">
+  <div class="f"></div>
+  <div id="s1" class="s"></div>
+</div>
+
+<!-- s2: after a block whose bottom margin is still pending. CSS 2.1 §8.3.1:
+     the margins of an out-of-flow box collapse with nothing, so the pending
+     15px and the box's own 0px add — 55, not 40 and not max(15,0). -->
+<div style="position:relative;width:300px">
+  <div class="f" style="margin-bottom:15px"></div>
+  <div id="s2" class="s"></div>
+</div>
+
+<!-- s3: the box's own top margin. §10.6.4 places the margin box at the static
+     position, so the margin moves the border box down from it: 51. -->
+<div style="position:relative;width:300px">
+  <div class="f"></div>
+  <div id="s3" class="s" style="margin-top:11px"></div>
+</div>
+
+<!-- s4: border and padding on the box. The static position is the top of the
+     *margin* box, so the content box sits 5 + 4 + 6 = 15px below the cursor:
+     55, and the four edges are a ruler for which edge the answer names. -->
+<div style="position:relative;width:300px">
+  <div class="f"></div>
+  <div id="s4" class="s" style="margin-top:5px;border:4px solid #000;padding:6px"></div>
+</div>
+
+<!-- s5: after a float. §9.5.1 moves the boxes that follow a float, and an
+     out-of-flow box is not one of them: the float does not raise the cursor,
+     so the static position is still 40. -->
+<div style="position:relative;width:300px">
+  <div style="float:left;width:40px;height:40px;background:#bbb"></div>
+  <div class="f"></div>
+  <div id="s5" class="s"></div>
+</div>
+
+<!-- s6: the containing block is not the parent's content box. #p6 is
+     position:relative with 25px of padding-left, so its padding box — the
+     containing block — starts at its border edge, 0. The static position is
+     where the flow would have put the box, at the parent's *content* edge,
+     25px in. x alone separates the two answers. -->
+<div id="p6" style="position:relative;width:300px;padding-left:25px">
+  <div id="s6" class="s"></div>
+</div>
+
+<!-- s7: the same question one level further out. #p7 is the positioned
+     ancestor and so the containing block, but #q7 is the parent, and its
+     35px margin-left is what the flow would have honoured: x is 35. -->
+<div id="p7" style="position:relative;width:300px">
+  <div id="q7" style="margin-left:35px;width:100px">
+    <div id="s7" class="s"></div>
+  </div>
+</div>
+
+<!-- s8: an absolute box inside an absolute box. #s8's containing block is
+     #o8, which is itself placed at its static position; the record the flow
+     made is relative to #o8's content origin, so it survives #o8 being moved
+     there. Both land on the same point, and #o8 landing there at all is the
+     first half of the assertion. -->
+<div style="position:relative;width:300px">
+  <div class="f"></div>
+  <div id="o8" class="s">
+    <div id="s8" class="s" style="background:#0c0"></div>
+  </div>
+</div>
+
+<!-- s11 is the shape the task names: an absolute box after *text*, where the
+     thing before it is a line box and not a block of stated height. The line's
+     own height is stated, and so is the box's width, so neither the face nor
+     its advances can move the edge measured; what is measured is that the box
+     follows the text rather than the containing block. -->
+<div style="position:relative;width:300px">
+  <div style="width:200px;height:40px;font-size:16px;line-height:40px">Some text here</div>
+  <div id="s11" class="s"></div>
+</div>
+
+<!-- s9 and s10 are the control the fix must not break: a box that *does*
+     state an offset on an axis takes that offset, not the static position.
+     #s9 states top:0 and sits at the top of its containing block however
+     much flow precedes it; #s10 states right:0 and is anchored to the right
+     edge, while its unstated vertical axis still takes the static position. -->
+<div style="position:relative;width:300px">
+  <div class="f"></div>
+  <div id="s9" class="s" style="top:0"></div>
+  <div id="s10" class="s" style="right:0"></div>
+</div>

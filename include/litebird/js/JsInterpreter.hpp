@@ -553,6 +553,39 @@ public:
     /// Runs a script and lets exceptions propagate to the caller as JsThrow.
     JsValue run(std::string_view source);
 
+    using ScriptOrModuleRecord = JsValue::ScriptOrModuleRecord;
+    using DynamicImportHandler =
+        std::function<JsValue(const std::string& specifier, const ScriptOrModuleRecord& referrer)>;
+
+    /// Installs or clears the host `HostLoadImportedModule` hook for dynamic
+    /// `import(specifier)` (ECMA-262 §13.3.12, HTML §8.1.6.4).
+    void set_dynamic_import_handler(DynamicImportHandler handler) {
+        m_dynamic_import_handler = std::move(handler);
+    }
+
+    /// ECMA-262 §9.4.1 GetActiveScriptOrModule(): walks down the active script
+    /// and function execution stack to the nearest non-null ScriptOrModule.
+    ScriptOrModuleRecord active_script_or_module() const;
+
+    /// RAII guard pushing a ScriptOrModuleRecord for the duration of a classic
+    /// script, module body, function call, or resumed generator/coroutine step.
+    class ScriptOrModuleScope {
+    public:
+        ScriptOrModuleScope(JsInterpreter& interp, ScriptOrModuleRecord record)
+            : m_interp(interp) {
+            m_interp.m_script_or_module_stack.push_back(std::move(record));
+        }
+        ~ScriptOrModuleScope() {
+            if (!m_interp.m_script_or_module_stack.empty()) {
+                m_interp.m_script_or_module_stack.pop_back();
+            }
+        }
+        ScriptOrModuleScope(const ScriptOrModuleScope&) = delete;
+        ScriptOrModuleScope& operator=(const ScriptOrModuleScope&) = delete;
+    private:
+        JsInterpreter& m_interp;
+    };
+
     /// `eval(...)`, direct and indirect (ECMA-262 §19.2.1). A direct eval --
     /// one whose callee is the identifier `eval` of the running code -- is
     /// not a script: it is evaluated in the running function's environment
@@ -752,6 +785,13 @@ private:
     JsValue invoke_function(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& closure,
                             const JsValue& callee, const JsValue& this_val, bool is_construct,
                             const std::vector<JsValue>& args, const JsValue* new_target);
+    /// The §10.4.4 `arguments` object, out of `invoke_function` so the frame
+    /// every ordinary call level pays for stays small: the block it replaces
+    /// carried the mapped-arguments vector and the parameter-name copy that
+    /// only a function which reads `arguments` needs (Phase 728's precedent
+    /// on `eval_call`).
+    JsValue make_arguments_object(const FunctionNode& node, const JsValue& callee,
+                                  const std::vector<JsValue>& args, const EnvPtr& env);
     JsValue run_function_body(const FunctionNode& node, const EnvPtr& env);
     JsValue run_async_body(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env);
     JsValue make_generator(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env,
@@ -839,13 +879,16 @@ private:
     JsValue eval_template_literal(const TemplateLiteralExpr* expr, const EnvPtr& env);
     JsValue eval_super_member(const SuperMemberExpr* expr, const EnvPtr& env);
     JsValue eval_array_literal(const ArrayLiteralExpr* expr, const EnvPtr& env);
-    JsValue eval_binary(const BinaryExpr* expr, const EnvPtr& env);
     JsValue eval_binary_chain(const BinaryExpr* expr, const EnvPtr& env);
     JsValue combine_binary(const BinaryExpr* expr, JsValue left, const EnvPtr& env);
     JsValue apply_binary(JsTokenType op, const JsValue& left, const JsValue& right);
     JsValue eval_unary(const UnaryExpr* expr, const EnvPtr& env);
     JsValue eval_assign(const AssignExpr* expr, const EnvPtr& env);
     JsValue eval_call(const CallExpr* expr, const EnvPtr& env);
+    /// The `import()` arm, out of `evaluate` so the frame every expression
+    /// level pays for stays small; the arm builds its error and its promise
+    /// only when a script writes `import()` at all.
+    JsValue eval_import_call(const ImportCallExpr* expr, const EnvPtr& env);
     /// The `super.m()` callee, out of `eval_call` so the frame every
     /// ordinary call level pays for stays small (Phase 728).
     void eval_super_member_callee(const SuperMemberExpr* super_member, const EnvPtr& env,
@@ -911,6 +954,9 @@ private:
     std::shared_ptr<Document> m_document;
     std::shared_ptr<class History> m_history;
     std::vector<std::weak_ptr<struct GeneratorData>> m_generators;
+    std::vector<ScriptOrModuleRecord> m_script_or_module_stack;
+    DynamicImportHandler m_dynamic_import_handler;
+    void release_generator_scripts();
     VM m_vm;
 };
 

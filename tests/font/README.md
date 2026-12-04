@@ -355,3 +355,163 @@ positions, read back by the independent PNG reader, not browser screenshot
 parity. Scope is 1–31 nonzero-CCC marks after a starter in one itemized script,
 not complete UAX #29 or cross-member aggregation. See
 [Phase 734](../../docs/phases/734-isolated-multimark-font-fallback.md).
+
+
+## Phase 742: ordinary marks with CCC zero
+
+`742-make-zero-ccc-fixtures.py` generates Ahem-derived
+`742-{base,partial,whole}.ttf` and `742-zero-ccc-oracle.json` with pinned
+fontTools 4.69.1 / Python Unicode 14.0.0 / uharfbuzz 0.52.0 (HB 12.1.0),
+using Node v22.22.3's Unicode 17 default-ignorable property. The source Ahem is
+public-domain/CC0 as attributed above. The manifest records hashes, cmap,
+versions and **141** ordinary CCC-zero marks from representative scripts.
+Inventory checks prove named/installed face selection and nonmissing glyphs,
+not general script shaping parity. **26** explicit HarfBuzz expected runs
+check glyph/advance/offset/cluster rows, including spacing Mc advances.
+The configured CLI host invokes the unmodified entry point through existing
+public objects with deterministic primary/fallback fonts; the independent PNG
+reader compares fontTools/HB-predicted solid area and ink, not another browser.
+
+```sh
+PYTHONPATH=build/742-python-deps python3 tests/font/742-make-zero-ccc-fixtures.py
+make suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp
+python3 tests/font/742-build-cli-fixture.py
+python3 tests/font/742-check-zero-ccc-render.py
+# After pushing, canonical own-suite sanitizer:
+make -j2 asan-suite SUITE=tests/suites/742-zero-ccc-font-fallback.cpp
+# Alone, with a pristine-main configured host saved before engine edits:
+python3 tests/font/742-measure-zero-ccc-cost.py --before build/742-cli-before --reps 31
+```
+
+Focused **3909 normal/ASan checks** pass; configured CLI **2/26 → 26/26**.
+Default ignorables, selectors, joins, halfwidth modifiers and emoji modifiers
+remain outside this slice. The 32-input-scalar bound, representation-specific
+ranges and no-prefix boundary behavior remain. See
+[Phase 742](../../docs/phases/742-ccc-zero-marks-in-font-fallback.md).
+
+## Phase 753: Devanagari extension script identity
+
+`753-make-devanagari-extension-fixtures.py` generates Ahem-derived
+`753-{base,whole,features}.ttf` and `753-devanagari-extension-oracle.json`.
+The public-domain/CC0 source is attributed above; the manifest records its
+hash, all generated hashes, cmaps and versions. Node 22.22.3 / Unicode 17
+exhaustively inventories Script=Devanagari, cross-checked with fontTools 4.69.1.
+All **42** out-of-basic-block characters (U+A8E0..A8FF, U+11B00..11B09)
+have Dev2-only feature witnesses. The **19** extension marks each have named
+and configured-installed matching contracts. With three controls, there are
+**83** independent HarfBuzz 12.1.0 / uharfbuzz 0.52.0 expected runs.
+
+```sh
+PYTHONPATH=build/753-python-deps python3 tests/font/753-make-devanagari-extension-fixtures.py
+make suite SUITE=tests/suites/753-devanagari-extension-itemization.cpp
+python3 tests/font/753-build-cli-fixture.py
+python3 tests/font/753-check-devanagari-extension-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/753-devanagari-extension-itemization.cpp
+# Alone, with a pristine-main configured host saved before engine edits:
+python3 tests/font/753-measure-devanagari-extension-cost.py --before build/753-cli-before --reps 31
+```
+
+The host configures existing public APIs then runs the unmodified CLI entry
+point. Independent predicted solid ink area/extent improves **3/83 → 83/83**.
+The suite checks exact glyph, position, advance, byte-cluster and face rows,
+plus matching/lifetime/layout policy. This resolves Phase 742's deferred
+U+A8FF case, not general script itemization, ScriptExtensions, Indic syllables
+or universal real-font shaping parity. See
+[Phase 753](../../docs/phases/753-devanagari-extension-itemization.md).
+
+## Phase 768: Greek outside its core blocks
+
+`768-make-greek-extension-fixtures.py` exhausts Node 22.22.3 / Unicode 17
+Script=Greek (518 scalars, 168 outside U+0370..03FF and U+1F00..1FFF), with
+fontTools 4.69.1 script cross-checks. It generates three public-domain/CC0
+Ahem-derived `768-{base,whole,features}.ttf` fonts and
+`768-greek-extension-oracle.json`; source/generated hashes, cmaps, versions,
+nine extension ranges and 17 non-Greek neighbors are recorded. The feature
+font's Grek-only substitutions distinguish script identity from cmap coverage.
+
+HarfBuzz 12.1.0 / uharfbuzz 0.52.0 predicts 194 exact contracts: 168 extension
+features, named/installed matching for each of three musical marks, 17 neighbor
+controls and three ordinary/Inherited/core-Greek controls. The configured host
+runs the unmodified CLI entry point using public font configuration; predicted
+solid ink extent and area are read back independently. CLI **20/194 → 194/194**.
+
+```sh
+PYTHONPATH=build/768-python-deps python3 tests/font/768-make-greek-extension-fixtures.py
+make suite SUITE=tests/suites/768-greek-extension-itemization.cpp
+python3 tests/font/768-build-cli-fixture.py
+python3 tests/font/768-check-greek-extension-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/768-greek-extension-itemization.cpp
+# Alone, using the configured pristine-main host saved before engine edits:
+python3 tests/font/768-measure-greek-extension-cost.py --before build/768-cli-before --reps 31
+```
+
+General Unicode Script/ScriptExtensions, pre-existing Coptic false positives
+in the core Greek block, larger/cross-member matching and platform discovery
+remain open. These synthetic witnesses are not universal real-font parity.
+See [Phase 768](../../docs/phases/768-greek-out-of-block-itemization.md).
+
+## Phase 777: Coptic owns its script
+
+`777-make-coptic-script-fixtures.py` exhausts Unicode 17 Script=Coptic with
+Node 22.22.3 and cross-checks fontTools 4.69.1: **137** scalars in three exact
+ranges, including fourteen in the old Greek block. It generates Ahem-derived
+`777-{base,whole,features}.ttf` (public-domain/CC0 source as attributed above)
+and `777-coptic-script-oracle.json`. The manifest records source/generated
+hashes, versions, cmaps, all scalars, ranges and six non-Coptic neighbors.
+
+HarfBuzz 12.1.0 / uharfbuzz 0.52.0 predicts **153** exact runs: all137
+Coptic-only feature witnesses, all three mark named/installed matches, six
+boundary controls and four ordinary/Inherited-script cases. Script-only
+substitutions, face sentinels and original/substituted mark anchors distinguish
+script and physical-face selection from cmap coverage. Greek/Latin controls
+share nominal glyphs with Coptic and must not acquire its feature plan.
+
+```sh
+PYTHONPATH=build/777-python-deps python3 tests/font/777-make-coptic-script-fixtures.py
+make suite SUITE=tests/suites/777-coptic-script-itemization.cpp
+python3 tests/font/777-build-cli-fixture.py
+python3 tests/font/777-check-coptic-script-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/777-coptic-script-itemization.cpp
+# Alone, with the pristine-main configured host saved before source edits:
+python3 tests/font/777-measure-coptic-script-cost.py --before build/777-cli-before --reps 31
+```
+
+The configured real CLI uses existing public APIs then the unmodified entry
+point. Independent predicted solid ink/area improves **9/153 → 153/153**.
+This resolves fourteen Coptic false positives left by Phase 768, not its other
+36 core-block false positives, general Script/ScriptExtensions, cross-member
+fallback or real-font parity. See
+[Phase 777](../../docs/phases/777-coptic-script-itemization.md).
+
+## Phase 788: Greek core membership is not script identity
+
+`788-make-greek-core-fixtures.py` independently enumerates Unicode 17 Greek
+using Node and fontTools: all **518** Greek characters and **36** remaining
+non-Greek/non-Coptic core scalars (4 Common + 32 unassigned). Three Ahem-derived
+fonts (public-domain/CC0 source attributed above) supply Greek-only `ccmp`,
+mark anchors, physical-face sentinel advances and fixed solid ink.
+`788-greek-core-oracle.json` records versions, hashes, cmaps and **672**
+HarfBuzz expected runs: 518 positives, 6 named/installed Greek-mark matches,
+36 negatives in four contexts each, and 4 ordinary/Inherited controls.
+
+```sh
+PYTHONPATH=build/788-python-deps python3 tests/font/788-make-greek-core-fixtures.py
+make suite SUITE=tests/suites/788-greek-core-itemization.cpp
+python3 tests/font/788-build-cli-fixture.py
+python3 tests/font/788-check-greek-core-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/788-greek-core-itemization.cpp
+# Run alone with preserved pristine-main configured host:
+python3 tests/font/788-measure-greek-core-cost.py --before build/788-cli-before --reps 31
+```
+
+The host invokes unmodified `src/main.cpp`; PNG ink/area is independently
+predicted, not copied from the engine. Baseline **564/672**, focused baseline
+fails check **18880** at `latin-374`, corrected suite **24262 normal + 24262 canonical ASan/UBSan checks**, no
+report; CLI **672/672**.
+This completes the 36 core false positives left by Phase 777; full
+Script/ScriptExtensions, wider matching/loading and real-font parity remain
+open. See [Phase 788](../../docs/phases/788-greek-core-script-identity.md).

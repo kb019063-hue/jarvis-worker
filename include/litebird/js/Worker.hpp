@@ -15,8 +15,59 @@
 
 namespace litebird {
 
+class JsInterpreter;
 struct WorkerOwnerLoopState;
 struct WorkerOwnerJsState;
+
+enum class ModuleEvalStatus {
+    Completed,
+    FetchFailed,
+    AbruptCompletion
+};
+
+struct ModuleEvalResult {
+    ModuleEvalStatus status{ModuleEvalStatus::Completed};
+    JsValue error{JsValue::make_undefined()};
+    std::string fetch_error;
+    JsValue module_namespace{JsValue::make_undefined()};
+};
+
+/// Resolves an ES module specifier (`https://...`, `/...`, `./...`, `../...`)
+/// against `base_url` per HTML §8.1.3.8.1. Returns false for bare specifiers.
+bool resolve_module_specifier_url(std::string_view specifier,
+                                  std::string_view base_url,
+                                  std::string& resolved_out);
+
+/// Persistent static & dynamic ES-module graph & module map for a Document or
+/// Worker realm (HTML §8.1.3.8 / §8.1.6.4). External modules are keyed by URL
+/// (including `?query` and `#fragment`) so shared dependencies fetch,
+/// instantiate, and evaluate at most once with live namespace bindings
+/// (`import.meta.url` reflects each module's resolved URL or the document base
+/// URL for inline `<script type="module">`). Cached `[[ParseError]]` and
+/// `[[EvaluationError]]` completions persist across static and dynamic imports.
+class ScriptModuleGraph {
+public:
+    explicit ScriptModuleGraph(JsInterpreter& interpreter);
+    ~ScriptModuleGraph();
+    ScriptModuleGraph(const ScriptModuleGraph&) = delete;
+    ScriptModuleGraph& operator=(const ScriptModuleGraph&) = delete;
+
+    ModuleEvalResult evaluate_external(const std::string& raw_url,
+                                       const ResourceRequestContext& context);
+    ModuleEvalResult evaluate_inline(const std::string& source,
+                                     const std::string& base_url,
+                                     const ResourceRequestContext& context);
+    ModuleEvalResult evaluate_prefetched_entry(const std::string& source,
+                                               const std::string& resolved_url,
+                                               const ResourceRequestContext& context);
+    bool is_cached_record(const std::string& resolved_url) const;
+    ModuleEvalResult import_resolved(const std::string& resolved_url,
+                                     const ResourceRequestContext& context);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+};
 
 enum class WorkerType {
     Classic,

@@ -20,8 +20,10 @@ So this harness is the first half of the work rather than a side effect of it.
 It runs every case through `tools/conformance/bytecode_probe`, which evaluates
 the same script twice -- once in `JsInterpreter::run` with an eval-style script
 checkpoint and once in `JsInterpreter::eval_bytecode` -- and requires the two
-completions to be equal. Values and uncaught thrown values are compared as
-JavaScript sees them (`String(value)`); compiler errors have a distinct tag.
+completions to be equal. Values and uncaught thrown values are compared by
+JavaScript type and string representation; the probe's ASCII-escaped payload
+is reversibly decoded, and compiler errors have a distinct tag. A conversion
+that itself throws is an inconclusive failure, never agreement.
 
 The corpus is split in two, deliberately:
 
@@ -1003,6 +1005,15 @@ AGREES: list[Case] = [
 # number, and so the day one of them starts working shows up as a failure
 # rather than as silence.
 REFUSES: list[Case] = [
+    # Eight cases left this list on 4 December 2026, when Phase 747 made a
+    # duplicate lexical declaration a parse-time SyntaxError. Each named a name
+    # twice — `catch([a]){let a=3}` and its six relatives — so the **parser**
+    # now refuses it before either path is reached, and both paths answer the
+    # same `Identifier 'a' has already been declared`. They are gone rather
+    # than rewritten because there is nothing left for this list to say about
+    # them: what they were here for (a compiler refusal to one day remove) is
+    # no longer a compiler question. Phase 747's suite in `tests/suites/747-*`
+    # and the six suites beside it hold the rule on the compiler's side.
     Case("try{throw [1]}catch([a]){{const a=a;a}}", "const self reference"),
     Case("try{throw [1]}catch([a]){{a;const a=3;a}}", "const pre-read"),
     Case("try{throw [1]}catch([a]){{const a=String(3);a}}", "const plain expression source"),
@@ -1014,7 +1025,6 @@ REFUSES: list[Case] = [
     Case("try{throw [1]}catch([a]){{const a=3,b=4;a}}", "const multiple declarations"),
     Case("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{const a=3;a}}}", "const shadow inside switch"),
     Case("try{throw [1]}catch([a]){{const [...a]=String(3);a}}", "const rest source expression"),
-    Case("try{throw [1]}catch([a]){const a=3;a}", "const same scope"),
     Case("try{throw [1]}catch([a]){{let [...a]=[a];a}}", "rest reads shadow before init"),
     Case("try{throw [1]}catch([a]){{let [,...a]=[3,a];a}}", "elided rest reads shadow"),
     Case("try{throw [1]}catch([a]){{let [...a]=String(3);a}}", "rest nonliteral source"),
@@ -1022,8 +1032,6 @@ REFUSES: list[Case] = [
     Case("try{throw [1]}catch([a]){{let [...[a]]=[3];a}}", "rest nested target"),
     Case("try{throw [1]}catch([a]){{a;let [...a]=[3];a}}", "read before rest binding"),
     Case("try{throw [1]}catch([a]){{let [...a]=[3],b=4;a}}", "rest multiple declarators"),
-    Case("try{throw [1]}catch([a]){{var [...a]=[3];a}}", "var rest redeclaration"),
-    Case("try{throw [1]}catch([a]){let [...a]=[3];a}", "rest same catch scope"),
     Case("try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}", "rest spread source"),
     Case("try{throw [1]}catch([a]){{let [,a=a]=[3];a}}", "elision default"),
     Case("try{throw [1]}catch([a]){{let [,a]=[3,a];a}}", "elision nonliteral"),
@@ -1037,20 +1045,15 @@ REFUSES: list[Case] = [
     Case("try{throw [1]}catch([a]){{let [[a]]=[[3]];a}}", "nested binding"),
     Case("try{throw [1]}catch([a]){{let [a,b]=[3,4];a}}", "multiple bindings"),
     Case("try{throw [1]}catch([a]){{a;let [a]=[3];a}}", "read before binding"),
-    Case("try{throw [1]}catch([a]){{var [a]=[3];a}}", "var conflict"),
     Case("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let [a]=[3];a}}}", "active switch"),
     Case("try{throw [1]}catch([a]){{a;let a=3}}", "read before declaration"),
     Case("try{throw [1]}catch([a]){{let a=a;a}}", "self-referential initializer"),
     Case("try{throw [1]}catch([a]){{let a=String(3);a}}", "side-effectful initializer"),
-    Case("try{throw [1]}catch([a]){{var a=3;a}}", "nested var redeclaration"),
     Case("try{throw [1]}catch([a]){{let a=3,b=4;a}}", "multiple declarators"),
     Case("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let a=3;a}}}", "declaration in active switch"),
     Case("switch(2){case 1:let x=3;case 2:try{throw [1]}catch([a]){{let a=3;a}}}", "switch enclosing catch"),
     Case("try{throw [1]}catch([a]){for(let a=3;a<4;a++){}}", "shadow after direct loop initializer"),
     Case("var x=1;try{throw [2]}catch([x]){eval(\"x\")}", "direct eval cannot see catch local"),
-    Case("try{throw [1,2]}catch([a,a]){a}", "duplicate array catch names"),
-    Case("try{throw [1]}catch([a]){let a=3;a}", "catch body lexical redeclaration"),
-    Case("try{throw [1]}catch([a]){var a=3;a}", "catch body var redeclaration"),
     Case("try{throw []}catch([a=1]){a}", "catch array default and TDZ"),
     Case("try{throw [[]]}catch([[a=1]]){a}", "nested catch array default"),
     Case("try{throw {a:1}}catch({a}){a}", "object catch binding"),
@@ -1062,8 +1065,22 @@ REFUSES: list[Case] = [
 ]
 
 
+# Phase 747 made these invalid programs early errors rather than compiler
+# refusal witnesses. test_bytecode_probe.py checks both paths and Node.
+EARLY_ERRORS: list[Case] = [
+    Case("try{throw [1]}catch([a]){const a=3;a}", "const same scope"),
+    Case("try{throw [1]}catch([a]){{var [...a]=[3];a}}", "var rest redeclaration"),
+    Case("try{throw [1]}catch([a]){let [...a]=[3];a}", "rest same catch scope"),
+    Case("try{throw [1]}catch([a]){{var [a]=[3];a}}", "var conflict"),
+    Case("try{throw [1]}catch([a]){{var a=3;a}}", "nested var redeclaration"),
+    Case("try{throw [1,2]}catch([a,a]){a}", "duplicate array catch names"),
+    Case("try{throw [1]}catch([a]){let a=3;a}", "catch body lexical redeclaration"),
+    Case("try{throw [1]}catch([a]){var a=3;a}", "catch body var redeclaration"),
+]
+
+
 def run_probe(probe: str, source: str) -> dict[str, str]:
-    """The two answers: ok:<value>, err:<throw>, or VM compile:<message>."""
+    """The two answers: ok/err:<type>:<text>, compile or unprintable."""
     finished = subprocess.run(
         [probe, "-e", source],
         capture_output=True,
@@ -1072,8 +1089,13 @@ def run_probe(probe: str, source: str) -> dict[str, str]:
         check=False,
     )
     answers: dict[str, str] = {}
-    for line in finished.stdout.splitlines():
-        read = parse_line(line)
+    # Only LF frames the ASCII protocol. splitlines() would silently split on
+    # raw CR, U+0085 or U+2028 before the payload validator could reject them.
+    for line in finished.stdout.split("\n"):
+        try:
+            read = parse_line(line)
+        except ValueError as error:
+            raise RuntimeError(f"the probe returned a malformed payload: {line!r}") from error
         if read is not None:
             if read[0] in answers:
                 raise RuntimeError(f"the probe returned duplicate {read[0]} answers")
@@ -1106,13 +1128,38 @@ def is_refusal(answer: str) -> bool:
     )
 
 
+def is_unprintable(answer: str) -> bool:
+    """A failed observation is not evidence of either agreement or refusal."""
+    return answer.startswith("unprintable:")
+
+
+def display_payload(text: str) -> str:
+    """Render decoded bytes without control characters or ambiguous escapes."""
+    pieces = []
+    for byte in text.encode("utf-8", "surrogateescape"):
+        if byte == 0x5c:
+            pieces.append(r"\\")
+        elif byte == 0x0a:
+            pieces.append(r"\n")
+        elif byte == 0x0d:
+            pieces.append(r"\r")
+        elif 0x20 <= byte <= 0x7e:
+            pieces.append(chr(byte))
+        else:
+            pieces.append(f"\\x{byte:02X}")
+    return "".join(pieces)
+
+
 def described(answer: str) -> str:
-    """Describe a value, runtime throw, or compilation error for humans."""
-    if answer.startswith("ok:"):
-        return answer[len("ok:"):]
+    """Describe a value, runtime throw, compilation error, or failed observation."""
+    if is_unprintable(answer):
+        return "unprintable " + display_payload(answer[len("unprintable:"):])
+    if answer.startswith(("ok:", "err:")):
+        status, kind, text = answer.split(":", 2)
+        return ("threw " if status == "err" else "") + kind + ": " + display_payload(text)
     if answer.startswith("compile:"):
-        return "compile error: " + answer[len("compile:"):]
-    return "threw: " + answer[len("err:"):]
+        return "compile error: " + display_payload(answer[len("compile:"):])
+    return "unknown: " + display_payload(answer)
 
 
 def main(argv: list[str]) -> int:
@@ -1127,18 +1174,23 @@ def main(argv: list[str]) -> int:
         # The reading of the probe's output, on fixed texts. The failure this
         # guards against is a harness that compares nothing and says "ok".
         lines = {
-            "ast threw RangeError: Maximum call stack size exceeded": (
-                "ast", "err:RangeError: Maximum call stack size exceeded"),
-            "vm value 42": ("vm", "ok:42"),
-            "ast value ": ("ast", "ok:"),
+            "ast threw native RangeError: Maximum call stack size exceeded": (
+                "ast", "err:native:RangeError: Maximum call stack size exceeded"),
+            "vm value number 42": ("vm", "ok:number:42"),
+            "ast value string ": ("ast", "ok:string:"),
+            "vm value null null": ("vm", "ok:null:null"),
             "vm compile-error Function-scoped var is not supported": (
                 "vm", "compile:Function-scoped var is not supported"),
-            "vm threw not supported by the bytecode compiler": (
-                "vm", "err:not supported by the bytecode compiler"),
+            "vm threw string not supported by the bytecode compiler": (
+                "vm", "err:string:not supported by the bytecode compiler"),
             "ast compile-error not supported by the bytecode compiler": None,
-            # The bug this form exists to stop: a message that carries the other
-            # side's word must not be read as that side's answer.
-            "vm threw the ast value 99 was wrong": ("vm", "err:the ast value 99 was wrong"),
+            "ast value-unprintable conversion": ("ast", "unprintable:value:conversion"),
+            "vm threw-unprintable TypeError: bad": ("vm", "unprintable:threw:TypeError: bad"),
+            r"ast value string a\nb": ("ast", "ok:string:a\nb"),
+            r"vm threw string a\\nb": ("vm", r"err:string:a\nb"),
+            r"vm value string \xC3\xA9\x00": ("vm", "ok:string:é\0"),
+            r"ast value string \xFF": ("ast", "ok:string:\udcff"),
+            "vm threw string the ast value 99 was wrong": ("vm", "err:string:the ast value 99 was wrong"),
             "nonsense": None,
         }
         for line, expected in lines.items():
@@ -1146,8 +1198,15 @@ def main(argv: list[str]) -> int:
             if got != expected:
                 print(f"self-test: {line!r} read as {got!r}, expected {expected!r}")
                 return 1
+        for invalid in (r"\q", r"\x00\x2F", r"\x0A", r"\x0a", "é", "\\"):
+            try:
+                decode_payload(invalid)
+            except ValueError:
+                continue
+            print(f"self-test: invalid payload accepted: {invalid!r}")
+            return 1
         if not is_refusal("compile:This form is not supported by the bytecode compiler") or \
-           is_refusal("err:This form is not supported by the bytecode compiler") or \
+           is_refusal("err:string:This form is not supported by the bytecode compiler") or \
            is_refusal("compile:unrelated compilation failure"):
             print("self-test: compiler refusal and runtime throw classification failed")
             return 1
@@ -1174,7 +1233,7 @@ def main(argv: list[str]) -> int:
         ast, vm = answers.get("ast", "err:no answer"), answers.get("vm", "err:no answer")
         if args.dump:
             print(f"  {case.source:58s} ast={described(ast):24s} vm={described(vm)}")
-        if ast != vm:
+        if ast != vm or is_unprintable(ast) or is_unprintable(vm):
             failures += 1
             print(f"  FAIL  {case.source}")
             print(f"        the tree-walker answers {described(ast)}")
@@ -1184,6 +1243,7 @@ def main(argv: list[str]) -> int:
     # The refusals are the work that is left, not a pass. Each line says what is
     # refused; a case that has started agreeing is reported so the list shrinks.
     still_refused = 0
+    inconclusive = 0
     fixed: list[Case] = []
     for case in REFUSES:
         answers = run_probe(probe, case.source)
@@ -1194,6 +1254,10 @@ def main(argv: list[str]) -> int:
         # then read a refusal as a disagreement. The forms are listed rather
         # than guessed, and a message that is none of them is a disagreement --
         # which is the safe way round.
+        if is_unprintable(ast):
+            inconclusive += 1
+            print(f"  FAIL  {case.source} -- tree-walker completion is {described(ast)}")
+            continue
         if is_refusal(vm):
             still_refused += 1
             if args.dump:
@@ -1208,13 +1272,44 @@ def main(argv: list[str]) -> int:
             print(f"  FAIL  {case.source} -- the VM compiles it and answers {described(vm)},")
             print(f"        where the tree-walker answers {described(ast)}")
 
-    print(f"  {still_refused}/{len(REFUSES)} still refused, {len(fixed)} no longer refused")
+    print(f"  {still_refused}/{len(REFUSES)} still refused, {len(fixed)} no longer refused" +
+          (f", {inconclusive} inconclusive" if inconclusive else ""))
 
-    if failures or fixed:
-        print(f"\nverify_bytecode_agreement: {failures + len(fixed)} failure(s)")
+    if failures or fixed or inconclusive:
+        print(f"\nverify_bytecode_agreement: {failures + len(fixed) + inconclusive} failure(s)")
         return 1
     print("\nverify_bytecode_agreement: 0 failure(s)")
     return 0
+
+
+def decode_payload(text: str) -> str:
+    """Read the probe's canonical ASCII byte encoding without losing bytes."""
+    data = bytearray()
+    i = 0
+    while i < len(text):
+        c = ord(text[i])
+        if 0x20 <= c <= 0x7e and c != 0x5c:
+            data.append(c)
+            i += 1
+            continue
+        if c != 0x5c or i + 1 >= len(text):
+            raise ValueError("invalid character or truncated escape")
+        kind = text[i + 1]
+        if kind in ("\\", "n", "r"):
+            data.append({"\\": 0x5c, "n": 0x0a, "r": 0x0d}[kind])
+            i += 2
+        elif kind == "x" and i + 3 < len(text):
+            digits = text[i + 2:i + 4]
+            if any(c not in "0123456789ABCDEF" for c in digits):
+                raise ValueError("invalid hex escape")
+            byte = int(digits, 16)
+            if byte in (0x0a, 0x0d) or 0x20 <= byte <= 0x7e:
+                raise ValueError("noncanonical hex escape")
+            data.append(byte)
+            i += 4
+        else:
+            raise ValueError("invalid escape")
+    return data.decode("utf-8", "surrogateescape")
 
 
 def parse_line(line: str) -> tuple[str, str] | None:
@@ -1230,13 +1325,25 @@ def parse_line(line: str) -> tuple[str, str] | None:
     if len(parts) < 2 or parts[0] not in ("ast", "vm"):
         return None
     side, status = parts[0], parts[1]
-    text = parts[2] if len(parts) > 2 else ""
-    if status == "value":
-        return (side, "ok:" + text)
-    if status == "threw":
-        return (side, "err:" + text)
+    if status not in ("value", "threw", "compile-error", "value-unprintable", "threw-unprintable"):
+        return None
+    if status == "compile-error" and side != "vm":
+        return None
+    encoded = parts[2] if len(parts) > 2 else ""
+    if status in ("value", "threw"):
+        kind, separator, payload = encoded.partition(" ")
+        allowed = {"undefined", "null", "boolean", "number", "string", "object", "function", "symbol"}
+        if status == "threw":
+            allowed.add("native")
+        if not separator or kind not in allowed:
+            raise ValueError("missing or unknown completion type")
+        text = decode_payload(payload)
+        return (side, ("ok:" if status == "value" else "err:") + kind + ":" + text)
+    text = decode_payload(encoded)
     if status == "compile-error" and side == "vm":
         return (side, "compile:" + text)
+    if status in ("value-unprintable", "threw-unprintable"):
+        return (side, "unprintable:" + status.removesuffix("-unprintable") + ":" + text)
     return None
 
 

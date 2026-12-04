@@ -2,6 +2,7 @@
 #include <unordered_set>
 #include <algorithm>
 #include "litebird/css/CssParser.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/css/GridGrammar.hpp"
 #include "litebird/text/Bidi.hpp"
 #include "litebird/css/CssText.hpp"
@@ -314,6 +315,33 @@ std::string parse_css_url_value(std::string_view raw) {
     return std::string(inner);
 }
 
+/// The comma-separated items of a value, split only at commas outside
+/// parentheses, so `linear-gradient(red, blue), none` is two items. Each item
+/// is trimmed of the spaces around it.
+std::vector<std::string> split_top_level_commas(std::string_view value) {
+    std::vector<std::string> items;
+    std::string current;
+    int depth = 0;
+    for (char c : value) {
+        if (c == '(') depth++;
+        if (c == ')' && depth > 0) depth--;
+        if (c == ',' && depth == 0) {
+            items.push_back(current);
+            current.clear();
+            continue;
+        }
+        current.push_back(c);
+    }
+    items.push_back(current);
+    for (auto& item : items) {
+        std::string_view v(item);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.front()))) v.remove_prefix(1);
+        while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back()))) v.remove_suffix(1);
+        item = std::string(v);
+    }
+    return items;
+}
+
 bool parse_background_repeat(std::string_view val_lower, BackgroundRepeat& out) {
     // A single keyword, or the two-token form that means one-axis tiling.
     if (val_lower == "repeat") { out = BackgroundRepeat::Repeat; return true; }
@@ -431,12 +459,31 @@ bool parse_background_size(std::string_view val, BackgroundSizeMode& mode, Backg
 
 bool parse_linear_gradient(std::string_view raw, Color current_color, bool dark_scheme, LinearGradient& out) {
     std::string_view s = css_trim_view(raw);
+    // The repeating form's argument grammar is the plain form's whole (CSS
+    // Images 3 §3.4.4); only the prefix differs, and the repetition is baked
+    // into the stop list at the end of this function, so the painter is
+    // handed an ordinary gradient that already repeats.
     constexpr std::string_view prefix = "linear-gradient(";
-    if (s.size() <= prefix.size() + 1 || s.back() != ')') return false;
-    for (std::size_t i = 0; i < prefix.size(); ++i) {
-        if (static_cast<char>(std::tolower(static_cast<unsigned char>(s[i]))) != prefix[i]) return false;
+    constexpr std::string_view repeating_prefix = "repeating-linear-gradient(";
+    bool repeating = false;
+    std::size_t plen = 0;
+    auto has_prefix = [](std::string_view v, std::string_view p) {
+        if (v.size() <= p.size() + 1) return false;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            if (static_cast<char>(std::tolower(static_cast<unsigned char>(v[i]))) != p[i]) return false;
+        }
+        return true;
+    };
+    if (has_prefix(s, repeating_prefix)) {
+        repeating = true;
+        plen = repeating_prefix.size();
+    } else if (has_prefix(s, prefix)) {
+        plen = prefix.size();
+    } else {
+        return false;
     }
-    std::string_view inner = s.substr(prefix.size(), s.size() - prefix.size() - 1);
+    if (s.back() != ')') return false;
+    std::string_view inner = s.substr(plen, s.size() - plen - 1);
 
     // Split top-level comma-separated arguments (respecting parentheses in rgb()/rgba()).
     std::vector<std::string_view> parts;
@@ -530,6 +577,48 @@ bool parse_linear_gradient(std::string_view raw, Color current_color, bool dark_
         }
     }
 
+    // CSS Images 3 §3.4.4: a repeating gradient repeats its stop list with a
+    // period of the last stop's position minus the first's, tiled across the
+    // gradient line. The §3.4.3 fixup above has made the stops
+    // non-decreasing, so consecutive tiles abut exactly — a tile's last stop
+    // sits at the position the next tile's first stop is shifted to — and
+    // the painter's own clamping of the line's ends gives the extremes the
+    // first and last stop colours, as the specification has it. A zero or
+    // negative period — every stop pinned to one position — is a solid paint
+    // of the last stop's colour, written as two stops so the painter sees an
+    // ordinary gradient.
+    if (repeating) {
+        const float first_pos = grad.stops.front().position;
+        const float last_pos = grad.stops.back().position;
+        const float period = last_pos - first_pos;
+        if (period <= 0.0f) {
+            const Color solid = grad.stops.back().color;
+            grad.stops.clear();
+            GradientStop head;
+            head.color = solid;
+            head.position = 0.0f;
+            GradientStop tail;
+            tail.color = solid;
+            tail.position = 1.0f;
+            grad.stops.push_back(head);
+            grad.stops.push_back(tail);
+        } else {
+            std::vector<GradientStop> tiled;
+            const int k_min = static_cast<int>(std::floor((0.0f - last_pos) / period));
+            const int k_max = static_cast<int>(std::ceil((1.0f - first_pos) / period));
+            tiled.reserve(static_cast<std::size_t>(k_max - k_min + 1) * grad.stops.size());
+            for (int k = k_min; k <= k_max; ++k) {
+                const float shift = static_cast<float>(k) * period;
+                for (const GradientStop& stop : grad.stops) {
+                    GradientStop shifted = stop;
+                    shifted.position = stop.position + shift;
+                    tiled.push_back(shifted);
+                }
+            }
+            grad.stops = std::move(tiled);
+        }
+    }
+
     out = std::move(grad);
     return true;
 }
@@ -565,6 +654,18 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, hash_float(max_height_percent));
     hash_edges(h, margin_percent);
     hash_edges(h, padding_percent);
+    // The length part of a `calc()` that kept its percentage. Not part of the
+    // proof -- `operator==` compares it -- but two styles that differ only in
+    // it should not land in the same bucket either.
+    hash_combine(h, hash_float(calc_parts.width));
+    hash_combine(h, hash_float(calc_parts.height));
+    hash_combine(h, hash_float(calc_parts.min_width));
+    hash_combine(h, hash_float(calc_parts.max_width));
+    hash_combine(h, hash_float(calc_parts.min_height));
+    hash_combine(h, hash_float(calc_parts.max_height));
+    hash_edges(h, calc_parts.margin);
+    hash_edges(h, calc_parts.padding);
+    hash_edges(h, calc_parts.inset);
     hash_edges(h, border_width);
     hash_combine(h, static_cast<std::size_t>(border_style.top));
     hash_combine(h, static_cast<std::size_t>(border_style.right));
@@ -682,7 +783,9 @@ std::size_t ComputedStyle::hash() const {
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
         !grid_auto_rows.empty() || !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
-        grid_column_start != 0 || grid_column_end != 0) {
+        grid_column_start != 0 || grid_column_end != 0 ||
+        grid_row_start_span != 0 || grid_row_end_span != 0 ||
+        grid_column_start_span != 0 || grid_column_end_span != 0) {
         hash_combine(h, grid_template_columns.size());
         for (float v : grid_template_columns) hash_combine(h, hash_float(v));
         hash_combine(h, grid_template_rows.size());
@@ -712,6 +815,10 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(grid_row_end));
         hash_combine(h, static_cast<std::size_t>(grid_column_start));
         hash_combine(h, static_cast<std::size_t>(grid_column_end));
+        hash_combine(h, static_cast<std::size_t>(grid_row_start_span));
+        hash_combine(h, static_cast<std::size_t>(grid_row_end_span));
+        hash_combine(h, static_cast<std::size_t>(grid_column_start_span));
+        hash_combine(h, static_cast<std::size_t>(grid_column_end_span));
         hash_combine(h, grid_named_areas.size());
     }
     hash_combine(h, hash_float(opacity));
@@ -1045,6 +1152,26 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
            the direction the `dir` attribute gives the element, and no
            surrounding text can reorder it. */
         bdo { unicode-bidi: bidi-override }
+        /* The top layer's `::backdrop`, CSS Positioned Layout 4 §7.2: the box
+           the size of the viewport that every element rendered in the top
+           layer has beneath it, for which that element is the originating
+           element. The standard's own UA rule is the first; `display: block`
+           is what blockification makes of the initial `inline` on an
+           absolutely positioned box (CSS Display 3 §2.7), written out because
+           this sheet answers in typed values and no layout pass does it.
+           `dialog::backdrop` is HTML §15.3.3's rule. Nothing here is
+           inherited: the pseudo-element inherits from nothing. */
+        ::backdrop {
+            position: fixed;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            display: block;
+        }
+        dialog::backdrop {
+            background-color: rgba(0, 0, 0, 0.1);
+        }
     )";
     return CssParser::parse(ua_css);
 }
@@ -1222,7 +1349,15 @@ static bool match_attr_operator(const std::shared_ptr<Element>& element, const A
     if (am.op.empty()) return true;
     std::string found = element->get_attribute(am.name);
     std::string wanted = am.value;
-    if (am.ignore_case) {
+    // Phase 735: HTML 4.16.2 folds the *values* of its own list of attribute
+    // names on an HTML element in an HTML document — `lang` and `type` among
+    // them — whatever the `i` flag asks, and the `s` flag folds none of them.
+    // The rule is the script matcher's, asked from the same function: the two
+    // matchers were missing it in the same way, and Phase 733's differential
+    // graded both omissions.
+    std::string name_lower(am.name);
+    for (char& c : name_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (attribute_value_folds(*element, name_lower, am.ignore_case, am.case_sensitive)) {
         for (char& c : found) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         for (char& c : wanted) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
@@ -1444,7 +1579,35 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                         }
                     }
                 }
-            } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
+            } else if (name == "lang") {
+                // Selectors 4 `:lang()` (Phase 735): the element's content
+                // language — the nearest `lang` on the element or an ancestor,
+                // in an HTML document — against the one language range of the
+                // argument. The range is read per match the way an uncompiled
+                // `:not()` argument is; the language lookup and the range rule
+                // are the script matcher's, from the same functions, so the
+                // two paths cannot disagree about what a language is. An
+                // argument that is not one bare range — a list, a quote, a
+                // wildcard, anything Chrome 158 and nwsapi both reject —
+                // matches nothing, the way an invalid selector styles nothing
+                // here.
+                std::string lang;
+                bool matched = false;
+                if (element_language(*element, lang)) {
+                    std::size_t b = 0, e = arg.size();
+                    while (b < e && css_is_space(arg[b])) ++b;
+                    while (e > b && css_is_space(arg[e - 1])) --e;
+                    std::string range(arg, b, e - b);
+                    bool ok = !range.empty();
+                    for (char& c : range) {
+                        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        ok = ok && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-');
+                    }
+                    matched = ok && language_range_matches(range, lang);
+                }
+                if (!matched) return false;
+            } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter" ||
+                       name == "backdrop") {
                 return false;
             }
         }
@@ -1475,7 +1638,7 @@ bool StyleResolver::matches_selector_for_pseudo(const std::shared_ptr<Element>& 
     // `::before` in a non-subject position is not a selector for this element.
     if (!plain.parts.empty()) {
         auto& pcs = plain.parts.back().pseudo_classes;
-        const char* name = which == 1 ? "before" : "after";
+        const char* name = which == 1 ? "before" : which == 2 ? "after" : "backdrop";
         for (std::size_t i = pcs.size(); i > 0; --i) {
             if (pcs[i - 1].name == name) { pcs.erase(pcs.begin() + static_cast<long>(i - 1)); break; }
         }
@@ -1851,6 +2014,55 @@ static bool is_percentage_value(std::string_view val) {
     return false;
 }
 
+/// The properties whose percentage is a share of the containing block -- which
+/// CSS 2.1 §10.3.7 and following name and the cascade is not told what is. A
+/// `calc()` in one of them keeps its percentage rather than being made a share
+/// of the viewport: the length part is stored apart from the share and
+/// `LayoutBox::resolve_percentages` adds the two once the block is named. This
+/// is the half finding 199 left open, and `font-size` and `line-height` are
+/// not here because their basis is the font, which the cascade does have.
+static bool defers_its_percentage(std::string_view prop) {
+    static const std::string_view kBoxLengths[] = {
+        "width",       "height",      "min-width",      "max-width",
+        "min-height",  "max-height",  "margin-top",     "margin-right",
+        "margin-bottom", "margin-left", "padding-top",  "padding-right",
+        "padding-bottom", "padding-left", "top",        "right",
+        "bottom",      "left",
+    };
+    for (const std::string_view name : kBoxLengths) {
+        if (prop == name) return true;
+    }
+    return false;
+}
+
+/// Splits a math function that carries a percentage into the length part it
+/// already knows and the share it is waiting on a containing block for
+/// (CSS Values 4 §10.1: `calc(50% + 2px)` is both at once). `em` and `rem` are
+/// what those two units mean here.
+///
+/// False -- and the caller then answers the value the way it always has -- for
+/// anything that cannot be split without a basis this does not have: no math
+/// function, no percentage in it, a unit nothing here resolves (a viewport
+/// unit, a font metric), or a `min()`/`max()`/`clamp()` comparing a percentage
+/// against a length, which needs the basis before it can compare at all.
+static bool split_calc_percentage(std::string_view value, float em, float rem,
+                                  float& pixels, float& percent) {
+    litebird::CalcNode node;
+    if (!litebird::calc_parse(std::string(value), node)) return false;
+    litebird::CalcContext ctx;
+    ctx.em = em;
+    ctx.rem = rem;
+    litebird::CalcTriple triple;
+    if (!litebird::calc_eval(node, ctx, triple) || !triple.dimension) return false;
+    // A calculation with no percentage left in it is a length, and a length is
+    // the cascade's to answer -- `resolve_calc_functions` does it, and does it
+    // for every property, not only these.
+    if (triple.percent == 0.0) return false;
+    pixels = static_cast<float>(triple.px);
+    percent = static_cast<float>(triple.percent);
+    return true;
+}
+
 EdgeSizes StyleResolver::parse_box_edges(std::string_view val, EdgeSizes* percent_out) const {
     std::vector<float> nums;
     std::vector<bool> is_pct;
@@ -1952,6 +2164,29 @@ static ComputedStyle::GridTrackDef parse_single_grid_track(const std::string& to
 // definite height is not sized by a fraction in this layout yet (open in
 // Phase 712). A percentage is `auto` for the same reason. The grammar has
 // already accepted the text; this only reads it.
+// One side of a grid placement: a positive line, `auto` (both 0), or `span N`
+// (line 0, count N). Returns false for anything else.
+static bool parse_grid_side(std::string text, int& line, int& count) {
+    css_trim(text);
+    std::string lower = text;
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (lower == "auto") { line = 0; count = 0; return true; }
+    if (lower.compare(0, 4, "span") == 0) {
+        std::istringstream in(lower.substr(4));
+        int n = 0;
+        std::string rest;
+        if ((in >> n) && n >= 1 && !(in >> rest)) { line = 0; count = n; return true; }
+        return false;
+    }
+    try {
+        size_t used = 0;
+        int n = std::stoi(lower, &used);
+        if (used == lower.size() && n > 0) { line = n; count = 0; return true; }
+    } catch (...) {
+    }
+    return false;
+}
+
 bool StyleResolver::parse_grid_auto_rows(std::string_view val,
                                         std::vector<ComputedStyle::GridAutoRowDef>& out) const {
     std::string normalized;
@@ -2408,12 +2643,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             for (char c : token) lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
             if (lowered == "none" || lowered == "hidden") {
                 saw_none_or_hidden = true;
+                out.emplace_back(prop == "border" ? "border-style" : prop + "-style", lowered);
                 continue;
             }
             if (lowered == "solid" || lowered == "dashed" || lowered == "dotted" ||
                 lowered == "double" || lowered == "groove" || lowered == "ridge" ||
-                lowered == "inset" || lowered == "outset" || lowered == "none" ||
-                lowered == "hidden") {
+                lowered == "inset" || lowered == "outset") {
                 // A style with no width of its own is `medium` (CSS 2.1 8.5.1).
                 // It used to be dropped outright, which is why `border: solid`
                 // -- how the HTML rendering standard writes the dialog border
@@ -2442,7 +2677,6 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         }
         if (saw_none_or_hidden && !saw_width) {
             out.emplace_back(prop == "border" ? "border-width" : prop + "-width", "0px");
-            out.emplace_back(prop == "border" ? "border-style" : prop + "-style", "none");
         }
         return true;
     }
@@ -2455,6 +2689,8 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         std::string found_image;
         std::string found_repeat;
         std::string found_size;
+        std::string found_clip;
+        std::vector<std::string> found_boxes;
         for (const auto& token : split_tokens(trim(val))) {
             std::string lower(token);
             for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2475,6 +2711,13 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 found_repeat = lower;
                 continue;
             }
+            // The shorthand resets background-clip to its initial value unless a
+            // box keyword is given (CSS Backgrounds 3 §3.11).
+            // One box keyword sets both the origin and the clip; two set the origin, then the clip.
+            if (lower == "border-box" || lower == "padding-box" || lower == "content-box") {
+                found_boxes.push_back(lower);
+                continue;
+            }
             if (lower == "fixed" || lower == "scroll" ||
                 lower == "local" || lower == "cover" || lower == "contain") {
                 if (lower == "cover" || lower == "contain") found_size = lower;
@@ -2488,6 +2731,13 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         out.emplace_back("background-image", found_image.empty() ? "none" : found_image);
         if (!found_repeat.empty()) out.emplace_back("background-repeat", found_repeat);
         if (!found_size.empty()) out.emplace_back("background-size", found_size);
+        if (!found_boxes.empty()) {
+            found_clip = found_boxes.back();
+            out.emplace_back("background-origin", found_boxes.front());
+        } else {
+            out.emplace_back("background-origin", "padding-box");
+        }
+        out.emplace_back("background-clip", found_clip.empty() ? "border-box" : found_clip);
         return true;
     }
 
@@ -3209,7 +3459,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     if (val.find("var(") != std::string::npos) {
         val = resolve_var_functions(val, style.custom_properties);
     }
-    if (val.find('(') != std::string::npos) {
+    // A `calc()` in one of the properties whose percentage is a share of the
+    // containing block keeps that percentage. The cascade is not told what the
+    // block is, and answering with the viewport laid `width: calc(50% + 2px)`
+    // out at half the page instead of half its block -- finding 199's open
+    // half. The length part is kept apart from the share here and
+    // `LayoutBox::resolve_percentages` adds the two when the block is named,
+    // the way a bare percentage has always been carried.
+    bool deferred = false;
+    float deferred_pixels = 0.0f;
+    float deferred_percent = -1.0f;
+    if (val.find('(') != std::string::npos && defers_its_percentage(prop) &&
+        split_calc_percentage(val, m_em_base, m_root_font_size, deferred_pixels, deferred_percent)) {
+        deferred = true;
+    }
+    if (!deferred && val.find('(') != std::string::npos) {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -3219,10 +3483,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // to 402px and laid out a 502px line box for one character.
         //
         // Every other property is measured against the containing block,
-        // which is layout's to know and not the cascade's. Those still get
-        // the viewport, which is the wrong basis and the one finding 199
-        // leaves open: an unparsed `calc()` at least leaves no box behind,
-        // and a `calc()` of percentages gets a basis layout can supply.
+        // which is layout's to know and not the cascade's. Those that take a
+        // percentage at all were kept out of the branch above and carry their
+        // share to layout; what is left here is a `calc()` of a length, and
+        // the comparisons -- `min()`, `max()`, `clamp()` -- whose operands
+        // have to be the same kind before they can be compared, which needs
+        // the basis first and has none. Those still get the viewport.
         float basis = m_viewport_width;
         if (prop == "font-size") basis = m_em_base;
         else if (prop == "line-height") basis = style.font_size;
@@ -3493,6 +3759,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_color = parsed;
         }
     } else if (prop == "background-image") {
+        // One layer per comma-separated image; the count tells background-clip which
+        // list entry is the bottom-most layer's.
+        style.background_image_layers = val_lower == "initial" || val_lower == "unset"
+            ? 1 : split_top_level_commas(val_lower).size();
         if (val_lower == "none" || val_lower == "initial" || val_lower == "unset") {
             style.has_background_image = false;
             style.background_gradient.reset();
@@ -3511,10 +3781,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.background_image_url = parse_css_url_value(val);
                 if (style.background_image_url.empty()) style.has_background_image = false;
             } else if (val_lower.rfind("radial-gradient(", 0) == 0 ||
-                       val_lower.rfind("conic-gradient(", 0) == 0 ||
-                       val_lower.rfind("repeating-linear-gradient(", 0) == 0) {
+                       val_lower.rfind("conic-gradient(", 0) == 0) {
                 // Recognised, accepted as a background-image, and not yet
-                // painted: only the linear gradient and url() bitmaps are.
+                // painted: the linear, repeating-linear gradients and url()
+                // bitmaps are.
                 style.has_background_image = true;
                 style.background_gradient.reset();
                 style.background_image_url.clear();
@@ -3526,6 +3796,40 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_repeat = BackgroundRepeat::Repeat;
         } else if (val_lower != "inherit" && parse_background_repeat(val_lower, repeat)) {
             style.background_repeat = repeat;
+        }
+    } else if (prop == "background-origin") {
+        // The same list grammar as background-clip, and the same refusal of `inherit`.
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_origin_layers = {BackgroundOrigin::PaddingBox};
+        } else if (val_lower != "inherit") {
+            std::vector<BackgroundOrigin> layers;
+            bool valid = true;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                if (item == "border-box") layers.push_back(BackgroundOrigin::BorderBox);
+                else if (item == "padding-box") layers.push_back(BackgroundOrigin::PaddingBox);
+                else if (item == "content-box") layers.push_back(BackgroundOrigin::ContentBox);
+                else { valid = false; break; }
+            }
+            if (valid && !layers.empty()) style.background_origin_layers = std::move(layers);
+        }
+    } else if (prop == "background-clip") {
+        // Not inherited, so `inherit` is refused like the other background longhands.
+        // A list is one entry per layer; any entry it cannot read drops the whole
+        // declaration, as an invalid value does.
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_clip_layers = {BackgroundClip::BorderBox};
+        } else if (val_lower != "inherit") {
+            std::vector<BackgroundClip> layers;
+            bool valid = true;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                const std::string& word = item;
+                if (word == "border-box") layers.push_back(BackgroundClip::BorderBox);
+                else if (word == "padding-box") layers.push_back(BackgroundClip::PaddingBox);
+                else if (word == "content-box") layers.push_back(BackgroundClip::ContentBox);
+                else if (word == "text") layers.push_back(BackgroundClip::Text);
+                else { valid = false; break; }
+            }
+            if (valid && !layers.empty()) style.background_clip_layers = std::move(layers);
         }
     } else if (prop == "background-position") {
         BackgroundComponent x{}, y{};
@@ -3549,22 +3853,30 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "width" || prop == "height" || prop == "min-width" ||
                prop == "max-width" || prop == "min-height" || prop == "max-height") {
         // A percentage is recorded as a percentage and left "auto" in pixels;
-        // layout resolves it against the containing block.
-        const bool pct = is_percentage_value(val);
-        const float length = parse_length(val, -1.0f);
+        // layout resolves it against the containing block. A `calc()` that
+        // kept its percentage records both halves and layout adds them.
         float* pixels = &style.width;
         float* percent = &style.width_percent;
-        if (prop == "height") { pixels = &style.height; percent = &style.height_percent; }
-        else if (prop == "min-width") { pixels = &style.min_width; percent = &style.min_width_percent; }
-        else if (prop == "max-width") { pixels = &style.max_width; percent = &style.max_width_percent; }
-        else if (prop == "min-height") { pixels = &style.min_height; percent = &style.min_height_percent; }
-        else if (prop == "max-height") { pixels = &style.max_height; percent = &style.max_height_percent; }
-        if (pct) {
-            *percent = length;
+        float* calc_static = &style.calc_parts.width;
+        if (prop == "height") { pixels = &style.height; percent = &style.height_percent; calc_static = &style.calc_parts.height; }
+        else if (prop == "min-width") { pixels = &style.min_width; percent = &style.min_width_percent; calc_static = &style.calc_parts.min_width; }
+        else if (prop == "max-width") { pixels = &style.max_width; percent = &style.max_width_percent; calc_static = &style.calc_parts.max_width; }
+        else if (prop == "min-height") { pixels = &style.min_height; percent = &style.min_height_percent; calc_static = &style.calc_parts.min_height; }
+        else if (prop == "max-height") { pixels = &style.max_height; percent = &style.max_height_percent; calc_static = &style.calc_parts.max_height; }
+        if (deferred) {
             *pixels = -1.0f;
+            *percent = deferred_percent;
+            *calc_static = deferred_pixels;
         } else {
-            *pixels = length;
-            *percent = -1.0f;
+            const bool pct = is_percentage_value(val);
+            const float length = parse_length(val, -1.0f);
+            if (pct) {
+                *percent = length;
+                *pixels = -1.0f;
+            } else {
+                *pixels = length;
+                *percent = -1.0f;
+            }
         }
         // `width: fit-content` is a width the cascade cannot compute on its own;
         // record the keyword (CSS Sizing 3 §5.1) and let layout measure it.
@@ -3579,17 +3891,26 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val == "absolute") style.position = Position::Absolute;
         else if (val == "fixed") style.position = Position::Fixed;
     } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left") {
-        auto inset = [&](float& px, float& percent, bool& set) {
+        auto inset = [&](float& px, float& percent, bool& set, float& calc_static) {
+            set = val != "auto";
+            if (deferred) {
+                // `top: calc(10% + 4px)`: the 4px is known here, the tenth is
+                // of a containing block this does not have, and
+                // `used_insets` adds the two where the box is placed.
+                px = 0.0f;
+                percent = deferred_percent;
+                calc_static = deferred_pixels;
+                return;
+            }
             const float number = parse_length(val, 0.0f);
             const bool pct = is_percentage_value(val);
             px = pct ? 0.0f : number;
             percent = pct ? number : 0.0f;
-            set = val != "auto";
         };
-        if (prop == "top") inset(style.top, style.inset_percent.top, style.has_top);
-        else if (prop == "right") inset(style.right, style.inset_percent.right, style.has_right);
-        else if (prop == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom);
-        else inset(style.left, style.inset_percent.left, style.has_left);
+        if (prop == "top") inset(style.top, style.inset_percent.top, style.has_top, style.calc_parts.inset.top);
+        else if (prop == "right") inset(style.right, style.inset_percent.right, style.has_right, style.calc_parts.inset.right);
+        else if (prop == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom, style.calc_parts.inset.bottom);
+        else inset(style.left, style.inset_percent.left, style.has_left, style.calc_parts.inset.left);
     } else if (prop == "z-index") {
         try {
             style.z_index = std::stoi(val);
@@ -3617,13 +3938,18 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         bool* is_auto = nullptr;
         float* pixels = nullptr;
         float* percent = nullptr;
-        if (prop == "margin-top") { is_auto = &style.margin_top_auto; pixels = &style.margin.top; percent = &style.margin_percent.top; }
-        else if (prop == "margin-right") { is_auto = &style.margin_right_auto; pixels = &style.margin.right; percent = &style.margin_percent.right; }
-        else if (prop == "margin-bottom") { is_auto = &style.margin_bottom_auto; pixels = &style.margin.bottom; percent = &style.margin_percent.bottom; }
-        else { is_auto = &style.margin_left_auto; pixels = &style.margin.left; percent = &style.margin_percent.left; }
+        float* calc_static = nullptr;
+        if (prop == "margin-top") { is_auto = &style.margin_top_auto; pixels = &style.margin.top; percent = &style.margin_percent.top; calc_static = &style.calc_parts.margin.top; }
+        else if (prop == "margin-right") { is_auto = &style.margin_right_auto; pixels = &style.margin.right; percent = &style.margin_percent.right; calc_static = &style.calc_parts.margin.right; }
+        else if (prop == "margin-bottom") { is_auto = &style.margin_bottom_auto; pixels = &style.margin.bottom; percent = &style.margin_percent.bottom; calc_static = &style.calc_parts.margin.bottom; }
+        else { is_auto = &style.margin_left_auto; pixels = &style.margin.left; percent = &style.margin_percent.left; calc_static = &style.calc_parts.margin.left; }
 
         if (val == "auto") {
             *is_auto = true;
+        } else if (deferred) {
+            *percent = deferred_percent;   // the share is layout's
+            *pixels = 0.0f;
+            *calc_static = deferred_pixels;
         } else if (is_percentage_value(val)) {
             *percent = parse_length(val, 0.0f);   // resolved by layout
             *pixels = 0.0f;
@@ -3637,12 +3963,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                prop == "padding-bottom" || prop == "padding-left") {
         float* pixels = nullptr;
         float* percent = nullptr;
-        if (prop == "padding-top") { pixels = &style.padding.top; percent = &style.padding_percent.top; }
-        else if (prop == "padding-right") { pixels = &style.padding.right; percent = &style.padding_percent.right; }
-        else if (prop == "padding-bottom") { pixels = &style.padding.bottom; percent = &style.padding_percent.bottom; }
-        else { pixels = &style.padding.left; percent = &style.padding_percent.left; }
+        float* calc_static = nullptr;
+        if (prop == "padding-top") { pixels = &style.padding.top; percent = &style.padding_percent.top; calc_static = &style.calc_parts.padding.top; }
+        else if (prop == "padding-right") { pixels = &style.padding.right; percent = &style.padding_percent.right; calc_static = &style.calc_parts.padding.right; }
+        else if (prop == "padding-bottom") { pixels = &style.padding.bottom; percent = &style.padding_percent.bottom; calc_static = &style.calc_parts.padding.bottom; }
+        else { pixels = &style.padding.left; percent = &style.padding_percent.left; calc_static = &style.calc_parts.padding.left; }
 
-        if (is_percentage_value(val)) {
+        if (deferred) {
+            *percent = deferred_percent;   // the share is layout's
+            *pixels = 0.0f;
+            *calc_static = deferred_pixels;
+        } else if (is_percentage_value(val)) {
             *percent = parse_length(val, 0.0f);   // resolved by layout
             *pixels = 0.0f;
         } else {
@@ -4185,34 +4516,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         parse_grid_template_areas(val, style.grid_named_areas);
     } else if (prop == "grid-column" || prop == "grid-row" || prop == "grid-column-start" ||
                prop == "grid-column-end" || prop == "grid-row-start" || prop == "grid-row-end") {
-        // Placement along one axis. A line is a positive integer or `auto`.
-        // `span N` on the end side is start + N, which the layout reads as N
-        // tracks; a span with no start line to count from is left as auto, as
-        // before. Named lines are not handled here.
+        // Placement along one axis. A side is a positive integer line, `auto`,
+        // or `span N`, which takes N tracks counted from the other side. A
+        // span is kept as its own count, so the order of the longhands does not
+        // matter. Named lines are not handled here.
         const bool column = prop.find("column") != std::string::npos;
         const bool shorthand = prop == "grid-column" || prop == "grid-row";
         const bool end_side = prop.size() > 4 && prop.compare(prop.size() - 4, 4, "-end") == 0;
         int& start = column ? style.grid_column_start : style.grid_row_start;
         int& end = column ? style.grid_column_end : style.grid_row_end;
-        // Returns 1 for an integer line, 2 for `auto`, 3 for `span N`, 0 otherwise.
-        auto read = [](std::string text, int& n) -> int {
-            css_trim(text);
-            if (text == "auto") { n = 0; return 2; }
-            if (text.compare(0, 4, "span") == 0) {
-                std::istringstream in(text.substr(4));
-                int count = 0;
-                std::string rest;
-                if ((in >> count) && count >= 1 && !(in >> rest)) { n = count; return 3; }
-                return 0;
-            }
-            try {
-                size_t used = 0;
-                n = std::stoi(text, &used);
-                return (used == text.size() && n > 0) ? 1 : 0;
-            } catch (...) {
-                return 0;
-            }
-        };
+        int& start_span = column ? style.grid_column_start_span : style.grid_row_start_span;
+        int& end_span = column ? style.grid_column_end_span : style.grid_row_end_span;
         std::vector<std::string> parts;
         if (shorthand) {
             std::stringstream ss(val);
@@ -4221,38 +4535,44 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else {
             parts.push_back(val);
         }
-        int n = 0;
-        if (shorthand && parts.size() >= 2) {
-            if (int kind = read(parts[0], n); kind == 1 || kind == 2) start = n;
-            int kind = read(parts[1], n);
-            if (kind == 3) end = start > 0 ? start + n : 0;
-            else if (kind == 1 || kind == 2) end = n;
-        } else if (end_side) {
-            int kind = read(parts[0], n);
-            if (kind == 3) end = start > 0 ? start + n : 0;
-            else if (kind == 1 || kind == 2) end = n;
-        } else {
-            // A start longhand, or a lone shorthand value: a line sets the start,
-            // and the end is reset so the single line is one track.
-            int kind = read(parts[0], n);
-            if (kind == 1 || kind == 2) {
-                start = n;
-                if (shorthand) end = 0;
+        int line = 0;
+        int count = 0;
+        if (shorthand && parts.size() == 2) {
+            int s_line = 0, s_count = 0, e_line = 0, e_count = 0;
+            if (parse_grid_side(parts[0], s_line, s_count) && parse_grid_side(parts[1], e_line, e_count)) {
+                start = s_line; start_span = s_count;
+                end = e_line; end_span = e_count;
             }
+        } else if (shorthand && parts.size() == 1) {
+            // A lone value sets the start, and the end is auto.
+            int s_line = 0, s_count = 0;
+            if (parse_grid_side(parts[0], s_line, s_count)) {
+                start = s_line; start_span = s_count;
+                end = 0; end_span = 0;
+            }
+        } else if (!shorthand && parse_grid_side(parts[0], line, count)) {
+            if (end_side) { end = line; end_span = count; }
+            else { start = line; start_span = count; }
         }
     } else if (prop == "grid-area") {
         if (val.find('/') != std::string::npos) {
+            // row-start / column-start / row-end / column-end; a side left out is auto.
             std::stringstream ss(val);
             std::string part;
-            std::vector<int> lines;
-            while (std::getline(ss, part, '/')) {
-                css_trim(part);
-                try { lines.push_back(std::stoi(part)); } catch (...) { lines.push_back(0); }
+            std::vector<std::string> sides;
+            while (std::getline(ss, part, '/')) sides.push_back(part);
+            if (sides.size() <= 4) {
+                int v[4] = {0, 0, 0, 0};
+                int c[4] = {0, 0, 0, 0};
+                bool ok = true;
+                for (size_t k = 0; k < sides.size() && ok; ++k) ok = parse_grid_side(sides[k], v[k], c[k]);
+                if (ok) {
+                    style.grid_row_start = v[0];        style.grid_row_start_span = c[0];
+                    style.grid_column_start = v[1];     style.grid_column_start_span = c[1];
+                    style.grid_row_end = v[2];          style.grid_row_end_span = c[2];
+                    style.grid_column_end = v[3];       style.grid_column_end_span = c[3];
+                }
             }
-            if (lines.size() >= 1) style.grid_row_start = lines[0];
-            if (lines.size() >= 2) style.grid_column_start = lines[1];
-            if (lines.size() >= 3) style.grid_row_end = lines[2];
-            if (lines.size() >= 4) style.grid_column_end = lines[3];
         } else {
             style.grid_area_name = val;
         }
@@ -4757,7 +5077,49 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // by the rules that name this pseudo-element.
     style.display = Display::Inline;
     style.content.clear();
+    return cascade_pseudo_element(element, which, std::move(style), /*with_user_agent_sheet=*/false);
+}
 
+ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& element) const {
+    // CSS Positioned Layout 4 §7.2: "Each element rendered in the top layer
+    // has a ::backdrop pseudo-element, for which it is the originating
+    // element"; the Fullscreen Standard's definition, which Positioned Layout
+    // 4 carries, says it "does not inherit from any element and is not
+    // inherited from". So the style starts at the initial value of every
+    // property, `inherit` has no parent to ask, and the UA sheet's own
+    // `::backdrop` rules take part beside the author's.
+    ComputedStyle style;
+    if (!element) return style;
+    const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    const float saved_em_base = m_em_base;
+    m_inherit_parent = nullptr;
+    m_em_base = style.font_size;
+    struct Restore {
+        const StyleResolver* self;
+        const ComputedStyle* saved_parent;
+        float saved_em;
+        ~Restore() { self->m_inherit_parent = saved_parent; self->m_em_base = saved_em; }
+    } restore{this, saved_inherit_parent, saved_em_base};
+    // The UA sheet's `::backdrop` rules are for the element that is in the
+    // top layer: the document's modal dialog, the only top layer this engine
+    // has. No other element has a backdrop, and `getComputedStyle` answers
+    // for one as it answers here (its UA declarations are added for the
+    // modal element alone).
+    const auto document = element->owner_document();
+    const bool in_top_layer = document && document->modal_dialog().get() == element.get();
+    return cascade_pseudo_element(element, /*which=*/3, std::move(style), /*with_user_agent_sheet=*/in_top_layer);
+}
+
+// The cascade of one pseudo-element, `which` being 1 `::before`, 2 `::after`
+// or 3 `::backdrop`: the rules that name it and match its originating
+// element, in cascade order, applied to `style`.
+//
+// Tiers: 0 UA normal, 1 layered author normal, 2 unlayered author normal,
+// 4 unlayered author `!important`, 5 layered author `!important`, 6 UA
+// `!important` -- the order of CSS Cascade 5 §6.1 with no user sheet, where
+// the UA sheet is asked only for `::backdrop`.
+ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Element>& element, int which,
+                                                    ComputedStyle style, bool with_user_agent_sheet) const {
     struct Matched {
         int tier;
         int layer_key;
@@ -4767,8 +5129,38 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     };
     std::vector<Matched> matched;
     int order = 0;
-    auto take = [&](const StyleSheet& sheet, int rank) {
-        (void)rank;
+    // The specificity of `sel` for this element. One whose specificity is not
+    // fixed -- Selectors 4 §17: `:is()` has that of the most specific argument
+    // that matches, `:not()` and `:has()` that of their most specific
+    // argument, matched or not -- has each of those pseudo-classes asked of
+    // its argument list here, as `match_selector_impl` asks for the element's
+    // own rules. `::before` and `::after` keep the parser's static count,
+    // which is what their cascade has always used and is not this phase's to
+    // change (docs/tasks/776-is-and-not-in-generated-content-rules-count-as-one-class.md).
+    auto specificity_of = [&](const Selector& sel) {
+        if (which != 3 || !sel.any_dynamic_specificity) return sel.specificity();
+        Specificity total;
+        for (const auto& part : sel.parts) {
+            Specificity s = part.specificity();
+            for (const auto& pc : part.pseudo_classes) {
+                // `:where()` adds nothing, and the static count already says so.
+                if (!pc.compiled_arg || pc.name == "where") continue;
+                const long packed = (pc.name == "not" || pc.name == "has")
+                                        ? pc.compiled_arg->most_specific()
+                                        : pc.compiled_arg->matching_specificity(*element);
+                if (packed < 0) continue;
+                --s.classes;  // the class the static count gave the pseudo-class
+                s.ids += static_cast<int>(packed / 1000000L);
+                s.classes += static_cast<int>((packed / 1000L) % 1000L);
+                s.tags += static_cast<int>(packed % 1000L);
+            }
+            total.ids += s.ids;
+            total.classes += s.classes;
+            total.tags += s.tags;
+        }
+        return total;
+    };
+    auto take = [&](const StyleSheet& sheet, bool user_agent) {
         for (const auto& rule : sheet.rules) {
             bool media_matches = true;
             for (const auto& mq : rule.media_queries) {
@@ -4783,18 +5175,21 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
                 const int lrank = layer_rank(rule.layer_name);
                 for (const auto& decl : rule.declarations) {
                     int tier = 2, lkey = 0;
-                    if (!decl.important) {
+                    if (user_agent) {
+                        tier = decl.important ? 6 : 0;
+                    } else if (!decl.important) {
                         tier = (lrank >= 0) ? 1 : 2;
                         lkey = (lrank >= 0) ? lrank : 0;
                     } else {
                         tier = (lrank < 0) ? 4 : 5;
                         lkey = (lrank < 0) ? 0 : -lrank;
                     }
-                    matched.push_back({tier, lkey, sel.cached_specificity, order++, &decl});
+                    matched.push_back({tier, lkey, specificity_of(sel), order++, &decl});
                 }
             }
         }
     };
+    if (with_user_agent_sheet) take(m_ua_sheet, true);
     ShadowRoot* shadow_scope = nullptr;
     auto curr_p = element->parent();
     while (curr_p) {
@@ -4805,9 +5200,9 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
         curr_p = curr_p->parent();
     }
     if (shadow_scope) {
-        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, 0);
+        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, false);
     } else {
-        for (const auto& sheet : m_author_sheets) take(sheet, 0);
+        for (const auto& sheet : m_author_sheets) take(sheet, false);
     }
 
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {

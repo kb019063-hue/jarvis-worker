@@ -805,6 +805,7 @@ constexpr uint32_t kTagThaa = ot_tag('t', 'h', 'a', 'a');
 constexpr uint32_t kTagNko  = ot_tag('n', 'k', 'o', ' ');
 constexpr uint32_t kTagCyrl = ot_tag('c', 'y', 'r', 'l');
 constexpr uint32_t kTagGrek = ot_tag('g', 'r', 'e', 'k');
+constexpr uint32_t kTagCopt = ot_tag('c', 'o', 'p', 't');
 constexpr uint32_t kTagArmn = ot_tag('a', 'r', 'm', 'n');
 constexpr uint32_t kTagGeor = ot_tag('g', 'e', 'o', 'r');
 constexpr uint32_t kTagKana = ot_tag('k', 'a', 'n', 'a');
@@ -1160,7 +1161,30 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x2D00u && cp <= 0x2D2Fu)) {
         return kTagGeor;
     }
-    if ((cp >= 0x0370u && cp <= 0x03FFu) || (cp >= 0x1F00u && cp <= 0x1FFFu)) return kTagGrek;
+    // Unicode 17 Script=Coptic spans its own block and the older letters in
+    // the Greek block. Keep a separate script identity from Greek.
+    if ((cp >= 0x03E2u && cp <= 0x03EFu) || (cp >= 0x2C80u && cp <= 0x2CF3u) ||
+        (cp >= 0x2CF9u && cp <= 0x2CFFu)) return kTagCopt;
+    // Exact Unicode 17 Script=Greek: block membership alone includes
+    // Common punctuation and unassigned holes. Leave those contextual, and
+    // keep Inherited handling above. Phonetic/ancient extensions follow.
+    if ((cp >= 0x0370u && cp <= 0x0373u) || (cp >= 0x0375u && cp <= 0x0377u) ||
+        (cp >= 0x037Au && cp <= 0x037Du) || cp == 0x037Fu || cp == 0x0384u ||
+        cp == 0x0386u || (cp >= 0x0388u && cp <= 0x038Au) || cp == 0x038Cu ||
+        (cp >= 0x038Eu && cp <= 0x03A1u) || (cp >= 0x03A3u && cp <= 0x03E1u) ||
+        (cp >= 0x03F0u && cp <= 0x03FFu) ||
+        (cp >= 0x1F00u && cp <= 0x1F15u) || (cp >= 0x1F18u && cp <= 0x1F1Du) ||
+        (cp >= 0x1F20u && cp <= 0x1F45u) || (cp >= 0x1F48u && cp <= 0x1F4Du) ||
+        (cp >= 0x1F50u && cp <= 0x1F57u) || cp == 0x1F59u || cp == 0x1F5Bu ||
+        cp == 0x1F5Du || (cp >= 0x1F5Fu && cp <= 0x1F7Du) ||
+        (cp >= 0x1F80u && cp <= 0x1FB4u) || (cp >= 0x1FB6u && cp <= 0x1FC4u) ||
+        (cp >= 0x1FC6u && cp <= 0x1FD3u) || (cp >= 0x1FD6u && cp <= 0x1FDBu) ||
+        (cp >= 0x1FDDu && cp <= 0x1FEFu) || (cp >= 0x1FF2u && cp <= 0x1FF4u) ||
+        (cp >= 0x1FF6u && cp <= 0x1FFEu) ||
+        (cp >= 0x1D26u && cp <= 0x1D2Au) || (cp >= 0x1D5Du && cp <= 0x1D61u) ||
+        (cp >= 0x1D66u && cp <= 0x1D6Au) || cp == 0x1DBFu ||
+        cp == 0x2126u || cp == 0xAB65u || (cp >= 0x10140u && cp <= 0x1018Eu) ||
+        cp == 0x101A0u || (cp >= 0x1D200u && cp <= 0x1D245u)) return kTagGrek;
     if ((cp >= 0x3040u && cp <= 0x30FFu) || (cp >= 0x31F0u && cp <= 0x31FFu) ||
         (cp >= 0xFF66u && cp <= 0xFF9Fu)) {
         return kTagKana;
@@ -1176,7 +1200,11 @@ uint32_t classify_codepoint_script(uint32_t cp) {
     }
     if (cp >= 0x0E00u && cp <= 0x0E7Fu) return kTagThai;
     if (cp >= 0x0E80u && cp <= 0x0EFFu) return kTagLao;
-    if (cp >= 0x0900u && cp <= 0x097Fu) return kTagDev2;
+    // Unicode 17 Script=Devanagari also spans both extension blocks.
+    // Keep Inherited signs above contextual; these ranges are strong script.
+    if ((cp >= 0x0900u && cp <= 0x097Fu) ||
+        (cp >= 0xA8E0u && cp <= 0xA8FFu) ||
+        (cp >= 0x11B00u && cp <= 0x11B09u)) return kTagDev2;
     if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
         cp == 0x00AAu || cp == 0x00BAu ||
         (cp >= 0x00C0u && cp <= 0x00D6u) || (cp >= 0x00D8u && cp <= 0x00F6u) ||
@@ -5686,6 +5714,17 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cp, [](const CccRange& range, uint32_t c) { return range.hi < c; });
         return r != kCccRanges + kCccRangesCount && r->lo <= cp ? r->ccc : 0;
     };
+    // The shared continuation table is Mn/Mc/Me plus the listed non-mark
+    // grapheme components. CCC is an ordering property, not a mark test:
+    // ordinary spacing/enclosing marks often have CCC zero. Keep selectors,
+    // joiners, default ignorables and emoji/modifier components out of this
+    // bounded matching slice; the boundary check still rejects their prefix.
+    const auto matching_mark = [](uint32_t cp) {
+        return is_grapheme_continuation(cp) && !is_default_ignorable(cp) &&
+               !is_variation_selector(cp) && !is_join_control(cp) &&
+               !(cp >= 0xFF9Eu && cp <= 0xFF9Fu) &&
+               !(cp >= 0x1F3FBu && cp <= 0x1F3FFu);
+    };
     const auto canonical_cluster = [&ccc](std::span<const uint32_t> cluster) -> uint32_t {
         using namespace unicode::tables;
         const auto compose = [](uint32_t a, uint32_t b) -> uint32_t {
@@ -5730,7 +5769,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             result = compose(result, nfd[i]);
             // We only need a SINGLE NFC scalar. Any uncomposed component
             // would remain in the output, so fail rather than returning a
-            // composed prefix. Hangul + a nonzero-CCC mark cannot be single.
+            // composed prefix. Hangul + an ordinary combining mark cannot be single.
             if (!result) return 0;
         }
         return result;
@@ -5747,16 +5786,16 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         if (k < combining_cluster_end) {
             face = cur_face;
             shear = cur_shear;
-        } else if (k + 1 < cps.size() && ccc(cps[k + 1]) != 0 &&
+        } else if (k + 1 < cps.size() && matching_mark(cps[k + 1]) &&
                    cp >= 0x20u && !is_default_ignorable(cp) && !is_grapheme_continuation(cp) &&
                    ccc(cp) == 0 && (k == 0 || !is_join_control(cps[k - 1]))) {
             // This is not general UAX #29 segmentation: accept only a starter
-            // followed by 1..31 nonzero-CCC marks of the same itemized script.
+            // followed by 1..31 ordinary marks of the same itemized script.
             // Look one past the bound so an overlong unit cannot match a prefix.
             constexpr std::size_t max_cluster_scalars = 32u;
             std::size_t end = k + 1u;
             bool same_script = true;
-            while (end < cps.size() && end - k <= max_cluster_scalars && ccc(cps[end]) != 0) {
+            while (end < cps.size() && end - k <= max_cluster_scalars && matching_mark(cps[end])) {
                 same_script = same_script && scripts[end] == sc;
                 ++end;
             }

@@ -5,6 +5,9 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsLexer.hpp"
 #include "litebird/js/JsOps.hpp"
+#include "litebird/js/JsParser.hpp"
+#include "litebird/js/Promise.hpp"
+#include "litebird/net/DataUrl.hpp"
 #include "litebird/net/Fetch.hpp"
 #include "litebird/net/ResourceLoader.hpp"
 #include "litebird/net/UrlParser.hpp"
@@ -18,6 +21,7 @@
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace litebird {
@@ -117,15 +121,21 @@ void attach_event_methods(JsValue& event,
     event.set_property("cancelable", JsValue::make_boolean(cancelable));
     event.set_property("defaultPrevented", JsValue::make_boolean(false));
 
-    JsValue ev_ref = event;
-    event.set_property("preventDefault", JsValue::make_native_function(
-        [control, cancelable, ev_ref](const std::vector<JsValue>&) mutable {
+    // The event travels through the payload, never through the lambda: a
+    // JsValue inside the std::function is a handle the collector cannot
+    // count, so the event — and through its target the worker instance, its
+    // onmessage closure, and the whole page realm — would be rooted for ever.
+    JsValue prevent_default = JsValue::make_native_function(
+        [control, cancelable](const std::vector<JsValue>&) {
             if (cancelable) {
                 control->default_prevented = true;
+                JsValue ev_ref = JsValue::current_captured()[0];
                 ev_ref.set_property("defaultPrevented", JsValue::make_boolean(true));
             }
             return JsValue::make_undefined();
-        }));
+        });
+    prevent_default.set_payload_captured({event});
+    event.set_property("preventDefault", prevent_default);
     event.set_property("stopPropagation", JsValue::make_native_function(
         [control](const std::vector<JsValue>&) {
             control->stopped = true;
@@ -206,7 +216,7 @@ std::optional<std::string> load_worker_script(
         return std::nullopt;
     }
 
-    return resp.body;
+    return mode == RequestMode::Cors ? utf8_decode(resp.body) : resp.body;
 }
 
 // ---------------------------------------------------------------------------
@@ -223,9 +233,8 @@ std::optional<std::string> load_worker_script(
 //
 // Supported forms are side-effect imports, default/named/namespace imports,
 // `export` declarations, `export default`, local named export lists, named
-// re-exports, namespace re-exports, and `import.meta`. Static graphs are linked
-// before evaluation so cyclic imports see the same live bindings as acyclic
-// ones; dynamic import() and top-level await remain unsupported.
+// re-exports, namespace re-exports, `import.meta`, and dynamic `import()`;
+// top-level await remains unsupported.
 
 struct ModuleImportBinding {
     /// The exported name for an ordinary import. Empty for a namespace import.
@@ -550,8 +559,50 @@ std::size_t parse_module_export(const std::vector<JsToken>& tokens,
 
     if (tokens[pos].type == JsTokenType::Default) {
         const JsToken& default_token = tokens[pos++];
+        // ECMA-262 §16.2.3.7 Table 44: `export default HoistableDeclaration`
+        // and `export default ClassDeclaration` bind their local declaration
+        // name in module scope (or hoist/declare a synthetic default binding
+        // when anonymous) without requiring a trailing semicolon after `}`.
+        if (pos < tokens.size()) {
+            std::size_t after_fn = pos;
+            if (module_contextual(tokens[pos], "async") && pos + 1 < tokens.size() &&
+                !tokens[pos + 1].newline_before && tokens[pos + 1].type == JsTokenType::Function) {
+                after_fn = pos + 2;
+            } else if (tokens[pos].type == JsTokenType::Function) {
+                after_fn = pos + 1;
+            }
+            if (after_fn != pos) {
+                if (after_fn < tokens.size() && tokens[after_fn].type == JsTokenType::Star) ++after_fn;
+                if (after_fn < tokens.size() && module_binding_token(tokens[after_fn])) {
+                    const std::string fn_name = module_token_name(tokens[after_fn]);
+                    module_add_export(transform, default_token, "default", fn_name);
+                    edits.push_back({export_token.start, default_token.end, {}});
+                    return after_fn;
+                }
+                const std::string local_name = module_fresh_identifier(source, name_serial, "default");
+                module_add_export(transform, default_token, "default", local_name);
+                const std::string fn_head(
+                    source.substr(tokens[pos].start, tokens[after_fn - 1].end - tokens[pos].start));
+                edits.push_back({export_token.start, tokens[after_fn - 1].end, fn_head + " " + local_name});
+                return after_fn;
+            }
+            if (tokens[pos].type == JsTokenType::Class) {
+                const std::size_t after_cls = pos + 1;
+                if (after_cls < tokens.size() && tokens[after_cls].type != JsTokenType::Extends &&
+                    module_binding_token(tokens[after_cls])) {
+                    const std::string cls_name = module_token_name(tokens[after_cls]);
+                    module_add_export(transform, default_token, "default", cls_name);
+                    edits.push_back({export_token.start, default_token.end, {}});
+                    return after_cls;
+                }
+                const std::string local_name = module_fresh_identifier(source, name_serial, "default");
+                module_add_export(transform, default_token, "default", local_name);
+                edits.push_back({export_token.start, tokens[pos].end, "class " + local_name});
+                return after_cls;
+            }
+        }
         const std::string local_name = module_fresh_identifier(source, name_serial, "default");
-            module_add_export(transform, default_token, "default", local_name);
+        module_add_export(transform, default_token, "default", local_name);
         edits.push_back({export_token.start, default_token.end, "const " + local_name + " ="});
         // Resume at the token after `export`, not after `default`: a default
         // object/class/function can begin with a delimiter that the outer
@@ -739,9 +790,12 @@ ModuleTransform transform_module_source(const std::string& source, std::size_t& 
             continue;
         }
         if (paren == 0 && bracket == 0 && brace == 0 && !keyword_property && token.type == JsTokenType::Import &&
-            (i + 1 >= tokens.size() || tokens[i + 1].type == JsTokenType::OpenParen ||
-             tokens[i + 1].type == JsTokenType::Dot)) {
-            module_syntax_error(token, "dynamic import() is not supported");
+            i + 1 < tokens.size() && tokens[i + 1].type == JsTokenType::OpenParen) {
+            continue;
+        }
+        if (paren == 0 && bracket == 0 && brace == 0 && !keyword_property && token.type == JsTokenType::Import &&
+            (i + 1 >= tokens.size() || tokens[i + 1].type == JsTokenType::Dot)) {
+            module_syntax_error(token, "unexpected import");
         }
         if (paren == 0 && bracket == 0 && brace == 0 && !keyword_property && token.type == JsTokenType::Import) {
             const std::size_t end = parse_module_import(tokens, i, transform);
@@ -782,25 +836,168 @@ ModuleTransform transform_module_source(const std::string& source, std::size_t& 
     return transform;
 }
 
-class WorkerModuleLoader {
-public:
-    WorkerModuleLoader(JsInterpreter& interpreter, ResourceRequestContext context)
-        : m_interpreter(interpreter), m_context(std::move(context)) {}
+// HTML §8.1.3.8.1 "resolve a module specifier": a valid absolute URL, or a
+// relative URL string starting with `/`, `./`, or `../` resolved against
+// `base_url`. Bare specifiers (`"pkg"`) fail without an import map.
+bool resolve_module_specifier(std::string_view specifier,
+                              std::string_view base_url,
+                              std::string& resolved_out) {
+    Url parsed;
+    if (Url::parse(specifier, nullptr, parsed)) {
+        resolved_out = parsed.href();
+        return true;
+    }
+    const bool valid_relative =
+        (!specifier.empty() && specifier[0] == '/') ||
+        (specifier.size() >= 2 && specifier[0] == '.' && specifier[1] == '/') ||
+        (specifier.size() >= 3 && specifier[0] == '.' && specifier[1] == '.' && specifier[2] == '/');
+    if (!valid_relative) return false;
 
-    void evaluate_entry(const std::string& source, const std::string& resolved_url) {
+    Url base;
+    if (base_url.empty() || !Url::parse(base_url, nullptr, base)) return false;
+    Url resolved;
+    if (!Url::parse(specifier, &base, resolved)) return false;
+    resolved_out = resolved.href();
+    return true;
+}
+
+class ModuleGraphEngine {
+public:
+    explicit ModuleGraphEngine(JsInterpreter& interpreter)
+        : m_interpreter(interpreter), m_heap(&Heap::default_heap()) {
+        m_heap->add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            for (auto& [key, record] : m_records) {
+                (void)key;
+                if (!record) continue;
+                roots.push_back(&record->imports);
+                roots.push_back(&record->own_exports);
+                roots.push_back(&record->exports);
+                roots.push_back(&record->execution);
+                roots.push_back(&record->error_value);
+            }
+        });
+    }
+
+    ~ModuleGraphEngine() {
+        if (m_heap) {
+            m_heap->remove_root_provider(this);
+        }
+    }
+
+    ModuleEvalResult evaluate_external(const std::string& raw_url,
+                                       const ResourceRequestContext& context) {
+        if (raw_url.empty()) {
+            return ModuleEvalResult{ModuleEvalStatus::FetchFailed, JsValue::make_undefined(),
+                                    "Empty module script URL"};
+        }
+        Url resolved;
+        Url base;
+        const bool has_base = !context.base_url.empty() && Url::parse(context.base_url, nullptr, base);
+        if (!Url::parse(raw_url, has_base ? &base : nullptr, resolved)) {
+            return ModuleEvalResult{ModuleEvalStatus::FetchFailed, JsValue::make_undefined(),
+                                    "Invalid module script URL '" + raw_url + "'"};
+        }
+
+        ResourceRequestContext root_ctx = context;
+        root_ctx.mode = RequestMode::Cors;
+
+        std::vector<std::shared_ptr<ModuleRecord>> batch;
+        std::string fetch_error;
+        auto entry = discover_external(resolved.href(), root_ctx, batch, fetch_error);
+        if (!entry) {
+            discard_batch(batch);
+            return ModuleEvalResult{ModuleEvalStatus::FetchFailed, JsValue::make_undefined(),
+                                    std::move(fetch_error)};
+        }
+        return finish_entry(entry, batch);
+    }
+
+    ModuleEvalResult evaluate_inline(const std::string& source,
+                                     const std::string& base_url,
+                                     const ResourceRequestContext& context) {
+        ResourceRequestContext root_ctx = context;
+        root_ctx.mode = RequestMode::Cors;
+
+        const std::string synthetic_key = "<inline-module:" + std::to_string(++m_inline_serial) + ">";
+        std::vector<std::shared_ptr<ModuleRecord>> batch;
+        std::string fetch_error;
+        auto entry = discover_source(synthetic_key, base_url, source, root_ctx, batch, fetch_error);
+        if (!entry) {
+            discard_batch(batch);
+            m_records.erase(synthetic_key);
+            return ModuleEvalResult{ModuleEvalStatus::FetchFailed, JsValue::make_undefined(),
+                                    std::move(fetch_error)};
+        }
+        return finish_entry(entry, batch);
+    }
+
+    ModuleEvalResult evaluate_prefetched_entry(const std::string& source,
+                                               const std::string& resolved_url,
+                                               const ResourceRequestContext& context) {
+        ResourceRequestContext root_ctx = context;
+        root_ctx.mode = RequestMode::Cors;
+
         const std::string key = resolved_url.empty() ? std::string("<module-worker-entry>") : resolved_url;
-        auto entry = discover_source(key, source);
-        link_graph();
-        instantiate_graph();
-        (void)evaluate_record(entry);
+        std::vector<std::shared_ptr<ModuleRecord>> batch;
+        std::string fetch_error;
+        auto entry = discover_source(key, resolved_url, source, root_ctx, batch, fetch_error);
+        if (!entry) {
+            discard_batch(batch);
+            return ModuleEvalResult{ModuleEvalStatus::FetchFailed, JsValue::make_undefined(),
+                                    std::move(fetch_error)};
+        }
+        return finish_entry(entry, batch);
+    }
+
+    bool is_cached_record(const std::string& resolved_url) const {
+        if (m_records.find(resolved_url) != m_records.end()) return true;
+        auto alias = m_aliases.find(resolved_url);
+        return alias != m_aliases.end() && m_records.find(alias->second) != m_records.end();
+    }
+
+    ModuleEvalResult import_resolved(const std::string& resolved_url,
+                                     const ResourceRequestContext& context) {
+        if (resolved_url.empty()) {
+            return ModuleEvalResult{ModuleEvalStatus::FetchFailed, JsValue::make_undefined(),
+                                    "Empty module script URL"};
+        }
+        ResourceRequestContext root_ctx = context;
+        root_ctx.mode = RequestMode::Cors;
+
+        if (!is_cached_record(resolved_url)) {
+            // Dynamic `import()` retries prior network/HTTP/MIME failures while
+            // keeping cached `[[ParseError]]` and `[[EvaluationError]]` records
+            // in `m_records` permanently settled.
+            m_failed_fetches.clear();
+        }
+
+        std::vector<std::shared_ptr<ModuleRecord>> batch;
+        std::string fetch_error;
+        auto entry = discover_external(resolved_url, root_ctx, batch, fetch_error);
+        if (!entry) {
+            discard_batch(batch);
+            return ModuleEvalResult{ModuleEvalStatus::FetchFailed, JsValue::make_undefined(),
+                                    std::move(fetch_error)};
+        }
+        return finish_entry(entry, batch);
     }
 
 private:
     struct ModuleRecord {
-        enum class State { Discovered, Instantiated, Evaluating, Evaluated, Failed };
+        enum class State {
+            Discovered,
+            Instantiated,
+            Evaluating,
+            Evaluated,
+            ParseFailed,
+            EvaluationFailed
+        };
         State state{State::Discovered};
         std::string key;
+        std::string base_url;
         std::string source;
+        bool include_credentials{false};
+        bool omit_credentials{false};
         ModuleTransform transform;
         // Resolved keys rather than owning record pointers keep cyclic graphs
         // out of a C++ shared_ptr cycle. The module map owns every record.
@@ -810,65 +1007,253 @@ private:
         JsValue own_exports{JsValue::make_undefined()};
         JsValue exports{JsValue::make_undefined()};
         JsValue execution{JsValue::make_undefined()};
+        JsValue error_value{JsValue::make_undefined()};
     };
 
-    std::shared_ptr<ModuleRecord> discover_source(const std::string& key, const std::string& source) {
-        if (auto existing = m_records.find(key); existing != m_records.end()) return existing->second;
-        if (m_records.size() >= kMaxModuleRecords) {
-            js_throw_error(JsErrorKind::RangeError,
-                           "Module worker dependency graph exceeds the 256-module limit.");
+    static void validate_transformed_module(const ModuleTransform& transform) {
+        JsLexer lexer(transform.body);
+        JsParser parser(lexer.tokenize_all(), nullptr, JsParserContext{.strict = true});
+        auto parsed = parser.parse_program();
+
+        std::unordered_set<std::string> local_decls;
+        for (const auto& name : parsed->var_names) local_decls.insert(name);
+        for (const auto& decl : parsed->lexical_decls) local_decls.insert(decl.name);
+        for (const auto* fn_decl : parsed->functions) {
+            if (fn_decl && fn_decl->fn && !fn_decl->fn->name.empty()) {
+                local_decls.insert(fn_decl->fn->name);
+            }
         }
 
-        auto record = std::make_shared<ModuleRecord>();
-        record->key = key;
-        record->source = source;
-        // Install the record before visiting dependencies: encountering it
-        // again is a back-edge in the graph, not a reason to evaluate it yet.
-        m_records.emplace(key, record);
-        try {
-            record->transform = transform_module_source(source, m_name_serial);
-            for (const ModuleDependency& dependency : record->transform.dependencies) {
-                auto target = discover_dependency(dependency.specifier, key);
-                record->dependency_keys[dependency.specifier] = target->key;
+        std::unordered_set<std::string> imported_locals;
+        for (const ModuleDependency& dep : transform.dependencies) {
+            for (const ModuleImportBinding& binding : dep.bindings) {
+                if (local_decls.count(binding.local_name) != 0) {
+                    js_throw_error(JsErrorKind::SyntaxError,
+                                   "Identifier '" + binding.local_name + "' has already been declared");
+                }
+                imported_locals.insert(binding.local_name);
             }
-        } catch (...) {
-            record->state = ModuleRecord::State::Failed;
-            throw;
         }
-        return record;
+
+        for (const ModuleExportBinding& exp : transform.exports) {
+            if (local_decls.count(exp.local_name) == 0 && imported_locals.count(exp.local_name) == 0) {
+                js_throw_error(JsErrorKind::SyntaxError,
+                               "Export '" + exp.local_name + "' is not defined in module");
+            }
+        }
     }
 
-    std::shared_ptr<ModuleRecord> discover_dependency(const std::string& specifier,
-                                                       const std::string& referrer_url) {
-        ResourceRequestContext context = m_context;
-        context.base_url = referrer_url;
-        context.mode = RequestMode::Cors;
-
-        const std::string requested = ResourceLoader::resolve_url(context.base_url, specifier);
-        if (auto existing = m_records.find(requested); existing != m_records.end()) {
-            m_aliases[requested] = requested;
+    std::shared_ptr<ModuleRecord> discover_external(const std::string& requested_url,
+                                                    const ResourceRequestContext& root_ctx,
+                                                    std::vector<std::shared_ptr<ModuleRecord>>& batch,
+                                                    std::string& fetch_error_out) {
+        if (m_failed_fetches.count(requested_url) != 0) {
+            fetch_error_out = "NetworkError: Failed to load module '" + requested_url + "'";
+            return nullptr;
+        }
+        if (auto existing = m_records.find(requested_url); existing != m_records.end()) {
+            m_aliases[requested_url] = requested_url;
             return existing->second;
         }
-        if (auto alias = m_aliases.find(requested); alias != m_aliases.end()) {
+        if (auto alias = m_aliases.find(requested_url); alias != m_aliases.end()) {
             if (auto existing = m_records.find(alias->second); existing != m_records.end()) {
                 return existing->second;
             }
         }
+        if (m_fetch_count >= kMaxModuleRecords) {
+            m_failed_fetches.insert(requested_url);
+            fetch_error_out = "NetworkError: Module graph exceeds the 256-module fetch limit";
+            return nullptr;
+        }
+        ++m_fetch_count;
+
+        ResourceRequestContext req_ctx = root_ctx;
+        req_ctx.base_url = requested_url;
+        req_ctx.mode = RequestMode::Cors;
 
         std::string error;
         std::string loaded_url;
-        auto source = load_worker_script(specifier, context, RequestMode::Cors, error, loaded_url);
+        auto source = load_worker_script(requested_url, req_ctx, RequestMode::Cors, error, loaded_url);
         if (!source) {
-            js_throw_error(JsErrorKind::Error,
-                           "NetworkError: Failed to load module '" + specifier + "': " + error);
+            m_failed_fetches.insert(requested_url);
+            fetch_error_out = "NetworkError: Failed to load module '" + requested_url + "': " + error;
+            return nullptr;
         }
-        if (loaded_url.empty()) loaded_url = requested.empty() ? specifier : requested;
-        m_aliases[requested] = loaded_url;
-        return discover_source(loaded_url, *source);
+        if (loaded_url.empty()) {
+            loaded_url = requested_url;
+        } else if (loaded_url.find('#') == std::string::npos) {
+            // WHATWG Fetch §4.4 step 12: preserve the requested URL's fragment
+            // when the response URL has none so `#a` vs `#b` keep distinct
+            // module-map entries and `import.meta.url` values.
+            if (const auto hash = requested_url.find('#'); hash != std::string::npos) {
+                loaded_url += requested_url.substr(hash);
+            }
+        }
+        m_aliases[requested_url] = loaded_url;
+        if (auto existing = m_records.find(loaded_url); existing != m_records.end()) {
+            return existing->second;
+        }
+        return discover_source(loaded_url, loaded_url, *source, root_ctx, batch, fetch_error_out);
+    }
+
+    std::shared_ptr<ModuleRecord> discover_source(const std::string& key,
+                                                  const std::string& base_url,
+                                                  const std::string& source,
+                                                  const ResourceRequestContext& root_ctx,
+                                                  std::vector<std::shared_ptr<ModuleRecord>>& batch,
+                                                  std::string& fetch_error_out) {
+        if (auto existing = m_records.find(key); existing != m_records.end()) return existing->second;
+        if (m_records.size() >= kMaxModuleRecords) {
+            auto record = std::make_shared<ModuleRecord>();
+            record->key = key;
+            record->base_url = base_url;
+            record->include_credentials = root_ctx.include_credentials;
+            record->omit_credentials = root_ctx.omit_credentials;
+            record->state = ModuleRecord::State::ParseFailed;
+            JsValue thrown;
+            (void)js_capture_throw([] {
+                js_throw_error(JsErrorKind::RangeError,
+                               "Module dependency graph exceeds the 256-module limit.");
+            }, thrown);
+            record->error_value = thrown;
+            m_records.emplace(key, record);
+            return record;
+        }
+
+        auto record = std::make_shared<ModuleRecord>();
+        record->key = key;
+        record->base_url = base_url;
+        record->source = source;
+        record->include_credentials = root_ctx.include_credentials;
+        record->omit_credentials = root_ctx.omit_credentials;
+        // Install the record before visiting dependencies: encountering it
+        // again is a back-edge in the graph, not a reason to evaluate it yet.
+        m_records.emplace(key, record);
+
+        JsValue parse_thrown;
+        const bool parsed_ok = js_capture_throw([&] {
+            record->transform = transform_module_source(source, m_name_serial);
+            validate_transformed_module(record->transform);
+        }, parse_thrown);
+        if (!parsed_ok) {
+            record->state = ModuleRecord::State::ParseFailed;
+            record->error_value = parse_thrown;
+            return record;
+        }
+
+        JsValue specifier_error{JsValue::make_undefined()};
+        bool has_specifier_error = false;
+        for (const ModuleDependency& dependency : record->transform.dependencies) {
+            std::string resolved_dep;
+            if (!resolve_module_specifier(dependency.specifier, base_url, resolved_dep)) {
+                if (!has_specifier_error) {
+                    has_specifier_error = true;
+                    (void)js_capture_throw([&] {
+                        js_throw_type_error(
+                            "Failed to resolve module specifier '" + dependency.specifier +
+                            "'. Relative references must start with either '/', './', or '../'.");
+                    }, specifier_error);
+                }
+                continue;
+            }
+            auto target = discover_external(resolved_dep, root_ctx, batch, fetch_error_out);
+            if (!target) {
+                return nullptr;
+            }
+            record->dependency_keys[dependency.specifier] = target->key;
+        }
+
+        if (has_specifier_error) {
+            record->state = ModuleRecord::State::ParseFailed;
+            record->error_value = specifier_error;
+            return record;
+        }
+
+        batch.push_back(record);
+        return record;
+    }
+
+    void discard_batch(const std::vector<std::shared_ptr<ModuleRecord>>& batch) {
+        // If a descendant failed to fetch, newly discovered records in this
+        // aborted graph load have not been linked and must not remain half-built
+        // in m_records (while m_failed_fetches preserves the failed URL itself).
+        for (const auto& record : batch) {
+            if (!record || record->state != ModuleRecord::State::Discovered) continue;
+            for (auto it = m_aliases.begin(); it != m_aliases.end();) {
+                if (it->second == record->key) it = m_aliases.erase(it);
+                else ++it;
+            }
+            m_records.erase(record->key);
+        }
+    }
+
+    JsValue find_parse_error_dfs(const std::shared_ptr<ModuleRecord>& root) {
+        std::unordered_set<std::string> visited;
+        JsValue found{JsValue::make_undefined()};
+        auto walk = [&](auto& self, const std::shared_ptr<ModuleRecord>& cur) -> bool {
+            if (!cur || !visited.insert(cur->key).second) return false;
+            if (cur->state == ModuleRecord::State::ParseFailed) {
+                found = cur->error_value;
+                return true;
+            }
+            for (const ModuleDependency& dep : cur->transform.dependencies) {
+                auto key_it = cur->dependency_keys.find(dep.specifier);
+                if (key_it == cur->dependency_keys.end()) continue;
+                auto rec_it = m_records.find(key_it->second);
+                if (rec_it == m_records.end()) continue;
+                // Depth-first pre/post check: check children in import order
+                // so the deepest offending dependency's ParseError surfaces first.
+                if (self(self, rec_it->second)) return true;
+            }
+            return false;
+        };
+        if (walk(walk, root)) return found;
+        return JsValue::make_undefined();
+    }
+
+    ModuleEvalResult finish_entry(const std::shared_ptr<ModuleRecord>& entry,
+                                  const std::vector<std::shared_ptr<ModuleRecord>>& batch) {
+        JsValue parse_err = find_parse_error_dfs(entry);
+        if (!parse_err.is_undefined()) {
+            for (const auto& record : batch) {
+                if (record && record->state == ModuleRecord::State::Discovered) {
+                    record->state = ModuleRecord::State::ParseFailed;
+                    record->error_value = parse_err;
+                }
+            }
+            return ModuleEvalResult{ModuleEvalStatus::AbruptCompletion, parse_err, {}};
+        }
+
+        if (!batch.empty()) {
+            JsValue link_thrown;
+            const bool linked = js_capture_throw([&] {
+                link_batch(batch);
+                instantiate_batch(batch);
+            }, link_thrown);
+            if (!linked) {
+                for (const auto& record : batch) {
+                    if (!record) continue;
+                    record->state = ModuleRecord::State::ParseFailed;
+                    record->error_value = link_thrown;
+                    record->execution = JsValue::make_undefined();
+                }
+                return ModuleEvalResult{ModuleEvalStatus::AbruptCompletion, link_thrown, {}};
+            }
+        }
+
+        JsValue eval_thrown;
+        JsValue module_ns = JsValue::make_undefined();
+        const bool evaluated = js_capture_throw([&] {
+            module_ns = evaluate_record(entry);
+        }, eval_thrown);
+        if (!evaluated) {
+            return ModuleEvalResult{ModuleEvalStatus::AbruptCompletion, eval_thrown, {}};
+        }
+        return ModuleEvalResult{ModuleEvalStatus::Completed, JsValue::make_undefined(), {}, module_ns};
     }
 
     std::shared_ptr<ModuleRecord> dependency_record(const ModuleRecord& record,
-                                                     const std::string& specifier) const {
+                                                    const std::string& specifier) const {
         auto key = record.dependency_keys.find(specifier);
         if (key == record.dependency_keys.end()) {
             js_throw_error(JsErrorKind::Error,
@@ -888,19 +1273,19 @@ private:
         return true;
     }
 
-    void link_graph() {
-        // First calculate the fixed point of exported names. This makes star
-        // re-exports visible across any number of edges, including a cycle.
-        for (auto& [key, record] : m_records) {
-            (void)key;
+    void link_batch(const std::vector<std::shared_ptr<ModuleRecord>>& batch) {
+        // First calculate the fixed point of exported names across newly
+        // discovered records (reading already-linked dependencies' export_names
+        // as well). This makes star re-exports visible across any number of
+        // edges, including cycles.
+        for (const auto& record : batch) {
             for (const ModuleExportBinding& binding : record->transform.exports) {
                 append_unique(record->export_names, binding.exported_name);
             }
         }
-        for (std::size_t round = 0; round <= m_records.size(); ++round) {
+        for (std::size_t round = 0; round <= batch.size(); ++round) {
             bool changed = false;
-            for (auto& [key, record] : m_records) {
-                (void)key;
+            for (const auto& record : batch) {
                 for (const std::string& specifier : record->transform.star_exports) {
                     const auto source = dependency_record(*record, specifier);
                     for (const std::string& name : source->export_names) {
@@ -911,27 +1296,25 @@ private:
             if (!changed) break;
         }
 
-        // Allocate every namespace before wiring any import. A back-edge can
-        // therefore refer to the exact namespace object that will later expose
-        // the module's live bindings.
-        for (auto& [key, record] : m_records) {
-            (void)key;
+        for (const auto& record : batch) {
+            std::sort(record->export_names.begin(), record->export_names.end());
             record->own_exports = JsValue::make_object(Heap::default_heap().allocate_object());
             record->exports = JsValue::make_object(Heap::default_heap().allocate_object());
+            record->exports.object_val->prototype = nullptr;
         }
 
         constexpr uint8_t kNamespaceFlags = PropertyMap::Enumerable;
-        for (auto& [key, record] : m_records) {
-            (void)key;
+        for (const auto& record : batch) {
             for (const std::string& name : record->export_names) {
                 const bool own = std::any_of(record->transform.exports.begin(), record->transform.exports.end(),
                     [&](const ModuleExportBinding& binding) { return binding.exported_name == name; });
                 if (own) {
-                    const JsValue bag = record->own_exports;
-                    auto getter = js_make_native("get", 0, [bag, name](const std::vector<JsValue>&) {
-                        return bag.get_property(name);
+                    const std::string getter_name = "get " + name;
+                    auto getter = js_make_method(getter_name.c_str(), 0, [name](const std::vector<JsValue>&) {
+                        return JsValue::current_captured()[0].get_property(name);
                     });
-                    record->exports.define_accessor(name, getter, JsValue::make_undefined(), kNamespaceFlags);
+                    getter.set_payload_captured({record->own_exports});
+                    record->exports.define_accessor(name, std::move(getter), JsValue::make_undefined(), kNamespaceFlags);
                     continue;
                 }
 
@@ -941,27 +1324,37 @@ private:
                     const auto source_record = dependency_record(*record, specifier);
                     if (std::find(source_record->export_names.begin(), source_record->export_names.end(), name) ==
                         source_record->export_names.end()) continue;
-                    const JsValue source_ns = source_record->exports;
-                    auto getter = js_make_native("get", 0, [source_ns, name](const std::vector<JsValue>&) {
-                        return source_ns.get_property(name);
+                    const std::string getter_name = "get " + name;
+                    auto getter = js_make_method(getter_name.c_str(), 0, [name](const std::vector<JsValue>&) {
+                        return JsValue::current_captured()[0].get_property(name);
                     });
-                    record->exports.define_accessor(name, getter, JsValue::make_undefined(), kNamespaceFlags);
+                    getter.set_payload_captured({source_record->exports});
+                    record->exports.define_accessor(name, std::move(getter), JsValue::make_undefined(), kNamespaceFlags);
                     break;
                 }
             }
+            record->exports.define_property("@@toStringTag", JsValue::make_string("Module"), 0);
+            record->exports.object_val->extensible = false;
         }
     }
 
     JsValue make_import_environment(const std::shared_ptr<ModuleRecord>& record) {
         JsValue imports = JsValue::make_object(Heap::default_heap().allocate_object());
-        // This generated object is a module environment, not a source-level
-        // `with` object: bare imported calls must keep undefined `this`.
+        // Null prototype prevents Object.prototype properties (`toString`,
+        // `valueOf`, `constructor`, ...) from shadowing globals via `with`.
+        imports.object_val->prototype = nullptr;
         imports.object_val->klass = ObjectClass::ModuleImportEnvironment;
         for (const ModuleDependency& dependency : record->transform.dependencies) {
             const JsValue dependency_exports = dependency_record(*record, dependency.specifier)->exports;
             for (const ModuleImportBinding& binding : dependency.bindings) {
                 if (binding.namespace_import) {
-                    imports.set_property(binding.local_name, dependency_exports);
+                    const std::string getter_name = "get " + binding.local_name;
+                    auto getter = js_make_method(getter_name.c_str(), 0,
+                        [](const std::vector<JsValue>&) {
+                            return JsValue::current_captured()[0];
+                        });
+                    getter.set_payload_captured({dependency_exports});
+                    imports.define_accessor(binding.local_name, std::move(getter), JsValue::make_undefined(), 0);
                 } else {
                     if (!dependency_exports.has_own_property(binding.imported_name)) {
                         js_throw_error(JsErrorKind::SyntaxError,
@@ -969,19 +1362,26 @@ private:
                                            binding.imported_name + "'.");
                     }
                     const std::string imported_name = binding.imported_name;
-                    auto getter = js_make_native("get", 0,
-                        [dependency_exports, imported_name](const std::vector<JsValue>&) {
-                            return dependency_exports.get_property(imported_name);
+                    const std::string getter_name = "get " + binding.local_name;
+                    auto getter = js_make_method(getter_name.c_str(), 0,
+                        [imported_name](const std::vector<JsValue>&) {
+                            return JsValue::current_captured()[0].get_property(imported_name);
                         });
-                    imports.define_accessor(binding.local_name, getter, JsValue::make_undefined(), 0);
+                    getter.set_payload_captured({dependency_exports});
+                    imports.define_accessor(binding.local_name, std::move(getter), JsValue::make_undefined(), 0);
                 }
             }
         }
         if (!record->transform.import_meta_local_name.empty()) {
             JsValue import_meta = JsValue::make_object(Heap::default_heap().allocate_object());
             import_meta.object_val->prototype = nullptr;
-            import_meta.set_property("url", JsValue::make_string(record->key));
-            imports.set_property(record->transform.import_meta_local_name, import_meta);
+            import_meta.set_property("url", JsValue::make_string(record->base_url));
+            auto getter = js_make_native("get", 0,
+                [import_meta](const std::vector<JsValue>&) {
+                    return import_meta;
+                });
+            imports.define_accessor(record->transform.import_meta_local_name, getter,
+                                    JsValue::make_undefined(), 0);
         }
         return imports;
     }
@@ -994,10 +1394,8 @@ private:
         wrapper.reserve(record->transform.body.size() + record->transform.exports.size() * 72 + 384);
         // A generator gives the linker a real suspension point. Advancing it
         // once performs function declaration instantiation and creates export
-        // getters in the module's lexical environment, but does not execute
-        // the body. All records are suspended this way before evaluation starts.
-        m_interpreter.global_env()->define(imports_name, record->imports);
-        m_interpreter.global_env()->define(exports_name, record->own_exports);
+        // getters in the module's lexical environment, without polluting the
+        // host global environment or executing the module body yet.
         wrapper += "(function(" + imports_name + "," + exports_name + "){\nwith(" + imports_name + "){\n";
         wrapper += "return (function*(){\n\"use strict\";\n";
         for (const ModuleExportBinding& binding : record->transform.exports) {
@@ -1008,18 +1406,20 @@ private:
         }
         wrapper += "yield;\n";
         wrapper += record->transform.body;
-        wrapper += "\nreturn " + exports_name + ";\n})();\n}\n})(" + imports_name + "," +
-                   exports_name + ");";
+        wrapper += "\nreturn " + exports_name + ";\n})();\n}\n});";
 
-        try {
-            record->execution = m_interpreter.run(wrapper);
-            m_interpreter.global_env()->define(imports_name, JsValue::make_undefined());
-            m_interpreter.global_env()->define(exports_name, JsValue::make_undefined());
-        } catch (...) {
-            m_interpreter.global_env()->define(imports_name, JsValue::make_undefined());
-            m_interpreter.global_env()->define(exports_name, JsValue::make_undefined());
-            throw;
+        JsInterpreter::ScriptOrModuleScope module_scope(
+            m_interpreter,
+            JsInterpreter::ScriptOrModuleRecord{true, record->base_url,
+                                                record->include_credentials,
+                                                record->omit_credentials});
+        JsValue factory = m_interpreter.run(wrapper);
+        if (!factory.is_function()) {
+            js_throw_error(JsErrorKind::Error,
+                           "Internal module graph error: module wrapper did not evaluate to a function.");
         }
+        record->execution = js_call(factory, JsValue::make_undefined(),
+                                    {record->imports, record->own_exports});
         if (!record->execution.is_object_like()) {
             js_throw_error(JsErrorKind::Error,
                            "Internal module graph error: module factory did not return an iterator.");
@@ -1032,14 +1432,13 @@ private:
         const JsValue first_step = js_call(next, record->execution, {});
         if (!first_step.is_object_like() || first_step.get_property("done").is_truthy()) {
             js_throw_error(JsErrorKind::SyntaxError,
-                           "Unsupported ES module worker syntax: top-level yield is not supported");
+                           "Unsupported ES module syntax: top-level yield is not supported");
         }
         record->state = ModuleRecord::State::Instantiated;
     }
 
-    void instantiate_graph() {
-        for (auto& [key, record] : m_records) {
-            (void)key;
+    void instantiate_batch(const std::vector<std::shared_ptr<ModuleRecord>>& batch) {
+        for (const auto& record : batch) {
             instantiate_record(record);
         }
     }
@@ -1047,8 +1446,9 @@ private:
     JsValue evaluate_record(const std::shared_ptr<ModuleRecord>& record) {
         if (record->state == ModuleRecord::State::Evaluated) return record->exports;
         if (record->state == ModuleRecord::State::Evaluating) return record->exports;
-        if (record->state == ModuleRecord::State::Failed) {
-            js_throw_error(JsErrorKind::Error, "Module '" + record->key + "' previously failed to evaluate.");
+        if (record->state == ModuleRecord::State::ParseFailed ||
+            record->state == ModuleRecord::State::EvaluationFailed) {
+            throw JsThrow{record->error_value};
         }
         if (record->state != ModuleRecord::State::Instantiated) {
             js_throw_error(JsErrorKind::Error,
@@ -1056,7 +1456,8 @@ private:
         }
 
         record->state = ModuleRecord::State::Evaluating;
-        try {
+        JsValue thrown;
+        const bool ok = js_capture_throw([&] {
             for (const ModuleDependency& dependency : record->transform.dependencies) {
                 (void)evaluate_record(dependency_record(*record, dependency.specifier));
             }
@@ -1064,21 +1465,27 @@ private:
             const JsValue result = js_call(next, record->execution, {});
             if (!result.is_object_like() || !result.get_property("done").is_truthy()) {
                 js_throw_error(JsErrorKind::SyntaxError,
-                               "Unsupported ES module worker syntax: top-level yield is not supported");
+                               "Unsupported ES module syntax: top-level yield is not supported");
             }
-            record->state = ModuleRecord::State::Evaluated;
-            return record->exports;
-        } catch (...) {
-            record->state = ModuleRecord::State::Failed;
-            throw;
+        }, thrown);
+        record->execution = JsValue::make_undefined();
+        if (!ok) {
+            record->state = ModuleRecord::State::EvaluationFailed;
+            record->error_value = thrown;
+            throw JsThrow{thrown};
         }
+        record->state = ModuleRecord::State::Evaluated;
+        return record->exports;
     }
 
     static constexpr std::size_t kMaxModuleRecords = 256;
     JsInterpreter& m_interpreter;
-    ResourceRequestContext m_context;
+    Heap* m_heap{nullptr};
     std::unordered_map<std::string, std::shared_ptr<ModuleRecord>> m_records;
     std::unordered_map<std::string, std::string> m_aliases;
+    std::unordered_set<std::string> m_failed_fetches;
+    std::size_t m_fetch_count{0};
+    std::size_t m_inline_serial{0};
     std::size_t m_name_serial{0};
 };
 
@@ -1256,6 +1663,48 @@ void ensure_atexit_registered() {
 }
 
 } // namespace
+
+bool resolve_module_specifier_url(std::string_view specifier,
+                                  std::string_view base_url,
+                                  std::string& resolved_out) {
+    return resolve_module_specifier(specifier, base_url, resolved_out);
+}
+
+struct ScriptModuleGraph::Impl {
+    explicit Impl(JsInterpreter& interpreter) : engine(interpreter) {}
+    ModuleGraphEngine engine;
+};
+
+ScriptModuleGraph::ScriptModuleGraph(JsInterpreter& interpreter)
+    : m_impl(std::make_unique<Impl>(interpreter)) {}
+
+ScriptModuleGraph::~ScriptModuleGraph() = default;
+
+ModuleEvalResult ScriptModuleGraph::evaluate_external(const std::string& raw_url,
+                                                      const ResourceRequestContext& context) {
+    return m_impl->engine.evaluate_external(raw_url, context);
+}
+
+ModuleEvalResult ScriptModuleGraph::evaluate_inline(const std::string& source,
+                                                    const std::string& base_url,
+                                                    const ResourceRequestContext& context) {
+    return m_impl->engine.evaluate_inline(source, base_url, context);
+}
+
+ModuleEvalResult ScriptModuleGraph::evaluate_prefetched_entry(const std::string& source,
+                                                              const std::string& resolved_url,
+                                                              const ResourceRequestContext& context) {
+    return m_impl->engine.evaluate_prefetched_entry(source, resolved_url, context);
+}
+
+bool ScriptModuleGraph::is_cached_record(const std::string& resolved_url) const {
+    return m_impl->engine.is_cached_record(resolved_url);
+}
+
+ModuleEvalResult ScriptModuleGraph::import_resolved(const std::string& resolved_url,
+                                                    const ResourceRequestContext& context) {
+    return m_impl->engine.import_resolved(resolved_url, context);
+}
 
 struct WorkerOwnerJsState {
     JsValue js_instance{JsValue::make_undefined()};
@@ -1949,6 +2398,10 @@ void WorkerObject::worker_thread_main(std::string script_source) {
                         js_throw_error(JsErrorKind::Error,
                                        "NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': " + err);
                     }
+                    JsInterpreter::ScriptOrModuleScope imported_scope(
+                        worker_js,
+                        JsInterpreter::ScriptOrModuleRecord{
+                            true, !loaded_url.empty() ? loaded_url : m_resolved_url, false, false});
                     worker_js.run(*imported);
                 }
                 return JsValue::make_undefined();
@@ -1957,13 +2410,98 @@ void WorkerObject::worker_thread_main(std::string script_source) {
         self_obj.set_property("importScripts", import_scripts_fn);
     }
 
+    // Both classic and module workers have a persistent module map so dynamic
+    // `import()` works in classic workers and shares module instances with
+    // static `import` in module workers (HTML §8.1.6.4 / §10.2.5).
+    auto worker_modules = std::make_shared<ScriptModuleGraph>(worker_js);
+    auto worker_alive = std::make_shared<bool>(true);
+    struct WorkerAliveGuard {
+        std::shared_ptr<bool> flag;
+        JsInterpreter& js;
+        ~WorkerAliveGuard() {
+            *flag = false;
+            js.set_dynamic_import_handler(nullptr);
+        }
+    } worker_alive_guard{worker_alive, worker_js};
+
+    worker_js.set_dynamic_import_handler(
+        [this, worker_modules, worker_alive, worker_context](
+            const std::string& specifier,
+            const JsInterpreter::ScriptOrModuleRecord& referrer) -> JsValue {
+            if (!*worker_alive || m_terminated.load(std::memory_order_acquire) ||
+                g_process_shutting_down.load(std::memory_order_acquire)) {
+                return Promise::make_rejected(js_make_error(
+                    JsErrorKind::TypeError, "Worker is terminating"));
+            }
+
+            const std::string referrer_base =
+                (referrer.has_script && !referrer.base_url.empty())
+                    ? referrer.base_url
+                    : (!m_resolved_url.empty() ? m_resolved_url : worker_context.base_url);
+
+            std::string resolved_url;
+            if (!resolve_module_specifier_url(specifier, referrer_base, resolved_url)) {
+                return Promise::make_rejected(js_make_error(
+                    JsErrorKind::TypeError,
+                    "Failed to resolve module specifier '" + specifier +
+                        "': Relative references must start with either \"/\", \"./\", or \"../\"."));
+            }
+
+            ResourceRequestContext req_ctx = worker_context;
+            req_ctx.mode = RequestMode::Cors;
+            req_ctx.base_url = referrer_base;
+            if (referrer.has_script) {
+                req_ctx.include_credentials = referrer.include_credentials;
+                req_ctx.omit_credentials = referrer.omit_credentials;
+            }
+
+            auto promise = std::make_shared<PromiseData>();
+            JsValue promise_obj = Promise::create_promise_instance(promise);
+            const bool cached = worker_modules->is_cached_record(resolved_url);
+
+            auto job = [this, worker_modules, worker_alive, resolved_url, req_ctx, promise]() {
+                if (!*worker_alive || m_terminated.load(std::memory_order_acquire) ||
+                    g_process_shutting_down.load(std::memory_order_acquire)) {
+                    return;
+                }
+                JsScriptScope script_scope;
+                ModuleEvalResult res = worker_modules->import_resolved(resolved_url, req_ctx);
+                if (res.status == ModuleEvalStatus::Completed) {
+                    Promise::resolve(promise, res.module_namespace);
+                } else if (res.status == ModuleEvalStatus::AbruptCompletion) {
+                    Promise::reject(promise, res.error);
+                } else {
+                    Promise::reject(promise, js_make_error(
+                        JsErrorKind::TypeError,
+                        "Failed to fetch dynamically imported module: " + resolved_url));
+                }
+            };
+
+            if (cached) {
+                EventLoop::default_loop().post_microtask(std::move(job));
+            } else {
+                EventLoop::default_loop().post_task(std::move(job));
+            }
+            return promise_obj;
+        });
+
     // Initial evaluation of the worker script. A worker whose script or
     // module graph fails to load/evaluate never enters the message loop.
     if (!run_script([&] {
             if (m_options.type == WorkerType::Module) {
-                WorkerModuleLoader modules(worker_js, worker_context);
-                modules.evaluate_entry(script_source, m_resolved_url);
+                ModuleEvalResult res =
+                    worker_modules->evaluate_prefetched_entry(script_source, m_resolved_url, worker_context);
+                if (res.status == ModuleEvalStatus::FetchFailed) {
+                    js_throw_error(JsErrorKind::Error,
+                                   res.fetch_error.empty() ? "NetworkError: Failed to load module"
+                                                           : res.fetch_error);
+                } else if (res.status == ModuleEvalStatus::AbruptCompletion) {
+                    throw JsThrow{res.error};
+                }
             } else {
+                JsInterpreter::ScriptOrModuleScope classic_worker_scope(
+                    worker_js,
+                    JsInterpreter::ScriptOrModuleRecord{true, m_resolved_url, false, false});
                 worker_js.run(script_source);
             }
         })) {

@@ -5,17 +5,9 @@
 # against web-platform-tests at d4717eda0cb8, 502 pairs graded.
 css-backgrounds/background-334.html -> css-backgrounds/reference/background-334-ref.xht
 css-backgrounds/background-attachment-local-hidden.html -> css-backgrounds/reference/background-attachment-local-hidden-ref.html
-css-backgrounds/background-clip-002.html -> css-backgrounds/reference/background-clip-002-ref.html
-css-backgrounds/background-clip-003.html -> css-backgrounds/reference/background-clip-002-ref.html
-css-backgrounds/background-clip-005.html -> css-backgrounds/reference/background-clip-005-ref.html
 css-backgrounds/background-clip-006.html -> css-backgrounds/reference/background-clip-005-ref.html
-css-backgrounds/background-clip-007.html -> css-backgrounds/reference/ref-if-there-is-no-red.xht
-css-backgrounds/background-clip-009.html -> css-backgrounds/reference/ref-filled-black-96px-square.xht
-css-backgrounds/background-clip-010.html -> css-backgrounds/reference/ref-if-there-is-no-red.xht
 css-backgrounds/background-clip-border-area-and-blend-mode.html -> css-backgrounds/reference/background-clip-border-area-and-blend-mode-ref.html
 css-backgrounds/background-clip-color-repaint.html -> css-backgrounds/background-clip-color-repaint-ref.html
-css-backgrounds/background-clip-color.html -> css-backgrounds/background-clip-color-ref.html
-css-backgrounds/background-clip-content-box-001.html -> css-backgrounds/reference/background-clip-content-box-ref.html
 css-backgrounds/background-clip-content-box-with-border-radius-002.html -> css-backgrounds/reference/background-clip-content-box-with-border-radius-002-ref.html
 css-backgrounds/background-clip-content-box-with-border-radius-003.html -> css-backgrounds/reference/background-clip-content-box-with-border-radius-003-ref.html
 css-backgrounds/background-clip-padding-box-with-border-radius-002.html -> css-backgrounds/reference/background-clip-padding-box-with-border-radius-002-ref.html
@@ -41,17 +33,11 @@ css-backgrounds/background-image-gradient-currentcolor-visited.html -> css-backg
 css-backgrounds/background-image-none-gradient-repaint.html -> css-backgrounds/background-clip-color-repaint-ref.html
 css-backgrounds/background-image-shared-stylesheet.html -> css-backgrounds/background-image-shared-stylesheet-ref.html
 css-backgrounds/background-multiple-layers-table-cell.html -> css-backgrounds/background-multiple-layers-table-cell-ref.html
-css-backgrounds/background-origin-002.html -> css-backgrounds/reference/background-origin-002-ref.html
-css-backgrounds/background-origin-003.html -> css-backgrounds/reference/background-origin-002-ref.html
-css-backgrounds/background-origin-004.html -> css-backgrounds/reference/background-origin-004-ref.html
-css-backgrounds/background-origin-005.html -> css-backgrounds/reference/background-origin-005-ref.html
 css-backgrounds/background-origin-006.html -> css-backgrounds/reference/background-origin-006-ref.html
-css-backgrounds/background-origin-007.html -> css-backgrounds/reference/background-origin-007-ref.html
 css-backgrounds/background-origin-008.html -> css-backgrounds/reference/background-origin-005-ref.html
 css-backgrounds/background-position-calc-minmax-001.html -> css-backgrounds/reference/ref-filled-green-100px-square.xht
 css-backgrounds/background-position-negative-percentage-comparison-002.html -> css-backgrounds/reference/background-position-negative-percentage-comparison-ref.html
 css-backgrounds/background-position-negative-percentage-comparison.html -> css-backgrounds/reference/background-position-negative-percentage-comparison-ref.html
-css-backgrounds/background-position-subpixel-at-border.tentative.html -> css-backgrounds/reference/background-position-subpixel-at-border-ref.tentative.html
 css-backgrounds/background-repeat-space-1a.html -> css-backgrounds/background-repeat-space-1-ref.html
 css-backgrounds/background-repeat-space-1b.html -> css-backgrounds/background-repeat-space-1-ref.html
 css-backgrounds/background-repeat-space-1c.html -> css-backgrounds/background-repeat-space-1-ref.html
@@ -102,9 +88,7 @@ css-backgrounds/css-box-shadow-001.html -> css-backgrounds/reference/css-box-sha
 css-backgrounds/css3-background-clip-border-box.html -> css-backgrounds/reference/css3-background-clip-border-box-ref.html
 css-backgrounds/css3-background-clip-content-box.html -> css-backgrounds/reference/css3-background-clip-content-box-ref.html
 css-backgrounds/css3-background-clip-padding-box.html -> css-backgrounds/reference/css3-background-clip-padding-box-ref.html
-css-backgrounds/css3-background-clip.html -> css-backgrounds/reference/css3-background-clip-ref.html
 css-backgrounds/css3-background-origin-border-box.html -> css-backgrounds/reference/css3-background-origin-border-box-ref.html
-css-backgrounds/css3-background-origin-content-box.html -> css-backgrounds/reference/css3-background-origin-content-box-ref.html
 css-backgrounds/css3-background-size-001.html -> css-backgrounds/reference/css3-background-size-001-ref.html
 css-backgrounds/css3-box-shadow.html -> css-backgrounds/reference/css3-box-shadow-ref.html
 css-backgrounds/document-canvas-remove-body.html -> css-backgrounds/document-canvas-remove-body-ref.html

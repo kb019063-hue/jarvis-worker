@@ -87,8 +87,68 @@ and configured CLI improves **2/26 → 26/26**.
 See [phase](../phases/734-isolated-multimark-font-fallback.md) and
 [finding](../findings/734-a-second-mark-disabled-font-cluster-matching.md).
 
+**Phase 742 (finding 742)** includes ordinary Mn/Mc/Me marks with CCC zero
+in the same bounded isolated matcher, using the existing continuation tables
+minus non-mark extras, default ignorables, joins and selectors. Full physical
+member coverage and literal shaping retain spacing advances; all existing
+style/range/order/lazy/cap/owner/cluster contracts are preserved. Independent
+Unicode/fontTools/Node data enumerates **141** representative CCC-zero marks,
+with **26** explicit HarfBuzz/CLI contracts, **3909** normal/sanitizer checks,
+and configured CLI **2/26 → 26/26**. See
+[phase](../phases/742-ccc-zero-marks-in-font-fallback.md) and
+[finding](../findings/742-zero-combining-class-was-not-a-mark.md).
+
+**Phase 753 (finding 753)** fixes the out-of-block Devanagari itemization
+left deferred by Phase 742: all 42 Unicode 17 Script=Devanagari extension
+characters (U+A8E0..A8FF, U+11B00..11B09) now enter the existing Dev2 path.
+Inherited signs, real script boundaries, font matching policy and literal byte
+clusters remain intact. Independent fontTools/HarfBuzz contracts cover all 42
+characters plus named/installed matching for all 19 extension marks; configured
+real CLI improves **3/83 → 83/83**. See
+[phase](../phases/753-devanagari-extension-itemization.md) and
+[finding](../findings/753-block-boundaries-lost-devanagari.md).
+
+**Phase 768 (finding 768)** extends Greek script identity beyond the two
+existing core blocks to all **168** other Unicode 17 Script=Greek characters
+in nine ranges. It retains Inherited behavior and existing matching policy;
+independent Grek-only features and three musical-mark named/installed
+contracts distinguish correct script selection from mere cmap coverage.
+Focused **7065 normal/sanitizer checks** and configured CLI **20/194 → 194/194**
+pass, including 17 adjacent non-Greek controls.
+The core-block approximations and full Script/ScriptExtensions itemization
+remained open after Phase 768; Phase 777 below resolves the Coptic part. See
+[phase](../phases/768-greek-out-of-block-itemization.md) and
+[finding](../findings/768-greek-script-stopped-at-block-boundaries.md).
+
+**Phase 777 (finding 777)** gives all **137** Unicode 17 Script=Coptic scalars
+an internal `copt` identity in the existing generic OpenType path. It removes
+the 14 Coptic false positives left in the Greek block by Phase 768, while
+retaining Inherited behavior, Greek's actual repertoire and matching policy.
+Independent fontTools/HarfBuzz script-only features and all three Coptic-mark
+named/installed cases improve configured CLI **9/153 → 153/153**, with Greek,
+Latin and neighbor controls. Focused **5589 normal/sanitizer checks**, full
+**788-suite** regressions, strict **118-page** pixel comparison and fuzzing
+pass. The remaining 36 old Greek-block false positives
+and general Script/ScriptExtensions remained open at that phase; Phase 788
+below resolves the 36 core false positives. See
+[phase](../phases/777-coptic-script-itemization.md) and
+[finding](../findings/777-coptic-was-greek-or-latin.md).
+
+**Phase 788 (finding 788)** replaces the two Greek core-block approximations
+with exact Unicode 17 Script=Greek ranges, removing the remaining **36**
+non-Greek/non-Coptic false positives (4 Common + 32 unassigned). All **518**
+Greek characters, Coptic identity and existing Inherited/Common resolution
+are preserved. Node/fontTools/HarfBuzz independently specify **672** contracts,
+including every negative in four contexts. Baseline CLI **564/672**, focused
+baseline check **18880** fails at U+0374; corrected **24262 normal + 24262
+canonical ASan/UBSan checks** and CLI **672/672** pass. All **796** engine
+suites, earlier font CLI controls, strict **119-page** pixel comparison and
+fuzzing pass. General Script/ScriptExtensions and wider fallback remain open. See
+[phase](../phases/788-greek-core-script-identity.md) and
+[finding](../findings/788-greek-block-holes-selected-greek-features.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
-Complete UAX #29/CCC-zero and script-specific cluster matching, runs over
+Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,
 installed matching for larger clusters and shaping-run coverage beyond nominal
 cmap remain open. Other base/mark sequences can still split across fonts.

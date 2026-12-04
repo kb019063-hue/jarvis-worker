@@ -1742,6 +1742,31 @@ void install_object_builtins(JsIntrinsics& realm) {
 
     // ---- Object -----------------------------------------------------------
     JsValue object_ctor = js_make_native("Object", 1, [](Args args) {
+        // §20.1.1.1 step 1: `If NewTarget is neither undefined nor the active
+        // function, return ? OrdinaryCreateFromConstructor(NewTarget,
+        // "%ObjectPrototype%").` The argument is then not looked at at all, so
+        // `class O extends Object {}; new O({a: 1}).a` is `undefined` — a
+        // subclass's constructor is the active function, NewTarget is the
+        // subclass, and `Object` is not being asked for a wrapper. A plain
+        // `Object({})` and `new Object({})` keep NewTarget === this function
+        // and do look at it, which is what step 2 does.
+        //
+        // `current_new_target()` is null in both of those, because it answers
+        // only when `new` named a function other than the native; the
+        // `current_is_construct()` half separates `Object(x)` called as a
+        // function (no object is being made, step 2 answers `x` itself) from
+        // `new Object(x)` (an object is being made and takes `x`'s own
+        // properties).
+        if (const JsValue* target = JsValue::current_new_target()) {
+            (void)target;   // the prototype was already fixed by the caller
+            return JsValue::make_object();
+        }
+        if (JsValue::current_is_construct()) {
+            // OrdinaryCreateFromConstructor with this constructor as NewTarget:
+            // the prototype is already the caller's, so the object is the one
+            // `new` made, empty, and the argument is not looked at.
+            if (const JsValue* made = JsValue::current_derived_this()) return *made;
+        }
         const JsValue& value = js_arg(args, 0);
         if (value.is_nullish()) return JsValue::make_object();
         return js_to_object(value);     // Object("a") is a String object
@@ -1972,10 +1997,26 @@ void install_object_builtins(JsIntrinsics& realm) {
         return result;
     });
     js_define_method(object_ctor, "fromEntries", 1, [](Args args) {
+        // §24.1.1.2 is AddEntriesFromIterable (§7.3.14) over a
+        // CreateDataPropertyOnObject adder, and that is two rules the engine
+        // used to break here. The entry is read in the order the standard
+        // names — `Get(entry, "0")`, then `ToPropertyKey`, then
+        // `Get(entry, "1")` — which a single call could not keep, because a
+        // C++ argument list is evaluated from the right; and the pair lands
+        // through `CreateDataProperty` (`js_create_data_property`), not
+        // `[[Set]]`: a setter a script put on `Object.prototype` is neither
+        // run nor consulted, where `set_property` walked the chain and ran it.
         JsValue result = JsValue::make_object();
         js_iterate(js_arg(args, 0), [&](const JsValue& entry) {
             if (!entry.is_object_like()) js_throw_type_error("Iterator value is not an entry object");
-            result.set_property(js_to_property_key(entry.get_property("0")), entry.get_property("1"));
+            const JsValue key = entry.get_property("0");
+            const JsValue value = entry.get_property("1");
+            // `adder` receives the *value* of "0"; `ToPropertyKey` runs inside
+            // `CreateDataPropertyOnObject`, after "1" has been read. That is
+            // the order §7.3.14 names and the one test262's
+            // `evaluation-order.js` compares: get "0", get "1", then the
+            // conversion, whose own effects therefore happen last.
+            (void)js_create_data_property(result, js_to_property_key(key), value);
             return true;
         });
         return result;

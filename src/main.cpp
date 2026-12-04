@@ -564,7 +564,10 @@ int main(int argc, char* argv[]) {
     auto layout_root = litebird::LayoutTree::build(doc, resolver, viewport_w, viewport_h);
 
     // 5. Display List Generation
-    auto display_list = litebird::DisplayList::build(layout_root, doc->modal_dialog().get());
+    const std::shared_ptr<litebird::Element> top_layer = doc->modal_dialog();
+    litebird::ComputedStyle backdrop_style;
+    if (top_layer) backdrop_style = resolver.resolve_backdrop(top_layer);
+    auto display_list = litebird::DisplayList::build(layout_root, top_layer.get(), top_layer ? &backdrop_style : nullptr);
 
     // Outputs requested by flags
     if (dump_dom) {
@@ -615,6 +618,11 @@ int main(int argc, char* argv[]) {
                     std::cout << "  DrawBorder: [" << arg.rect.x << ", " << arg.rect.y
                               << ", " << arg.rect.width << ", " << arg.rect.height
                               << "] Color: " << arg.color.to_hex() << "\n";
+                } else if constexpr (std::is_same_v<T, litebird::DrawWaveCommand>) {
+                    std::cout << "  DrawWave: x=" << arg.x << " width=" << arg.width
+                              << " y=" << arg.y << " amplitude=" << arg.amplitude
+                              << " period=" << arg.period << " thickness=" << arg.thickness
+                              << " Color: " << arg.color.to_hex() << "\n";
                 } else if constexpr (std::is_same_v<T, litebird::DrawTextCommand>) {
                     std::cout << "  DrawText: (" << arg.position.x << ", " << arg.position.y
                               << ") \"" << litebird::terminal_safe(arg.text) << "\" Color: " << arg.color.to_hex() << "\n";

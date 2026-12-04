@@ -4,7 +4,9 @@
 # and not in /tmp, where they were written again at the start of every watch
 # until 24 November 2026.
 #
-#   tools/watch/watch.sh start "YYYY-MM-DD HH:MM"   the hour the status comment names; the first look
+#   tools/watch/watch.sh start "YYYY-MM-DD HH:MM"   the hour the status comment names; the first look.
+#                                        With another hour while a watch is on, it moves the hour:
+#                                        once (`hour`, below, says why, and what `anyway` is for)
 #   tools/watch/watch.sh look            the beat, and what changed since the look before. (The beat
 #                                        is also written by `cands`, `lot`, `full`, `land`, `taken`,
 #                                        `landed` and `sendback`, when the last is a minute old.)
@@ -61,7 +63,12 @@
 #   tools/watch/watch.sh taken HH:MM     a "taken" note in each pull request of the lot, a board line
 #                                        (3, and nothing sent, when one of them is no longer open at
 #                                        the head it was taken at: the lot is not in test)
-#   tools/watch/watch.sh landed "how" N [N...]   a "landed" note in each, a board line, a row for `table`
+#   tools/watch/watch.sh landed [N...]   the lot that `land` landed last (or those of it): a "landed"
+#                                        note in each, a board line, a row for `table`. The run in
+#                                        them is looked up on that lot's head, not typed
+#   tools/watch/watch.sh landed "how" N [N...]   the same of one that `once` merged or that was
+#                                        carried, in the caller's words. 3 and nothing sent when
+#                                        they name a run that did not pass on a head that is theirs
 #   tools/watch/watch.sh table           the lots that landed in this watch, as the table its own pull
 #                                        request ends with: when each run began and passed, when it
 #                                        was merged, whose pull requests, the run and its length
@@ -96,8 +103,10 @@
 # (lines "N SHORTSHA"), lot.main, lot.head, lot.asis, sentback (lines
 # "N SHORTSHA"), notits (lines "N SHORTSHA"), once (one number a line: what `once` merged), ignore (one
 # number a line: a pull request that has no agent
-# and is left alone, as #193 is), land/ (the bodies of the merges and the
-# notes).
+# and is left alone, as #193 is), lot.pushed (when the lot's head was pushed,
+# in seconds), land/ (the bodies of the merges and the notes; ofN, the lot's
+# head and its main, of each #N that `land` merged; last, the numbers of the
+# lot it landed last).
 #
 # Nothing here pushes to anybody else's branch or closes a pull request.
 
@@ -332,6 +341,21 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
   # again without it; main still gets only a tree a whole run passed on.
   # A head with no run at all is not taken this way: a claim's empty commit
   # under a title that has lost its WIP: would be merged as the pull request.
+  # Not when its head was pushed after it was made ready: its agent has
+  # not done with it. `WIP:` comes off and `gh pr ready` is run with the last
+  # push ("Working together", point 3), so a push after that is a sign of
+  # more to come, and a push under the lot costs every pull request in it a
+  # new run. On 4 December 2026 #751 was made ready at 04:20 and pushed to
+  # at 04:22; it was taken at 04:25 with #701 and #729 while its run went,
+  # a commit came at 04:27, and the lot was built again without it. The
+  # same agent's #733 had done the same on 3 December. Such a head is taken
+  # when its own run has passed (`green`, above): it has stood for a run's
+  # length by then.
+  local late; late="$(pushed_after_ready "$1" "$2")"
+  if [ -n "$late" ] && [ -n "$runs" ]; then
+    WHY="it was $late UTC, and its own run is still going: its agent may not have done with it. It is taken when that run has passed and the head is still the same"
+    return 1
+  fi
   WHY="eager: its own run is still going"
   [ "${WATCH_EAGER:-1}" = "1" ] && [ -n "$runs" ] && return 0
   # No run at all. Under a rule on main that is said as GitHub's refusal,
@@ -361,6 +385,21 @@ open_ones() {  # "N FULLSHA fin|WIP|WIP-no-draft|draft MERGEABLE..." of every op
     --jq '.[] | select((.title | test("^(BOARD|WATCH):")) | not) | "\(.number) \(.headRefOid) \(if (.title | test("^WIP")) then (if .isDraft then "WIP" else "WIP-no-draft" end) elif .isDraft then "draft" else "fin" end) \(.mergeable)"' | sort -n
 }
 fetch_pr() { timeout 60 git fetch -q origin "+refs/pull/$1/head:refs/remotes/origin/pr$1"; }
+pushed_after_ready() {  # pushed_after_ready N FULLSHA -> "made ready HH:MM and pushed to at HH:MM" when #N's head was pushed after #N was last made ready; nothing otherwise
+  # The push is the one that put FULLSHA on the branch (GitHub's activity of
+  # the branch; a commit's own date is when it was made, not when it came).
+  # Nothing is said when either time cannot be read, or the pull request was
+  # never a draft: `takeable` then does what it did before.
+  local ready branch pushed
+  ready="$(timeout 30 gh api "repos/$R/issues/$1/events?per_page=100" --jq '[.[] | select(.event == "ready_for_review") | .created_at] | last // empty' 2>/dev/null)"
+  [ -n "$ready" ] || return 0
+  branch="$(timeout 30 gh pr view "$1" --json headRefName --jq .headRefName 2>/dev/null)"
+  [ -n "$branch" ] || return 0
+  pushed="$(timeout 30 gh api "repos/$R/activity?ref=refs/heads/$branch&per_page=30" --jq "[.[] | select(.after == \"$2\") | .timestamp] | first // empty" 2>/dev/null)"
+  [ -n "$pushed" ] || return 0
+  [[ "${pushed:0:19}" > "${ready:0:19}" ]] && echo "made ready ${ready:11:5} and pushed to at ${pushed:11:5}"
+  return 0
+}
 wip_off_at() {  # wip_off_at N -> HH:MM:SS (UTC; with the day when it was not today) at which the last change of #N's title took WIP: off; nothing when it did not
   # A title that loses its WIP: is its agent's word that the work is
   # finished ("Working together", point 3). The first 100 events of the pull
@@ -413,15 +452,52 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   # that is fresh still says "over".
   local ends; ends="$(date -u -d "$end" +%s 2>/dev/null)"
   if [ -n "$ends" ] && [ $((ends - now)) -lt 600 ]; then
-    echo "the watch is announced until $end UTC, $(( (ends - now) / 60 )) minute(s) from now: \`start \"YYYY-MM-DD HH:MM\"\` again to go on past it" >&2
+    # Until 4 December 2026 this line said "`start` again to go on past it",
+    # and that day it was done four times in a row (see `hour`).
+    echo "the watch is announced until $end UTC, $(( (ends - now) / 60 )) minute(s) from now: the lot in test is the last (\`land last\`, then the end), and no other is begun. \`start\` with another hour moves it, once" >&2
   fi
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in cands|lot|full|land|taken|landed|sendback) beat due ;; esac
 case "$cmd" in
+hour)
+  # The hour a watch ends at: `start` asks this before anything else.
+  #
+  # It is said once, at the start, and on the board. Given again with
+  # another hour it is moved, and that is done one time: the second move is
+  # refused. On 4 December 2026 a watch that began at 03:02 moved its hour
+  # four times (from 04:05 to 04:20, 04:35, 04:50 and 05:00), because each
+  # time a pull request had just become finished. The turn was cut off at
+  # 04:55 with a lot pushed and nobody told. For six hours the board said a
+  # watch was on, seven finished pull requests waited, and what had landed
+  # had no closing merge and no report. A watch that ends when it said, with
+  # one lot left to the next, costs its agent one Continue; one that is cut
+  # off costs everybody the hours.
+  #
+  # So: the lot in test at the hour is the last, and what becomes finished
+  # behind it is left to its agent or to the next watch. `anyway` after the
+  # hour moves it all the same; the reason goes into the report.
+  # (tools/watch/land_test.sh asks each of these.)
+  new="${1:?hour \"YYYY-MM-DD HH:MM\" [anyway]}"
+  at="$(date -u -d "$new" +%s 2>/dev/null)" || at=""
+  [ -n "$at" ] || { echo "hour: \"$new\" is no hour: \"YYYY-MM-DD HH:MM\", UTC. Nothing changed"; exit 9; }
+  [ "$at" -gt "$(date +%s)" ] || { echo "hour: $new UTC is past (it is $(date -u '+%Y-%m-%d %H:%M')). Nothing changed"; exit 9; }
+  old="$(cat "$STATE/end" 2>/dev/null)"
+  if [ -z "$old" ]; then
+    : > "$STATE/end.moves"   # a watch begins: `off` took the hour away, or the sandbox is new
+  elif [ "$old" != "$new" ]; then
+    if [ -s "$STATE/end.moves" ] && [ "${2:-}" != "anyway" ]; then
+      echo "hour: not moved, it stays $old UTC. It was moved once already ($(tail -1 "$STATE/end.moves")), and a watch moves its hour one time: the lot in test at $old is the last (\`land last\`, then the end), and what is finished behind it is left to its agent or to the next watch. (\`start \"$new\" anyway\` moves it, and the report says why.)"
+      exit 8
+    fi
+    echo "from $old to $new, at $(date -u +%H:%M)" >> "$STATE/end.moves"
+    echo "hour: moved from $old to $new UTC. It is not moved again: the lot in test at $new is the last"
+  fi
+  echo "$new" > "$STATE/end" ;;
+
 start)
-  echo "$1" > "$STATE/end"
+  "$0" hour "$@" || exit 8
   # What earlier watches sent back is on the board and nowhere else: $STATE
   # is new with every sandbox. `cands` reads $STATE/sentback, so without
   # these lines a pull request that was sent back in the watch before, and
@@ -744,7 +820,7 @@ alone)
 
 push)
   git rev-parse HEAD > "$STATE/lot.head"
-  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S' ;;
+  git push -q --force-with-lease origin "$BRANCH" 2>&1 | tail -1; date -u '+pushed %H:%M:%S'; date +%s > "$STATE/lot.pushed" ;;
 
 lot)
   [ -s "$STATE/lot.head" ] || { echo "no lot"; exit 4; }
@@ -776,6 +852,17 @@ lot)
   done < "$STATE/lot.heads"
   runs="$(runs_of "$head")"
   echo "lot $(date -u '+%H:%M:%S') ${head:0:7} main $main_now: ${runs:-no check runs yet}"
+  # No run, minutes after the push: GitHub is late with it, and it comes. On
+  # 4 December 2026 the head pushed at 00:40:40 had no run at 00:43, and the
+  # landing session put the label `lot` on its pull request and took it off,
+  # which starts a run as a push does. GitHub was late with both: one run
+  # came at 00:45:12 and the other at 00:51:29, and the second ended the
+  # first, six minutes in, with 14 of its 21 jobs passed. (`main`'s run after
+  # that watch's last merge came twelve minutes late.) So this says to wait.
+  if [ -z "$runs" ] && [ -s "$STATE/lot.pushed" ]; then
+    late=$(( $(date +%s) - $(cat "$STATE/lot.pushed") ))
+    [ "$late" -lt 90 ] || echo "lot: no run $((late / 60)) min $((late % 60)) s after the push: GitHub is late with it. Wait for it: a run started another way (the label \`lot\` on and off) comes as well, late too, and ends this one"
+  fi
   if whole "$head"; then
     # READY is "`land` will merge it". Under the rule on main it will not
     # while a run is going on a member's own head: GitHub goes by the last
@@ -988,6 +1075,7 @@ land)
     # would have given and without its own commits (see there).
     how="--merge"; grep -qx "$n" "$STATE/squash" 2>/dev/null && how="--squash"
     if timeout 60 gh pr merge "$n" "$how" --match-head-commit "$full" --body-file "$STATE/land/body$n.txt" > "$STATE/land/merge$n.out" 2>&1; then
+      echo "$head $main7" > "$STATE/land/of$n"   # for `landed`: the lot it landed with
       echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')$([ "$how" = "--squash" ] && echo " as one commit")"
     # An error is not always a refusal. On 30 November 2026, at 14:00:51,
     # GitHub merged #630 and answered "502 Bad Gateway" to the command.
@@ -995,11 +1083,13 @@ land)
     # no run had passed on, until #634 was merged by hand. So it asks what
     # became of the pull request before it stops.
     elif sleep 3; [ "$(timeout 30 gh pr view "$n" --json state,headRefOid --jq '"\(.state) \(.headRefOid)"' 2>/dev/null)" = "MERGED $full" ]; then
+      echo "$head $main7" > "$STATE/land/of$n"
       echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S'): GitHub answered an error to the merge and had made it ($(tail -1 "$STATE/land/merge$n.out" | cut -c1-80))"
     else
       echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/merge$n.out" | tr '\n' ' ')"; exit 4
     fi
   done < "$STATE/lot.heads"
+  cut -d' ' -f1 "$STATE/lot.heads" > "$STATE/land/last"   # for `landed` with no number: the lot that landed last
   timeout 30 git fetch -q origin main
   now="$(git rev-parse 'origin/main^{tree}')"
   echo "main $(git rev-parse --short=7 origin/main): its tree is $([ "$now" = "$want" ] && echo "the lot's" || echo "NOT the lot's (${now:0:12} against ${want:0:12})")"
@@ -1054,7 +1144,66 @@ taken)
   [ -n "$BOARD" ] && note "$BOARD" "$STATE/land/taken.board.md" ;;
 
 landed)
-  how="$1"; shift; names=""; merged=""
+  # Three ways to say it:
+  #   landed                  the lot that `land` landed last, all of it
+  #   landed N [N...]         those, of one lot that `land` landed
+  #   landed "how" N [N...]   one that `once` merged, or that was carried: the
+  #                           words in the note are the caller's
+  # In the first two nothing is typed. `land` writes down, as it merges #N,
+  # the head of the lot and the main it was built on ($STATE/land/ofN), and
+  # the note's words and the table's row are made here from that: the run is
+  # the one GitHub has on that head.
+  #
+  # Until 4 December 2026 there was the third way alone, and the words came
+  # with a run number in them that the landing session had typed. That
+  # afternoon, for the lot of #765, #780 and #781, it typed 47389670901. The
+  # lot's run was 47389792301. Four comments said the wrong number, on the
+  # three pull requests and on the board, until they were changed by hand
+  # forty seconds later. And the row: it was taken from $STATE/lot.head and
+  # lot.heads, which are the lot in test, not the lot that landed. `full`
+  # had built the next lot in between (to push it sooner), the three were
+  # in no lot any more, and the row came out as "at once: its own run, on
+  # its own head" with the run of #765's own head.
+  #
+  # So a run number that does come typed is asked of GitHub before anything
+  # is sent: a run that passed, on the head of the lot or of a pull request
+  # that is named.
+  how=""; names=""; merged=""; began=""; ended=""; run=""; rowsha=""; atonce=""
+  if [ $# -eq 0 ]; then
+    [ -s "$STATE/land/last" ] || { echo "landed: \`land\` has landed no lot in this watch, nothing sent. Of one that \`once\` merged, or a carried one: landed \"how\" N"; exit 3; }
+    set -- $(cat "$STATE/land/last")
+  elif ! [[ "$1" =~ ^[0-9]+$ ]]; then
+    how="$1"; shift
+    [ $# -gt 0 ] || { echo "landed: of which pull request? landed \"how\" N [N...]"; exit 9; }
+  fi
+  if [ -z "$how" ]; then
+    lotmain=""
+    for n in "$@"; do
+      [ -s "$STATE/land/of$n" ] || { echo "landed: \`land\` did not merge #$n in this watch, nothing sent. Of one that \`once\` merged, or a carried one: landed \"how\" $n"; exit 3; }
+      read -r h m < "$STATE/land/of$n"
+      [ -z "$rowsha" ] || [ "$h" = "$rowsha" ] || { echo "landed: #$n landed with the lot ${h:0:7} and #$1 with the lot ${rowsha:0:7}, nothing sent. Once for each lot"; exit 3; }
+      rowsha="$h"; lotmain="$m"
+    done
+    IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 "${RUN_REPORT:-tools/ci/run_report.py}" --row "$rowsha" 2>/dev/null)"
+    [[ "${run%%,*}" =~ ^[0-9]+$ ]] || { echo "landed: the run on the lot's head ${rowsha:0:7} could not be read (\`python3 tools/ci/run_report.py --row $rowsha\` says why), nothing sent. Ask again"; exit 2; }
+    how="the lot's run ${run%%,*} passed, every job, with main $lotmain"
+  else
+    for id in $(grep -owE '[0-9]{9,}' <<< "$how"); do
+      # Of a run that is not there `gh api` prints GitHub's answer all the
+      # same ({"message":"Not Found",...}) and fails: only what it prints
+      # when it succeeds is read.
+      rs=""; rc=""; rh=""
+      if is="$(timeout 30 gh api "repos/$R/actions/runs/$id" --jq '"\(.status) \(.conclusion) \(.head_sha)"' 2>/dev/null)"; then read -r rs rc rh <<< "$is"; fi
+      known="$(cat "$STATE/lot.head" 2>/dev/null)"
+      for n in "$@"; do
+        known="$known $(cut -d' ' -f1 "$STATE/land/of$n" 2>/dev/null) $(timeout 30 gh pr view "$n" --json headRefOid --jq .headRefOid 2>/dev/null)"
+      done
+      if [ "$rs $rc" != "completed success" ] || [[ " $known " != *" $rh "* ]]; then
+        echo "landed: the words name the run $id, and GitHub says of it: ${rs:-no such run} ${rc:-} ${rh:+on ${rh:0:7}}. That is not a run that passed on the head of the lot or of $(printf '#%s ' "$@"): nothing sent. Look the number up, or leave the words out (\`landed $*\`) for a lot that \`land\` landed"
+        exit 3
+      fi
+    done
+  fi
   for n in "$@"; do
     read -r st at sha <<< "$(timeout 30 gh pr view "$n" --json state,mergedAt,headRefOid --jq '"\(.state) \(.mergedAt) \(.headRefOid[0:7])"')"
     [ "$st" = "MERGED" ] || { echo "#$n is $st: no note"; continue; }
@@ -1080,11 +1229,14 @@ landed)
   # merged with `once` while lot.heads still named both. Its row was given
   # the run of that lot's head, which the next push had cancelled: "? | ? |
   # 23:30 | #722 Whimbrel | ?" again. So `once` writes down what it merged.
-  rowsha="$(cat "$STATE/lot.head" 2>/dev/null)"; atonce=""
-  if grep -qx "$1" "$STATE/once" 2>/dev/null || ! grep -q "^$1 " "$STATE/lot.heads" 2>/dev/null; then
-    rowsha="$(timeout 30 gh pr view "$1" --json headRefOid --jq .headRefOid 2>/dev/null)"; atonce=" (at once: its own run, on its own head)"
+  if [ -z "$rowsha" ]; then   # the words were the caller's: which run the row is of is found here
+    if [ -s "$STATE/land/of$1" ]; then read -r rowsha m < "$STATE/land/of$1"
+    elif grep -qx "$1" "$STATE/once" 2>/dev/null || ! grep -q "^$1 " "$STATE/lot.heads" 2>/dev/null; then
+      rowsha="$(timeout 30 gh pr view "$1" --json headRefOid --jq .headRefOid 2>/dev/null)"; atonce=" (at once: its own run, on its own head)"
+    else rowsha="$(cat "$STATE/lot.head" 2>/dev/null)"
+    fi
+    IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 "${RUN_REPORT:-tools/ci/run_report.py}" --row "$rowsha" 2>/dev/null)"
   fi
-  IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 tools/ci/run_report.py --row "$rowsha" 2>/dev/null)"
   printf '| %s | %s | %s | %s%s | %s |\n' "${began:-?}" "${ended:-?}" "${merged:-?}" "$(echo "$names" | sed -E 's/, $//; s/ \(([^)]*)\)/ \1/g')" "$atonce" "${run:-?}" >> "$STATE/lots.md" ;;
 
 table)
@@ -1120,7 +1272,7 @@ sendback)
 off)
   # The end of a watch. The hour is taken away first: a `cands` or a `lot`
   # after this would otherwise write "WATCH ON" again.
-  rm -f "$STATE/end" "$STATE/beat.at"
+  rm -f "$STATE/end" "$STATE/end.moves" "$STATE/beat.at"
   timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" ;;
 
 notits)

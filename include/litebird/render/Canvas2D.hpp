@@ -81,23 +81,38 @@ public:
     /// The colour of the tile at a **device-space** point, through the
     /// pattern's own `setTransform` and its repetition rule. The caller has not
     /// applied the context's CTM: a pattern is placed in device space.
-    /// `smooth` is the context's `imageSmoothingEnabled` when the pattern is
-    /// drawn; it does not live on the pattern because one pattern may be drawn
-    /// through two contexts with different settings, and the standard puts the
-    /// setting on the context.
-    /// `scale` is how much one tile pixel is magnified on the canvas — 1 at a
-    /// 1:1 draw, which is the only case that must be exact whatever `smooth`
-    /// says.
-    Color sample_at_device(float x, float y, bool smooth = false, float scale = 1.0f) const;
+    /// `smooth` is the context's `imageSmoothingEnabled` and `quality` its
+    /// `imageSmoothingQuality` when the pattern is drawn; neither lives on the
+    /// pattern because one pattern may be drawn through two contexts with
+    /// different settings, and the standard puts both on the context.
+    /// The tile's magnification is the footprint of one device pixel in tile
+    /// space, read off the inverse of the pattern's own transform per axis; it
+    /// decides whether a filter runs at all (a 1:1 tile is its own pixels) and
+    /// which one — `low` bilinear, `medium`/`high` a box on a downscale,
+    /// `high` bicubic on an upscale (Phase 752). The tile is placed by the
+    /// context's CTM composed with the pattern's own `setTransform` (Phase
+    /// 764), so the caller hands over that composition's inverse and both the
+    /// tile point and the footprint are taken from it.
+    Color sample_at_device(float x, float y, const TransformMatrix2D& inverse_placement,
+                           bool smooth = false,
+                           const std::string& quality = "low") const;
     Color sample_at(int px, int py) const;
     /// The tile's colour at a **tile-space** point, taken bilinearly from the
     /// four pixels around it when `smooth` is set and by the nearest pixel when
     /// it is not. Below 1:1 a filtered column is what keeps a shrunken tile from
     /// dropping whole rows; above it, the pixels are blended rather than
     /// repeated in blocks. The weight is the fraction of the point's position
-    /// inside the four-pixel cell, and an edge pixel is clamped to itself so the
-    /// tile does not bleed from the far side.
-    Color sample_filtered(float x, float y, bool smooth) const;
+    /// inside the four-pixel cell, and the stencil reads through `sample_at`,
+    /// so a repeating axis takes the neighbour tile's pixel across an edge.
+    Color sample_bilinear(float x, float y) const;
+    /// The mean of the tile pixels under a `fw` by `fh` footprint centred at
+    /// the point, each weighted by the area of it that falls inside — the box
+    /// filter a downscale wants, bounded at 64 tile pixels an axis the way
+    /// `drawImage`'s area walk is.
+    Color sample_box(float x, float y, float fw, float fh) const;
+    /// The Catmull-Rom bicubic over the 4x4 neighbourhood — the upscale filter
+    /// at `imageSmoothingQuality: "high"`.
+    Color sample_bicubic(float x, float y) const;
 };
 
 // What a filter's lengths and colours resolve against, taken from the canvas

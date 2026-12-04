@@ -290,6 +290,43 @@ static SnappedEdges snap_edges(const Rect& r) {
             static_cast<int>(std::lround(r.y + r.height))};
 }
 
+/// Distance from a point to the centre line of a sine wave of amplitude
+/// `amplitude` and period `period`, centred on `y` with a crest at `x`.
+///
+/// The point is taken in the wave's own terms -- `v` is how far it lies from
+/// the centre line, counted in amplitudes -- and the nearest crest is where
+/// `sin(k*du)` reaches 1. Three crests are tried, the one nearest the point
+/// and its neighbours, since a point between two crests is nearest to one of
+/// those and a crest outside that window is farther than one inside it. Each
+/// crest is refined by sampling either side of it: a wave's amplitude is at
+/// most half a stroke, so the curve never turns sharply, and a fiftieth of a
+/// pixel is finer than the ink can resolve.
+///
+/// The sampling has to be per-crest. An earlier version fixed the crest from
+/// the point's own column and sampled only around that one, which is right
+/// only where the point is nearly under the crest and wrong by a whole
+/// amplitude at the trough -- the line came out flat (Phase 748).
+static float wave_centerline_distance(float px, float py, float x, float y, float amplitude,
+                                      float period) {
+    if (!(period > 0.0f) || !(amplitude > 0.0f)) return std::abs(py - y);
+    constexpr float two_pi = 6.2831853f;
+    constexpr float quarter_pi = 1.5707963f;
+    const float k = two_pi / period;
+    const float u = px - x;
+    const float v = (py - y) / amplitude;
+    const float nearest_crest = (k * u - quarter_pi) / two_pi;
+    float best = 1e30f;
+    for (int i = -1; i <= 1; ++i) {
+        const float u0 = (quarter_pi + two_pi * (nearest_crest + static_cast<float>(i))) / k;
+        for (int j = -20; j <= 20; ++j) {
+            const float du = u0 + static_cast<float>(j) * 0.02f;
+            const float dy = amplitude * (std::sin(k * du) - v);
+            best = std::min(best, (du - u) * (du - u) + dy * dy);
+        }
+    }
+    return std::sqrt(best);
+}
+
 static float rounded_box_sdf(float px, float py, float x, float y, float w, float h, float r) {
     float cx = x + w / 2.0f;
     float cy = y + h / 2.0f;
@@ -305,6 +342,34 @@ static float rounded_box_sdf(float px, float py, float x, float y, float w, floa
     float inside_dist = std::min(std::max(dx, dy), 0.0f);
 
     return outside_dist + inside_dist - r;
+}
+
+static Color sample_image_bilinear(const ImageData& img, float x, float y) {
+    const int w = img.width;
+    const int h = img.height;
+    auto at = [&img, w, h](int px, int py) {
+        return img.get_pixel_color(std::clamp(px, 0, w - 1), std::clamp(py, 0, h - 1));
+    };
+    const float u = x - 0.5f;
+    const float v = y - 0.5f;
+    const float fu = std::floor(u);
+    const float fv = std::floor(v);
+    const float tx = u - fu;
+    const float ty = v - fv;
+    const int ix = static_cast<int>(fu);
+    const int iy = static_cast<int>(fv);
+    const Color c00 = at(ix, iy);
+    const Color c10 = at(ix + 1, iy);
+    const Color c01 = at(ix, iy + 1);
+    const Color c11 = at(ix + 1, iy + 1);
+    auto mix = [&](uint8_t a, uint8_t b, uint8_t c, uint8_t d) -> uint8_t {
+        const float top = static_cast<float>(a) + (static_cast<float>(b) - static_cast<float>(a)) * tx;
+        const float bottom = static_cast<float>(c) + (static_cast<float>(d) - static_cast<float>(c)) * tx;
+        const float value = top + (bottom - top) * ty;
+        return static_cast<uint8_t>(std::clamp(std::lround(value), 0l, 255l));
+    };
+    return Color(mix(c00.r, c10.r, c01.r, c11.r), mix(c00.g, c10.g, c01.g, c11.g),
+                 mix(c00.b, c10.b, c01.b, c11.b), mix(c00.a, c10.a, c01.a, c11.a));
 }
 
 void BitmapRenderer::draw_char(int x, int y, char c, Color color, int scale) {
@@ -422,6 +487,41 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                         c.a = static_cast<uint8_t>(c.a * shadow_alpha * 0.6f);
                         set_pixel(x, y, c);
                     }
+                }
+            }
+        } else if constexpr (std::is_same_v<T, DrawWaveCommand>) {
+            // The wave is geometry, not a list of rectangles: coverage from the
+            // distance to the stroked sine, one pixel at a time, as the shadow
+            // above does with a rounded box.
+            const auto m = current_transform();
+            const auto top_left = m.map_point(arg.x, arg.y);
+            const auto bottom_right = m.map_point(arg.x + arg.width, arg.y);
+            const float scale =
+                arg.width > 0.0f ? std::fabs(bottom_right.x - top_left.x) / arg.width : 1.0f;
+            const float half = 0.5f * arg.thickness * std::max(scale, 0.01f);
+            const float amplitude = arg.amplitude * std::max(scale, 0.01f);
+            const float period = arg.period * std::max(scale, 0.01f);
+            const float x0f = std::min(top_left.x, bottom_right.x);
+            const float x1f = std::max(top_left.x, bottom_right.x);
+            const int y_lo = std::clamp(
+                static_cast<int>(std::floor(top_left.y - amplitude - half)), 0, m_height);
+            const int y_hi = std::clamp(
+                static_cast<int>(std::ceil(top_left.y + amplitude + half)), 0, m_height);
+            const int x_lo = std::clamp(static_cast<int>(std::floor(x0f - half)), 0, m_width);
+            const int x_hi = std::clamp(static_cast<int>(std::ceil(x1f + half)), 0, m_width);
+            for (int y = y_lo; y < y_hi; ++y) {
+                for (int x = x_lo; x < x_hi; ++x) {
+                    const float px = static_cast<float>(x) + 0.5f;
+                    const float py = static_cast<float>(y) + 0.5f;
+                    if (px < x0f - half || px > x1f + half) continue;
+                    const float dist =
+                        wave_centerline_distance(px, py, top_left.x, top_left.y, amplitude, period);
+                    // Soft edge one pixel wide, as the rounded box has.
+                    const float cov = std::clamp(half + 0.5f - dist, 0.0f, 1.0f);
+                    if (cov <= 0.0f) continue;
+                    Color c = arg.color;
+                    c.a = static_cast<uint8_t>(static_cast<float>(c.a) * cov);
+                    set_pixel(x, y, c);
                 }
             }
         } else if constexpr (std::is_same_v<T, DrawRectCommand>) {
@@ -845,33 +945,64 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {
             if (arg.image && arg.image->is_valid()) {
-                Rect tr = current_transform().map_rect(arg.rect);
-                int dst_x = static_cast<int>(tr.x);
-                int dst_y = static_cast<int>(tr.y);
-                int dst_w = static_cast<int>(tr.width);
-                int dst_h = static_cast<int>(tr.height);
-
-                if (dst_w > 0 && dst_h > 0) {
-                    int src_w = arg.image->width;
-                    int src_h = arg.image->height;
-
-                    int x0 = std::clamp(dst_x, 0, m_width);
-                    int y0 = std::clamp(dst_y, 0, m_height);
-                    int x1 = std::clamp(dst_x + dst_w, 0, m_width);
-                    int y1 = std::clamp(dst_y + dst_h, 0, m_height);
-
-                    float r = std::min({arg.border_radius, dst_w / 2.0f, dst_h / 2.0f});
-
-                    for (int y = y0; y < y1; ++y) {
-                        for (int x = x0; x < x1; ++x) {
-                            if (r > 0.5f) {
-                                float dist = rounded_box_sdf(x + 0.5f, y + 0.5f, dst_x, dst_y, dst_w, dst_h, r);
-                                if (dist > 0.5f) continue;
+                if (arg.rect.width <= 0.0f || arg.rect.height <= 0.0f) {
+                    // nothing to draw
+                } else {
+                    auto m = current_transform();
+                    if (std::abs(m.determinant()) < 1e-6f) {
+                        // singular transform: nothing can be mapped
+                    } else {
+                        auto inv = m.inverse();
+                        Rect tr = m.map_rect(arg.rect);
+                        const int src_w = arg.image->width;
+                        const int src_h = arg.image->height;
+                        const float inv_rect_w = arg.rect.width;
+                        const float inv_rect_h = arg.rect.height;
+                        // Destination bounds: axis-aligned bbox of the mapped rect, so rotation is covered.
+                        int x0 = std::clamp(static_cast<int>(std::floor(tr.x)), 0, m_width);
+                        int y0 = std::clamp(static_cast<int>(std::floor(tr.y)), 0, m_height);
+                        int x1 = std::clamp(static_cast<int>(std::ceil(tr.x + tr.width)), 0, m_width);
+                        int y1 = std::clamp(static_cast<int>(std::ceil(tr.y + tr.height)), 0, m_height);
+                        if (x0 < x1 && y0 < y1) {
+                            float r = 0.0f;
+                            float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
+                            if (arg.border_radius > 0.5f) {
+                                // Border radius scales with the transform's uniform scale for the clip test.
+                                // For non-uniform or rotated transforms the axis-aligned bbox radius is approximate.
+                                const float sx = (arg.rect.width > 0.0f) ? tr.width / arg.rect.width : 1.0f;
+                                const float sy = (arg.rect.height > 0.0f) ? tr.height / arg.rect.height : 1.0f;
+                                const float scale = std::min(sx, sy);
+                                r = std::min({arg.border_radius * scale, tr.width / 2.0f, tr.height / 2.0f});
+                                rx = tr.x;
+                                ry = tr.y;
+                                rw = tr.width;
+                                rh = tr.height;
                             }
-                            int sx = std::clamp((x - dst_x) * src_w / dst_w, 0, src_w - 1);
-                            int sy = std::clamp((y - dst_y) * src_h / dst_h, 0, src_h - 1);
-                            Color c = arg.image->get_pixel_color(sx, sy);
-                            set_pixel(x, y, c);
+                            for (int y = y0; y < y1; ++y) {
+                                for (int x = x0; x < x1; ++x) {
+                                    if (r > 0.5f) {
+                                        float dist = rounded_box_sdf(static_cast<float>(x) + 0.5f,
+                                                                     static_cast<float>(y) + 0.5f, rx, ry, rw, rh, r);
+                                        if (dist > 0.0f) continue;
+                                    }
+                                    Point p_dev(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+                                    Point p_local = inv.map_point(p_dev);
+                                    if (p_local.x < arg.rect.x || p_local.x >= arg.rect.x + arg.rect.width ||
+                                        p_local.y < arg.rect.y || p_local.y >= arg.rect.y + arg.rect.height) {
+                                        continue;
+                                    }
+                                    float src_x = (p_local.x - arg.rect.x) / inv_rect_w * static_cast<float>(src_w);
+                                    float src_y = (p_local.y - arg.rect.y) / inv_rect_h * static_cast<float>(src_h);
+                                    // Clamp sample point to inside the image so edge pixels don't read past; the
+                                    // bilinear kernel itself clamps its four texels.
+                                    src_x = std::clamp(src_x, 0.0f, static_cast<float>(src_w) - 1e-4f);
+                                    src_y = std::clamp(src_y, 0.0f, static_cast<float>(src_h) - 1e-4f);
+                                    // For 1:1 draws the half-pixel mapping gives exact pixel centres; for
+                                    // scaled draws it gives the bilinear blend of the four neighbours.
+                                    Color c = sample_image_bilinear(*arg.image, src_x, src_y);
+                                    set_pixel(x, y, c);
+                                }
+                            }
                         }
                     }
                 }

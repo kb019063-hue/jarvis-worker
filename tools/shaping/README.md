@@ -619,3 +619,106 @@ reordering, Lao `SARA AM`) and `--synthetic`, `16` cases against a synthetic
 differentials agree on all six fields with `ink.py` **60/60** and `outlines.py`
 **20/20** unchanged; see `docs/phases/547-opentype-source-clusters.md`.
 
+
+## Devanagari extension itemization (Phase 753, finding 753)
+
+This is **not** an upgrade to general Indic syllable shaping, nor does it
+reclassify the older diagnostic's unsupported Devanagari cases as matches.
+`tests/font/753-make-devanagari-extension-fixtures.py` independently enumerates
+Unicode 17 Script=Devanagari with Node 22 (cross-checking fontTools), and emits
+three Ahem-derived fonts plus `753-devanagari-extension-oracle.json`. All **42**
+extension characters are witnessed by a Dev2-only `ccmp` substitution; **19**
+extension marks also have named and configured-installed fallback contracts.
+Three controls retain ordinary, Latin/Inherited and basic-Devanagari behavior.
+
+Reproduce (fontTools 4.69.1, uharfbuzz 0.52.0 / HarfBuzz 12.1.0; Node Unicode 17):
+
+```sh
+PYTHONPATH=build/753-python-deps python3 tests/font/753-make-devanagari-extension-fixtures.py
+make -j2 all
+make suite SUITE=tests/suites/753-devanagari-extension-itemization.cpp
+python3 tests/font/753-build-cli-fixture.py
+python3 tests/font/753-check-devanagari-extension-render.py
+```
+
+The suite compares exact glyphs, advances, offsets and original UTF-8 clusters;
+the configured **real CLI** checks independent predicted solid ink extent and
+area (**3/83 before → 83/83 after**). HarfBuzz shapes explicitly chosen script
+runs; it does not choose CSS fallback families. The synthetic outlines do not
+prove real-font Indic syllable/conjunct support. See
+[Phase 753](../../docs/phases/753-devanagari-extension-itemization.md).
+
+## Out-of-block Greek itemization (Phase 768, finding 768)
+
+The separate `tests/font/768-make-greek-extension-fixtures.py` oracle enumerates
+all 518 Unicode 17 Script=Greek scalars via Node 22.22.3 and cross-checks
+fontTools 4.69.1. It records the 168 characters outside the two recognized core
+blocks in nine ranges. Three Ahem-derived fonts use Grek-only substitutions
+and distinct physical-face metrics/anchors; HarfBuzz 12.1.0 / uharfbuzz 0.52.0
+predicts 194 exact glyph/position/advance/original-byte-cluster runs, including
+all extension features, all three musical-mark named/installed matches,
+17 non-Greek neighbors and three ordinary/Inherited/core-Greek controls.
+
+```sh
+PYTHONPATH=build/768-python-deps python3 tests/font/768-make-greek-extension-fixtures.py
+make suite SUITE=tests/suites/768-greek-extension-itemization.cpp
+python3 tests/font/768-build-cli-fixture.py
+python3 tests/font/768-check-greek-extension-render.py
+```
+
+The configured real CLI improves **20/194 → 194/194**, using predicted solid
+ink/area read back by the independent PNG reader, not an engine screenshot
+as reference. HarfBuzz shapes explicitly chosen runs, not CSS fallback.
+General Unicode classification/ScriptExtensions and pre-existing basic-block
+Coptic false positives remain open; this does not change the older shaping
+report's scope or claim universal real-font parity. See
+[Phase 768](../../docs/phases/768-greek-out-of-block-itemization.md).
+
+## Coptic script identity (Phase 777, finding 777)
+
+`tests/font/777-make-coptic-script-fixtures.py` independently enumerates all
+**137** Unicode 17 Script=Coptic scalars with Node 22.22.3 / fontTools 4.69.1.
+Three deterministic Ahem-derived fonts and HarfBuzz 12.1.0 / uharfbuzz 0.52.0
+produce **153** exact glyph/advance/offset/font/original-byte-cluster contracts:
+137 Coptic-only features, named/installed matching for each of three Coptic
+marks, six non-Coptic neighbors and four ordinary/Inherited-script controls.
+Substitutions and nominal face metrics differ; Greek/Latin nominal glyphs
+are intentionally shared with Coptic to detect plan leakage.
+
+```sh
+PYTHONPATH=build/777-python-deps python3 tests/font/777-make-coptic-script-fixtures.py
+make suite SUITE=tests/suites/777-coptic-script-itemization.cpp
+python3 tests/font/777-build-cli-fixture.py
+python3 tests/font/777-check-coptic-script-render.py
+```
+
+The configured **real CLI** improves **9/153 → 153/153**, comparing predicted
+solid ink/area through the independent PNG reader, not another engine rendering.
+HarfBuzz shapes chosen runs, not CSS fallback. Fourteen Coptic false positives
+in the old Greek block now use `copt`; the other 36 legacy false positives and
+full Script/ScriptExtensions remain open. This does not alter earlier shaping
+reports or claim universal real-font parity. See
+[Phase 777](../../docs/phases/777-coptic-script-itemization.md).
+
+## Exact Greek core identity (Phase 788, finding 788)
+
+`tests/font/788-make-greek-core-fixtures.py` cross-checks Node/fontTools
+Unicode 17 Script=Greek (518 characters) and all 36 remaining non-Greek core
+scalars. HarfBuzz shapes explicit runs: **672** contracts include every
+positive, every negative in Latin/Greek/both mixed contexts, all Greek-mark
+named/installed cases and ordinary/Inherited controls. Greek-only `ccmp` and
+face sentinels distinguish script choice from cmap coverage. Configured
+unmodified CLI baseline **564/672** and focused check **18880** reproduce the
+bug; the corrected suite passes **24262 normal + 24262 canonical ASan/UBSan
+checks**, no report, and configured CLI **672/672**.
+
+```sh
+PYTHONPATH=build/788-python-deps python3 tests/font/788-make-greek-core-fixtures.py
+make suite SUITE=tests/suites/788-greek-core-itemization.cpp
+python3 tests/font/788-build-cli-fixture.py
+python3 tests/font/788-check-greek-core-render.py
+```
+
+This closes the Greek-core false-positive remainder of Phases 768/777,
+not general Script/ScriptExtensions. See
+[Phase 788](../../docs/phases/788-greek-core-script-identity.md).

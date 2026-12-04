@@ -19,6 +19,11 @@
 #     process of its own);
 #   - $WATCH_STATE (/tmp/watch), where watch.sh keeps what it knows.
 #
+# And when the turn before was cut off in the middle of a watch, it takes
+# that watch up (tools/watch/takeup.sh, which says what it found and what
+# it put back: the checkout on the head that was pushed last, the watch's
+# own commits on `own`, the carried, the rows of the lots that landed).
+#
 # Then: `tools/watch/watch.sh start "YYYY-MM-DD HH:MM"`, and at every look
 # `tools/watch/look.sh` (the first with the hour the last watch ended).
 set -u
@@ -36,3 +41,4 @@ python3 -c 'import yaml' 2> /dev/null || timeout 120 pip install -q --break-syst
 mkdir -p "$STATE/land"
 echo "setup $(date -u +%H:%M:%S): branch $(git rev-parse --abbrev-ref HEAD) on main $(git rev-parse --short=7 origin/main), $(git rev-list --count origin/main) commits; own: $(git -C /tmp/own rev-parse --short=7 HEAD 2> /dev/null || echo none); sandbox: $(git -C /tmp/sandbox rev-parse --short=7 HEAD 2> /dev/null || echo none)"
 echo "rule: $(timeout 40 python3 tools/watch/rule.py 2>&1 | tail -1)"
+bash tools/watch/takeup.sh

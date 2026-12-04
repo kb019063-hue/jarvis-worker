@@ -108,7 +108,7 @@ Running test: websocket_has_an_interface_prototype_and_its_instances_have_none..
 test_suite: ./tests/suites/756-websocket-has-an-interface-prototype.cpp:222: ...: Assertion `result == "36 ok"' failed.
 ```
 
-`make test` passes — all 767 engine test suites, the 766 of `main` and this
+`make test` passes — all 770 engine test suites, the 769 of `main` and this
 one — and nothing else moved: `make js-conformance` 1154/1158, `make
 dom-conformance` 678/678, `make conformance` 1973/1973, `make
 url-conformance` 1188/1188, `make wpt` 9570/9824 (254 fail as listed, 0 fail

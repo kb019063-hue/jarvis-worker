@@ -96,7 +96,7 @@
       }
     },
     "whole": {
-      "sha256": "8ff9ef9a3349927c2e3e31e472eac87c288162a24e99b6efc19adf88450180dc",
+      "sha256": "e20bc454248074cce45d4122bcb457ef94a7efe11ccb2ffa36618a7286bb113b",
       "sentinel": 40.0,
       "cmap": {
         "20": 3,
@@ -139,9 +139,10 @@
         "75": 59,
         "340": 278,
         "341": 278,
-        "342": 278,
-        "323": 279,
         "301": 278,
+        "323": 279,
+        "344": 278,
+        "342": 278,
         "345": 278,
         "1D165": 279,
         "308": 278,
@@ -5262,6 +5263,7 @@
       "mode": "named",
       "text": "XXX",
       "families": "base,whole,composite",
+      "direction": "ltr",
       "installed": [],
       "canonical": false,
       "unit_length": 0,
@@ -5299,6 +5301,7 @@
       "mode": "named",
       "text": "Ḅ̊XX",
       "families": "base,whole",
+      "direction": "ltr",
       "installed": [],
       "canonical": false,
       "unit_length": 3,
@@ -5352,6 +5355,7 @@
       "mode": "named",
       "text": "Ḅ̊́XX",
       "families": "base,whole",
+      "direction": "ltr",
       "installed": [],
       "canonical": false,
       "unit_length": 4,
@@ -5413,6 +5417,7 @@
       "mode": "named",
       "text": "Á̊XX",
       "families": "base,whole",
+      "direction": "ltr",
       "installed": [],
       "canonical": false,
       "unit_length": 3,
@@ -5466,6 +5471,7 @@
       "mode": "named",
       "text": "ǺXX",
       "families": "base,composite",
+      "direction": "ltr",
       "installed": [],
       "canonical": true,
       "unit_length": 3,
@@ -5503,6 +5509,7 @@
       "mode": "named",
       "text": "ẬXX",
       "families": "base,composite",
+      "direction": "ltr",
       "installed": [],
       "canonical": true,
       "unit_length": 3,
@@ -5540,6 +5547,7 @@
       "mode": "named",
       "text": "ǺXX",
       "families": "base,composite",
+      "direction": "ltr",
       "installed": [],
       "canonical": true,
       "unit_length": 3,
@@ -5577,6 +5585,7 @@
       "mode": "named",
       "text": "ᾂXX",
       "families": "base,composite",
+      "direction": "ltr",
       "installed": [],
       "canonical": true,
       "unit_length": 4,
@@ -5614,6 +5623,7 @@
       "mode": "named",
       "text": "😀̣̊XX",
       "families": "base,whole",
+      "direction": "ltr",
       "installed": [],
       "canonical": false,
       "unit_length": 3,
@@ -5667,6 +5677,7 @@
       "mode": "named",
       "text": "Ḅ𝅥XX",
       "families": "base,whole",
+      "direction": "ltr",
       "installed": [],
       "canonical": false,
       "unit_length": 3,
@@ -5716,10 +5727,65 @@
       "black_area": 1232
     },
     {
+      "name": "named-hebrew",
+      "mode": "named",
+      "text": "אְֱאא",
+      "families": "base,whole",
+      "direction": "rtl",
+      "installed": [],
+      "canonical": false,
+      "unit_length": 3,
+      "rows": [
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "whole",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": 26.0,
+          "y_offset": -8.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": 20.0,
+          "y_offset": -8.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        }
+      ],
+      "ink_extent": 70,
+      "black_area": 1232
+    },
+    {
       "name": "named-skip-partial",
       "mode": "named",
       "text": "Ḅ̊XX",
       "families": "base,partial,whole",
+      "direction": "ltr",
       "installed": [],
       "canonical": false,
       "unit_length": 3,
@@ -5773,6 +5839,7 @@
       "mode": "named",
       "text": "ǺXX",
       "families": "base,whole,composite",
+      "direction": "ltr",
       "installed": [],
       "canonical": false,
       "unit_length": 3,
@@ -5826,6 +5893,7 @@
       "mode": "named",
       "text": "ǺXX",
       "families": "base,composite,whole",
+      "direction": "ltr",
       "installed": [],
       "canonical": true,
       "unit_length": 3,
@@ -5862,7 +5930,8 @@
       "name": "installed-ordinary",
       "mode": "installed",
       "text": "XXX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [],
       "canonical": false,
       "unit_length": 0,
@@ -5899,7 +5968,8 @@
       "name": "installed-two-marks",
       "mode": "installed",
       "text": "Ḅ̊XX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "whole"
       ],
@@ -5954,7 +6024,8 @@
       "name": "installed-three-marks",
       "mode": "installed",
       "text": "Ḅ̊́XX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "whole"
       ],
@@ -6017,7 +6088,8 @@
       "name": "installed-noncomposing",
       "mode": "installed",
       "text": "Á̊XX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "whole"
       ],
@@ -6072,7 +6144,8 @@
       "name": "installed-single-nfc",
       "mode": "installed",
       "text": "ǺXX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "composite"
       ],
@@ -6111,7 +6184,8 @@
       "name": "installed-reordering",
       "mode": "installed",
       "text": "ẬXX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "composite"
       ],
@@ -6150,7 +6224,8 @@
       "name": "installed-alias",
       "mode": "installed",
       "text": "ǺXX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "composite"
       ],
@@ -6189,7 +6264,8 @@
       "name": "installed-greek",
       "mode": "installed",
       "text": "ᾂXX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "composite"
       ],
@@ -6228,7 +6304,8 @@
       "name": "installed-supplementary-base",
       "mode": "installed",
       "text": "😀̣̊XX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "whole"
       ],
@@ -6283,7 +6360,8 @@
       "name": "installed-supplementary-mark",
       "mode": "installed",
       "text": "Ḅ𝅥XX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "whole"
       ],
@@ -6335,10 +6413,67 @@
       "black_area": 1232
     },
     {
+      "name": "installed-hebrew",
+      "mode": "installed",
+      "text": "אְֱאא",
+      "families": "base,trap",
+      "direction": "rtl",
+      "installed": [
+        "whole"
+      ],
+      "canonical": false,
+      "unit_length": 3,
+      "rows": [
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "whole",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": 26.0,
+          "y_offset": -8.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": 20.0,
+          "y_offset": -8.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        }
+      ],
+      "ink_extent": 70,
+      "black_area": 1232
+    },
+    {
       "name": "installed-skip-partial",
       "mode": "installed",
       "text": "Ḅ̊XX",
-      "families": "base",
+      "families": "base,trap",
+      "direction": "ltr",
       "installed": [
         "whole"
       ],

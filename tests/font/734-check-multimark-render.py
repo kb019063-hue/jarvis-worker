@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Normalized pairs through a configured real CLI entry point via independently known ink/area.
+"""Isolated multi-mark runs through a configured real CLI entry point via independently known ink/area.
 
 Not an external-browser screenshot oracle. FontTools fixes the advances and
 outlines; the PNG reader is independent of the engine's renderer/writer.
@@ -29,6 +29,8 @@ def main():
     for label in ['base','partial','whole','composite']:
         encoded=base64.b64encode((ROOT/f'tests/font/734-{label}.ttf').read_bytes()).decode()
         definitions+='@font-face{font-family:'+label+';src:url(data:font/ttf;base64,'+encoded+')}'
+    encoded=base64.b64encode((ROOT/'tests/font/734-base.ttf').read_bytes()).decode()
+    definitions+='@font-face{font-family:trap;src:url(data:font/ttf;base64,'+encoded+');unicode-range:U+E000}'
     passed=0
     for case in cases():
         name,text,expected=case["name"],case["text"],case["ink_extent"]
@@ -37,7 +39,7 @@ def main():
         paths=[str(ROOT/f"tests/font/734-{label}.ttf") for label in case['installed']]
         html=directory/(name+'.html');png=directory/(name+'.png')
         html.write_text('<!doctype html><meta charset=utf-8><style>body{margin:30px;background:white}'+definitions+extra+
-                        'div{font:20px '+families+';line-height:60px;color:black}</style><div>'+text+'</div>')
+                        'div{font:20px '+families+';line-height:60px;color:black;direction:'+case['direction']+'}</style><div>'+text+'</div>')
         png.unlink(missing_ok=True)
         subprocess.run([str(Path(args.binary).resolve()),str(len(paths)),*paths,'--render-png',str(png),str(html)],capture_output=True,check=True,timeout=30)
         image=read_png(png)

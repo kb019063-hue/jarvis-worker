@@ -27,7 +27,7 @@ for cp in range(0x110000):
             if ud.normalize('NFC',variant)==chr(cp):inventory.add((tuple(map(ord,variant)),cp))
 inventory=sorted(inventory)
 base_cps={seq[0] for seq,cp in inventory}|{ord(c) for c in 'ABXQ'}|{0x3b1,0x5d0,0x1f600}
-mark_cps={0x301,0x30a,0x323,0x341,0x340,0x308,0x342,0x345,0x5b0,0x5b1,0x1d165}
+mark_cps={0x301,0x30a,0x323,0x341,0x340,0x344,0x308,0x342,0x345,0x5b0,0x5b1,0x1d165}
 manifest={'fonttools':version,'unicode':ud.unidata_version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),
           'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'fonts':{},'inventory':inventory,'cases':[]}
 for label in ['base','partial','whole','composite']:
@@ -71,21 +71,23 @@ contracts=[
     ('greek','\u03b1\u0313\u0300\u0345XX','composite','base,composite',True),
     ('supplementary-base','\U0001f600\u030a\u0323XX','whole','base,whole',False),
     ('supplementary-mark','B\U0001d165\u0323XX','whole','base,whole',False),
+    ('hebrew','\u05d0\u05b0\u05b1\u05d0\u05d0','whole','base,whole',False),
     ('skip-partial','B\u030a\u0323XX','whole','base,partial,whole',False),
     ('named-before-installed','A\u030a\u0301XX','whole','base,whole,composite',False),
     ('canonical-before-literal','A\u030a\u0301XX','composite','base,composite,whole',True),
 ]
 for mode in ['named','installed']:
     for name,text,label,families,canonical in contracts:
+        direction='rtl' if name=='hebrew' else 'ltr'
         if mode=='installed' and name in ['named-before-installed','canonical-before-literal']:continue
         n=len(text)-2 if name!='ordinary' else 0
-        runs=[('base',text,0)] if name=='ordinary' else [(label,ud.normalize('NFC',text[:n]) if canonical else text[:n],0),('base','XX',len(text[:n].encode()))]
+        runs=[('base',text,0)] if name=='ordinary' else [(label,ud.normalize('NFC',text[:n]) if canonical else text[:n],0),('base',text[n:],len(text[:n].encode()))]
         offsets=[];off=0
         for ch in text:offsets.append(off);off+=len(ch.encode())
         rows=[];pixels=set();pen=0
-        for face_label,chosen,byte in runs:
+        for face_label,chosen,byte in (list(reversed(runs)) if direction=='rtl' else runs):
             face=hb.Face((HERE/f'734-{face_label}.ttf').read_bytes());hf=hb.Font(face);hf.scale=(face.upem,face.upem)
-            b=hb.Buffer();b.add_codepoints(list(map(ord,chosen)));b.direction='ltr';b.script='Grek' if name=='greek' else 'Latn';b.language='und';hb.shape(hf,b)
+            b=hb.Buffer();b.add_codepoints(list(map(ord,chosen)));b.direction=direction;b.script='Hebr' if name=='hebrew' else 'Grek' if name=='greek' else 'Latn';b.language='und';hb.shape(hf,b)
             font=TTFont(HERE/f'734-{face_label}.ttf')
             for g,p in zip(b.glyph_infos,b.glyph_positions):
                 glyph=font['glyf'][font.getGlyphName(g.codepoint)]
@@ -97,8 +99,8 @@ for mode in ['named','installed']:
                     bottom,top=[round(yo+v*20/face.upem) for v in (glyph.yMin,glyph.yMax)]
                     pixels.update((x,y) for x in range(l,r) for y in range(bottom,top))
                 pen+=adv
-        manifest['cases'].append({'name':mode+'-'+name,'mode':mode,'text':text,'families':families if mode=='named' else 'base',
-            'installed':[label] if mode=='installed' and n else [],'canonical':canonical,'unit_length':n,'rows':rows,
+        manifest['cases'].append({'name':mode+'-'+name,'mode':mode,'text':text,'families':families if mode=='named' else 'base,trap',
+            'direction':direction,'installed':[label] if mode=='installed' and n else [],'canonical':canonical,'unit_length':n,'rows':rows,
             'ink_extent':max(x for x,y in pixels)-min(x for x,y in pixels)+1,'black_area':len(pixels)})
 (HERE/'734-multimark-oracle.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
 print('fontTools',version,'Unicode',ud.unidata_version,'HarfBuzz',hb.version_string(),len(inventory),'canonical multi-mark sequences,',len(manifest['cases']),'expected runs')

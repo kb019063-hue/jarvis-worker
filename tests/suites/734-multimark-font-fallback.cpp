@@ -20,6 +20,7 @@ TEST(isolated_multimark_font_runs_match_atomically) {
         for(const auto& p:configured.array_elements())paths.push_back("tests/font/734-"+p.to_string()+".ttf");
         fr.clear_webfonts();fr.set_fallbacks(paths);
         fr.register_webfont("base",{[&]{return base;}});
+        if(installed)fr.register_webfont("trap",{[&]{return base;}},400,400,false,{{0xe000,0xe000}});
         if(!installed){fr.register_webfont("whole",{[&]{return whole;}});fr.register_webfont("partial",{[&]{return partial;}});fr.register_webfont("composite",{[&]{return composite;}});}
         auto actual=fr.shape_text(c.get_property("text").to_string(),20,400,c.get_property("families").to_string(),false);
         auto rows=c.get_property("rows");require(actual.size()==rows.array_elements().size());
@@ -70,6 +71,21 @@ TEST(isolated_multimark_font_runs_match_atomically) {
         require(last==(mode==0||mode==1||mode==2||mode==5?1:0));
         fr.shape_text(text,20,400,"base,first,last",false);require(first==(mode==0||mode==1||mode==2?0:mode>=6?2:1));
     }
+    // No cross-member aggregation even if the family's union has every cmap:
+    // a base+ring subset and a mark-only subset are not one shaping font.
+    fr.clear_webfonts();fr.set_fallbacks({});int subset=0,later=0;
+    fr.register_webfont("base",{[&]{return base;}});
+    fr.register_webfont("split",{[&]{++subset;return whole;}},400,400,false,{{'B','B'},{0x30a,0x30a}});
+    fr.register_webfont("split",{[&]{++subset;return whole;}},400,400,false,{{0x323,0x323}});
+    fr.register_webfont("later",{[&]{++later;return whole;}});
+    auto union_miss=fr.shape_text(literal,20,400,"base,split,later",false);
+    require(!union_miss.empty());equal(union_miss[0].advance,40);require(subset==0&&later==1);
+    // Literal multi-scalar NFC and composition exclusions are not eligible
+    // for the single-NFC branch in a composite-only face.
+    fr.clear_webfonts();fr.set_fallbacks({});fr.register_webfont("base",{[&]{return base;}});fr.register_webfont("composite",{[&]{return composite;}});
+    for(const auto& text:std::vector<std::string>{"A\xcc\x81\xcc\x8a","A\xcc\x8a\xcd\x84"}){
+        auto g=fr.shape_text(text,20,400,"base,composite",false);require(!g.empty());equal(g[0].advance,20);
+    }
     // Installed search: invalid paths do not consume the 24 valid-face cap;
     // a full loaded face outranks unvisited paths, and ownership survives reset.
     fr.clear_webfonts();fr.register_webfont("base",{[&]{return base;}});
@@ -83,6 +99,13 @@ TEST(isolated_multimark_font_runs_match_atomically) {
     fr.clear_webfonts();fr.set_fallbacks({});fr.register_webfont("base",{[&]{return base;}});fr.register_webfont("whole",{[&]{return whole;}});
     std::string boundary="B";for(int i=0;i<31;++i)boundary+="\xcc\x8a";
     auto at=fr.shape_text(boundary,20,400,"base,whole",false);require(!at.empty());equal(at[0].advance,40);
+    // Canonical NFD expansion can exceed the separate 32-scalar temporary
+    // bound even when input fits. Full literal coverage must still succeed.
+    std::string expanded="B";for(int i=0;i<31;++i)expanded+="\xcd\x84";
+    auto expansion=fr.shape_text(expanded,20,400,"base,whole",false);require(!expansion.empty());equal(expansion[0].advance,40);
+    // Retained whole-run owners also survive the eight-face positive cache.
+    auto held=at.front();for(int i=0;i<12;++i){auto name="evict734-"+std::to_string(i);fr.register_webfont(name,{[&]{return whole;}});require(fr.face_for('B',400,fr.family_id_for(name))!=nullptr);}
+    require(bool(held.face_owner));equal(fr.get_glyph_shaped(held,20,400).advance,40);
     for(const auto& text:std::vector<std::string>{boundary+"\xcc\x8a",literal+"\xef\xb8\x8f",literal+"\xe2\x80\x8d",literal+"\xcd\x8f","\xe2\x80\x8d"+literal,"\xcc\x8a\xcc\xa3"}){
         auto g=fr.shape_text(text,20,400,"base,whole",false);bool found=false;
         const auto* face=fr.face_for('B',400,fr.family_id_for("base"));

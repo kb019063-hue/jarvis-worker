@@ -1,6 +1,6 @@
 # A logical inset is also its physical one
 
-**Done in Phase 789:** the logical insets now also supply their mapped physical computed values in `horizontal-tb`, without changing their own computed values. When the physical counterpart has no declaration, block-start/end map to `top`/`bottom`; inline-start/end map to `left`/`right` for `ltr` and `right`/`left` for `rtl`. The regression suite checks both directions, the `inset` shorthand, and a direct-only physical-value control against jsdom 31 and Chromium 158.
+**Done in [Phase 789](../phases/789-logical-insets-compute-their-physical-partners.md), [finding 789](../findings/789-a-logical-inset-has-a-physical-computed-partner.md):** the logical insets now also supply their mapped physical computed values in `horizontal-tb`, without changing their own computed values. When the physical counterpart has no declaration, block-start/end map to `top`/`bottom`; inline-start/end map to `left`/`right` for `ltr` and `right`/`left` for `rtl`. The regression suite checks both directions, the `inset` shorthand, and a direct-only physical-value control against jsdom 31 and Chromium 158.
 
 The original four-line finding was measured in Phase 781 ([phase](../phases/781-three-computed-values-the-differential-can-ask.md), [finding](../findings/781-a-pool-nobody-drew-from-is-a-decoration.md)) while the logical longhands were being given a computed value of their own, and was left open because it concerned a second property:
 
@@ -19,6 +19,8 @@ The selector differential still does not exercise this pairing: a case asks one 
 
 ## Files
 
+- `docs/phases/789-logical-insets-compute-their-physical-partners.md` (the change, its verification, and what remains outside scope.)
+- `docs/findings/789-a-logical-inset-has-a-physical-computed-partner.md` (the before/after CSSOM mismatch and its reference evidence.)
 - `src/js/DomStyleBindings.cpp` (`computed_longhand`: a physical inset with no declaration consults its mapped logical longhand and the computed `writing-mode`/`direction`.)
 - `tests/suites/789-logical-insets-compute-their-physical-partners.cpp` (jsdom 31 and Chromium 158 reference-backed assertions for LTR/RTL, all four physical sides, and preserved logical values.)
 - `tests/suites/781-three-values-the-differential-could-not-ask.cpp` (existing logical-value assertions remain unchanged.)

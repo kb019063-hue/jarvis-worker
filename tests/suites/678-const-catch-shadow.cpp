@@ -74,6 +74,17 @@ TEST(the_bytecode_vm_enforces_const_catch_shadows) {
             assert(threw);
         }
     }
+    // A `const` of the catch parameter's own name is a SyntaxError before the
+    // bytecode compiler is reached (Phase 747).
+    {
+        TestPage page; bool refused = false;
+        try { page.js.eval_bytecode("try{throw [1]}catch([a]){const a=3;a}"); }
+        catch (const std::exception& e) {
+            refused = std::string(e.what()).find("Identifier 'a' has already been declared") !=
+                      std::string::npos;
+        }
+        assert(refused);
+    }
     // Keep TDZ-sensitive and structurally unsafe forms guarded.
     for (const char* source : {
         "try{throw [1]}catch([a]){{const a=a;a}}",
@@ -87,7 +98,6 @@ TEST(the_bytecode_vm_enforces_const_catch_shadows) {
         "try{throw [1]}catch([a]){{const a=3,b=4;a}}",
         "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{const a=3;a}}}",
         "try{throw [1]}catch([a]){{const [...a]=String(3);a}}",
-        "try{throw [1]}catch([a]){const a=3;a}",
     }) {
         TestPage page; bool refused = false;
         try { page.js.eval_bytecode(source); }

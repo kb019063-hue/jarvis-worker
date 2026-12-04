@@ -15,8 +15,49 @@
 
 namespace litebird {
 
+class JsInterpreter;
 struct WorkerOwnerLoopState;
 struct WorkerOwnerJsState;
+
+enum class ModuleEvalStatus {
+    Completed,
+    FetchFailed,
+    AbruptCompletion
+};
+
+struct ModuleEvalResult {
+    ModuleEvalStatus status{ModuleEvalStatus::Completed};
+    JsValue error{JsValue::make_undefined()};
+    std::string fetch_error;
+};
+
+/// Persistent static ES-module graph & module map for a Document or Worker
+/// realm (HTML §8.1.3.8). External modules are keyed by URL so shared
+/// dependencies fetch, instantiate, and evaluate at most once with live
+/// namespace bindings (`import.meta.url` reflects each module's resolved URL
+/// or the document base URL for inline `<script type="module">`). Failed
+/// fetches and cached `[[ParseError]]` / `[[EvaluationError]]` completions
+/// persist across subsequent imports per HTML §8.1.3.8.2 and ECMA-262 §16.2.1.5.
+class ScriptModuleGraph {
+public:
+    explicit ScriptModuleGraph(JsInterpreter& interpreter);
+    ~ScriptModuleGraph();
+    ScriptModuleGraph(const ScriptModuleGraph&) = delete;
+    ScriptModuleGraph& operator=(const ScriptModuleGraph&) = delete;
+
+    ModuleEvalResult evaluate_external(const std::string& raw_url,
+                                       const ResourceRequestContext& context);
+    ModuleEvalResult evaluate_inline(const std::string& source,
+                                     const std::string& base_url,
+                                     const ResourceRequestContext& context);
+    ModuleEvalResult evaluate_prefetched_entry(const std::string& source,
+                                               const std::string& resolved_url,
+                                               const ResourceRequestContext& context);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+};
 
 enum class WorkerType {
     Classic,

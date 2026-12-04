@@ -11275,11 +11275,12 @@ TEST(a_calc_percentage_is_of_the_declaration_not_the_viewport) {
         return bad.join(',');
     })())JS").to_string() == "");
 
-    // The other properties a `calc()` percentage can appear in are still
-    // resolved against the viewport, which is the wrong basis and stays
-    // open (finding 199). The gap is pinned here so that a later fix is a
-    // change in this suite and not a surprise: a `calc(100% - 40px)` in a
-    // 600px block is the *viewport* less 40, not the block less 40.
+    // The other properties a `calc()` percentage can appear in took the
+    // containing block in Phase 755, which is what finding 199 left open: a
+    // `calc(100% - 40px)` in a 600px block is the block less 40. This
+    // assertion used to pin the opposite -- that the answer was the
+    // *viewport* less 40 -- and returned -1 when it was not, so that the
+    // day it changed it would be a change here and not a mystery.
     assert(js.eval(R"JS((function () {
         var wrap = document.createElement('div');
         wrap.setAttribute('style', 'width:600px');
@@ -11290,9 +11291,11 @@ TEST(a_calc_percentage_is_of_the_declaration_not_the_viewport) {
         var answer = Math.round(d.getBoundingClientRect().width);
         var viewport = Math.round(window.innerWidth);
         wrap.remove();
-        // -1 means "the containing block, which is what it should be".
-        return answer === viewport - 40 ? -1 : answer;
-    })())JS").to_number() == -1);
+        // The block less 40, and not the viewport less 40: the two differ by
+        // as much as the viewport is wider than the block, so the answer is
+        // only right when the basis was the block.
+        return answer === 560 && viewport !== 600 ? answer : -answer;
+    })())JS").to_number() == 560);
 
     // The same declaration against the basis layout can supply: a `calc()`
     // of percentages and a plain percentage both resolve against the

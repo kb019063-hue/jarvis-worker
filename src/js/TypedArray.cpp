@@ -1633,11 +1633,15 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // The iterating half of the prototype. Every callback takes
     // `(value, index, typedArray)`, and every one that makes a new view makes
     // it of the receiver's own element type and prototype, so a subclass stays
-    // a subclass. §23.2.3's methods have no species step: they do not call
-    // SpeciesConstructor, so the receiver's prototype is not a fallback for
-    // anything here — it is what the standard says to use. (`%TypedArray%` does
-    // carry `[@@species]` now, above; it is `Array.prototype.map` and its
-    // relatives, and the `subarray`s of future steps, that consult it.)
+    // a subclass. §23.2.3's iterating methods have no species step: they take
+    // the intrinsic for the element type and set the result's prototype from
+    // the receiver, which is what these do — so `map` and `filter` on a
+    // subclass already returned the subclass before `[@@species]` existed.
+    // (`%TypedArray%` carries `[@@species]` now; see above. Two of these get
+    // the result's prototype wrong on a subclass, both older than this comment
+    // and neither about species: `slice` drops the subclass, and `toSorted`,
+    // `toReversed` and `with` keep it where §23.2.3.30 and its neighbours say
+    // to use `%TypedArray%`'s intrinsic — their own rows.)
     auto receiver_proto = [](const std::shared_ptr<TypedArrayData>& data) -> JsObject* {
         JsObject* self = JsValue::current_this().object_val.get();
         if (self && self->prototype) return self->prototype;

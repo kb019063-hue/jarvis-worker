@@ -46,13 +46,27 @@ Two things it does **not** do, and the phase's code comments say so rather than
 leaving a reader to assume otherwise:
 
 - It does not change any typed-array method. §23.2.3's iterating methods
-  (`map`, `filter`, `slice`, `subarray`, …) have no species step at all: they
-  build their result with the receiver's own prototype, which is why
+  (`map`, `filter`, `subarray`, …) have no species step at all: they build
+  their result with the receiver's own prototype, which is why
   `class Sub extends Uint8Array { }` already got a `Sub` back from
-  `Sub.prototype.map`. The comment in `TypedArray.cpp` that used to say "there
-  is no `Symbol.species` in the engine yet" is now false and was rewritten; the
-  receiver's-prototype behaviour it described is not a stand-in for a missing
-  species lookup, it is what the standard says.
+  `Sub.prototype.map` before this phase. The comment in `TypedArray.cpp` that
+  used to say "there is no `Symbol.species` in the engine yet" is now false and
+  was rewritten; the receiver's-prototype behaviour it described is not a
+  stand-in for a missing species lookup, it is what the standard says.
+
+  Checking that claim rather than asserting it turned up that it is not quite
+  true, in both directions. On `class Sub extends Uint8Array {}`, this engine
+  and Node v22.22.3 disagree about four methods, and none of them is about
+  species:
+
+  | method | Node | engine | what §23.2.3 says |
+  | :--- | :---: | :---: | :--- |
+  | `slice` | `Sub` | `Uint8Array` | the receiver's prototype |
+  | `toSorted`, `toReversed`, `with` | `Uint8Array` | `Sub` | `%TypedArray%`'s intrinsic for the element type |
+
+  All four behaviours are older than this phase — the same on Phase 767's
+  binary — and both are rows of their own rather than fixes in passing here.
+  `map`, `filter` and `subarray` agree with Node.
 - It does not repair the one duplicated intrinsic it sits next to. See finding
   775: `Object.getPrototypeOf(Int8Array).prototype ===
   Object.getPrototypeOf(Int8Array.prototype)` is true, but the second object's

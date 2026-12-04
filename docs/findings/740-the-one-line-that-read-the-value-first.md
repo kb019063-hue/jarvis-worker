@@ -33,7 +33,9 @@ result.set_property(js_to_property_key(entry.get_property("0")),
    passes is get, get, convert.
 
 **Why it mattered.** test262's `built-ins/Object/fromEntries` went **23/25 →
-25/25**. No other corpus moved.
+25/25**, and the whole suite **37,819 → 37,829** with nothing fewer — the eight
+besides these two being phases that landed on `main` after the last measure.
+No other corpus moved.
 
 **What this says about the shape of the bug.** Two of the three defects are
 invisible to any test whose entries are arrays, and the third needs a getter

@@ -65,11 +65,11 @@
       "note": "language/statements/class, language/expressions/class, language/expressions/in"
     },
     "test262_whole_suite": {
-      "pass": 37821,
+      "pass": 37829,
       "of": 47967,
       "command": "python3 tools/conformance/run_test262.py built-ins language annexB",
       "date": "2026-12-04",
-      "note": "modules are skipped by the runner; built-ins, language and annexB only. 31,220 when Phase 88 last measured it on 20 November; 37,819 (78.8%) measured 3 December 2026 (#732) on the tree of Phase 722 — the same figure on the two runs made that day, the branch point and six merges later, so the 6,599 are phases 89-722 and not the machine; 37,821 after Phase 740, whose three rules of §7.3.14/§24.1.1.2 took built-ins/Object/fromEntries from 23 to 25 of 25 (its two cases are counted here, and the fix was proved not to move built-ins/Object in either direction: 3332/3411 before and after)"
+      "note": "modules are skipped by the runner; built-ins, language and annexB only. 31,220 when Phase 88 last measured it on 20 November; 37,819 (78.8%) on 3 December 2026 (#732, the tree of Phase 722); 37,829 (78.9%) on 4 December 2026 at Phase 740, which is ten more — the two built-ins/Object/fromEntries cases this phase fixes, and eight that phases on main after #732 fixed — with nothing lost (fail 10,130, skip 8). The two 3 December runs, at the branch point and six merges later, agreed to the test, so the figure is a measure and not the machine"
     },
     "url_conformance": {
       "pass": 1188,

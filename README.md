@@ -158,7 +158,7 @@ Read the number for what it is:
   strings, arrays, regular expressions, dates, JSON), not every clause of the
   specification. The official suite scores lower: of the 47,967<!--metrics:t262.full.total/num--> tests in
   its `built-ins`, `language` and `annexB` directories that are not modules,
-  37,821<!--metrics:t262.full.pass/num--> pass (78.8%<!--metrics:t262.full/pct-->; 29,450 / 61.4% last recorded before Phase 88, 27,872 /
+  37,829<!--metrics:t262.full.pass/num--> pass (78.9%<!--metrics:t262.full/pct-->; 29,450 / 61.4% last recorded before Phase 88, 27,872 /
   58.1% before Phase 55, 26,012 / 54.2% before Phase 44); of the 15,686
   on functions, classes and objects, 15,423<!--metrics:t262.default.now/num--> pass (98.3%<!--metrics:t262.default/pct-->; 14,993<!--metrics:t262.default.before/num--> / 95.6%<!--metrics:t262.default.before_pct/pct-->
   before Phase 88, 12,359 / 78.8% before Phase 59, 10,835 / 69.1% before

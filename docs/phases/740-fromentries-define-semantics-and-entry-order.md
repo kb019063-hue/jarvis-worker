@@ -83,9 +83,19 @@ const JsValue value = entry.get_property("1");
 ```
 python3 tools/conformance/run_test262.py --suite build/test262/t262 built-ins/Object/fromEntries
   litebird   25 pass (100.0%)     # 23 before the change
+
+python3 tools/conformance/run_test262.py --suite build/test262/t262 built-ins language annexB
+  litebird   37829 pass (78.9%)   # 37,819 on 3 December at Phase 722
+
 make test
   All 759 engine test suites passed successfully!
 ```
+
+The whole suite is ten more than the previous figure and nothing fewer: the
+two cases above, and eight that phases landing on `main` after #732 fixed.
+Two of the other three figures are the same, and were run to be sure:
+js-conformance 1153/1158 and dom-conformance 678/678 (and the everyday probe
+90/90).
 
 `tests/suites/740-fromentries-define-semantics-and-entry-order.cpp` holds the
 five statements of the standard this is about: the order of the effects, that

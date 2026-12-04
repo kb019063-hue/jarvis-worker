@@ -94,7 +94,6 @@ css-backgrounds/css3-background-clip-border-box.html -> css-backgrounds/referenc
 css-backgrounds/css3-background-clip-content-box.html -> css-backgrounds/reference/css3-background-clip-content-box-ref.html
 css-backgrounds/css3-background-clip-padding-box.html -> css-backgrounds/reference/css3-background-clip-padding-box-ref.html
 css-backgrounds/css3-background-origin-border-box.html -> css-backgrounds/reference/css3-background-origin-border-box-ref.html
-css-backgrounds/css3-background-origin-content-box.html -> css-backgrounds/reference/css3-background-origin-content-box-ref.html
 css-backgrounds/css3-background-size-001.html -> css-backgrounds/reference/css3-background-size-001-ref.html
 css-backgrounds/css3-box-shadow.html -> css-backgrounds/reference/css3-box-shadow-ref.html
 css-backgrounds/document-canvas-remove-body.html -> css-backgrounds/document-canvas-remove-body-ref.html

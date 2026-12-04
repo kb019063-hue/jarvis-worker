@@ -24,7 +24,10 @@ are fixed in [Phase 741](../phases/741-background-clip-initial-value-paints-the-
 [finding](../findings/741-background-clip-was-parsed-and-never-read.md): the
 colour and the gradient paint the border box, and the list is read per layer;
 the rest are rounded corners, images, `text` and blend modes),
-`background-origin` beside it (7), and PNG `iCCP` profiles
+`background-origin` beside it (7; one is fixed in
+[Phase 759](../phases/759-background-origin-positions-the-image.md), [finding](../findings/759-background-origin-was-parsed-and-never-read.md)
+and the rest wait on [the static position of an absolutely positioned box](absolutely-positioned-boxes-ignore-their-static-position.md)
+and on `background-origin: inherit`), and PNG `iCCP` profiles
 ignored (4).
 
 **Still open:**

@@ -154,8 +154,8 @@ FE20..FE2F Inherited rule narrows to FE20..FE2D. Genuine Inherited behavior
 and matching policy are retained. Node/fontTools/HarfBuzz independently
 specify **732** contracts, including all 56 Cyrillic marks in Latin/Cyrillic
 contexts and named/installed matching. Baseline CLI **651/732**, native
-baseline check **11428** at U+1C80; corrected normal suite **26433 checks**
-and CLI **732/732**.
+baseline check **11428** at U+1C80; corrected **26433 normal + 26433 canonical
+ASan/UBSan checks**, no report, and CLI **732/732**.
 General ScriptExtensions and wider fallback remain open. See
 [phase](../phases/796-cyrillic-script-identity.md) and
 [finding](../findings/796-cyrillic-extensions-lost-their-script.md).

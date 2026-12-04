@@ -19,6 +19,6 @@ Cyrillic contexts, named/installed matching, 20 neighbors and genuine
 Inherited controls. The configured host uses unmodified `src/main.cpp`;
 PNG ink/area expectations are not copied from the engine. Baseline CLI
 **651/732** and native check **11428** at U+1C80 reproduce the defect; corrected
-normal suite **26433 checks** and CLI **732/732** pass. Further verification
-is pending. See the [phase write-up](../phases/796-cyrillic-script-identity.md)
+**26433 normal + 26433 canonical ASan/UBSan checks**, no report, and CLI
+**732/732** pass. Broader regressions and controlled costs are pending. See the [phase write-up](../phases/796-cyrillic-script-identity.md)
 for commands, results, costs and limitations.

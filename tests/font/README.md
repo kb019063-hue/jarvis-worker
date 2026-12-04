@@ -541,6 +541,7 @@ python3 tests/font/796-measure-cyrillic-script-cost.py --before build/796-cli-be
 The configured host invokes unmodified `src/main.cpp`; expected PNG ink/area
 is predicted independently, not copied from an engine rendering. Baseline
 **651/732**; native baseline fails check **11428** at U+1C80, corrected normal
-suite **26433 checks**, CLI **732/732**. Further gates are pending. General ScriptExtensions,
+suite **26433 normal + 26433 canonical ASan/UBSan checks**, no report, CLI
+**732/732**. Further gates are pending. General ScriptExtensions,
 wider matching/loading and real-font parity remain open. See
 [Phase 796](../../docs/phases/796-cyrillic-script-identity.md).

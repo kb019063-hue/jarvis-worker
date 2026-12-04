@@ -577,25 +577,32 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     const float height_basis = (containing_height > 0.0f) ? containing_height : -1.0f;
 
     ComputedStyle updated = *style;
-    auto apply = [](float& pixels, float percent, float basis) {
+    // A percentage is a share of the basis; a `calc()` that kept its
+    // percentage also carries the length part it knew while the cascade ran
+    // (CSS Values 4 §10.1), and the two are added here. A bare percentage
+    // contributes nothing to the length, which is what it has always been
+    // worth. Adding rather than assigning keeps this idempotent: layout runs
+    // more than once over the same box, and the share is recomputed from the
+    // style every time, never from the last answer.
+    auto apply = [](float& pixels, float percent, float calc_static, float basis) {
         if (percent < 0.0f) return;
-        pixels = (basis >= 0.0f) ? basis * percent / 100.0f : -1.0f;
+        pixels = (basis >= 0.0f) ? basis * percent / 100.0f + calc_static : -1.0f;
     };
-    auto apply_edges = [&](EdgeSizes& pixels, const EdgeSizes& percent, float basis) {
-        apply(pixels.top, percent.top, basis);
-        apply(pixels.right, percent.right, basis);
-        apply(pixels.bottom, percent.bottom, basis);
-        apply(pixels.left, percent.left, basis);
+    auto apply_edges = [&](EdgeSizes& pixels, const EdgeSizes& percent, const EdgeSizes& calc_static, float basis) {
+        apply(pixels.top, percent.top, calc_static.top, basis);
+        apply(pixels.right, percent.right, calc_static.right, basis);
+        apply(pixels.bottom, percent.bottom, calc_static.bottom, basis);
+        apply(pixels.left, percent.left, calc_static.left, basis);
     };
 
-    apply(updated.width, updated.width_percent, width_basis);
-    apply(updated.min_width, updated.min_width_percent, width_basis);
-    apply(updated.max_width, updated.max_width_percent, width_basis);
-    apply(updated.height, updated.height_percent, height_basis);
-    apply(updated.min_height, updated.min_height_percent, height_basis);
-    apply(updated.max_height, updated.max_height_percent, height_basis);
-    apply_edges(updated.margin, updated.margin_percent, width_basis);
-    apply_edges(updated.padding, updated.padding_percent, width_basis);
+    apply(updated.width, updated.width_percent, updated.calc_parts.width, width_basis);
+    apply(updated.min_width, updated.min_width_percent, updated.calc_parts.min_width, width_basis);
+    apply(updated.max_width, updated.max_width_percent, updated.calc_parts.max_width, width_basis);
+    apply(updated.height, updated.height_percent, updated.calc_parts.height, height_basis);
+    apply(updated.min_height, updated.min_height_percent, updated.calc_parts.min_height, height_basis);
+    apply(updated.max_height, updated.max_height_percent, updated.calc_parts.max_height, height_basis);
+    apply_edges(updated.margin, updated.margin_percent, updated.calc_parts.margin, width_basis);
+    apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis);
 
     if (!(updated == *style)) {
         style = std::make_shared<const ComputedStyle>(std::move(updated));

@@ -22806,13 +22806,9 @@ TEST(import_calls_parse_and_reject_without_a_loader) {
     //
     // ECMA-262 §13.3.12 (Import Calls) makes it an expression, and the checks
     // below separate the three things that are easy to run together: what the
-    // grammar allows, what happens to the argument, and what the missing
-    // module loader answers. Every expected answer is Node v22.22.3's.
-    auto doc = std::make_shared<Document>();
-    doc->set_url("https://example.test/app/page.html");
-    JsInterpreter js(doc);
-    js.load_page("<!DOCTYPE html><body></body>");
-    js.notify_document_loaded();
+    // grammar allows, what happens to the argument, and what a bare engine
+    // without a Document/Worker module loader answers vs a Document-backed one.
+    JsInterpreter js(nullptr);
 
     js.eval(R"JS(
         var failures = [];
@@ -22858,7 +22854,7 @@ TEST(import_calls_parse_and_reject_without_a_loader) {
         report('no argument is still a rejection, not a throw', typeof import(undefined), 'object');
         report('null is a specifier too', typeof import(null), 'object');
 
-        // ---- the loader this engine does not have -------------------------
+        // ---- bare interpreter without a host module loader --------------
         // The call answers a promise that is already rejected with a
         // TypeError, and the message names what was asked for. The handler
         // runs as a microtask, so what it sees is read in the second block

@@ -159,6 +159,13 @@ public:
 
     // Cold, type-specific payload. Primitive values and ordinary objects don't
     // carry function/DOM/canvas/promise/generator members inline.
+    struct ScriptOrModuleRecord {
+        bool has_script{false};
+        std::string base_url;
+        bool include_credentials{false};
+        bool omit_credentials{false};
+    };
+
     struct FunctionData {
         std::vector<std::string> params;
         std::vector<std::shared_ptr<AstNode>> default_values;
@@ -183,6 +190,9 @@ public:
         // `arguments` of an ordinary function on this: a sloppy one has them as
         // `null`, a strict one must have neither, and a read of either throws.
         bool is_strict{false};
+        /// ECMA-262 §10.2.3 [[ScriptOrModule]] captured via GetActiveScriptOrModule()
+        /// when the function was created, used as the referrer by dynamic `import()`.
+        ScriptOrModuleRecord script_or_module;
     };
     struct Extra {
         Extra() = default;

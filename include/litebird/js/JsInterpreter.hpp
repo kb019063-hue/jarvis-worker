@@ -553,6 +553,39 @@ public:
     /// Runs a script and lets exceptions propagate to the caller as JsThrow.
     JsValue run(std::string_view source);
 
+    using ScriptOrModuleRecord = JsValue::ScriptOrModuleRecord;
+    using DynamicImportHandler =
+        std::function<JsValue(const std::string& specifier, const ScriptOrModuleRecord& referrer)>;
+
+    /// Installs or clears the host `HostLoadImportedModule` hook for dynamic
+    /// `import(specifier)` (ECMA-262 §13.3.12, HTML §8.1.6.4).
+    void set_dynamic_import_handler(DynamicImportHandler handler) {
+        m_dynamic_import_handler = std::move(handler);
+    }
+
+    /// ECMA-262 §9.4.1 GetActiveScriptOrModule(): walks down the active script
+    /// and function execution stack to the nearest non-null ScriptOrModule.
+    ScriptOrModuleRecord active_script_or_module() const;
+
+    /// RAII guard pushing a ScriptOrModuleRecord for the duration of a classic
+    /// script, module body, function call, or resumed generator/coroutine step.
+    class ScriptOrModuleScope {
+    public:
+        ScriptOrModuleScope(JsInterpreter& interp, ScriptOrModuleRecord record)
+            : m_interp(interp) {
+            m_interp.m_script_or_module_stack.push_back(std::move(record));
+        }
+        ~ScriptOrModuleScope() {
+            if (!m_interp.m_script_or_module_stack.empty()) {
+                m_interp.m_script_or_module_stack.pop_back();
+            }
+        }
+        ScriptOrModuleScope(const ScriptOrModuleScope&) = delete;
+        ScriptOrModuleScope& operator=(const ScriptOrModuleScope&) = delete;
+    private:
+        JsInterpreter& m_interp;
+    };
+
     /// `eval(...)`, direct and indirect (ECMA-262 §19.2.1). A direct eval --
     /// one whose callee is the identifier `eval` of the running code -- is
     /// not a script: it is evaluated in the running function's environment
@@ -921,6 +954,9 @@ private:
     std::shared_ptr<Document> m_document;
     std::shared_ptr<class History> m_history;
     std::vector<std::weak_ptr<struct GeneratorData>> m_generators;
+    std::vector<ScriptOrModuleRecord> m_script_or_module_stack;
+    DynamicImportHandler m_dynamic_import_handler;
+    void release_generator_scripts();
     VM m_vm;
 };
 

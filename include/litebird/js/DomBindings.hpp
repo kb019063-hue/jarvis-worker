@@ -937,6 +937,8 @@ ScriptElementKind classify_script_element(const Element& script);
 bool is_classic_script(const Element& script);
 using ScriptRunner = std::function<void(const std::string& source)>;
 void set_script_runner(Realm& realm, ScriptRunner runner);
+/// Initializes or clears the Document realm's ES module map and installs the
+/// `HostLoadImportedModule` hook for dynamic `import()` on `interpreter`.
 void reset_module_graph(Realm& realm, JsInterpreter* interpreter);
 ResourceRequestContext make_module_request_context(Realm& realm, const Document& document, const Element& script);
 void execute_module_script(Realm& realm, const std::shared_ptr<Element>& script,

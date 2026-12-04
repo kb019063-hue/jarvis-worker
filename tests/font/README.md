@@ -330,7 +330,7 @@ and wider shaping/loading policy remain open. See
 fontTools 4.69.1 / Python Unicode 14.0.0 / uharfbuzz 0.52.0 (HB 12.1.0).
 The source Ahem remains public-domain/CC0 as attributed above. The manifest
 records source/font hashes, cmap, versions, 583 independently enumerated
-canonical multi-mark spellings and 24 explicit CSS face contracts shaped by
+canonical multi-mark spellings and 26 explicit CSS face contracts shaped by
 HarfBuzz. Chosen literal runs retain GPOS mark stacking; canonical-only matches
 shape independently normalized single scalars. HarfBuzz is not a CSS matcher.
 Inventory tests range-gate each expected NFC scalar to distinguish wrong

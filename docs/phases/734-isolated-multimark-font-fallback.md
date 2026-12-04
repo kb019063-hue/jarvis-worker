@@ -79,5 +79,19 @@ python3 tests/font/734-check-multimark-render.py
 make -j2 asan-suite SUITE=tests/suites/734-multimark-font-fallback.cpp
 ```
 
-Final red/green, sanitizer, regression, fuzz and isolated costs will be recorded
+Pristine-main `10aba3e6` / claim `30f03a0` configured CLI passes **2/26**;
+implementation `cdf6cc1b` with expanded controls `f8aa49cc` passes **26/26**.
+The original 24-case set was 2/24 → 24/24; two Hebrew RTL cases were then
+added and are included in the final count. Installed RTL uses an explicit
+family list with a range-ineligible trap, as Phase 718 did, so it measures
+ordered matching rather than the unchanged legacy single-family RTL run
+heuristic. It is not a claim to fix that heuristic.
+
+CSS Fonts 4 cluster matching steps 1.1/1.2 describe support for **b + c1 +
+c2…**, and step 2.2 permits installed full-cluster fallback. The pinned source
+is CSSWG commit
+[`ccbabac02fdc3a45f406fb6cc855cd3ec6bf3321`](https://github.com/w3c/csswg-drafts/blob/ccbabac02fdc3a45f406fb6cc855cd3ec6bf3321/css-fonts-4/Overview.bs).
+This work broadens the previous implementation slice, not that specification.
+
+Final normal/sanitizer, regression, fuzz and isolated costs will be recorded
 here after their runs. No speedup is claimed.

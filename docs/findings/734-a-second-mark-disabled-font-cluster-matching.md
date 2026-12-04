@@ -6,7 +6,7 @@ The isolated font matcher accepted exactly a base and one nonzero-CCC mark.
 A second mark disabled that path, even when one later named or installed font
 covered the entire run, or its single NFC equivalent. A base-only face could
 therefore split a multi-mark cluster. Pristine main `10aba3e6` passes only
-**2/24** independently specified configured CLI cases; the new focused suite
+**2/26** independently specified configured CLI cases; the new focused suite
 fails on the first literal multi-mark case (check 32).
 
 ## What changed
@@ -23,7 +23,7 @@ Selectors, joins, CCC-zero marks and general UAX #29 segmentation are not added.
 ## Verification
 
 The independent fontTools/Unicode/HarfBuzz generator records **583** canonical
-multi-mark spellings plus **24** expected face-and-glyph runs. It uses actual
+multi-mark spellings plus **26** expected face-and-glyph runs. It uses actual
 cmap and metrics, GPOS mark-to-base/mark-to-mark positioning, canonical-order
 permutations, singleton aliases and deterministic Ahem-derived outlines.
 The focused suite range-gates each inventory result to its independently

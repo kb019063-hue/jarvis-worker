@@ -8,7 +8,9 @@
 
 **Phase 626** (finding 626) makes the quality select a filter: `low` is bilinear, `medium` and `high` box-filter a downscale (the area average of the footprint, so a fine checkerboard greys out instead of aliasing), and `high` bicubic-filters an upscale; a 1:1 draw is exact under all three.
 
-**Still open:** the general (transformed) `drawImage` path and the pattern sampler still filter bilinearly at every quality, and a sheared pattern's scale is the longer axis of the CTM inverse.
+**Phase 701** selects the identity path’s quality filters for axis-aligned transformed `drawImage`, including reflections, when the source footprint is at most 64 pixels in each axis.
+
+**Still open:** rotated and sheared `drawImage` footprints and axis-aligned footprints above that bound still filter bilinearly at every quality; the pattern sampler also filters bilinearly, and a sheared pattern's scale is the longer axis of the CTM inverse.
 
 ## Files
 

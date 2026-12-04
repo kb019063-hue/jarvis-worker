@@ -64,8 +64,9 @@ of the pair it thinks went wrong.
 The value questions the 751 finding measured but did not chase — `outline-width`
 on 64 selectors, `inset-block-start` on 22 — belong to the CSS lane, not here. The
 `scroll-margin`/`scroll-padding` one is already in the source as a TODO
-([`../../src/css/StyleResolver.cpp:2427`](../../src/css/StyleResolver.cpp)) and
-this task is not where it gets closed.
+([`../../src/css/StyleResolver.cpp`](../../src/css/StyleResolver.cpp), the
+"no renderer support yet" line in the declaration parser) and this task is not
+where it gets closed.
 
 ## Files
 

@@ -16,12 +16,16 @@ all, and it is the only way this lane can see its own engine's second matcher.
 
 The engine answers a selector twice, from two pieces of code.
 `SelectorList::matches` in [`../../src/dom/Selector.cpp`](../../src/dom/Selector.cpp)
-answers `querySelectorAll`, `matches` and `closest`;
-`match_selector_impl` in [`../../src/css/StyleResolver.cpp`](../../src/css/StyleResolver.cpp)
-decides which rules apply to which element. They share a specificity call and the
-`:not()`/`:is()`/`:has()` argument match, and little else — Phase 735 had to make
-`:lang()` and the attribute-value fold case go through *one* helper in both files
-precisely because two hand-synced copies of a rule are how the bug happened.
+answers `querySelectorAll`, `matches` and `closest`; `match_selector_impl` in
+[`../../src/css/StyleResolver.cpp`](../../src/css/StyleResolver.cpp) decides which
+rules apply to which element, with its own dispatch over the pseudo-classes. What
+they share today is a specificity call, the `:not()`/`:is()`/`:has()` argument
+match, and — since Phase 735, and only because 735 made it so — the two helper
+functions `element_language`/`language_range_matches` and `attribute_value_folds`,
+each declared in `include/litebird/dom/Selector.hpp` and called from both files
+(at `StyleResolver.cpp:1266` and `Selector.cpp:509` as this is written). Phase 735 fixed `:lang()` *twice*,
+once in each matcher, in one commit: a rule written in two places is a rule that
+can be fixed in one.
 
 That leaves a shape of regression this lane could not previously see: a change
 that makes one of the two matchers wrong while the other stays right. Graded on

@@ -65,8 +65,9 @@ Three readings, and they are different kinds of reading:
   misbehaving, it is what `getComputedStyle` reports for a text-decoration
   property on an element whose ancestor is decorated (the engine's own
   [`../../src/css/StyleResolver.cpp`](../../src/css/StyleResolver.cpp) copies
-  `text_underline_offset` from its inherit parent at line 4087, and the
-  decoration properties propagate for painting per CSS Text Decoration). Any
+  `text_underline_offset` from the inherit parent it keeps for the purpose, at
+  line 4175 as this is written; CSS Text Decoration propagates the decoration
+  properties to in-flow descendants for painting). Any
   property that can arrive from a parent, or be adjusted by the parent's
   decoration, is unusable here no matter how well all three engines agree on it.
   The `* { …: 0px }` base is what makes the rest of the pool safe, and it is not
@@ -76,9 +77,10 @@ Three readings, and they are different kinds of reading:
   `scroll-margin-top` (40) and `inset-block-start` (22): the two references agree
   with each other on every one of them, and this engine does not. For
   `scroll-margin-top` the reason is in the source and is not a matcher bug —
-  [`../../src/css/StyleResolver.cpp:2427`](../../src/css/StyleResolver.cpp)
-  says, in the declaration parser: *"scroll-margin / scroll-padding have no
-  renderer support yet"*, and the declaration is consumed without being stored.
+  [`../../src/css/StyleResolver.cpp`](../../src/css/StyleResolver.cpp), in the
+  declaration parser at line 2483 as this is written, says: *"scroll-margin /
+  scroll-padding have no renderer support yet"*, and the declaration is consumed
+  without being stored.
   For `inset-block-start` and `outline-width` the mechanism was **not**
   established, and is not claimed: the counts are the claim. What is certain
   either way is that in each of those cases the engine's two matchers disagreed

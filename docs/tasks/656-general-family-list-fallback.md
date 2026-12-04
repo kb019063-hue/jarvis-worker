@@ -98,9 +98,18 @@ and configured CLI **2/26 → 26/26**. See
 [phase](../phases/742-ccc-zero-marks-in-font-fallback.md) and
 [finding](../findings/742-zero-combining-class-was-not-a-mark.md).
 
+**Phase 753 (finding 753)** fixes the out-of-block Devanagari itemization
+left deferred by Phase 742: all 42 Unicode 17 Script=Devanagari extension
+characters (U+A8E0..A8FF, U+11B00..11B09) now enter the existing Dev2 path.
+Inherited signs, real script boundaries, font matching policy and literal byte
+clusters remain intact. Independent fontTools/HarfBuzz contracts cover all 42
+characters plus named/installed matching for all 19 extension marks; configured
+real CLI improves **3/83 → 83/83**. See
+[phase](../phases/753-devanagari-extension-itemization.md) and
+[finding](../findings/753-block-boundaries-lost-devanagari.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
-Complete UAX #29/Indic-conjunct and script-specific cluster matching (including
-U+A8FF Devanagari out-of-block itemization), runs over
+Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,
 installed matching for larger clusters and shaping-run coverage beyond nominal
 cmap remain open. Other base/mark sequences can still split across fonts.

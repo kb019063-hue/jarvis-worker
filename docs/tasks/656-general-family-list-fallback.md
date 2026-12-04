@@ -76,9 +76,19 @@ configured CLI ink/area improve **7/20 → 20/20**. See
 [phase](../phases/721-canonical-nfc-font-pairs.md) and
 [finding](../findings/721-direct-composition-was-not-canonical-equivalence.md).
 
+**Phase 734 (finding 734)** extends the isolated matching unit to a starter
+plus **1–31 nonzero-CCC marks** of the same itemized script. Whole literal
+coverage or a single NFC equivalent is tried within each selected named face,
+then installed fallback, preserving representation-specific unicode-range,
+order/style/lazy/owner/byte-cluster contracts. An over-bound or joined/selector
+continuation cannot match a prefix. Independent Unicode/fontTools/HarfBuzz
+fixtures hold **583** canonical spellings and **24** configured CLI contracts.
+See [phase](../phases/734-isolated-multimark-font-fallback.md) and
+[finding](../findings/734-a-second-mark-disabled-font-cluster-matching.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
-Complete UAX #29/multi-mark matching, canonical equivalence for larger
-input clusters, aggregation across composite subset members,
+Complete UAX #29/CCC-zero and script-specific cluster matching, runs over
+32 input scalars, larger canonical clusters, aggregation across composite subset members,
 installed matching for larger clusters and shaping-run coverage beyond nominal
 cmap remain open. Other base/mark sequences can still split across fonts.
 Add independent reference-shaper/cmap checks for broader combining sequences,

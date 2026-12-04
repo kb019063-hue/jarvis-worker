@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -1009,15 +1010,15 @@ private:
     const TrueTypeFont* family_face(int family_id, int weight, bool bold, bool italic = false,
                                     bool* synthetic_oblique = nullptr,
                                     uint32_t codepoint = 0x20, bool require_glyph = false,
-                                    uint32_t variation_selector = 0, uint32_t combining_mark = 0,
+                                    uint32_t variation_selector = 0, std::span<const uint32_t> combining_marks = {},
                                     uint32_t canonical_composite = 0,
                                     bool* canonical_match = nullptr) const;
     const TrueTypeFont* load_family_entry(int family_id, std::size_t index) const;
-    // With a selector or combining mark, null means no installed face
-    // supports the pair. Nominal calls preserve primary .notdef on a miss.
+    // With a selector or combining marks, null means no installed face
+    // supports the matching unit. Nominal calls preserve primary .notdef on a miss.
     const TrueTypeFont* installed_face(uint32_t codepoint, bool bold,
                                        uint32_t variation_selector = 0,
-                                       uint32_t combining_mark = 0,
+                                       std::span<const uint32_t> combining_marks = {},
                                        uint32_t canonical_composite = 0,
                                        bool* canonical_match = nullptr) const;
 

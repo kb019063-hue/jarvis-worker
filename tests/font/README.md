@@ -321,3 +321,36 @@ or production test switch. Configured CLI **7/20 → 20/20**, not browser
 screenshot parity or default OS discovery. Larger matching units, full UAX #29
 and wider shaping/loading policy remain open. See
 [Phase 721](../../docs/phases/721-canonical-nfc-font-pairs.md).
+
+
+## Phase 734: isolated multiple combining marks
+
+`734-make-multimark-fixtures.py` deterministically builds Ahem-derived
+`734-{base,partial,whole,composite}.ttf` and `734-multimark-oracle.json` with
+fontTools 4.69.1 / Python Unicode 14.0.0 / uharfbuzz 0.52.0 (HB 12.1.0).
+The source Ahem remains public-domain/CC0 as attributed above. The manifest
+records source/font hashes, cmap, versions, 583 independently enumerated
+canonical multi-mark spellings and 24 explicit CSS face contracts shaped by
+HarfBuzz. Chosen literal runs retain GPOS mark stacking; canonical-only matches
+shape independently normalized single scalars. HarfBuzz is not a CSS matcher.
+Inventory tests range-gate each expected NFC scalar to distinguish wrong
+normalization despite shared outlines.
+
+```sh
+PYTHONPATH=build/734-python-deps python3 tests/font/734-make-multimark-fixtures.py
+make suite SUITE=tests/suites/734-multimark-font-fallback.cpp
+python3 tests/font/734-build-cli-fixture.py
+python3 tests/font/734-check-multimark-render.py
+# After pushing; canonical own-suite sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/734-multimark-font-fallback.cpp
+# Run alone, with a pristine-main configured host preserved first:
+python3 tests/font/734-measure-multimark-cost.py --before build/734-cli-before --reps 31
+```
+
+The configured host invokes the unmodified CLI entry point with deterministic
+primary/fallback fixtures through public APIs. It is not default host discovery.
+CLI ink extent/solid area expectations come from fontTools rectangles plus HB
+positions, read back by the independent PNG reader, not browser screenshot
+parity. Scope is 1–31 nonzero-CCC marks after a starter in one itemized script,
+not complete UAX #29 or cross-member aggregation. See
+[Phase 734](../../docs/phases/734-isolated-multimark-font-fallback.md).

@@ -640,6 +640,12 @@ was when the last watch ended.
 | | | | |
 | ~~**Ask the cascade which selector wins**~~ **Done in Phase 773** ([phase](docs/phases/773-the-selector-differential-asks-which-of-two-rules-wins.md), [finding](docs/findings/773-a-rule-that-loses-on-the-base-value-is-not-visible.md)) ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
 | | | | |
+| ~~**The three properties the selector differential could not use**~~ **Done in Phase 781** ([phase](docs/phases/781-three-computed-values-the-differential-can-ask.md), [finding](docs/findings/781-a-pool-nobody-drew-from-is-a-decoration.md)) ([task](docs/tasks/781-the-three-computed-values-the-differential-could-not-use.md)) | | | |
+| | | | |
+| **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
+| | | | |
+| **A column rule's width is zeroed by a style of `none`, where both references keep it** ([task](docs/tasks/781-a-column-rule-width-is-zeroed-by-a-style-of-none.md)) | | | |
+| | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |

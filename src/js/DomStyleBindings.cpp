@@ -70,7 +70,9 @@ const std::unordered_set<std::string>& known_properties() {
         "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
         "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
         "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
-        "image-rendering", "inline-size", "inset", "isolation", "justify-content", "justify-items", "justify-self",
+        "image-rendering", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
+        "inset-inline", "inset-inline-end", "inset-inline-start", "isolation", "justify-content", "justify-items",
+        "justify-self",
         "left", "letter-spacing", "line-break", "line-height", "list-style", "list-style-image",
         "list-style-position", "list-style-type", "margin", "margin-block", "margin-block-end",
         "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end", "margin-inline-start",
@@ -83,7 +85,9 @@ const std::unordered_set<std::string>& known_properties() {
         "padding-inline-start", "padding-left", "padding-right", "padding-top", "page-break-after",
         "page-break-before", "page-break-inside", "perspective", "perspective-origin", "place-content",
         "place-items", "place-self", "pointer-events", "position", "quotes", "resize", "right", "rotate", "row-gap",
-        "scale", "scroll-behavior", "scroll-margin", "scroll-padding", "scroll-snap-align", "scroll-snap-type",
+        "scale", "scroll-behavior", "scroll-margin", "scroll-margin-bottom", "scroll-margin-left",
+        "scroll-margin-right", "scroll-margin-top", "scroll-padding", "scroll-padding-bottom",
+        "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align", "scroll-snap-type",
         "scrollbar-width", "shape-outside", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap",
         "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
         "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
@@ -289,7 +293,8 @@ bool may_be_negative(const std::string& property) {
         "padding-top", "padding-right", "padding-bottom", "padding-left", "font-size", "line-height", "flex-basis",
         "row-gap", "column-gap", "outline-width", "border-top-width", "border-right-width", "border-bottom-width",
         "border-left-width", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
-        "border-bottom-left-radius", "column-width", "column-rule-width",
+        "border-bottom-left-radius", "column-width", "column-rule-width", "scroll-padding-top",
+        "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
     };
     return s_never.count(property) == 0;
 }
@@ -378,6 +383,28 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         }
         for (const char* name : {"letter-spacing", "word-spacing", "column-gap", "row-gap"}) {
             rules[name] = {ValueKind::Length, {"normal"}};
+        }
+        // The logical insets are `<length-percentage> | auto`, as the physical
+        // four are, and a writing mode is not needed to know what one is: this
+        // longhand's computed value is the declaration's own, whether the page
+        // is horizontal or not (jsdom 31 and Chromium 158 both answer `50%` for
+        // `inset-block-start: 50%` and `auto` when nothing was declared). That
+        // both of them *also* copy it onto the physical `top`/`left` is a
+        // second question, measured and left open (docs/tasks/781-a-logical-
+        // inset-is-also-its-physical-one.md).
+        for (const char* name : {"inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
+        }
+        // `scroll-margin` may be negative (it grows the snapport), has no
+        // percentage and starts at 0; `scroll-padding` may not be negative,
+        // takes a percentage and starts at `auto` (CSS Scroll Snap 1 §4-5).
+        for (const char* name : {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom",
+                                 "scroll-margin-left"}) {
+            rules[name] = {ValueKind::Length, {}};
+        }
+        for (const char* name : {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom",
+                                 "scroll-padding-left"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
         }
         for (const char* name : {"color", "background-color", "border-top-color", "border-right-color",
                                  "border-bottom-color", "border-left-color", "outline-color", "caret-color",
@@ -1358,6 +1385,10 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"border-left", {"border-left-width", "border-left-style", "border-left-color"}},
         {"margin", {"margin-top", "margin-right", "margin-bottom", "margin-left"}},
         {"padding", {"padding-top", "padding-right", "padding-bottom", "padding-left"}},
+        {"inset-block", {"inset-block-start", "inset-block-end"}},
+        {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
+        {"scroll-margin", {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"}},
+        {"scroll-padding", {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"}},
         {"inset", {"top", "right", "bottom", "left"}},
         {"border-radius",
          {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
@@ -1406,7 +1437,8 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
 
     const std::string& name = def.name;
     if (name == "margin" || name == "padding" || name == "border-width" || name == "border-style" ||
-        name == "border-color" || name == "inset" || name == "border-radius") {
+        name == "border-color" || name == "inset" || name == "border-radius" || name == "scroll-margin" ||
+        name == "scroll-padding") {
         if (parts.size() > 4) return false;
         if (name == "border-radius" && lower.find('/') != std::string::npos) return false;
         std::vector<std::string> sides;
@@ -1426,7 +1458,7 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         return true;
     }
 
-    if (name == "overflow" || name == "gap") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
         if (parts.size() > 2) return false;
         std::string a, b;
         if (!normalize_value(def.longhands[0], parts[0], a, true)) return false;
@@ -1796,10 +1828,11 @@ public:
         }
         const std::string& name = def.name;
         if (name == "margin" || name == "padding" || name == "border-width" || name == "border-style" ||
-            name == "border-color" || name == "inset" || name == "border-radius") {
+            name == "border-color" || name == "inset" || name == "border-radius" || name == "scroll-margin" ||
+            name == "scroll-padding") {
             return four_sides(values[0], values[1], values[2], values[3]);
         }
-        if (name == "overflow" || name == "gap") {
+        if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
             return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
         }
         if (name == "border-image") {
@@ -3382,7 +3415,9 @@ const char* initial_value(const std::string& property) {
         {"grid-auto-flow", "row"}, {"grid-auto-rows", "auto"}, {"grid-column-end", "auto"},
         {"grid-column-start", "auto"}, {"grid-row-end", "auto"}, {"grid-row-start", "auto"},
         {"grid-template-areas", "none"}, {"grid-template-columns", "none"}, {"grid-template-rows", "none"},
-        {"height", "auto"}, {"hyphens", "manual"}, {"inline-size", "auto"}, {"isolation", "auto"},
+        {"height", "auto"}, {"hyphens", "manual"}, {"inline-size", "auto"}, {"inset-block-end", "auto"},
+        {"inset-block-start", "auto"}, {"inset-inline-end", "auto"}, {"inset-inline-start", "auto"},
+        {"isolation", "auto"},
         {"justify-content", "normal"}, {"justify-items", "normal"}, {"justify-self", "auto"}, {"left", "auto"},
         {"letter-spacing", "normal"}, {"line-height", "normal"}, {"list-style-image", "none"},
         {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-bottom", "0px"},
@@ -3394,7 +3429,10 @@ const char* initial_value(const std::string& property) {
         {"overflow-x", "visible"}, {"overflow-y", "visible"}, {"padding-bottom", "0px"}, {"padding-left", "0px"},
         {"padding-right", "0px"}, {"padding-top", "0px"}, {"perspective", "none"}, {"pointer-events", "auto"},
         {"position", "static"}, {"quotes", "auto"}, {"resize", "none"}, {"right", "auto"}, {"row-gap", "normal"},
-        {"scroll-behavior", "auto"}, {"stroke", "none"}, {"stroke-opacity", "1"}, {"stroke-width", "1px"},
+        {"scroll-behavior", "auto"}, {"scroll-margin-bottom", "0px"}, {"scroll-margin-left", "0px"},
+        {"scroll-margin-right", "0px"}, {"scroll-margin-top", "0px"}, {"scroll-padding-bottom", "auto"},
+        {"scroll-padding-left", "auto"}, {"scroll-padding-right", "auto"}, {"scroll-padding-top", "auto"},
+        {"stroke", "none"}, {"stroke-opacity", "1"}, {"stroke-width", "1px"},
         {"tab-size", "8"}, {"table-layout", "auto"}, {"text-align", "start"},
         {"text-decoration-color", "currentcolor"}, {"text-decoration-line", "none"},
         {"text-decoration-style", "solid"}, {"text-indent", "0px"}, {"text-overflow", "clip"},
@@ -3475,6 +3513,10 @@ const std::vector<std::string>* parts_of(const std::string& name) {
     static const std::unordered_map<std::string, std::vector<std::string>> s_parts = {
         {"overflow", {"overflow-x", "overflow-y"}},
         {"gap", {"row-gap", "column-gap"}},
+        {"inset-block", {"inset-block-start", "inset-block-end"}},
+        {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
+        {"scroll-margin", {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"}},
+        {"scroll-padding", {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"}},
         {"inset", {"top", "right", "bottom", "left"}},
         {"border-radius",
          {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
@@ -3541,13 +3583,13 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         for (const auto& longhand : *longhands) out.emplace_back(longhand, lower);
         return true;
     }
-    if (name == "overflow" || name == "gap") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
         if (parts.size() > 2) return false;
         out.emplace_back((*longhands)[0], parts[0]);
         out.emplace_back((*longhands)[1], parts.back());
         return true;
     }
-    if (name == "inset" || name == "border-radius") {
+    if (name == "inset" || name == "border-radius" || name == "scroll-margin" || name == "scroll-padding") {
         // One value is all four; with two the third is the first and the
         // fourth the second; with three the fourth is the second. A radius
         // with "/" in it has two radii for a corner and is left alone.
@@ -3756,8 +3798,10 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         if (v[0] == "row") return v[1];
         return v[0] + " " + v[1];
     }
-    if (name == "overflow" || name == "gap") return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
-    if (name == "inset" || name == "border-radius") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
+        return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
+    }
+    if (name == "inset" || name == "border-radius" || name == "scroll-margin" || name == "scroll-padding") {
         if (v[3] == v[1]) {
             if (v[2] == v[0]) return v[1] == v[0] ? v[0] : v[0] + " " + v[1];
             return v[0] + " " + v[1] + " " + v[2];
@@ -3799,6 +3843,8 @@ bool covered_by(const std::string& shorthand, const std::string& name) {
         {"flex", {"flex-grow", "flex-shrink", "flex-basis"}},
         {"flex-flow", {"flex-direction", "flex-wrap"}},
         {"gap", {"row-gap", "column-gap"}},
+        {"inset-block", {"inset-block-start", "inset-block-end"}},
+        {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
         {"inset", {"top", "right", "bottom", "left"}},
         {"border-radius",
          {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
@@ -4783,15 +4829,30 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     double px = 0;
     const bool is_length = length_px(realm, from, text, px);
     if (name.size() > 6 && name.compare(name.size() - 6, 6, "-width") == 0) {
-        // A border, an outline or a column rule that is not drawn has no
-        // width, whatever was declared for it. One that is drawn has a whole
-        // number of pixels, and not less than one.
+        // A border or a column rule that is not drawn has no width, whatever
+        // was declared for it: that is CSS Backgrounds 3 §4.1 and CSS
+        // Multi-column 1 §4, and what both references answer for a border.
+        // One that is drawn has a whole number of pixels, and not less than
+        // one.
+        //
+        // An outline is the exception, and it is the one Phase 781 changed.
+        // CSS UI 4 §2.1's computed-value line says `0` when the outline style
+        // is `none`, and this engine used to say that; but jsdom 31 and
+        // Chromium 158 both answer `7px` for `outline-width: 7px` with no
+        // style at all, and `0px` for `border-top-width: 7px` with no style.
+        // The selector differential's oracle is what ships, not the spec text,
+        // so the outline's width is not zeroed here. The rounding below is
+        // still the outline's: 7.4px reads `7px` here and in both references,
+        // and 0.4px reads `1px`.
         const std::string style_name = name.substr(0, name.size() - 5) + "style";
+        // Whether the style decides the width: for a border and a column
+        // rule it does, for an outline it does not (see above).
+        const bool drawn_decides = name != "outline-width";
         if (*initial_value(style_name)) {
             std::string style;
             const Found found = declared_in(block, style_name, style);
-            if (found == Found::No) return "0px";
-            if (found == Found::Yes) {
+            if (drawn_decides && found == Found::No) return "0px";
+            if (drawn_decides && found == Found::Yes) {
                 style = ascii_lower(style);
                 if (style == "none" || style == "hidden") return "0px";
             }

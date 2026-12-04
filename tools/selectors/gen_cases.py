@@ -100,20 +100,31 @@ COMBINATORS = (" ", " > ", " + ", " ~ ")
 # jsdom does not is an instrument disagreement, not a selector finding. The
 # three inherited members of the pool are safe for the same reason the rest are:
 # the `*` rule gives every element its own declaration, so nothing inherits.
-# `width` and `height` were kept only after that was measured, and
-# `outline-width` and the four `border-*-width` were dropped because they read
-# `0px` through a rule that set `7px`: a border width without a border style is
-# no width at all, in this engine and in both references alike. `block-size` and
-# `inline-size` were in and are out for the opposite reason — the two references
-# did not read them the same way, Blink actualizing a logical size to the box it
-# resolved to, which is one case where the *instrument* was the disagreement and
-# no selector was in question at all. That was found by counting the answers the
-# references would not agree on, so it is worth saying plainly: a property the
-# three read differently is not a weaker test, it is a test of nothing, and the
-# pool is what the corpus measured, not what looks inert.
-MARKER_POOL = ("outline-offset", "padding-left", "padding-right", "padding-top",
+# `width` and `height` were kept only after that was measured, and the four
+# `border-*-width` were dropped because they read `0px` through a rule that set
+# `7px`: a border width without a border style is no width at all, in this
+# engine and in both references alike. `block-size` and `inline-size` were in
+# and are out for the opposite reason — the two references did not read them the
+# same way, Blink actualizing a logical size to the box it resolved to, which is
+# one case where the *instrument* was the disagreement and no selector was in
+# question at all. That was found by counting the answers the references would
+# not agree on, so it is worth saying plainly: a property the three read
+# differently is not a weaker test, it is a test of nothing, and the pool is
+# what the corpus measured, not what looks inert.
+#
+# Three that were dropped for that reason came back in Phase 781, because the
+# defect was the engine's and is fixed: `outline-width` (64 selectors),
+# `scroll-margin-top` (40) and `inset-block-start` (22) read `0px`, `""` and
+# `""` here where jsdom 31 and Chromium 158 both gave the declared value. They
+# are the same kind of property as the rest — a `<length>` written `7px` and
+# read `7px`, not inherited, not actualized by layout — and they were only ever
+# out for the reason the pool exists to avoid. The four `border-*-width` stay
+# out: there the engine agrees with both references, and `0px` is the right
+# answer.
+MARKER_POOL = ("outline-offset", "outline-width", "padding-left", "padding-right", "padding-top",
                "padding-bottom", "margin-left", "margin-top", "min-width", "max-width",
-               "tab-size", "column-gap", "letter-spacing", "word-spacing")
+               "tab-size", "column-gap", "letter-spacing", "word-spacing",
+               "scroll-margin-top", "inset-block-start")
 MARK = "7px"
 CANARY_CLASS = "canary"
 # The two rules that prove the instrument is reading: one the tree must satisfy,
@@ -399,7 +410,17 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
         pairs.append({"a": first, "b": second, "prop": PAIR_POOL[len(pairs)],
                       "shape": shape, "tie": tie})
         used.update((first, second))
-    rules = [f"{sel} {{ {MARKER_POOL[i]}: {MARK} }}" for i, sel in enumerate(seen)]
+    # Which property marks which selector. Rotated by the case number rather
+    # than taken in the pool's order: a case has at most twelve selectors and
+    # the pool is longer than that, so `MARKER_POOL[i]` made every property past
+    # the twelfth unreachable -- `word-spacing` was never drawn in 400 cases, and
+    # a property that is in a pool nobody draws from is a decoration. Rotating
+    # draws no number from `rng`, so the trees, the selector list and the pairs
+    # are the ones the seed has always made; only which rule carries which mark
+    # moves. Every pooled property is then drawn hundreds of times over a run,
+    # and `diff_selectors.py` counts them and fails if one is left out.
+    marks = [MARKER_POOL[(index + i) % len(MARKER_POOL)] for i in range(len(seen))]
+    rules = [f"{sel} {{ {marks[i]}: {MARK} }}" for i, sel in enumerate(seen)]
     rules += [f"{pair['a']} {{ {pair['prop']}: {MARK} }}" for pair in pairs]
     rules += [f"{pair['b']} {{ {pair['prop']}: {MARK_OTHER} }}" for pair in pairs]
     base = "; ".join(f"{prop}: 0px" for prop in
@@ -436,7 +457,7 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
         # this case's own text broke — would otherwise answer the fourth question
         # with `0px` for everything and read as an engine whose cascade matches
         # nothing. `diff_selectors.py` refuses a case on a failed canary.
-        "const MARK = " + json.dumps(list(MARKER_POOL[:len(seen)])) + ";",
+        "const MARK = " + json.dumps(marks) + ";",
         # What a pair's two rules set, in the order the sheet writes them. The
         # program reads both marks back and names which elements carry each, so
         # "the second rule won here" and "the first rule won here" are two
@@ -499,7 +520,7 @@ def make_case(seed: int, index: int, size: int = 0) -> dict:
     # program, three ways of hearing it.
     code = "\n".join(["function OUT(s) { console.log(s); }"] + lines)
     return {"name": f"case-{index:04d}", "html": html, "selectors": seen,
-            "pairs": pairs, "ids": ids, "code": code}
+            "pairs": pairs, "ids": ids, "code": code, "marks": marks}
 
 
 def make_cases(count: int, seed: int, size: int = 0) -> list[dict]:

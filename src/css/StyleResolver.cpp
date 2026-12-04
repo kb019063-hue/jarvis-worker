@@ -682,7 +682,9 @@ std::size_t ComputedStyle::hash() const {
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
         !grid_auto_rows.empty() || !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
-        grid_column_start != 0 || grid_column_end != 0) {
+        grid_column_start != 0 || grid_column_end != 0 ||
+        grid_row_start_span != 0 || grid_row_end_span != 0 ||
+        grid_column_start_span != 0 || grid_column_end_span != 0) {
         hash_combine(h, grid_template_columns.size());
         for (float v : grid_template_columns) hash_combine(h, hash_float(v));
         hash_combine(h, grid_template_rows.size());
@@ -712,6 +714,10 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(grid_row_end));
         hash_combine(h, static_cast<std::size_t>(grid_column_start));
         hash_combine(h, static_cast<std::size_t>(grid_column_end));
+        hash_combine(h, static_cast<std::size_t>(grid_row_start_span));
+        hash_combine(h, static_cast<std::size_t>(grid_row_end_span));
+        hash_combine(h, static_cast<std::size_t>(grid_column_start_span));
+        hash_combine(h, static_cast<std::size_t>(grid_column_end_span));
         hash_combine(h, grid_named_areas.size());
     }
     hash_combine(h, hash_float(opacity));
@@ -1987,6 +1993,29 @@ static ComputedStyle::GridTrackDef parse_single_grid_track(const std::string& to
 // definite height is not sized by a fraction in this layout yet (open in
 // Phase 712). A percentage is `auto` for the same reason. The grammar has
 // already accepted the text; this only reads it.
+// One side of a grid placement: a positive line, `auto` (both 0), or `span N`
+// (line 0, count N). Returns false for anything else.
+static bool parse_grid_side(std::string text, int& line, int& count) {
+    css_trim(text);
+    std::string lower = text;
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (lower == "auto") { line = 0; count = 0; return true; }
+    if (lower.compare(0, 4, "span") == 0) {
+        std::istringstream in(lower.substr(4));
+        int n = 0;
+        std::string rest;
+        if ((in >> n) && n >= 1 && !(in >> rest)) { line = 0; count = n; return true; }
+        return false;
+    }
+    try {
+        size_t used = 0;
+        int n = std::stoi(lower, &used);
+        if (used == lower.size() && n > 0) { line = n; count = 0; return true; }
+    } catch (...) {
+    }
+    return false;
+}
+
 bool StyleResolver::parse_grid_auto_rows(std::string_view val,
                                         std::vector<ComputedStyle::GridAutoRowDef>& out) const {
     std::string normalized;
@@ -4220,34 +4249,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         parse_grid_template_areas(val, style.grid_named_areas);
     } else if (prop == "grid-column" || prop == "grid-row" || prop == "grid-column-start" ||
                prop == "grid-column-end" || prop == "grid-row-start" || prop == "grid-row-end") {
-        // Placement along one axis. A line is a positive integer or `auto`.
-        // `span N` on the end side is start + N, which the layout reads as N
-        // tracks; a span with no start line to count from is left as auto, as
-        // before. Named lines are not handled here.
+        // Placement along one axis. A side is a positive integer line, `auto`,
+        // or `span N`, which takes N tracks counted from the other side. A
+        // span is kept as its own count, so the order of the longhands does not
+        // matter. Named lines are not handled here.
         const bool column = prop.find("column") != std::string::npos;
         const bool shorthand = prop == "grid-column" || prop == "grid-row";
         const bool end_side = prop.size() > 4 && prop.compare(prop.size() - 4, 4, "-end") == 0;
         int& start = column ? style.grid_column_start : style.grid_row_start;
         int& end = column ? style.grid_column_end : style.grid_row_end;
-        // Returns 1 for an integer line, 2 for `auto`, 3 for `span N`, 0 otherwise.
-        auto read = [](std::string text, int& n) -> int {
-            css_trim(text);
-            if (text == "auto") { n = 0; return 2; }
-            if (text.compare(0, 4, "span") == 0) {
-                std::istringstream in(text.substr(4));
-                int count = 0;
-                std::string rest;
-                if ((in >> count) && count >= 1 && !(in >> rest)) { n = count; return 3; }
-                return 0;
-            }
-            try {
-                size_t used = 0;
-                n = std::stoi(text, &used);
-                return (used == text.size() && n > 0) ? 1 : 0;
-            } catch (...) {
-                return 0;
-            }
-        };
+        int& start_span = column ? style.grid_column_start_span : style.grid_row_start_span;
+        int& end_span = column ? style.grid_column_end_span : style.grid_row_end_span;
         std::vector<std::string> parts;
         if (shorthand) {
             std::stringstream ss(val);
@@ -4256,38 +4268,44 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else {
             parts.push_back(val);
         }
-        int n = 0;
-        if (shorthand && parts.size() >= 2) {
-            if (int kind = read(parts[0], n); kind == 1 || kind == 2) start = n;
-            int kind = read(parts[1], n);
-            if (kind == 3) end = start > 0 ? start + n : 0;
-            else if (kind == 1 || kind == 2) end = n;
-        } else if (end_side) {
-            int kind = read(parts[0], n);
-            if (kind == 3) end = start > 0 ? start + n : 0;
-            else if (kind == 1 || kind == 2) end = n;
-        } else {
-            // A start longhand, or a lone shorthand value: a line sets the start,
-            // and the end is reset so the single line is one track.
-            int kind = read(parts[0], n);
-            if (kind == 1 || kind == 2) {
-                start = n;
-                if (shorthand) end = 0;
+        int line = 0;
+        int count = 0;
+        if (shorthand && parts.size() == 2) {
+            int s_line = 0, s_count = 0, e_line = 0, e_count = 0;
+            if (parse_grid_side(parts[0], s_line, s_count) && parse_grid_side(parts[1], e_line, e_count)) {
+                start = s_line; start_span = s_count;
+                end = e_line; end_span = e_count;
             }
+        } else if (shorthand && parts.size() == 1) {
+            // A lone value sets the start, and the end is auto.
+            int s_line = 0, s_count = 0;
+            if (parse_grid_side(parts[0], s_line, s_count)) {
+                start = s_line; start_span = s_count;
+                end = 0; end_span = 0;
+            }
+        } else if (!shorthand && parse_grid_side(parts[0], line, count)) {
+            if (end_side) { end = line; end_span = count; }
+            else { start = line; start_span = count; }
         }
     } else if (prop == "grid-area") {
         if (val.find('/') != std::string::npos) {
+            // row-start / column-start / row-end / column-end; a side left out is auto.
             std::stringstream ss(val);
             std::string part;
-            std::vector<int> lines;
-            while (std::getline(ss, part, '/')) {
-                css_trim(part);
-                try { lines.push_back(std::stoi(part)); } catch (...) { lines.push_back(0); }
+            std::vector<std::string> sides;
+            while (std::getline(ss, part, '/')) sides.push_back(part);
+            if (sides.size() <= 4) {
+                int v[4] = {0, 0, 0, 0};
+                int c[4] = {0, 0, 0, 0};
+                bool ok = true;
+                for (size_t k = 0; k < sides.size() && ok; ++k) ok = parse_grid_side(sides[k], v[k], c[k]);
+                if (ok) {
+                    style.grid_row_start = v[0];        style.grid_row_start_span = c[0];
+                    style.grid_column_start = v[1];     style.grid_column_start_span = c[1];
+                    style.grid_row_end = v[2];          style.grid_row_end_span = c[2];
+                    style.grid_column_end = v[3];       style.grid_column_end_span = c[3];
+                }
             }
-            if (lines.size() >= 1) style.grid_row_start = lines[0];
-            if (lines.size() >= 2) style.grid_column_start = lines[1];
-            if (lines.size() >= 3) style.grid_row_end = lines[2];
-            if (lines.size() >= 4) style.grid_column_end = lines[3];
         } else {
             style.grid_area_name = val;
         }

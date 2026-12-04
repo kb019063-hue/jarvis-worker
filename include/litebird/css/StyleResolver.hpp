@@ -716,6 +716,11 @@ struct ComputedStyle {
     int grid_row_end{0};
     int grid_column_start{0};
     int grid_column_end{0};
+    // `span N` on a side: the count, with the side's line left at 0 (auto).
+    int grid_row_start_span{0};
+    int grid_row_end_span{0};
+    int grid_column_start_span{0};
+    int grid_column_end_span{0};
 
     // Containment
     uint8_t containment{0};

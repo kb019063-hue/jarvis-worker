@@ -21,8 +21,9 @@ It runs every case through `tools/conformance/bytecode_probe`, which evaluates
 the same script twice -- once in `JsInterpreter::run` with an eval-style script
 checkpoint and once in `JsInterpreter::eval_bytecode` -- and requires the two
 completions to be equal. Values and uncaught thrown values are compared as
-JavaScript sees them (`String(value)`); compiler errors have a distinct tag.
-A conversion that itself throws is an inconclusive failure, never agreement.
+JavaScript sees them (`String(value)`); the probe's ASCII-escaped payload is
+reversibly decoded, and compiler errors have a distinct tag. A conversion that
+itself throws is an inconclusive failure, never agreement.
 
 The corpus is split in two, deliberately:
 
@@ -1073,8 +1074,13 @@ def run_probe(probe: str, source: str) -> dict[str, str]:
         check=False,
     )
     answers: dict[str, str] = {}
-    for line in finished.stdout.splitlines():
-        read = parse_line(line)
+    # Only LF frames the ASCII protocol. splitlines() would silently split on
+    # raw CR, U+0085 or U+2028 before the payload validator could reject them.
+    for line in finished.stdout.split("\n"):
+        try:
+            read = parse_line(line)
+        except ValueError as error:
+            raise RuntimeError(f"the probe returned a malformed payload: {line!r}") from error
         if read is not None:
             if read[0] in answers:
                 raise RuntimeError(f"the probe returned duplicate {read[0]} answers")
@@ -1112,15 +1118,32 @@ def is_unprintable(answer: str) -> bool:
     return answer.startswith("unprintable:")
 
 
+def display_payload(text: str) -> str:
+    """Render decoded bytes without control characters or ambiguous escapes."""
+    pieces = []
+    for byte in text.encode("utf-8", "surrogateescape"):
+        if byte == 0x5c:
+            pieces.append(r"\\")
+        elif byte == 0x0a:
+            pieces.append(r"\n")
+        elif byte == 0x0d:
+            pieces.append(r"\r")
+        elif 0x20 <= byte <= 0x7e:
+            pieces.append(chr(byte))
+        else:
+            pieces.append(f"\\x{byte:02X}")
+    return "".join(pieces)
+
+
 def described(answer: str) -> str:
     """Describe a value, runtime throw, compilation error, or failed observation."""
     if is_unprintable(answer):
-        return "unprintable " + answer[len("unprintable:"):]
+        return "unprintable " + display_payload(answer[len("unprintable:"):])
     if answer.startswith("ok:"):
-        return answer[len("ok:"):]
+        return display_payload(answer[len("ok:"):])
     if answer.startswith("compile:"):
-        return "compile error: " + answer[len("compile:"):]
-    return "threw: " + answer[len("err:"):]
+        return "compile error: " + display_payload(answer[len("compile:"):])
+    return "threw: " + display_payload(answer[len("err:"):])
 
 
 def main(argv: list[str]) -> int:
@@ -1146,6 +1169,10 @@ def main(argv: list[str]) -> int:
             "ast compile-error not supported by the bytecode compiler": None,
             "ast value-unprintable conversion": ("ast", "unprintable:value:conversion"),
             "vm threw-unprintable TypeError: bad": ("vm", "unprintable:threw:TypeError: bad"),
+            r"ast value a\nb": ("ast", "ok:a\nb"),
+            r"vm threw a\\nb": ("vm", r"err:a\nb"),
+            r"vm value \xC3\xA9\x00": ("vm", "ok:é\0"),
+            r"ast value \xFF": ("ast", "ok:\udcff"),
             # The bug this form exists to stop: a message that carries the other
             # side's word must not be read as that side's answer.
             "vm threw the ast value 99 was wrong": ("vm", "err:the ast value 99 was wrong"),
@@ -1156,6 +1183,13 @@ def main(argv: list[str]) -> int:
             if got != expected:
                 print(f"self-test: {line!r} read as {got!r}, expected {expected!r}")
                 return 1
+        for invalid in (r"\q", r"\x00\x2F", r"\x0A", r"\x0a", "é", "\\"):
+            try:
+                decode_payload(invalid)
+            except ValueError:
+                continue
+            print(f"self-test: invalid payload accepted: {invalid!r}")
+            return 1
         if not is_refusal("compile:This form is not supported by the bytecode compiler") or \
            is_refusal("err:This form is not supported by the bytecode compiler") or \
            is_refusal("compile:unrelated compilation failure"):
@@ -1233,6 +1267,36 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+def decode_payload(text: str) -> str:
+    """Read the probe's canonical ASCII byte encoding without losing bytes."""
+    data = bytearray()
+    i = 0
+    while i < len(text):
+        c = ord(text[i])
+        if 0x20 <= c <= 0x7e and c != 0x5c:
+            data.append(c)
+            i += 1
+            continue
+        if c != 0x5c or i + 1 >= len(text):
+            raise ValueError("invalid character or truncated escape")
+        kind = text[i + 1]
+        if kind in ("\\", "n", "r"):
+            data.append({"\\": 0x5c, "n": 0x0a, "r": 0x0d}[kind])
+            i += 2
+        elif kind == "x" and i + 3 < len(text):
+            digits = text[i + 2:i + 4]
+            if any(c not in "0123456789ABCDEF" for c in digits):
+                raise ValueError("invalid hex escape")
+            byte = int(digits, 16)
+            if byte in (0x0a, 0x0d) or 0x20 <= byte <= 0x7e:
+                raise ValueError("noncanonical hex escape")
+            data.append(byte)
+            i += 4
+        else:
+            raise ValueError("invalid escape")
+    return data.decode("utf-8", "surrogateescape")
+
+
 def parse_line(line: str) -> tuple[str, str] | None:
     """What `run_probe` makes of one line of the probe's output.
 
@@ -1246,7 +1310,11 @@ def parse_line(line: str) -> tuple[str, str] | None:
     if len(parts) < 2 or parts[0] not in ("ast", "vm"):
         return None
     side, status = parts[0], parts[1]
-    text = parts[2] if len(parts) > 2 else ""
+    if status not in ("value", "threw", "compile-error", "value-unprintable", "threw-unprintable"):
+        return None
+    if status == "compile-error" and side != "vm":
+        return None
+    text = decode_payload(parts[2] if len(parts) > 2 else "")
     if status == "value":
         return (side, "ok:" + text)
     if status == "threw":

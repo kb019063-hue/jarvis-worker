@@ -11331,8 +11331,11 @@ TEST(computed_style_answers_for_every_property) {
         "     top: calc(100vh - 1px) }"
         "#e { color: #11223380; border: 2.9px solid; border-left-width: 0.2px; outline: 1px solid; outline-width: 3.7px;"
         "     font-size: calc(1em + 4px) }"
+        "#k { column-rule-width: 7px } #l { column-rule-style: solid; column-rule-width: 7.4px }"
+        "#m { column-rule-style: none; column-rule-width: 0.4px }"
         "</style></head><body><div id=a><span id=a1>x</span></div><div id=b><span id=b1 style='font-size: 30px'>y</span></div>"
-        "<div id=c>z</div><textarea id=t></textarea><div id=e>e</div></body></html>");
+        "<div id=c>z</div><textarea id=t></textarea><div id=e>e</div>"
+        "<div id=k></div><div id=l></div><div id=m></div></body></html>");
     js.notify_document_loaded();
     auto cs = [&](const char* id, const char* property) {
         return js.eval(std::string("getComputedStyle(document.getElementById('") + id + "')).getPropertyValue('" +
@@ -11358,6 +11361,13 @@ TEST(computed_style_answers_for_every_property) {
     assert(cs("a", "border-top-width") == "1px");
     assert(cs("e", "border-top-width") == "2px" && cs("e", "border-left-width") == "1px");
     assert(cs("e", "outline-width") == "3px" && cs("a", "outline-width") == "2px" && cs("b", "outline-width") == "3px");
+    // A column rule's width is kept the way an outline's is: `7px` with no
+    // `column-rule-style` at all reads `7px`, `7.4px` beside a style of `solid`
+    // reads `7px`, and `0.4px` beside a style of `none` reads `1px` (Phase 790;
+    // jsdom 31 and Chromium 158 answer the same three, and `0px` for a border
+    // nobody drew). `tests/suites/790-…cpp` holds the whole measured table.
+    assert(cs("k", "column-rule-width") == "7px" && cs("l", "column-rule-width") == "7px");
+    assert(cs("m", "column-rule-width") == "1px");
 
     // Shorthands are given whole, the way browsers write them (jsdom leaves
     // the `none` and the `solid` out, and has `currentcolor none` for a

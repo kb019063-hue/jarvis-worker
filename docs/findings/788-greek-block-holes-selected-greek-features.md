@@ -20,4 +20,6 @@ and ordinary/Inherited controls. Baseline configured real CLI ink/area is
 focused suite fails check **18880** at U+0374 before the change and passes
 **24262 normal + 24262 canonical ASan/UBSan checks**, no report, afterward.
 Configured CLI improves **564/672 → 672/672**. See the [phase write-up](../phases/788-greek-core-script-identity.md)
-for commands, full gates, costs and limitations; remaining gates are pending.
+for commands, full gates, costs and limitations. All **796 engine suites** and
+required conformance/differential/fuzz gates pass; strict **119-page** RGBA
+comparison changes **zero pixels**.

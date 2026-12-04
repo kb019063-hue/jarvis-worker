@@ -141,7 +141,9 @@ Greek characters, Coptic identity and existing Inherited/Common resolution
 are preserved. Node/fontTools/HarfBuzz independently specify **672** contracts,
 including every negative in four contexts. Baseline CLI **564/672**, focused
 baseline check **18880** fails at U+0374; corrected **24262 normal + 24262
-canonical ASan/UBSan checks** and CLI **672/672** pass. General Script/ScriptExtensions and wider fallback remain open. See
+canonical ASan/UBSan checks** and CLI **672/672** pass. All **796** engine
+suites, earlier font CLI controls, strict **119-page** pixel comparison and
+fuzzing pass. General Script/ScriptExtensions and wider fallback remain open. See
 [phase](../phases/788-greek-core-script-identity.md) and
 [finding](../findings/788-greek-block-holes-selected-greek-features.md).
 

@@ -72,8 +72,71 @@ all positive Greek, same-Greek negative contexts and controls pass; the **108**
 Latin/unlike-script negative contexts fail. Focused baseline fails check
 **18880** at `latin-374`. Implementation `644d1ee8` (verification head `7a8b6841`) passes
 **24262 normal + 24262 canonical ASan/UBSan checks**, no report. Configured
-CLI improves **564/672 → 672/672**. Broader verification and controlled cost
-results are being gathered.
+CLI improves **564/672 → 672/672**. Full gate and cost results follow below.
+
+## Broad regression gates
+
+Verification head `de7faba3` (documentation-only since `7a8b6841`) against
+pristine main `baad4867`:
+
+- All **796 engine suites + 114 cross-origin checks** pass, including the
+  separate exhaustive 137-character Coptic and earlier Greek-extension suites.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with **254**
+  listed failures and **zero unlisted**. No floor or expectation ledger changed.
+- parse5 **6000** generated pages, **zero** corrected differences. XML
+  **4000** differential documents, **zero** differences where both references
+  agree, plus **3000** unchanged round trips.
+- Render **76/78 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
+  readback **45016/45016**.
+- Strict pristine-main/current RGBA comparison: **78 + 41 = 119 pages**,
+  **zero changed pixels**, tolerance zero.
+
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents + **600** mutations (pool **3074**), **2400**
+  media inputs, **5009** colors; Brotli **53 valid / 49 cap / 6 invalid / 2000
+  mutations**; network **57 curated + 150 mutations**, all **4** planted faults
+  caught. **Zero findings.**
+- Earlier font CLI controls: 661 **12/12**, 669 **3/3**, 684 **11/11**, 686
+  **14/14**, 693 **14/14**, 707 **14/14**, 718 **15/15**, 721 **20/20**, 734
+  **26/26**, 742 **26/26**, 753 **83/83**, 768 **194/194**, 777 **153/153**.
+  All pass, including all 137 Coptic feature witnesses.
+- Regenerating all three fonts and manifest is byte-identical. Python
+  compilation, suite/document shape, number checks and whitespace pass.
+
+Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-788 AFTER=build/litebird`;
+repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
+## Controlled costs
+
+Run alone on implementation `644d1ee8`, helper/suite head `7a8b6841`
+(documentation head `de7faba3`): 200-block pages, one warmup and **31** measured
+repetitions rotating pristine-main configured host / identical copied host /
+current host. Native child-process median wall milliseconds; current median
+peak RSS in KiB:
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 33.475 | 33.562 | 33.609 | 26416 |
+| Ordinary | 36.525 | 35.821 | 36.458 | 25708 |
+| Greek + Inherited | 35.017 | 34.291 | 34.098 | 25964 |
+| Latin + Inherited | 33.769 | 33.913 | 33.241 | 25988 |
+| Common between Latin (changed work) | 34.494 | 34.367 | 33.790 | 26020 |
+| Unassigned between Latin (changed work) | 34.917 | 34.265 | 35.383 | 25996 |
+| Common between Greek | 35.220 | 35.078 | 35.184 | 25956 |
+| Mixed scripts (changed work) | 35.202 | 34.483 | 34.525 | 25900 |
+| Installed Greek mark | 33.624 | 33.292 | 33.656 | 26072 |
+
+Six invariant cases assert identical decoded pixels; current medians differ
+**−2.6% to +0.4%** from main, versus identical-copy drift up to **2.1%**.
+**No speedup is claimed.** Three corrected-boundary cases assert changed
+pixels and are not identical-work regression comparisons. Peak RSS stays
+about 25–26 MiB; no memory-saving claim. Production CLI size is unchanged at
+**16768160 bytes**, configured host unchanged at **16785608 bytes**.
+The exact predicate adds no allocation or retained cache. These process/layout
+measurements are observations, not performance floors.
 
 ## Still open
 

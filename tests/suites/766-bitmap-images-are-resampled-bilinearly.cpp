@@ -4,12 +4,7 @@
 // ignored beyond its bbox. The renderer now bilinearly samples at the inverse-
 // mapped device pixel centre, so 1:1 is exact and scaled draws blend, and the
 // transform is honoured.
-#include "litebird/render/BitmapRenderer.hpp"
-#include "litebird/render/PaintCommand.hpp"
-#include "litebird/layout/LayoutBox.hpp"
-#include "litebird/dom/Document.hpp"
 
-using namespace litebird;
 
 static std::shared_ptr<ImageData> make_checker_2x2() {
     auto img = std::make_shared<ImageData>();

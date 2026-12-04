@@ -28,7 +28,9 @@ The real CLI entry point improves **9/153 → 153/153**, with predicted solid
 ink/area checked by an independent PNG decoder. Focused **5589 normal +
 5589 canonical ASan/UBSan checks** pass with no report.
 
-Commands and further results are in
+Full **788-suite** regressions pass, existing pixels are strictly unchanged
+across **118** pages, and isolated full fuzzing has no findings. Commands,
+main/copy/current costs and further results are in
 [Phase 777](../phases/777-coptic-script-itemization.md).
 
 ## Still open

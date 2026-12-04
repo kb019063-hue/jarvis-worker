@@ -88,6 +88,14 @@ main `cff89a38`:
 - Render **75/77 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
   readback **45016/45016**. Strict pristine-main/current comparison across
   **77 + 41** existing pages has **zero changed RGBA pixels**, tolerance zero.
+- Earlier font CLI 661 **12/12**, 669 **3/3**, 684 **11/11**, 686 **14/14**,
+  693 **14/14**, 707 **14/14**, 718 **15/15**, 721 **20/20**, 734 **26/26**,
+  742 **26/26**, 753 **83/83**, 768 **194/194** all pass.
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents + **600** mutations (mutation pool **3074**),
+  **2400** media, **5009** colors; Brotli **53** valid / **49** cap / **6**
+  invalid / **2000** mutations; network **57** curated + **150** mutations,
+  all four planted faults caught. No findings.
 - Font/manifest regeneration is byte-identical; Python compilation, suite and
   document shape, number checks and diff whitespace pass.
 
@@ -95,6 +103,35 @@ Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
 url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-777 AFTER=build/litebird`;
 repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
+## Controlled costs
+
+Run alone after earlier checks with implementation `36691e9e`: 200-block
+pages, one warmup and **31** measured repetitions rotating pristine-main
+configured host / identical copied host / current host. Native child-process
+median wall milliseconds; current median peak RSS in KiB:
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 47.124 | 45.572 | 46.013 | 26324 |
+| Ordinary | 47.148 | 47.036 | 47.748 | 25696 |
+| Greek + Inherited | 42.796 | 43.133 | 42.649 | 25924 |
+| Latin + Inherited | 44.324 | 44.491 | 43.470 | 25924 |
+| Strong-script edge (changed work) | 44.679 | 44.715 | 45.005 | 25844 |
+| Named Coptic mark (changed work) | 44.863 | 44.781 | 45.234 | 25900 |
+| Old-block feature (changed work) | 46.783 | 45.566 | 45.509 | 25764 |
+| Main-block feature (changed work) | 45.093 | 45.954 | 46.535 | 25792 |
+| Installed Coptic mark (changed work) | 47.594 | 45.002 | 45.146 | 25840 |
+
+First four cases assert identical decoded pixels. Current medians vary about
+**−2.4% to +1.3%** against main, versus identical-copy drift up to **3.3%**.
+**No speedup is claimed.** Last five assert changed pixels and are not
+identical-work regression comparisons. The real Latin/Coptic script boundary
+changes matching/paint and is deliberately not an unchanged-work control.
+Peak RSS stays about 25–26 MiB; no memory-saving claim. Production CLI size is
+**16679672 → 16679672 bytes**; configured host **16688920 → 16688920 bytes**.
+The tag/predicate adds no allocation or retained cache. These process/layout
+timings are observations, not performance floors.
 
 ## Still open
 

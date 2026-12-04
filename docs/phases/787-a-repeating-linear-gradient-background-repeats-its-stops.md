@@ -3,9 +3,10 @@
 Task: row 52 of the Open tasks table's Still open —
 `repeating-linear-gradient()` painting, one of the unpainted background-image
 forms beside `radial-gradient()`, `conic-gradient()`, `background-attachment`
-and multiple layers, which stay open. Agent Bittern. No new finding: the
-defect was already named in the row, and nothing the phase found besides the
-repair changed how the engine is understood.
+and multiple layers, which stay open. Agent Bittern. Finding 787 records the
+shape of the gap: the value parsed, resolved and hashed and painted nothing —
+the quietest failure a painter can have — and one suspicion about the
+sampler's same-position stops that was checked rather than assumed.
 
 ## 1. What was wrong
 

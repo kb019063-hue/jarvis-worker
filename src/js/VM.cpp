@@ -328,7 +328,11 @@ void VM::init_builtins() {
             return JsValue::make_number(map_store->size());
         }));
 
-        map_inst.set_property("set", JsValue::make_native_function([map_inst, map_store](const std::vector<JsValue>& sargs) {
+        // The instance travels through the payload, not the lambda: a
+        // JsValue inside the std::function roots the instance for ever
+        // through the method that lives on it (finding 792).
+        JsValue set_fn = JsValue::make_native_function([map_store](const std::vector<JsValue>& sargs) {
+            JsValue map_inst = JsValue::current_captured()[0];
             if (!sargs.empty()) {
                 std::string k = sargs[0].to_string();
                 JsValue v = (sargs.size() > 1) ? sargs[1] : JsValue::make_undefined();
@@ -345,7 +349,9 @@ void VM::init_builtins() {
                 }
             }
             return map_inst;
-        }));
+        });
+        set_fn.set_payload_captured({map_inst});
+        map_inst.set_property("set", set_fn);
 
         map_inst.set_property("get", JsValue::make_native_function([map_store](const std::vector<JsValue>& gargs) {
             if (gargs.empty()) return JsValue::make_undefined();
@@ -408,7 +414,10 @@ void VM::init_builtins() {
             return JsValue::make_number(set_store->size());
         }));
 
-        set_inst.set_property("add", JsValue::make_native_function([set_inst, set_store](const std::vector<JsValue>& sargs) {
+        // The instance travels through the payload, not the lambda (finding
+        // 792), for the same reason as Map's `set` above.
+        JsValue add_fn = JsValue::make_native_function([set_store](const std::vector<JsValue>& sargs) {
+            JsValue set_inst = JsValue::current_captured()[0];
             if (!sargs.empty()) {
                 std::string k = sargs[0].to_string();
                 if (std::find(set_store->begin(), set_store->end(), k) == set_store->end()) {
@@ -416,7 +425,9 @@ void VM::init_builtins() {
                 }
             }
             return set_inst;
-        }));
+        });
+        add_fn.set_payload_captured({set_inst});
+        set_inst.set_property("add", add_fn);
 
         set_inst.set_property("has", JsValue::make_native_function([set_store](const std::vector<JsValue>& hargs) {
             if (hargs.empty()) return JsValue::make_boolean(false);
@@ -1024,7 +1035,16 @@ JsValue VM::run(size_t stop_depth) {
                     for (int i = arg_count - 1; i >= 0; --i) {
                         args.push_back(peek(i));
                     }
-                    JsValue result = callee.native_function()(args);
+                    // Every other path reaches a native through
+                    // JsValue::call_with_this, which establishes the call
+                    // context a payload-reading native needs
+                    // (JsValue::current_captured(), current_this()). Calling
+                    // the std::function directly left the previous call's
+                    // context standing, so Phase 168's bind, Phase 765's
+                    // preventDefault and the bound property read (finding
+                    // 792) saw captures that were not theirs.
+                    static const JsValue undefined_this;
+                    JsValue result = callee.call_with_this(undefined_this, args);
                     // Pop arguments and callee
                     for (size_t i = 0; i <= arg_count; ++i) pop();
                     push(std::move(result));

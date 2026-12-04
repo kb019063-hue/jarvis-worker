@@ -706,7 +706,7 @@ Rule CssParser::parse_rule() {
         consume_whitespace_and_comments();
         if (peek() == '}' || m_cursor >= m_css.size()) break;
         Selector s = parse_selector();
-        if (!s.parts.empty() || s.compiled || s.has_host) {
+        if (!s.invalid && (!s.parts.empty() || s.compiled || s.has_host)) {
             rule.selectors.push_back(std::move(s));
         }
         consume_whitespace_and_comments();
@@ -770,7 +770,8 @@ Selector CssParser::parse_selector() {
         size_t cursor_before = m_cursor;
         std::string simple_raw;
         auto simple = parse_simple_selector(simple_raw, sel.has_host, sel.has_pseudo_element);
-        if (last_pseudo_element) sel.pseudo_element = last_pseudo_element;
+        const uint8_t pseudo_element = last_pseudo_element;
+        const bool backdrop_with_argument = m_backdrop_argument;
         if (m_cursor == cursor_before) {
             // Unexpected character that simple selector cannot consume
             advance();
@@ -781,6 +782,22 @@ Selector CssParser::parse_selector() {
         }
         sel.parts.push_back(std::move(simple));
         need_comb = false;
+        if (pseudo_element == 3) {
+            // `::backdrop` is the subject of its selector, and nothing may
+            // follow it or precede it with a pseudo-element of its own. The
+            // rest of the text up to the next `,` or `{` is still consumed, so
+            // that `::backdrop span { ... }` drops one selector and not the
+            // rule's next one.
+            if (backdrop_with_argument || sel.pseudo_element == 3) sel.invalid = true;
+            sel.pseudo_element = 3;
+            const size_t before_space = m_cursor;
+            consume_whitespace_and_comments();
+            const bool more = m_cursor < m_css.size() && peek() != '{' && peek() != ',' && peek() != '}';
+            m_cursor = before_space;
+            if (more) sel.invalid = true;
+        } else if (pseudo_element) {
+            sel.pseudo_element = pseudo_element;
+        }
     }
 
     sel.finalize_metadata();
@@ -789,6 +806,7 @@ Selector CssParser::parse_selector() {
 
 SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_host, bool& has_pseudo_element) {
     last_pseudo_element = 0;
+    m_backdrop_argument = false;
     SimpleSelector s;
     auto is_ident_char = [](char c) {
         return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ||
@@ -970,8 +988,12 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 // Phase 215: `::before` and `::after` generate; the rest only
                 // make the selector match nothing. Recorded here so the
                 // resolver can ask for one without re-reading the raw text.
+                // `::backdrop` (3) is the pseudo-element of an element in the
+                // top layer, CSS Positioned Layout 4 §7.2, and the one the
+                // painter draws.
                 if (pseudo_name == "before") last_pseudo_element = 1;
                 else if (pseudo_name == "after") last_pseudo_element = 2;
+                else if (pseudo_name == "backdrop" && double_colon) last_pseudo_element = 3;
             }
             if (pseudo_name == "host" || pseudo_name == "host-context") {
                 has_host = true;
@@ -1014,6 +1036,8 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                     }
                 }
             }
+            const bool backdrop = double_colon && pseudo_name == "backdrop";
+            if (backdrop && has_paren) m_backdrop_argument = true;
             if (!pseudo_name.empty()) {
                 std::string compact_arg = collapse_unquoted_space(pseudo_arg);
                 if (raw_out.size() <= 1024) {
@@ -1054,7 +1078,7 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                            compact_arg.find(" of ") != std::string::npos) {
                     s.has_dynamic_specificity = true;
                 }
-                s.pseudo_classes.push_back({std::move(pseudo_name), std::move(compact_arg), std::move(compiled_arg)});
+                s.pseudo_classes.push_back({std::move(pseudo_name), std::move(compact_arg), std::move(compiled_arg), backdrop});
             }
         } else {
             break;

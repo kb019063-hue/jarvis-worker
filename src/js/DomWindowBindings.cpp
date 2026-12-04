@@ -1797,7 +1797,17 @@ void setup_window(Iface& I) {
         if (!node || !node->is_element()) {
             js_throw_type_error("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
         }
-        return computed_style(r, static_cast<Element&>(*node));
+        // CSSOM's second argument is the pseudo-element, and it is a string
+        // or nothing: null, undefined, the empty string and anything that is
+        // not a string ask for the element's own style, which is what
+        // Chromium 158 answers for each of them. `::backdrop` is
+        // ASCII case-insensitive, as a pseudo-element's name is.
+        std::string pseudo_element;
+        if (args.size() > 1 && !args[1].is_nullish() && args[1].type == JsType::String) {
+            const std::string text = ascii_lower(to_str(args[1]));
+            if (text == "::backdrop") pseudo_element = "backdrop";
+        }
+        return computed_style(r, static_cast<Element&>(*node), pseudo_element);
     });
     I.method("matchMedia", 1, [](Realm& r, Args args) {
         require_window(r);

@@ -1091,6 +1091,26 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
            the direction the `dir` attribute gives the element, and no
            surrounding text can reorder it. */
         bdo { unicode-bidi: bidi-override }
+        /* The top layer's `::backdrop`, CSS Positioned Layout 4 §7.2: the box
+           the size of the viewport that every element rendered in the top
+           layer has beneath it, for which that element is the originating
+           element. The standard's own UA rule is the first; `display: block`
+           is what blockification makes of the initial `inline` on an
+           absolutely positioned box (CSS Display 3 §2.7), written out because
+           this sheet answers in typed values and no layout pass does it.
+           `dialog::backdrop` is HTML §15.3.3's rule. Nothing here is
+           inherited: the pseudo-element inherits from nothing. */
+        ::backdrop {
+            position: fixed;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            display: block;
+        }
+        dialog::backdrop {
+            background-color: rgba(0, 0, 0, 0.1);
+        }
     )";
     return CssParser::parse(ua_css);
 }
@@ -1525,7 +1545,8 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                     matched = ok && language_range_matches(range, lang);
                 }
                 if (!matched) return false;
-            } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
+            } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter" ||
+                       name == "backdrop") {
                 return false;
             }
         }
@@ -1556,7 +1577,7 @@ bool StyleResolver::matches_selector_for_pseudo(const std::shared_ptr<Element>& 
     // `::before` in a non-subject position is not a selector for this element.
     if (!plain.parts.empty()) {
         auto& pcs = plain.parts.back().pseudo_classes;
-        const char* name = which == 1 ? "before" : "after";
+        const char* name = which == 1 ? "before" : which == 2 ? "after" : "backdrop";
         for (std::size_t i = pcs.size(); i > 0; --i) {
             if (pcs[i - 1].name == name) { pcs.erase(pcs.begin() + static_cast<long>(i - 1)); break; }
         }
@@ -4995,7 +5016,42 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // by the rules that name this pseudo-element.
     style.display = Display::Inline;
     style.content.clear();
+    return cascade_pseudo_element(element, which, std::move(style), /*with_user_agent_sheet=*/false);
+}
 
+ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& element) const {
+    // CSS Positioned Layout 4 §7.2: "Each element rendered in the top layer
+    // has a ::backdrop pseudo-element, for which it is the originating
+    // element"; the Fullscreen Standard's definition, which Positioned Layout
+    // 4 carries, says it "does not inherit from any element and is not
+    // inherited from". So the style starts at the initial value of every
+    // property, `inherit` has no parent to ask, and the UA sheet's own
+    // `::backdrop` rules take part beside the author's.
+    ComputedStyle style;
+    if (!element) return style;
+    const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    const float saved_em_base = m_em_base;
+    m_inherit_parent = nullptr;
+    m_em_base = style.font_size;
+    struct Restore {
+        const StyleResolver* self;
+        const ComputedStyle* saved_parent;
+        float saved_em;
+        ~Restore() { self->m_inherit_parent = saved_parent; self->m_em_base = saved_em; }
+    } restore{this, saved_inherit_parent, saved_em_base};
+    return cascade_pseudo_element(element, /*which=*/3, std::move(style), /*with_user_agent_sheet=*/true);
+}
+
+// The cascade of one pseudo-element, `which` being 1 `::before`, 2 `::after`
+// or 3 `::backdrop`: the rules that name it and match its originating
+// element, in cascade order, applied to `style`.
+//
+// Tiers: 0 UA normal, 1 layered author normal, 2 unlayered author normal,
+// 4 unlayered author `!important`, 5 layered author `!important`, 6 UA
+// `!important` -- the order of CSS Cascade 5 §6.1 with no user sheet, where
+// the UA sheet is asked only for `::backdrop`.
+ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Element>& element, int which,
+                                                    ComputedStyle style, bool with_user_agent_sheet) const {
     struct Matched {
         int tier;
         int layer_key;
@@ -5005,8 +5061,7 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     };
     std::vector<Matched> matched;
     int order = 0;
-    auto take = [&](const StyleSheet& sheet, int rank) {
-        (void)rank;
+    auto take = [&](const StyleSheet& sheet, bool user_agent) {
         for (const auto& rule : sheet.rules) {
             bool media_matches = true;
             for (const auto& mq : rule.media_queries) {
@@ -5021,7 +5076,9 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
                 const int lrank = layer_rank(rule.layer_name);
                 for (const auto& decl : rule.declarations) {
                     int tier = 2, lkey = 0;
-                    if (!decl.important) {
+                    if (user_agent) {
+                        tier = decl.important ? 6 : 0;
+                    } else if (!decl.important) {
                         tier = (lrank >= 0) ? 1 : 2;
                         lkey = (lrank >= 0) ? lrank : 0;
                     } else {
@@ -5033,6 +5090,7 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
             }
         }
     };
+    if (with_user_agent_sheet) take(m_ua_sheet, true);
     ShadowRoot* shadow_scope = nullptr;
     auto curr_p = element->parent();
     while (curr_p) {
@@ -5043,9 +5101,9 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
         curr_p = curr_p->parent();
     }
     if (shadow_scope) {
-        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, 0);
+        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, false);
     } else {
-        for (const auto& sheet : m_author_sheets) take(sheet, 0);
+        for (const auto& sheet : m_author_sheets) take(sheet, false);
     }
 
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {

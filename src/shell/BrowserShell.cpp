@@ -281,7 +281,9 @@ void BrowserShell::rebuild_layout() {
     );
     m_layout_root = LayoutTree::build(m_document, m_resolver, m_viewport_w, m_viewport_h);
     if (m_layout_root) {
-        m_display_list = DisplayList::build(m_layout_root, m_document->modal_dialog().get());
+        const std::shared_ptr<Element> top_layer = m_document->modal_dialog();
+        m_backdrop_style = top_layer ? m_resolver.resolve_backdrop(top_layer) : ComputedStyle();
+        m_display_list = DisplayList::build(m_layout_root, top_layer.get(), top_layer ? &m_backdrop_style : nullptr);
         m_content_height = m_layout_root->dimensions.border_box().height;
     } else {
         m_content_height = 0.0f;

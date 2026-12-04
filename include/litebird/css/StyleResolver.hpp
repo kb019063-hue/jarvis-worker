@@ -883,6 +883,19 @@ public:
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,
                                      const Selector& selector, int which) const;
 
+    /// The style of `element`'s `::backdrop` (CSS Positioned Layout 4 §7.2):
+    /// the box the size of the viewport that an element in the top layer has
+    /// beneath it. The pseudo-element inherits from nothing, so every property
+    /// starts at its initial value; the UA sheet's own `::backdrop` rules and
+    /// the author's are cascaded over that. `which` 3 is `::backdrop` in the
+    /// `which` of the two functions above.
+    ComputedStyle resolve_backdrop(const std::shared_ptr<Element>& element) const;
+
+    /// The cascade shared by the pseudo-elements: the rules that name `which`
+    /// and match `element`, applied to `style` in cascade order.
+    ComputedStyle cascade_pseudo_element(const std::shared_ptr<Element>& element, int which,
+                                         ComputedStyle style, bool with_user_agent_sheet) const;
+
     const KeyframesRule* find_keyframes(const std::string& name) const;
     void apply_animation(ComputedStyle& style, float elapsed_seconds) const;
     static void interpolate_styles(ComputedStyle& target, const ComputedStyle& from, const ComputedStyle& to, float t);

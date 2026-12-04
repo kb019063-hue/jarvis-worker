@@ -188,6 +188,10 @@ struct SelectorParser {
         for (;;) {
             Complex complex;
             if (!parse_complex(complex, relative)) return false;
+            // A pseudo-element is the subject of a selector, never a part of
+            // one that another selector is matched by (Selectors 4 §3.2), so
+            // `:not(::backdrop)` and `:is(::backdrop)` are not selectors.
+            if (closing && !complex.compounds.back().pseudo_element.empty()) return false;
             out.m_selectors.push_back(std::move(complex));
             skip_space();
             if (peek() == ',') { ++pos; continue; }
@@ -211,9 +215,18 @@ struct SelectorParser {
         for (;;) {
             Compound compound;
             if (!parse_compound(compound)) return false;
+            const bool names_pseudo_element = !compound.pseudo_element.empty();
             out.compounds.push_back(std::move(compound));
             const bool space = skip_space();
             char c = peek();
+            // The compound that names a pseudo-element is the subject, and
+            // nothing may follow it: `div ::backdrop` is a selector for the
+            // backdrop of a descendant of `div`, `::backdrop span` is not a
+            // selector at all.
+            if (names_pseudo_element) {
+                if (c == '>' || c == '+' || c == '~' || (space && !at_end() && c != ',' && c != ')')) return false;
+                return true;
+            }
             if (c == '>' || c == '+' || c == '~') {
                 out.combinators.push_back(c);
                 ++pos;
@@ -273,7 +286,24 @@ struct SelectorParser {
             } else if (c == ':') {
                 ++pos;
                 PseudoPart part;
-                if (!parse_pseudo(part)) return false;
+                std::string pseudo_element;
+                if (!parse_pseudo(part, &pseudo_element)) return false;
+                if (!pseudo_element.empty()) {
+                    // One per compound, and the last thing in it: what
+                    // follows would be a part of an element the
+                    // pseudo-element is not an element of.
+                    if (!out.pseudo_element.empty()) return false;
+                    out.pseudo_element = pseudo_element;
+                    out.pseudo_element_index = static_cast<int>(out.pseudos.size());
+                    out.pseudos.push_back(std::move(part));
+                    any = true;
+                    const char next = peek();
+                    if (next == '#' || next == '.' || next == '[' || next == ':' || next == '*' ||
+                        starts_identifier()) {
+                        return false;
+                    }
+                    break;
+                }
                 out.pseudos.push_back(std::move(part));
             } else {
                 break;
@@ -320,7 +350,11 @@ struct SelectorParser {
         return true;
     }
 
-    bool parse_pseudo(PseudoPart& out) {
+    /// `pseudo_element`, when given, is set to the name of the pseudo-element
+    /// the text names: `::backdrop`, the one pseudo-element this matcher
+    /// gives a cascade of its own. The others stay what they were -- valid to
+    /// write, and nothing an element is.
+    bool parse_pseudo(PseudoPart& out, std::string* pseudo_element) {
         bool element = false;
         if (peek() == ':') { ++pos; element = true; }
         std::string name;
@@ -334,6 +368,12 @@ struct SelectorParser {
                                                  "placeholder", "marker", "backdrop", "file-selector-button",
                                                  "slotted", "part", "cue"};
             if (std::find(std::begin(known), std::end(known), name) == std::end(known)) return false;
+            // CSS Positioned Layout 4 §7.2: `::backdrop`, the pseudo-element
+            // of an element in the top layer. It has no argument.
+            if (name == "backdrop") {
+                if (functional) return false;
+                if (pseudo_element) *pseudo_element = name;
+            }
             out.kind = Pseudo::Never;
             if (functional) return skip_balanced();
             return true;
@@ -658,12 +698,19 @@ struct SelectorMatcher {
 
     // Does `element` match compounds[0..index], `element` being the subject
     // of compounds[index]? `anchor` is the element a :has() is asked about.
-    bool match_complex(const Complex& complex, std::size_t index, const Element& element, const Element* anchor) const {
+    bool match_complex(const Complex& complex, std::size_t index, const Element& element, const Element* anchor,
+                       bool subject_is_pseudo_element = false) const {
         // Walks left through the combinators. Descendant and later-sibling
         // combinators need a choice of ancestor or sibling; each choice is
         // tried by a recursive call whose depth is the number of compounds in
         // the selector, never the depth of the tree.
-        if (!match_compound(complex.compounds[index], element)) return false;
+        //
+        // `subject_is_pseudo_element` is the pseudo-element cascade's
+        // question: the subject compound names a pseudo-element, which is
+        // not an element and so is not matched here. Every other compound is
+        // matched as it stands.
+        const bool skip = subject_is_pseudo_element && index + 1 == complex.compounds.size();
+        if (!match_compound(complex.compounds[index], element, skip)) return false;
         if (index == 0) {
             if (!anchor) return true;
             switch (complex.leading) {
@@ -684,7 +731,7 @@ struct SelectorMatcher {
         switch (complex.combinators[index - 1]) {
             case '>': {
                 const Element* parent = parent_element(element);
-                return parent && match_complex(complex, index - 1, *parent, anchor);
+                return parent && match_complex(complex, index - 1, *parent, anchor, subject_is_pseudo_element);
             }
             case '+': {
                 const Element* previous = previous_element(element);
@@ -695,14 +742,16 @@ struct SelectorMatcher {
                 for (const auto& sibling : siblings_of(element, keep)) {
                     if (sibling.get() == &element) break;
                     if (sibling->is_element() &&
-                        match_complex(complex, index - 1, static_cast<const Element&>(*sibling), anchor)) return true;
+                        match_complex(complex, index - 1, static_cast<const Element&>(*sibling), anchor,
+                                      subject_is_pseudo_element)) return true;
                 }
                 return false;
             }
             default: {
                 std::shared_ptr<Node> keep = element.parent();
                 while (keep && keep->is_element()) {
-                    if (match_complex(complex, index - 1, static_cast<const Element&>(*keep), anchor)) return true;
+                    if (match_complex(complex, index - 1, static_cast<const Element&>(*keep), anchor,
+                                      subject_is_pseudo_element)) return true;
                     keep = keep->parent();
                 }
                 return false;
@@ -710,7 +759,7 @@ struct SelectorMatcher {
         }
     }
 
-    bool match_compound(const Compound& compound, const Element& element) const {
+    bool match_compound(const Compound& compound, const Element& element, bool skip_pseudo_element = false) const {
         if (compound.no_namespace &&
             (element.element_namespace() != ElementNamespace::Other || !element.other_namespace_uri().empty())) {
             return false;
@@ -731,8 +780,9 @@ struct SelectorMatcher {
         for (const auto& part : compound.attributes) {
             if (!match_attribute(element, part)) return false;
         }
-        for (const auto& part : compound.pseudos) {
-            if (!match_pseudo(part, element)) return false;
+        for (std::size_t i = 0; i < compound.pseudos.size(); ++i) {
+            if (skip_pseudo_element && static_cast<int>(i) == compound.pseudo_element_index) continue;
+            if (!match_pseudo(compound.pseudos[i], element)) return false;
         }
         return true;
     }
@@ -913,7 +963,11 @@ struct SelectorSpecificity {
             ids += static_cast<long>(compound.ids.size());
             classes += static_cast<long>(compound.classes.size() + compound.attributes.size());
             if (!compound.any_type) ++types;
-            for (const auto& pseudo : compound.pseudos) {
+            // Selectors 4 §17: a pseudo-element counts as a type selector.
+            if (!compound.pseudo_element.empty()) ++types;
+            for (std::size_t i = 0; i < compound.pseudos.size(); ++i) {
+                if (static_cast<int>(i) == compound.pseudo_element_index) continue;
+                const auto& pseudo = compound.pseudos[i];
                 long inner = 0;
                 if (pseudo.list && !pseudo.no_specificity) inner = of_list(*pseudo.list);
                 const bool only_its_argument =
@@ -933,6 +987,19 @@ long SelectorList::matching_specificity(const Element& element, const Node* scop
     long most = -1;
     for (const auto& complex : m_selectors) {
         if (!matcher.match_complex(complex, complex.compounds.size() - 1, element, nullptr)) continue;
+        most = std::max(most, SelectorSpecificity::of_complex(complex));
+    }
+    return most;
+}
+
+long SelectorList::matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,
+                                                   const Node* scope) const {
+    SelectorMatcher matcher{scope};
+    long most = -1;
+    for (const auto& complex : m_selectors) {
+        const std::size_t last = complex.compounds.size() - 1;
+        if (complex.compounds[last].pseudo_element != pseudo_element) continue;
+        if (!matcher.match_complex(complex, last, element, nullptr, /*subject_is_pseudo_element=*/true)) continue;
         most = std::max(most, SelectorSpecificity::of_complex(complex));
     }
     return most;

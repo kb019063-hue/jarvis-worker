@@ -36,9 +36,10 @@ private:
     /// 1 `::before`, 2 `::after`. A member rather than a fourth out-parameter so
     /// the signature stays as the callers know it.
     uint8_t last_pseudo_element{0};
-    /// The simple selector just read wrote `::backdrop(` -- the pseudo-element
-    /// takes no argument, so its selector is not one.
-    bool m_backdrop_argument{false};
+    /// The simple selector just read wrote `:backdrop` or `::backdrop(`:
+    /// the pseudo-element has one spelling and takes no argument, so its
+    /// selector is not one.
+    bool m_backdrop_invalid{false};
     Declaration parse_declaration();
     Rule parse_rule();
     MediaQuery parse_media_query(std::string_view str);

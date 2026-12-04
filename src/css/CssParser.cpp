@@ -771,7 +771,7 @@ Selector CssParser::parse_selector() {
         std::string simple_raw;
         auto simple = parse_simple_selector(simple_raw, sel.has_host, sel.has_pseudo_element);
         const uint8_t pseudo_element = last_pseudo_element;
-        const bool backdrop_with_argument = m_backdrop_argument;
+        const bool backdrop_misplaced = m_backdrop_invalid;
         if (m_cursor == cursor_before) {
             // Unexpected character that simple selector cannot consume
             advance();
@@ -788,7 +788,7 @@ Selector CssParser::parse_selector() {
             // rest of the text up to the next `,` or `{` is still consumed, so
             // that `::backdrop span { ... }` drops one selector and not the
             // rule's next one.
-            if (backdrop_with_argument || sel.pseudo_element == 3) sel.invalid = true;
+            if (backdrop_misplaced || sel.pseudo_element != 0) sel.invalid = true;
             sel.pseudo_element = 3;
             const size_t before_space = m_cursor;
             consume_whitespace_and_comments();
@@ -798,6 +798,7 @@ Selector CssParser::parse_selector() {
         } else if (pseudo_element) {
             sel.pseudo_element = pseudo_element;
         }
+        if (backdrop_misplaced) sel.invalid = true;
     }
 
     sel.finalize_metadata();
@@ -806,7 +807,7 @@ Selector CssParser::parse_selector() {
 
 SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_host, bool& has_pseudo_element) {
     last_pseudo_element = 0;
-    m_backdrop_argument = false;
+    m_backdrop_invalid = false;
     SimpleSelector s;
     auto is_ident_char = [](char c) {
         return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ||
@@ -837,7 +838,15 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
     }
 
     // Check for #id, .class, [attr=val], or :pseudo attached
+    //
+    // `sealed` is the compound that has named `::backdrop`: nothing may
+    // follow the pseudo-element in it, so one more part is one part too
+    // many. `named_pseudo_element` is the same rule for a second
+    // pseudo-element of any kind before it.
+    bool sealed = false;
+    bool named_pseudo_element = false;
     while (m_cursor < m_css.size()) {
+        if (sealed && (peek() == '#' || peek() == '.' || peek() == '[' || peek() == ':')) m_backdrop_invalid = true;
         if (peek() == '#') {
             advance();
             std::string id;
@@ -982,8 +991,11 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
             while (m_cursor < m_css.size() && is_ident_char(peek())) {
                 pseudo_name += static_cast<char>(std::tolower(static_cast<unsigned char>(advance())));
             }
-            if (double_colon || pseudo_name == "before" || pseudo_name == "after" ||
-                pseudo_name == "first-line" || pseudo_name == "first-letter") {
+            const bool is_pseudo_element = double_colon || pseudo_name == "before" || pseudo_name == "after" ||
+                                           pseudo_name == "first-line" || pseudo_name == "first-letter";
+            if (is_pseudo_element) {
+                if (named_pseudo_element) m_backdrop_invalid = true;
+                named_pseudo_element = true;
                 has_pseudo_element = true;
                 // Phase 215: `::before` and `::after` generate; the rest only
                 // make the selector match nothing. Recorded here so the
@@ -1037,7 +1049,10 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                 }
             }
             const bool backdrop = double_colon && pseudo_name == "backdrop";
-            if (backdrop && has_paren) m_backdrop_argument = true;
+            // `::backdrop` takes no argument, and `:backdrop` is not the
+            // one-colon form of anything: neither is a selector.
+            if (pseudo_name == "backdrop" && (!double_colon || has_paren)) m_backdrop_invalid = true;
+            if (backdrop) sealed = true;
             if (!pseudo_name.empty()) {
                 std::string compact_arg = collapse_unquoted_space(pseudo_arg);
                 if (raw_out.size() <= 1024) {

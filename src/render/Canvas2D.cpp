@@ -2056,32 +2056,30 @@ std::shared_ptr<CanvasGradient> CanvasRenderingContext2D::create_conic_gradient(
     return grad;
 }
 
-Color CanvasPattern::sample_at_device(float x, float y, bool smooth, const std::string& quality) const {
+Color CanvasPattern::sample_at_device(float x, float y,
+                                      const TransformMatrix2D& inverse_placement,
+                                      bool smooth, const std::string& quality) const {
     // How many tile pixels one device pixel covers, per axis. The tile is
-    // placed in device space and magnified by its own `setTransform` alone —
-    // the context's CTM shapes where a fill lands, not how big the tiles are —
-    // so the footprint comes from this pattern's own transform: one device
-    // pixel covers, in tile space, the parallelogram the inverse carries the
-    // unit axes to, and each axis's footprint is that column's length. Exact
-    // for scale and rotation (a rotation's columns are unit length, and a
-    // rotated tile is its own pixels), per-axis exact for an axis-aligned
-    // scale, and a bounded over-measure for a shear, whose footprint is a
-    // parallelogram no axis-aligned filter covers exactly. The scale used to
-    // be the longer axis of the *CTM's* inverse — inverted besides — so a
-    // scaled fill bilinear-streaked its 1:1 tiles and a magnified tile was
-    // never filtered at all (Phase 752, finding 752).
-    float fw = 1.0f;
-    float fh = 1.0f;
-    if (!transform.is_identity()) {
-        // The matrix maps the tile's coordinates to the canvas', so a point on
-        // the canvas is taken back through the inverse to find the tile pixel.
-        const TransformMatrix2D inv = transform.inverse();
-        const Point p = inv.map_point(x, y);
-        x = p.x;
-        y = p.y;
-        fw = std::hypot(inv.a, inv.b);
-        fh = std::hypot(inv.c, inv.d);
-    }
+    // placed by the context's CTM composed with this pattern's own
+    // `setTransform` — the tile follows the CTM, as a §4.12.5.1 fill does
+    // (Phase 764) — and the call site hands the composed inverse over: a
+    // point on the canvas is taken back through it to the tile pixel, and
+    // one device pixel covers, in tile space, the parallelogram that inverse
+    // carries the unit axes to, whose column lengths are the footprints.
+    // Exact for scale and rotation (a rotation's columns are unit length,
+    // and a rotated tile is its own pixels), per-axis exact for an
+    // axis-aligned scale, and a bounded over-measure for a shear, whose
+    // footprint is a parallelogram no axis-aligned filter covers exactly.
+    // The scale used to be the longer axis of the *CTM's* inverse — inverted
+    // besides — so a scaled fill bilinear-streaked its 1:1 tiles and a
+    // magnified tile was never filtered at all (Phase 752, finding 752);
+    // until Phase 764 the CTM was not applied to the tile at all, so a
+    // scaled fill drew more, smaller tiles where the browsers magnify.
+    const Point p = inverse_placement.map_point(x, y);
+    x = p.x;
+    y = p.y;
+    const float fw = std::hypot(inverse_placement.a, inverse_placement.b);
+    const float fh = std::hypot(inverse_placement.c, inverse_placement.d);
     if (!smooth) return sample_at(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
     // A tile drawn at 1:1 is its own pixels, whatever the quality says —
     // which is what §4.12.5.1's half-pixel placement is for — and a pattern
@@ -2299,15 +2297,20 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
             const int y1 = std::min(m_height, static_cast<int>(std::round(y + h)));
 
             if (fill_gradient || fill_pattern) {
+                // The fast path runs only under an identity CTM, so the
+                // placement inverse is the pattern's own transform's.
+                const TransformMatrix2D pattern_inv = fill_pattern
+                    ? fill_pattern->transform.inverse() : TransformMatrix2D();
                 for (int py = y0; py < y1; ++py) {
                     for (int px = x0; px < x1; ++px) {
                         // A gradient is sampled at the pixel's own point (the
-                        // fast path has no CTM to undo); a pattern at the same
-                        // point through its own transform.
+                        // fast path has no CTM to undo); a pattern through the
+                        // placement inverse, which here is its own transform's.
                         const Color c = fill_gradient
                             ? fill_gradient->sample_at(static_cast<float>(px), static_cast<float>(py))
                             : fill_pattern->sample_at_device(static_cast<float>(px) + 0.5f,
                                                              static_cast<float>(py) + 0.5f,
+                                                             pattern_inv,
                                                              image_smoothing_enabled, image_smoothing_quality);
                         set_pixel_safe(px, py, c);
                     }
@@ -2352,6 +2355,10 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
         const long long xr0 = canvas_llround_clamped(x);
         const long long xr1 = canvas_llround_clamped(x + w) - 1;
 
+        // The fast path runs only under an identity CTM, so the placement
+        // inverse is the pattern's own transform's.
+        const TransformMatrix2D pattern_inv = fill_pattern
+            ? fill_pattern->transform.inverse() : TransformMatrix2D();
         for (const auto& row : row_iv) {
             const long long py_lo = std::max(row.first, yr0);
             const long long py_hi = std::min(row.second, yr1);
@@ -2361,13 +2368,14 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
                     const long long px_hi = std::min(col.second, xr1);
                     for (long long px = px_lo; px <= px_hi; ++px) {
                         // A gradient is sampled at the pixel's own point (the
-                        // identity path has no CTM to undo); a pattern at the
-                        // same point through its own transform.
+                        // identity path has no CTM to undo); a pattern through
+                        // the placement inverse, here its own transform's.
                         const Color c = fill_gradient
                             ? fill_gradient->sample_at(static_cast<float>(px), static_cast<float>(py))
                             : fill_pattern
                                 ? fill_pattern->sample_at_device(static_cast<float>(px) + 0.5f,
                                                                  static_cast<float>(py) + 0.5f,
+                                                                 pattern_inv,
                                                                  image_smoothing_enabled, image_smoothing_quality)
                                 : fill_style;
                         set_pixel_safe(px, py, c);
@@ -2895,10 +2903,15 @@ void CanvasRenderingContext2D::rasterize_paths(
     // for the row being scanned: bounded by the region's width, flushed into
     // the capture's off-canvas source buffer at the end of the row.
     std::map<long long, float> row_off;
-    // A gradient is defined in user space and sampled through the inverse CTM;
-    // a pattern's tile is placed in device space and its own `setTransform` is
-    // the only transform it has, so `grad_inv_ctm` must not be applied to it.
+    // A gradient is defined in user space and sampled through the inverse CTM.
+    // A pattern's tile is placed by the CTM composed with its own
+    // `setTransform` (Phase 764), so its sample point stays in device space
+    // and the composed inverse — the pattern's, then the CTM's — goes to the
+    // sampler, which takes both the tile point and the filter's footprint
+    // from it.
     const bool use_inv_ctm = (gradient != nullptr && !grad_inv_ctm.is_identity());
+    const TransformMatrix2D pattern_placement = pattern
+        ? pattern->transform.inverse().multiply(grad_inv_ctm) : TransformMatrix2D();
 
     for (const auto& row_iv_r : row_iv) {
         const long long y_lo = std::max(row_iv_r.first, scan_lo);
@@ -2988,11 +3001,14 @@ void CanvasRenderingContext2D::rasterize_paths(
                     const uint8_t cov_u8 = static_cast<uint8_t>(std::clamp(std::lround(cov * 255.0f), 0l, 255l));
                     if (gradient || pattern) {
                         Point sample_pt(static_cast<float>(px) + 0.5f, static_cast<float>(y) + 0.5f);
-                        if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
-                        const Color c = gradient ? gradient->sample_at(sample_pt.x, sample_pt.y)
-                                                 : pattern->sample_at_device(sample_pt.x, sample_pt.y,
-                                                                             image_smoothing_enabled,
-                                                                             image_smoothing_quality);
+                        Color c;
+                        if (gradient) {
+                            if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
+                            c = gradient->sample_at(sample_pt.x, sample_pt.y);
+                        } else {
+                            c = pattern->sample_at_device(sample_pt.x, sample_pt.y, pattern_placement,
+                                                          image_smoothing_enabled, image_smoothing_quality);
+                        }
                         set_pixel_safe(px, y, c, cov_u8);
                     } else {
                         set_pixel_safe(px, y, solid_color, cov_u8);
@@ -3012,10 +3028,13 @@ void CanvasRenderingContext2D::rasterize_paths(
             Color c = solid_color;
             if (gradient || pattern) {
                 Point sample_pt(static_cast<float>(px) + 0.5f, static_cast<float>(y) + 0.5f);
-                if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
-                c = gradient ? gradient->sample_at(sample_pt.x, sample_pt.y)
-                             : pattern->sample_at_device(sample_pt.x, sample_pt.y,
-                                                         image_smoothing_enabled, image_smoothing_quality);
+                if (gradient) {
+                    if (use_inv_ctm) sample_pt = grad_inv_ctm.map_point(sample_pt);
+                    c = gradient->sample_at(sample_pt.x, sample_pt.y);
+                } else {
+                    c = pattern->sample_at_device(sample_pt.x, sample_pt.y, pattern_placement,
+                                                  image_smoothing_enabled, image_smoothing_quality);
+                }
             }
             record_captured_off_pixel(px, y, c, cov_u8);
         }

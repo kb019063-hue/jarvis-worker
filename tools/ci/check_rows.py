@@ -99,6 +99,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -499,6 +500,40 @@ def _git(*args: str) -> str:
     return done.stdout
 
 
+def fetch_head(number: int, ref: str, fetch=None, wait=time.sleep, tries: int = 5, pause: float = 3.0) -> int:
+    """The head of pull request #N, fetched to `ref`: how many times it was
+    asked for. It is asked again, a few seconds later, when GitHub says it has
+    no such ref, and only that.
+
+    A pull request is in the list of the open ones a few seconds before its
+    `refs/pull/N/head` can be fetched. On 4 December 2026 at 03:06:59 #742
+    was seconds old when the landing session's `watch.sh full 735` came to
+    this step: "couldn't find remote ref refs/pull/742/head", the step
+    stopped, and `full` with it, with the lot built and nothing pushed. The
+    same command half a minute later went through. A lot that is not built
+    while the next command of the line goes on is what `taken` had to be
+    made safe against on 25 November.
+
+    Any other failure stops at once, as before, and so does this one when
+    the ref has not come after `tries` times: what an open pull request
+    holds is not guessed."""
+    def real(n: int, to: str) -> tuple[int, str]:
+        done = subprocess.run(["git", "fetch", "-q", "origin", f"+refs/pull/{n}/head:{to}"],
+                              cwd=ROOT, capture_output=True, text=True)
+        return done.returncode, done.stderr.strip()
+
+    fetch = fetch or real
+    for asked in range(1, tries + 1):
+        code, said = fetch(number, ref)
+        if code == 0:
+            return asked
+        if "couldn't find remote ref" not in said or asked == tries:
+            sys.exit(f"git fetch -q origin +refs/pull/{number}/head:{ref} failed"
+                     f"{f' {asked} times' if asked > 1 else ''}: {said[:200]}")
+        wait(pause)
+    return tries
+
+
 def lines_changed(old: list[str], diff: str) -> set[str]:
     """The lines of `old` that a `git diff --unified=0` from it changed or
     removed, and the one above and the one below each such place (for a pure
@@ -727,6 +762,31 @@ def self_test() -> int:
          sorted(split(head + [long_row], taken={"a-long-first-task.md"})[1]), ["docs/tasks/a-long-first-task-2.md"]),
         ("a row that cannot be read as four cells is named and left", split(head + ["| **A long first task.** | f | d |"])[2:], (0, [8])),
     ]
+
+    def fetched(answers: list[tuple[int, str]]) -> tuple[object, int, int]:
+        """What `fetch_head` does when GitHub answers these, one after another:
+        what it returned (or the word it stopped with), how often it asked, how often it waited."""
+        asked, waited = [], []
+
+        def fetch(n: int, ref: str) -> tuple[int, str]:
+            asked.append(n)
+            return answers[min(len(asked), len(answers)) - 1]
+        try:
+            got: object = fetch_head(742, "refs/remotes/origin/pr742", fetch, waited.append)
+        except SystemExit as stop:
+            got = str(stop).split(" failed", 1)[-1]
+        return got, len(asked), len(waited)
+
+    no_ref = (128, "fatal: couldn't find remote ref refs/pull/742/head")
+    checks += [
+        ("a pull request whose head GitHub has is fetched once", fetched([(0, "")]), (1, 1, 0)),
+        ("one that is seconds old is asked for again until its ref is there (#742)", fetched([no_ref, no_ref, (0, "")]), (3, 3, 2)),
+        ("...and after five times that is a failure",
+         fetched([no_ref]), (" 5 times: fatal: couldn't find remote ref refs/pull/742/head", 5, 4)),
+        ("any other failure stops at once",
+         fetched([(128, "fatal: unable to access 'https://github.com/': Could not resolve host"), (0, "")]),
+         (": fatal: unable to access 'https://github.com/': Could not resolve host", 1, 0)),
+    ]
     failed = 0
     for what, got, want in checks:
         if got != want:
@@ -768,7 +828,7 @@ def main(arguments: list[str]) -> int:
             if pr["number"] in merged:
                 continue
             ref = f"refs/remotes/origin/pr{pr['number']}"
-            _git("fetch", "-q", "origin", f"+refs/pull/{pr['number']}/head:{ref}")
+            fetch_head(pr["number"], ref)
             tasks = _TASK.findall(pr["body"] or "")
             mine = rows_a_ref_holds(ref, lines) | rows_named(tasks, lines)
             mine = mine or rows_like(tasks, lines)

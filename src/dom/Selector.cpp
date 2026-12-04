@@ -992,6 +992,10 @@ long SelectorList::matching_specificity(const Element& element, const Node* scop
     return most;
 }
 
+long SelectorList::most_specific() const {
+    return SelectorSpecificity::of_list(*this);
+}
+
 long SelectorList::matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,
                                                    const Node* scope) const {
     SelectorMatcher matcher{scope};

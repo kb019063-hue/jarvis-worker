@@ -135,6 +135,11 @@ public:
     /// when it matches none.
     long matching_specificity(const Element& element, const Node* scope = nullptr) const;
 
+    /// The specificity of the most specific selector of the list, whatever it
+    /// matches, packed as `matching_specificity` packs it: Selectors 4 §17 for
+    /// `:not()` and `:has()`, whose specificity is that of their argument.
+    long most_specific() const;
+
     /// For the cascade of a pseudo-element: the specificity of the most
     /// specific selector of the list whose *subject* compound names
     /// `pseudo_element` (ASCII lower-case, no colons: "backdrop") and whose

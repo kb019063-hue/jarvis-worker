@@ -5039,7 +5039,14 @@ ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& el
         float saved_em;
         ~Restore() { self->m_inherit_parent = saved_parent; self->m_em_base = saved_em; }
     } restore{this, saved_inherit_parent, saved_em_base};
-    return cascade_pseudo_element(element, /*which=*/3, std::move(style), /*with_user_agent_sheet=*/true);
+    // The UA sheet's `::backdrop` rules are for the element that is in the
+    // top layer: the document's modal dialog, the only top layer this engine
+    // has. No other element has a backdrop, and `getComputedStyle` answers
+    // for one as it answers here (its UA declarations are added for the
+    // modal element alone).
+    const auto document = element->owner_document();
+    const bool in_top_layer = document && document->modal_dialog().get() == element.get();
+    return cascade_pseudo_element(element, /*which=*/3, std::move(style), /*with_user_agent_sheet=*/in_top_layer);
 }
 
 // The cascade of one pseudo-element, `which` being 1 `::before`, 2 `::after`
@@ -5061,6 +5068,37 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     };
     std::vector<Matched> matched;
     int order = 0;
+    // The specificity of `sel` for this element. One whose specificity is not
+    // fixed -- Selectors 4 §17: `:is()` has that of the most specific argument
+    // that matches, `:not()` and `:has()` that of their most specific
+    // argument, matched or not -- has each of those pseudo-classes asked of
+    // its argument list here, as `match_selector_impl` asks for the element's
+    // own rules. `::before` and `::after` keep the parser's static count,
+    // which is what their cascade has always used and is not this phase's to
+    // change (docs/tasks/776-is-and-not-in-generated-content-rules-count-as-one-class.md).
+    auto specificity_of = [&](const Selector& sel) {
+        if (which != 3 || !sel.any_dynamic_specificity) return sel.specificity();
+        Specificity total;
+        for (const auto& part : sel.parts) {
+            Specificity s = part.specificity();
+            for (const auto& pc : part.pseudo_classes) {
+                // `:where()` adds nothing, and the static count already says so.
+                if (!pc.compiled_arg || pc.name == "where") continue;
+                const long packed = (pc.name == "not" || pc.name == "has")
+                                        ? pc.compiled_arg->most_specific()
+                                        : pc.compiled_arg->matching_specificity(*element);
+                if (packed < 0) continue;
+                --s.classes;  // the class the static count gave the pseudo-class
+                s.ids += static_cast<int>(packed / 1000000L);
+                s.classes += static_cast<int>((packed / 1000L) % 1000L);
+                s.tags += static_cast<int>(packed % 1000L);
+            }
+            total.ids += s.ids;
+            total.classes += s.classes;
+            total.tags += s.tags;
+        }
+        return total;
+    };
     auto take = [&](const StyleSheet& sheet, bool user_agent) {
         for (const auto& rule : sheet.rules) {
             bool media_matches = true;
@@ -5085,7 +5123,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
                         tier = (lrank < 0) ? 4 : 5;
                         lkey = (lrank < 0) ? 0 : -lrank;
                     }
-                    matched.push_back({tier, lkey, sel.cached_specificity, order++, &decl});
+                    matched.push_back({tier, lkey, specificity_of(sel), order++, &decl});
                 }
             }
         }

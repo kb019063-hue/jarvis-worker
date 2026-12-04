@@ -164,6 +164,12 @@ TEST(backdrop_is_author_addressable) {
         const ComputedStyle own = resolver.resolve_style(d);
         assert(own.background_color == Color(0, 255, 0, 255));
         assert(own.color == Color(0, 0, 255, 255));
+        // `e` is a dialog and is not in the top layer: it has no backdrop, so
+        // the UA sheet's rules are not its either.
+        const ComputedStyle none = resolver.resolve_backdrop(e);
+        assert(none.background_color == Color(0, 0, 0, 0));
+        assert(none.position == Position::Static);
+        assert(none.display == Display::Inline);
     }
 
     auto backdrop_of = [&](const std::string& css, const std::shared_ptr<Element>& el) {
@@ -215,6 +221,38 @@ TEST(backdrop_is_author_addressable) {
     assert(backdrop_of("#w ::backdrop { background-color: rgb(16, 17, 18) }"
                        "dialog::backdrop { background-color: rgb(4, 5, 6) }", d).background_color ==
            Color(16, 17, 18, 255));
+    // `:is()` has the specificity of the argument that matches (Selectors 4
+    // §17), as it has for an element's own rules: `:is(dialog)::backdrop` is
+    // (0,0,2) and order settles it against `dialog::backdrop`; `:is(#d)` is
+    // (1,0,0) and beats it; `:where()` adds nothing, so `:where(#d)` is
+    // (0,0,1) and loses.
+    assert(backdrop_of("dialog::backdrop { background-color: rgb(21, 22, 23) }"
+                       ":is(dialog)::backdrop { background-color: rgb(24, 25, 26) }", d).background_color ==
+           Color(24, 25, 26, 255));
+    assert(backdrop_of(":is(dialog)::backdrop { background-color: rgb(24, 25, 26) }"
+                       "dialog::backdrop { background-color: rgb(21, 22, 23) }", d).background_color ==
+           Color(21, 22, 23, 255));
+    assert(backdrop_of("dialog::backdrop { background-color: rgb(21, 22, 23) }"
+                       ":is(#d)::backdrop { background-color: rgb(27, 28, 29) }", d).background_color ==
+           Color(27, 28, 29, 255));
+    assert(backdrop_of("dialog::backdrop { background-color: rgb(21, 22, 23) }"
+                       ":where(#d)::backdrop { background-color: rgb(30, 31, 32) }", d).background_color ==
+           Color(21, 22, 23, 255));
+    // `:not()` has that of its argument whether or not it matches: on the
+    // `div` it is (0,0,1), so `:not(dialog)::backdrop` is (0,0,2) and order
+    // settles it against `div::backdrop`; on a dialog it matches nothing.
+    assert(backdrop_of("div::backdrop { background-color: rgb(33, 34, 35) }"
+                       ":not(dialog)::backdrop { background-color: rgb(36, 37, 38) }", w).background_color ==
+           Color(36, 37, 38, 255));
+    assert(backdrop_of(":not(dialog)::backdrop { background-color: rgb(36, 37, 38) }"
+                       "div::backdrop { background-color: rgb(33, 34, 35) }", w).background_color ==
+           Color(33, 34, 35, 255));
+    assert(backdrop_of("::backdrop { background-color: rgb(39, 40, 41) }"
+                       ":not(dialog)::backdrop { background-color: rgb(36, 37, 38) }", w).background_color ==
+           Color(36, 37, 38, 255));
+    assert(backdrop_of("::backdrop { background-color: rgb(39, 40, 41) }"
+                       ":not(dialog)::backdrop { background-color: rgb(36, 37, 38) }", d).background_color ==
+           Color(39, 40, 41, 255));
     // `!important` beats specificity, as everywhere.
     assert(backdrop_of("#d::backdrop { background-color: rgb(7, 8, 9) }"
                        "dialog::backdrop { background-color: rgb(4, 5, 6) !important }", d).background_color ==

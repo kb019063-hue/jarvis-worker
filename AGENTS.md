@@ -792,4 +792,4 @@ was when the last watch ended.
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
 | | | | |
-| **The network fuzzer is not yet a make target or a sanitizer-run part** ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | `Makefile`, `.github/workflows/ci.yml` | | |
+| ~~**The network fuzzer is not yet a make target or a sanitizer-run part**~~ **Done in #725** ([task](docs/tasks/688-wire-fuzz-network-into-make-and-ci.md)) | | | |

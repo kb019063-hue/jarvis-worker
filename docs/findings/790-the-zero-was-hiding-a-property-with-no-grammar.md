@@ -14,17 +14,18 @@ shorthand is not taken apart, and `el.style` reads `-0px` and an unfolded
 The task was one sentence long: *a fix narrows the same condition — a border is
 the only width the drawn style decides.* It was right about the defect, and
 right that `drawn_decides` in `resolved()`'s `-width` branch is where the
-decision goes. It could not say what else the branch was doing, because Phase
-781 had measured three rows and named one condition.
+decision goes. It could not say what else the branch was doing: its table had
+the rows that show the zeroing and no others.
 
 `column-rule-width` was the only property that reaches that branch and had no
 rule of its own in `property_rules()`, the table `normalize_value()` consults
-for every declaration it stores. A property with no rule is kept as it was
-written, in a stylesheet and through `el.style` alike, so nothing refused a
-negative length, a percentage, two values or a word that is not a width, and
-nothing turned a unitless `0` into `0px`. The zeroing came first and answered
-`0px` to all of it, which is the right answer for none of them and happens to be
-the right answer for a unitless `0`.
+for every declaration it stores. A property with no rule is stored without a
+grammar — in a stylesheet as it was written, through `el.style` as
+`canonicalize_css_value()` leaves it — so nothing refused a negative length, a
+percentage, two values or a word that is not a width, and nothing turned a
+unitless `0` into `0px`. The zeroing came first and answered `0px` to all of
+it when no style was drawn, which is the right answer for none of them and
+happens to be the right answer for a unitless `0`.
 
 So the one condition, taken alone, moves the column rule from wrong to wrong for
 the values the references refuse, and from right to wrong for a unitless `0`:
@@ -48,8 +49,8 @@ and "after" columns are the engine as it stood and as it stands.
 which is the outline's grammar and the border's: three keywords, a non-negative
 length, a global keyword or a function, and nothing else. The two references
 refuse the same values for the column rule's width as for an outline's, and
-accept the same ones, so the rule is not a guess at a grammar; it is the
-outline's, measured on the same page.
+accept the same ones, on every value this phase measured, so the rule is not a
+guess at a grammar; it is the outline's, measured on the same pages.
 
 The suite holds 30 computed values and the `el.style` answers, every one of them
 the two references' own, and it was made to fail before it was believed: with

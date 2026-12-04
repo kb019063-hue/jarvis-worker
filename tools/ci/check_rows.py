@@ -432,13 +432,24 @@ def plain(text: str) -> str:
     return " ".join(re.sub(r"[`'\"‘’“”*~]", "", text).lower().split()).rstrip(".")
 
 
-def rows_named(tasks: list[str], lines: list[str]) -> set[int]:
+def rows_named(tasks: list[str], lines: list[str], heading=None) -> set[int]:
     """Indexes of the rows that a claim's `Task:` line names: the row's bold
     title stands in the line, whatever the line puts around it and however
     it quotes it (`Task: AGENTS.md row — 'with' statements are a parse
     error (ECMA-262 …)` names the row **`with` statements are a parse
     error.**). A title of fewer than 16 letters names nothing: it would be
-    found in lines that only happen to use its words."""
+    found in lines that only happen to use its words.
+
+    With `heading` (a function that gives the heading of a row's file:
+    `heading_of`), a row is named by its file as well: the line has the
+    file's path, or the file's heading. The heading of a task's file is the
+    title its row had when the text was moved there, and a row's title is
+    rewritten by every pull request that does a piece of it. On 4 December
+    2026 #738's line began "The vendored reftest pairs are triaged by hand",
+    which is the heading of `docs/tasks/714-...md`; the row was called
+    "Reftest pairs from web-platform-tests are graded by pixel agreement
+    since Phase 714" by then, so the line named no row, and the question
+    `merge N` asks of a pull request that names one was not asked."""
     span = table_span(lines)
     if span is None:
         return set()
@@ -446,9 +457,14 @@ def rows_named(tasks: list[str], lines: list[str]) -> set[int]:
     held = set()
     for i in range(*span):
         title = title_of(lines[i])
-        if title is None or len(plain(title)) < 16:
+        if title is not None and len(plain(title)) >= 16 and any(plain(title) in line for line in said):
+            held.add(i)
             continue
-        if any(plain(title) in line for line in said):
+        path = task_file(lines[i]) if heading is not None else None
+        if path is None:
+            continue
+        of_file = plain(heading(lines[i]) or "")
+        if any(path in task for task in tasks if task) or (len(of_file) >= 16 and any(of_file in line for line in said)):
             held.add(i)
     return held
 
@@ -459,6 +475,13 @@ def text_of(row: str) -> str:
     if path is None or not (ROOT / path).is_file():
         return ""
     return (ROOT / path).read_text(encoding="utf-8")
+
+
+def heading_of(row: str) -> str:
+    """The heading of a row's file, its first line without the `# `; nothing
+    when the row has no file, or the file is not here."""
+    first = text_of(row).split("\n", 1)[0]
+    return first[2:].strip() if first.startswith("# ") else ""
 
 
 def rows_like(tasks: list[str], lines: list[str]) -> set[int]:
@@ -648,6 +671,7 @@ def self_test() -> int:
     long_cell = "**A long first task.** It did this. **Still open:** the `x | y` rest."
     long_row = f"| {long_cell} | `src/a.cpp` |  | a note |"
     c_row = "| **The third of the tasks** words | f | d | n |"
+    filed = head + ["| **Reftest pairs are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-pairs.md)) | | | |"]
     checks: list[tuple[str, object, object]] = [
         ("an empty row is pipes and spaces", is_empty_row("| | | | |"), True),
         ("and may be written tight", is_empty_row("||||"), True),
@@ -673,6 +697,15 @@ def self_test() -> int:
         ("however it quotes it", rows_named(["AGENTS.md row — 'the SECOND task of three' (ECMA-262)"], table), {9}),
         ("a line that names no row holds none", rows_named(["Implement PBKDF2 in SubtleCrypto"], table), set()),
         ("a short title names nothing", rows_named(["c", "**c**"], table), set()),
+        ("a line that has the heading of a row's file names no row, as before (#738)",
+         rows_named(["The vendored pairs are triaged by hand: the piece this takes"], filed), set()),
+        ("...and names it when the files are asked",
+         rows_named(["The vendored pairs are triaged by hand: the piece this takes"], filed, lambda row: "The vendored pairs are triaged by hand"), {8}),
+        ("...and so does a line that has the file's path",
+         rows_named(["section 3 of docs/tasks/714-the-vendored-pairs.md, the first two"], filed, lambda row: ""), {8}),
+        ("...a row with no file is named by its title alone, and a short heading names nothing",
+         [rows_named(["The heading of some file, long enough"], table, lambda row: "The heading of some file, long enough"),
+          rows_named(["graded: by hand"], filed, lambda row: "by hand")], [set(), set()]),
         ("a line that names no row is about the one it shares words with",
          rows_like(["Finish the longest first tasks: words about nothing"], head + ["| **A long first task.** words, nothing, longest, tasks | f | d | n |", EMPTY_ROW, b]), {8}),
         ("one shared word is too few", rows_like(["Finish the longest ones"], head + ["| **A long first task.** words, nothing, longest, tasks | f | d | n |", EMPTY_ROW, b]), set()),

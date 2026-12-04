@@ -1686,7 +1686,8 @@ def task_left_as_it_was(task: str | None, table: list[str], changed: list[str] |
     to AGENTS.md or to a file of docs/tasks/ answers it, since a pull request
     may write what is left into a row of its own, or a file of its own, and
     name the row it came from. A line that names no row is not asked
-    (`check_rows.rows_named`: the row's title stands in the line), nor is a
+    (`check_rows.rows_named`: the row's title stands in the line, or, since
+    #738 on 4 December, the path or the heading of the row's file), nor is a
     row that is struck through on `main` already. Asked by `merge N` and not
     by `claim N`: a claim has done nothing yet.
 
@@ -1698,7 +1699,7 @@ def task_left_as_it_was(task: str | None, table: list[str], changed: list[str] |
         return []
     import check_rows
     problems = []
-    for at in sorted(check_rows.rows_named([task], table)):
+    for at in sorted(check_rows.rows_named([task], table, check_rows.heading_of)):
         row = table[at]
         if check_rows.is_done_row(row):
             continue
@@ -4113,6 +4114,11 @@ def self_test() -> int:
          [[], [], []]),
         ("...and when GitHub does not show every file, nothing is said",
          task_left_as_it_was("The network fuzzer is not yet a make target or a sanitizer-run part", filed_table, None), []),
+        ("...a line that names the task by its file's path is asked as well (#738)",
+         [text[:text.index(", and it changes")] for text in
+          task_left_as_it_was("docs/tasks/688-wire-fuzz-network-into-make-and-ci.md, the piece this takes: the make target",
+                              filed_table, ["tests/suites/738-the-render-png-contract.cpp"])],
+         ["its `Task:` line names the row **The network fuzzer is not yet a make target or a sanitizer-run part**"]),
         ("a finished pull request that names a phase and a finding and has neither file is told so (#737)",
          write_up_missing(737, 737, 737, ["src/layout/FloatTableLayout.cpp", "docs/tasks/pixels-are-measured-since-phase-120.md",
                                           "tests/suites/737-collapsed-table-row-group-border-origin.cpp"]),

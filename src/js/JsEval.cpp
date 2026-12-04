@@ -4214,6 +4214,30 @@ JsValue JsInterpreter::eval_assign(const AssignExpr* expr, const EnvPtr& env) {
     return result;
 }
 
+/// The `super.m()` callee: the receiver, the base and the lookup, or the
+/// TypeError a nullish base gets. Kept out of `eval_call` itself so that every
+/// ordinary call level's frame is smaller; see
+/// `docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md`.
+void JsInterpreter::eval_super_member_callee(const SuperMemberExpr* super_member, const EnvPtr& env,
+                                             JsValue& fn, JsValue& this_val, std::string& computed_name) {
+    this_val = lookup_identifier("this", env);
+    JsValue key_val;
+    if (super_member->computed) key_val = evaluate(super_member->computed.get(), env);
+    JsValue base = super_base(env);
+    if (base.is_nullish()) {
+        std::string message = std::string("Cannot read properties of ") +
+            (base.type == JsType::Null ? "null" : "undefined");
+        if (super_member->computed) {
+            if (!key_val.is_object_like()) message += " (reading '" + js_to_property_key(key_val) + "')";
+        } else {
+            message += " (reading '" + super_member->property + "')";
+        }
+        js_throw_type_error(message);
+    }
+    computed_name = super_member->computed ? js_to_property_key(key_val) : super_member->property;
+    fn = get_with_receiver(base.property_cell(), computed_name, this_val);
+}
+
 JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
     const Expr* callee = expr->callee.get();
     JsValue this_val;
@@ -4254,27 +4278,14 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
             callee_name = &computed_name;
             break;
         }
-        case NodeKind::SuperMember: {
-            auto* super_member = static_cast<const SuperMemberExpr*>(callee);
-            this_val = lookup_identifier("this", env);
-            JsValue key_val;
-            if (super_member->computed) key_val = evaluate(super_member->computed.get(), env);
-            JsValue base = super_base(env);
-            if (base.is_nullish()) {
-                std::string message = std::string("Cannot read properties of ") +
-                    (base.type == JsType::Null ? "null" : "undefined");
-                if (super_member->computed) {
-                    if (!key_val.is_object_like()) message += " (reading '" + js_to_property_key(key_val) + "')";
-                } else {
-                    message += " (reading '" + super_member->property + "')";
-                }
-                js_throw_type_error(message);
-            }
-            computed_name = super_member->computed ? js_to_property_key(key_val) : super_member->property;
-            fn = get_with_receiver(base.property_cell(), computed_name, this_val);
+        case NodeKind::SuperMember:
+            // The arm with the most locals and no business in a hot frame:
+            // `eval_call` is 696 B and a `super.m()` call pays for the
+            // message strings every ordinary `f()` level does not need.
+            eval_super_member_callee(static_cast<const SuperMemberExpr*>(callee), env, fn, this_val,
+                                     computed_name);
             callee_name = &computed_name;
             break;
-        }
         case NodeKind::Identifier: {
             const std::string& name = static_cast<const IdentifierExpr*>(callee)->name;
             callee_name = &name;

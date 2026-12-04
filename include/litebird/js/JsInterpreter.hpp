@@ -846,6 +846,10 @@ private:
     JsValue eval_unary(const UnaryExpr* expr, const EnvPtr& env);
     JsValue eval_assign(const AssignExpr* expr, const EnvPtr& env);
     JsValue eval_call(const CallExpr* expr, const EnvPtr& env);
+    /// The `super.m()` callee, out of `eval_call` so the frame every
+    /// ordinary call level pays for stays small (Phase 728).
+    void eval_super_member_callee(const SuperMemberExpr* super_member, const EnvPtr& env,
+                                  JsValue& fn, JsValue& this_val, std::string& computed_name);
     JsValue eval_new(const NewExpr* expr, const EnvPtr& env);
     JsValue eval_object_literal(const ObjectLiteralExpr* expr, const EnvPtr& env);
     JsValue eval_super_call(const SuperCallExpr* expr, const EnvPtr& env);

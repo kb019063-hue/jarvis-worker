@@ -2758,7 +2758,6 @@
           "describe": "below the 40px AVIF image remains white"
         }
       ],
-      "known_failure": "AVIF has no AV1 intra-frame picture decoder yet: AvifContainer parses the 4x4 container, but ImageDecoder::decode returns nullptr so <img src='data:image/avif;...'> paints no pixels (#ffffff instead of #000000).",
       "note": "Uses the libheif-verified solid #000000 4x4 AVIF from tests/media/avif/corpus.json; Y=0, Cb=128, Cr=128 maps to exact (0,0,0) across every YCbCr-to-RGB matrix."
     },
     {

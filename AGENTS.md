@@ -752,7 +752,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **AVIF, still: an AV1 intra-frame decoder.** ([task](docs/tasks/avif-still-an-av1-intra-frame-decoder.md)) | | | |
+| ~~**AVIF, still: an AV1 intra-frame decoder.**~~ **Done in Phase 745** ([phase](docs/phases/745-the-av1-intra-frame-decoder.md), [finding](docs/findings/745-the-y-increment-stops-at-the-y-deltas.md)) ([task](docs/tasks/avif-still-an-av1-intra-frame-decoder.md)) | | | |
 | | | | |
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | | | |
 | | | | |

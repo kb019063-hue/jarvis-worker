@@ -116,6 +116,21 @@ TEST(backdrop_is_author_addressable) {
         assert(!SelectorList::parse("::backdrop::backdrop", list));
         assert(!SelectorList::parse(":not(::backdrop)", list));
         assert(!SelectorList::parse(":is(::backdrop)", list));
+        // A pseudo-element is not a selector inside a functional pseudo-class
+        // either (Selectors 4 §3.2), and one selector of a list that is not a
+        // selector does not take the others with it.
+        const StyleSheet arguments = CssParser::parse(R"(
+            :not(::backdrop) { opacity: 0.1 }
+            :is(::backdrop) { opacity: 0.2 }
+            :where(::backdrop) { opacity: 0.3 }
+            :has(::backdrop) { opacity: 0.4 }
+            ::backdrop span, dialog::backdrop { opacity: 0.5 }
+        )");
+        assert(arguments.rules.size() == 1);
+        assert(arguments.rules[0].selectors.size() == 1);
+        assert(arguments.rules[0].selectors[0].cached_specificity == (Specificity{0, 0, 2}));
+        assert(!SelectorList::parse(":where(::backdrop)", list));
+        assert(!SelectorList::parse(":has(::backdrop)", list));
         // And what it does not: `::before` is still a selector that matches
         // nothing, and `::before span` still parses, as it did before.
         assert(SelectorList::parse("::before", list));

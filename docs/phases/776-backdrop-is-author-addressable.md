@@ -133,8 +133,12 @@ declaration is read-only (`NoModificationAllowedError`).
 
 - **Chromium 158** (the reference harness's browser, `build/reference`), as
   the oracle for the computed styles and the selector grammar. The engine
-  answers as Chromium does for: the selector validity of every form above
-  (`SyntaxError` for the invalid ones, 0 elements for the valid ones); author
+  answers as Chromium does for: the validity of every form it was asked
+  (`SyntaxError` for `::backdrop span`, `::backdrop:hover`,
+  `::backdrop::before`, `:backdrop` and `::backdrop.x`; 0 elements and
+  `matches` false for `::backdrop`, `dialog::backdrop`, `::BACKDROP`,
+  `*::backdrop`, `#d::backdrop`, `:is(dialog)::backdrop`,
+  `:not(dialog)::backdrop`, `div ::backdrop`, `dialog > ::backdrop`); author
   rules matching the originating element, `div ::backdrop` and
   `dialog > ::backdrop` matching only a descendant's backdrop; the cascade
   `::backdrop` < `*::backdrop` < `dialog::backdrop` < `#id::backdrop`, an

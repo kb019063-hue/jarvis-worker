@@ -1071,7 +1071,14 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                     s.has_dynamic_specificity = true;
                     if (compact_arg.size() <= 512) {
                         auto parsed = std::make_shared<SelectorList>();
-                        if (SelectorList::parse(":has(" + compact_arg + ")", *parsed)) compiled_arg = std::move(parsed);
+                        if (SelectorList::parse(":has(" + compact_arg + ")", *parsed)) {
+                            compiled_arg = std::move(parsed);
+                        } else {
+                            // As above: an argument that is a list by itself
+                            // and not inside `:has()` names a pseudo-element.
+                            SelectorList bare;
+                            if (SelectorList::parse(compact_arg, bare)) m_backdrop_invalid = true;
+                        }
                     }
                 } else if (has_paren && !compact_arg.empty() && compact_arg.size() <= 512 &&
                     (pseudo_name == "is" || pseudo_name == "where" || pseudo_name == "matches" ||
@@ -1087,6 +1094,16 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                         auto parsed = std::make_shared<SelectorList>();
                         if (SelectorList::parse(compact_arg, *parsed)) {
                             compiled_arg = std::move(parsed);
+                            // A pseudo-element is not a selector inside one
+                            // of these (Selectors 4 §3.2): the argument alone
+                            // is a list, the pseudo-class around it is not,
+                            // and the script matcher is what says so.
+                            // `::backdrop` there makes the whole selector
+                            // not one.
+                            SelectorList wrapped;
+                            if (!SelectorList::parse(":" + pseudo_name + "(" + compact_arg + ")", wrapped)) {
+                                m_backdrop_invalid = true;
+                            }
                         }
                     }
                 } else if (has_paren && (pseudo_name == "nth-child" || pseudo_name == "nth-last-child") &&

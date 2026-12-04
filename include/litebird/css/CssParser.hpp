@@ -36,9 +36,11 @@ private:
     /// 1 `::before`, 2 `::after`. A member rather than a fourth out-parameter so
     /// the signature stays as the callers know it.
     uint8_t last_pseudo_element{0};
-    /// The simple selector just read wrote `:backdrop` or `::backdrop(`:
-    /// the pseudo-element has one spelling and takes no argument, so its
-    /// selector is not one.
+    /// The selector being read put `::backdrop` where the grammar does not
+    /// allow it: with one colon or with an argument (the pseudo-element has
+    /// one spelling and takes no argument), as the argument of a functional
+    /// pseudo-class, after another pseudo-element, or before anything else in
+    /// its compound. Such a selector is not one.
     bool m_backdrop_invalid{false};
     Declaration parse_declaration();
     Rule parse_rule();

@@ -74,6 +74,30 @@ baseline fails check **16** at U+1D26. After the range change the focused
 suite passes **7065 normal + 7065 canonical ASan/UBSan checks**, no report,
 and the configured CLI passes **194/194**.
 
+## Regression gates
+
+Measured implementation `e4311f6f` (documentation-only head `b92876ad`), against
+pristine main `0afa0a57`:
+
+- Focused **7065 normal + 7065 canonical ASan/UBSan checks**, no report.
+- Full plain **783/783 engine suites + 114 cross-origin checks**, all pass.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824**, 254 listed
+  failures and zero unlisted. No floor or expectation ledger changed.
+- parse5 **6000** generated pages, zero corrected differences; XML **4000**
+  differential documents, zero differences where both references agree;
+  **3000** round trips unchanged.
+- Render **75/77 + 2 recorded failures**, body-origin **41/41**, Canvas PNG
+  readback **45016/45016**. Strict pristine-main/current comparison across
+  **77 + 41** existing pages has **zero changed RGBA pixels**, tolerance zero.
+- Deterministic font/manifest regeneration is byte-identical; Python compilation,
+  suite/document shape, number checks and diff whitespace pass.
+
+Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-768 AFTER=build/litebird`;
+repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
 ## Still open
 
 General Unicode Script/ScriptExtensions itemization and existing block false

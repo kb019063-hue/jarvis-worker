@@ -20,10 +20,10 @@ So this harness is the first half of the work rather than a side effect of it.
 It runs every case through `tools/conformance/bytecode_probe`, which evaluates
 the same script twice -- once in `JsInterpreter::run` with an eval-style script
 checkpoint and once in `JsInterpreter::eval_bytecode` -- and requires the two
-completions to be equal. Values and uncaught thrown values are compared as
-JavaScript sees them (`String(value)`); the probe's ASCII-escaped payload is
-reversibly decoded, and compiler errors have a distinct tag. A conversion that
-itself throws is an inconclusive failure, never agreement.
+completions to be equal. Values and uncaught thrown values are compared by
+JavaScript type and string representation; the probe's ASCII-escaped payload
+is reversibly decoded, and compiler errors have a distinct tag. A conversion
+that itself throws is an inconclusive failure, never agreement.
 
 The corpus is split in two, deliberately:
 
@@ -1065,7 +1065,7 @@ REFUSES: list[Case] = [
 
 
 def run_probe(probe: str, source: str) -> dict[str, str]:
-    """The two answers: ok, err, compile, or unprintable:<kind>:<message>."""
+    """The two answers: ok/err:<type>:<text>, compile or unprintable."""
     finished = subprocess.run(
         [probe, "-e", source],
         capture_output=True,
@@ -1139,11 +1139,12 @@ def described(answer: str) -> str:
     """Describe a value, runtime throw, compilation error, or failed observation."""
     if is_unprintable(answer):
         return "unprintable " + display_payload(answer[len("unprintable:"):])
-    if answer.startswith("ok:"):
-        return display_payload(answer[len("ok:"):])
+    if answer.startswith(("ok:", "err:")):
+        status, kind, text = answer.split(":", 2)
+        return ("threw " if status == "err" else "") + kind + ": " + display_payload(text)
     if answer.startswith("compile:"):
         return "compile error: " + display_payload(answer[len("compile:"):])
-    return "threw: " + display_payload(answer[len("err:"):])
+    return "unknown: " + display_payload(answer)
 
 
 def main(argv: list[str]) -> int:
@@ -1158,24 +1159,23 @@ def main(argv: list[str]) -> int:
         # The reading of the probe's output, on fixed texts. The failure this
         # guards against is a harness that compares nothing and says "ok".
         lines = {
-            "ast threw RangeError: Maximum call stack size exceeded": (
-                "ast", "err:RangeError: Maximum call stack size exceeded"),
-            "vm value 42": ("vm", "ok:42"),
-            "ast value ": ("ast", "ok:"),
+            "ast threw native RangeError: Maximum call stack size exceeded": (
+                "ast", "err:native:RangeError: Maximum call stack size exceeded"),
+            "vm value number 42": ("vm", "ok:number:42"),
+            "ast value string ": ("ast", "ok:string:"),
+            "vm value null null": ("vm", "ok:null:null"),
             "vm compile-error Function-scoped var is not supported": (
                 "vm", "compile:Function-scoped var is not supported"),
-            "vm threw not supported by the bytecode compiler": (
-                "vm", "err:not supported by the bytecode compiler"),
+            "vm threw string not supported by the bytecode compiler": (
+                "vm", "err:string:not supported by the bytecode compiler"),
             "ast compile-error not supported by the bytecode compiler": None,
             "ast value-unprintable conversion": ("ast", "unprintable:value:conversion"),
             "vm threw-unprintable TypeError: bad": ("vm", "unprintable:threw:TypeError: bad"),
-            r"ast value a\nb": ("ast", "ok:a\nb"),
-            r"vm threw a\\nb": ("vm", r"err:a\nb"),
-            r"vm value \xC3\xA9\x00": ("vm", "ok:é\0"),
-            r"ast value \xFF": ("ast", "ok:\udcff"),
-            # The bug this form exists to stop: a message that carries the other
-            # side's word must not be read as that side's answer.
-            "vm threw the ast value 99 was wrong": ("vm", "err:the ast value 99 was wrong"),
+            r"ast value string a\nb": ("ast", "ok:string:a\nb"),
+            r"vm threw string a\\nb": ("vm", r"err:string:a\nb"),
+            r"vm value string \xC3\xA9\x00": ("vm", "ok:string:é\0"),
+            r"ast value string \xFF": ("ast", "ok:string:\udcff"),
+            "vm threw string the ast value 99 was wrong": ("vm", "err:string:the ast value 99 was wrong"),
             "nonsense": None,
         }
         for line, expected in lines.items():
@@ -1191,7 +1191,7 @@ def main(argv: list[str]) -> int:
             print(f"self-test: invalid payload accepted: {invalid!r}")
             return 1
         if not is_refusal("compile:This form is not supported by the bytecode compiler") or \
-           is_refusal("err:This form is not supported by the bytecode compiler") or \
+           is_refusal("err:string:This form is not supported by the bytecode compiler") or \
            is_refusal("compile:unrelated compilation failure"):
             print("self-test: compiler refusal and runtime throw classification failed")
             return 1
@@ -1314,11 +1314,17 @@ def parse_line(line: str) -> tuple[str, str] | None:
         return None
     if status == "compile-error" and side != "vm":
         return None
-    text = decode_payload(parts[2] if len(parts) > 2 else "")
-    if status == "value":
-        return (side, "ok:" + text)
-    if status == "threw":
-        return (side, "err:" + text)
+    encoded = parts[2] if len(parts) > 2 else ""
+    if status in ("value", "threw"):
+        kind, separator, payload = encoded.partition(" ")
+        allowed = {"undefined", "null", "boolean", "number", "string", "object", "function", "symbol"}
+        if status == "threw":
+            allowed.add("native")
+        if not separator or kind not in allowed:
+            raise ValueError("missing or unknown completion type")
+        text = decode_payload(payload)
+        return (side, ("ok:" if status == "value" else "err:") + kind + ":" + text)
+    text = decode_payload(encoded)
     if status == "compile-error" and side == "vm":
         return (side, "compile:" + text)
     if status in ("value-unprintable", "threw-unprintable"):

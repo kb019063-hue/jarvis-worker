@@ -14,18 +14,18 @@ import verify_bytecode_agreement as oracle
 
 def main(probe: str, check_node: bool = False) -> int:
     cases = [
-        ('undefined', {'ast': 'ok:undefined', 'vm': 'ok:undefined'}),
-        ('throw undefined', {'ast': 'err:undefined', 'vm': 'err:undefined'}),
-        ('throw ""', {'ast': 'err:', 'vm': 'err:'}),
-        ('throw "a\\nb"', {'ast': 'err:a\nb', 'vm': 'err:a\nb'}),
-        ('throw "vm value 99"', {'ast': 'err:vm value 99', 'vm': 'err:vm value 99'}),
+        ('undefined', {'ast': 'ok:undefined:undefined', 'vm': 'ok:undefined:undefined'}),
+        ('throw undefined', {'ast': 'err:undefined:undefined', 'vm': 'err:undefined:undefined'}),
+        ('throw ""', {'ast': 'err:string:', 'vm': 'err:string:'}),
+        ('throw "a\\nb"', {'ast': 'err:string:a\nb', 'vm': 'err:string:a\nb'}),
+        ('throw "vm value 99"', {'ast': 'err:string:vm value 99', 'vm': 'err:string:vm value 99'}),
         ('throw "not supported by the bytecode compiler"', {
-            'ast': 'err:not supported by the bytecode compiler',
-            'vm': 'err:not supported by the bytecode compiler',
+            'ast': 'err:string:not supported by the bytecode compiler',
+            'vm': 'err:string:not supported by the bytecode compiler',
         }),
         ('try{throw [1]}catch([a]){{const a=3;a=4}}', {
-            'ast': 'err:TypeError: Assignment to constant variable.',
-            'vm': 'err:TypeError: Assignment to constant variable.',
+            'ast': 'err:object:TypeError: Assignment to constant variable.',
+            'vm': 'err:object:TypeError: Assignment to constant variable.',
         }),
     ]
     for source, expected in cases:
@@ -44,7 +44,7 @@ def main(probe: str, check_node: bool = False) -> int:
         literal = json.dumps(value, ensure_ascii=True)
         for kind, prefix in [('value', ''), ('threw', 'throw ')]:
             source = prefix + literal
-            expected = ('ok:' if kind == 'value' else 'err:') + value
+            expected = ('ok:string:' if kind == 'value' else 'err:string:') + value
             actual = oracle.run_probe(probe, source)
             if actual != {'ast': expected, 'vm': expected}:
                 raise AssertionError(f'{source!r}: expected {expected!r}, got {actual!r}')
@@ -63,7 +63,7 @@ def main(probe: str, check_node: bool = False) -> int:
         encoded = oracle.display_payload(value)
         if oracle.decode_payload(encoded) != value:
             raise AssertionError(f'byte {byte:02X} failed payload round trip')
-    if oracle.described('err:a\nb') != r'threw: a\nb':
+    if oracle.described('err:string:a\nb') != r'threw string: a\nb':
         raise AssertionError('diagnostic leaked a raw newline')
 
     # Formatting is not script execution. A failed conversion must not crash,
@@ -97,14 +97,14 @@ def main(probe: str, check_node: bool = False) -> int:
                 raise AssertionError(f'{source!r}: unexpected Node observation {node.stdout!r}')
 
     # Missing, duplicate, or interrupted output must never pass as agreement.
-    for code, stdout in [(0, ''), (0, 'ast value 1\n'),
-                         (0, 'ast value 1\nast value 1\nvm value 1\n'),
-                         (1, 'ast value 1\nvm value 1\n'),
-                         (0, 'ast value \\q\nvm value ok\n'),
-                         (0, 'ast value \\x0A\nvm value ok\n'),
-                         (0, 'ast value broken\\\nvm value ok\n'),
-                         (0, 'ast value a\u2028b\nvm value ok\n'),
-                         (0, 'ast value a\rb\nvm value ok\n')]:
+    for code, stdout in [(0, ''), (0, 'ast value number 1\n'),
+                         (0, 'ast value number 1\nast value number 1\nvm value number 1\n'),
+                         (1, 'ast value number 1\nvm value number 1\n'),
+                         (0, 'ast value string \\q\nvm value string ok\n'),
+                         (0, 'ast value string \\x0A\nvm value string ok\n'),
+                         (0, 'ast value string broken\\\nvm value string ok\n'),
+                         (0, 'ast value string a\u2028b\nvm value string ok\n'),
+                         (0, 'ast value string a\rb\nvm value string ok\n')]:
         fake = CompletedProcess([], code, stdout, 'probe failed')
         with patch.object(oracle.subprocess, 'run', return_value=fake):
             try:
@@ -116,7 +116,7 @@ def main(probe: str, check_node: bool = False) -> int:
 
     # A real refusal is marked at compilation, never guessed from a throw.
     refused = oracle.run_probe(probe, 'try{throw []}catch([a=1]){a}')
-    if refused.get('ast') != 'ok:1' or not oracle.is_refusal(refused.get('vm', '')):
+    if refused.get('ast') != 'ok:number:1' or not oracle.is_refusal(refused.get('vm', '')):
         raise AssertionError(f'compiler refusal not recognised: {refused!r}')
     thrown = cases[5][1]['vm']
     if oracle.is_refusal(thrown):
@@ -127,21 +127,21 @@ def main(probe: str, check_node: bool = False) -> int:
     checkpoint = oracle.run_probe(probe,
         'var v=1,o={toString:function(){return String(v)}};'
         'Promise.resolve().then(function(){v=2});o')
-    if checkpoint != {'ast': 'ok:2', 'vm': 'ok:2'}:
+    if checkpoint != {'ast': 'ok:object:2', 'vm': 'ok:object:2'}:
         raise AssertionError(f'unexpected checkpoint results: {checkpoint!r}')
 
     # An uncaught object is stringified after the checkpoint on both paths.
     abrupt = oracle.run_probe(probe,
         'var o={x:1,toString:function(){return String(this.x)}};'
         'queueMicrotask(function(){o.x=7});throw o')
-    if abrupt != {'ast': 'err:7', 'vm': 'err:7'}:
+    if abrupt != {'ast': 'err:object:7', 'vm': 'err:object:7'}:
         raise AssertionError(f'unexpected abrupt checkpoint results: {abrupt!r}')
 
     # The thrown object is not otherwise reachable when the queued gc runs.
     collected = oracle.run_probe(probe,
         'queueMicrotask(function(){gc()});'
         'throw {x:123,toString:function(){return String(this.x)}}')
-    if collected != {'ast': 'err:123', 'vm': 'err:123'}:
+    if collected != {'ast': 'err:object:123', 'vm': 'err:object:123'}:
         raise AssertionError(f'thrown object did not survive gc: {collected!r}')
 
     # The old space-normalizing protocol made these different completions
@@ -150,7 +150,7 @@ def main(probe: str, check_node: bool = False) -> int:
     try:
         oracle.AGREES = [oracle.Case('test case', 'newline must differ from space')]
         oracle.REFUSES = []
-        fake = CompletedProcess([], 0, r'ast value a\nb' + '\nvm value a b\n', '')
+        fake = CompletedProcess([], 0, r'ast value string a\nb' + '\nvm value string a b\n', '')
         out = io.StringIO()
         with patch.object(oracle.subprocess, 'run', return_value=fake), contextlib.redirect_stdout(out):
             status = oracle.main(['test_bytecode_probe.py', probe])

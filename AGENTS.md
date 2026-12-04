@@ -706,6 +706,8 @@ was when the last watch ended.
 | | | | |
 | **An Error made without a message has no own `message` property** ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
 | | | | |
+| **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
+| | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |

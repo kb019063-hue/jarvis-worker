@@ -22,6 +22,7 @@ the same script twice -- once in `JsInterpreter::run` with an eval-style script
 checkpoint and once in `JsInterpreter::eval_bytecode` -- and requires the two
 completions to be equal. Values and uncaught thrown values are compared as
 JavaScript sees them (`String(value)`); compiler errors have a distinct tag.
+A conversion that itself throws is an inconclusive failure, never agreement.
 
 The corpus is split in two, deliberately:
 
@@ -1063,7 +1064,7 @@ REFUSES: list[Case] = [
 
 
 def run_probe(probe: str, source: str) -> dict[str, str]:
-    """The two answers: ok:<value>, err:<throw>, or VM compile:<message>."""
+    """The two answers: ok, err, compile, or unprintable:<kind>:<message>."""
     finished = subprocess.run(
         [probe, "-e", source],
         capture_output=True,
@@ -1106,8 +1107,15 @@ def is_refusal(answer: str) -> bool:
     )
 
 
+def is_unprintable(answer: str) -> bool:
+    """A failed observation is not evidence of either agreement or refusal."""
+    return answer.startswith("unprintable:")
+
+
 def described(answer: str) -> str:
-    """Describe a value, runtime throw, or compilation error for humans."""
+    """Describe a value, runtime throw, compilation error, or failed observation."""
+    if is_unprintable(answer):
+        return "unprintable " + answer[len("unprintable:"):]
     if answer.startswith("ok:"):
         return answer[len("ok:"):]
     if answer.startswith("compile:"):
@@ -1136,6 +1144,8 @@ def main(argv: list[str]) -> int:
             "vm threw not supported by the bytecode compiler": (
                 "vm", "err:not supported by the bytecode compiler"),
             "ast compile-error not supported by the bytecode compiler": None,
+            "ast value-unprintable conversion": ("ast", "unprintable:value:conversion"),
+            "vm threw-unprintable TypeError: bad": ("vm", "unprintable:threw:TypeError: bad"),
             # The bug this form exists to stop: a message that carries the other
             # side's word must not be read as that side's answer.
             "vm threw the ast value 99 was wrong": ("vm", "err:the ast value 99 was wrong"),
@@ -1174,7 +1184,7 @@ def main(argv: list[str]) -> int:
         ast, vm = answers.get("ast", "err:no answer"), answers.get("vm", "err:no answer")
         if args.dump:
             print(f"  {case.source:58s} ast={described(ast):24s} vm={described(vm)}")
-        if ast != vm:
+        if ast != vm or is_unprintable(ast) or is_unprintable(vm):
             failures += 1
             print(f"  FAIL  {case.source}")
             print(f"        the tree-walker answers {described(ast)}")
@@ -1184,6 +1194,7 @@ def main(argv: list[str]) -> int:
     # The refusals are the work that is left, not a pass. Each line says what is
     # refused; a case that has started agreeing is reported so the list shrinks.
     still_refused = 0
+    inconclusive = 0
     fixed: list[Case] = []
     for case in REFUSES:
         answers = run_probe(probe, case.source)
@@ -1194,6 +1205,10 @@ def main(argv: list[str]) -> int:
         # then read a refusal as a disagreement. The forms are listed rather
         # than guessed, and a message that is none of them is a disagreement --
         # which is the safe way round.
+        if is_unprintable(ast):
+            inconclusive += 1
+            print(f"  FAIL  {case.source} -- tree-walker completion is {described(ast)}")
+            continue
         if is_refusal(vm):
             still_refused += 1
             if args.dump:
@@ -1208,10 +1223,11 @@ def main(argv: list[str]) -> int:
             print(f"  FAIL  {case.source} -- the VM compiles it and answers {described(vm)},")
             print(f"        where the tree-walker answers {described(ast)}")
 
-    print(f"  {still_refused}/{len(REFUSES)} still refused, {len(fixed)} no longer refused")
+    print(f"  {still_refused}/{len(REFUSES)} still refused, {len(fixed)} no longer refused" +
+          (f", {inconclusive} inconclusive" if inconclusive else ""))
 
-    if failures or fixed:
-        print(f"\nverify_bytecode_agreement: {failures + len(fixed)} failure(s)")
+    if failures or fixed or inconclusive:
+        print(f"\nverify_bytecode_agreement: {failures + len(fixed) + inconclusive} failure(s)")
         return 1
     print("\nverify_bytecode_agreement: 0 failure(s)")
     return 0
@@ -1237,6 +1253,8 @@ def parse_line(line: str) -> tuple[str, str] | None:
         return (side, "err:" + text)
     if status == "compile-error" and side == "vm":
         return (side, "compile:" + text)
+    if status in ("value-unprintable", "threw-unprintable"):
+        return (side, "unprintable:" + status.removesuffix("-unprintable") + ":" + text)
     return None
 
 

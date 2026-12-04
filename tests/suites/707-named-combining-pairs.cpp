@@ -70,14 +70,17 @@ TEST(named_combining_pairs_use_complete_or_canonically_equivalent_faces) {
         require(bad==1);require(good==(recover?1:0));require(later==(recover?0:1));
     }
     fr.clear_webfonts();fr.register_webfont("base",{[&]{return fonts[0];}});fr.register_webfont("composite",{[&]{return fonts[2];}});
-    // Do not greedily match a two-codepoint prefix of a larger cluster, or
+    // Do not greedily match a prefix of a selector-extended cluster, or
     // treat a leading mark / join-control context as this pair slice.
     auto base=fr.face_for('A',400,fr.family_id_for("base"));require(base!=nullptr);
-    for(const auto& text:std::vector<std::string>{pair+"\xcc\x81","\xe2\x80\x8d"+pair}){
+    for(const auto& text:std::vector<std::string>{pair+"\xcc\x81\xef\xb8\x8f","\xe2\x80\x8d"+pair}){
         auto g=fr.shape_text(text,20,400,"base,composite",false);bool found=false;
         for(const auto& x:g)if(x.face==base && x.glyph==base->glyph_index('A'))found=true;
         require(found);
     }
+    // Phase 734: the formerly excluded complete multi-mark unit now matches.
+    auto multiple=fr.shape_text(pair+"\xcc\x81",20,400,"base,composite",false);
+    require(multiple.size()==1);equal(multiple[0].advance,60);
     // One-codepoint APIs retain their nominal-cmap semantics.
     require(fr.face_for('A',400,fr.family_id_for("composite"))!=fr.face_for(0xc5,400,fr.family_id_for("composite")));
     fr.register_webfont("whole",{[&]{return fonts[1];}});

@@ -272,6 +272,24 @@ void BitmapRenderer::fill_rect(int rx, int ry, int rw, int rh, Color color) {
     }
 }
 
+// The device pixels a mapped rectangle covers: each edge is rounded on its
+// own, and the size is the distance between the two rounded edges. Two
+// rectangles that share an edge in layout then share it on the bitmap, and
+// one that spans them covers exactly what they cover. Turning `x` and
+// `width` into pixels one by one does neither: a cell at x=60.8 of 52.8
+// ended at 112, where the cell that spans both columns (x=8 of 105.6) ended
+// at 113 (Phase 736).
+struct SnappedEdges {
+    int x0, y0, x1, y1;
+};
+
+static SnappedEdges snap_edges(const Rect& r) {
+    return {static_cast<int>(std::lround(r.x)),
+            static_cast<int>(std::lround(r.y)),
+            static_cast<int>(std::lround(r.x + r.width)),
+            static_cast<int>(std::lround(r.y + r.height))};
+}
+
 static float rounded_box_sdf(float px, float py, float x, float y, float w, float h, float r) {
     float cx = x + w / 2.0f;
     float cy = y + h / 2.0f;
@@ -410,22 +428,19 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
             Rect tr = current_transform().map_rect(arg.rect);
             const bool has_grad = arg.gradient && !arg.gradient->stops.empty();
             if (arg.border_radius <= 0.5f) {
+                // The solid colour and the gradient of one rectangle cover the
+                // same pixels, which are the rectangle's snapped edges.
+                const SnappedEdges e = snap_edges(tr);
                 if (!arg.color.is_transparent()) {
-                    fill_rect(
-                        static_cast<int>(tr.x),
-                        static_cast<int>(tr.y),
-                        static_cast<int>(tr.width),
-                        static_cast<int>(tr.height),
-                        arg.color
-                    );
+                    fill_rect(e.x0, e.y0, e.x1 - e.x0, e.y1 - e.y0, arg.color);
                 }
                 if (has_grad) {
-                    int x0 = std::clamp(static_cast<int>(tr.x), 0, m_width);
-                    int y0 = std::clamp(static_cast<int>(tr.y), 0, m_height);
-                    int x1 = std::clamp(static_cast<int>(tr.x + tr.width), 0, m_width);
-                    int y1 = std::clamp(static_cast<int>(tr.y + tr.height), 0, m_height);
-                    for (int y = y0; y < y1; ++y) {
-                        for (int x = x0; x < x1; ++x) {
+                    const int gx0 = std::clamp(e.x0, 0, m_width);
+                    const int gy0 = std::clamp(e.y0, 0, m_height);
+                    const int gx1 = std::clamp(e.x1, 0, m_width);
+                    const int gy1 = std::clamp(e.y1, 0, m_height);
+                    for (int y = gy0; y < gy1; ++y) {
+                        for (int x = gx0; x < gx1; ++x) {
                             Color c = sample_linear_gradient(*arg.gradient,
                                                              static_cast<float>(x) + 0.5f,
                                                              static_cast<float>(y) + 0.5f, tr);
@@ -469,12 +484,15 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
         } else if constexpr (std::is_same_v<T, DrawBorderCommand>) {
             Rect tr = current_transform().map_rect(arg.rect);
             // CSS box edges can land between device pixels after centered
-            // layout. Rounding the mapped origin and extent avoids the far edge
-            // being systematically clipped by truncation.
-            int x = static_cast<int>(std::round(tr.x));
-            int y = static_cast<int>(std::round(tr.y));
-            int w = static_cast<int>(std::round(tr.width));
-            int h = static_cast<int>(std::round(tr.height));
+            // layout. The border box is the same box the background is
+            // painted in, so it takes the same snapped edges (Phase 736; until
+            // then the origin and the extent were rounded apart, and the far
+            // edge could land a pixel outside the background's).
+            const SnappedEdges e = snap_edges(tr);
+            const int x = e.x0;
+            const int y = e.y0;
+            const int w = e.x1 - e.x0;
+            const int h = e.y1 - e.y0;
 
             // Border/outline styles (phase 512). The band of one edge is
             // painted in its own colour, and the styles that shade one edge

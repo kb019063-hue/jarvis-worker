@@ -6,20 +6,42 @@
 `tools/reftests/vendor.py` pins 856 files of `css/css-color` and
 `css/css-backgrounds` at `d4717eda0cb8`, `tools/reftests/run_reftests.py` paints
 each test and each reference with the same binary and requires the pixels to agree
-(or to part, for `rel="mismatch"`), and `ledger.txt` records the 199 pairs that
-do not. 303 of 502 agree, in 44 seconds, with no network and no reference
+(or to part, for `rel="mismatch"`), and `ledger.txt` records the 189 pairs that
+do not. 313 of 502 agree, in 44 seconds, with no network and no reference
 engine. Five of the failing families are read to a cause in the finding: the
 system-colour keywords that `@supports` accepts and `StyleResolver` drops (23),
-`hsl()` refusing to clamp (5), `background-clip`'s initial value clipping one
-pixel short (12), `background-origin` beside it (7), and PNG `iCCP` profiles
+`hsl()` clamping an out-of-range component that the reference page converts (5,
+of which Phase 722 fixed the three that are about colour, `hsl-009`, `hsl-010`
+and `hsl-011`: [phase](../phases/722-hsl-converts-an-out-of-range-component.md),
+[finding](../findings/722-hsl-converts-an-out-of-range-component.md), and
+Phase 736 the two that were a painted edge — with five more pairs that were
+the same one-pixel edge, `t41-html4-keywords-a`, `t421-rgb-clip-outside-gamut-b`,
+`t422-rgba-clip-outside-device-gamut-b`, `t422-rgba-values-meaning-b` and
+`t43-svg-keywords-a`: [phase](../phases/736-a-rectangle-is-painted-from-its-edges.md),
+[finding](../findings/736-a-rectangle-is-painted-from-its-edges.md)),
+`background-clip`'s initial value clipping one pixel short (12),
+`background-origin` beside it (7), and PNG `iCCP` profiles
 ignored (4).
 
 **Still open:**
 
-- **144 pairs are named and unread.** `make reftests` prints 40 of them and
+- **139 pairs are named and unread.** `make reftests` prints 40 of them and
   `--explain <test>` says what one pair paints; a fix is worth more than a
   pattern here, because a `glob:` over a family forgives the pairs it does not
-  understand.
+  understand. (144 when the finding was written: five of them were the
+  one-pixel edge that Phase 736 fixed.)
+- **The painted edge is fixed.** `hsl-clamp-negative-saturation` and
+  `hsla-clamp-negative-saturation` used to differ from their references in the
+  pixel column `x = 112`, where two table cells painted beside each other ended
+  one pixel short of the reference's one cell that spans them.
+  `BitmapRenderer.cpp` truncated a rectangle's `x` and its `width` separately
+  (`fill_rect(int(tr.x), int(tr.y), int(tr.width), int(tr.height))`), so
+  `[8, 60.8)` and `[60.8, 113.6)` painted `[8, 60)` and `[60, 112)` while
+  `[8, 113.6)` painted `[8, 113)`. Phase 736 rounds each edge on its own, in
+  the solid fill, the gradient of the same rectangle and the border box; it
+  moved 58,533 pixels on 85 of the corpus's 844 pages and no pair the other
+  way. A pixel's coverage is still all or nothing: anti-aliased rectangle
+  edges are not painted.
 - **Four `mismatch` pairs is too few.** `css/css-color` and `css/css-backgrounds`
   contain only four, and they are the corpus's own negative controls; the
   `discrimination` sample (100 of 120 non-partner couples paint apart) is the

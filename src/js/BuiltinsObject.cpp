@@ -1972,10 +1972,26 @@ void install_object_builtins(JsIntrinsics& realm) {
         return result;
     });
     js_define_method(object_ctor, "fromEntries", 1, [](Args args) {
+        // §24.1.1.2 is AddEntriesFromIterable (§7.3.14) over a
+        // CreateDataPropertyOnObject adder, and that is two rules the engine
+        // used to break here. The entry is read in the order the standard
+        // names — `Get(entry, "0")`, then `ToPropertyKey`, then
+        // `Get(entry, "1")` — which a single call could not keep, because a
+        // C++ argument list is evaluated from the right; and the pair lands
+        // through `CreateDataProperty` (`js_create_data_property`), not
+        // `[[Set]]`: a setter a script put on `Object.prototype` is neither
+        // run nor consulted, where `set_property` walked the chain and ran it.
         JsValue result = JsValue::make_object();
         js_iterate(js_arg(args, 0), [&](const JsValue& entry) {
             if (!entry.is_object_like()) js_throw_type_error("Iterator value is not an entry object");
-            result.set_property(js_to_property_key(entry.get_property("0")), entry.get_property("1"));
+            const JsValue key = entry.get_property("0");
+            const JsValue value = entry.get_property("1");
+            // `adder` receives the *value* of "0"; `ToPropertyKey` runs inside
+            // `CreateDataPropertyOnObject`, after "1" has been read. That is
+            // the order §7.3.14 names and the one test262's
+            // `evaluation-order.js` compares: get "0", get "1", then the
+            // conversion, whose own effects therefore happen last.
+            (void)js_create_data_property(result, js_to_property_key(key), value);
             return true;
         });
         return result;
@@ -2414,9 +2430,22 @@ void install_error_builtins(JsIntrinsics& realm) {
         const char* name = kErrorNames[i];
 
         // Callable with or without `new`, as the built-in error types are.
+        //
+        // §19.5.1.1 and §19.5.6.1.1 define `message` **only** when the
+        // argument is not undefined, so `new Error()` and `Error()` have no own
+        // `message` at all — `hasOwnProperty('message')` is false and
+        // `.message` is whatever the prototype chain answers, which for a
+        // subclass whose prototype carries one is that value and not "".
+        // `js_make_error` installs the property (an error the engine throws
+        // needs one, since it has no script-visible argument), so the
+        // constructor asks for a bare error and defines it itself.
         JsValue ctor = js_make_native(name, 1, [kind](Args args) {
             const JsValue& message = js_arg(args, 0);
-            JsValue error = js_make_error(kind, message.is_undefined() ? std::string() : js_to_string(message));
+            JsValue error = js_make_bare_error(kind);
+            if (!message.is_undefined()) {
+                error.define_property("message", JsValue::make_string(js_to_string(message)),
+                                      PropertyMap::Hidden);
+            }
             const JsValue& options = js_arg(args, 1);
             if (options.is_object_like() && options.has_property("cause")) {
                 error.define_property("cause", options.get_property("cause"), PropertyMap::Hidden);

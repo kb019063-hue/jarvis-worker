@@ -94,7 +94,8 @@
 #
 # State is in $WATCH_STATE (default /tmp/watch): lots.md (the rows of `table`), end (the hour), lot.heads
 # (lines "N SHORTSHA"), lot.main, lot.head, lot.asis, sentback (lines
-# "N SHORTSHA"), notits (lines "N SHORTSHA"), ignore (one number a line: a pull request that has no agent
+# "N SHORTSHA"), notits (lines "N SHORTSHA"), once (one number a line: what `once` merged), ignore (one
+# number a line: a pull request that has no agent
 # and is left alone, as #193 is), land/ (the bodies of the merges and the
 # notes).
 #
@@ -1021,6 +1022,7 @@ once)
   want="$(git rev-parse "$full^{tree}")"
   if timeout 60 gh pr merge "$n" --merge --match-head-commit "$full" --body-file "$STATE/land/once$n.txt" > "$STATE/land/once$n.out" 2>&1; then
     timeout 30 git fetch -q origin main
+    echo "$n" >> "$STATE/once"   # for `landed`: the run of its row is its own
     echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S'); main $(git rev-parse --short=7 origin/main), its tree $([ "$(git rev-parse 'origin/main^{tree}')" = "$want" ] && echo "the same as that head's" || echo "DIFFERENT")"
   else
     echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/once$n.out" | tr '\n' ' ')"; exit 4
@@ -1072,8 +1074,14 @@ landed)
   # on its own head: it was in no lot. On 29 November the row of #572 came
   # out as "? | ? | 13:06 | #572 Dunlin | ?" and was filled in by hand; after
   # a lot it would have been given that lot's run.
+  # And it can be in a lot's list and still have been merged at once: on 3
+  # December #722 was taken with #710 at 23:25, #710's head moved under the
+  # lot, and #722, with main in its head and every job passed on it, was
+  # merged with `once` while lot.heads still named both. Its row was given
+  # the run of that lot's head, which the next push had cancelled: "? | ? |
+  # 23:30 | #722 Whimbrel | ?" again. So `once` writes down what it merged.
   rowsha="$(cat "$STATE/lot.head" 2>/dev/null)"; atonce=""
-  if ! grep -q "^$1 " "$STATE/lot.heads" 2>/dev/null; then
+  if grep -qx "$1" "$STATE/once" 2>/dev/null || ! grep -q "^$1 " "$STATE/lot.heads" 2>/dev/null; then
     rowsha="$(timeout 30 gh pr view "$1" --json headRefOid --jq .headRefOid 2>/dev/null)"; atonce=" (at once: its own run, on its own head)"
   fi
   IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 tools/ci/run_report.py --row "$rowsha" 2>/dev/null)"

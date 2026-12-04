@@ -11,7 +11,11 @@ of the ledger by itself: a page recorded with disagreements that now has none
 prints `FIXED` and fails the build until its entry comes out, and
 `make reference-diff-write` rewrites the file from the run.
 
-## 1. `flex-grow` is a weight, and `flex-basis` is a size
+## 1. ~~`flex-grow` is a weight, and `flex-basis` is a size~~ — **done in Phase 710**
+
+**Done in [Phase 710](../phases/710-flex-grow-is-a-weight-and-flex-basis-is-a-size.md), [finding 710](../findings/710-flex-grow-was-shared-equally.md):** the row path now sizes every item by `flex-basis`, then `width`, then the content size (§9.2.3), clamped by `min`/`max-width`; collects lines by that hypothetical size; subtracts `column-gap × (count − 1)` before any share; shares positive free space by the grow factors, with `flex-grow: 0` taking no part; and resolves negative free space by the shrink factors weighted by the base size, floored at min-width, the floored item's excess falling to the rest. `flex-grow-weighted` and `flex-grow-shrink` agree with Chromium box for box and the ledger was rewritten from the run: 23 boxes disagreeing → 15, 23 agreeing pages → 25, and no page that agreed before disagrees now. The suite is `tests/suites/710-flex-grow-is-a-weight-and-flex-basis-is-a-size.cpp` (eight blocks: the four grow rows, the weighted shrink, the min-width floor, the hypothetical-size clamp, the wrapping line). What §9.7 would also want — the post-growth `max-width` clamp with redistribution, percentage bases against the container, a re-measured item — is recorded in the phase doc and asked by no page yet.
+
+What the defect was, as found:
 
 `src/layout/LayoutBox.cpp` — the flex sizing and `distribute_justify`. A line
 divides `remaining` by the item count and gives every item an equal share:
@@ -44,13 +48,14 @@ implicit rows leaves the container 6px tall — the gap alone — and its items 
 high. Explicit tracks are already right, which is why no test noticed.
 `grid-auto-flow` (6 boxes) reproduces it, and `make wpt` runs `css-grid`.
 
-## 3. A grid item that spans tracks is given the first track alone
+## 3. A grid item that spans tracks is given the first track alone — fixed in Phase 723, and Phase 739 takes two of its open items
 
-`grid-column: 1 / span 2` across `100px 1fr 2fr` with `gap: 8px` is 100px wide
-in the engine and 202.656 in the reference: the span neither sums the tracks it
-crosses nor adds the gaps between them, and the item placed after it lands in
-the column the spanning item should have taken. `grid-tracks` (2 boxes) and
-`grid-auto-flow` (`#e`, `#c5`) carry it.
+**Done in Phase 723** ([`docs/phases/723-grid-span-takes-its-tracks.md`](docs/phases/723-grid-span-takes-its-tracks.md), finding 723): `grid-column` and `grid-row` (and their longhands) are applied, a `span N` on the end side counts its tracks, and auto placement skips the cells that items placed before it hold. `grid-tracks` and `grid-auto-flow` now record 0 disagreements. What is still open is listed in that phase. [Phase 739](docs/phases/739-a-span-with-no-start-takes-the-first-free-tracks.md) (finding 739) takes two of what Phase 723 left open: a `span N` with no start line takes the first free run of tracks, and a span on the end side is kept as its own count, so the order of the longhands does not matter. Named lines, implicit columns, and explicit rows that no item reaches remain open, as Phase 739 lists.
+
+`grid-column: 1 / span 2` across `100px 1fr 2fr` with `gap: 8px` was 100px wide
+in the engine and 202.656 in the reference: the span neither summed the tracks it
+crossed nor added the gap between them, and the item placed after it landed in
+the column the spanning item should have taken.
 
 ## 4. The UA sheet gives a table no `border-spacing` — fixed in Phase 709
 

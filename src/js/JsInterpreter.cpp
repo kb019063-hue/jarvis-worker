@@ -596,15 +596,27 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
         }
         ~ResultRoot() { Heap::default_heap().remove_root_provider(this); }
     } result_root(result);
+    std::exception_ptr pending;
     {
         JsScriptScope script_scope;
-        result = m_vm.interpret(fn);
+        try {
+            result = m_vm.interpret(fn);
+        } catch (const JsThrow& thrown) {
+            // Keep the actual thrown object alive across a job that calls gc.
+            result = thrown.value;
+            pending = std::current_exception();
+        } catch (const std::exception& error) {
+            // Engine-internal unwinds are not completed host scripts.
+            if (js_is_internal_unwind(error)) throw;
+            pending = std::current_exception();
+        }
         // Microtasks can execute tree-walker functions, so publish VM globals
-        // before the outermost script checkpoint drains their queue.
+        // before the outermost script checkpoint, including after a throw.
         for (const auto& [k, v] : m_vm.globals()) {
             m_global_env->define(k, v);
         }
     }
+    if (pending) std::rethrow_exception(pending);
     return result;
 }
 

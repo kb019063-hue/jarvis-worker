@@ -42,13 +42,13 @@
     },
     "flex-grow-shrink": {
       "boxes": 6,
-      "disagree": 4,
-      "max_dev": 155.0
+      "disagree": 0,
+      "max_dev": 0.0
     },
     "flex-grow-weighted": {
       "boxes": 6,
-      "disagree": 4,
-      "max_dev": 280.0
+      "disagree": 0,
+      "max_dev": 0.0
     },
     "flex-justify": {
       "boxes": 15,
@@ -72,13 +72,13 @@
     },
     "grid-auto-flow": {
       "boxes": 6,
-      "disagree": 1,
-      "max_dev": 102.0
+      "disagree": 0,
+      "max_dev": 0.0
     },
     "grid-tracks": {
       "boxes": 6,
-      "disagree": 2,
-      "max_dev": 102.656
+      "disagree": 0,
+      "max_dev": 0.0
     },
     "inline-block-baseline": {
       "boxes": 9,

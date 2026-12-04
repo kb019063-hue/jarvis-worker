@@ -95,12 +95,16 @@ TEST(installed_combining_pairs_preserve_priority_cap_and_owners) {
     // Do not select a pair face for the prefix of a larger cluster.
     // Nominal mark fallback can still visit paths: this is not a general
     // segmentation or discovery-suppression contract.
-    for(const auto& text:std::vector<std::string>{pair+"\xcc\x81",pair+"\xef\xb8\x8f","\xe2\x80\x8d"+pair,pair+"\xe2\x80\x8c"}){
+    for(const auto& text:std::vector<std::string>{pair+"\xcc\x81\xcc\x95",pair+"\xef\xb8\x8f","\xe2\x80\x8d"+pair,pair+"\xe2\x80\x8c"}){
         fr.set_fallbacks({path_for("whole")});g=fr.shape_text(text,20,400,"Base718",false);
         const auto* nominal=fr.face_for('A',400,fr.family_id_for("Base718"));bool found=false;
         for(const auto& glyph:g)if(glyph.face==nominal&&glyph.glyph==nominal->glyph_index('A')&&std::fabs(glyph.advance-20)<0.01f)found=true;
         require(found);
     }
+    // Phase 734: installed full multi-mark support now precedes nominal base.
+    fr.set_fallbacks({path_for("whole")});
+    auto multiple=fr.shape_text(pair+"\xcc\x81",20,400,"Base718",false);
+    require(!multiple.empty());equal(multiple[0].advance,40);
     // One-codepoint API never substitutes the installed canonical composite.
     fr.set_fallbacks({path_for("composite")});require(fr.face_for('A',400,fr.family_id_for("Base718"))->glyph_advance('Q',20)==20);
     fr.set_fallbacks({path_for("whole")});std::string data="data:font/ttf,";const char* hex="0123456789ABCDEF";

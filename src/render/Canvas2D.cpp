@@ -3688,23 +3688,41 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
     if (std::abs(m_ctm.determinant()) < 1e-6f) return;
     const Rect bbox = m_ctm.map_rect(Rect(dx, dy, dest_wf, dest_hf));
     const TransformMatrix2D inv = m_ctm.inverse();
-    // For an axis-aligned transform each device pixel maps to an axis-aligned
-    // box in image space, including reflections. Use the same quality choices
-    // as the identity path, based on that box rather than on the untransformed
-    // destination size. A rotated or sheared pixel has a parallelogram
-    // footprint, which the rectangular box sampler cannot represent.
+    // One device pixel covers, in image space, the parallelogram the CTM's
+    // inverse and the user-to-image diagonal compose to: a unit device step
+    // is carried to (W/dest_w * inv.a, H/dest_h * inv.b) and (W/dest_w *
+    // inv.c, H/dest_h * inv.d), and the per-axis footprints are those
+    // columns' lengths — the same measure the pattern sampler takes (Phases
+    // 752 and 764). For an axis-aligned transform this reduces to the
+    // axis-aligned box Phase 701 filtered, reflections included — the
+    // numbers below are exactly its sx_scale and sy_scale. A rotation's
+    // columns are equal-length, so its box has the footprint's area but is
+    // shifted against it — the rectangular box sampler cannot represent the
+    // parallelogram, and a quarter turn's box is exact where a 45-degree
+    // one misses the corners; a shear over-measures, as the pattern
+    // sampler's does. Until now a non-axis-aligned draw kept the bilinear
+    // tent at every quality (Phase 779).
+    const float jx = static_cast<float>(img->width) / dest_wf;
+    const float jy = static_cast<float>(img->height) / dest_hf;
+    // The axis-aligned scales keep Phase 701's expression bit for bit — a
+    // reassociation of the same arithmetic moved box edges by an ulp and
+    // shifted its recorded answers.
     const bool axis_aligned = inv.b == 0.0f && inv.c == 0.0f;
-    const float sx_scale = std::abs(inv.a) * static_cast<float>(img->width) / dest_wf;
-    const float sy_scale = std::abs(inv.d) * static_cast<float>(img->height) / dest_hf;
+    const float sx_scale = axis_aligned
+        ? std::abs(inv.a) * static_cast<float>(img->width) / dest_wf
+        : std::hypot(jx * inv.a, jy * inv.b);
+    const float sy_scale = axis_aligned
+        ? std::abs(inv.d) * static_cast<float>(img->height) / dest_hf
+        : std::hypot(jx * inv.c, jy * inv.d);
     // The box sampler walks its footprint; bound its work and int conversions
     // for tiny transforms or huge images. Larger footprints keep the previous
     // bilinear path until a bounded large-footprint sampler is available.
     const bool bounded_footprint = std::isfinite(sx_scale) && std::isfinite(sy_scale) &&
                                    sx_scale <= 64.0f && sy_scale <= 64.0f;
     const bool downscaling = sx_scale > 1.0f || sy_scale > 1.0f;
-    const bool use_box = axis_aligned && bounded_footprint && image_smoothing_enabled &&
+    const bool use_box = bounded_footprint && image_smoothing_enabled &&
                          image_smoothing_quality != "low" && downscaling;
-    const bool use_bicubic = axis_aligned && bounded_footprint && image_smoothing_enabled &&
+    const bool use_bicubic = bounded_footprint && image_smoothing_enabled &&
                              image_smoothing_quality == "high" && !downscaling;
     // Same Phase 693 extension as the identity branch: the destination's own
     // extent, walked over the canvas — and, during a capture, every source

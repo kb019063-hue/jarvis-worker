@@ -1,5 +1,3 @@
-#include <set>
-
 // Phase 748, finding 748: a `text-decoration-style: wavy` line is a curve, not
 // a staircase of one-pixel rectangles.
 //

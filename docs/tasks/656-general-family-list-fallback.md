@@ -155,7 +155,7 @@ and matching policy are retained. Node/fontTools/HarfBuzz independently
 specify **732** contracts, including all 56 Cyrillic marks in Latin/Cyrillic
 contexts and named/installed matching. Baseline CLI **651/732**, native
 baseline check **11428** at U+1C80; corrected **26433 normal + 26433 canonical
-ASan/UBSan checks**, no report, and CLI **732/732** pass. Full **798-suite**
+ASan/UBSan checks**, no report, and CLI **732/732** pass. Final integrated **802-suite**
 regressions, fourteen earlier font CLI checks, strict **119-page** RGBA
 comparison and fuzzing pass. General ScriptExtensions and wider fallback remain open. See
 [phase](../phases/796-cyrillic-script-identity.md) and

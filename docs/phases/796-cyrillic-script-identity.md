@@ -126,7 +126,8 @@ pass, no report; CLI remains **732/732**. All **800 engine suites + 114
 cross-origin checks**, required conformance/differential/render gates and
 isolated complete fuzz pass again, at the scores above. Fresh main/current
 strict comparisons again find **zero changed pixels across 119 pages**.
-Earlier-font CLI controls and refreshed isolated costs are being repeated.
+All fourteen earlier-font CLI controls and isolated costs were also repeated
+successfully on that tree; the cost table below reports the final refresh.
 
 A second main refresh was required while those checks ran: AVIF work landed
 as main `152223cb`, merged as `5fdbd107`. Again, the font repair is unchanged.
@@ -138,36 +139,49 @@ all required conformance/differential gates and isolated complete fuzz pass.
 Main's AVIF change fixes one formerly recorded failure; render is now
 **77/78 + 1 recorded failure**, body-origin **41/41**. The new strict
 main/current comparison has **78 + 41 = 119 pages, zero changed pixels**.
-Final earlier-font CLI controls and costs are being repeated.
+All fourteen earlier-font CLI controls and isolated costs pass again on this
+final tree. No further main refresh is intended after these two integrations.
 
-## Controlled costs
+## Controlled costs (final integrated tree)
 
-Run alone on implementation `c678f4c4` (documentation head `003e1dfa`):
-200-block pages, one warmup and **31** measured repetitions rotating
-pristine-main configured host / identical copied host / current host.
-Native child-process median wall milliseconds; current median peak RSS in KiB:
+Run alone on integrated implementation `5fdbd107` (documentation head
+`8e478006`) against pristine main `152223cb`, with the same three fixture
+fonts and script-only repair. These supersede the earlier measurements on
+`999cdde9` and `ca26bf1b` baselines. Reproduce after preserving that main's
+configured host as `build/796-cli-final-main`:
+
+```sh
+python3 tests/font/796-measure-cyrillic-script-cost.py --before build/796-cli-final-main --reps 31
+make diff-render BEFORE=build/litebird-final-main-796 AFTER=build/litebird
+make diff-render BEFORE=build/litebird-final-main-796 AFTER=build/litebird DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"
+```
+
+200-block pages, one warmup and **31** measured repetitions rotating pristine
+main / identical copied host / current host. Native child-process median
+wall milliseconds; current median peak RSS in KiB:
 
 | Case | Main | Main copy | Current | Current RSS KiB |
 | --- | ---: | ---: | ---: | ---: |
-| System control | 45.067 | 45.199 | 44.918 | 26412 |
-| Ordinary | 50.600 | 47.736 | 47.084 | 25820 |
-| Greek + Inherited | 44.251 | 43.802 | 44.530 | 25964 |
-| Latin + Inherited | 44.633 | 45.128 | 44.724 | 25936 |
-| Cyrillic + Inherited | 46.456 | 46.790 | 46.992 | 26024 |
-| Latin + genuine Inherited half mark | 46.759 | 45.741 | 45.604 | 26104 |
-| Latin + Cyrillic half mark (changed work) | 46.356 | 46.062 | 45.542 | 25988 |
-| Named supplementary mark (changed work) | 49.216 | 47.713 | 47.630 | 26084 |
-| Extension feature (changed work) | 49.052 | 48.413 | 51.156 | 25872 |
-| Installed supplementary mark (changed work) | 47.748 | 46.525 | 46.969 | 26088 |
+| System control | 51.811 | 49.819 | 49.688 | 26520 |
+| Ordinary | 50.282 | 51.067 | 49.332 | 25868 |
+| Greek + Inherited | 47.086 | 46.696 | 47.026 | 26172 |
+| Latin + Inherited | 45.614 | 49.485 | 46.121 | 26092 |
+| Cyrillic + Inherited | 45.169 | 45.742 | 46.151 | 26080 |
+| Latin + genuine Inherited half mark | 46.182 | 45.706 | 45.697 | 26160 |
+| Latin + Cyrillic half mark (changed work) | 47.402 | 46.148 | 48.241 | 26012 |
+| Named supplementary mark (changed work) | 46.598 | 45.555 | 45.839 | 26148 |
+| Extension feature (changed work) | 46.917 | 45.964 | 46.455 | 25968 |
+| Installed supplementary mark (changed work) | 45.320 | 45.442 | 44.966 | 26056 |
 
 The first six cases assert identical decoded pixels. Their current medians
-vary **−6.9% to +1.2%** against main, versus identical-copy drift up to
-**5.7%** (ordinary case). **No speedup is claimed.** The last four assert
-changed pixels and are not identical-work regression comparisons. Peak RSS
-stays about 25–26 MiB; no memory-saving claim. Production CLI size remains
-**16768248 bytes**, configured host **16785696 bytes**, both unchanged.
-The predicate adds no allocation or retained cache. These process/layout
-measurements are observations, not performance floors.
+vary **−4.1% to +2.2%** against main, versus identical-copy drift up to
+**8.5%** (Latin + Inherited case). **No speedup is claimed.** The last four
+assert changed pixels and are not identical-work regression comparisons.
+Peak RSS stays about 25–27 MiB; no memory-saving claim. Production CLI size
+remains **16919208 bytes**, configured host **16936648 bytes**, both unchanged
+against the final main baseline. The predicate adds no allocation or retained
+cache. These process/layout measurements are observations, not performance
+floors.
 
 ## Still open
 

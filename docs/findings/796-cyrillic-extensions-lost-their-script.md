@@ -20,9 +20,9 @@ Inherited controls. The configured host uses unmodified `src/main.cpp`;
 PNG ink/area expectations are not copied from the engine. Baseline CLI
 **651/732** and native check **11428** at U+1C80 reproduce the defect; corrected
 **26433 normal + 26433 canonical ASan/UBSan checks**, no report, and CLI
-**732/732** pass. All **798 engine suites** and required conformance,
-differential and fuzz gates pass; strict **119-page** RGBA comparison changes
-**zero pixels**. All fourteen earlier font CLI checks pass. Isolated
-main/copy/current costs show no meaningful identical-work regression and no
+**732/732** pass. All **802 engine suites** on final integrated `5fdbd107`,
+plus required conformance, differential and fuzz gates pass; strict **119-page** RGBA comparison changes
+**zero pixels**. All fourteen earlier font CLI checks pass again on that final
+tree. Isolated main/copy/current costs show no meaningful identical-work regression and no
 speedup is claimed. See the [phase write-up](../phases/796-cyrillic-script-identity.md)
 for commands, results, costs and limitations.

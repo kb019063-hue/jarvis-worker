@@ -1,6 +1,7 @@
 #include "litebird/render/ImageDecoder.hpp"
 
 #include <chrono>
+#include "litebird/render/Av1IntraDecoder.hpp"
 #include "litebird/render/AvifContainer.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/Deflate.hpp"
@@ -626,13 +627,31 @@ std::shared_ptr<ImageData> ImageDecoder::decode_bytes(
     if (size >= 4 && data[0] == 'P' && (data[1] == '6' || data[1] == '3')) {
         return decode_ppm(data, size);
     }
-    // AVIF is recognised, and refused with the reason rather than as "not an
-    // image". The container is read (Phase 167): the size a caller would lay
-    // the box out at is known, and the item that holds the picture is located,
-    // but there is no AV1 decoder to hand it to, so there is no picture. A
-    // `nullptr` here is the honest answer until `AvifContainer` has one.
+    // AVIF: the container is read (Phase 167) and the primary item's AV1
+    // payload is decoded by the spec-exact intra-frame decoder
+    // (Av1IntraDecoder, Phase 565/745). Still pictures only: alpha, grids,
+    // animations and derived images are refused below rather than guessed at.
     if (AvifContainer::is_avif(data, size)) {
-        return nullptr;
+        const auto file = AvifContainer::parse(data, size);
+        if (file.status != AvifContainer::Status::Ok) return nullptr;
+        const auto& item = file.primary;
+        Av1IntraDecoder::Image picture;
+        std::string av1_error;
+        if (!Av1IntraDecoder::decode_still(item.payload.data(),
+                                           item.payload.size(), picture,
+                                           av1_error)) {
+            return nullptr;
+        }
+        auto img = std::make_shared<ImageData>();
+        img->width = picture.width;
+        img->height = picture.height;
+        img->pixels.resize(static_cast<size_t>(picture.width) * picture.height);
+        for (size_t i = 0; i < img->pixels.size(); ++i) {
+            const uint8_t* p = picture.rgba.data() + i * 4;
+            img->pixels[i] = (0xFFu << 24) | (uint32_t(p[0]) << 16) |
+                             (uint32_t(p[1]) << 8) | uint32_t(p[2]);
+        }
+        return img;
     }
 
     MimeType mime;

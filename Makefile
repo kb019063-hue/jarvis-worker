@@ -52,6 +52,8 @@ SRCS = src/common/Color.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
        src/render/Av1Decoder.cpp \
+       src/render/Av1SpecTables.cpp \
+       src/render/Av1IntraDecoder.cpp \
        src/render/FontRenderer.cpp \
        src/render/WoffDecoder.cpp \
        src/render/JpegDecoder.cpp \

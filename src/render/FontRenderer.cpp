@@ -1162,12 +1162,25 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         return kTagGeor;
     }
     // Unicode 17 Script=Coptic spans its own block and the older letters in
-    // the Greek block. Classify these before the legacy Greek approximation.
+    // the Greek block. Keep a separate script identity from Greek.
     if ((cp >= 0x03E2u && cp <= 0x03EFu) || (cp >= 0x2C80u && cp <= 0x2CF3u) ||
         (cp >= 0x2CF9u && cp <= 0x2CFFu)) return kTagCopt;
-    // Unicode 17 Script=Greek also includes phonetic letters and ancient
-    // symbols/music outside the core blocks. Keep Inherited handling above.
-    if ((cp >= 0x0370u && cp <= 0x03FFu) || (cp >= 0x1F00u && cp <= 0x1FFFu) ||
+    // Exact Unicode 17 Script=Greek: block membership alone includes
+    // Common punctuation and unassigned holes. Leave those contextual, and
+    // keep Inherited handling above. Phonetic/ancient extensions follow.
+    if ((cp >= 0x0370u && cp <= 0x0373u) || (cp >= 0x0375u && cp <= 0x0377u) ||
+        (cp >= 0x037Au && cp <= 0x037Du) || cp == 0x037Fu || cp == 0x0384u ||
+        cp == 0x0386u || (cp >= 0x0388u && cp <= 0x038Au) || cp == 0x038Cu ||
+        (cp >= 0x038Eu && cp <= 0x03A1u) || (cp >= 0x03A3u && cp <= 0x03E1u) ||
+        (cp >= 0x03F0u && cp <= 0x03FFu) ||
+        (cp >= 0x1F00u && cp <= 0x1F15u) || (cp >= 0x1F18u && cp <= 0x1F1Du) ||
+        (cp >= 0x1F20u && cp <= 0x1F45u) || (cp >= 0x1F48u && cp <= 0x1F4Du) ||
+        (cp >= 0x1F50u && cp <= 0x1F57u) || cp == 0x1F59u || cp == 0x1F5Bu ||
+        cp == 0x1F5Du || (cp >= 0x1F5Fu && cp <= 0x1F7Du) ||
+        (cp >= 0x1F80u && cp <= 0x1FB4u) || (cp >= 0x1FB6u && cp <= 0x1FC4u) ||
+        (cp >= 0x1FC6u && cp <= 0x1FD3u) || (cp >= 0x1FD6u && cp <= 0x1FDBu) ||
+        (cp >= 0x1FDDu && cp <= 0x1FEFu) || (cp >= 0x1FF2u && cp <= 0x1FF4u) ||
+        (cp >= 0x1FF6u && cp <= 0x1FFEu) ||
         (cp >= 0x1D26u && cp <= 0x1D2Au) || (cp >= 0x1D5Du && cp <= 0x1D61u) ||
         (cp >= 0x1D66u && cp <= 0x1D6Au) || cp == 0x1DBFu ||
         cp == 0x2126u || cp == 0xAB65u || (cp >= 0x10140u && cp <= 0x1018Eu) ||

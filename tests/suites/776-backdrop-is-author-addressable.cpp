@@ -272,6 +272,23 @@ TEST(backdrop_is_author_addressable) {
         StyleResolver resolver = DocumentStyles::build_resolver(*page, nullptr, 100.0f, 100.0f);
         auto root = LayoutTree::build(page, resolver, 100.0f, 100.0f);
         assert(root);
+        // The top-layer dialog is centred by the UA sheet's `dialog:modal`
+        // rule, so its place is read from the layout rather than assumed.
+        std::function<std::shared_ptr<LayoutBox>(const std::shared_ptr<LayoutBox>&)> find_modal =
+            [&](const std::shared_ptr<LayoutBox>& box) -> std::shared_ptr<LayoutBox> {
+                if (!box) return nullptr;
+                if (box->node.get() == modal.get()) return box;
+                for (const auto& child : box->children) {
+                    if (auto found = find_modal(child)) return found;
+                }
+                return nullptr;
+            };
+        const auto dialog_box = find_modal(root);
+        assert(dialog_box);
+        const Rect dialog = dialog_box->dimensions.border_box();
+        assert(dialog.x > 4.0f && dialog.y > 4.0f && dialog.right() < 96.0f && dialog.bottom() < 96.0f);
+        const int in_x = static_cast<int>(dialog.x + dialog.width / 2.0f);
+        const int in_y = static_cast<int>(dialog.y + dialog.height / 2.0f);
 
         auto backdrop_commands = [](const DisplayList& list) {
             std::vector<Color> colors;
@@ -282,8 +299,8 @@ TEST(backdrop_is_author_addressable) {
             }
             return colors;
         };
-        // One pixel of a white page under the display list: (90, 90) is
-        // outside the dialog, (20, 20) is inside it.
+        // One pixel of a white page under the display list: (2, 2) is
+        // outside the dialog, its centre is inside it.
         auto pixel_at = [&](const DisplayList& list, int x, int y) {
             BitmapRenderer renderer(100, 100);
             renderer.clear(Color::white());
@@ -298,9 +315,9 @@ TEST(backdrop_is_author_addressable) {
         assert(backdrop_commands(ua_list).size() == 1);
         assert(backdrop_commands(ua_list)[0] == Color(0, 0, 0, 26));
         {
-            const Color outside = pixel_at(ua_list, 90, 90);
+            const Color outside = pixel_at(ua_list, 2, 2);
             assert(outside.r == 229 && outside.g == 229 && outside.b == 229);
-            const Color inside = pixel_at(ua_list, 20, 20);
+            const Color inside = pixel_at(ua_list, in_x, in_y);
             assert(inside.r == 0 && inside.g == 255 && inside.b == 0);
         }
         // With no style to ask, the painter's own UA colour is the same one.
@@ -314,27 +331,27 @@ TEST(backdrop_is_author_addressable) {
         const ComputedStyle red = backdrop_of("::backdrop { background-color: rgb(255, 0, 0) }", modal);
         {
             const DisplayList red_list = DisplayList::build(root, modal.get(), &red);
-            const Color outside = pixel_at(red_list, 90, 90);
+            const Color outside = pixel_at(red_list, 2, 2);
             assert(outside.r == 255 && outside.g == 0 && outside.b == 0);
-            const Color inside = pixel_at(red_list, 20, 20);
+            const Color inside = pixel_at(red_list, in_x, in_y);
             assert(inside.r == 0 && inside.g == 255 && inside.b == 0);
         }
         // Half-transparent black, and then opacity on top of it.
         const ComputedStyle half = backdrop_of("::backdrop { background-color: rgba(0, 0, 0, 0.5) }", modal);
         {
-            const Color outside = pixel_at(DisplayList::build(root, modal.get(), &half), 90, 90);
+            const Color outside = pixel_at(DisplayList::build(root, modal.get(), &half), 2, 2);
             assert(outside.r >= 126 && outside.r <= 129 && outside.g == outside.r && outside.b == outside.r);
         }
         const ComputedStyle faded = backdrop_of("::backdrop { background-color: rgb(255, 0, 0); opacity: 0.5 }", modal);
         assert(backdrop_commands(DisplayList::build(root, modal.get(), &faded))[0] == Color(255, 0, 0, 128));
         {
-            const Color outside = pixel_at(DisplayList::build(root, modal.get(), &faded), 90, 90);
+            const Color outside = pixel_at(DisplayList::build(root, modal.get(), &faded), 2, 2);
             assert(outside.r == 255 && outside.g >= 126 && outside.g <= 129 && outside.b == outside.g);
         }
         // `opacity: 0` paints nothing at all.
         const ComputedStyle clear = backdrop_of("::backdrop { opacity: 0 }", modal);
         {
-            const Color outside = pixel_at(DisplayList::build(root, modal.get(), &clear), 90, 90);
+            const Color outside = pixel_at(DisplayList::build(root, modal.get(), &clear), 2, 2);
             assert(outside.r == 255 && outside.g == 255 && outside.b == 255);
         }
     }
@@ -394,8 +411,16 @@ TEST(backdrop_is_author_addressable) {
         assert(ask("getComputedStyle(document.getElementById('d'), '::backdrop').right") == "0px");
         assert(ask("getComputedStyle(document.getElementById('d'), '::backdrop').bottom") == "0px");
         assert(ask("getComputedStyle(document.getElementById('d'), '::backdrop').backgroundColor") == "rgb(1, 2, 3)");
+        // Only the element in the top layer has a backdrop, so only its gets
+        // the UA sheet's rules: `g` is a dialog and is not modal.
         assert(ask("getComputedStyle(document.getElementById('g'), '::backdrop').backgroundColor") ==
-               "rgba(0, 0, 0, 0.1)");
+               "rgba(0, 0, 0, 0)");
+        assert(ask("getComputedStyle(document.getElementById('g'), '::backdrop').position") == "static");
+        // And `d` loses them again when it leaves the top layer.
+        assert(ask("(function () { document.getElementById('d').close();"
+                   " return getComputedStyle(document.getElementById('d'), '::backdrop').position; })()") == "static");
+        assert(ask("getComputedStyle(document.getElementById('d'), '::backdrop').backgroundColor") == "rgb(1, 2, 3)");
+        assert(ask("(function () { document.getElementById('d').showModal(); return 'ok'; })()") == "ok");
         // Another element's backdrop is not this one's.
         assert(ask("getComputedStyle(document.getElementById('e'), '::backdrop').backgroundColor") == "rgb(4, 5, 6)");
         // No inheritance from the dialog or the body, and `inherit` is the

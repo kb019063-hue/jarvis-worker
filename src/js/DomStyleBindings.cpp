@@ -4949,6 +4949,26 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 
     std::string value;
     Found found = declared_in(block, name, value);
+    if (found == Found::No && (name == "top" || name == "right" || name == "bottom" || name == "left") &&
+        ascii_lower(computed_longhand(realm, element, block, "writing-mode", depth + 1)) == "horizontal-tb") {
+        // In horizontal-tb, the logical inset is also the physical inset on
+        // its mapped side. Keep the logical property as its own computed
+        // value; only a physical property with no declaration consults the
+        // corresponding logical longhand. Vertical writing modes are not
+        // mapped here: this engine does not implement their layout mapping.
+        std::string logical_name;
+        if (name == "top") logical_name = "inset-block-start";
+        else if (name == "bottom") logical_name = "inset-block-end";
+        else {
+            const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+            if (name == "left") logical_name = rtl ? "inset-inline-end" : "inset-inline-start";
+            else logical_name = rtl ? "inset-inline-start" : "inset-inline-end";
+        }
+        std::string logical_value;
+        if (declared_in(block, logical_name, logical_value) == Found::Yes) {
+            return computed_longhand(realm, element, block, logical_name, depth + 1);
+        }
+    }
     if (found == Found::Unknown) return std::string();
     int kind = found == Found::Yes ? kind_of(value) : (inherited ? 1 : 2);
 

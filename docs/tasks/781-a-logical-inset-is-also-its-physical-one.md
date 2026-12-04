@@ -1,28 +1,32 @@
 # A logical inset is also its physical one
 
-**The logical insets read back as their physical partners in both references, and this engine stores only the logical value.** Measured in Phase 781 ([phase](../phases/781-three-computed-values-the-differential-can-ask.md), [finding](../findings/781-a-pool-nobody-drew-from-is-a-decoration.md)) while the logical longhands were being given a computed value of their own, and left open because it is a second property and not the one the lane fixed:
+**Done in Phase 789:** the logical insets now also supply their mapped physical computed values in `horizontal-tb`, without changing their own computed values. When the physical counterpart has no declaration, block-start/end map to `top`/`bottom`; inline-start/end map to `left`/`right` for `ltr` and `right`/`left` for `rtl`. The regression suite checks both directions, the `inset` shorthand, and a direct-only physical-value control against jsdom 31 and Chromium 158.
+
+The original four-line finding was measured in Phase 781 ([phase](../phases/781-three-computed-values-the-differential-can-ask.md), [finding](../findings/781-a-pool-nobody-drew-from-is-a-decoration.md)) while the logical longhands were being given a computed value of their own, and was left open because it concerned a second property:
 
 ```
 #p { inset-block-start: 7px; inset-inline-start: 3px }
-                  jsdom 31 / Chromium 158      engine
+                  jsdom 31 / Chromium 158      engine before Phase 789
 inset-block-start   7px                        7px
 inset-inline-start  3px                        3px
 top                 7px                        auto
 left                3px                        auto
 ```
 
-The longhand keeps its own declaration *and* the physical longhand is the mapped one; the pair is not one value written twice. Under `writing-mode: horizontal-tb` the mapping is the obvious one — block-start is `top`, inline-start is `left` for an `ltr` box and `right` for an `rtl` one — and nothing was measured about a vertical writing mode, because this engine has none and neither reference was asked.
+Under `writing-mode: horizontal-tb`, block-start/end are `top`/`bottom`. The inline mapping follows the element's computed `direction`: start is `left` for `ltr` and `right` for `rtl`. No vertical writing-mode mapping is claimed: the engine does not support it, and neither reference was measured there.
 
-The differential does not see this today: a case asks one property per selector, so no page ever asks `inset-block-start` and `top` about the same element. It would see it the day a pool carries `top`, or a differential of *declared* versus *computed* physical offsets is written.
+The selector differential still does not exercise this pairing: a case asks one property per selector, so the logical and physical values on one element are covered by the Phase 789 suite instead.
 
 ## Files
 
-`src/js/DomStyleBindings.cpp` (`computed_value` / `resolved`: a physical inset would have to consult the logical ones and the element's `direction`, which the computed-value path already reads for other properties)
+- `src/js/DomStyleBindings.cpp` (`computed_longhand`: a physical inset with no declaration consults its mapped logical longhand and the computed `writing-mode`/`direction`.)
+- `tests/suites/789-logical-insets-compute-their-physical-partners.cpp` (jsdom 31 and Chromium 158 reference-backed assertions for LTR/RTL, all four physical sides, and preserved logical values.)
+- `tests/suites/781-three-values-the-differential-could-not-ask.cpp` (existing logical-value assertions remain unchanged.)
 
 ## Described in
 
-CSS Logical 1 §4 (the logical-to-physical mapping) and §2 (which axis each side is on); CSS 2.1 §9.3.1 (`direction` and where the inline axis starts); `tests/suites/781-three-values-the-differential-could-not-ask.cpp` (the assertions that pin the logical values, which a fix here must not move)
+CSS Logical 1 §4 (the logical-to-physical mapping) and §2 (which axis each side is on); CSS 2.1 §9.3.1 (`direction` and where the inline axis starts).
 
 ## Note
 
-**The measurement is four lines and it is the whole task.** `getComputedStyle(el).top` beside `getComputedStyle(el).insetBlockStart` on one element in jsdom and in Chromium, and the same page run through `build/litebird --run-script`. Nothing about the mapping needs a layout: both references answer it before anything is laid out.
+The original measurement was four lines and did not need layout: both references answered before anything was laid out. The Phase 789 regression suite expands that evidence to the block end and both inline directions. It deliberately makes no claim about vertical writing modes.

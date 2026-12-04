@@ -52,6 +52,7 @@ import dataclasses
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -219,7 +220,7 @@ def run_chromium(cases: list[dict], reference_dir: str, timeout: int) -> dict[st
         if os.path.isdir(libdir):
             env["LD_LIBRARY_PATH"] = libdir + (":" + env["LD_LIBRARY_PATH"]
                                                if env.get("LD_LIBRARY_PATH") else "")
-        node = shutil_which("node")
+        node = shutil.which("node")
         if not node:
             raise RuntimeError("node is not installed, so the reference engine cannot be run")
         done = subprocess.run([node, str(CHROMIUM_DRIVER), "--cases", str(cases_file),
@@ -237,11 +238,6 @@ def run_chromium(cases: list[dict], reference_dir: str, timeout: int) -> dict[st
         order, parsed = parse_output(entry.get("output") or "")
         answers[name] = Answer(order=order, answers=parsed, error=entry.get("error") or "")
     return answers
-
-
-def shutil_which(name: str) -> str | None:
-    import shutil
-    return shutil.which(name)
 
 
 # --------------------------------------------------------------------------- #
@@ -529,7 +525,6 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
             moved["html"] = case["html"].replace("alpha", "alphb")
             return case["name"], run_engine(args.binary, moved, workdir, args.timeout)
 
-        import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             engines = dict(pool.map(engine_of, cases))
 
@@ -556,7 +551,6 @@ def mutation_control(args, cases: list[dict], references_dir: str, ledger: set[s
         reported = {key for name in (case["name"] for case in cases)
                     for key, _why in outcomes[name].failures}
     finally:
-        import shutil
         shutil.rmtree(workdir, ignore_errors=True)
 
     missed = sorted(direct - reported)

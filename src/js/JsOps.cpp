@@ -955,9 +955,17 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
 }
 
 JsValue js_bind_this(const JsValue& fn, const JsValue& receiver) {
-    return JsValue::make_native_function([fn, receiver](const std::vector<JsValue>& args) {
-        return fn.call_with_this(receiver, args);
+    // The target and the receiver travel through the payload, never through
+    // the lambda: a JsValue inside the std::function is a handle the
+    // collector cannot count, so the receiver — which the VM's OpGetProperty
+    // wraps on *every* function-valued property read, and which stores the
+    // wrapper back at `o.g = o.f` — would be rooted for ever (finding 792).
+    JsValue bound = JsValue::make_native_function([](const std::vector<JsValue>& args) {
+        const std::vector<JsValue>& kept = JsValue::current_captured();
+        return kept[0].call_with_this(kept[1], args);
     });
+    bound.set_payload_captured({fn, receiver});
+    return bound;
 }
 
 // ---------------------------------------------------------------------------

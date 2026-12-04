@@ -9,75 +9,83 @@ corpus, the canary, the controls and the ledger are all in
 [`tools/selectors/`](../../tools/selectors/) already, and this is a change to what
 the generator puts in the `<style>`.
 
-## 1. What the column cannot see, and why
+**Done in Phase 773 ([phase](../phases/773-the-selector-differential-asks-which-of-two-rules-wins.md),
+[finding](../findings/773-a-rule-that-loses-on-the-base-value-is-not-visible.md)).**
+A case now carries one to three pairs — two selectors built from one element of the
+tree, one property written twice, `7px` then `3px` — and every engine is asked which
+elements read each of the two marks, so an element both rules reach answers
+specificity and declaration order. 400 cases ask 794 pairs, 686 of them contested,
+and every one of them agrees across Litebird, jsdom and Blink. A failing pair is
+classified against this engine's own `Element.matches` as *what applied* or *which
+rule won*, and the perturbed-page control proves the pair column can fail and that
+the reference-free check beside it cannot see a wrong winner. The corpus did not
+move: the 3,160 solo selectors and 400 trees are byte-identical to `main`'s.
 
-The mark is read one-property-per-selector precisely so that no two rules compete
-for an element — which is what makes each selector's answer separately visible and
-what makes `styled` comparable with `matches` at all. The cost is that the answer
-is *"did the cascade select these elements"*, never *"which of the selectors that
+**Still open:** a pair is built from tag, class, attribute and ancestry, so
+`:nth-child()`, `:is()` and `:has()` never appear in one; cascade layers,
+`!important` and inline styles are outside the lane, which asks only about
+specificity and order; and the value questions finding 751 measured —
+`outline-width` on 64 selectors, `inset-block-start` on 22, `scroll-margin` behind
+the parser's "no renderer support yet" line — belong to the CSS lane, not here.
+
+## 1. What the column could not see, and why
+
+The mark was read one-property-per-selector precisely so that no two rules compete
+for an element — which is what made each selector's answer separately visible and
+what made `styled` comparable with `matches` at all. The cost was that the answer
+was *"did the cascade select these elements"*, never *"which of the selectors that
 did select it won"*. Everything about specificity and declaration order — the two
-things a style cascade is actually for — is outside it. `#e3.alpha` and
-`div:is(.beta, .gamma) > em:only-of-type` are both in the corpus, and the lane
-knows which elements each matches; it does not know which of the two a browser
-would honour where they hit one element, which is the question an author files a
-bug about. And the material is already in the corpus, which was counted rather
-than imagined: over the first 60 cases, 22 pairs of selectors hit the same
-element — 12 of the 60 cases have at least one such pair — including pairs whose
-winner is the whole point of specificity. In `case-0015`, `section` and `.big`
-both pick out `e11`, and `em.alpha:nth-last-child(2)` and `.big` both pick out
-`e24`. Today those two get two different properties, are both marked, and nothing
-asks which one a browser honours.
+things a style cascade is actually for — was outside it. `#e3.alpha` and
+`div:is(.beta, .gamma) > em:only-of-type` are both in the corpus, and the lane knew
+which elements each matched; it did not know which of the two a browser would honour
+where they hit one element, which is the question an author files a bug about. And
+the material was already in the corpus, which was counted rather than imagined: over
+the first 60 cases, 22 pairs of selectors hit the same element — 12 of the 60 cases
+have at least one such pair — including pairs whose winner is the whole point of
+specificity. In `case-0015`, `section` and `.big` both picked out `e11`, and
+`em.alpha:nth-last-child(2)` and `.big` both picked out `e24`.
 
-## 2. The shape of the change
+## 2. The shape that was built
 
-* **Two rules, one property, one element.** Give a case one *pair* of selectors
-  and one property, both rules setting that same property to different marks (a
-  winner at `7px`, a loser at `0px`), and ask each engine for the elements whose
-  computed value is the winner's. Where the two rules apply to different elements
-  the answer is the same as today's; where they overlap, the answer is
-  specificity-and-order, and it is checkable in every engine with no new API.
-  The canary carries a pair too: two rules on `.canary`, the later-and-more-specific
-  one must win.
-* **`MARKER_POOL` stops being a per-selector budget.** With one property per *pair*
-  rather than per selector, the pool's size stops capping the case length (the
-  generator caps `6..12` selectors because there are 13 properties;
-  `gen_cases.py` says why). That is a side benefit and should be taken, not
-  traded for the pair semantics.
-* **Nothing about the properties changes.** The finding's table is the reason:
-  a property that vanishes against layout (`height`, `width`, `block-size`,
-  `inline-size`), that spreads to descendants (`text-underline-offset`,
-  `text-decoration-thickness`), or that this engine does not store
-  (`scroll-margin-top`, `inset-block-start`, and `outline-width` on 64 selectors
-  of 400 for a reason nobody established) is unusable for a *winner* question for
-  all the same reasons, more so — a winner test needs the loser to be visible too.
+* **Two rules, one property, one element.** A pair is two selectors and one
+  property, both rules setting that property, the first at `7px` and the second at
+  `3px`, and each engine is asked for the elements carrying each mark. Where the two
+  rules apply to different elements the answer is the union; where they overlap it is
+  specificity-and-order, and it is checkable in every engine with no new API. The
+  canary carries a pair too — `.canary { text-indent: 3px }` and
+  `.canary.canary { text-indent: 7px }` — and asserts only that the element read one
+  of the two, never which: a real specificity bug has to be graded, not refused.
+* **Two marks, not a mark and the base value.** The shape this task was opened with
+  had the loser at `0px`, which is the base every element starts on; that makes "the
+  losing rule applied here" and "nothing applied here" one reading, and the report
+  cannot then tell a did-it-apply difference from a which-rule-won difference. Both
+  marks are lengths of their own and both were measured reading back exactly in the
+  three implementations (finding 773 §3).
+* **`MARKER_POOL` keeps its meaning.** A pair property is drawn from a second pool
+  that shares no property with it, because a pair rule and a solo rule touching one
+  property would make both answers unreadable. The case grows by its pairs rather
+  than by trading solos for them, so the DOM columns still ask the full grammar.
 
-## 3. What has to be true afterwards
+## 3. What had to be true afterwards
 
-The new answers join `FIELDS`, so every field the grading touches is one more
-place the controls have to say something about: at minimum, a case where the two
-references agree on the winner and this engine does not must be a failure naming
-that field, and a winner disagreement must be distinguishable from a
-did-it-apply disagreement in the report — the two are different bugs and one line
-per selector is not enough to tell them apart, so the report needs to name which
-of the pair it thinks went wrong.
-
-The value questions the 751 finding measured but did not chase — `outline-width`
-on 64 selectors, `inset-block-start` on 22 — belong to the CSS lane, not here. The
-`scroll-margin`/`scroll-padding` one is already in the source as a TODO
-([`../../src/css/StyleResolver.cpp`](../../src/css/StyleResolver.cpp), the
-"no renderer support yet" line in the declaration parser) and this task is not
-where it gets closed.
+The new answers join the graded fields, so every field the grading touches is one
+more place the controls have to say something about: a case where the two references
+agree on the winner and this engine does not is a failure naming that field, and a
+winner disagreement is distinguishable from a did-it-apply disagreement in the
+report. Both hold: controls 15 to 18 in `--self-test` (18/18) pin them, and the
+perturbed-page control's 137 pure winner differences are all named as winners and
+none of them is named by the reference-free check.
 
 ## Files
 
 `tools/selectors/gen_cases.py`, `tools/selectors/diff_selectors.py`,
-`tests/selectors/ledger.txt` (which may only fall), the `Makefile` and
+`tests/selectors/ledger.txt` (which may only fall), and the `Makefile` and
 `ci.yml` wording that says what the column asks.
 
 ## Note
 
-Do not let the pair semantics quietly become a third oracle. The value of the lane
-is that no expectation is recorded anywhere: the winner is whatever two engines
-that ship say, and the ledger holds only what this engine owes. A case where the
-references disagree about the winner is *excluded*, the same as anywhere else in
-this lane — it is not a hint about which one to trust.
+The pair semantics did not become a third oracle. No expectation is recorded
+anywhere: the winner is whatever two engines that ship say, and the ledger holds
+only what this engine owes. A case where the references disagree about the winner
+is *excluded*, the same as anywhere else in this lane — it is not a hint about which
+one to trust.

@@ -80,7 +80,8 @@ make -j2 asan-suite SUITE=tests/suites/734-multimark-font-fallback.cpp
 ```
 
 Pristine-main `10aba3e6` / claim `30f03a0` configured CLI passes **2/26**;
-implementation `cdf6cc1b` with expanded controls `f8aa49cc` passes **26/26**.
+implementation `cdf6cc1b` with expanded controls `f8aa49cc` / `7b9ed8f6`
+passes **26/26**.
 The original 24-case set was 2/24 → 24/24; two Hebrew RTL cases were then
 added and are included in the final count. Installed RTL uses an explicit
 family list with a range-ineligible trap, as Phase 718 did, so it measures
@@ -93,5 +94,14 @@ is CSSWG commit
 [`ccbabac02fdc3a45f406fb6cc855cd3ec6bf3321`](https://github.com/w3c/csswg-drafts/blob/ccbabac02fdc3a45f406fb6cc855cd3ec6bf3321/css-fonts-4/Overview.bs).
 This work broadens the previous implementation slice, not that specification.
 
-Final normal/sanitizer, regression, fuzz and isolated costs will be recorded
-here after their runs. No speedup is claimed.
+Canonical own-suite ASan/UBSan on that tree passes **4019 checks**, including
+all **583** inventory spellings and **26** exact expected runs, no report.
+The expanded controls cover the inclusive 32-input-scalar boundary, an
+in-bound input whose NFD expansion exceeds the separate temporary bound,
+unsupported/excluded/CCC-zero/selector/joined continuations, partial members,
+no cross-member aggregation, style/weight/ranges and lazy failed sources,
+installed valid-face cap, owner survival across resets and positive-cache
+eviction, nominal APIs, original byte clusters, slant and actual CSS layout.
+
+Final normal/regression, fuzz and isolated costs will be recorded here after
+their runs. No speedup is claimed.

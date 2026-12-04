@@ -26,6 +26,7 @@ The independent fontTools/Unicode/HarfBuzz generator records **583** canonical
 multi-mark spellings plus **26** expected face-and-glyph runs. It uses actual
 cmap and metrics, GPOS mark-to-base/mark-to-mark positioning, canonical-order
 permutations, singleton aliases and deterministic Ahem-derived outlines.
+The canonical own-suite ASan/UBSan run passes **4019 checks**, no report.
 The focused suite range-gates each inventory result to its independently
 expected NFC scalar. The configured real CLI measures expected black-pixel
 area and ink extent using the independent PNG reader. HarfBuzz shapes chosen

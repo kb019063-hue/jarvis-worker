@@ -33,6 +33,38 @@ def main(probe: str, check_node: bool = False) -> int:
         if actual != expected:
             raise AssertionError(f'{source!r}: expected {expected!r}, got {actual!r}')
 
+    # The original string-only oracle collapsed every pair such as number 42
+    # and string "42". Check both successful and thrown values independently
+    # against Node's type and String(value), including callable and null kinds.
+    typed_values = [
+        ('undefined', 'undefined', 'undefined'), ('"undefined"', 'string', 'undefined'),
+        ('null', 'null', 'null'), ('"null"', 'string', 'null'),
+        ('true', 'boolean', 'true'), ('"true"', 'string', 'true'),
+        ('42', 'number', '42'), ('"42"', 'string', '42'),
+        ('NaN', 'number', 'NaN'), ('"NaN"', 'string', 'NaN'),
+        ('({toString:function(){return "42"}})', 'object', '42'),
+        ('Symbol("token")', 'symbol', 'Symbol(token)'),
+        ('"Symbol(token)"', 'string', 'Symbol(token)'),
+        ('String', 'function', 'function String() { [native code] }'),
+        ('new TypeError("boom")', 'object', 'TypeError: boom'),
+        ('"TypeError: boom"', 'string', 'TypeError: boom'),
+    ]
+    for source, type_name, text in typed_values:
+        for completion, prefix in [('value', ''), ('threw', 'throw ')]:
+            script = prefix + source
+            expected = ('ok:' if completion == 'value' else 'err:') + type_name + ':' + text
+            actual = oracle.run_probe(probe, script)
+            if actual != {'ast': expected, 'vm': expected}:
+                raise AssertionError(f'{script!r}: expected {expected!r}, got {actual!r}')
+            if check_node:
+                code = ('let value,kind;try{value=(0,eval)(' + json.dumps(script) +
+                        ');kind="value"}catch(e){value=e;kind="threw"}'
+                        'console.log(JSON.stringify([kind,value===null?"null":typeof value,String(value)]))')
+                node = subprocess.run(['node', '-e', code], capture_output=True,
+                                      text=True, timeout=10, check=True)
+                if json.loads(node.stdout) != [completion, type_name, text]:
+                    raise AssertionError(f'{script!r}: unexpected Node result {node.stdout!r}')
+
     # These values previously collided, split Python's lines, or could send
     # terminal controls. Test both completion kinds and the literal escape.
     payloads = [
@@ -100,6 +132,10 @@ def main(probe: str, check_node: bool = False) -> int:
     for code, stdout in [(0, ''), (0, 'ast value number 1\n'),
                          (0, 'ast value number 1\nast value number 1\nvm value number 1\n'),
                          (1, 'ast value number 1\nvm value number 1\n'),
+                         (0, 'ast value 1\nvm value number 1\n'),
+                         (0, 'ast value mystery 1\nvm value number 1\n'),
+                         (0, 'ast value native 1\nvm value number 1\n'),
+                         (0, 'ast threw string\nvm threw string x\n'),
                          (0, 'ast value string \\q\nvm value string ok\n'),
                          (0, 'ast value string \\x0A\nvm value string ok\n'),
                          (0, 'ast value string broken\\\nvm value string ok\n'),
@@ -159,6 +195,26 @@ def main(probe: str, check_node: bool = False) -> int:
     finally:
         oracle.AGREES, oracle.REFUSES = old_agrees, old_refuses
 
+    # Equal-looking text of different types must fail, including throws.
+    for completion, ast_type, vm_type, value in [
+        ('value', 'number', 'string', '42'),
+        ('value', 'null', 'string', 'null'),
+        ('threw', 'object', 'string', 'TypeError: boom'),
+    ]:
+        old_agrees, old_refuses = oracle.AGREES, oracle.REFUSES
+        try:
+            oracle.AGREES = [oracle.Case('test case', 'types differ')]
+            oracle.REFUSES = []
+            fake = CompletedProcess([], 0,
+                f'ast {completion} {ast_type} {value}\nvm {completion} {vm_type} {value}\n', '')
+            out = io.StringIO()
+            with patch.object(oracle.subprocess, 'run', return_value=fake), contextlib.redirect_stdout(out):
+                status = oracle.main(['test_bytecode_probe.py', probe])
+            if status != 1 or '0/1 agree' not in out.getvalue():
+                raise AssertionError(f'different completion types agreed: {out.getvalue()}')
+        finally:
+            oracle.AGREES, oracle.REFUSES = old_agrees, old_refuses
+
     # Identical conversion failures on both sides must fail the agreement
     # gate, and an AST conversion failure must not be counted as a refusal.
     old_agrees, old_refuses = oracle.AGREES, oracle.REFUSES
@@ -190,8 +246,9 @@ def main(probe: str, check_node: bool = False) -> int:
     finally:
         oracle.AGREES, oracle.REFUSES = old_agrees, old_refuses
 
-    print(f'test_bytecode_probe: {len(cases)} completion cases, {len(payloads) * 2} lossless payloads, '
-          f'{len(conversion_cases)} conversion failures, compiler tag, checkpoint and refusal gate pass' +
+    print(f'test_bytecode_probe: {len(cases)} completion cases, {len(typed_values) * 2} typed completions, '
+          f'{len(payloads) * 2} lossless payloads, {len(conversion_cases)} conversion failures, '
+          f'compiler tag, checkpoint and refusal gate pass' +
           ('; Node checked' if check_node else ''))
     return 0
 

@@ -200,11 +200,13 @@ PaintRole paint_role(const LayoutBox& box) {
 // fragment's own left edge and stops half a stroke short of its right edge, so
 // the pieces of one word join up instead of leaving gaps.
 //
-// A stroke is drawn from rectangles only. `solid` is one; `double` is two of
+// Four styles are drawn from rectangles: `solid` is one; `double` is two of
 // the stroke's thickness with a gap of one; `dashed` dashes of three strokes
-// with gaps of two; `dotted` round dots of one stroke with gaps of one; and
-// `wavy` one-pixel columns that follow a sine of a stroke's amplitude and a
-// four-stroke period. Those are the UA's choices: CSS leaves them open.
+// with gaps of two; and `dotted` round dots of one stroke with gaps of one.
+// Those are the UA's choices: CSS leaves them open. `wavy` is not a rectangle
+// at all -- its amplitude is half a stroke, so sampled in one-pixel columns it
+// degenerates to a two-position staircase -- and it is emitted as
+// `DrawWaveCommand`, a sine the rasterizer strokes with coverage.
 // ---------------------------------------------------------------------------
 namespace {
 
@@ -258,12 +260,19 @@ void stroke_decoration_line(TextDecorationStyle style, float x, float width, flo
         return;
     }
     case TextDecorationStyle::Wavy: {
-        const float period = 4.0f * t;
-        const float two_pi = 6.2831853f;
-        for (float p = 0.0f; p < width; p += 1.0f) {
-            const float top = y + 0.5f * t * std::sin(two_pi * p / period);
-            rect(x + p, top, std::min(1.0f, width - p), t, 0.0f);
-        }
+        // The curve itself, not a column of one-pixel rectangles: the
+        // rasterizer strokes the sine with coverage so the crests are round.
+        DrawWaveCommand wave;
+        wave.x = x;
+        wave.width = width;
+        // `y` is the line's top edge, as for the flat styles; the wave swings
+        // about the middle of a stroke there.
+        wave.y = y + 0.5f * t;
+        wave.amplitude = 0.5f * t;
+        wave.period = 4.0f * t;
+        wave.thickness = t;
+        wave.color = color;
+        list.add(wave);
         return;
     }
     }

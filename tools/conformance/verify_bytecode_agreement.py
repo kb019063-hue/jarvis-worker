@@ -1005,6 +1005,15 @@ AGREES: list[Case] = [
 # number, and so the day one of them starts working shows up as a failure
 # rather than as silence.
 REFUSES: list[Case] = [
+    # Eight cases left this list on 4 December 2026, when Phase 747 made a
+    # duplicate lexical declaration a parse-time SyntaxError. Each named a name
+    # twice — `catch([a]){let a=3}` and its six relatives — so the **parser**
+    # now refuses it before either path is reached, and both paths answer the
+    # same `Identifier 'a' has already been declared`. They are gone rather
+    # than rewritten because there is nothing left for this list to say about
+    # them: what they were here for (a compiler refusal to one day remove) is
+    # no longer a compiler question. Phase 747's suite in `tests/suites/747-*`
+    # and the six suites beside it hold the rule on the compiler's side.
     Case("try{throw [1]}catch([a]){{const a=a;a}}", "const self reference"),
     Case("try{throw [1]}catch([a]){{a;const a=3;a}}", "const pre-read"),
     Case("try{throw [1]}catch([a]){{const a=String(3);a}}", "const plain expression source"),

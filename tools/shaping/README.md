@@ -619,3 +619,31 @@ reordering, Lao `SARA AM`) and `--synthetic`, `16` cases against a synthetic
 differentials agree on all six fields with `ink.py` **60/60** and `outlines.py`
 **20/20** unchanged; see `docs/phases/547-opentype-source-clusters.md`.
 
+
+## Devanagari extension itemization (Phase 753, finding 753)
+
+This is **not** an upgrade to general Indic syllable shaping, nor does it
+reclassify the older diagnostic's unsupported Devanagari cases as matches.
+`tests/font/753-make-devanagari-extension-fixtures.py` independently enumerates
+Unicode 17 Script=Devanagari with Node 22 (cross-checking fontTools), and emits
+three Ahem-derived fonts plus `753-devanagari-extension-oracle.json`. All **42**
+extension characters are witnessed by a Dev2-only `ccmp` substitution; **19**
+extension marks also have named and configured-installed fallback contracts.
+Three controls retain ordinary, Latin/Inherited and basic-Devanagari behavior.
+
+Reproduce (fontTools 4.69.1, uharfbuzz 0.52.0 / HarfBuzz 12.1.0; Node Unicode 17):
+
+```sh
+PYTHONPATH=build/753-python-deps python3 tests/font/753-make-devanagari-extension-fixtures.py
+make -j2 all
+make suite SUITE=tests/suites/753-devanagari-extension-itemization.cpp
+python3 tests/font/753-build-cli-fixture.py
+python3 tests/font/753-check-devanagari-extension-render.py
+```
+
+The suite compares exact glyphs, advances, offsets and original UTF-8 clusters;
+the configured **real CLI** checks independent predicted solid ink extent and
+area (**3/83 before → 83/83 after**). HarfBuzz shapes explicitly chosen script
+runs; it does not choose CSS fallback families. The synthetic outlines do not
+prove real-font Indic syllable/conjunct support. See
+[Phase 753](../../docs/phases/753-devanagari-extension-itemization.md).

@@ -17,7 +17,7 @@ def main(probe: str, check_node: bool = False) -> int:
         ('undefined', {'ast': 'ok:undefined', 'vm': 'ok:undefined'}),
         ('throw undefined', {'ast': 'err:undefined', 'vm': 'err:undefined'}),
         ('throw ""', {'ast': 'err:', 'vm': 'err:'}),
-        ('throw "a\\nb"', {'ast': 'err:a b', 'vm': 'err:a b'}),
+        ('throw "a\\nb"', {'ast': 'err:a\nb', 'vm': 'err:a\nb'}),
         ('throw "vm value 99"', {'ast': 'err:vm value 99', 'vm': 'err:vm value 99'}),
         ('throw "not supported by the bytecode compiler"', {
             'ast': 'err:not supported by the bytecode compiler',
@@ -32,6 +32,39 @@ def main(probe: str, check_node: bool = False) -> int:
         actual = oracle.run_probe(probe, source)
         if actual != expected:
             raise AssertionError(f'{source!r}: expected {expected!r}, got {actual!r}')
+
+    # These values previously collided, split Python's lines, or could send
+    # terminal controls. Test both completion kinds and the literal escape.
+    payloads = [
+        '', 'a b', 'a\nb', 'a\rb', 'a\\nb', 'a\\rb', 'a\\x00b',
+        '\x00\x01\t\v\f\x1b\x1f\x7f', 'é', '😀', '\u0085', '\u2028', '\u2029',
+        'ast value spoof\nvm value spoof', 'é\\n\r\n😀',
+    ]
+    for value in payloads:
+        literal = json.dumps(value, ensure_ascii=True)
+        for kind, prefix in [('value', ''), ('threw', 'throw ')]:
+            source = prefix + literal
+            expected = ('ok:' if kind == 'value' else 'err:') + value
+            actual = oracle.run_probe(probe, source)
+            if actual != {'ast': expected, 'vm': expected}:
+                raise AssertionError(f'{source!r}: expected {expected!r}, got {actual!r}')
+            if check_node:
+                code = ('let value;try{value=(0,eval)(' + json.dumps(source) +
+                        ')}catch(e){value=e}process.stdout.write(JSON.stringify(value))')
+                node = subprocess.run(['node', '-e', code], capture_output=True,
+                                      text=True, timeout=10, check=True)
+                if json.loads(node.stdout) != value:
+                    raise AssertionError(f'{source!r}: unexpected Node output {node.stdout!r}')
+
+    # Exercise every possible byte, including invalid UTF-8, in the parser
+    # and diagnostic renderer; these need not arise from valid JS strings.
+    for byte in range(256):
+        value = bytes([byte]).decode('utf-8', 'surrogateescape')
+        encoded = oracle.display_payload(value)
+        if oracle.decode_payload(encoded) != value:
+            raise AssertionError(f'byte {byte:02X} failed payload round trip')
+    if oracle.described('err:a\nb') != r'threw: a\nb':
+        raise AssertionError('diagnostic leaked a raw newline')
 
     # Formatting is not script execution. A failed conversion must not crash,
     # replace a successful completion with a script throw, or recursively
@@ -66,7 +99,12 @@ def main(probe: str, check_node: bool = False) -> int:
     # Missing, duplicate, or interrupted output must never pass as agreement.
     for code, stdout in [(0, ''), (0, 'ast value 1\n'),
                          (0, 'ast value 1\nast value 1\nvm value 1\n'),
-                         (1, 'ast value 1\nvm value 1\n')]:
+                         (1, 'ast value 1\nvm value 1\n'),
+                         (0, 'ast value \\q\nvm value ok\n'),
+                         (0, 'ast value \\x0A\nvm value ok\n'),
+                         (0, 'ast value broken\\\nvm value ok\n'),
+                         (0, 'ast value a\u2028b\nvm value ok\n'),
+                         (0, 'ast value a\rb\nvm value ok\n')]:
         fake = CompletedProcess([], code, stdout, 'probe failed')
         with patch.object(oracle.subprocess, 'run', return_value=fake):
             try:
@@ -106,6 +144,21 @@ def main(probe: str, check_node: bool = False) -> int:
     if collected != {'ast': 'err:123', 'vm': 'err:123'}:
         raise AssertionError(f'thrown object did not survive gc: {collected!r}')
 
+    # The old space-normalizing protocol made these different completions
+    # identical. Check the actual agreement gate with encoded probe output.
+    old_agrees, old_refuses = oracle.AGREES, oracle.REFUSES
+    try:
+        oracle.AGREES = [oracle.Case('test case', 'newline must differ from space')]
+        oracle.REFUSES = []
+        fake = CompletedProcess([], 0, r'ast value a\nb' + '\nvm value a b\n', '')
+        out = io.StringIO()
+        with patch.object(oracle.subprocess, 'run', return_value=fake), contextlib.redirect_stdout(out):
+            status = oracle.main(['test_bytecode_probe.py', probe])
+        if status != 1 or '0/1 agree' not in out.getvalue():
+            raise AssertionError(f'different newline and space values agreed: {out.getvalue()}')
+    finally:
+        oracle.AGREES, oracle.REFUSES = old_agrees, old_refuses
+
     # Identical conversion failures on both sides must fail the agreement
     # gate, and an AST conversion failure must not be counted as a refusal.
     old_agrees, old_refuses = oracle.AGREES, oracle.REFUSES
@@ -137,8 +190,9 @@ def main(probe: str, check_node: bool = False) -> int:
     finally:
         oracle.AGREES, oracle.REFUSES = old_agrees, old_refuses
 
-    print(f'test_bytecode_probe: {len(cases)} completion cases, {len(conversion_cases)} conversion failures, '
-          f'compiler tag, checkpoint and refusal gate pass' + ('; Node checked' if check_node else ''))
+    print(f'test_bytecode_probe: {len(cases)} completion cases, {len(payloads) * 2} lossless payloads, '
+          f'{len(conversion_cases)} conversion failures, compiler tag, checkpoint and refusal gate pass' +
+          ('; Node checked' if check_node else ''))
     return 0
 
 

@@ -12,7 +12,21 @@
 
 **Phase 683** ([`docs/phases/683-line-decoration-is-one-run.md`](docs/phases/683-line-decoration-is-one-run.md), finding 683) draws a line's decoration as one run across adjacent fragments and intervening spaces, instead of one rectangle per fragment. Runs split where the decoration changes, a fragment carries none, an atomic inline intervenes, or a fragment is invisible, so dash and wave patterns continue across fragments.
 
-**Still open:** `wavy` is sampled, not curved. Propagated block-origin decorations are emitted per text fragment; merging those origins into the line runs is outside Phase 681.
+**Phase 748** ([phase](../phases/748-a-wavy-decoration-is-a-curve.md),
+[finding](../findings/748-a-wave-drawn-as-columns-could-not-curve.md)) makes a
+`wavy` line a curve: `wavy` is one `DrawWaveCommand` and
+`BitmapRenderer::wave_centerline_distance` strokes the sine with coverage,
+where it was a column of one-pixel rectangles quantised to whole pixels in
+both axes — at the default thickness a half-pixel amplitude delivered as two
+flat rows, and at 16px a single-ink-tone staircase. Rendered at 16px the ink
+now has **53 tones** where it had **1**, with the same 16px travel; the display
+list for one wavy line is **1 command** where it was **230**. Suite
+`tests/suites/748-a-wavy-decoration-is-a-curve.cpp` fails on the reverted
+painter. `make test` **760/760**, 114 cross-origin checks.
+
+**Still open:** the wave's phase restarts at each decoration run (CSS does not
+say, and browsers differ), `text-decoration-skip-ink` is absent, and propagated
+block-origin decorations are still emitted per text fragment. Propagated block-origin decorations are emitted per text fragment; merging those origins into the line runs is outside Phase 681.
 
 ## Files
 

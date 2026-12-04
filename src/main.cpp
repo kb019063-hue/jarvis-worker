@@ -615,6 +615,11 @@ int main(int argc, char* argv[]) {
                     std::cout << "  DrawBorder: [" << arg.rect.x << ", " << arg.rect.y
                               << ", " << arg.rect.width << ", " << arg.rect.height
                               << "] Color: " << arg.color.to_hex() << "\n";
+                } else if constexpr (std::is_same_v<T, litebird::DrawWaveCommand>) {
+                    std::cout << "  DrawWave: x=" << arg.x << " width=" << arg.width
+                              << " y=" << arg.y << " amplitude=" << arg.amplitude
+                              << " period=" << arg.period << " thickness=" << arg.thickness
+                              << " Color: " << arg.color.to_hex() << "\n";
                 } else if constexpr (std::is_same_v<T, litebird::DrawTextCommand>) {
                     std::cout << "  DrawText: (" << arg.position.x << ", " << arg.position.y
                               << ") \"" << litebird::terminal_safe(arg.text) << "\" Color: " << arg.color.to_hex() << "\n";

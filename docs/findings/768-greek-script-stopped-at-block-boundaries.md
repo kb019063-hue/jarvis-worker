@@ -27,7 +27,9 @@ mark anchors and Grek-only substitutions. HarfBuzz predicts **194** exact runs:
 The CLI executes the unmodified application entry point with public font
 configuration and compares independently predicted solid ink/area, not a
 second rendering of this engine. Exact glyph, position, advance, face and
-original UTF-8 cluster rows are checked by the focused suite.
+original UTF-8 cluster rows are checked by the focused suite: **7065 normal
++ 7065 canonical ASan/UBSan checks** pass with no report. Configured CLI
+improves **20/194 → 194/194**.
 
 Commands and results are in
 [Phase 768](../phases/768-greek-out-of-block-itemization.md).

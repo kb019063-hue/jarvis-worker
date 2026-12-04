@@ -71,7 +71,8 @@ reader compares fontTools/HarfBuzz-predicted solid ink extent/black area,
 not browser screenshot parity. Pristine-main CLI passes **20/194**; all 174
 positive extension contracts fail while the 20 controls pass. The focused
 baseline fails check **16** at U+1D26. After the range change the focused
-suite passes **7065 checks** and the configured CLI passes **194/194**.
+suite passes **7065 normal + 7065 canonical ASan/UBSan checks**, no report,
+and the configured CLI passes **194/194**.
 
 ## Still open
 

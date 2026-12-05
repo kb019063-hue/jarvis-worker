@@ -311,10 +311,15 @@ bool module_binding_token(const JsToken& token) {
 }
 
 bool module_export_name_token(const JsToken& token) {
-    // This static subset accepts IdentifierName (including keywords such as
-    // `default`) but deliberately leaves string-named imports/exports to a
-    // future complete module grammar.
-    return token.type == JsTokenType::Identifier || token.is_keyword;
+    // IdentifierName (including keywords such as `default`) or a string
+    // module name (ECMA-262 ModuleExportName). A string is legal only where
+    // the grammar puts a ModuleExportName: right of `as` in an export clause,
+    // left of `as` in an import clause or a re-export. The positions where it
+    // is not — the local side of an export clause without `from`, an import
+    // shorthand — fall through to the binding-identifier checks below and are
+    // still refused there.
+    return token.type == JsTokenType::Identifier || token.is_keyword ||
+           token.type == JsTokenType::String;
 }
 
 [[noreturn]] void module_syntax_error(const JsToken& token, std::string_view detail) {
@@ -502,13 +507,137 @@ std::size_t parse_module_import(const std::vector<JsToken>& tokens,
     return end;
 }
 
+// Walks one binding pattern (pos at its `{` or `[`), exports every name it
+// binds, and leaves pos just past the pattern's close token. The normal
+// parser validates the pattern and records the same names in lexical_decls;
+// this walk only has to agree with it about which tokens are bindings.
+void collect_binding_pattern_exports(const std::vector<JsToken>& tokens,
+                                     std::size_t& pos,
+                                     ModuleTransform& transform) {
+    const JsTokenType close = tokens[pos].type == JsTokenType::OpenBrace
+                                  ? JsTokenType::CloseBrace
+                                  : JsTokenType::CloseBracket;
+    ++pos;
+    auto export_binding = [&](const JsToken& where) {
+        module_add_export(transform, where, module_token_name(where), module_token_name(where));
+    };
+    // An element's `= AssignmentExpression`: no top-level comma, so depth
+    // alone decides where the element ends. Leaves pos on the comma or the
+    // pattern's close token for the caller's loop.
+    auto skip_default = [&] {
+        int depth = 0;
+        while (pos < tokens.size()) {
+            const JsTokenType type = tokens[pos].type;
+            if (depth == 0 && (type == JsTokenType::Comma || type == close)) return;
+            switch (type) {
+                case JsTokenType::OpenParen:
+                case JsTokenType::OpenBracket:
+                case JsTokenType::OpenBrace: ++depth; break;
+                case JsTokenType::CloseParen: if (depth > 0) --depth; break;
+                case JsTokenType::CloseBracket:
+                case JsTokenType::CloseBrace: if (depth > 0) --depth; break;
+                default: break;
+            }
+            ++pos;
+        }
+    };
+    // One BindingElement: a nested pattern, or the identifier it binds,
+    // then an optional default.
+    auto collect_element = [&]() {
+        if (pos >= tokens.size()) return;
+        const JsTokenType type = tokens[pos].type;
+        if (type == JsTokenType::OpenBrace || type == JsTokenType::OpenBracket) {
+            collect_binding_pattern_exports(tokens, pos, transform);
+        } else if (module_binding_token(tokens[pos])) {
+            export_binding(tokens[pos]);
+            ++pos;
+        } else {
+            pos = tokens.size();  // malformed; the real parser fails the source
+            return;
+        }
+        if (pos < tokens.size() && tokens[pos].type == JsTokenType::Equal) {
+            ++pos;
+            skip_default();
+        }
+    };
+
+    if (close == JsTokenType::CloseBracket) {
+        while (pos < tokens.size() && tokens[pos].type != close) {
+            if (tokens[pos].type == JsTokenType::Comma) {  // elision
+                ++pos;
+                continue;
+            }
+            if (tokens[pos].type == JsTokenType::Ellipsis) {
+                ++pos;
+                collect_element();
+                continue;
+            }
+            collect_element();
+        }
+        if (pos < tokens.size()) ++pos;  // past `]`
+        return;
+    }
+
+    while (pos < tokens.size() && tokens[pos].type != close) {
+        if (tokens[pos].type == JsTokenType::Comma) {
+            ++pos;
+            continue;
+        }
+        if (tokens[pos].type == JsTokenType::Ellipsis) {  // ...rest binds a name
+            ++pos;
+            if (pos < tokens.size() && module_binding_token(tokens[pos])) {
+                export_binding(tokens[pos]);
+                ++pos;
+            }
+            continue;
+        }
+        // PropertyName: `"key":` / `1:` / `[computed]:` / `identifier:` — or
+        // the shorthand form where the identifier itself is the binding.
+        if (tokens[pos].type == JsTokenType::Identifier || tokens[pos].is_keyword) {
+            if (pos + 1 < tokens.size() && tokens[pos + 1].type != JsTokenType::Colon) {
+                export_binding(tokens[pos]);  // shorthand `{ name }`
+                ++pos;
+                if (pos < tokens.size() && tokens[pos].type == JsTokenType::Equal) {
+                    ++pos;
+                    skip_default();
+                }
+                continue;
+            }
+            ++pos;  // `identifier:` — the colon is consumed below
+        } else if (tokens[pos].type == JsTokenType::String ||
+                   tokens[pos].type == JsTokenType::Number) {
+            ++pos;  // the key is not a binding
+        } else if (tokens[pos].type == JsTokenType::OpenBracket) {
+            int depth = 0;  // computed key: skip `[expr]`
+            while (pos < tokens.size()) {
+                const JsTokenType type = tokens[pos].type;
+                if (depth == 0 && type == JsTokenType::CloseBracket) break;
+                if (type == JsTokenType::OpenBracket) ++depth;
+                else if (type == JsTokenType::CloseBracket && depth > 0) --depth;
+                ++pos;
+            }
+            if (pos < tokens.size()) ++pos;
+        } else {
+            pos = tokens.size();  // malformed; the real parser fails the source
+            return;
+        }
+        if (pos >= tokens.size() || tokens[pos].type != JsTokenType::Colon) {
+            pos = tokens.size();  // malformed; the real parser fails the source
+            return;
+        }
+        ++pos;  // past `:` — the value is the binding element
+        collect_element();
+    }
+    if (pos < tokens.size()) ++pos;  // past `}`
+}
+
 void collect_simple_exported_declarations(const std::vector<JsToken>& tokens,
                                           std::size_t first,
                                           ModuleTransform& transform) {
     // The normal parser handles the declarations themselves. We only need the
     // names to copy into the export namespace after the wrapper has evaluated.
-    // Binding patterns are deliberately refused here instead of silently
-    // omitting one of their exported bindings.
+    // A binding pattern contributes every name it binds — the parser records
+    // the same set in lexical_decls, so the two walks agree.
     std::size_t pos = first;
     bool need_binding = true;
     int paren = 0;
@@ -522,8 +651,14 @@ void collect_simple_exported_declarations(const std::vector<JsToken>& tokens,
                 return;
             }
             if (need_binding) {
+                if (token.type == JsTokenType::OpenBrace ||
+                    token.type == JsTokenType::OpenBracket) {
+                    collect_binding_pattern_exports(tokens, pos, transform);
+                    need_binding = false;
+                    continue;
+                }
                 if (!module_binding_token(token)) {
-                    module_syntax_error(token, "exported var/let/const declarations require simple identifier bindings");
+                    module_syntax_error(token, "exported var/let/const declarations require a binding identifier or pattern");
                 }
                 module_add_export(transform, token, module_token_name(token), module_token_name(token));
                 need_binding = false;

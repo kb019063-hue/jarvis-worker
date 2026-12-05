@@ -825,6 +825,198 @@ bool parse_radial_gradient(std::string_view raw, Color current_color, bool dark_
     return true;
 }
 
+/// `conic-gradient()` and `repeating-conic-gradient()` (CSS Images 4
+/// §3.6): an optional `from <angle>` and `at <position>`, then the colour
+/// stops, whose positions are angles (deg, grad, turn, rad) or percentages
+/// of the turn. The sweep runs clockwise from 12 o'clock; the stops share
+/// the linear parser's fixup and tiling helpers, with every position
+/// clamped into the turn's [0, 1] — a stop past the ending angle is the
+/// ending angle, per the finite-line reading css-images-4 gives the conic
+/// line. No browser-equivalence claim is made for the clamp.
+bool parse_conic_gradient(std::string_view raw, Color current_color, bool dark_scheme, ConicGradient& out) {
+    std::string_view s = css_trim_view(raw);
+    constexpr std::string_view prefix = "conic-gradient(";
+    constexpr std::string_view repeating_prefix = "repeating-conic-gradient(";
+    bool repeating = false;
+    std::size_t plen = 0;
+    auto has_prefix = [](std::string_view v, std::string_view p) {
+        if (v.size() <= p.size() + 1) return false;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            if (static_cast<char>(std::tolower(static_cast<unsigned char>(v[i]))) != p[i]) return false;
+        }
+        return true;
+    };
+    if (has_prefix(s, repeating_prefix)) {
+        repeating = true;
+        plen = repeating_prefix.size();
+    } else if (has_prefix(s, prefix)) {
+        plen = prefix.size();
+    } else {
+        return false;
+    }
+    if (s.back() != ')') return false;
+    std::string_view inner = s.substr(plen, s.size() - plen - 1);
+
+    std::vector<std::string_view> parts;
+    if (!split_gradient_args(inner, parts) || parts.size() < 2) return false;
+
+    ConicGradient grad;
+    std::size_t stop_idx = 0;
+
+    // The optional first argument begins with `from` or `at` — a stop
+    // begins with a colour.
+    {
+        const std::string_view p0 = parts[0];
+        const std::size_t space = p0.find_first_of(" \t\n\r\f");
+        std::string head((space == std::string_view::npos) ? p0 : p0.substr(0, space));
+        for (char& c : head) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (head != "from" && head != "at") stop_idx = 0;
+        else stop_idx = 1;
+    }
+    if (stop_idx == 1) {
+        // Walk `from <angle>`, `at <position>` — either, in either order,
+        // separated by spaces.
+        std::vector<std::string> toks;
+        {
+            std::string_view rest = parts[0];
+            while (!rest.empty()) {
+                const std::size_t space = rest.find_first_of(" \t\n\r\f");
+                const std::string_view tok = (space == std::string_view::npos)
+                    ? rest : rest.substr(0, space);
+                std::string lower(tok);
+                for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                toks.push_back(std::move(lower));
+                rest = (space == std::string_view::npos) ? std::string_view()
+                    : css_trim_view(rest.substr(space + 1));
+            }
+        }
+        // An angle token: a number with a deg, grad, turn or rad unit.
+        auto angle_of = [](const std::string& v, float& out_deg) -> bool {
+            if (v.size() < 4) return false;
+            float scale = 0.0f;
+            std::size_t unit = 0;
+            if (v.compare(v.size() - 3, 3, "deg") == 0) { scale = 1.0f; unit = v.size() - 3; }
+            else if (v.compare(v.size() - 4, 4, "grad") == 0) { scale = 0.9f; unit = v.size() - 4; }
+            else if (v.compare(v.size() - 4, 4, "turn") == 0) { scale = 360.0f; unit = v.size() - 4; }
+            else if (v.compare(v.size() - 3, 3, "rad") == 0) { scale = 180.0f / 3.14159265358979323846f; unit = v.size() - 3; }
+            else return false;
+            const std::string num = v.substr(0, unit);
+            if (num.empty() || num.find_first_not_of("-+.0123456789eE") != std::string::npos) return false;
+            try {
+                const float val = std::stof(num);
+                if (!std::isfinite(val)) return false;
+                out_deg = val * scale;
+                return true;
+            } catch (...) { return false; }
+        };
+        std::size_t k = 0;
+        bool at_seen = false;
+        bool from_seen = false;
+        while (k < toks.size()) {
+            if (toks[k] == "from") {
+                if (from_seen || k + 1 >= toks.size()) return false;
+                float deg = 0.0f;
+                if (!angle_of(toks[k + 1], deg)) return false;
+                grad.from_angle_deg = deg;
+                from_seen = true;
+                k += 2;
+            } else if (toks[k] == "at") {
+                if (at_seen || k + 1 >= toks.size()) return false;
+                std::string pos_val;
+                for (std::size_t j = k + 1; j < toks.size(); ++j) {
+                    if (j > k + 1) pos_val += ' ';
+                    pos_val += toks[j];
+                }
+                BackgroundComponent px, py;
+                if (!parse_background_position(pos_val, px, py)) return false;
+                if (px.auto_size || py.auto_size) return false;
+                grad.pos_x = px.percent ? px.value / 100.0f : px.value;
+                grad.pos_y = py.percent ? py.value / 100.0f : py.value;
+                grad.pos_x_percent = px.percent;
+                grad.pos_y_percent = py.percent;
+                at_seen = true;
+                k = toks.size();
+            } else {
+                return false;
+            }
+        }
+    }
+
+    if (parts.size() - stop_idx < 2) return false;
+    for (std::size_t i = stop_idx; i < parts.size(); ++i) {
+        // A stop: a colour and an optional angle or percentage position.
+        std::string_view p = parts[i];
+        if (p.empty()) return false;
+        std::vector<std::string_view> toks;
+        int d = 0;
+        std::size_t ts = 0;
+        bool in_tok = false;
+        for (std::size_t k = 0; k < p.size(); ++k) {
+            char c = p[k];
+            if (c == '(') { ++d; if (!in_tok) { ts = k; in_tok = true; } }
+            else if (c == ')') { --d; }
+            else if (std::isspace(static_cast<unsigned char>(c)) && d == 0) {
+                if (in_tok) { toks.push_back(p.substr(ts, k - ts)); in_tok = false; }
+            } else if (!in_tok) {
+                ts = k;
+                in_tok = true;
+            }
+        }
+        if (in_tok) toks.push_back(p.substr(ts));
+        if (toks.empty() || toks.size() > 2) return false;
+        Color c;
+        if (!Color::try_parse(std::string(toks[0]), c, current_color, dark_scheme)) return false;
+        GradientStop stop;
+        stop.color = c;
+        if (toks.size() == 2) {
+            const std::string_view pos_tok = toks[1];
+            if (pos_tok.empty()) return false;
+            std::string_view num = pos_tok;
+            float scale = 1.0f / 360.0f;
+            if (pos_tok.back() == '%') {
+                num = pos_tok.substr(0, pos_tok.size() - 1);
+                scale = 1.0f / 100.0f;
+            } else if (pos_tok.size() > 3 && pos_tok.compare(pos_tok.size() - 3, 3, "deg") == 0) {
+                num = pos_tok.substr(0, pos_tok.size() - 3);
+                scale = 1.0f / 360.0f;
+            } else if (pos_tok.size() > 4 && pos_tok.compare(pos_tok.size() - 4, 4, "grad") == 0) {
+                num = pos_tok.substr(0, pos_tok.size() - 4);
+                scale = 1.0f / 400.0f;
+            } else if (pos_tok.size() > 4 && pos_tok.compare(pos_tok.size() - 4, 4, "turn") == 0) {
+                num = pos_tok.substr(0, pos_tok.size() - 4);
+                scale = 1.0f;
+            } else if (pos_tok.size() > 3 && pos_tok.compare(pos_tok.size() - 3, 3, "rad") == 0) {
+                num = pos_tok.substr(0, pos_tok.size() - 3);
+                scale = 1.0f / (2.0f * 3.14159265358979323846f);
+            } else {
+                return false;
+            }
+            const std::string n(num);
+            if (n.empty() || n.find_first_not_of("-+.0123456789eE") != std::string::npos) return false;
+            try {
+                const float val = std::stof(n);
+                if (!std::isfinite(val)) return false;
+                stop.position = val * scale;
+            } catch (...) {
+                return false;
+            }
+        }
+        grad.stops.push_back(stop);
+    }
+
+    // Stops past the ending angle are the ending angle; the start-side
+    // negatives keep their sentinel for the shared fixup, which spreads the
+    // unpinned ones and clamps the ends.
+    for (GradientStop& stop : grad.stops) {
+        if (stop.position > 1.0f) stop.position = 1.0f;
+    }
+    fixup_gradient_stops(grad.stops);
+    if (repeating) tile_gradient_stops(grad.stops);
+
+    out = std::move(grad);
+    return true;
+}
+
 bool parse_timing_function(std::string_view val, TimingFunction& out) {
     std::string_view trimmed = css_trim_view(val);
     if (ascii_iequals(trimmed, "ease")) { out = TimingFunction::Ease; return true; }
@@ -955,6 +1147,19 @@ std::size_t ComputedStyle::hash() const {
                 hash_combine(h, hash_float(stop.position));
             }
         }
+        if (background_conic_gradient) {
+            hash_combine(h, hash_float(background_conic_gradient->from_angle_deg));
+            hash_combine(h, hash_float(background_conic_gradient->pos_x));
+            hash_combine(h, hash_float(background_conic_gradient->pos_y));
+            hash_combine(h, background_conic_gradient->stops.size());
+            for (const auto& stop : background_conic_gradient->stops) {
+                hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
+                                (static_cast<std::size_t>(stop.color.g) << 16) |
+                                (static_cast<std::size_t>(stop.color.b) << 8) |
+                                static_cast<std::size_t>(stop.color.a));
+                hash_combine(h, hash_float(stop.position));
+            }
+        }
     }
     hash_combine(h, hash_float(border_spacing_x));
     hash_combine(h, hash_float(border_spacing_y));
@@ -999,7 +1204,8 @@ std::size_t ComputedStyle::hash() const {
     if (!grid_template_columns.empty() || !grid_template_rows.empty() ||
         !grid_col_track_defs.empty() || !grid_row_track_defs.empty() ||
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
-        !grid_auto_rows.empty() || !grid_named_areas.empty() || !grid_area_name.empty() ||
+        !grid_auto_rows.empty() || !grid_auto_columns.empty() ||
+        !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
         grid_column_start != 0 || grid_column_end != 0 ||
         grid_row_start_span != 0 || grid_row_end_span != 0 ||
@@ -1025,6 +1231,11 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, grid_auto_fit_columns ? 1u : 0u);
         hash_combine(h, grid_auto_rows.size());
         for (const auto& d : grid_auto_rows) {
+            hash_combine(h, hash_float(d.min_px));
+            hash_combine(h, hash_float(d.max_px));
+        }
+        hash_combine(h, grid_auto_columns.size());
+        for (const auto& d : grid_auto_columns) {
             hash_combine(h, hash_float(d.min_px));
             hash_combine(h, hash_float(d.max_px));
         }
@@ -3917,6 +4128,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             std::vector<ComputedStyle::GridAutoRowDef> rows;
             if (parse_grid_auto_rows(trimmed, rows)) style.grid_auto_rows = std::move(rows);
         }
+    } else if (prop == "grid-auto-columns") {
+        // The columns' counterpart. An invalid list is a dropped declaration, as
+        // in the grammar: the value it had stays. `initial` and `unset` restore
+        // `auto`. Phase 783.
+        std::string_view trimmed = css_trim_view(val);
+        if (trimmed == "initial" || trimmed == "unset") {
+            style.grid_auto_columns.clear();
+        } else {
+            std::vector<ComputedStyle::GridAutoRowDef> cols;
+            if (parse_grid_auto_rows(trimmed, cols)) style.grid_auto_columns = std::move(cols);
+        }
     } else if (prop == "grid-template-rows") {
         bool dummy_af = false;
         ComputedStyle::GridTrackDef dummy_def;
@@ -3986,12 +4208,15 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.has_background_image = false;
             style.background_gradient.reset();
             style.background_radial_gradient.reset();
+            style.background_conic_gradient.reset();
             style.background_image_url.clear();
         } else if (val_lower != "inherit") {
             LinearGradient grad;
             if (parse_linear_gradient(val, style.color, style.dark_color_scheme, grad)) {
                 style.has_background_image = true;
                 style.background_gradient = std::move(grad);
+                style.background_radial_gradient.reset();
+                style.background_conic_gradient.reset();
                 style.background_image_url.clear();
             } else if (val_lower.rfind("url(", 0) == 0 && val_lower.back() == ')') {
                 // A url() bitmap: the value is resolved against the document
@@ -3999,6 +4224,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.has_background_image = true;
                 style.background_gradient.reset();
                 style.background_radial_gradient.reset();
+                style.background_conic_gradient.reset();
                 style.background_image_url = parse_css_url_value(val);
                 if (style.background_image_url.empty()) style.has_background_image = false;
             } else {
@@ -4007,15 +4233,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                     style.has_background_image = true;
                     style.background_gradient.reset();
                     style.background_radial_gradient = std::move(radial);
+                    style.background_conic_gradient.reset();
                     style.background_image_url.clear();
-                } else if (val_lower.rfind("conic-gradient(", 0) == 0) {
-                    // Recognised, accepted as a background-image, and not yet
-                    // painted: the linear, repeating-linear, radial and
-                    // repeating-radial gradients and url() bitmaps are.
-                    style.has_background_image = true;
-                    style.background_gradient.reset();
-                    style.background_radial_gradient.reset();
-                    style.background_image_url.clear();
+                } else {
+                    ConicGradient conic;
+                    if (parse_conic_gradient(val, style.color, style.dark_color_scheme, conic)) {
+                        style.has_background_image = true;
+                        style.background_gradient.reset();
+                        style.background_radial_gradient.reset();
+                        style.background_conic_gradient = std::move(conic);
+                        style.background_image_url.clear();
+                    }
                 }
             }
         }
@@ -5359,26 +5587,39 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     std::vector<Matched> matched;
     int order = 0;
     // The specificity of `sel` for this element. One whose specificity is not
-    // fixed -- Selectors 4 §17: `:is()` has that of the most specific argument
-    // that matches, `:not()` and `:has()` that of their most specific
-    // argument, matched or not -- has each of those pseudo-classes asked of
-    // its argument list here, as `match_selector_impl` asks for the element's
-    // own rules. `::before` and `::after` keep the parser's static count,
-    // which is what their cascade has always used and is not this phase's to
-    // change (docs/tasks/776-is-and-not-in-generated-content-rules-count-as-one-class.md).
+    // fixed has each of its functional pseudo-classes asked of its argument
+    // list here, as `match_selector_impl` asks for the element's own rules.
+    // Every pseudo-element is answered this way, `::before` and `::after`
+    // beside `::backdrop` (Phase 799; before it they kept the parser's static
+    // count, in which each of these is one class).
+    //
+    // Selectors 4 §17: "The specificity of an :is(), :not(), or :has()
+    // pseudo-class is replaced by the specificity of the most specific complex
+    // selector in its selector list argument" -- matched or not, so `:is(em,
+    // #foo)` is (1,0,0) on an `em`. `:where()` is replaced by zero. CSS
+    // Shadow 1 §3.1: "The specificity of :host() is that of a pseudo-class,
+    // plus the specificity of its argument", which is the one that keeps the
+    // class the static count gave it.
     auto specificity_of = [&](const Selector& sel) {
-        if (which != 3 || !sel.any_dynamic_specificity) return sel.specificity();
+        bool any = sel.any_dynamic_specificity;
+        for (const auto& part : sel.parts) {
+            if (part.has_dynamic_specificity) any = true;
+            for (const auto& pc : part.pseudo_classes) {
+                if (pc.name == "host" && pc.compiled_arg) any = true;
+            }
+        }
+        if (!any) return sel.specificity();
         Specificity total;
         for (const auto& part : sel.parts) {
             Specificity s = part.specificity();
             for (const auto& pc : part.pseudo_classes) {
                 // `:where()` adds nothing, and the static count already says so.
                 if (!pc.compiled_arg || pc.name == "where") continue;
-                const long packed = (pc.name == "not" || pc.name == "has")
-                                        ? pc.compiled_arg->most_specific()
-                                        : pc.compiled_arg->matching_specificity(*element);
+                const long packed = pc.compiled_arg->most_specific();
                 if (packed < 0) continue;
-                --s.classes;  // the class the static count gave the pseudo-class
+                // The class the static count gave the pseudo-class goes for
+                // `:is()`, `:not()` and `:has()`, and stays for `:host()`.
+                if (pc.name != "host") --s.classes;
                 s.ids += static_cast<int>(packed / 1000000L);
                 s.classes += static_cast<int>((packed / 1000L) % 1000L);
                 s.tags += static_cast<int>(packed % 1000L);
@@ -5402,6 +5643,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
                 // is not a selector for `b`'s before box.
                 if (!matches_selector_for_pseudo(element, sel, which)) continue;
                 const int lrank = layer_rank(rule.layer_name);
+                const Specificity spec = specificity_of(sel);
                 for (const auto& decl : rule.declarations) {
                     int tier = 2, lkey = 0;
                     if (user_agent) {
@@ -5413,7 +5655,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
                         tier = (lrank < 0) ? 4 : 5;
                         lkey = (lrank < 0) ? 0 : -lrank;
                     }
-                    matched.push_back({tier, lkey, specificity_of(sel), order++, &decl});
+                    matched.push_back({tier, lkey, spec, order++, &decl});
                 }
             }
         }

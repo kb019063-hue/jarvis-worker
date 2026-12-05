@@ -1141,7 +1141,7 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x20D0u && cp <= 0x20FFu) ||
         (cp >= 0x3099u && cp <= 0x309Au) ||
         (cp >= 0xFE00u && cp <= 0xFE0Fu) ||
-        (cp >= 0xFE20u && cp <= 0xFE2Fu) ||
+        (cp >= 0xFE20u && cp <= 0xFE2Du) ||
         (cp >= 0xE0100u && cp <= 0xE01EFu) ||
         is_join_control(cp)) {
         return kTagInherited;
@@ -1158,8 +1158,12 @@ uint32_t classify_codepoint_script(uint32_t cp) {
     if (cp >= 0x0700u && cp <= 0x074Fu) return kTagSyrc;
     if (cp >= 0x0780u && cp <= 0x07BFu) return kTagThaa;
     if (cp >= 0x07C0u && cp <= 0x07FFu) return kTagNko;
-    if ((cp >= 0x0400u && cp <= 0x052Fu) || (cp >= 0x2DE0u && cp <= 0x2DFFu) ||
-        (cp >= 0xA640u && cp <= 0xA69Fu)) {
+    // Unicode 17 Script=Cyrillic includes phonetic letters, Extended-C/D,
+    // and FE2E/FE2F half marks (not Inherited like FE20..FE2D above).
+    if ((cp >= 0x0400u && cp <= 0x052Fu) || (cp >= 0x1C80u && cp <= 0x1C8Au) ||
+        cp == 0x1D2Bu || cp == 0x1D78u || (cp >= 0x2DE0u && cp <= 0x2DFFu) ||
+        (cp >= 0xA640u && cp <= 0xA69Fu) || (cp >= 0xFE2Eu && cp <= 0xFE2Fu) ||
+        (cp >= 0x1E030u && cp <= 0x1E06Du) || cp == 0x1E08Fu) {
         return kTagCyrl;
     }
     if ((cp >= 0x0530u && cp <= 0x058Fu) || (cp >= 0xFB13u && cp <= 0xFB17u)) return kTagArmn;

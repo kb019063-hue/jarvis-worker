@@ -181,6 +181,7 @@ static void blend_over(Color& dest, Color color) {
 }
 
 static Color color_at_stops(const std::vector<GradientStop>& stops, float t);
+static Color sample_conic_gradient(const ConicGradient& grad, float px, float py, const Rect& bounds);
 
 static Color sample_linear_gradient(const LinearGradient& grad, float px, float py, const Rect& bounds) {
     if (grad.stops.empty()) return Color::transparent();
@@ -285,6 +286,30 @@ static Color sample_radial_gradient(const RadialGradient& grad, float px, float 
     const float qx = (px - cx) / rx;
     const float qy = (py - cy) / ry;
     const float t = std::sqrt(qx * qx + qy * qy);
+    return color_at_stops(grad.stops, t);
+}
+
+/// A conic-gradient sample (CSS Images 4 §3.6): the point's angle about the
+/// centre — atan2 from 12 o'clock, clockwise, which screen coordinates give
+/// as atan2 of (dx, -dy) — normalized into [0, 1) of the turn, minus the
+/// `from` angle, then the stop list. The centre pixel itself answers the
+/// first stop's colour: an angle needs a direction, and there is none.
+static Color sample_conic_gradient(const ConicGradient& grad, float px, float py, const Rect& bounds) {
+    if (grad.stops.empty()) return Color::transparent();
+    if (grad.stops.size() == 1 || bounds.width <= 0.0f || bounds.height <= 0.0f) {
+        return grad.stops.front().color;
+    }
+    const float cx = bounds.x + (grad.pos_x_percent ? bounds.width * grad.pos_x : grad.pos_x);
+    const float cy = bounds.y + (grad.pos_y_percent ? bounds.height * grad.pos_y : grad.pos_y);
+    const float dx = px - cx;
+    const float dy = py - cy;
+    if (dx == 0.0f && dy == 0.0f) return grad.stops.front().color;
+    constexpr float kTwoPi = 2.0f * 3.14159265358979323846f;
+    float a = std::atan2(dx, -dy);
+    a -= grad.from_angle_deg * (3.14159265358979323846f / 180.0f);
+    a = std::fmod(a, kTwoPi);
+    if (a < 0.0f) a += kTwoPi;
+    const float t = a / kTwoPi;
     return color_at_stops(grad.stops, t);
 }
 
@@ -515,6 +540,16 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                     }
                 }
             }
+            if (arg.conic_gradient && !arg.conic_gradient->stops.empty()) {
+                const Rect bounds(0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height));
+                for (int y = 0; y < m_height; ++y) {
+                    for (int x = 0; x < m_width; ++x) {
+                        Color c = sample_conic_gradient(*arg.conic_gradient, static_cast<float>(x) + 0.5f,
+                                                        static_cast<float>(y) + 0.5f, bounds);
+                        if (!c.is_transparent()) set_pixel(x, y, c);
+                    }
+                }
+            }
         } else if constexpr (std::is_same_v<T, DrawBackdropCommand>) {
             // The UA `::backdrop`: a colour over the whole viewport, on top of
             // everything the document has drawn so far. Not clipped by an
@@ -604,6 +639,7 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
             Rect tr = current_transform().map_rect(arg.rect);
             const bool has_grad = arg.gradient && !arg.gradient->stops.empty();
             const bool has_radial = arg.radial_gradient && !arg.radial_gradient->stops.empty();
+            const bool has_conic = arg.conic_gradient && !arg.conic_gradient->stops.empty();
             if (arg.border_radius <= 0.5f) {
                 // The solid colour and the gradient of one rectangle cover the
                 // same pixels, which are the rectangle's snapped edges.
@@ -611,7 +647,7 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 if (!arg.color.is_transparent()) {
                     fill_rect(e.x0, e.y0, e.x1 - e.x0, e.y1 - e.y0, arg.color);
                 }
-                if (has_grad || has_radial) {
+                if (has_grad || has_radial || has_conic) {
                     const int gx0 = std::clamp(e.x0, 0, m_width);
                     const int gy0 = std::clamp(e.y0, 0, m_height);
                     const int gx1 = std::clamp(e.x1, 0, m_width);
@@ -622,7 +658,9 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             const float sy = static_cast<float>(y) + 0.5f;
                             Color c = has_radial
                                 ? sample_radial_gradient(*arg.radial_gradient, sx, sy, tr)
-                                : sample_linear_gradient(*arg.gradient, sx, sy, tr);
+                                : has_conic
+                                    ? sample_conic_gradient(*arg.conic_gradient, sx, sy, tr)
+                                    : sample_linear_gradient(*arg.gradient, sx, sy, tr);
                             if (!c.is_transparent()) set_pixel(x, y, c);
                         }
                     }
@@ -649,14 +687,18 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                                 c.a = static_cast<uint8_t>(c.a * cov);
                                 set_pixel(x, y, c);
                             }
-                            if (has_grad || has_radial) {
+                            if (has_grad || has_radial || has_conic) {
                                 Color c = has_radial
                                     ? sample_radial_gradient(*arg.radial_gradient,
                                                              static_cast<float>(x) + 0.5f,
                                                              static_cast<float>(y) + 0.5f, tr)
-                                    : sample_linear_gradient(*arg.gradient,
-                                                             static_cast<float>(x) + 0.5f,
-                                                             static_cast<float>(y) + 0.5f, tr);
+                                    : has_conic
+                                        ? sample_conic_gradient(*arg.conic_gradient,
+                                                                static_cast<float>(x) + 0.5f,
+                                                                static_cast<float>(y) + 0.5f, tr)
+                                        : sample_linear_gradient(*arg.gradient,
+                                                                 static_cast<float>(x) + 0.5f,
+                                                                 static_cast<float>(y) + 0.5f, tr);
                                 c.a = static_cast<uint8_t>(c.a * cov);
                                 set_pixel(x, y, c);
                             }

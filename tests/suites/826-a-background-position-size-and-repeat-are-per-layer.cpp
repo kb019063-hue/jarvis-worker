@@ -150,8 +150,13 @@ TEST(a_background_position_size_and_repeat_are_per_layer) {
     assert(repeat_x.get_pixel(5, 25) == kWhite);
 
     // ----------------------------------------------------------------
-    // 7. A piece's grammar is real: a bare number is not a position, so
-    //    both the longhand list and the shorthand drop the declaration.
+    // 7. The grammar is real where the resolver reads it, and tolerant
+    //    where it does not: a bare number drops the longhand's list (the
+    //    image keeps the default position), while the shorthand leaves a
+    //    length in a unit it does not read out of the pair entirely —
+    //    `url(...) 10` paints at 0 0, repeating, as the engine did before
+    //    the pair was read. All-or-nothing applies only to components the
+    //    grammar claims: `30px 30` drops the whole shorthand.
     // ----------------------------------------------------------------
     auto bad_longhand = render_html(
         "<!doctype html><style>body{margin:0}\n"
@@ -160,11 +165,29 @@ TEST(a_background_position_size_and_repeat_are_per_layer) {
         "}</style><div id=t></div>", 40, 40);
     assert(bad_longhand.get_pixel(0, 0) == kRed);
     assert(bad_longhand.get_pixel(10, 10) == kWhite);
-    auto bad_shorthand = render_html(
+    auto em_shorthand = render_html(
         "<!doctype html><style>body{margin:0}\n"
-        "#t{width:40px;height:40px;background:url(" + red_uri + ") 10"
+        "#t{width:40px;height:40px;background:url(" + red_uri + ") 1em 2em"
         "}</style><div id=t></div>", 40, 40);
-    assert(bad_shorthand.get_pixel(0, 0) == kWhite);
+    assert(em_shorthand.get_pixel(0, 0) == kRed);
+    assert(em_shorthand.get_pixel(5, 5) == kRed);
+    auto four_value = render_html(
+        "<!doctype html><style>body{margin:0}\n"
+        "#t{width:40px;height:40px;background:url(" + red_uri + ") no-repeat right 3px center"
+        "}</style><div id=t></div>", 40, 40);
+    assert(four_value.get_pixel(0, 0) == kRed);
+    assert(four_value.get_pixel(10, 10) == kWhite);
+    auto slash_colour = render_html(
+        "<!doctype html><style>body{margin:0}\n"
+        "#t{width:40px;height:40px;background:rgb(255 0 0 / 1) url(" + green_uri + ") no-repeat"
+        "}</style><div id=t></div>", 40, 40);
+    assert(slash_colour.get_pixel(0, 0) == kGreen);
+    assert(slash_colour.get_pixel(5, 5) == kRed);
+    auto px_bare_mix = render_html(
+        "<!doctype html><style>body{margin:0}\n"
+        "#t{width:40px;height:40px;background:url(" + red_uri + ") 30px 30"
+        "}</style><div id=t></div>", 40, 40);
+    assert(px_bare_mix.get_pixel(0, 0) == kWhite);
 
     // The single-layer defaults are unchanged: no position, no size, no
     // repeat, and the tiles land where Phase 662 pinned them.

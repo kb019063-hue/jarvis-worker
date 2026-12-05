@@ -3181,10 +3181,21 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 }
                 // A piece's position comes before its `/`, its size after
                 // (CSS Backgrounds 3 §3.11's <bg-position> [ / <bg-size> ]?).
-                // The separator is handled after the image test above, so a
-                // data URI's own slashes stay part of its url() token.
-                if (token.find('/') != std::string::npos) {
-                    const std::size_t slash = token.find('/');
+                // The separator is the first slash OUTSIDE parentheses — a
+                // colour like rgb(255 0 0 / 1) carries its own — and it is
+                // handled after the image test above, so a data URI's slashes
+                // stay part of its url() token too.
+                std::size_t slash = std::string::npos;
+                {
+                    int depth = 0;
+                    for (std::size_t k = 0; k < token.size(); ++k) {
+                        const char ch = token[k];
+                        if (ch == '(') ++depth;
+                        else if (ch == ')' && depth > 0) --depth;
+                        else if (ch == '/' && depth == 0) { slash = k; break; }
+                    }
+                }
+                if (slash != std::string::npos) {
                     std::string low_left(token.substr(0, slash));
                     for (char& c : low_left) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     std::string low_right(token.substr(slash + 1));
@@ -3196,9 +3207,10 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                     const bool right_size = !low_right.empty() &&
                         (low_right == "auto" || low_right == "cover" || low_right == "contain" ||
                          low_right.back() == '%' ||
-                         std::isdigit(static_cast<unsigned char>(low_right.front())) ||
-                         low_right.front() == '+' || low_right.front() == '-' ||
-                         low_right.front() == '.');
+                         low_right.size() > 2 &&
+                             low_right.compare(low_right.size() - 2, 2, "px") == 0 ||
+                         low_right.find_first_not_of("+-.0") == std::string::npos &&
+                             low_right.find_first_of("0") != std::string::npos);
                     if (right_size) {
                         if (!piece_size.empty()) piece_size += ' ';
                         piece_size += low_right;
@@ -3207,15 +3219,18 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                     continue;
                 }
                 {
-                    // A position word, or a <length-percentage>: it starts
-                    // with a number (a bare number is not one, and the
-                    // longhand parser refuses it, dropping the declaration).
+                    // A position word, or a <length-percentage> in a unit the
+                    // resolver reads: px, a percentage, or the unitless zero.
+                    // A length in any other unit (1em, 2rem) is left alone —
+                    // the resolver has no value for it and the tile keeps its
+                    // default position, as it did before the pair was read.
                     const bool is_position_word = lower == "left" || lower == "center" ||
                         lower == "right" || lower == "top" || lower == "bottom";
                     const bool is_length_like = !lower.empty() &&
                         (lower.back() == '%' ||
-                         std::isdigit(static_cast<unsigned char>(lower.front())) ||
-                         lower.front() == '+' || lower.front() == '-' || lower.front() == '.');
+                         lower.size() > 2 && lower.compare(lower.size() - 2, 2, "px") == 0 ||
+                         lower.find_first_not_of("+-.0") == std::string::npos &&
+                             lower.find_first_of("0") != std::string::npos);
                     if (is_position_word || is_length_like) {
                         // Before the separator a length is the position;
                         // after it, the size.
@@ -3238,6 +3253,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 }
             }
             if (!piece_image) found_images.push_back("none");
+            // The engine's position grammar is one or two components; a
+            // piece with more (the 3- and 4-value forms) leaves the position
+            // at its initial value, as it was before the pair was read.
+            if (std::count(piece_position.begin(), piece_position.end(), ' ') > 1) {
+                piece_position.clear();
+            }
             found_positions.push_back(piece_position);
             found_sizes.push_back(piece_size);
             found_repeats.push_back(piece_repeat);

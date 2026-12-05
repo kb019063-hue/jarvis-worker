@@ -43,6 +43,23 @@ the same lesson finding 808's black-canvas pairs taught, seen from the
 other side: there the failure was real and the fix real; here the pass was
 real-looking and the mechanism phony.
 
+## The finding, third part: all-or-nothing over a grammar the engine does not own
+
+The first draft made the shorthand all-or-nothing over every token it
+could not place, and the landing session sent it back: declarations that
+`main` painted now painted nothing — a length in any unit but px and %
+(`1em 2em`, `0 0 / 2rem`) failed the resolver's position grammar and
+dropped the whole declaration; a three- or four-value position (`right 3px
+center`) did the same; and `rgb(255 0 0 / 1) url(…)` lost everything
+because the slash separator fired on the colour's own alpha slash. The
+mend draws the line the engine actually owns: a component in a unit the
+resolver reads (px, %, the unitless zero) is validated and its failure
+drops the declaration; a length in any other unit, or a position of more
+than two components, is left out of the pair entirely — the tile keeps its
+default position, as it did before the pair was read — and the separator
+is the first slash *outside parentheses*, so a colour's alpha slash stays
+its own. The suite pins all three bounced classes.
+
 ## The fix
 
 Phase 826, section 2. Verified by `make -j2 suite

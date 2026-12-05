@@ -10,7 +10,9 @@ Phase 821 uses four exact Unicode 17 ranges instead. Independent exhaustive
 Node/fontTools inventories and explicit HarfBuzz font/script runs specify
 **122** contracts, including every negative in four contexts and matching
 controls. Native exact glyph/advance/offset/font/UTF-8 rows and real CLI
-known-ink checks are used; baseline/green and broad gate results are pending.
+known-ink checks are used. Pristine CLI **107/122 → 122/122**, native baseline
+check **3472** at U+0530; repaired **4473 normal checks** pass on
+`2579de7b5`. Sanitizer and broader gates are pending.
 
 The generator also found a version trap: fontTools 4.69.1 carries Unicode 18
 script data, assigning three of these values, despite the Node runtime

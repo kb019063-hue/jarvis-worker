@@ -174,6 +174,17 @@ comparison, fifteen earlier font CLI checks and fuzzing pass. General
 ScriptExtensions and wider fallback remain open. See [phase](../phases/807-georgian-script-identity.md) and
 [finding](../findings/807-georgian-block-holes-selected-georgian-features.md).
 
+**Phase 821 (finding 821)** replaces Armenian block membership with four
+exact Unicode 17 Script=Armenian ranges, preserving all **96** Armenian
+scalars and removing five unassigned false positives (U+0530, U+0557..0558,
+U+058B..058C). Independently versioned Node/fontTools inventories and
+HarfBuzz define **122** contracts. Pristine CLI **107/122 → 122/122**,
+native baseline check **3472** at U+0530; corrected **4473 normal checks**
+pass. Sanitizer and broader gates are pending. General ScriptExtensions,
+future Unicode-version adoption and wider fallback remain open. See
+[phase](../phases/821-armenian-script-identity.md) and
+[finding](../findings/821-armenian-block-holes-selected-armenian-features.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

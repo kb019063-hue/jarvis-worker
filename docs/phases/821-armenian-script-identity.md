@@ -75,9 +75,12 @@ python3 tests/font/821-measure-armenian-script-cost.py --before build/821-cli-be
 
 ## Verification status
 
-Baseline red evidence, repaired native/CLI results, sanitizer, broad gates,
-strict pixels and controlled costs are pending. This pull request remains a
-draft until those checks complete.
+Pristine main `03bee939c` configured CLI is **107/122**: exactly **15**
+Latin/mixed negative cases fail; all 96 actual Armenian, five same-Armenian
+negative contexts and six ordinary/Inherited/matching controls pass. Native
+baseline aborts at check **3472**, U+0530. Implementation `2579de7b5` passes
+**4473 normal checks** and configured CLI **122/122**. Sanitizer, broad gates,
+strict pixels and controlled costs are pending; the PR remains a draft.
 
 ## Still open
 

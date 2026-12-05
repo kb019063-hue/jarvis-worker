@@ -579,3 +579,34 @@ when absent) against the `testcaseindex.xht` validity contract: **193
 agree, 103 out of scope, 0 mismatched** out of 296 cases. The out-of-scope
 set is the never-inflated metadata stream's content rules, counted as
 scope, never as agreement. See [Phase 801](../../docs/phases/801-woff2-webfonts.md).
+
+## Phase 807: Georgian identity excludes block holes and Common U+10FB
+
+`807-make-georgian-script-fixtures.py` independently enumerates all **173**
+Unicode 17 Georgian scalars with Node/fontTools and all **19** non-Georgian
+values in the old block spans (1 Common + 18 unassigned). Three Ahem-derived
+fonts (public-domain/CC0 source attributed above) supply Georgian-only `ccmp`,
+mark/mkmk anchors and physical-face sentinel advances. The manifest records
+versions, hashes, cmaps, ranges, inventory and **255** HarfBuzz contracts:
+173 positives, every negative in four contexts, four ordinary/Inherited
+controls and two named/installed Inherited-mark matches.
+
+```sh
+PYTHONPATH=build/807-python-deps python3 tests/font/807-make-georgian-script-fixtures.py
+make suite SUITE=tests/suites/807-georgian-script-itemization.cpp
+python3 tests/font/807-build-cli-fixture.py
+python3 tests/font/807-check-georgian-script-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/807-georgian-script-itemization.cpp
+# Alone with a preserved pristine-main configured host:
+python3 tests/font/807-measure-georgian-script-cost.py --before build/807-cli-before --reps 31
+```
+
+The configured host invokes unmodified `src/main.cpp`; independently known
+PNG ink/area is not copied from an engine rendering. Baseline **198/255**,
+native baseline check **6244** at U+10C6; corrected **9261 normal + 9261
+canonical ASan/UBSan checks**, no report, and CLI **255/255**.
+Full 809-suite regressions, fifteen earlier font CLI checks, strict 119-page
+RGBA comparison, fuzzing and isolated costs pass. General ScriptExtensions,
+wider matching/loading, WOFF2 and real-font parity are not part of this Georgian slice. See
+[Phase 807](../../docs/phases/807-georgian-script-identity.md).

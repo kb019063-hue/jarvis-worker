@@ -8,7 +8,9 @@
 
 **Phase 776** ([`docs/phases/776-backdrop-is-author-addressable.md`](docs/phases/776-backdrop-is-author-addressable.md), [finding 776](docs/findings/776-backdrop-colour-lived-in-the-painter.md)) makes `::backdrop` author-addressable. It was a name the selector parser knew and gave nothing to (`Pseudo::Never`), and the painter drew the UA's `rgba(0, 0, 0, 0.1)` from a constant, `Color(0, 0, 0, 26)` in `DisplayList::build`. It is now the pseudo-element of the subject compound in both matchers — nothing may follow it, and its specificity is a type's — `StyleResolver::resolve_backdrop` cascades the UA sheet's `::backdrop { position: fixed; inset: 0 }` and `dialog::backdrop { background-color: rgba(0, 0, 0, 0.1) }` and the author's rules over initial values (it inherits from nothing, as the Fullscreen Standard's definition says; Chromium 158 inherits from the originating element), the painter draws the computed `background-color` with `opacity` folded into the alpha, and `getComputedStyle(el, "::backdrop")` reads it back. Measured against Chromium 158 through the reference harness: the same selector validity, the same cascade (`::backdrop` < `*::backdrop` < `dialog::backdrop` < `#id::backdrop`, `!important` included), the same UA default for a modal dialog; on a white page the UA backdrop is still (229,229,229) and an author colour is painted as written.
 
-**Still open:** the native `<select>` still paints nothing; the backdrop is a flat colour over the viewport (no image, border, shadow or filter is painted, and only the document's modal dialog has one)
+**Phase 812** ([phase](docs/phases/812-authored-button-border-styles.md), [finding](docs/findings/812-authored-button-border-styles.md)) keeps authored non-solid button borders out of the default native-theme shortcut. This does not fix H3 default-button pixel parity.
+
+**Still open:** strict full-RGBA H3 parity; the backdrop is a flat colour over the viewport (no image, border, shadow or filter is painted, and only the document's modal dialog has one)
 
 ## Files
 

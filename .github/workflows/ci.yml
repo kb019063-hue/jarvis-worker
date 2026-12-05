@@ -1596,7 +1596,7 @@ jobs:
         run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
 
   computed-style-differential:
-    name: Computed style against two other implementations
+    name: Computed values and the declaration API, against two implementations
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
@@ -1651,6 +1651,29 @@ jobs:
         # change its report. An engine that ignored the property moves nothing,
         # which the step counts and reports rather than hiding.
         run: make diff-computed-mutation
+      - name: The declaration API's own controls
+        # Five judgements about this lane's corpus, which is what it adds to the
+        # graders Phase 806's eleven controls already cover: every question has a
+        # line that prints it and every printed line is a question, both canaries
+        # are on every page, every page can be perturbed and the text to move is
+        # on it once, a page with three agreeing answers is clean, and a canary
+        # read wrong refuses the page.
+        run: python3 tools/computed/diff_style_api.py --self-test
+      - name: The declaration API, written and read back three ways
+        # 200 generated pages of self-contained operations on `element.style` —
+        # `setProperty` with and without a priority, `removeProperty`, `cssText`
+        # both ways, `length`, `item()`, the camelCase accessors, a shorthand and
+        # its longhands, values no property takes, properties no implementation
+        # knows — 4,340 graded answers, graded only where jsdom's cssstyle and
+        # Blink agree. tests/computed/style-ledger.txt holds what this engine
+        # answers differently; it may only fall.
+        run: make diff-style-api
+      - name: The declaration API's perturbed-script control
+        # One operation in the script the engine runs writes a different value,
+        # while the references run it as written: every answer the move touched
+        # must be reported unless the moved value is the references' own, and no
+        # answer the move did not touch may change its report.
+        run: make diff-style-api-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

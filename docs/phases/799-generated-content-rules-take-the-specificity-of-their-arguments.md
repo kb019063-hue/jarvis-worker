@@ -139,6 +139,10 @@ walks to. The lambda used to ask the originating element for every part.
   have moved: 18/18 controls pass; 400 cases, 3160 selectors and 794 pairs
   asked; 5542 questions, 5542 agree, 0 disagree; 0 cases refused; 0 cascade
   drift. It exits 0.
+- **The suite under the sanitizers**: `make -j2 asan-suite SUITE=tests/suites/799-…`
+  (AddressSanitizer and UndefinedBehaviorSanitizer, the suite compiled `-O0 -g0`),
+  run after the last push on `2de7f644`, whose engine and suite are `ac2d4d52`'s.
+  It passes: 86 pairs of rules, in both orders, with no report from either.
 
 ## What is still open
 

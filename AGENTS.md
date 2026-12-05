@@ -672,7 +672,7 @@ was when the last watch ended.
 | | | | |
 | **`FormData` bodies reach the wire as `multipart/form-data` since Phase 488** ([task](docs/tasks/formdata-bodies-reach-the-wire-as-multipart-form-data-since.md)) | | | |
 | | | | |
-| **General ES-module semantics and transferable messaging remain open.** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) | | | |
+| **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
 | | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
@@ -807,10 +807,6 @@ was when the last watch ended.
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
 | ~~**Missing Latin composites use covered canonical parts (Phase 240, finding 244).**~~ **Done in Phase 240**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/240-latin-covered-decomposition.md)) ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
-| | | | |
-| ~~**A primitive postMessage transfer list is refused in Node's words**~~ **Done in Phase 813** ([phase](docs/phases/813-primitive-transfer-list-is-node-sentence.md)) ([task](docs/tasks/813-a-primitive-transfer-list-is-refused-in-nodes-words.md)) | | | |
-| | | | |
-| ~~**`postMessage` takes `null` and an object as a transfer list, as Node does**~~ **Done in Phase 822** ([phase](docs/phases/822-postmessage-takes-null-and-an-object-as-a-transfer-list.md), [finding](docs/findings/822-a-transfer-list-that-is-not-iterable-was-refused.md)) ([task](docs/tasks/813-postmessage-takes-null-and-an-object-as-node-does.md)) | | | |
 | | | | |
 | **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
 | | | | |

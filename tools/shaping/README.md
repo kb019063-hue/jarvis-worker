@@ -796,3 +796,27 @@ configured host invokes unmodified `src/main.cpp`, not a test renderer.
 No claim of general script segmentation, full Armenian shaping, future
 Unicode adoption or reference-browser glyph parity. See
 [Phase 821](../../docs/phases/821-armenian-script-identity.md).
+
+## Exact Thai script identity (Phase 825, finding 825)
+
+`tests/font/825-make-thai-script-fixtures.py` exhausts Unicode 17 Script=Thai
+with independently versioned Node/fontTools inventories: **86** positives,
+two ranges and **42** non-Thai block values (Common baht sign +41 unassigned).
+HarfBuzz shapes **292** explicitly selected font/script contracts: each
+positive, named/installed Thai marks, every negative in Latin/Thai/both mixed
+contexts and ordinary/Inherited/matching controls. Thai-only features and
+physical-face sentinels expose actual script and face selection.
+
+```sh
+PYTHONPATH=build/825-python-deps python3 tests/font/825-make-thai-script-fixtures.py
+make suite SUITE=tests/suites/825-thai-script-itemization.cpp
+python3 tests/font/825-build-cli-fixture.py
+python3 tests/font/825-check-thai-script-render.py
+```
+
+Exact glyph/advance/offset/font/original UTF-8 rows and predicted solid ink
+are not reference-browser screenshot parity. HarfBuzz supplies explicit
+runs, not CSS matching decisions; the host invokes unmodified `src/main.cpp`.
+Existing Thai preprocessing/mark behavior is retained, not generalized.
+General ScriptExtensions, wider shaping/matching and discovery/loading
+remain open. See [Phase 825](../../docs/phases/825-thai-script-identity.md).

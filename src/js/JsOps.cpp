@@ -186,12 +186,71 @@ JsValue js_value_from_exception(const std::exception& ex) {
     return js_make_error(JsErrorKind::Error, text);
 }
 
+namespace {
+
+// The shell's reading of a thrown value (the report, and nothing else):
+// String(value) whenever the object has a callable own or inherited
+// `toString` that is not Object.prototype's own — the object has an idea of
+// what it is, and the report says it — and `js_describe_thrown`'s
+// name/message reading otherwise. That reading stays where it is everywhere
+// else: it is the message text of a TypeError, of `JsThrow::what()` and of
+// `ErrorEvent.message`, and those are not the report. Measured at Phase 782:
+// a throw of test262's `Test262Error` — a constructor with a `toString` and
+// no `name` — was reported as `Uncaught Error`, a value no engine reports.
+std::string report_thrown_text(const JsValue& value) {
+    if (value.is_object_like()) {
+        // An object's own chain first; a function value often has no heap
+        // cell to walk, and then its toString is Function.prototype's.
+        JsValue own;
+        bool found = raw_lookup(value, "toString", own);
+        if (!found && value.is_function()) {
+            JsObject* function_proto = JsIntrinsics::get().function_proto;
+            if (function_proto) {
+                auto it = function_proto->properties.find("toString");
+                if (it != function_proto->properties.end()) {
+                    own = it->second;
+                    found = true;
+                }
+            }
+        }
+        if (found && own.is_function()) {
+            // Object.prototype's own toString is the default — the tag
+            // "[object Object]" — not the object's idea of itself. Function
+            // values usually have no heap cell, so the two functions are
+            // compared by identity() and not by cell. The default is the
+            // current realm's, which is the realm executing when a report
+            // happens; without it (no realm yet, or toString deleted) the
+            // reading below stands for everything.
+            const void* builtin = nullptr;
+            JsObject* proto = JsIntrinsics::get().object_proto;
+            if (proto) {
+                auto it = proto->properties.find("toString");
+                if (it != proto->properties.end() && it->second.is_function()) {
+                    builtin = it->second.identity();
+                }
+            }
+            if (builtin && own.identity() != builtin) {
+                try {
+                    return js_to_string(value);
+                } catch (...) {
+                    // A `toString` that throws must not make the report
+                    // throw a second time: the reading below is what the
+                    // report said before, and it is the fallback.
+                }
+            }
+        }
+    }
+    return js_describe_thrown(value);
+}
+
+} // namespace
+
 bool (*js_uncaught_handler)(const JsValue& value) = nullptr;
 
 void js_report_uncaught(const JsValue& value) {
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
-    std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_thrown(value))) << std::endl;
+    std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(report_thrown_text(value))) << std::endl;
 }
 
 void js_report_uncaught(const std::exception& ex) {
@@ -211,7 +270,7 @@ void js_report_uncaught(const std::exception& ex) {
 
 void js_report_unhandled_rejection(const JsValue& reason) {
     g_uncaught_errors.fetch_add(1);
-    std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(js_describe_thrown(reason))) << std::endl;
+    std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(report_thrown_text(reason))) << std::endl;
 }
 
 JsScriptScope::JsScriptScope() : m_loop(EventLoop::default_loop()) {

@@ -4350,8 +4350,38 @@ JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr
     const ScriptOrModuleRecord referrer = active_script_or_module();
     JsValue specifier = evaluate(expr->specifier.get(), env);
     const std::string text = js_to_string(specifier);
+    // The optional second argument is the ImportCallOptions bag: a runtime
+    // TypeError (as a rejected promise, never a synchronous throw) when it is
+    // not an object, when its `with` is neither absent nor an object, or when
+    // an attribute value is not a string — Node v22.22.3 answers all three
+    // this way, with these words.
+    ImportAttributes attributes;
+    if (expr->options) {
+        JsValue options = evaluate(expr->options.get(), env);
+        if (!options.is_undefined()) {
+            if (!options.is_object_like()) {
+                return Promise::make_rejected(js_make_error(
+                    JsErrorKind::TypeError, "The second argument to import() must be an object"));
+            }
+            JsValue with = get_member(options, "with");
+            if (!with.is_undefined()) {
+                if (!with.is_object_like()) {
+                    return Promise::make_rejected(js_make_error(
+                        JsErrorKind::TypeError, "The 'assert' option must be an object"));
+                }
+                for (const std::string& key : with.own_keys(/*include_non_enumerable=*/false)) {
+                    JsValue value = get_member(with, key);
+                    if (value.type != JsType::String) {
+                        return Promise::make_rejected(js_make_error(
+                            JsErrorKind::TypeError, "Import assertion value must be a string"));
+                    }
+                    attributes.emplace_back(key, value.string_val.str());
+                }
+            }
+        }
+    }
     if (m_dynamic_import_handler) {
-        return m_dynamic_import_handler(text, referrer);
+        return m_dynamic_import_handler(text, attributes, referrer);
     }
     JsValue error = js_make_error(JsErrorKind::TypeError,
                                   "'import()' is not available: this engine does not load modules (asked for '" +

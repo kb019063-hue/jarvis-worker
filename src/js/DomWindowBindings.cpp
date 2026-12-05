@@ -2272,6 +2272,7 @@ void reset_module_graph(Realm& realm, JsInterpreter* interpreter) {
     const uint64_t realm_id = realm.id;
     interpreter->set_dynamic_import_handler(
         [realm_id](const std::string& specifier,
+                   const JsInterpreter::ImportAttributes& attributes,
                    const JsInterpreter::ScriptOrModuleRecord& referrer) -> JsValue {
             Realm* r = find_realm(realm_id);
             if (!r || !r->alive || !r->document) {
@@ -2322,7 +2323,9 @@ void reset_module_graph(Realm& realm, JsInterpreter* interpreter) {
             std::shared_ptr<ScriptModuleGraph> graph = wp.module_graph;
             const bool cached = graph->is_cached_record(resolved_url);
 
-            auto job = [realm_id, weak_doc, graph, resolved_url, ctx, promise]() {
+            // The attributes ride along by value: the handler's parameter is
+            // gone by the time this job runs.
+            auto job = [realm_id, weak_doc, graph, resolved_url, ctx, attributes, promise]() {
                 Realm* active_realm = find_realm(realm_id);
                 if (!active_realm || !active_realm->alive || !active_realm->document) return;
                 auto orig_doc = weak_doc.lock();
@@ -2339,7 +2342,7 @@ void reset_module_graph(Realm& realm, JsInterpreter* interpreter) {
                 JsScriptScope script_scope;
                 auto prev_current = orig_doc->current_script();
                 orig_doc->set_current_script(nullptr);
-                ModuleEvalResult res = graph->import_resolved(resolved_url, ctx);
+                ModuleEvalResult res = graph->import_resolved(resolved_url, ctx, attributes);
                 if (active_realm->alive && active_realm->document == orig_doc) {
                     orig_doc->set_current_script(prev_current);
                 }

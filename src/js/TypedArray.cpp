@@ -1550,36 +1550,74 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         if (std::isinf(offset_number))
             js_throw_range_error("TypedArray.prototype.set: the source is larger than the space left");
         const std::size_t offset = static_cast<std::size_t>(offset_number);
-        const JsValue& source = js_arg(args, 0);
-        if (!source.is_object_like())
-            js_throw_type_error("TypedArray.prototype.set: the source is not an object");
-        // A view of the same buffer is read before it is written, so an
-        // overlapping copy is as if it went through a temporary.
-        std::vector<double> values;
+        // §23.2.3.24 step 1: `Let target be the this value`, then step 3 wraps
+        // whatever else was passed with ToObject. A string is a perfectly good
+        // source -- `new Int8Array([1,2,3,4,5]).set("678", 1)` is
+        // [1,6,7,8,5] -- and so is any other primitive, because ToObject of a
+        // number or a boolean is an object with no index properties and no
+        // `length`, which sets nothing. Throwing "the source is not an object"
+        // here was the engine refusing a case the standard allows, and it made
+        // `array-arg-primitive-toobject.js` fail for every typed-array type.
+        const JsValue source = js_to_object(js_arg(args, 0));
+        // Two different algorithms, chosen by whether the source is itself a
+        // typed array (§23.2.3.24 steps 6 and 7), and the difference is not
+        // bookkeeping -- see the two comments below.
         if (auto other = view_of(source)) {
+            // §23.2.1.5 SetTypedArrayFromTypedArray: the source is read into a
+            // list *of its own element type* and only then written, because the
+            // two views may share a buffer. `a.set(a.subarray(0,3), 2)` on
+            // [1,2,3,4,5] is [1,2,1,2,3] -- the first element written is the
+            // *old* a[0] -- so a write-as-you-read loop would smear.
             if (is_out_of_bounds(*other))
                 js_throw_type_error("TypedArray.prototype.set: the source buffer was detached or resized out of bounds");
             const std::size_t src_len = effective_length(*other);
             if (offset > target_len || src_len > target_len - offset)
                 js_throw_range_error("TypedArray.prototype.set: the source is larger than the space left");
+            std::vector<double> values;
             values.reserve(src_len);
             for (std::size_t i = 0; i < src_len; ++i)
                 values.push_back(load_element(elements_of_const(*other) + i * element_size(other->type),
                                               other->type));
-        } else {
+            // No script runs between the length check and here, so the target
+            // length is still the one measured above.
+            const std::size_t live_target_len = effective_length(*target);
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                if (offset + i < live_target_len)
+                    store_element(elements_of(*target) + (offset + i) * element_size(target->type),
+                                  target->type, values[i]);
+            }
+            return JsValue::make_undefined();
+        }
+        // §23.2.1.6 SetTypedArrayFromArrayLike: read index k, convert it, write
+        // index k, then k+1 -- one element at a time, not "collect then write".
+        // A getter on the source that throws therefore leaves everything before
+        // it written, which `array-arg-return-abrupt-from-src-get-value.js`
+        // checks ([42,43,3,4] from a source that throws at index 2), and a
+        // getter that reads the target sees the writes so far, which
+        // `array-arg-set-values-in-order.js` checks. Buffering the source first
+        // fails both.
+        //
+        // The length is read once, before the loop (§23.2.1.6 step 3), and the
+        // range check against the target happens before any read
+        // (§23.2.1.6 step 6), so a source that is too long throws without
+        // touching the target.
+        {
             const double count_d = to_integer_or_infinity(js_to_number(source.get_property("length")));
             const std::size_t count = count_d > 0 ? static_cast<std::size_t>(count_d) : 0;
             if (offset > target_len || count > target_len - offset)
                 js_throw_range_error("TypedArray.prototype.set: the source is larger than the space left");
-            values.reserve(count);
-            for (std::size_t i = 0; i < count; ++i)
-                values.push_back(js_to_number(source.get_property(std::to_string(i))));
-        }
-        const std::size_t live_target_len = effective_length(*target);
-        for (std::size_t i = 0; i < values.size(); ++i) {
-            if (offset + i < live_target_len) {
-                store_element(elements_of(*target) + (offset + i) * element_size(target->type),
-                              target->type, values[i]);
+            const std::size_t size = element_size(target->type);
+            for (std::size_t i = 0; i < count; ++i) {
+                // Step 8a: `Let Pk be ! ToString(k)`; step 8b reads it with
+                // Get, which runs the source's getter here and now; step 8c is
+                // the ToNumber. A throw from either is the caller's.
+                const double element = js_to_number(source.get_property(std::to_string(i)));
+                // Step 8d: write immediately. The getter above may have
+                // resized the target's buffer, so the live length is read again
+                // and a write that no longer fits is dropped.
+                const std::size_t live_target_len = effective_length(*target);
+                if (offset + i < live_target_len)
+                    store_element(elements_of(*target) + (offset + i) * size, target->type, element);
             }
         }
         return JsValue::make_undefined();

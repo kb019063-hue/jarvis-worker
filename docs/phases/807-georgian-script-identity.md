@@ -73,8 +73,9 @@ fontTools/HarfBuzz solid ink extent and area, not an engine reference image.
 Pristine-main configured CLI is **198/255**: all **57** Latin/mixed negative
 contexts fail; all actual Georgian, same-Georgian-context and control cases
 pass. Native baseline fails check **6244** at U+10C6. Implementation
-`fb9bd0228` passes **9261 normal checks** and improves configured CLI
-**198/255 → 255/255**. Further verification is pending.
+`fb9bd0228` (documentation head `4daef2c28`) passes **9261 normal + 9261
+canonical ASan/UBSan checks**, no report, and improves configured CLI
+**198/255 → 255/255**. Broader gates and costs are pending.
 
 ## Still open
 

@@ -572,8 +572,8 @@ python3 tests/font/807-measure-georgian-script-cost.py --before build/807-cli-be
 
 The configured host invokes unmodified `src/main.cpp`; independently known
 PNG ink/area is not copied from an engine rendering. Baseline **198/255**,
-native baseline check **6244** at U+10C6; corrected normal **9261 checks** and
-CLI **255/255**.
+native baseline check **6244** at U+10C6; corrected **9261 normal + 9261
+canonical ASan/UBSan checks**, no report, and CLI **255/255**.
 Further gates are pending. General ScriptExtensions, wider matching/loading,
 WOFF2 and real-font parity are not part of this Georgian slice. See
 [Phase 807](../../docs/phases/807-georgian-script-identity.md).

@@ -187,6 +187,19 @@ future Unicode-version adoption and wider fallback remain open. See
 [phase](../phases/821-armenian-script-identity.md) and
 [finding](../findings/821-armenian-block-holes-selected-armenian-features.md).
 
+**Phase 825 (finding 825)** replaces the Thai block approximation with two
+exact Unicode 17 Script=Thai ranges. All **86** Thai scalars and existing
+Thai preprocessing/mark behavior remain; **42** false positives (Common
+baht sign U+0E3F + 41 unassigned holes) become contextual. Independently
+versioned Node/fontTools/HarfBuzz specify **292** contracts. Pristine CLI
+**166/292 → 292/292**, native baseline check **4275** at U+0E00; repaired
+**10604 normal + 10604 canonical ASan/UBSan checks**, no report, pass.
+Full **826-suite** regressions, strict **119-page** RGBA comparison,
+seventeen earlier font CLI checks and fuzzing pass. General ScriptExtensions
+and wider fallback/shaping remain open. See
+[phase](../phases/825-thai-script-identity.md) and
+[finding](../findings/825-thai-block-holes-and-baht-selected-thai-features.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

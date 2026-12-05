@@ -15,7 +15,8 @@ configured unmodified CLI known-ink checks are used. Pristine CLI **166/292
 → 292/292**, native baseline check **4275** at U+0E00; repaired **10604 normal
 + 10604 canonical ASan/UBSan checks**, no report, pass on `6b7dcbb1c`.
 Full **826-suite** regressions, strict **119-page** RGBA comparison and
-fuzzing pass. Earlier font CLI controls and isolated costs are pending.
+fuzzing pass. All seventeen earlier font CLI checks pass; isolated
+main/copy/current costs are recorded without a speedup or memory-saving claim.
 
 Reproduction and measurements: [Phase 825](../phases/825-thai-script-identity.md).
 General ScriptExtensions, wider matching, Thai shaping completeness,

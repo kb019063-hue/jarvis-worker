@@ -670,6 +670,8 @@ python3 tests/font/825-measure-thai-script-cost.py --before build/825-cli-before
 The configured host invokes unmodified `src/main.cpp`; independent
 fontTools/HarfBuzz expectations predict PNG ink/area. Pristine **166/292 →
 292/292**, native baseline check **4275** at U+0E00; repaired **10604 normal
-+ 10604 canonical ASan/UBSan checks**, no report, pass. Further gates are pending. General ScriptExtensions, wider
++ 10604 canonical ASan/UBSan checks**, no report, pass. Full 826-suite
+regressions, seventeen earlier font CLI checks, strict 119-page RGBA
+comparison, fuzzing and isolated costs pass. General ScriptExtensions, wider
 matching, shaping completeness and reference-browser parity remain open.
 See [Phase 825](../../docs/phases/825-thai-script-identity.md).

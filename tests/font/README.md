@@ -643,3 +643,35 @@ regressions, sixteen earlier font CLI checks, strict 119-page RGBA comparison,
 fuzzing and isolated costs pass. General ScriptExtensions, wider
 fallback, future Unicode-version adoption and real-font parity remain open.
 See [Phase 821](../../docs/phases/821-armenian-script-identity.md).
+
+## Phase 825: Thai identity excludes baht and 41 unassigned block holes
+
+`825-make-thai-script-fixtures.py` independently exhausts all **86** Unicode
+17 Thai scalars and **42** non-Thai block values. Node and fontTools 4.61.1
+must agree over the entire scalar space; Scripts-17.0.0 is asserted. Three
+deterministic Ahem-derived fonts (public-domain/CC0 source attributed above)
+supply Thai-only `ccmp`, mark/mkmk anchors and physical-face sentinels.
+**292** explicit HarfBuzz contracts include 86 positive features, 32
+named/installed Thai-mark matches, every negative in four contexts, four
+ordinary/Inherited controls and two named/installed Inherited-mark matches.
+
+```sh
+python3 -m pip install --target build/825-python-deps fonttools==4.61.1 uharfbuzz==0.52.0
+PYTHONPATH=build/825-python-deps python3 tests/font/825-make-thai-script-fixtures.py
+make suite SUITE=tests/suites/825-thai-script-itemization.cpp
+python3 tests/font/825-build-cli-fixture.py
+python3 tests/font/825-check-thai-script-render.py
+# After pushing, canonical own sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/825-thai-script-itemization.cpp
+# Alone with a preserved pristine-main configured host:
+python3 tests/font/825-measure-thai-script-cost.py --before build/825-cli-before --reps 31
+```
+
+The configured host invokes unmodified `src/main.cpp`; independent
+fontTools/HarfBuzz expectations predict PNG ink/area. Pristine **166/292 →
+292/292**, native baseline check **4275** at U+0E00; repaired **10604 normal
++ 10604 canonical ASan/UBSan checks**, no report, pass. Full 826-suite
+regressions, seventeen earlier font CLI checks, strict 119-page RGBA
+comparison, fuzzing and isolated costs pass. General ScriptExtensions, wider
+matching, shaping completeness and reference-browser parity remain open.
+See [Phase 825](../../docs/phases/825-thai-script-identity.md).

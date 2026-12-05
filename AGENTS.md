@@ -712,8 +712,6 @@ was when the last watch ended.
 | | | | |
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| ~~**The global object's `[[Delete]]` agrees with its own `[[GetOwnProperty]]`, since Phase 431**~~ **Done in Phase 431**, its clauses closed in [Phase 690](docs/phases/690-the-implicit-global-was-already-configurable.md) and [Phase 706](docs/phases/706-a-bare-delete-asks-the-same-table-as-the-property-form.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/431-two-answers-from-one-object.md)) ([task](docs/tasks/the-global-objects-delete-agrees-with-its-own.md)) | | | |
-| | | | |
 | **The default constructor of a subclass no longer iterates its arguments** ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
 | | | | |
 | **`Object.values` and `Object.entries` are told a key is still there** ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
@@ -766,11 +764,7 @@ was when the last watch ended.
 | | | | |
 | **`roundRect` preserves elliptical corner radii since Phase 454** ([task](docs/tasks/roundrect-preserves-elliptical-corner-radii-since-phase-454.md)) | | | |
 | | | | |
-| ~~**`roundRect` rejects invalid radius lists before changing a path since Phase 466**~~ **Done in Phase 466**, its negative-dimension clause closed in [Phase 475](docs/phases/475-roundrect-negative-dimensions-flip-corners.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/466-roundrect-validates-radii.md)) ([task](docs/tasks/roundrect-rejects-invalid-radius-lists-before-changing-a.md)) | | | |
-| | | | |
 | **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
-| | | | |
-| ~~**AVIF, still: an AV1 intra-frame decoder.**~~ **Done in Phase 745** ([phase](docs/phases/745-the-av1-intra-frame-decoder.md), [finding](docs/findings/745-the-y-increment-stops-at-the-y-deltas.md)) ([task](docs/tasks/avif-still-an-av1-intra-frame-decoder.md)) | | | |
 | | | | |
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | | | |
 | | | | |

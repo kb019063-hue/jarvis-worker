@@ -29,11 +29,15 @@ item).
   one entry per layer, an entry the grammar refuses dropping the whole
   declaration; the shorthand classifies each piece's tokens into an image,
   a `<bg-position>` (before the `/`), a `<bg-size>` (after it) and a
-  repeat keyword — the slash needs no spaces around it, and a data URI's
-  own slashes stay part of its url() token — emitting the full list with
-  the initial value where a piece omitted one, after validating every
-  component it emits: a shorthand is all-or-nothing, so a bare number
-  where a position belongs drops the whole declaration.
+  repeat keyword — the slash is the first one outside parentheses (a
+  colour's own alpha slash stays its own; a data URI's slashes stay part
+  of its url() token) — emitting the full list with the initial value
+  where a piece omitted one. A component in a unit the resolver reads (px,
+  %, the unitless zero) is validated and its failure drops the whole
+  declaration; a length in any other unit, or a position of more than two
+  components, is left out of the pair entirely, the tile keeping its
+  default position as it did before the pair was read (finding 826, third
+  part).
 - **`src/css/CssParser.cpp`**: the parse-time keyword validator knew
   `background-repeat` as one keyword and dropped a comma list before the
   resolver ever saw it; it now reads repeat like clip and origin, as a
@@ -52,9 +56,12 @@ item).
   the box under the top layer; a percentage position centering the tile;
   the shorthand's `10px 5px / 20px 20px` pair (spaced and attached forms);
   two layers through the shorthand, each with its own position; per-axis
-  repeat (`no-repeat, repeat-x`) showing one red row; a bare number
-  dropping the longhand declaration and the whole shorthand; and the
-  single-layer defaults unchanged.
+  repeat (`no-repeat, repeat-x`) showing one red row; the longhand's bare
+  number dropping its list, the shorthand leaving unowned units and
+  3-4-value positions out (painting at the default, as before) while a
+  px-and-bare-number mix drops the whole declaration; a colour whose alpha
+  slash sits beside an image painting both; and the single-layer defaults
+  unchanged.
 - **Bite proof**: pinning the emitter's position resolution to entry 0
   fails the suite at the first per-layer pixel.
 - The stale pin in suite 662 (the shorthand's ignored position pair) now

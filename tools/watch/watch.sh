@@ -597,11 +597,22 @@ cands)
       # person, twice, that a Continue in its chat would land it; it landed
       # twelve hours later, when the person had done that. Said once in a
       # watch for each head.
+      # What the person then says is the answer. On 4 December 2026 #793 went
+      # back at 20:54 UTC for what its write-up said: its own commands did not
+      # print it. Nothing in its code was wrong and every check passed. It
+      # lay for twelve hours. Its agent's chat told the person that it was
+      # waiting for the landing session, and the landing session's reports
+      # told the person, twice, that it was its agent's. The person said
+      # "be sure to take #793 too". `full 793` took it as it was (`build`
+      # asks whether a head is finished and green, not whether it went
+      # back), and what had been measured was written at the top of its
+      # phase file afterwards, under the landing session's name, in the
+      # watch's own branch.
       when="$(grep "^$n ${full:0:7} " "$STATE/sentback.when" 2>/dev/null | tail -1 | cut -d' ' -f3)"
       if [ -n "$when" ] && [ ! -e "$STATE/land/back$n.${full:0:7}.said" ]; then
         mins=$(( ( $(date -u +%s) - $(date -u -d "$when" +%s) ) / 60 ))
         if [ "$mins" -ge 30 ]; then
-          echo "#$n ${full:0:7}: sent back $((mins / 60)) h $((mins % 60)) min ago, and its head has not moved: its agent's turn has ended. Does what it lacks need no judgement (a name, a number, a row)? Then it is carried, in this branch, and that is said in #$n. If it does, it waits for the person, and the report at the end says so (docs/rules/working-together.md, point 4: \"what it cannot land goes back\", and \"Carried\")" >&2
+          echo "#$n ${full:0:7}: sent back $((mins / 60)) h $((mins % 60)) min ago, and its head has not moved: its agent's turn has ended. Does what it lacks need no judgement (a name, a number, a row)? Then it is carried, in this branch, and that is said in #$n. If it does, it waits for the person, and the report at the end says so (docs/rules/working-together.md, point 4: \"what it cannot land goes back\", and \"Carried\"). When the person says to take it, \`full $n\` takes it as it is" >&2
           mkdir -p "$STATE/land"; : > "$STATE/land/back$n.${full:0:7}.said"
         fi
       fi

@@ -715,6 +715,29 @@ computed-selftest:
 	@python3 tools/computed/diff_computed.py --self-test
 	@python3 tools/computed/corpus.py --vocabulary
 
+## declaration API — the `CSSStyleDeclaration` a script writes with, asked of
+## three implementations: `setProperty` and its `priority` argument,
+## `removeProperty`, `cssText` both ways, `length`, `item()`, the camelCase
+## accessors, what an invalid value does to them, and whether any of it reaches
+## `getComputedStyle`. The other half of CSSOM from `diff-computed`, which asks
+## what a declaration *in a page* computes to; graded the same way, only where
+## jsdom and Chromium agree, with a ledger (`tests/computed/style-ledger.txt`)
+## that may only fall. `--mutation` moves one written value on the script the
+## engine runs and requires the lane to name exactly the answers that moved.
+.PHONY: diff-style-api diff-style-api-write diff-style-api-mutation style-api-selftest
+diff-style-api: $(TARGET)
+	@python3 tools/computed/diff_style_api.py --binary $(TARGET)
+
+diff-style-api-write: $(TARGET)
+	@python3 tools/computed/diff_style_api.py --binary $(TARGET) --write
+
+diff-style-api-mutation: $(TARGET)
+	@python3 tools/computed/diff_style_api.py --binary $(TARGET) --mutation
+
+style-api-selftest:
+	@python3 tools/computed/diff_style_api.py --self-test
+	@python3 tools/computed/style_api.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

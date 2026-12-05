@@ -362,6 +362,7 @@ void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
     const bool native_button_chrome = native_button &&
         s.background_color == Color(239, 239, 239) &&
         s.border_color == Color(118, 118, 118) &&
+        s.border_style == EdgeStyles(BorderStyle::Solid) &&
         s.border_radius == 2.0f && !style_has_gradient_image &&
         border.top == 2.0f && border.right == 2.0f &&
         border.bottom == 2.0f && border.left == 2.0f;

@@ -205,6 +205,8 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
                              "pan-down", "pinch-zoom"});
         add("scroll-behavior", {"auto", "smooth"});
         add("image-rendering", {"auto", "smooth", "high-quality", "crisp-edges", "pixelated"});
+        // SVG 2 §11.3. `text-rendering` has these four and nothing else.
+        add("text-rendering", {"auto", "optimizespeed", "optimizelegibility", "geometricprecision"});
         add("justify-content", {"normal", "flex-start", "flex-end", "center", "space-between", "space-around",
                                 "space-evenly", "stretch", "start", "end", "left", "right"});
         add("align-items", {"normal", "stretch", "flex-start", "flex-end", "center", "baseline", "start", "end",

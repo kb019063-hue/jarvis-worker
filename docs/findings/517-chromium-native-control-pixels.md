@@ -148,7 +148,17 @@ tools/real_pages/holdout-01/test_native_button_compare.py` exercises unchanged,
 per-row, outside, alpha-only and wrong-size controls. To make a reference, use
 #780's pinned Chromium 131 setup, then
 `NODE_PATH="$PWD/build/holdout/node/node_modules" LD_LIBRARY_PATH="$PWD/build/holdout/runtime/lib" node tools/real_pages/holdout-01/native_button_reference.cjs build/holdout/run/button-reference.png`.
-For a candidate, serve the fixture to the holdout driver under its offline
-origin and compare its before screenshot to an equivalent baseline build.
+For example, with the baseline and candidate holdout drivers built separately,
+copy the fixture into the H3 capture root and replay it with each driver:
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+cp "$H/native_button_probe.html" "$R/sites/H3/button-probe.html"
+"$R/driver-baseline" "$PWD/$R/sites/H3" button-probe.html "$PWD/$R/run/baseline-" </dev/null
+"$R/driver-candidate" "$PWD/$R/sites/H3" button-probe.html "$PWD/$R/run/candidate-" </dev/null
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/native_button_compare.py" "$R/run/button-reference.png" "$R/run/baseline-before.png" "$R/run/candidate-before.png"
+```
+
+Build both drivers from their respective trees as in the preceding H3 recipe.
 The seven row windows intentionally overlap neither each other nor the outside;
 they detect regional regressions, not pixel equality inside a row.

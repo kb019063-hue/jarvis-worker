@@ -119,6 +119,7 @@ The whole battery of "What "done" means", run on the merged tree:
 | `make diff-trees` | 1500/1500 trees equal to parse5 |
 | `make diff-xml` | 3000/3000 round-trip |
 | `make fuzz` | 57 curated + 150 mutations, 0 findings; controls 4/4 |
+| `make asan-suite SUITE=tests/suites/801-woff2-webfonts.cpp` | 1881 checks pass, ASan/UBSan clean |
 | `tools/ci/check_suites.py`, `tools/ci/check_docs.py` | clean |
 
 ## Still open

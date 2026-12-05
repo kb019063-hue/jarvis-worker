@@ -81,8 +81,8 @@ negative contexts and six ordinary/Inherited/matching controls pass. Native
 baseline aborts at check **3472**, U+0530. Implementation `2579de7b5` passes
 **4473 normal + 4473 canonical ASan/UBSan checks**, no sanitizer report,
 and configured CLI **122/122**. The sanitizer command ran after the
-production push, on documentation head `ad126d95b`. Full normal gates, strict pixels and fuzzing pass as below. Earlier font
-CLI controls and isolated costs are pending; the PR remains a draft.
+production push, on documentation head `ad126d95b`. Full normal gates, strict pixels, earlier font CLI controls, fuzzing and
+isolated costs pass as below. Local work is finished; CI and landing remain.
 
 ## Broad regression gates
 
@@ -105,6 +105,10 @@ pristine main `03bee939c`:
   media cases, **5009** colors; Brotli **53 valid / 49 cap / 6 invalid / 2000
   mutations**; network **57 curated + 150 mutations**, all **4** planted faults
   caught. **Zero findings.**
+- Earlier font CLI controls: 661 **12/12**, 669 **3/3**, 684 **11/11**, 686
+  **14/14**, 693 **14/14**, 707 **14/14**, 718 **15/15**, 721 **20/20**, 734
+  **26/26**, 742 **26/26**, 753 **83/83**, 768 **194/194**, 777 **153/153**,
+  788 **672/672**, 796 **732/732**, 807 **255/255**. All sixteen checks pass.
 - Font/manifest regeneration is byte-identical. Python compilation,
   suite/document shape, number and whitespace checks pass.
 
@@ -112,6 +116,35 @@ Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
 url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-821 AFTER=build/litebird`;
 repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
+## Controlled costs
+
+Run alone on implementation `2579de7b5` (documentation head `3aa78934f`)
+against pristine main `03bee939c`: 200-block pages, one warmup and **31**
+measured repetitions rotating main / identical copied host / current host.
+Native child-process median wall milliseconds; current median peak RSS in KiB:
+
+| Case | Main | Main copy | Current | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| System control | 44.131 | 44.481 | 44.675 | 26704 |
+| Ordinary | 47.046 | 46.876 | 47.023 | 25824 |
+| Greek + Inherited | 45.855 | 46.654 | 46.006 | 26088 |
+| Latin + Inherited | 46.679 | 47.969 | 47.740 | 26136 |
+| Armenian + Inherited | 45.136 | 45.232 | 45.108 | 26120 |
+| Named Inherited mark | 46.389 | 46.029 | 45.826 | 26068 |
+| Unassigned between Latin (changed work) | 46.729 | 46.335 | 45.537 | 25984 |
+| Unassigned between Armenian | 46.715 | 46.882 | 46.681 | 25896 |
+| Mixed scripts (changed work) | 46.292 | 46.780 | 46.752 | 25996 |
+| Installed Inherited mark | 45.350 | 46.242 | 45.346 | 26076 |
+
+Eight invariant cases assert identical decoded pixels. Current medians vary
+**−1.2% to +2.3%** against main, with identical-copy drift up to **2.8%**.
+**No speedup is claimed.** Two corrected-boundary cases assert changed pixels
+and are not identical-work regression comparisons. Peak RSS stays about
+25–27 MiB; no memory-saving claim. Production CLI size remains **17010432
+bytes**, configured host **17027672 bytes**, both unchanged. The predicate
+adds no allocation or retained cache. These noisy process/layout timings
+are observations, not performance floors.
 
 ## Still open
 

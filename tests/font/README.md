@@ -638,6 +638,8 @@ python3 tests/font/821-measure-armenian-script-cost.py --before build/821-cli-be
 The configured host invokes unmodified `src/main.cpp`; PNG ink/area comes
 from independent fontTools/HarfBuzz expectations. Pristine **107/122 →
 122/122**, native baseline check **3472** at U+0530; corrected **4473 normal
-+ 4473 canonical ASan/UBSan checks**, no report, pass. Further gates are pending. General ScriptExtensions, wider
++ 4473 canonical ASan/UBSan checks**, no report, pass. Full 820-suite
+regressions, sixteen earlier font CLI checks, strict 119-page RGBA comparison,
+fuzzing and isolated costs pass. General ScriptExtensions, wider
 fallback, future Unicode-version adoption and real-font parity remain open.
 See [Phase 821](../../docs/phases/821-armenian-script-identity.md).

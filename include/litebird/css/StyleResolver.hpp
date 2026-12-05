@@ -358,6 +358,21 @@ enum class RadialSize : uint8_t {
     ClosestSide,
     Explicit         // radii given as lengths or percentages of the box
 };
+/// `conic-gradient()`'s sweep (CSS Images 4 §3.6): the sweep starts at
+/// `from_angle_deg` clockwise from 12 o'clock and runs one turn; the centre
+/// is the `at` position, px when not percent, a fraction of the box when
+/// percent. Stop positions are fractions of the turn.
+struct ConicGradient {
+    float from_angle_deg{0.0f};
+    float pos_x{0.5f};
+    float pos_y{0.5f};
+    bool pos_x_percent{true};
+    bool pos_y_percent{true};
+    std::vector<GradientStop> stops;
+
+    bool operator==(const ConicGradient& other) const = default;
+};
+
 struct RadialGradient {
     RadialShape shape{RadialShape::Ellipse};
     RadialSize size{RadialSize::FarthestCorner};
@@ -461,6 +476,9 @@ struct ComputedStyle {
     /// A `radial-gradient()` or `repeating-radial-gradient()` background
     /// (Phase 797): the spec above, computed against the painting box.
     std::optional<RadialGradient> background_radial_gradient;
+    /// A `conic-gradient()` or `repeating-conic-gradient()` background
+    /// (Phase 798): the spec above, computed against the painting box.
+    std::optional<ConicGradient> background_conic_gradient;
     /// A `url()` background image (Phase 662): the value as written, resolved
     /// against the document at layout time and decoded into the element's
     /// Rare slot; the painter tiles it by the fields below.

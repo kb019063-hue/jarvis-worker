@@ -722,3 +722,26 @@ python3 tests/font/788-check-greek-core-render.py
 This closes the Greek-core false-positive remainder of Phases 768/777,
 not general Script/ScriptExtensions. See
 [Phase 788](../../docs/phases/788-greek-core-script-identity.md).
+
+## Full Cyrillic script identity (Phase 796, finding 796)
+
+`tests/font/796-make-cyrillic-script-fixtures.py` independently exhausts
+Unicode 17 Script=Cyrillic with Node/fontTools. HarfBuzz shapes explicitly
+chosen font/script runs for **732** contracts: all **508** Cyrillic scalars,
+all 56 marks with Latin and Cyrillic starters, named/installed matches,
+20 non-Cyrillic neighbors and genuine-Inherited controls. Cyrillic-only
+features and physical-face sentinels distinguish script/face choice from cmap.
+
+```sh
+PYTHONPATH=build/796-python-deps python3 tests/font/796-make-cyrillic-script-fixtures.py
+make suite SUITE=tests/suites/796-cyrillic-script-itemization.cpp
+python3 tests/font/796-build-cli-fixture.py
+python3 tests/font/796-check-cyrillic-script-render.py
+```
+
+Baseline configured unmodified CLI ink/area **651/732**, native baseline
+check **11428** fails at U+1C80; corrected **26433 normal + 26433 canonical
+ASan/UBSan checks**, no report, and CLI **732/732**.
+The repair covers 78 missing Cyrillic identities, including FE2E/FE2F, not
+general ScriptExtensions or real-font shaping parity. See
+[Phase 796](../../docs/phases/796-cyrillic-script-identity.md).

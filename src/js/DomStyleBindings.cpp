@@ -491,6 +491,10 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["touch-action"] = {ValueKind::Keyword, {}};
         rules["scroll-behavior"] = {ValueKind::Keyword, {}};
         rules["image-rendering"] = {ValueKind::Keyword, {}};
+        // `text-rendering` is four keywords (SVG 2 §11.3) and both references
+        // answer them lower case; without a rule the property was echoed as
+        // written, so `GeometricPrecision` stayed spelled that way.
+        rules["text-rendering"] = {ValueKind::Keyword, {}};
         rules["justify-content"] = {ValueKind::Keyword, {}};
         rules["align-items"] = {ValueKind::Keyword, {}};
         rules["align-self"] = {ValueKind::Keyword, {}};
@@ -1105,6 +1109,59 @@ bool normalize_will_change(const std::string& value, std::string& out) {
     return true;
 }
 
+// `quotes`, CSS 2 §12.2: `none`, or an even number of strings, each one
+// between `"` or `'`. The computed value is those strings written with `"`,
+// a `"` inside one escaped (CSSOM §6.2: a string is serialised the way
+// `JSON.stringify` writes one, which is what both references answer — `'«'`
+// comes back `"«"`). `auto` is the initial value and not a declaration.
+bool normalize_quotes(const std::string& value, std::string& out) {
+    const std::string trimmed = trim(value);
+    if (ascii_lower(trimmed) == "none") {
+        out = "none";
+        return true;
+    }
+    std::vector<std::string> strings;
+    std::size_t i = 0;
+    while (i < trimmed.size()) {
+        while (i < trimmed.size() && is_ascii_space(trimmed[i])) ++i;
+        if (i == trimmed.size()) break;
+        const char quote = trimmed[i];
+        if (quote != '"' && quote != '\'') return false;
+        ++i;
+        std::string text;
+        bool closed = false;
+        while (i < trimmed.size()) {
+            const char c = trimmed[i++];
+            if (c == quote) { closed = true; break; }
+            if (c == '\\' && i < trimmed.size()) {
+                // A quoted string's escapes are the author's: a `"` that was
+                // escaped stays a `"`, one that was not becomes an escape.
+                const char escaped = trimmed[i];
+                if (escaped == '\\' || escaped == '"' || escaped == '\'') ++i;
+                text += escaped;
+                continue;
+            }
+            if (c == '\n' || c == '\r' || c == '\f') return false;   // an unescaped line break
+            text += c;
+        }
+        if (!closed) return false;
+        strings.push_back(std::move(text));
+    }
+    if (strings.empty() || strings.size() % 2 != 0) return false;
+    std::string joined;
+    for (const auto& text : strings) {
+        if (!joined.empty()) joined += ' ';
+        joined += '"';
+        for (const char c : text) {
+            if (c == '"' || c == '\\') joined += '\\';
+            joined += c;
+        }
+        joined += '"';
+    }
+    out = std::move(joined);
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -1139,6 +1196,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "mask") return normalize_mask(value, out);
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
+    if (property == "quotes") return normalize_quotes(value, out);
     auto found = property_rules().find(property);
     if (found == property_rules().end()) {
         if (!inline_mode || lower.find("var(") != std::string::npos) {

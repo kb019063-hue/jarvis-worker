@@ -125,8 +125,13 @@ walks to. The lambda used to ask the originating element for every part.
 - **The element's own rules**, which already answered as the references do
   (the last two rows of the table, and the nine pairs of Part 8 in the suite):
   the generated boxes' cascade now agrees with them.
-- **The gates**, on this branch's tree (`ac2d4d52`, the engine and the suite
-  of this pull request): `make test` — all 804 engine test suites, and the
+- **The gates**, run twice: first on this branch's own tree (`ac2d4d52`,
+  the engine and the suite of this pull request), and again, after `main` had
+  moved by 34 commits, on the merged tree `e39c5642`, which is what this pull
+  request puts on `main`. Every number below is the same in both runs, except
+  the count of suites (804, then 807: the three that came with `main`) and the
+  pixels of one reftest pair that #798 changed. `make test` — all 807 engine
+  test suites, and the
   cross-origin suite's 114 checks with 0 failures; `make conformance` — DOM
   tree construction 1973/1973; `make js-conformance` — 1154/1158, everyday
   90/90, 0 crashes and 0 timeouts; `make dom-conformance` — 678/678, everyday
@@ -141,8 +146,8 @@ walks to. The lambda used to ask the originating element for every part.
   drift. It exits 0.
 - **The suite under the sanitizers**: `make -j2 asan-suite SUITE=tests/suites/799-…`
   (AddressSanitizer and UndefinedBehaviorSanitizer, the suite compiled `-O0 -g0`),
-  run after the last push on `2de7f644`, whose engine and suite are `ac2d4d52`'s.
-  It passes: 86 pairs of rules, in both orders, with no report from either.
+  run on the merged tree `e39c5642` after its push. It passes: 86 pairs of
+  rules, in both orders, with no report from either.
 
 ## What is still open
 

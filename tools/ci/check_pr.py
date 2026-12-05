@@ -2487,10 +2487,21 @@ def rewrites(last: Watch, until: datetime | None) -> bool:
     A look of the same watch (the same end) rewrites its comment, and so does
     the end of a watch; a new watch gets a comment of its own, at the foot of
     the board where it is seen. `until` is None for the end of a watch.
+
+    A watch that is on and is given another end is that watch with its hour
+    moved (tools/watch/watch.sh `hour`: once a watch), and its comment is
+    rewritten as well. Until 5 December 2026 another end always meant a new
+    watch. That day's watch moved its hour at 09:51 UTC from 10:00 to 10:20:
+    a second status was written at the foot of the board, and the first went
+    on saying "WATCH ON until 10:00, last look 09:50" above it until the
+    landing session changed it by hand after the watch. No agent's answer
+    hung on it, since the last status decides; a person reading the board
+    saw two watches. A watch nobody ended (its time is up, or nobody has
+    looked for half an hour) is not on, and what follows it is a new watch.
     """
     if last.comment is None or last.state in ("off", "none"):
         return False
-    return until is None or last.until == until
+    return until is None or last.until == until or last.state == "on"
 
 
 def stray_status(comments: list[dict], comment: dict | None) -> dict | None:
@@ -3640,11 +3651,17 @@ def self_test() -> int:
          [rewrites(watch_state(board, at("2026-11-23 05:10")), at("2026-11-23 12:00")),
           rewrites(watch_state(board, at("2026-11-23 05:10")), None),
           rewrites(watch_state(board, at("2026-11-23 13:00")), None)], [True, True, True]),
-        ("a new watch (another end, or after an OFF, or on an empty board) gets a comment of its own",
-         [rewrites(watch_state(board, at("2026-11-23 05:10")), at("2026-11-23 20:00")),
-          rewrites(watch_state(board + [off], at("2026-11-23 07:00")), at("2026-11-23 12:00")),
+        ("a new watch (after an OFF, on an empty board, or after one nobody ended: its time is up, or nobody "
+         "has looked for half an hour) gets a comment of its own",
+         [rewrites(watch_state(board + [off], at("2026-11-23 07:00")), at("2026-11-23 12:00")),
           rewrites(watch_state([], at("2026-11-23 07:00")), at("2026-11-23 12:00")),
-          rewrites(watch_state(board + [off], at("2026-11-23 07:00")), None)], [False] * 4),
+          rewrites(watch_state(board + [off], at("2026-11-23 07:00")), None),
+          rewrites(watch_state(board, at("2026-11-23 13:00")), at("2026-11-23 20:00")),
+          rewrites(watch_state(board, at("2026-11-23 05:40")), at("2026-11-23 20:00"))], [False] * 5),
+        ("a watch that is on and is given another end has moved its hour: its comment is rewritten, and no "
+         "second one says ON above it (5 December)",
+         [watch_state(board, at("2026-11-23 05:10")).state,
+          rewrites(watch_state(board, at("2026-11-23 05:10")), at("2026-11-23 20:00"))], ["on", True]),
         ("sent back: at which head, and the whole of what was written",
          sent_back(board, 7), ("abc1234", "Lander: #7 is yours again (head abc1234): it conflicts with main in `src/a.cpp`")),
         ("sent back: not a pull request the board says nothing of", sent_back(board, 8), None),

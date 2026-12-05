@@ -55,3 +55,17 @@ billions of columns. At that limit further row-locked items can overlap.
 
 The focused suite, copied to an `origin/main` checkout, fails its first
 implicit-column assertion (x=216); this is the negative control.
+
+## Checks on the merged tree
+
+- `make -j2 all && make -j2 test`: 804 suites and 114 cross-origin checks pass.
+- `make -j2 conformance`: 1973/1973; `js-conformance`: 1154/1158;
+  `dom-conformance`: 678/678; `url-conformance`: 1188/1188;
+  `xml-conformance`: 1718/1718.
+- `make -j2 wpt`: 9570/9824, all 254 remaining failures listed.
+- `make -j2 diff-trees`: 6000 generated pages agree with corrected parse5;
+  `make -j2 diff-xml`: 4000 generated documents, 0 differences, and 3000
+  round-trip trees agree. The latter used lxml in a temporary virtualenv.
+- `make -j2 fuzz`: passes, including 2400 media inputs and 5009 color inputs.
+- `python3 tools/ci/check_numbers.py`, `check_docs.py --base origin/main`,
+  `check_rows.py`, and `check_suites.py`: pass.

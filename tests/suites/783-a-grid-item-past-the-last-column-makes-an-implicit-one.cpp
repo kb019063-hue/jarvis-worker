@@ -214,4 +214,16 @@ TEST(a_grid_item_past_the_last_column_makes_an_implicit_one) {
         assert(near(grid->children[2]->dimensions.content.y - grid->dimensions.content.y, 28.0f));
     }
 
+    // §5.4 permits a UA track limit. A hostile line or span must not allocate
+    // a billion columns, and placement at the limit must still be deterministic.
+    {
+        auto far = grid_for("width:100px;grid-template-columns:10px;grid-auto-columns:10px",
+                            "<div style=\"height:20px;grid-column:1000000000\"></div>");
+        assert(near(x_of(far, 0), 9990.0f));
+        assert(near(far->children[0]->dimensions.content.width, 10.0f));
+        auto span = grid_for("width:100px;grid-template-columns:10px;grid-auto-columns:10px",
+                             "<div style=\"height:20px;grid-column:span 1000000000\"></div>");
+        assert(near(span->children[0]->dimensions.content.width, 10000.0f));
+    }
+
 }

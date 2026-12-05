@@ -704,63 +704,17 @@ std::vector<JsValue> message_port_transfer_list(const JsValue& transfer) {
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(Realm& realm, const JsValue& value,
-                                                           const std::vector<JsValue>& transfer) {
+                                                           const std::vector<JsValue>& transfer,
+                                                           const JsValue* source_port = nullptr) {
     auto packet = std::make_shared<JsStructuredClone>();
     std::string error;
-    if (!js_write_structured_clone(value, transfer, *packet, error)) {
+    if (!js_write_structured_clone(value, transfer, *packet, error, source_port)) {
         throw_message_data_clone(realm, error.empty() ? "The value could not be cloned." : error);
     }
     return packet;
 }
 
 struct MessageChannelState : JsExotic {};
-
-struct MessagePortState : JsExotic {
-    uint64_t realm_id{0};
-    std::weak_ptr<MessagePortState> peer;
-    JsValue object;
-    std::deque<std::shared_ptr<JsStructuredClone>> pending;
-    bool started{false};
-    bool closed{false};
-    bool delivery_queued{false};
-
-    void trace(Heap& heap) override {
-        heap.mark_value(object);
-    }
-};
-
-void queue_message_port_delivery(const std::shared_ptr<MessagePortState>& state) {
-    Realm* owner = state ? find_realm(state->realm_id) : nullptr;
-    if (!state || state->closed || !state->started || state->pending.empty() || state->delivery_queued ||
-        !owner || !owner->alive || !state->object.is_object()) {
-        return;
-    }
-    state->delivery_queued = true;
-    const JsValue target = state->object;
-    EventLoop::default_loop().post_task([state, target]() {
-        state->delivery_queued = false;
-        Realm* realm = find_realm(state->realm_id);
-        if (!realm || !realm->alive || state->closed || !state->started || state->pending.empty() ||
-            !target.is_object()) {
-            return;
-        }
-        JsIntrinsics* previous = &JsIntrinsics::get();
-        if (realm->intrinsics) JsIntrinsics::set_current(realm->intrinsics);
-        struct Restore {
-            JsIntrinsics* previous;
-            ~Restore() { JsIntrinsics::set_current(previous); }
-        } restore{previous};
-        // One event per task gives a listener an observable task boundary: a
-        // message posted by that listener, or a close(), cannot be folded
-        // into the delivery that is already underway.
-        std::shared_ptr<JsStructuredClone> packet = std::move(state->pending.front());
-        state->pending.pop_front();
-        const JsValue data = packet ? js_read_structured_clone(*packet) : undefined();
-        dispatch(*realm, target,
-                 make_event(*realm, "MessageEvent", "message", false, false, {{"data", data}}), true);
-        queue_message_port_delivery(state);
-    }, {js_roots({target})});
-}
 
 std::shared_ptr<MessagePortState> message_port_ptr() {
     const JsValue& self = JsValue::current_this();
@@ -780,6 +734,10 @@ JsValue construct_message_channel(Realm& realm, const InterfaceDef&, Args, const
     auto second = std::make_shared<MessagePortState>();
     first->realm_id = realm.id;
     second->realm_id = realm.id;
+    first->agent_loop = &EventLoop::default_loop();
+    second->agent_loop = first->agent_loop;
+    first->post_to_agent = post_to_current_agent();
+    second->post_to_agent = first->post_to_agent;
     first->peer = second;
     second->peer = first;
     JsValue port1 = realm.make("MessagePort", first);
@@ -810,11 +768,31 @@ void setup_message_port(Iface& I) {
     I.method("postMessage", 1, [](Realm& realm, Args args) {
         require_args(args, 1, "MessagePort.postMessage");
         const std::vector<JsValue> transfer = message_port_transfer_list(js_arg(args, 1));
-        MessagePortState& source = message_port_state();
-        if (source.closed) return undefined();
-        std::shared_ptr<MessagePortState> peer = source.peer.lock();
-        if (!peer || peer->closed) return undefined();
-        peer->pending.push_back(clone_message_or_throw(realm, args[0], transfer));
+        std::shared_ptr<MessagePortState> source = message_port_ptr();
+        // The endpoint this object named has moved into a packet (or never
+        // existed): Node v22.22.3 answers a postMessage on it with nothing
+        // at all — no throw, no delivery.
+        if (!source->object.is_object() ||
+            source->object.identity() != JsValue::current_this().identity()) {
+            return undefined();
+        }
+        std::shared_ptr<MessagePortState> peer;
+        {
+            std::lock_guard<std::mutex> lock(source->pending_mutex);
+            if (source->closed) return undefined();
+            peer = source->peer.lock();
+        }
+        if (!peer) return undefined();
+        {
+            std::lock_guard<std::mutex> lock(peer->pending_mutex);
+            if (peer->closed) return undefined();
+        }
+        auto packet = clone_message_or_throw(realm, args[0], transfer, &JsValue::current_this());
+        {
+            std::lock_guard<std::mutex> lock(peer->pending_mutex);
+            if (peer->closed) return undefined();
+            peer->pending.push_back(std::move(packet));
+        }
         // addEventListener follows MessagePort's explicit-start path:
         // onmessage assignment starts a port, while listeners need start().
         queue_message_port_delivery(peer);
@@ -822,17 +800,34 @@ void setup_message_port(Iface& I) {
     });
     I.method("start", 0, [](Realm&, Args) {
         std::shared_ptr<MessagePortState> state = message_port_ptr();
-        if (!state->closed) {
-            state->started = true;
-            queue_message_port_delivery(state);
+        if (!state->object.is_object() ||
+            state->object.identity() != JsValue::current_this().identity()) {
+            return undefined();
         }
+        bool started = false;
+        {
+            std::lock_guard<std::mutex> lock(state->pending_mutex);
+            if (!state->closed) {
+                state->started = true;
+                started = true;
+            }
+        }
+        if (started) queue_message_port_delivery(state);
         return undefined();
     });
     I.method("close", 0, [](Realm&, Args) {
-        MessagePortState& state = message_port_state();
-        state.closed = true;
-        state.pending.clear();
-        state.peer.reset();
+        std::shared_ptr<MessagePortState> state = message_port_ptr();
+        // Closing the stale object of a moved endpoint is nothing: the
+        // channel now lives at the other end of the packet (Node keeps the
+        // round trip alive through it).
+        if (!state->object.is_object() ||
+            state->object.identity() != JsValue::current_this().identity()) {
+            return undefined();
+        }
+        std::lock_guard<std::mutex> lock(state->pending_mutex);
+        state->closed = true;
+        state->pending.clear();
+        state->peer.reset();
         return undefined();
     });
     I.accessor("onmessage",
@@ -842,9 +837,20 @@ void setup_message_port(Iface& I) {
         },
         [](Realm& r, const JsValue& value) {
             std::shared_ptr<MessagePortState> state = message_port_ptr();
-            if (!state->closed) {
-                state->started = true;
-                queue_message_port_delivery(state);
+            // The handler is the object's own either way — a moved endpoint's
+            // stale handler simply never fires — but only a live endpoint
+            // starts.
+            if (state->object.is_object() &&
+                state->object.identity() == JsValue::current_this().identity()) {
+                bool started = false;
+                {
+                    std::lock_guard<std::mutex> lock(state->pending_mutex);
+                    if (!state->closed) {
+                        state->started = true;
+                        started = true;
+                    }
+                }
+                if (started) queue_message_port_delivery(state);
             }
             set_event_handler(r, JsValue::current_this(), "message", value);
         });
@@ -1907,7 +1913,16 @@ void setup_window(Iface& I) {
             JsIntrinsics* prev = &JsIntrinsics::get();
             if (target->intrinsics) JsIntrinsics::set_current(target->intrinsics);
             struct Restore { JsIntrinsics* p; ~Restore() { JsIntrinsics::set_current(p); } } guard{prev};
-            const JsValue data = message ? js_read_structured_clone(*message) : undefined();
+            JsValue data;
+            const bool read_ok =
+                message ? js_read_structured_clone(*message, data) : (data = dom::undefined(), true);
+            if (!read_ok) {
+                // The packet will not materialize: messageerror at the window
+                // instead of a message (HTML §2.7.13's receive path).
+                dispatch(*target, target->window,
+                         make_event(*target, "Event", "messageerror", false, false, {}), true);
+                return;
+            }
             dispatch(*target, target->window,
                      make_event(*target, "MessageEvent", "message", false, false,
                                 {{"data", data}, {"origin", str(sender_origin)}, {"source", source_win}}),
@@ -3499,4 +3514,73 @@ void register_window_interfaces() {
 }
 
 } // namespace dom
+void queue_message_port_delivery(const std::shared_ptr<MessagePortState>& state) {
+    if (!state) return;
+    JsValue target;
+    bool same_agent = false;
+    {
+        std::lock_guard<std::mutex> lock(state->pending_mutex);
+        dom::Realm* owner = dom::find_realm(state->realm_id);
+        if (!owner || !owner->alive || state->closed || !state->started ||
+            state->pending.empty() || state->delivery_queued || !state->object.is_object()) {
+            return;
+        }
+        state->delivery_queued = true;
+        target = state->object;
+        same_agent = state->agent_loop == &EventLoop::default_loop();
+    }
+    if (!same_agent) {
+        // The peer lives in another agent: post a neutral pump — a shared_ptr
+        // and nothing the GC could see — and let the owning thread post the
+        // rooted message task itself. A JsValue root never crosses agents.
+        auto poster = state->post_to_agent;
+        const bool posted = poster && poster([state]() {
+            {
+                std::lock_guard<std::mutex> lock(state->pending_mutex);
+                state->delivery_queued = false;
+            }
+            queue_message_port_delivery(state);
+        });
+        if (!posted) {
+            std::lock_guard<std::mutex> lock(state->pending_mutex);
+            state->delivery_queued = false;
+        }
+        return;
+    }
+    EventLoop::default_loop().post_task([state, target]() {
+        std::shared_ptr<JsStructuredClone> packet;
+        {
+            std::lock_guard<std::mutex> lock(state->pending_mutex);
+            state->delivery_queued = false;
+            if (state->closed || !state->started || state->pending.empty()) return;
+            // One event per task gives a listener an observable task boundary: a
+            // message posted by that listener, or a close(), cannot be folded
+            // into the delivery that is already underway.
+            packet = std::move(state->pending.front());
+            state->pending.pop_front();
+        }
+        dom::Realm* realm = dom::find_realm(state->realm_id);
+        if (!realm || !realm->alive || !target.is_object()) return;
+        JsIntrinsics* previous = &JsIntrinsics::get();
+        if (realm->intrinsics) JsIntrinsics::set_current(realm->intrinsics);
+        struct Restore {
+            JsIntrinsics* previous;
+            ~Restore() { JsIntrinsics::set_current(previous); }
+        } restore{previous};
+        JsValue data;
+        if (packet && !js_read_structured_clone(*packet, data)) {
+            // A packet that will not materialize — a malformed one, or a port
+            // slot already spent — is messageerror, not a message (HTML
+            // §2.7.13's receive path).
+            dom::dispatch(*realm, target,
+                     dom::make_event(*realm, "Event", "messageerror", false, false, {}), true);
+        } else {
+            if (!packet) data = dom::undefined();
+            dom::dispatch(*realm, target,
+                     dom::make_event(*realm, "MessageEvent", "message", false, false, {{"data", data}}), true);
+        }
+        queue_message_port_delivery(state);
+    }, {js_roots({target})});
+}
+
 } // namespace litebird

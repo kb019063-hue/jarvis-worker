@@ -38,6 +38,14 @@ bool resolve_module_specifier_url(std::string_view specifier,
                                   std::string_view base_url,
                                   std::string& resolved_out);
 
+/// A poster for the calling thread's own agent: runs `task` on that agent's
+/// event loop and wakes the loop if it waits. The worker thread's poster
+/// comes from its `WorkerOwnerLoopState`; any other thread posts to the
+/// main-page loop, which polls on a bounded budget. Returns false when that
+/// agent is gone — the caller drops the task. Cross-agent port delivery
+/// uses it so a neutral task, never a JsValue root, crosses threads.
+std::function<bool(std::function<void()>)> post_to_current_agent();
+
 /// Persistent static & dynamic ES-module graph & module map for a Document or
 /// Worker realm (HTML §8.1.3.8 / §8.1.6.4). External modules are keyed by URL
 /// (including `?query` and `#fragment`) so shared dependencies fetch,

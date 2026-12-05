@@ -6,6 +6,7 @@
 #include "litebird/js/Generator.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsLexer.hpp"
+#include "litebird/js/Worker.hpp"
 #include "litebird/js/Promise.hpp"
 #include <algorithm>
 #include <charconv>
@@ -1164,8 +1165,9 @@ const char* unsupported_clone_kind(const JsValue& value) {
 
 class StructuredCloneWriter {
 public:
-    StructuredCloneWriter(JsStructuredClone& out, std::string& error)
-        : m_out(out), m_error(error) {}
+    StructuredCloneWriter(JsStructuredClone& out, std::string& error,
+                          const std::unordered_map<const void*, std::size_t>* listed_ports = nullptr)
+        : m_out(out), m_error(error), m_listed_ports(listed_ports) {}
 
     bool write(const JsValue& value, std::size_t& index) {
         js_check_stack();
@@ -1381,6 +1383,30 @@ private:
             }
         }
 
+        // A MessagePort moves only with a transfer list that names it: a
+        // port in the value and not in the list is Node v22.22.3's
+        // "Object that needs transfer was found in message but not listed in
+        // transferList". The listed one writes as a port node whose `ref`
+        // indexes the packet's transferred_ports slot the list built.
+        if (!array && cell->exotic) {
+            if (dynamic_cast<MessagePortState*>(cell->exotic.get())) {
+                const std::size_t* slot = nullptr;
+                if (m_listed_ports) {
+                    const auto found = m_listed_ports->find(value.identity());
+                    if (found != m_listed_ports->end()) slot = &found->second;
+                }
+                if (!slot) {
+                    m_error = "Object that needs transfer was found in message but not listed in transferList";
+                    return false;
+                }
+                if (!reserve_node(index)) return false;
+                m_seen.emplace(value.identity(), index);
+                m_out.nodes[index].kind = JsStructuredClone::Kind::MessagePort;
+                m_out.nodes[index].ref = *slot;
+                return true;
+            }
+        }
+
         // Only ordinary data objects and arrays are safe to materialize in a
         // different agent beyond the kinds above. A DOM wrapper, an exotic,
         // or a native internal payload would otherwise retain source-agent
@@ -1416,6 +1442,7 @@ private:
 
     JsStructuredClone& m_out;
     std::string& m_error;
+    const std::unordered_map<const void*, std::size_t>* m_listed_ports;
     std::unordered_map<const void*, std::size_t> m_seen;
 };
 
@@ -1425,9 +1452,14 @@ bool clone_index_valid(const JsStructuredClone& clone, std::size_t index) {
 
 } // namespace
 
+void MessagePortState::trace(Heap& heap) {
+    heap.mark_value(object);
+}
+
 bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std::string& error) {
     out.nodes.clear();
     out.root = 0;
+    out.transferred_ports.clear();
     error.clear();
     StructuredCloneWriter writer(out, error);
     if (!writer.write(value, out.root)) {
@@ -1439,17 +1471,53 @@ bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std
 }
 
 bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>& transfer,
-                               JsStructuredClone& out, std::string& error) {
+                               JsStructuredClone& out, std::string& error,
+                               const JsValue* source_port) {
     out.nodes.clear();
     out.root = 0;
+    out.transferred_ports.clear();
     error.clear();
     // The list is validated before the value is read (§2.7.5's order: Node
     // v22.22.3 answers `postMessage(Symbol(), [{}])` with the transfer-list
     // error, not the Symbol error). Both paths answer in Node v22.22.3's own
-    // words (finding 670).
+    // words (finding 670). A port entry is checked in scan position — the
+    // source-port refusal at its own index, so an invalid entry ahead of it
+    // answers first — and, within one entry: source, then detached (closed or
+    // already moved), then duplicate (probes p6/p7, Node v22.22.3).
     std::vector<const void*> listed;
     std::vector<JsValue> sources;
+    std::vector<JsValue> port_sources;
+    std::unordered_map<const void*, std::size_t> listed_ports;
     for (const JsValue& item : transfer) {
+        std::shared_ptr<MessagePortState> port;
+        if (item.type == JsType::Object && item.object_val && item.object_val->exotic) {
+            port = std::dynamic_pointer_cast<MessagePortState>(item.object_val->exotic);
+        }
+        if (port) {
+            if (source_port && source_port->type == JsType::Object &&
+                source_port->object_val && source_port->identity() == item.identity()) {
+                error = "Transfer list contains source port";
+                return false;
+            }
+            // Detached means the object is not the state's live endpoint:
+            // closed, already moved (the state's object was emptied), or the
+            // stale object from before a re-home — Node v22.22.3 answers each
+            // "MessagePort in transfer list is already detached".
+            if (port->closed || !port->object.is_object() ||
+                port->object.identity() != item.identity()) {
+                error = "MessagePort in transfer list is already detached";
+                return false;
+            }
+            if (std::find(listed.begin(), listed.end(), item.identity()) != listed.end()) {
+                error = "Transfer list contains duplicate MessagePort";
+                return false;
+            }
+            listed.push_back(item.identity());
+            listed_ports.emplace(item.identity(), out.transferred_ports.size());
+            out.transferred_ports.push_back(std::move(port));
+            port_sources.push_back(item);
+            continue;
+        }
         // The kind question first, liveness second: `buffer_view_info` says
         // nothing about a detached buffer, so the kind comes from the
         // buffer-holder test and a detached buffer's refusal says
@@ -1469,7 +1537,7 @@ bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>&
         }
         sources.push_back(item);
     }
-    StructuredCloneWriter writer(out, error);
+    StructuredCloneWriter writer(out, error, &listed_ports);
     if (!writer.write(value, out.root)) {
         // The value refused: nothing has detached, and the sources stay
         // whole (Node answers a failed `postMessage` with `ab.byteLength`
@@ -1486,11 +1554,23 @@ bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>&
         JsValue moved;
         (void)array_buffer_transfer(source, moved);
     }
+    // The transferred ports go inert with the buffers: the state waits in the
+    // packet, and the sender's own object — whose identity no longer matches
+    // the state's — answers postMessage with nothing, as Node v22.22.3 does.
+    for (const JsValue& source : port_sources) {
+        auto port = std::dynamic_pointer_cast<MessagePortState>(source.object_val->exotic);
+        if (!port) continue;
+        std::lock_guard<std::mutex> lock(port->pending_mutex);
+        port->object = JsValue();
+    }
     return true;
 }
 
-JsValue js_read_structured_clone(const JsStructuredClone& clone) {
-    if (clone.nodes.empty() || !clone_index_valid(clone, clone.root)) return JsValue::make_undefined();
+bool js_read_structured_clone(JsStructuredClone& clone, JsValue& out) {
+    if (clone.nodes.empty() || !clone_index_valid(clone, clone.root)) {
+        out = JsValue::make_undefined();
+        return false;
+    }
 
     std::vector<JsValue> values(clone.nodes.size());
     for (std::size_t i = 0; i < clone.nodes.size(); ++i) {
@@ -1522,7 +1602,7 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
                 // writer has already folded every name the seven kinds do not
                 // carry (an AggregateError among them) to Error, so `aux` is
                 // always one of the seven here.
-                if (node.aux < 0 || node.aux > 6) return JsValue::make_undefined();
+                if (node.aux < 0 || node.aux > 6) { out = JsValue::make_undefined(); return false; }
                 JsObject* cell = Heap::default_heap().allocate_object();
                 cell->prototype = JsIntrinsics::get().error_protos[node.aux];
                 cell->klass = ObjectClass::Error;
@@ -1534,7 +1614,7 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
                 break;
             case JsStructuredClone::Kind::ArrayBuffer:
                 if (node.resizable && node.max_byte_length < node.string.size())
-                    return JsValue::make_undefined();
+                    { out = JsValue::make_undefined(); return false; }
                 values[i] = array_buffer_from_bytes(node.string, node.resizable,
                                                     node.max_byte_length);
                 break;
@@ -1544,6 +1624,35 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
             case JsStructuredClone::Kind::TypedArray:
             case JsStructuredClone::Kind::DataView:
                 break;
+            case JsStructuredClone::Kind::MessagePort: {
+                // Spend the slot before materializing: a second read of this
+                // packet finds it gone and fails, which is how a duplicated
+                // delivery becomes `messageerror` rather than a second port.
+                if (node.ref >= clone.transferred_ports.size()) {
+                    out = JsValue::make_undefined();
+                    return false;
+                }
+                auto state =
+                    std::dynamic_pointer_cast<MessagePortState>(clone.transferred_ports[node.ref]);
+                if (!state) {
+                    out = JsValue::make_undefined();
+                    return false;
+                }
+                clone.transferred_ports[node.ref].reset();
+                dom::Realm& realm = dom::current_realm();
+                JsValue port_obj = realm.make("MessagePort", state);
+                {
+                    // The sender's peer may be posting into this state from
+                    // another agent at this moment.
+                    std::lock_guard<std::mutex> lock(state->pending_mutex);
+                    state->realm_id = realm.id;
+                    state->agent_loop = &EventLoop::default_loop();
+                    state->post_to_agent = post_to_current_agent();
+                    state->object = port_obj;
+                }
+                values[i] = port_obj;
+                break;
+            }
         }
     }
 
@@ -1561,12 +1670,12 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
         // bytes the packet carries, so a detached buffer cannot arrive.
         if (!clone_index_valid(clone, node.ref) ||
             clone.nodes[node.ref].kind != JsStructuredClone::Kind::ArrayBuffer) {
-            return JsValue::make_undefined();
+            { out = JsValue::make_undefined(); return false; }
         }
         const JsValue& buffer = values[node.ref];
         if (!buffer.is_object_like() || !buffer.object_val ||
             node.aux < 0 || node.aux > 7) {
-            return JsValue::make_undefined();
+            { out = JsValue::make_undefined(); return false; }
         }
         values[i] = node.kind == JsStructuredClone::Kind::TypedArray
             ? typed_array_view_over(node.aux, buffer, node.aux2, node.aux3, node.length_tracking)
@@ -1577,18 +1686,18 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
         const auto& node = clone.nodes[i];
         if (node.kind == JsStructuredClone::Kind::Object || node.kind == JsStructuredClone::Kind::Array) {
             JsObject* destination = values[i].object_val;
-            if (!destination) return JsValue::make_undefined();
+            if (!destination) { out = JsValue::make_undefined(); return false; }
             if (node.kind == JsStructuredClone::Kind::Array) {
                 if (node.aux2 > 0xffffffffULL ||
                     !values[i].set_property("length", JsValue::make_number(static_cast<double>(node.aux2))))
-                    return JsValue::make_undefined();
+                    { out = JsValue::make_undefined(); return false; }
             }
             for (const auto& [key, child] : node.properties) {
-                if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
+                if (!clone_index_valid(clone, child)) { out = JsValue::make_undefined(); return false; }
                 // CreateDataProperty bypasses inherited setters and makes
                 // array indices dense or sparse as appropriate, unlike Set.
                 if (node.kind == JsStructuredClone::Kind::Array) {
-                    if (!values[i].create_data_property(key, values[child])) return JsValue::make_undefined();
+                    if (!values[i].create_data_property(key, values[child])) { out = JsValue::make_undefined(); return false; }
                 } else {
                     values[i].define_property(key, values[child], PropertyMap::Default);
                 }
@@ -1598,11 +1707,11 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
         if (node.kind == JsStructuredClone::Kind::Map || node.kind == JsStructuredClone::Kind::Set) {
             for (const auto& [key_index, value_index] : node.entries) {
                 if (!clone_index_valid(clone, key_index) || !clone_index_valid(clone, value_index))
-                    return JsValue::make_undefined();
+                    { out = JsValue::make_undefined(); return false; }
                 add_collection_copy_entry(values[i], values[key_index], values[value_index]);
             }
             for (std::size_t child : node.values) {
-                if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
+                if (!clone_index_valid(clone, child)) { out = JsValue::make_undefined(); return false; }
                 // A Set's entry is its key: add_collection_copy_entry stores
                 // the key when the collection has no values.
                 add_collection_copy_entry(values[i], values[child], values[child]);
@@ -1611,7 +1720,7 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
         }
         if (node.kind == JsStructuredClone::Kind::Error) {
             for (const auto& [key, child] : node.properties) {
-                if (!clone_index_valid(clone, child)) return JsValue::make_undefined();
+                if (!clone_index_valid(clone, child)) { out = JsValue::make_undefined(); return false; }
                 // The constructor's own non-enumerables stay non-enumerable:
                 // `message` and `cause` (§2.7.7 step 22's messageDesc, and
                 // the accompanying data V8 attaches the same way). Nothing
@@ -1623,7 +1732,8 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
             continue;
         }
     }
-    return values[clone.root];
+    out = values[clone.root];
+    return true;
 }
 
 // ---------------------------------------------------------------------------

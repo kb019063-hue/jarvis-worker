@@ -63,9 +63,12 @@ TEST(postmessage_clone_refusals_are_plain) {
                 var b = new ArrayBuffer(4);
                 return messageOf({}, [new Uint8Array(b)]) === 'DataCloneError: Found invalid value in transferList.';
             });
-            check('a MessagePort entry is refused as a non-transferable one', function () {
-                return messageOf({}, [new MessageChannel().port1]) ===
-                       'DataCloneError: Found invalid value in transferList.';
+            check('a MessagePort left out of the list is refused in the message vocabulary', function () {
+                // Phase 824: a LISTED port transfers (suite 640 pins the ride);
+                // the port refusal left standing is the unlisted one, in
+                // Node v22.22.3's "needs transfer" sentence.
+                return messageOf({ p: new MessageChannel().port1 }, []) ===
+                       'DataCloneError: Object that needs transfer was found in message but not listed in transferList';
             });
 
             // ------------------------------------------------------------

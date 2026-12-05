@@ -4,7 +4,7 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-computed-write` writes it from a run,
 # and a person reads what it wrote.
-# 200 cases, 2646 graded answers, 36 excluded, 193 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 2646 graded answers, 36 excluded, 181 disagreements, 0 unanswered, 0 refusals
 #
 case-0001 :: q6-e:padding-bottom
 case-0001 :: q7-e:text-decoration
@@ -29,7 +29,6 @@ case-0018 :: q5-e:display
 case-0019 :: q5-e:margin-top
 case-0021 :: q4-e:padding-left
 case-0021 :: q7-e:margin-top
-case-0022 :: q3-e:text-rendering
 case-0023 :: q1-e:transition-duration
 case-0023 :: q1-e:transition-property
 case-0023 :: q4-e:padding-bottom
@@ -38,7 +37,6 @@ case-0026 :: q3-e:margin-left
 case-0027 :: q4-e:margin-top
 case-0028 :: q1-e:margin-inline-start
 case-0028 :: q2-e:padding-left
-case-0029 :: q0-e:text-rendering
 case-0034 :: q0-e:margin-top
 case-0034 :: q4-e:background-repeat
 case-0034 :: q5-e:background-repeat
@@ -74,7 +72,6 @@ case-0060 :: q6-e:display
 case-0060 :: q6-e:margin-top
 case-0061 :: q2-e:padding-left
 case-0061 :: q4-e:margin-top
-case-0061 :: q6-e:text-rendering
 case-0063 :: q5-e:padding-left
 case-0067 :: q4-e:margin-top
 case-0067 :: q6-e:display
@@ -85,13 +82,11 @@ case-0070 :: q4-e:padding-bottom
 case-0071 :: q5-e:margin-top
 case-0072 :: q1-e:padding-left
 case-0072 :: q6-e:padding-bottom
-case-0073 :: q7-e:text-rendering
 case-0074 :: q2-e:padding-block-end
 case-0076 :: q1-e:display
 case-0076 :: q8-e:margin-top
 case-0077 :: q2-e:margin-left
 case-0077 :: q3-e:margin-left
-case-0079 :: q3-e:text-rendering
 case-0080 :: q2-e:perspective
 case-0081 :: q3-e:margin-left
 case-0082 :: q3-e:align-items
@@ -100,7 +95,6 @@ case-0084 :: q3-e:padding-bottom
 case-0090 :: q0-e:margin-left
 case-0091 :: q1-e:margin-top
 case-0091 :: q2-e:display
-case-0092 :: q4-e:text-rendering
 case-0095 :: q0-e:margin-left
 case-0097 :: q4-e:text-decoration
 case-0097 :: q7-e:margin-top
@@ -113,8 +107,6 @@ case-0102 :: q2-e:padding-inline-start
 case-0103 :: q0-e:display
 case-0104 :: q6-e:padding-left
 case-0105 :: q2-e:margin-block-start
-case-0107 :: q1-e-k:quotes
-case-0107 :: q1-e:quotes
 case-0107 :: q4-e:background-repeat
 case-0108 :: q3-e:padding-left
 case-0109 :: q1-e:margin-left
@@ -141,7 +133,6 @@ case-0127 :: q9-e:margin-top
 case-0128 :: q6-e:margin-left
 case-0129 :: q3-e:color
 case-0129 :: q3-e:display
-case-0129 :: q4-e:text-rendering
 case-0130 :: q4-e:margin-top
 case-0130 :: q8-e:background-repeat
 case-0131 :: q6-e:margin-top
@@ -149,7 +140,6 @@ case-0133 :: q3-e:transition
 case-0133 :: q3-e:transition-duration
 case-0133 :: q3-e:transition-property
 case-0133 :: q4-e:background-repeat
-case-0133 :: q7-e:text-rendering
 case-0134 :: q3-e:padding-block-end
 case-0137 :: q2-e:margin-top
 case-0137 :: q6-e:padding-bottom
@@ -157,7 +147,6 @@ case-0138 :: q3-e:transition-duration
 case-0138 :: q3-e:transition-property
 case-0138 :: q4-e:margin-left
 case-0141 :: q6-e:margin-left
-case-0141 :: q8-e:text-rendering
 case-0142 :: q6-e:margin-block-start
 case-0143 :: q6-e:align-items
 case-0143 :: q6-e:justify-items
@@ -186,7 +175,6 @@ case-0181 :: q5-e:display
 case-0183 :: q3-e:display
 case-0184 :: q4-e:margin-left
 case-0186 :: q2-e:padding-bottom
-case-0187 :: q1-e:text-rendering
 case-0187 :: q2-e:display
 case-0187 :: q4-e:margin-top
 case-0188 :: q3-e:padding-left

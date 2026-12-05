@@ -56,6 +56,7 @@ SRCS = src/common/Color.cpp \
        src/render/Av1IntraDecoder.cpp \
        src/render/FontRenderer.cpp \
        src/render/WoffDecoder.cpp \
+       src/render/Woff2Decoder.cpp \
        src/render/JpegDecoder.cpp \
        src/render/GifDecoder.cpp \
        src/render/Vp8Decoder.cpp src/render/Vp8Tables.cpp src/render/WebPDecoder.cpp \
@@ -554,9 +555,9 @@ bench-js-core: $(TARGET)
 SHAPING_PYTHON ?= python3
 SHAPING_FONT ?=
 .PHONY: shaping-oracle shaping-oracle-self-test
-$(BUILD_DIR)/shaping-probe: tools/shaping/probe.cpp src/render/FontRenderer.cpp src/render/WoffDecoder.cpp src/net/Deflate.cpp src/js/StringUnicodeTables.cpp include/litebird/render/FontRenderer.hpp include/litebird/render/WoffDecoder.hpp include/litebird/net/Deflate.hpp include/litebird/js/StringUnicodeTables.hpp
+$(BUILD_DIR)/shaping-probe: tools/shaping/probe.cpp src/render/FontRenderer.cpp src/render/WoffDecoder.cpp src/render/Woff2Decoder.cpp src/net/Brotli.cpp src/net/BrotliTables.cpp src/net/Deflate.cpp src/js/StringUnicodeTables.cpp include/litebird/render/FontRenderer.hpp include/litebird/render/WoffDecoder.hpp include/litebird/render/Woff2Decoder.hpp include/litebird/net/Brotli.hpp include/litebird/net/Deflate.hpp include/litebird/js/StringUnicodeTables.hpp
 	@mkdir -p $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) tools/shaping/probe.cpp src/render/FontRenderer.cpp src/render/WoffDecoder.cpp src/net/Deflate.cpp src/js/StringUnicodeTables.cpp -o $@
+	$(CXX) $(CXXFLAGS) tools/shaping/probe.cpp src/render/FontRenderer.cpp src/render/WoffDecoder.cpp src/render/Woff2Decoder.cpp src/net/Brotli.cpp src/net/BrotliTables.cpp src/net/Deflate.cpp src/js/StringUnicodeTables.cpp -o $@
 
 shaping-oracle: $(BUILD_DIR)/shaping-probe
 	$(SHAPING_PYTHON) tools/shaping/compare.py --probe $(BUILD_DIR)/shaping-probe --font "$(SHAPING_FONT)" --output $(BUILD_DIR)/shaping-report.json
@@ -714,6 +715,29 @@ diff-computed-mutation: $(TARGET)
 computed-selftest:
 	@python3 tools/computed/diff_computed.py --self-test
 	@python3 tools/computed/corpus.py --vocabulary
+
+## declaration API — the `CSSStyleDeclaration` a script writes with, asked of
+## three implementations: `setProperty` and its `priority` argument,
+## `removeProperty`, `cssText` both ways, `length`, `item()`, the camelCase
+## accessors, what an invalid value does to them, and whether any of it reaches
+## `getComputedStyle`. The other half of CSSOM from `diff-computed`, which asks
+## what a declaration *in a page* computes to; graded the same way, only where
+## jsdom and Chromium agree, with a ledger (`tests/computed/style-ledger.txt`)
+## that may only fall. `--mutation` moves one written value on the script the
+## engine runs and requires the lane to name exactly the answers that moved.
+.PHONY: diff-style-api diff-style-api-write diff-style-api-mutation style-api-selftest
+diff-style-api: $(TARGET)
+	@python3 tools/computed/diff_style_api.py --binary $(TARGET)
+
+diff-style-api-write: $(TARGET)
+	@python3 tools/computed/diff_style_api.py --binary $(TARGET) --write
+
+diff-style-api-mutation: $(TARGET)
+	@python3 tools/computed/diff_style_api.py --binary $(TARGET) --mutation
+
+style-api-selftest:
+	@python3 tools/computed/diff_style_api.py --self-test
+	@python3 tools/computed/style_api.py --vocabulary
 
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition

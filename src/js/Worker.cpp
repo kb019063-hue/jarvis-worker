@@ -1842,6 +1842,17 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
     return js_iterable_to_vector(transfer);
 }
 
+/// Phase 813: the transfer argument of a Worker's postMessage, or of the
+/// worker's own, that is a primitive is refused in Node v22.22.3's words, not
+/// as "… is not iterable". undefined and null keep their old path, and so do
+/// objects and functions.
+std::vector<JsValue> worker_transfer_list(const JsValue& transfer) {
+    if (!transfer.is_nullish() && !transfer.is_object_like()) {
+        js_throw_type_error("Optional transferList argument must be an iterable");
+    }
+    return message_transfer_list(transfer);
+}
+
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(const JsValue& value,
                                                            const std::vector<JsValue>& transfer) {
     auto packet = std::make_shared<JsStructuredClone>();
@@ -2645,7 +2656,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
         if (args.empty() || m_terminated.load(std::memory_order_acquire)) {
             return JsValue::make_undefined();
         }
-        auto message = clone_message_or_throw(args[0], args.size() > 1 ? message_transfer_list(args[1]) : std::vector<JsValue>{});
+        auto message = clone_message_or_throw(args[0], args.size() > 1 ? worker_transfer_list(args[1]) : std::vector<JsValue>{});
 
         post_to_owner([weak_self = weak_from_this(), message = std::move(message)]() {
             auto worker = weak_self.lock();
@@ -2902,7 +2913,7 @@ JsValue WorkerObject::attach_js_instance(const std::shared_ptr<WorkerObject>& wo
 
     inst.set_property("postMessage", JsValue::make_native_function([worker](const std::vector<JsValue>& msg_args) {
         if (msg_args.empty()) return JsValue::make_undefined();
-        worker->post_message(clone_message_or_throw(msg_args[0], msg_args.size() > 1 ? message_transfer_list(msg_args[1]) : std::vector<JsValue>{}));
+        worker->post_message(clone_message_or_throw(msg_args[0], msg_args.size() > 1 ? worker_transfer_list(msg_args[1]) : std::vector<JsValue>{}));
         return JsValue::make_undefined();
     }));
 

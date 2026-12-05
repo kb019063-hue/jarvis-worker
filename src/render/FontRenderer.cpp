@@ -1,5 +1,6 @@
 #include "litebird/render/FontRenderer.hpp"
 #include "litebird/render/WoffDecoder.hpp"
+#include "litebird/render/Woff2Decoder.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
@@ -475,6 +476,11 @@ bool TrueTypeFont::load_memory(std::vector<uint8_t> data) {
     if (data.size() >= 4 && read_u32_be(data, 0) == 0x774f4646u) {
         std::vector<uint8_t> sfnt;
         if (!decode_woff1(data, sfnt)) { m_data.clear(); return false; }
+        data = std::move(sfnt);
+    }
+    if (data.size() >= 4 && read_u32_be(data, 0) == 0x774f4632u) {
+        std::vector<uint8_t> sfnt;
+        if (!decode_woff2(data, sfnt)) { m_data.clear(); return false; }
         data = std::move(sfnt);
     }
     m_data = std::move(data);
@@ -1161,8 +1167,12 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         return kTagCyrl;
     }
     if ((cp >= 0x0530u && cp <= 0x058Fu) || (cp >= 0xFB13u && cp <= 0xFB17u)) return kTagArmn;
-    if ((cp >= 0x10A0u && cp <= 0x10FFu) || (cp >= 0x1C90u && cp <= 0x1CBFu) ||
-        (cp >= 0x2D00u && cp <= 0x2D2Fu)) {
+    // Exact Unicode 17 Script=Georgian: U+10FB is Common and the block
+    // holes are unassigned, not strong Georgian. Keep those contextual.
+    if ((cp >= 0x10A0u && cp <= 0x10C5u) || cp == 0x10C7u || cp == 0x10CDu ||
+        (cp >= 0x10D0u && cp <= 0x10FAu) || (cp >= 0x10FCu && cp <= 0x10FFu) ||
+        (cp >= 0x1C90u && cp <= 0x1CBAu) || (cp >= 0x1CBDu && cp <= 0x1CBFu) ||
+        (cp >= 0x2D00u && cp <= 0x2D25u) || cp == 0x2D27u || cp == 0x2D2Du) {
         return kTagGeor;
     }
     // Unicode 17 Script=Coptic spans its own block and the older letters in

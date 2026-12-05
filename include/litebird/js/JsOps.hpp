@@ -25,6 +25,12 @@ class JsObject;
 class JsIntrinsics;
 class EventLoop;
 
+/// A module's import attributes in source order — the `with { ... }` clause
+/// of a static import or re-export, or the `with` object of a dynamic
+/// `import()`. Keys are IdentifierNames and strings as written; values are
+/// strings. Lives here so every header that names a module graph can say it.
+using ImportAttributes = std::vector<std::pair<std::string, std::string>>;
+
 // ---------------------------------------------------------------------------
 // Exceptions
 // ---------------------------------------------------------------------------

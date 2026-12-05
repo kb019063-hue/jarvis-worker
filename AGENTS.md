@@ -642,6 +642,8 @@ was when the last watch ended.
 | | | | |
 | ~~**A column rule's width is zeroed by a style of `none`, where both references keep it**~~ **Done in Phase 790** ([phase](docs/phases/790-a-column-rules-width-is-not-zeroed-by-its-style.md), [finding](docs/findings/790-the-zero-was-hiding-a-property-with-no-grammar.md)) ([task](docs/tasks/781-a-column-rule-width-is-zeroed-by-a-style-of-none.md)) | | | |
 | | | | |
+| **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
+| | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
 | **A logical margin and a logical padding compute no physical partner** ([task](docs/tasks/806-a-logical-margin-computes-no-physical-partner.md)) | | | |

@@ -701,20 +701,6 @@ std::shared_ptr<JsStructuredClone> clone_message_or_throw(Realm& realm, const Js
 
 struct MessageChannelState : JsExotic {};
 
-struct MessagePortState : JsExotic {
-    uint64_t realm_id{0};
-    std::weak_ptr<MessagePortState> peer;
-    JsValue object;
-    std::deque<std::shared_ptr<JsStructuredClone>> pending;
-    bool started{false};
-    bool closed{false};
-    bool delivery_queued{false};
-
-    void trace(Heap& heap) override {
-        heap.mark_value(object);
-    }
-};
-
 void queue_message_port_delivery(const std::shared_ptr<MessagePortState>& state) {
     Realm* owner = state ? find_realm(state->realm_id) : nullptr;
     if (!state || state->closed || !state->started || state->pending.empty() || state->delivery_queued ||

@@ -1425,6 +1425,10 @@ bool clone_index_valid(const JsStructuredClone& clone, std::size_t index) {
 
 } // namespace
 
+void MessagePortState::trace(Heap& heap) {
+    heap.mark_value(object);
+}
+
 bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std::string& error) {
     out.nodes.clear();
     out.root = 0;
@@ -1544,6 +1548,11 @@ JsValue js_read_structured_clone(const JsStructuredClone& clone) {
             case JsStructuredClone::Kind::TypedArray:
             case JsStructuredClone::Kind::DataView:
                 break;
+            // A port node without a whole `transferred_ports` slot behind it
+            // is a malformed packet; the caller treats the failed read the
+            // way HTML queues `messageerror` instead of `message`.
+            case JsStructuredClone::Kind::MessagePort:
+                return JsValue::make_undefined();
         }
     }
 

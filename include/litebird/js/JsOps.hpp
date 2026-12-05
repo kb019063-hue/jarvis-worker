@@ -7,6 +7,7 @@
 // Keeping one implementation here is what stops the tree-walker and the VM
 // from disagreeing about what `==` or `+` means.
 
+#include "litebird/js/Heap.hpp"
 #include "litebird/js/JsValue.hpp"
 #include <atomic>
 #include <cstddef>
@@ -379,6 +380,7 @@ struct JsStructuredClone {
         ArrayBuffer,
         TypedArray,
         DataView,
+        MessagePort,
     };
 
     struct Node {
@@ -404,6 +406,35 @@ struct JsStructuredClone {
 
     std::vector<Node> nodes;
     std::size_t root{0};
+    /// The MessagePorts this packet moves (HTML §2.7.5): each `Kind::MessagePort`
+    /// node's `ref` indexes here. The states ride the packet itself, so a
+    /// port crosses agents on the same ownership handoff as the bytes — no
+    /// process-wide registry, and a second read of the same packet finds the
+    /// slot spent and fails, which is what fires `messageerror`.
+    std::vector<std::shared_ptr<JsExotic>> transferred_ports;
+};
+
+/// A port is an EventTarget with one peer. Its queue uses the same neutral
+/// packet form as worker messages, so the recipient observes an independent
+/// structured clone rather than the sender's object identity. The struct
+/// lives here because the clone reader materializes it: a transferred port's
+/// state rides in `JsStructuredClone::transferred_ports` and is re-homed to
+/// the receiving realm when the packet is read.
+struct MessagePortState : JsExotic {
+    uint64_t realm_id{0};
+    std::weak_ptr<MessagePortState> peer;
+    JsValue object;
+    std::deque<std::shared_ptr<JsStructuredClone>> pending;
+    bool started{false};
+    bool closed{false};
+    bool delivery_queued{false};
+    /// Set when the state is written into a transfer list: the sender's own
+    /// port object goes inert at once (postMessage is a no-op, as Node
+    /// v22.22.3 answers) while the endpoint waits in the packet for the
+    /// receiving realm to re-home it.
+    bool transferred{false};
+
+    void trace(Heap& heap) override;
 };
 
 /// Writes `value` into a thread-neutral structured-clone packet. Returns false

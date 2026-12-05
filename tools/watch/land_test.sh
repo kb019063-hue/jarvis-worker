@@ -1,6 +1,6 @@
 #!/bin/bash
-# What `build`, `land` and `landed` of tools/watch/watch.sh do, in a made-up
-# repository:
+# What `build`, `land`, `landed` and `between` of tools/watch/watch.sh do, in
+# a made-up repository:
 #
 #   bash tools/watch/land_test.sh [WATCH_SH]
 #
@@ -404,6 +404,58 @@ landedtry "one that \`once\` merged, in the caller's words, which name the run o
 same "...and its row says that it was merged at once, on its own run" "$(tail -1 "$W/state/lots.md")" \
      "| 13:00 | 13:05 | 13:06 | #7 A7 (at once: its own run, on its own head) | 7777777777, 5.0 min |"
 landedtry "...words that name no run are sent as they are" 0 "" 4 "green on its own head, with main in it" 7
+
+# What was merged into main between two watches (`between`), each by its own
+# agent when `merge N` said "ready". main in the head and a passed run is one
+# way to be ready. `merge N` has two more, and means both: the head lacks only
+# documents of main's, or the pull request is of documents only.
+betweentry() {  # betweentry "what the case is" STATUS "words in what it printed" ["and these"]
+  local out rc
+  out="$(cd "$W/clone" && "$script" between "$SINCE" 2>&1)"; rc=$?
+  cases=$((cases + 1))
+  if [ "$rc" = "$2" ] && [[ "$out" == *"$3"* ]] && [[ "$out" == *"${4:-}"* ]]; then echo "  [ok  ] $1"
+  else
+    echo "  [FAIL] $1"; echo "         wanted status $2 and the words '$3'${4:+ and '$4'}"
+    echo "         got    status $rc, and:"; echo "$out" | sed 's/^/           /'
+    failed=$((failed + 1))
+  fi
+}
+between_world() { world && SINCE="$(git -C "$W/origin.git" rev-parse refs/heads/main)"; }   # SINCE: main when the last watch ended
+merged_by_its_agent() {  # merged_by_its_agent N [whole|failed]: #N's agent merges it as it is; then main's own run on that merge
+  echo "Merge pull request #$1 from its agent's branch" > "$W/body.txt"
+  (cd "$W/clone" && gh pr merge "$1" --match-head-commit "$(jq -r .headRefOid "$W/pr$1.json")" --body-file "$W/body.txt") || return 1
+  checks "$(git -C "$W/origin.git" rev-parse refs/heads/main)" "${2:-whole}"
+}
+documents_pr() {  # documents_pr N: #N, made of main as it was at SINCE, adds docs/N.md and nothing else; its short run passed
+  git -C "$W/work" checkout -q -b "pr$1" "$SINCE"; mkdir -p "$W/work/docs"; echo "$1" > "$W/work/docs/$1.md"
+  git -C "$W/work" add -A; git -C "$W/work" commit -q -m "the documents of #$1"
+  git -C "$W/work" push -q "$W/origin.git" "pr$1:refs/pull/$1/head"
+  printf '{"number":%s,"state":"OPEN","headRefOid":"%s","title":"The documents of #%s","isDraft":false,"mergeStateStatus":"CLEAN","body":"Agent: A%s"}\n' \
+    "$1" "$(git -C "$W/work" rev-parse HEAD)" "$1" "$1" > "$W/pr$1.json"
+  checks "$(git -C "$W/work" rev-parse HEAD)" short
+}
+between_world && merged_by_its_agent 7
+betweentry "merged by its agent between two watches, main in its head and its run passed: ok" 0 "ok #7 " "main in the head, the merge's tree is the head's"
+between_world && merged_by_its_agent 7 && merged_by_its_agent 8
+betweentry "...the next one merged without that one's code in its head (#590, 30 November): !!, and status 1" 1 "!! #8 " \
+    "main was not in the head (2 commits behind); the merge's tree is not the head's"
+between_world && merged_by_its_agent 7 && documents_pr 9 && merged_by_its_agent 9
+betweentry "a pull request of documents only, merged without main's code in its head (#794, 4 December, called !! then): ok, and why" 0 "ok #9 " \
+    "main had 2 commit(s) that the head had not, and the pull request changes only documents and the checks that read them: \`merge N\` asks no new run for that"
+between_world && documents_pr 9 && merged_by_its_agent 9 && merged_by_its_agent 8
+betweentry "a head that lacked only documents of main's (#790, the same day): ok, and why" 0 "ok #8 " \
+    "main had 2 commit(s) that the head had not, and they change only documents and the checks that read them: \`merge N\` asks no new run for that"
+between_world && documents_pr 9 && merged_by_its_agent 9 && merged_by_its_agent 8 failed
+betweentry "...and main's own run on that merge, the first on its tree, failed: !!" 1 "!! #8 " "main's own run, the first on that tree, did not pass"
+between_world && checks "$(jq -r .headRefOid "$W/pr7.json")" failed && merged_by_its_agent 7
+betweentry "merged with main in its head on a run that failed: !!" 1 "!! #7 " "on the head: completed/failure"
+# `QUICK` is read from tools/ci/check_pr.py, beside this script. Where it is
+# not to be found nothing is known of the files, and that is not "documents".
+between_world && documents_pr 9 && merged_by_its_agent 9 && merged_by_its_agent 8
+kept="$script"; mkdir -p "$W/away/watch"; cp "$script" "$W/away/watch/watch.sh"; script="$W/away/watch/watch.sh"
+betweentry "...a head that lacked only documents, asked where check_pr.py cannot be read: !!, as of a head that lacks code" 1 "!! #8 " \
+    "main was not in the head (2 commits behind)"
+script="$kept"
 
 # The hour of a watch (`hour`, which `start` asks first): said once, moved
 # once. No GitHub is asked.

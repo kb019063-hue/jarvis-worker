@@ -70,7 +70,37 @@ ordinary/Inherited/matching controls pass. Native baseline aborts at check
 **4275**, U+0E00. Production `6b7dcbb1c` passes **10604 normal + 10604
 canonical ASan/UBSan checks**, no report, and configured CLI **292/292**.
 The canonical sanitizer ran after push, on documentation head `bcc8192a8`. This includes existing Thai SARA AM preprocessing
-and Thai mark handling; no preprocessing code changes. Broad gates, strict pixels, earlier CLI controls and costs are pending. Draft retained.
+and Thai mark handling; no preprocessing code changes. Broad gates, strict pixels and fuzzing pass as below. Earlier CLI controls
+and isolated costs are pending; draft retained.
+
+## Broad regression gates
+
+Measured on production `6b7dcbb1c`, documentation head `fc3a211be`, against
+pristine main `34de5425a`:
+
+- All **826 engine suites + 114 cross-origin checks** pass, including all
+  earlier Armenian, Georgian, Cyrillic, Greek and Coptic suites.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with **254**
+  listed failures and **zero unlisted**. No floor or expectation ledger changed.
+- parse5 **6000** generated pages, **zero** corrected differences. XML
+  **4000** differential documents, **zero** differences where both references
+  agree, plus **3000** unchanged round trips.
+- Render **77/78 + 1 recorded failure**, body-origin **41/41**, Canvas PNG
+  readback **45016/45016**. Strict main/current RGBA comparison across
+  **78 + 41 = 119 pages**: **zero changed pixels**, tolerance zero.
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents + **600** mutations (pool **3074**), **2400**
+  media cases, **5009** colors; Brotli **53 valid / 49 cap / 6 invalid / 2000
+  mutations**; network **57 curated + 150 mutations**, all **4** planted faults
+  caught. **Zero findings.**
+- Font/manifest regeneration is byte-identical. Python compilation,
+  suite/document shape, number and whitespace checks pass.
+
+Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-825 AFTER=build/litebird`;
+repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
 
 ## Still open
 

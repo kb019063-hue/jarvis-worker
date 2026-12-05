@@ -14,7 +14,8 @@ contexts and positive/matching controls. Native exact shaping rows and
 configured unmodified CLI known-ink checks are used. Pristine CLI **166/292
 → 292/292**, native baseline check **4275** at U+0E00; repaired **10604 normal
 + 10604 canonical ASan/UBSan checks**, no report, pass on `6b7dcbb1c`.
-Broader gates are pending.
+Full **826-suite** regressions, strict **119-page** RGBA comparison and
+fuzzing pass. Earlier font CLI controls and isolated costs are pending.
 
 Reproduction and measurements: [Phase 825](../phases/825-thai-script-identity.md).
 General ScriptExtensions, wider matching, Thai shaping completeness,

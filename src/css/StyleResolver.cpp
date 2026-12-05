@@ -3126,14 +3126,22 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         // one-entry lists repeat across the layers the image list names.
         std::string found_color;
         std::vector<std::string> found_images;
+        std::vector<std::string> found_positions;  // one <bg-position> per piece, "" when omitted
+        std::vector<std::string> found_sizes;      // one <bg-size> per piece, "" when omitted
+        std::vector<std::string> found_repeats;    // one <repeat-style> per piece, "" when omitted
         bool colour_ok = true;
-        std::string found_repeat;
-        std::string found_size;
+        bool any_position = false;
+        bool any_size = false;
+        bool any_repeat = false;
         std::string found_clip;
         std::vector<std::string> found_boxes;
         const std::vector<std::string> pieces = split_top_level_commas(trim(val));
         for (std::size_t p = 0; p < pieces.size() && colour_ok; ++p) {
             bool piece_image = false;
+            std::string piece_position;
+            std::string piece_size;
+            std::string piece_repeat;
+            bool after_slash = false;
             for (const auto& token : split_tokens(pieces[p])) {
                 std::string lower(token);
                 for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -3157,8 +3165,65 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 }
                 if (lower == "no-repeat" || lower == "repeat" || lower == "repeat-x" ||
                     lower == "repeat-y") {
-                    found_repeat = lower;
+                    piece_repeat = lower;
                     continue;
+                }
+                if (lower == "cover" || lower == "contain") {
+                    if (!piece_size.empty()) piece_size += ' ';
+                    piece_size += lower;
+                    continue;
+                }
+                if (lower == "fixed" || lower == "scroll" || lower == "local" || lower == "auto") {
+                    // Attachment keywords are accepted and carry no paint yet
+                    // (row 52's attachment item); `auto` outside a size slot is
+                    // nothing either.
+                    continue;
+                }
+                // A piece's position comes before its `/`, its size after
+                // (CSS Backgrounds 3 §3.11's <bg-position> [ / <bg-size> ]?).
+                // The separator is handled after the image test above, so a
+                // data URI's own slashes stay part of its url() token.
+                if (token.find('/') != std::string::npos) {
+                    const std::size_t slash = token.find('/');
+                    std::string low_left(token.substr(0, slash));
+                    for (char& c : low_left) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    std::string low_right(token.substr(slash + 1));
+                    for (char& c : low_right) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (!low_left.empty()) {
+                        if (!piece_position.empty()) piece_position += ' ';
+                        piece_position += low_left;
+                    }
+                    const bool right_size = !low_right.empty() &&
+                        (low_right == "auto" || low_right == "cover" || low_right == "contain" ||
+                         low_right.back() == '%' ||
+                         std::isdigit(static_cast<unsigned char>(low_right.front())) ||
+                         low_right.front() == '+' || low_right.front() == '-' ||
+                         low_right.front() == '.');
+                    if (right_size) {
+                        if (!piece_size.empty()) piece_size += ' ';
+                        piece_size += low_right;
+                    }
+                    after_slash = true;
+                    continue;
+                }
+                {
+                    // A position word, or a <length-percentage>: it starts
+                    // with a number (a bare number is not one, and the
+                    // longhand parser refuses it, dropping the declaration).
+                    const bool is_position_word = lower == "left" || lower == "center" ||
+                        lower == "right" || lower == "top" || lower == "bottom";
+                    const bool is_length_like = !lower.empty() &&
+                        (lower.back() == '%' ||
+                         std::isdigit(static_cast<unsigned char>(lower.front())) ||
+                         lower.front() == '+' || lower.front() == '-' || lower.front() == '.');
+                    if (is_position_word || is_length_like) {
+                        // Before the separator a length is the position;
+                        // after it, the size.
+                        std::string& bucket = after_slash ? piece_size : piece_position;
+                        if (!bucket.empty()) bucket += ' ';
+                        bucket += lower;
+                        continue;
+                    }
                 }
                 // The shorthand resets background-clip to its initial value unless a
                 // box keyword is given (CSS Backgrounds 3 §3.11).
@@ -3167,19 +3232,40 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                     found_boxes.push_back(lower);
                     continue;
                 }
-                if (lower == "fixed" || lower == "scroll" ||
-                    lower == "local" || lower == "cover" || lower == "contain") {
-                    if (lower == "cover" || lower == "contain") found_size = lower;
-                    continue;
-                }
                 if (found_color.empty() && is_color_token(token)) {
                     if (p + 1 != pieces.size()) colour_ok = false;
                     found_color = token;
                 }
             }
             if (!piece_image) found_images.push_back("none");
+            found_positions.push_back(piece_position);
+            found_sizes.push_back(piece_size);
+            found_repeats.push_back(piece_repeat);
+            any_position = any_position || !piece_position.empty();
+            any_size = any_size || !piece_size.empty();
+            any_repeat = any_repeat || !piece_repeat.empty();
         }
         if (!colour_ok) return false;
+        // Every component the shorthand emits must parse as its longhand's
+        // entry: a shorthand is all-or-nothing, so a piece with a component
+        // the grammar refuses — a bare number where a position belongs —
+        // drops the whole declaration, not just that longhand.
+        for (const std::string& value : found_positions) {
+            if (value.empty()) continue;
+            BackgroundComponent x{}, y{};
+            if (!parse_background_position(value, x, y)) return false;
+        }
+        for (const std::string& value : found_sizes) {
+            if (value.empty()) continue;
+            BackgroundSizeMode mode = BackgroundSizeMode::Auto;
+            BackgroundComponent w{}, h{};
+            if (!parse_background_size(value, mode, w, h)) return false;
+        }
+        for (const std::string& value : found_repeats) {
+            if (value.empty()) continue;
+            BackgroundRepeat repeat;
+            if (!parse_background_repeat(value, repeat)) return false;
+        }
         out.emplace_back("background-color", found_color.empty() ? "transparent" : found_color);
         if (found_images.size() == 1) {
             out.emplace_back("background-image", found_images.front());
@@ -3191,8 +3277,21 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             }
             out.emplace_back("background-image", joined);
         }
-        if (!found_repeat.empty()) out.emplace_back("background-repeat", found_repeat);
-        if (!found_size.empty()) out.emplace_back("background-size", found_size);
+        // The per-layer lists: a piece that omitted a component keeps the
+        // initial value, and the emitted list has one entry per layer.
+        auto emit_layer_list = [&](const char* prop_name, const std::vector<std::string>& values,
+                                   const char* initial) {
+            if (values.empty()) return;
+            std::string joined;
+            for (const std::string& value : values) {
+                if (!joined.empty()) joined += ", ";
+                joined += value.empty() ? initial : value;
+            }
+            out.emplace_back(prop_name, joined);
+        };
+        if (any_position) emit_layer_list("background-position", found_positions, "0% 0%");
+        if (any_size) emit_layer_list("background-size", found_sizes, "auto");
+        if (any_repeat) emit_layer_list("background-repeat", found_repeats, "repeat");
         if (!found_boxes.empty()) {
             found_clip = found_boxes.back();
             out.emplace_back("background-origin", found_boxes.front());
@@ -4291,11 +4390,19 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             }
         }
     } else if (prop == "background-repeat") {
-        BackgroundRepeat repeat;
+        // One entry per layer (Phase 826); the list repeats across the layer
+        // count, and an entry the grammar refuses drops the whole declaration.
         if (val_lower == "initial" || val_lower == "unset") {
-            style.background_repeat = BackgroundRepeat::Repeat;
-        } else if (val_lower != "inherit" && parse_background_repeat(val_lower, repeat)) {
-            style.background_repeat = repeat;
+            style.background_repeat_layers.assign(1, BackgroundRepeat::Repeat);
+        } else if (val_lower != "inherit") {
+            bool valid = true;
+            std::vector<BackgroundRepeat> layers;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                BackgroundRepeat repeat;
+                if (parse_background_repeat(item, repeat)) layers.push_back(repeat);
+                else { valid = false; break; }
+            }
+            if (valid && !layers.empty()) style.background_repeat_layers = std::move(layers);
         }
     } else if (prop == "background-origin") {
         // The same list grammar as background-clip, and the same refusal of `inherit`.
@@ -4332,23 +4439,47 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (valid && !layers.empty()) style.background_clip_layers = std::move(layers);
         }
     } else if (prop == "background-position") {
-        BackgroundComponent x{}, y{};
+        // One x/y pair per layer (Phase 826); the lists repeat across the
+        // layer count, and an entry the grammar refuses drops the whole
+        // declaration.
         if (val_lower == "initial" || val_lower == "unset") {
-            style.background_position_x = {0.0f, true, false};
-            style.background_position_y = {0.0f, true, false};
-        } else if (val_lower != "inherit" && parse_background_position(val, x, y)) {
-            style.background_position_x = x;
-            style.background_position_y = y;
+            style.background_position_x_layers.assign(1, BackgroundComponent{0.0f, true, false});
+            style.background_position_y_layers.assign(1, BackgroundComponent{0.0f, true, false});
+        } else if (val_lower != "inherit") {
+            bool valid = true;
+            std::vector<BackgroundComponent> xs, ys;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                BackgroundComponent x{}, y{};
+                if (parse_background_position(item, x, y)) {
+                    xs.push_back(x);
+                    ys.push_back(y);
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid && !xs.empty()) {
+                style.background_position_x_layers = std::move(xs);
+                style.background_position_y_layers = std::move(ys);
+            }
         }
     } else if (prop == "background-size") {
-        BackgroundSizeMode mode = BackgroundSizeMode::Auto;
-        BackgroundComponent w{}, h{};
+        // One entry per layer, as the position above.
         if (val_lower == "initial" || val_lower == "unset") {
-            style.background_size_mode = BackgroundSizeMode::Auto;
-        } else if (val_lower != "inherit" && parse_background_size(val, mode, w, h)) {
-            style.background_size_mode = mode;
-            style.background_size_w = w;
-            style.background_size_h = h;
+            style.background_size_layers.assign(1, BackgroundSizeLayer{});
+        } else if (val_lower != "inherit") {
+            bool valid = true;
+            std::vector<BackgroundSizeLayer> layers;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                BackgroundSizeLayer entry;
+                if (parse_background_size(item, entry.mode, entry.w, entry.h)) {
+                    layers.push_back(entry);
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid && !layers.empty()) style.background_size_layers = std::move(layers);
         }
     } else if (prop == "width" || prop == "height" || prop == "min-width" ||
                prop == "max-width" || prop == "min-height" || prop == "max-height") {

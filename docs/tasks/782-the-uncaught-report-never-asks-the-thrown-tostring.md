@@ -1,4 +1,4 @@
-# The uncaught report of a thrown object never asks its `toString`
+# The uncaught report of a thrown object never asks its `toString`, since Phase 816
 
 **The uncaught report of a thrown object never asks its `toString`, measured at Phase 782 on 4 December 2026** ([finding 782](../findings/782-two-failures-the-engine-never-had.md) is about the runner that found it, not about this): a throw whose value is an object that is not an `Error` is reported by its `[[Prototype]]`'s `name` and `message` — `js_describe_thrown` in `src/js/JsOps.cpp` looks those two properties up — and never by `String(value)`. A script that throws `{ toString() { return "MyKind: detail" } }`, or a constructor with a `toString` and no `name`, has its `toString` ignored:
 
@@ -23,7 +23,9 @@ language/line-terminators/comment-multi-{lf,ls,ps}.js
 annexB/language/comments/single-line-html-close*.js   (5)
 ```
 
-**What is wanted:** whether the report should call `String(value)` — as a browser console does, and as a runner needs — or keep the `name`/`message` reading is a judgement about the shell's output and not only about the language, since the same function feeds the `--run-js` diagnostic. What is *not* in doubt is that the current reading is neither: it invents the name `Error` for an object that has none, which is a value no engine reports. Note that the tests above would pass if the report used `String(value)` whenever the object has a callable own or inherited `toString` that is not `Object.prototype.toString`, and kept the current shape otherwise — but that is a suggestion, not a measurement.
+**Done in Phase 816:** uncaught reports use the thrown value's ECMAScript string conversion. The choice is observable shell output, not a change to the thrown value or to contextual error messages: `js_describe_thrown` remains the inert formatter used when an engine error embeds another value. A custom `toString` can now describe `Test262Error` as the test262 harness expects; an ordinary object with only `name` and `message` is no longer mislabeled as an `Error`; native `Error` subclasses retain their names and messages. If a user-defined conversion itself throws, the report falls back to the safe inert description rather than replacing the original error. The thrown object is rooted across that conversion.
+
+The focused suite checks custom and failing stringifiers, plain objects, native errors and unhandled rejections. The two test262 directories named above now pass all 49 cases on the pinned corpus; the twelve failures recorded here were all in the named line-terminator cases.
 
 ## Files
 

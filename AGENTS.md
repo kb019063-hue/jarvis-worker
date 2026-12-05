@@ -808,10 +808,6 @@ was when the last watch ended.
 | | | | |
 | ~~**Missing Latin composites use covered canonical parts (Phase 240, finding 244).**~~ **Done in Phase 240**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/240-latin-covered-decomposition.md)) ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
 | | | | |
-| ~~**A primitive postMessage transfer list is refused in Node's words**~~ **Done in Phase 813** ([phase](docs/phases/813-primitive-transfer-list-is-node-sentence.md)) ([task](docs/tasks/813-a-primitive-transfer-list-is-refused-in-nodes-words.md)) | | | |
-| | | | |
-| ~~**`postMessage` takes `null` and an object as a transfer list, as Node does**~~ **Done in Phase 822** ([phase](docs/phases/822-postmessage-takes-null-and-an-object-as-a-transfer-list.md), [finding](docs/findings/822-a-transfer-list-that-is-not-iterable-was-refused.md)) ([task](docs/tasks/813-postmessage-takes-null-and-an-object-as-node-does.md)) | | | |
-| | | | |
 | **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
 | | | | |
 | **A malformed iterator in a transfer list is refused, where Node reads no list** ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |

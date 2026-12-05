@@ -418,6 +418,22 @@ within the hour, and the first lot was started again four times.
    twice in a quarter of an hour (03:32 and 03:44 UTC) for empty rows it
    had put in by hand, each time against a table that had moved on.
 
+   A conflict in a ledger of answers that may only fall
+   (`tests/computed/ledger.txt` and its like), which two pull requests
+   have each made shorter, is carried by `tools/watch/carry_ledger.py`:
+   the entries the pull request took out are taken out of the ledger as
+   it is in the lot, the count in its head is written again, and anything
+   else (an entry it added, a head it changed in another way) is refused.
+   It does not run the engine: whether the ledger is exact is said by the
+   lane, in the sandbox and in the lot's run. And a carried pull request
+   is tried first like any other, the more so when no CI run was ever on
+   its code. On 5 December #817 had gone back for that ledger (#818 had
+   landed its twelve answers first) and its agent's turn had ended. With
+   the ledger carried the lane counted 63 and called it exact, and all
+   827 suites passed. It was not carried: on a page written for the
+   trial, a `color` and a `font-size` declared after `all: initial` were
+   lost to layout and paint, which `main` had drawn right.
+
    **Two pull requests that each pass can fail together**, which is what
    the run on the lot is for. On 22 November #176 filled the answer of
    `map` with a `Set` and #193 made a `Set` on a hole ask the prototype;

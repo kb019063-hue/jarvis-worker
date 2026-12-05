@@ -1072,7 +1072,11 @@ DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const
             const auto& canvas_images = box_background_images(*root_box);
             const std::vector<BackgroundImageLayer>& canvas_layers =
                 root_box->canvas_layers ? *root_box->canvas_layers : std::vector<BackgroundImageLayer>{};
-            for (std::size_t i = 0; i < canvas_layers.size(); ++i) {
+            // Bottom to top, like the box path: the stack's front() is the
+            // topmost layer and paints last (this loop ran forward once and
+            // the opaque bottom layer covered the translucent top one —
+            // reftest background-attachment-margin-root-001 caught it).
+            for (std::size_t i = canvas_layers.size(); i-- > 0;) {
                 const BackgroundImageLayer& layer = canvas_layers[i];
                 if (layer.empty()) continue;
                 if (layer.linear || layer.radial || layer.conic) {

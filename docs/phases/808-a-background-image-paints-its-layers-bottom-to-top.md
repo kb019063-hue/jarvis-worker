@@ -60,6 +60,16 @@ was marked propagated and painted nowhere at all.
   nothing; and the single-layer pixels Phase 662 pinned, unchanged.
 - **Bite proof**: reversing the emission loop's direction fails the suite
   at the order pin — the disc's red bleeds over the top layer.
+- **Reftests**: the landing run caught the canvas layer loop painting top
+  first (the opaque bottom layer covered the translucent top one) through
+  `background-attachment-margin-root-001/002` — pairs that had only agreed
+  before because both sides collapsed to solid black under the old
+  single-layer shorthand; with the loop bottom-to-top they pass with both
+  layers real, and four multiple-background pairs the ledger recorded as
+  failing (`background-image-002/-004/-006`,
+  `scroll-positioned-multiple-background-images`) now pass genuinely —
+  `make reftests-write` removed exactly those four entries: 333 pairs agree,
+  0 regressions.
 - `make -j2 test`: **809 engine test suites passed**; Phases 662, 748, 787,
   797 and 798's paint suites among them, their single-layer pixels
   unchanged.

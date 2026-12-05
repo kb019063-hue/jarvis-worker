@@ -19,9 +19,6 @@ css-backgrounds/background-color-body-propagation-009.html -> css-backgrounds/ba
 css-backgrounds/background-color-body-propagation-010.html -> css-backgrounds/background-color-no-body-propagation-ref.html
 css-backgrounds/background-color-root-propagation-003.html -> css-backgrounds/background-color-no-body-propagation-ref.html
 css-backgrounds/background-gradient-interpolation-003.html -> css-backgrounds/background-gradient-interpolation-001.html
-css-backgrounds/background-image-002.html -> css-backgrounds/reference/background-image-001-ref.html
-css-backgrounds/background-image-004.html -> css-backgrounds/reference/background-image-001-ref.html
-css-backgrounds/background-image-006.html -> css-backgrounds/reference/background-image-001-ref.html
 css-backgrounds/background-image-centered-with-border-radius.html -> css-backgrounds/reference/background-image-centered-with-border-radius-ref.html
 css-backgrounds/background-image-cover-zoomed-1.html -> css-backgrounds/reference/background-image-cover-zoomed-1-ref.html
 css-backgrounds/background-image-first-line.html -> css-backgrounds/reference/background-image-first-line-ref.html
@@ -102,7 +99,6 @@ css-backgrounds/local-attachment-flex-row-reverse-scroll.html -> css-backgrounds
 css-backgrounds/local-attachment-rtl-and-flex-row-reverse-scroll.html -> css-backgrounds/local-attachment-rtl-and-flex-row-reverse-scroll-ref.html
 css-backgrounds/local-attachment-rtl-scroll.html -> css-backgrounds/local-attachment-rtl-scroll-ref.html
 css-backgrounds/order-of-images.htm -> css-backgrounds/reference/order-of-images-ref.html
-css-backgrounds/scroll-positioned-multiple-background-images.html -> css-backgrounds/reference/60x60-green-background.html
 css-backgrounds/table-cell-background-local-002.html -> css-backgrounds/reference/table-cell-background-local-002-ref.html
 css-backgrounds/table-cell-background-local-003.html -> css-backgrounds/reference/table-cell-background-local-003-ref.html
 css-color/at-color-profile-001.html -> css-color/greensquare-090-ref.html

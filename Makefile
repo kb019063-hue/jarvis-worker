@@ -691,6 +691,30 @@ diff-selectors: $(TARGET)
 diff-selectors-write: $(TARGET)
 	@python3 tools/selectors/diff_selectors.py --binary $(TARGET) --write
 
+## computed style — the same declarations read back by three implementations:
+## one page of elements, each carrying one declaration, read with
+## `getComputedStyle` by this engine and by jsdom's cssstyle and Blink, and
+## graded only where those two agree with each other. It asks what a value
+## *computes to*, which no other oracle here asks; the selector differential
+## reads computed style only for the one marker property a rule carries.
+## Two hundred cases, a pinned seed, and a ledger of what stands
+## (`tests/computed/ledger.txt`) that may only fall. `--mutation` is the
+## control: one declaration moves on the page the engine sees, and the lane has
+## to name exactly the answers that moved.
+.PHONY: diff-computed diff-computed-write diff-computed-mutation computed-selftest
+diff-computed: $(TARGET)
+	@python3 tools/computed/diff_computed.py --binary $(TARGET)
+
+diff-computed-write: $(TARGET)
+	@python3 tools/computed/diff_computed.py --binary $(TARGET) --write
+
+diff-computed-mutation: $(TARGET)
+	@python3 tools/computed/diff_computed.py --binary $(TARGET) --mutation
+
+computed-selftest:
+	@python3 tools/computed/diff_computed.py --self-test
+	@python3 tools/computed/corpus.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

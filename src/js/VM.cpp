@@ -1022,6 +1022,9 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpEndTry:
                 m_handlers.pop_back();
                 break;
+            case OpCode::OpDeleteSuper:
+                js_throw_error(JsErrorKind::ReferenceError, "Unsupported reference to 'super'");
+
             case OpCode::OpThrow:
                 js_throw(pop());
 

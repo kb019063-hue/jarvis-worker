@@ -1858,10 +1858,6 @@ void LayoutBox::layout_grid(float containing_width) {
                 else { d.min_px = t; d.max_px = t; }
                 tracks.push_back(d);
             }
-        } else {
-            ComputedStyle::GridTrackDef d;
-            d.max_fr = 1.0f;
-            tracks.push_back(d);
         }
     }
 
@@ -1877,42 +1873,8 @@ void LayoutBox::layout_grid(float containing_width) {
         tracks.push_back(d);
     }
 
-    size_t num_cols = tracks.size();
-    float total_gaps = (num_cols > 1) ? (num_cols - 1) * col_gap : 0.0f;
-    float avail_for_tracks = std::max(0.0f, dimensions.content.width - total_gaps);
-
-    float sum_min = 0.0f;
-    float total_fr = 0.0f;
-    for (const auto& tr : tracks) {
-        sum_min += tr.min_px;
-        total_fr += tr.max_fr;
-    }
-
-    float fr_space = std::max(0.0f, avail_for_tracks - sum_min);
-    std::vector<float> col_widths;
-    for (const auto& tr : tracks) {
-        float w = tr.min_px;
-        if (total_fr > 0.0f && tr.max_fr > 0.0f) {
-            w += (tr.max_fr / total_fr) * fr_space;
-        } else if (tr.max_px > tr.min_px) {
-            w = std::min(tr.max_px, tr.min_px + fr_space);
-        }
-        col_widths.push_back(w);
-    }
-
-    float total_cols_w = 0.0f;
-    for (float w : col_widths) total_cols_w += w;
-    float total_col_gaps = (num_cols > 1) ? (num_cols - 1) * col_gap : 0.0f;
-    float remaining_col = dimensions.content.width - (total_cols_w + total_col_gaps);
-    AxisDistribution col_dist = distribute_justify(s.justify_content, remaining_col, num_cols, col_gap);
-
-    std::vector<float> col_x(num_cols, 0.0f);
-    float cur_x = col_dist.start;
-    for (size_t c = 0; c < num_cols; ++c) {
-        col_x[c] = cur_x;
-        cur_x += col_widths[c] + col_dist.gap;
-    }
-
+    // A cell an item sits in, counted in tracks from the grid's first column
+    // line: [c_start, c_end) on the columns and [r_start, r_end) on the rows.
     struct ItemPlacement {
         size_t c_start{0};
         size_t c_end{1};
@@ -1943,7 +1905,6 @@ void LayoutBox::layout_grid(float containing_width) {
                 if (is_occupied(r, c)) return true;
         return false;
     };
-    size_t max_placed_row = (max_area_row > 0) ? static_cast<size_t>(max_area_row) : ((in_flow.size() + num_cols - 1) / num_cols);
 
     // One axis of an item. A start line gives a definite start (0-based); an
     // end line with no start places the item so it ends there. Otherwise the
@@ -1972,10 +1933,76 @@ void LayoutBox::layout_grid(float containing_width) {
         return {false, 0, static_cast<size_t>(start_span > 0 ? start_span : (end_span > 0 ? end_span : 1))};
     };
 
+    // CSS Grid permits a UA-defined limit (§5.4); keep an authored huge line
+    // or span from allocating an unbounded number of implicit columns.
+    constexpr size_t max_grid_columns = 1000;
+    auto column_axis = [&](int start, int start_span, int end, int end_span) {
+        GridAxis axis = grid_axis(start, start_span, end, end_span);
+        axis.start = std::min(axis.start, max_grid_columns - 1);
+        axis.span = std::min(axis.span, max_grid_columns - axis.start);
+        return axis;
+    };
+
     // How many tracks each item covers on each axis. Only a side with a line
     // is fixed; the passes place the rest.
     std::vector<size_t> col_span(in_flow.size(), 1);
     std::vector<size_t> row_span(in_flow.size(), 1);
+    for (size_t i = 0; i < in_flow.size(); ++i) {
+        const ComputedStyle& cs = *in_flow[i]->style;
+        if (!cs.grid_area_name.empty() && s.grid_named_areas.count(cs.grid_area_name)) continue;
+        col_span[i] = column_axis(cs.grid_column_start, cs.grid_column_start_span,
+                                cs.grid_column_end, cs.grid_column_end_span).span;
+        row_span[i] = grid_axis(cs.grid_row_start, cs.grid_row_start_span,
+                                cs.grid_row_end, cs.grid_row_end_span).span;
+    }
+
+    // §8.5 step 3, the implicit columns. The explicit template comes first, and
+    // a column is made for every definite column line an item reaches, so
+    // `grid-column: 3` in a two-column grid makes a third. A column no item
+    // reaches is still a track of the grid (§7.2); a grid with no items has no
+    // implicit column at all, and one item in an unstyled grid is one cell (§8.1).
+    // Named areas and auto-fit also create explicit tracks.
+    const size_t explicit_cols = tracks.size();
+    size_t max_definite_col = (max_area_col > 0) ? static_cast<size_t>(max_area_col) : size_t(0);
+    for (size_t i = 0; i < in_flow.size(); ++i) {
+        const ComputedStyle& cs = *in_flow[i]->style;
+        if (!cs.grid_area_name.empty() && s.grid_named_areas.count(cs.grid_area_name)) continue;
+        const GridAxis col = column_axis(cs.grid_column_start, cs.grid_column_start_span,
+                                       cs.grid_column_end, cs.grid_column_end_span);
+        if (!col.definite) continue;
+        max_definite_col = std::max(max_definite_col, col.start + col.span);
+    }
+    size_t num_cols = explicit_cols;
+    if (!in_flow.empty()) {
+        num_cols = std::max({num_cols, max_definite_col, size_t(1)});
+        // A span wider than the grid makes columns to hold it, so an automatic
+        // item that needs three tracks in a two-column grid is given them.
+        for (size_t i = 0; i < in_flow.size(); ++i) {
+            if (lock[i] != Lock::None) continue;
+            if (col_span[i] > num_cols) num_cols += col_span[i] - num_cols;
+        }
+    }
+
+    // Implicit columns take the grid-auto-columns pattern (§7.6).
+    auto append_implicit_tracks = [&](size_t target) {
+        while (tracks.size() < target) {
+            const size_t c = tracks.size();
+            ComputedStyle::GridTrackDef d;
+            if (s.grid_auto_columns.empty()) {
+                d.max_px = -1.0f;
+            } else {
+                const auto& a = s.grid_auto_columns[(c - explicit_cols) % s.grid_auto_columns.size()];
+                d.min_px = std::max(0.0f, a.min_px);
+                d.max_px = a.max_px < 0.0f ? -1.0f : std::max(a.max_px, a.min_px);
+            }
+            tracks.push_back(d);
+        }
+    };
+    append_implicit_tracks(num_cols);
+
+    size_t max_placed_row = static_cast<size_t>(std::max(0, max_area_row));
+    size_t auto_c = 0;
+    size_t auto_r = 0;
 
     for (size_t i = 0; i < in_flow.size(); ++i) {
         const ComputedStyle& cs = *in_flow[i]->style;
@@ -1993,7 +2020,7 @@ void LayoutBox::layout_grid(float containing_width) {
             }
         }
         if (!named) {
-            const GridAxis col = grid_axis(cs.grid_column_start, cs.grid_column_start_span,
+            const GridAxis col = column_axis(cs.grid_column_start, cs.grid_column_start_span,
                                            cs.grid_column_end, cs.grid_column_end_span);
             const GridAxis row = grid_axis(cs.grid_row_start, cs.grid_row_start_span,
                                            cs.grid_row_end, cs.grid_row_end_span);
@@ -2012,27 +2039,26 @@ void LayoutBox::layout_grid(float containing_width) {
         }
     }
 
-    size_t auto_c = 0;
-    size_t auto_r = 0;
-
-    // Items fixed to a row: the first free run of columns in that row, from column 0.
+    // §8.5 step 2: row-locked items advance their own row's sparse cursor,
+    // adding columns when the first available run is beyond the current grid.
+    // They do not advance the separate auto-placement cursor in step 4.
+    std::vector<size_t> row_cursors;
     for (size_t i = 0; i < in_flow.size(); ++i) {
         if (lock[i] != Lock::Row) continue;
         ItemPlacement& p = placements[i];
         const size_t rows = p.r_end - p.r_start;
-        const size_t cols = std::min(col_span[i], num_cols);
-        size_t c = 0;
-        while (c + cols < num_cols && overlaps(p.r_start, rows, c, cols)) ++c;
+        const size_t cols = col_span[i];
+        if (row_cursors.size() <= p.r_start) row_cursors.resize(p.r_start + 1, 0);
+        size_t c = row_cursors[p.r_start];
+        while (c + cols < max_grid_columns && overlaps(p.r_start, rows, c, cols)) ++c;
+        c = std::min(c, max_grid_columns - cols);
         p = {c, c + cols, p.r_start, p.r_start + rows};
+        num_cols = std::max(num_cols, p.c_end);
+        append_implicit_tracks(num_cols);
+        row_cursors[p.r_start] = p.c_end;
         for (size_t r = p.r_start; r < p.r_end; ++r)
             for (size_t cc = c; cc < c + cols; ++cc) occupy(r, cc);
         max_placed_row = std::max(max_placed_row, p.r_end);
-        if (p.r_start > auto_r) {
-            auto_r = p.r_start;
-            auto_c = c + cols;
-        } else if (p.r_start == auto_r) {
-            auto_c = std::max(auto_c, c + cols);
-        }
     }
 
     // The rest, in source order, on the one cursor (CSS Grid §8.5, step 4).
@@ -2054,7 +2080,7 @@ void LayoutBox::layout_grid(float containing_width) {
                 for (size_t c = c0; c < c0 + cols; ++c) occupy(rr, c);
             max_placed_row = std::max(max_placed_row, r + rows);
             auto_r = r;
-            auto_c = c0 + cols;
+            auto_c = c0;
             continue;
         }
         if (lock[i] != Lock::None) continue;
@@ -2074,7 +2100,88 @@ void LayoutBox::layout_grid(float containing_width) {
         for (size_t rr = auto_r; rr < auto_r + rows; ++rr)
             for (size_t c = auto_c; c < auto_c + cols; ++c) occupy(rr, c);
         max_placed_row = std::max(max_placed_row, auto_r + rows);
-        auto_c += cols;
+    }
+
+    // Size columns after placement so each item's contribution goes to the
+    // track it occupies. This handles single-track intrinsic contributions;
+    // sizing contributions from spanning items remain an approximation.
+    std::vector<float> col_widths(num_cols, 0.0f);
+    float total_fr = 0.0f;
+    for (size_t c = 0; c < num_cols; ++c) {
+        col_widths[c] = tracks[c].min_px;
+        total_fr += tracks[c].max_fr;
+    }
+    for (size_t i = 0; i < in_flow.size(); ++i) {
+        const size_t c = placements[i].c_start;
+        if (c >= num_cols || placements[i].c_end != c + 1) continue;
+        if (c < explicit_cols || tracks[c].max_px >= 0.0f || tracks[c].max_fr > 0.0f) continue;
+        col_widths[c] = std::max(col_widths[c], min_content_width(*in_flow[i], 0.0f));
+    }
+
+    const float total_gaps = (num_cols > 1) ? (num_cols - 1) * col_gap : 0.0f;
+    const float available = std::max(0.0f, dimensions.content.width - total_gaps);
+
+    // Maximize bounded tracks, retaining the engine's existing treatment of
+    // minmax lengths. Fixed tracks remain at their specified size.
+    float base_sum = 0.0f;
+    for (float w : col_widths) base_sum += w;
+    const float initial_free = std::max(0.0f, available - base_sum);
+    for (size_t c = 0; c < num_cols; ++c) {
+        if (tracks[c].max_fr <= 0.0f && tracks[c].max_px > col_widths[c])
+            col_widths[c] = std::min(tracks[c].max_px, col_widths[c] + initial_free);
+    }
+
+    // CSS Grid §12.5: find the flex fraction, freezing tracks whose base
+    // exceeds their hypothetical share and retrying with the remaining tracks.
+    if (total_fr > 0.0f) {
+        std::vector<bool> frozen(num_cols, false);
+        float fixed = 0.0f;
+        float flex = total_fr;
+        for (size_t c = 0; c < num_cols; ++c)
+            if (tracks[c].max_fr <= 0.0f) fixed += col_widths[c];
+        float fraction = 0.0f;
+        while (true) {
+            fraction = std::max(0.0f, available - fixed) / std::max(1.0f, flex);
+            bool changed = false;
+            for (size_t c = 0; c < num_cols; ++c) {
+                if (tracks[c].max_fr > 0.0f && !frozen[c] &&
+                    fraction * tracks[c].max_fr < col_widths[c]) {
+                    frozen[c] = true;
+                    fixed += col_widths[c];
+                    flex -= tracks[c].max_fr;
+                    changed = true;
+                }
+            }
+            if (!changed) break;
+        }
+        for (size_t c = 0; c < num_cols; ++c)
+            if (tracks[c].max_fr > 0.0f && !frozen[c])
+                col_widths[c] = std::max(col_widths[c], fraction * tracks[c].max_fr);
+    }
+
+    // CSS Grid §12.6: stretch auto maxima using the free space left after
+    // flexible tracks. The style currently maps normal and start to the same
+    // value, so the engine cannot yet distinguish those two cases.
+    float used = 0.0f;
+    size_t auto_count = 0;
+    for (size_t c = 0; c < num_cols; ++c) {
+        used += col_widths[c];
+        if (tracks[c].max_px < 0.0f && tracks[c].max_fr <= 0.0f) ++auto_count;
+    }
+    if (auto_count && s.justify_content == JustifyContent::FlexStart) {
+        const float extra = std::max(0.0f, available - used) / static_cast<float>(auto_count);
+        for (size_t c = 0; c < num_cols; ++c)
+            if (tracks[c].max_px < 0.0f && tracks[c].max_fr <= 0.0f) col_widths[c] += extra;
+    }
+    float total_cols_w = 0.0f;
+    for (float w : col_widths) total_cols_w += w;
+    AxisDistribution col_dist = distribute_justify(
+        s.justify_content, dimensions.content.width - (total_cols_w + total_gaps), num_cols, col_gap);
+    std::vector<float> col_x(num_cols, 0.0f);
+    float cur_x = col_dist.start;
+    for (size_t c = 0; c < num_cols; ++c) {
+        col_x[c] = cur_x;
+        cur_x += col_widths[c] + col_dist.gap;
     }
 
     // The explicit template is always there, even the rows no item reaches: an

@@ -1261,9 +1261,12 @@ void BytecodeCompiler::require_simple_function(const FunctionNode& node) {
     if (node.is_generator || node.is_async) {
         throw std::runtime_error("Generators and async functions are not supported by the bytecode compiler");
     }
-    if (!node.simple_params || node.uses_arguments || node.uses_super || node.uses_new_target) {
+    if (!node.simple_params || node.uses_arguments || node.uses_new_target) {
         throw std::runtime_error("This function form is not supported by the bytecode compiler");
     }
+    // `uses_super` is no longer a blanket refusal: `delete super.x` is now
+    // compiled to OpDeleteSuper, while ordinary super reads/writes still fall
+    // through to \"Unsupported expression\" and thus to the interpreter.
 }
 
 void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hint,
@@ -1475,6 +1478,15 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 emit_opcode(OpCode::OpNegate);
             } else {
                 emit_opcode(OpCode::OpNot);
+            }
+        } else if (unary->op == JsTokenType::Delete) {
+            // §13.5.1.1 step 2: delete super.x throws ReferenceError before
+            // evaluating a computed key. Step 2 comes before step 1's operand
+            // work, so nothing the key would have done is done.
+            if (unary->operand && unary->operand->kind == NodeKind::SuperMember) {
+                emit_opcode(OpCode::OpDeleteSuper);
+            } else {
+                throw std::runtime_error("This unary operator is not supported by the bytecode compiler");
             }
         } else {
             throw std::runtime_error("This unary operator is not supported by the bytecode compiler");

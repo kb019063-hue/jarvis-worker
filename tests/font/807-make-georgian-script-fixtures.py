@@ -32,9 +32,10 @@ for cp in list(range(0x10a0,0x1100))+list(range(0x1c90,0x1cc0))+list(range(0x2d0
     if script(cp)!='Geor':negative.append(cp)
 assert len(negative)==19
 assert sum(script(cp)=='Zyyy' for cp in negative)==1
+assert all(script(cp) in ('Zyyy','Zzzz') for cp in negative)
 node_negative=subprocess.run(['node','-e',r'''const rows=[];for(const [lo,hi] of [[0x10a0,0x10ff],[0x1c90,0x1cbf],[0x2d00,0x2d2f]])for(let cp=lo;cp<=hi;cp++){const ch=String.fromCodePoint(cp);if(!/\p{Script=Georgian}/u.test(ch))rows.push(cp);}console.log(JSON.stringify(rows));'''],text=True,capture_output=True,check=True)
 assert json.loads(node_negative.stdout)==negative
-base_cps={0x3e2,0x10d0,0x41,0x42,0x51,0x58,0x410}
+base_cps={0x3b1,0x3e2,0x10d0,0x41,0x42,0x51,0x58,0x410}
 extra_marks={0x1d242,0x301,0x20dd,0x34f,0x200c,0x200d,0xfe0f,0xe0100,0x1f3fb}
 manifest={'fonttools':version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),'node':properties['node'],'unicode':properties['unicode'],
           'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'all_georgian':all_georgian,'extensions':extensions,'extension_ranges':ranges,'non_georgian_core':negative,'fonts':{},'cases':[]}

@@ -652,7 +652,7 @@ was when the last watch ended.
 | | | | |
 | **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
 | | | | |
-| **`text-rendering` and `quotes` are echoed as written, not serialised** ([task](docs/tasks/806-two-keywords-are-echoed-as-written.md)) | | | |
+| ~~**`text-rendering` and `quotes` are echoed as written, not serialised**~~ **Done in Phase 818** ([phase](docs/phases/818-two-keywords-are-serialised-not-echoed.md), [finding](docs/findings/818-a-computed-style-was-the-text-the-page-wrote.md)) ([task](docs/tasks/806-two-keywords-are-echoed-as-written.md)) | | | |
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
@@ -825,3 +825,9 @@ was when the last watch ended.
 | ~~**A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675**~~ **Done in Phase 675**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/675-a-typed-array-brand-comes-from-its-slot.md)) ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
 | | | | |
 | **The uncaught report of a thrown object never asks its `toString`** ([task](docs/tasks/782-the-uncaught-report-never-asks-the-thrown-tostring.md)) | | | |
+| | | | |
+| ~~**A primitive postMessage transfer list is refused in Node's words**~~ **Done in Phase 813** ([phase](docs/phases/813-primitive-transfer-list-is-node-sentence.md)) ([task](docs/tasks/813-a-primitive-transfer-list-is-refused-in-nodes-words.md)) | | | |
+| | | | |
+| **`postMessage` takes `null` and an object as a transfer list, as Node does** ([task](docs/tasks/813-postmessage-takes-null-and-an-object-as-node-does.md)) | | | |
+| | | | |
+| **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |

@@ -715,12 +715,23 @@ full)
   # become finished between the reading of another and a command line that
   # ran `cands`, `plan` and `full` in one go. Nothing was wrong with either,
   # and nothing had looked.
+  # A head that went back is taken when it is named here, and that is said.
+  # `cands` leaves such a head alone until it moves; `build` asks whether a
+  # head is finished and merges, not whether it went back. On 5 December
+  # 2026 #793 was taken so, twelve hours after it had gone back, on the
+  # person's word; that was meant, and nothing printed it. A number typed
+  # from an old list would have gone in the same way.
+  wentback=""
   for n in "$@"; do
     fetch_pr "$n" || { echo "full: could not fetch #$n; nothing was built"; exit 9; }
     h="$(git rev-parse "origin/pr$n")"
     if [ "$(cat "$STATE/read/$n" 2>/dev/null)" != "$h" ] && [ -z "${WATCH_UNREAD:-}" ]; then
       echo "full: #$n is at ${h:0:7} and was not read at that head: \`tools/watch/readpr.sh $n\` first. Nothing was built"
       exit 9
+    fi
+    if grep -qx "$n ${h:0:7}" "$STATE/sentback" 2>/dev/null; then
+      wentback="$wentback #$n"
+      echo "full: #$n went back at this head (${h:0:7}) and has not moved since. \`cands\` leaves it alone; it is taken here because it was named, and the report says on whose word"
     fi
   done
   "$0" build "$@"; rc=$?
@@ -825,7 +836,7 @@ Agent: $NAME"
   "$0" alone
   "$0" push | tail -1
   git log --format='  %h %s' "$(cat "$STATE/lot.asis")..HEAD" --first-parent | cut -c1-110
-  echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")"
+  echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")${wentback:+; taken at a head that went back:$wentback}"
   # What comes next is said here. `taken` tells each pull request of the lot
   # that it is in test, and to push nothing more. On the evening of 30
   # November 2026 #609 was in a lot for twelve minutes and landed without

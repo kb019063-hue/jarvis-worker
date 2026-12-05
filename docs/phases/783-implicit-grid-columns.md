@@ -58,7 +58,7 @@ implicit-column assertion (x=216); this is the negative control.
 
 ## Checks on the merged tree
 
-- `make -j2 all && make -j2 test`: 804 suites and 114 cross-origin checks pass.
+- `make -j2 all && make -j2 test`: 807 suites and 114 cross-origin checks pass.
 - `make -j2 conformance`: 1973/1973; `js-conformance`: 1154/1158;
   `dom-conformance`: 678/678; `url-conformance`: 1188/1188;
   `xml-conformance`: 1718/1718.

@@ -786,9 +786,11 @@ struct ComputedStyle {
     bool grid_auto_fit_columns{false};
     GridTrackDef grid_auto_fit_def;
 
-    // grid-auto-rows (CSS Grid §7.6): the list that sizes the implicit rows,
-    // cycled over them. `max_px < 0` is `auto`, a track sized by its content and
-    // not bounded; `max_px == min_px` is a fixed size. Empty is `auto` for all.
+    // The list that sizes the implicit tracks: `grid-auto-rows` on rows and
+    // `grid-auto-columns` on columns (CSS Grid §7.6 and §8.5), cycled over them
+    // when there are more tracks than entries. `max_px < 0` is `auto`, a track
+    // sized by its content and not bounded; `max_px == min_px` is a fixed size.
+    // Empty is `auto` for all.
     struct GridAutoRowDef {
         float min_px{0.0f};
         float max_px{-1.0f};
@@ -796,6 +798,7 @@ struct ComputedStyle {
         bool operator==(const GridAutoRowDef& other) const = default;
     };
     std::vector<GridAutoRowDef> grid_auto_rows;
+    std::vector<GridAutoRowDef> grid_auto_columns;
 
     // Transitions and Animations
     float opacity{1.0f};

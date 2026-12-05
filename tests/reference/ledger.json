@@ -85,6 +85,11 @@
       "disagree": 0,
       "max_dev": 0.0
     },
+    "grid-implicit-columns": {
+      "boxes": 40,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
     "grid-tracks": {
       "boxes": 6,
       "disagree": 0,
@@ -172,6 +177,6 @@
     "version": "158.0.8127.0"
   },
   "font_probe_px": 138.109,
-  "measured": "2026-12-04",
+  "measured": "2026-12-05",
   "refused": {}
 }

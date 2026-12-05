@@ -644,6 +644,22 @@ was when the last watch ended.
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
+| **A logical margin and a logical padding compute no physical partner** ([task](docs/tasks/806-a-logical-margin-computes-no-physical-partner.md)) | | | |
+| | | | |
+| **`transition`, `place-items` and `background` expand to nothing when they are read back** ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
+| | | | |
+| **`all` resets nothing** ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
+| | | | |
+| **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
+| | | | |
+| **`text-rendering` and `quotes` are echoed as written, not serialised** ([task](docs/tasks/806-two-keywords-are-echoed-as-written.md)) | | | |
+| | | | |
+| **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
+| | | | |
+| **`display`'s inline-`*` keywords read `block`** ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
+| | | | |
+| **`text-decoration` expands too far** ([task](docs/tasks/806-text-decoration-expands-too-far.md)) | | | |
+| | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |

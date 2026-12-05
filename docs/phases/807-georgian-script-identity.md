@@ -8,7 +8,7 @@ spans also contain **19** non-Georgian scalars: Common U+10FB and **18**
 unassigned holes. Between Latin letters or unlike strong scripts, the old
 classifier selects Georgian OpenType features for those non-Georgian values.
 
-The intended repair replaces only the three approximations with **10 exact
+The repair replaces only the three approximations with **10 exact
 Georgian ranges**, retaining all 173 positives and the existing contextual
 Common/Inherited resolver. Common spans bounded by the same strong script
 adopt that script; otherwise existing policy chooses Latin. This is ROADMAP
@@ -70,7 +70,10 @@ python3 tests/font/807-measure-georgian-script-cost.py --before build/807-cli-be
 The configured host invokes unmodified `src/main.cpp` after setting fonts
 through existing public APIs. An independent PNG reader compares known
 fontTools/HarfBuzz solid ink extent and area, not an engine reference image.
-Implementation and verification results are pending.
+Pristine-main configured CLI is **198/255**: all **57** Latin/mixed negative
+contexts fail; all actual Georgian, same-Georgian-context and control cases
+pass. Native baseline fails check **6244** at U+10C6. Implementation
+`fb9bd0228` passes **9261 normal checks**. Further verification is pending.
 
 ## Still open
 

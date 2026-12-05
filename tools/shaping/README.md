@@ -745,3 +745,25 @@ ASan/UBSan checks**, no report, and CLI **732/732**.
 The repair covers 78 missing Cyrillic identities, including FE2E/FE2F, not
 general ScriptExtensions or real-font shaping parity. See
 [Phase 796](../../docs/phases/796-cyrillic-script-identity.md).
+
+## Exact Georgian script identity (Phase 807, finding 807)
+
+`tests/font/807-make-georgian-script-fixtures.py` independently exhausts
+Unicode 17 Georgian with Node/fontTools: **173** positives and **19**
+non-Georgian values in the old block spans. HarfBuzz shapes **255** explicitly
+chosen font/script contracts, including every negative in Latin, Georgian
+and both mixed contexts, ordinary/Inherited controls and named/installed
+Inherited-mark matches. Georgian-only features and physical-face sentinels
+distinguish script/face selection from mere cmap coverage.
+
+```sh
+PYTHONPATH=build/807-python-deps python3 tests/font/807-make-georgian-script-fixtures.py
+make suite SUITE=tests/suites/807-georgian-script-itemization.cpp
+python3 tests/font/807-build-cli-fixture.py
+python3 tests/font/807-check-georgian-script-render.py
+```
+
+Baseline configured CLI **198/255**, native baseline check **6244** at U+10C6;
+corrected normal suite **9261 checks**. This does not implement general
+ScriptExtensions or change WOFF2 loading. See
+[Phase 807](../../docs/phases/807-georgian-script-identity.md).

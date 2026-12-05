@@ -161,6 +161,17 @@ comparison and fuzzing pass. General ScriptExtensions and wider fallback remain 
 [phase](../phases/796-cyrillic-script-identity.md) and
 [finding](../findings/796-cyrillic-extensions-lost-their-script.md).
 
+**Phase 807 (finding 807)** replaces the three Georgian block approximations
+with ten exact Unicode 17 Script=Georgian ranges, preserving all **173**
+Georgian scalars and contextual Inherited/Common behavior. It removes **19**
+non-Georgian strong-script false positives: Common U+10FB and 18 unassigned
+holes. Node/fontTools/HarfBuzz independently specify **255** contracts,
+including every negative in four contexts and named/installed Inherited-mark
+matches. Baseline CLI **198/255**, native check **6244** at U+10C6; corrected
+normal suite **9261 checks**. General ScriptExtensions and wider fallback
+remain open. See [phase](../phases/807-georgian-script-identity.md) and
+[finding](../findings/807-georgian-block-holes-selected-georgian-features.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

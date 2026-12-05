@@ -548,6 +548,38 @@ pass. General ScriptExtensions,
 wider matching/loading and real-font parity remain open. See
 [Phase 796](../../docs/phases/796-cyrillic-script-identity.md).
 
+## Phase 801 — independent WOFF 2 fixtures
+
+`801-make-woff2-fixtures.py` builds the corpus with **fontTools 4.69.1**
+compressions of the W3C test suite's reference TrueType fonts
+(`SFNT-TTF.ttf`, `SFNT-TTF-Composite.ttf`, fetched from `w3c/woff2-tests`
+into ignored `build/` when absent) plus hand-packed edge fixtures (all
+three 255UInt16 encodings at 506 points, long loca, explicit bounding
+boxes, hmtx transform flags 2 and 3, `loca`-before-`glyf`, and twenty-odd
+refusal shapes). Every accept fixture's golden is the
+`801-woff2-oracle.py` reconstruction and is cross-checked byte-for-byte
+against the reference decoder of the specification's editors before it is
+written; a fixture the two do not agree on is a generation failure, not a
+golden (the one recorded divergence is the reference's wrong `loca`
+directory offset for `loca`-first input). `801-woff2-oracle.json` records
+expectations, golden names and the `#conform-*` rule of each refusal.
+
+```sh
+pip install --break-system-packages fonttools==4.69.1 brotli
+python3 tests/font/801-make-woff2-fixtures.py
+g++ -std=c++20 -O2 -Wall -Iinclude tests/font/801-woff2-probe.cpp \
+    src/render/Woff2Decoder.cpp src/net/Brotli.cpp src/net/BrotliTables.cpp \
+    -o build/801-woff2-probe
+python3 tests/font/801-check-woff2-oracle.py --decoder build/801-woff2-probe
+```
+
+The checker grades the fixtures (36 agree) and then the W3C's own compiled
+Format corpus (`w3c/woff2-compiled-tests`, downloaded to ignored `build/`
+when absent) against the `testcaseindex.xht` validity contract: **193
+agree, 103 out of scope, 0 mismatched** out of 296 cases. The out-of-scope
+set is the never-inflated metadata stream's content rules, counted as
+scope, never as agreement. See [Phase 801](../../docs/phases/801-woff2-webfonts.md).
+
 ## Phase 807: Georgian identity excludes block holes and Common U+10FB
 
 `807-make-georgian-script-fixtures.py` independently enumerates all **173**

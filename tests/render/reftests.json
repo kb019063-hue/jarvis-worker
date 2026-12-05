@@ -2758,7 +2758,6 @@
           "describe": "below the 40px AVIF image remains white"
         }
       ],
-      "known_failure": "AVIF has no AV1 intra-frame picture decoder yet: AvifContainer parses the 4x4 container, but ImageDecoder::decode returns nullptr so <img src='data:image/avif;...'> paints no pixels (#ffffff instead of #000000).",
       "note": "Uses the libheif-verified solid #000000 4x4 AVIF from tests/media/avif/corpus.json; Y=0, Cb=128, Cr=128 maps to exact (0,0,0) across every YCbCr-to-RGB matrix."
     },
     {
@@ -2962,6 +2961,70 @@
         }
       ],
       "note": "CSS hidden-border precedence suppresses every competing border before width or origin is compared."
+    },
+    {
+      "name": "collapsed_table_wider_table_border_wins_outer_cell_edge",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;border:4px solid #00ff00}td{width:40px;height:20px;padding:0;background:#fff;border:2px solid #ff0000}</style></head><body><table><tr><td></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 48,
+          "height": 4,
+          "colour": "#00ff00",
+          "describe": "the wider table-origin border supplies one 4px top edge"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 4,
+          "height": 28,
+          "colour": "#00ff00",
+          "describe": "the wider table-origin border supplies one 4px left edge"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 24,
+          "width": 48,
+          "height": 4,
+          "colour": "#00ff00",
+          "describe": "the wider table-origin border supplies one 4px bottom edge"
+        },
+        {
+          "kind": "rect",
+          "x": 44,
+          "y": 0,
+          "width": 4,
+          "height": 28,
+          "colour": "#00ff00",
+          "describe": "the wider table-origin border supplies one 4px right edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 4,
+          "colour": "#ffffff",
+          "describe": "the losing red cell border does not add a band inside the table"
+        },
+        {
+          "kind": "pixel",
+          "x": 4,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "the losing red cell border does not add a band inside the left edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 28,
+          "colour": "#ffffff",
+          "describe": "nothing is painted beyond the collapsed table edge"
+        }
+      ],
+      "note": "The table-origin border is wider than each outer cell edge. The exact pixels check winner propagation to the perimeter cells, a single centred 4px border band, and suppression of the separately painted table edge."
     },
     {
       "name": "bidi_rtl_reorders_inline_atomic_boxes",

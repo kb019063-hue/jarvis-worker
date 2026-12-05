@@ -346,6 +346,34 @@ struct LinearGradient {
     bool operator==(const LinearGradient& other) const = default;
 };
 
+/// `radial-gradient()`'s ending shape (CSS Images 3 §3.5). The concrete
+/// centre and radii are computed from the painting box at paint time; the
+/// style carries the abstract spec, with positions and explicit radii as
+/// px-when-not-percent and a fraction of the box when percent.
+enum class RadialShape : uint8_t { Ellipse, Circle };
+enum class RadialSize : uint8_t {
+    FarthestCorner,  // the grammar's default
+    ClosestCorner,
+    FarthestSide,
+    ClosestSide,
+    Explicit         // radii given as lengths or percentages of the box
+};
+struct RadialGradient {
+    RadialShape shape{RadialShape::Ellipse};
+    RadialSize size{RadialSize::FarthestCorner};
+    float radius_x{0.0f};
+    float radius_y{0.0f};
+    bool radius_x_percent{false};
+    bool radius_y_percent{false};
+    float pos_x{0.5f};
+    float pos_y{0.5f};
+    bool pos_x_percent{true};
+    bool pos_y_percent{true};
+    std::vector<GradientStop> stops;
+
+    bool operator==(const RadialGradient& other) const = default;
+};
+
 enum class TextDecoration : uint8_t {
     None = 0,
     Underline = 1 << 0,
@@ -430,6 +458,9 @@ struct ComputedStyle {
     Color background_color{Color::transparent()};
     bool has_background_image{false};
     std::optional<LinearGradient> background_gradient;
+    /// A `radial-gradient()` or `repeating-radial-gradient()` background
+    /// (Phase 797): the spec above, computed against the painting box.
+    std::optional<RadialGradient> background_radial_gradient;
     /// A `url()` background image (Phase 662): the value as written, resolved
     /// against the document at layout time and decoded into the element's
     /// Rare slot; the painter tiles it by the fields below.
@@ -885,6 +916,19 @@ public:
     /// to `element`. The ordinary matcher refuses every `::` selector.
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,
                                      const Selector& selector, int which) const;
+
+    /// The style of `element`'s `::backdrop` (CSS Positioned Layout 4 §7.2):
+    /// the box the size of the viewport that an element in the top layer has
+    /// beneath it. The pseudo-element inherits from nothing, so every property
+    /// starts at its initial value; the UA sheet's own `::backdrop` rules and
+    /// the author's are cascaded over that. `which` 3 is `::backdrop` in the
+    /// `which` of the two functions above.
+    ComputedStyle resolve_backdrop(const std::shared_ptr<Element>& element) const;
+
+    /// The cascade shared by the pseudo-elements: the rules that name `which`
+    /// and match `element`, applied to `style` in cascade order.
+    ComputedStyle cascade_pseudo_element(const std::shared_ptr<Element>& element, int which,
+                                         ComputedStyle style, bool with_user_agent_sheet) const;
 
     const KeyframesRule* find_keyframes(const std::string& name) const;
     void apply_animation(ComputedStyle& style, float elapsed_seconds) const;

@@ -1,5 +1,5 @@
 #!/bin/bash
-# What `build` and `land` of tools/watch/watch.sh do, in a made-up
+# What `build`, `land` and `landed` of tools/watch/watch.sh do, in a made-up
 # repository:
 #
 #   bash tools/watch/land_test.sh [WATCH_SH]
@@ -45,8 +45,9 @@ mkdir -p "$T/bin"
 cat > "$T/bin/gh" <<'GH'
 #!/bin/bash
 # The made-up GitHub of land_test.sh. In $WORLD: prN.json (state, headRefOid,
-# title, isDraft, mergeStateStatus of #N), checks.SHA (the check runs of a
-# commit, as the API lists them), origin.git, refuse (numbers whose merge is
+# title, isDraft, mergeStateStatus, body of #N), checks.SHA (the check runs
+# of a commit, as the API lists them), run.ID (the run of that number: its
+# status, conclusion, head_sha), origin.git, refuse (numbers whose merge is
 # refused although it said they could be merged), merged (what it merged, in
 # order), calls (what it was asked).
 W="$WORLD"; echo "$*" >> "$W/calls"
@@ -78,7 +79,7 @@ case "${a[0]:-} ${a[1]:-}" in
       || { echo "Pull request #$n is not mergeable: the merge commit cannot be cleanly created." >&2; exit 1; }
     new="$(git -C "$W/origin.git" commit-tree "$(echo "$out" | head -1)" -p refs/heads/main -p "$head" -F "$body")" || exit 1
     git -C "$W/origin.git" update-ref refs/heads/main "$new"
-    jq '.state = "MERGED"' "$W/pr$n.json" > "$W/pr$n.new" && mv "$W/pr$n.new" "$W/pr$n.json"
+    jq '.state = "MERGED" | .mergedAt = "2026-12-04T17:56:00Z"' "$W/pr$n.json" > "$W/pr$n.new" && mv "$W/pr$n.new" "$W/pr$n.json"
     echo "$n" >> "$W/merged"
     # A merge that GitHub made and answered with an error (30 November 2026).
     if grep -qx "$n" "$W/garble" 2>/dev/null; then echo 'non-200 OK status code: 502 Bad Gateway body: "<html>"' >&2; exit 1; fi ;;
@@ -87,6 +88,10 @@ case "${a[0]:-} ${a[1]:-}" in
       */commits/*/check-runs*)
         sha="$(echo "${a[1]}" | sed -E 's#.*/commits/([0-9a-f]+)/check-runs.*#\1#')"
         if [ -f "$W/checks.$sha" ]; then cat "$W/checks.$sha"; else echo '{"check_runs":[]}'; fi | say ;;
+      */actions/runs/[0-9]*)
+        # As `gh api` does of a run that is not there: GitHub's answer on stdout, whatever --jq says, and status 1.
+        [ -f "$W/run.${a[1]##*/}" ] || { echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        say < "$W/run.${a[1]##*/}" ;;
       *) echo "gh (made up): no answer for api ${a[1]}" >&2; exit 1 ;;
     esac ;;
   *) echo "gh (made up): no answer for ${a[*]}" >&2; exit 1 ;;
@@ -94,7 +99,9 @@ esac
 GH
 chmod +x "$T/bin/gh"
 : > "$T/check_docs.py"   # `takeable` asks check_docs.py what a merge takes out of AGENTS.md: nothing, here
-export PATH="$T/bin:$PATH" CHECK_DOCS="$T/check_docs.py" CHECK_PR_BOARD=1
+# `landed` asks run_report.py for the row of a commit's run: $WORLD/row.SHA, when the case made one.
+printf 'import os, sys\nrow = os.path.join(os.environ["WORLD"], "row." + sys.argv[2])\nif not os.path.exists(row):\n    sys.exit(2)\nprint(open(row).read().rstrip("\\n"))\n' > "$T/run_report.py"
+export PATH="$T/bin:$PATH" CHECK_DOCS="$T/check_docs.py" RUN_REPORT="$T/run_report.py" CHECK_PR_BOARD=1
 
 checks() {  # checks SHA whole|short|going|failed: the check runs GitHub lists for a commit
   local runs="" id=0 i
@@ -130,7 +137,7 @@ world() {  # a new world: main, #7 and #8 finished and green, and a lot of both 
     git -C "$W/work" add -A; git -C "$W/work" commit -q -m "the change of #$n"
     git -C "$W/work" push -q "$W/origin.git" "pr$n:refs/pull/$n/head"
     head="$(git -C "$W/work" rev-parse HEAD)"
-    printf '{"number":%s,"state":"OPEN","headRefOid":"%s","title":"The change of #%s","isDraft":false,"mergeStateStatus":"CLEAN"}\n' "$n" "$head" "$n" > "$W/pr$n.json"
+    printf '{"number":%s,"state":"OPEN","headRefOid":"%s","title":"The change of #%s","isDraft":false,"mergeStateStatus":"CLEAN","body":"Agent: A%s"}\n' "$n" "$head" "$n" "$n" > "$W/pr$n.json"
     checks "$head" short
   done
   git clone -q "$W/origin.git" "$W/clone"; git -C "$W/clone" checkout -q -b watch
@@ -330,6 +337,73 @@ try "...\`land\` of it: both merged, and main has the lot's tree" 0 "its tree is
 world && top src/7.txt "7, and its line end" && (cd "$W/clone" && "$script" alone > /dev/null 2>&1; "$script" build 7 8 > /dev/null 2>&1) \
   && LOT="$(cat "$W/state/lot.head")" && checks "$LOT" whole
 try "...the lot built again without that commit: \`land last\` lands it" 0 "its tree is the lot's" "7 8" lot last
+
+# What tells the agents that a lot has landed (`landed`): a note on each pull
+# request, a line on the board, and the lot's row of the table. The run they
+# name is the one GitHub has on the head of the lot that `land` landed.
+landedtry() {  # landedtry "what the case is" STATUS "words in what it printed" COMMENTS-SO-FAR [WORD...]: `landed WORD...`
+  local what="$1" want="$2" words="$3" posted="$4" out rc n; shift 4
+  out="$(cd "$W/clone" && "$script" landed "$@" 2>&1)"; rc=$?
+  n="$(grep -c '^pr comment ' "$W/calls")"
+  cases=$((cases + 1))
+  if [ "$rc" = "$want" ] && [[ "$out" == *"$words"* ]] && [ "$n" = "$posted" ]; then echo "  [ok  ] $what"
+  else
+    echo "  [FAIL] $what"; echo "         wanted status $want, $posted comment(s) posted so far, and the words '$words'"
+    echo "         got    status $rc, $n comment(s), and:"; echo "$out" | sed 's/^/           /'
+    failed=$((failed + 1))
+  fi
+}
+landedworld() {  # the lot of #7 and #8 has landed; GitHub has the run 4242424242 on its head, 17:41 to 17:54
+  world && (cd "$W/clone" && "$script" land > /dev/null 2>&1) || return 1
+  printf '17:41\t17:54\t4242424242, 12.7 min\n' > "$W/row.$LOT"
+  printf '{"status":"completed","conclusion":"success","head_sha":"%s"}\n' "$LOT" > "$W/run.4242424242"
+  M7="$(cat "$W/state/lot.main")"; ROW="| 17:41 | 17:54 | 17:56 | #7 A7, #8 A8 | 4242424242, 12.7 min |"
+}
+said() {  # in how many of the three texts (the note on #7, on #8, the board's line) the words are
+  cat "$W/state/land/landed7.md" "$W/state/land/landed8.md" "$W/state/land/landed.board.md" 2>/dev/null | grep -c -F "$1"
+}
+landedworld
+landedtry "\`landed\` after \`land\`, with nothing typed: a note on each pull request of the lot, and a line on the board" 0 "" 3
+same "...which name the run GitHub has on the lot's head, and the main it was tested with" \
+     "$(said "the lot's run 4242424242 passed, every job, with main $M7")" "3"
+same "...and the table has the lot's row: when its run began and passed, when it was merged, whose they are, the run" "$(tail -1 "$W/state/lots.md")" "$ROW"
+# 4 December 2026: `full` built the next lot before `landed` was said, and
+# the row of #765, #780 and #781 was written as of a pull request merged at
+# once, with the run of #765's own head.
+landedworld && echo "9 0000000" > "$W/state/lot.heads" && git -C "$W/clone" rev-parse origin/main > "$W/state/lot.head"
+landedtry "the next lot was built before \`landed\` was said (4 December): the notes are those of the lot that landed" 0 "" 3
+same "...with that lot's run" "$(said "the lot's run 4242424242 passed, every job, with main $M7")" "3"
+same "...and the row is that lot's, not \"at once\" with a member's own run" "$(tail -1 "$W/state/lots.md")" "$ROW"
+landedworld
+landedtry "\`landed 8\`: that one of the lot alone, and the board" 0 "" 2 8
+same "...its row" "$(tail -1 "$W/state/lots.md")" "| 17:41 | 17:54 | 17:56 | #8 A8 | 4242424242, 12.7 min |"
+landedtry "a number that \`land\` did not merge, with no words: nothing is sent, and what to say is said" 3 "\`land\` did not merge #9 in this watch" 2 9
+# The same day: the words came typed, with 47389670901 for the lot's run
+# 47389792301, and four comments said it.
+landedworld
+landedtry "a run number typed in the words that GitHub does not have (4 December, in four comments): nothing is sent" 3 \
+    "the words name the run 47389670901, and GitHub says of it: no such run" 0 "the lot's run 47389670901 passed, every job, with main $M7" 7 8
+printf '{"status":"completed","conclusion":"success","head_sha":"0123456789abcdef0123456789abcdef01234567"}\n' > "$W/run.47389670901"
+landedtry "...a run that passed, on a commit that is neither the lot's head nor theirs: nothing is sent" 3 \
+    "completed success on 0123456. That is not a run that passed on the head of the lot or of #7 #8" 0 "the lot's run 47389670901 passed, every job, with main $M7" 7 8
+printf '{"status":"completed","conclusion":"failure","head_sha":"%s"}\n' "$LOT" > "$W/run.47389670901"
+landedtry "...a run on the lot's head that failed: nothing is sent" 3 "completed failure on ${LOT:0:7}" 0 "the lot's run 47389670901 passed, every job, with main $M7" 7 8
+same "...and no row is written for any of the three" "$(cat "$W/state/lots.md" 2>/dev/null | wc -l)" "0"
+landedtry "...the lot's run, typed right: sent" 0 "" 3 "the lot's run 4242424242 passed, every job, with main $M7" 7 8
+same "...and the row is the lot's" "$(tail -1 "$W/state/lots.md")" "$ROW"
+world
+landedtry "\`landed\` with nothing typed when \`land\` has landed no lot: nothing is sent" 3 "\`land\` has landed no lot in this watch" 0
+landedworld && rm "$W/row.$LOT"
+landedtry "GitHub has no answer about the run on the lot's head: nothing is sent, and it is to be asked again" 2 "could not be read" 0
+same "...and no row is written with question marks in it" "$(cat "$W/state/lots.md" 2>/dev/null | wc -l)" "0"
+# One that was in no lot: `once` merged it, on its own run. The words are the caller's.
+world && pr 7 state '"MERGED"' && pr 7 mergedAt '"2026-12-04T13:06:00Z"' && echo 7 > "$W/state/once"
+H7="$(jq -r .headRefOid "$W/pr7.json")"; printf '13:00\t13:05\t7777777777, 5.0 min\n' > "$W/row.$H7"
+printf '{"status":"completed","conclusion":"success","head_sha":"%s"}\n' "$H7" > "$W/run.7777777777"
+landedtry "one that \`once\` merged, in the caller's words, which name the run on its own head: sent" 0 "" 2 "green on its own head, run 7777777777, with main in it" 7
+same "...and its row says that it was merged at once, on its own run" "$(tail -1 "$W/state/lots.md")" \
+     "| 13:00 | 13:05 | 13:06 | #7 A7 (at once: its own run, on its own head) | 7777777777, 5.0 min |"
+landedtry "...words that name no run are sent as they are" 0 "" 4 "green on its own head, with main in it" 7
 
 # The hour of a watch (`hour`, which `start` asks first): said once, moved
 # once. No GitHub is asked.

@@ -50,11 +50,18 @@ behaviour is asserted in `tests/test_suite.cpp` instead. Known so far:
 | A promise callback queued before a mutation is observed | Runs before the observer's callback (one microtask queue, in order) | Runs after it |
 | `getComputedStyle(document.body).marginTop` | `8px` | `0px` |
 | `line-height: 200%`, computed | A length, here and where it is inherited | `200%` |
-| `outline-width` of an outline that is not drawn; `word-spacing` | `0px` | `3px`; `normal` |
+| `word-spacing` | A length | `normal` |
 | Computed shorthands: `border`, `outline`, `text-decoration`, `list-style`, `flex-flow`, `border-spacing`, `box-shadow` | Whole: `0px none rgb(0, 0, 0)`, `none solid rgb(0, 0, 0)`, `outside none disc`, `row nowrap`, `0px 0px`, `none` | Parts left out, or `currentcolor none` |
 | `display` of a `<textarea>` | `inline-block` | `inline` |
 | A range boundary in a text node that `normalize()` merges away | Moves into the merged node, at the same character | Left on the parent |
 | `selection.containsNode(node, true)` for a node before the selection | `false` | `true` |
+
+`outline-width` of an outline nobody drew used to be in this table: CSS UI 4
+§2.1 says its computed value is `0` when the style is `none`, and jsdom answers
+the declared length. Chromium answers the declared length too, so Phase 781
+(finding 781) took the references' answer and the property is no longer a
+departure from jsdom. It is asserted in
+`computed_style_answers_for_every_property` with the rest of the computed style.
 
 The first five rows are asserted in `dom_follows_the_standard_where_jsdom_does_not`,
 the computed style in `computed_style_answers_for_every_property`, the last

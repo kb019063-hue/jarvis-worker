@@ -638,7 +638,9 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
 | | | | |
-| ~~**Ask the cascade which selector wins**~~ **Done in Phase 773** ([phase](docs/phases/773-the-selector-differential-asks-which-of-two-rules-wins.md), [finding](docs/findings/773-a-rule-that-loses-on-the-base-value-is-not-visible.md)) ([task](docs/tasks/751-ask-the-cascade-which-selector-wins.md)) | | | |
+| **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
+| | | | |
+| ~~**A column rule's width is zeroed by a style of `none`, where both references keep it**~~ **Done in Phase 790** ([phase](docs/phases/790-a-column-rules-width-is-not-zeroed-by-its-style.md), [finding](docs/findings/790-the-zero-was-hiding-a-property-with-no-grammar.md)) ([task](docs/tasks/781-a-column-rule-width-is-zeroed-by-a-style-of-none.md)) | | | |
 | | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
@@ -710,7 +712,7 @@ was when the last watch ended.
 | | | | |
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| **The global object's `[[Delete]]` agrees with its own `[[GetOwnProperty]]`, since Phase 431** ([task](docs/tasks/the-global-objects-delete-agrees-with-its-own.md)) | | | |
+| ~~**The global object's `[[Delete]]` agrees with its own `[[GetOwnProperty]]`, since Phase 431**~~ **Done in Phase 431**, its clauses closed in [Phase 690](docs/phases/690-the-implicit-global-was-already-configurable.md) and [Phase 706](docs/phases/706-a-bare-delete-asks-the-same-table-as-the-property-form.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/431-two-answers-from-one-object.md)) ([task](docs/tasks/the-global-objects-delete-agrees-with-its-own.md)) | | | |
 | | | | |
 | **The default constructor of a subclass no longer iterates its arguments** ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
 | | | | |
@@ -764,11 +766,11 @@ was when the last watch ended.
 | | | | |
 | **`roundRect` preserves elliptical corner radii since Phase 454** ([task](docs/tasks/roundrect-preserves-elliptical-corner-radii-since-phase-454.md)) | | | |
 | | | | |
-| **`roundRect` rejects invalid radius lists before changing a path since Phase 466** ([task](docs/tasks/roundrect-rejects-invalid-radius-lists-before-changing-a.md)) | | | |
+| ~~**`roundRect` rejects invalid radius lists before changing a path since Phase 466**~~ **Done in Phase 466**, its negative-dimension clause closed in [Phase 475](docs/phases/475-roundrect-negative-dimensions-flip-corners.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/466-roundrect-validates-radii.md)) ([task](docs/tasks/roundrect-rejects-invalid-radius-lists-before-changing-a.md)) | | | |
 | | | | |
 | **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **AVIF, still: an AV1 intra-frame decoder.** ([task](docs/tasks/avif-still-an-av1-intra-frame-decoder.md)) | | | |
+| ~~**AVIF, still: an AV1 intra-frame decoder.**~~ **Done in Phase 745** ([phase](docs/phases/745-the-av1-intra-frame-decoder.md), [finding](docs/findings/745-the-y-increment-stops-at-the-y-deltas.md)) ([task](docs/tasks/avif-still-an-av1-intra-frame-decoder.md)) | | | |
 | | | | |
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | | | |
 | | | | |
@@ -784,6 +786,8 @@ was when the last watch ended.
 | | | | |
 | **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
 | | | | |
+| **`:is()` and `:not()` in a `::before` or `::after` rule count as one class** ([task](docs/tasks/776-is-and-not-in-generated-content-rules-count-as-one-class.md)) | | | |
+| | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
@@ -792,13 +796,9 @@ was when the last watch ended.
 | | | | |
 | **Missing Latin composites use covered canonical parts (Phase 240, finding 244).** ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
 | | | | |
-| **An inline-block sits on the line since Phase 274** ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
+| ~~**An inline-block sits on the line since Phase 274**~~ **Done in Phase 274**, its baseline padding closed in [Phase 503](docs/phases/503-inline-block-baseline-padding.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/274-an-inline-block-sits-on-the-line.md)) ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
 | | | | |
-| **A whitespace-only text node between two inline elements of a block is dropped, so the space is lost (Phase 698, finding 698)** ([task](docs/tasks/698-a-whitespace-only-text-node-between-inline-siblings-is-dropped.md)) | | | |
-| | | | |
-| **An array's non-writable `length` was written through, since Phase 428** ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
-| | | | |
-| **Four `Object.prototype` methods (`hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `valueOf`) refused `null`/`undefined` receivers, since Phase 445** ([task](docs/tasks/four-object-prototype-methods-hasownproperty-isprototypeof.md)) | | | |
+| ~~**An array's non-writable `length` was written through, since Phase 428**~~ **Done in Phase 428**, its sparse-index clause closed in [Phase 680](docs/phases/680-array-length-shrink-deletes-sparse-indices.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/428-an-array-length-that-may-not-be-written.md)) ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
 | | | | |
 | **The wrapper prototypes carry their internal slots since Phase 638** ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
 | | | | |
@@ -807,3 +807,5 @@ was when the last watch ended.
 | **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
 | | | | |
 | **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
+| | | | |
+| **The uncaught report of a thrown object never asks its `toString`** ([task](docs/tasks/782-the-uncaught-report-never-asks-the-thrown-tostring.md)) | | | |

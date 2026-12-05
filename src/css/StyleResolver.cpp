@@ -457,17 +457,9 @@ bool parse_background_size(std::string_view val, BackgroundSizeMode& mode, Backg
     return true;
 }
 
-bool parse_linear_gradient(std::string_view raw, Color current_color, bool dark_scheme, LinearGradient& out) {
-    std::string_view s = css_trim_view(raw);
-    constexpr std::string_view prefix = "linear-gradient(";
-    if (s.size() <= prefix.size() + 1 || s.back() != ')') return false;
-    for (std::size_t i = 0; i < prefix.size(); ++i) {
-        if (static_cast<char>(std::tolower(static_cast<unsigned char>(s[i]))) != prefix[i]) return false;
-    }
-    std::string_view inner = s.substr(prefix.size(), s.size() - prefix.size() - 1);
-
-    // Split top-level comma-separated arguments (respecting parentheses in rgb()/rgba()).
-    std::vector<std::string_view> parts;
+/// Splits a gradient's parenthesised interior into top-level comma-separated
+/// arguments (respecting parentheses in rgb()/rgba()).
+static bool split_gradient_args(std::string_view inner, std::vector<std::string_view>& parts) {
     int depth = 0;
     std::size_t start = 0;
     for (std::size_t i = 0; i < inner.size(); ++i) {
@@ -481,7 +473,150 @@ bool parse_linear_gradient(std::string_view raw, Color current_color, bool dark_
     }
     if (depth != 0) return false;
     parts.push_back(css_trim_view(inner.substr(start)));
-    if (parts.size() < 2) return false;
+    return true;
+}
+
+/// One colour stop: a colour and an optional percentage position.
+static bool parse_gradient_stop(std::string_view p, Color current_color, bool dark_scheme, GradientStop& stop) {
+    if (p.empty()) return false;
+    // Split stop into color token (may contain parenthesized args) and optional percentage.
+    std::vector<std::string_view> toks;
+    int d = 0;
+    std::size_t ts = 0;
+    bool in_tok = false;
+    for (std::size_t k = 0; k < p.size(); ++k) {
+        char c = p[k];
+        if (c == '(') { ++d; if (!in_tok) { ts = k; in_tok = true; } }
+        else if (c == ')') { --d; }
+        else if (std::isspace(static_cast<unsigned char>(c)) && d == 0) {
+            if (in_tok) { toks.push_back(p.substr(ts, k - ts)); in_tok = false; }
+        } else if (!in_tok) {
+            ts = k;
+            in_tok = true;
+        }
+    }
+    if (in_tok) toks.push_back(p.substr(ts));
+    if (toks.empty() || toks.size() > 2) return false;
+
+    Color c;
+    if (!Color::try_parse(std::string(toks[0]), c, current_color, dark_scheme)) return false;
+    stop.color = c;
+    if (toks.size() == 2) {
+        std::string_view pos_tok = toks[1];
+        if (pos_tok.empty() || pos_tok.back() != '%') return false;
+        try {
+            std::string num(pos_tok.substr(0, pos_tok.size() - 1));
+            std::size_t consumed = 0;
+            float pct = std::stof(num, &consumed);
+            if (consumed != num.size() || !std::isfinite(pct)) return false;
+            stop.position = pct / 100.0f;
+        } catch (...) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// CSS Images 3 §3.4.3 color stop fixup, shared by the linear and radial
+/// grammars: clamps the ends, walks the list non-decreasing, and spreads
+/// unpinned stops evenly between their pinned neighbours.
+static void fixup_gradient_stops(std::vector<GradientStop>& stops) {
+    if (stops.front().position < 0.0f) stops.front().position = 0.0f;
+    if (stops.back().position < 0.0f) stops.back().position = 1.0f;
+    float max_so_far = stops.front().position;
+    for (std::size_t i = 1; i < stops.size(); ++i) {
+        if (stops[i].position >= 0.0f) {
+            if (stops[i].position < max_so_far) stops[i].position = max_so_far;
+            max_so_far = stops[i].position;
+        }
+    }
+    std::size_t i = 0;
+    while (i < stops.size()) {
+        if (stops[i].position >= 0.0f) { ++i; continue; }
+        std::size_t start_missing = i;
+        while (i < stops.size() && stops[i].position < 0.0f) ++i;
+        const float p0 = stops[start_missing - 1].position;
+        const float p1 = stops[i].position;
+        const std::size_t count = i - start_missing + 1;
+        for (std::size_t k = 0; k < i - start_missing; ++k) {
+            stops[start_missing + k].position =
+                p0 + (p1 - p0) * (static_cast<float>(k + 1) / static_cast<float>(count));
+        }
+    }
+}
+
+/// CSS Images 3 §3.4.4: a repeating gradient repeats its stop list with a
+/// period of the last stop's position minus the first's, tiled across the
+/// gradient line. The §3.4.3 fixup must have run first: it made the stops
+/// non-decreasing, so consecutive tiles abut exactly — a tile's last stop
+/// sits at the position the next tile's first stop is shifted to — and
+/// the painter's own clamping of the line's ends gives the extremes the
+/// first and last stop colours, as the specification has it. A zero or
+/// negative period — every stop pinned to one position — is a solid paint
+/// of the last stop's colour, written as two stops so the painter sees an
+/// ordinary gradient.
+static void tile_gradient_stops(std::vector<GradientStop>& stops) {
+    const float first_pos = stops.front().position;
+    const float last_pos = stops.back().position;
+    const float period = last_pos - first_pos;
+    if (period <= 0.0f) {
+        const Color solid = stops.back().color;
+        stops.clear();
+        GradientStop head;
+        head.color = solid;
+        head.position = 0.0f;
+        GradientStop tail;
+        tail.color = solid;
+        tail.position = 1.0f;
+        stops.push_back(head);
+        stops.push_back(tail);
+        return;
+    }
+    std::vector<GradientStop> tiled;
+    const int k_min = static_cast<int>(std::floor((0.0f - last_pos) / period));
+    const int k_max = static_cast<int>(std::ceil((1.0f - first_pos) / period));
+    tiled.reserve(static_cast<std::size_t>(k_max - k_min + 1) * stops.size());
+    for (int k = k_min; k <= k_max; ++k) {
+        const float shift = static_cast<float>(k) * period;
+        for (const GradientStop& stop : stops) {
+            GradientStop shifted = stop;
+            shifted.position = stop.position + shift;
+            tiled.push_back(shifted);
+        }
+    }
+    stops = std::move(tiled);
+}
+
+bool parse_linear_gradient(std::string_view raw, Color current_color, bool dark_scheme, LinearGradient& out) {
+    std::string_view s = css_trim_view(raw);
+    // The repeating form's argument grammar is the plain form's whole (CSS
+    // Images 3 §3.4.4); only the prefix differs, and the repetition is baked
+    // into the stop list at the end of this function, so the painter is
+    // handed an ordinary gradient that already repeats.
+    constexpr std::string_view prefix = "linear-gradient(";
+    constexpr std::string_view repeating_prefix = "repeating-linear-gradient(";
+    bool repeating = false;
+    std::size_t plen = 0;
+    auto has_prefix = [](std::string_view v, std::string_view p) {
+        if (v.size() <= p.size() + 1) return false;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            if (static_cast<char>(std::tolower(static_cast<unsigned char>(v[i]))) != p[i]) return false;
+        }
+        return true;
+    };
+    if (has_prefix(s, repeating_prefix)) {
+        repeating = true;
+        plen = repeating_prefix.size();
+    } else if (has_prefix(s, prefix)) {
+        plen = prefix.size();
+    } else {
+        return false;
+    }
+    if (s.back() != ')') return false;
+    std::string_view inner = s.substr(plen, s.size() - plen - 1);
+
+    std::vector<std::string_view> parts;
+    if (!split_gradient_args(inner, parts) || parts.size() < 2) return false;
 
     LinearGradient grad;
     std::size_t stop_idx = 0;
@@ -493,70 +628,198 @@ bool parse_linear_gradient(std::string_view raw, Color current_color, bool dark_
     if (parts.size() - stop_idx < 2) return false;
 
     for (std::size_t i = stop_idx; i < parts.size(); ++i) {
-        std::string_view p = parts[i];
-        if (p.empty()) return false;
-        // Split stop into color token (may contain parenthesized args) and optional percentage.
-        std::vector<std::string_view> toks;
-        int d = 0;
-        std::size_t ts = 0;
-        bool in_tok = false;
-        for (std::size_t k = 0; k < p.size(); ++k) {
-            char c = p[k];
-            if (c == '(') { ++d; if (!in_tok) { ts = k; in_tok = true; } }
-            else if (c == ')') { --d; }
-            else if (std::isspace(static_cast<unsigned char>(c)) && d == 0) {
-                if (in_tok) { toks.push_back(p.substr(ts, k - ts)); in_tok = false; }
-            } else if (!in_tok) {
-                ts = k;
-                in_tok = true;
-            }
-        }
-        if (in_tok) toks.push_back(p.substr(ts));
-        if (toks.empty() || toks.size() > 2) return false;
-
-        Color c;
-        if (!Color::try_parse(std::string(toks[0]), c, current_color, dark_scheme)) return false;
         GradientStop stop;
-        stop.color = c;
-        if (toks.size() == 2) {
-            std::string_view pos_tok = toks[1];
-            if (pos_tok.empty() || pos_tok.back() != '%') return false;
-            try {
-                std::string num(pos_tok.substr(0, pos_tok.size() - 1));
-                std::size_t consumed = 0;
-                float pct = std::stof(num, &consumed);
-                if (consumed != num.size() || !std::isfinite(pct)) return false;
-                stop.position = pct / 100.0f;
-            } catch (...) {
-                return false;
-            }
-        }
+        if (!parse_gradient_stop(parts[i], current_color, dark_scheme, stop)) return false;
         grad.stops.push_back(stop);
     }
 
-    // CSS Images 3 §3.4.3 color stop fixup.
-    if (grad.stops.front().position < 0.0f) grad.stops.front().position = 0.0f;
-    if (grad.stops.back().position < 0.0f) grad.stops.back().position = 1.0f;
-    float max_so_far = grad.stops.front().position;
-    for (std::size_t i = 1; i < grad.stops.size(); ++i) {
-        if (grad.stops[i].position >= 0.0f) {
-            if (grad.stops[i].position < max_so_far) grad.stops[i].position = max_so_far;
-            max_so_far = grad.stops[i].position;
+    fixup_gradient_stops(grad.stops);
+    if (repeating) tile_gradient_stops(grad.stops);
+
+    out = std::move(grad);
+    return true;
+}
+
+/// `radial-gradient()` and `repeating-radial-gradient()` (CSS Images 3
+/// §3.5): an optional first argument carries the ending shape, the size and
+/// the `at` position, and the rest are the colour stops. The concrete centre
+/// and radii are computed from the painting box by the painter; the style
+/// stores the abstract spec.
+bool parse_radial_gradient(std::string_view raw, Color current_color, bool dark_scheme, RadialGradient& out) {
+    std::string_view s = css_trim_view(raw);
+    constexpr std::string_view prefix = "radial-gradient(";
+    constexpr std::string_view repeating_prefix = "repeating-radial-gradient(";
+    bool repeating = false;
+    std::size_t plen = 0;
+    auto has_prefix = [](std::string_view v, std::string_view p) {
+        if (v.size() <= p.size() + 1) return false;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            if (static_cast<char>(std::tolower(static_cast<unsigned char>(v[i]))) != p[i]) return false;
+        }
+        return true;
+    };
+    if (has_prefix(s, repeating_prefix)) {
+        repeating = true;
+        plen = repeating_prefix.size();
+    } else if (has_prefix(s, prefix)) {
+        plen = prefix.size();
+    } else {
+        return false;
+    }
+    if (s.back() != ')') return false;
+    std::string_view inner = s.substr(plen, s.size() - plen - 1);
+
+    std::vector<std::string_view> parts;
+    if (!split_gradient_args(inner, parts) || parts.size() < 2) return false;
+
+    RadialGradient grad;
+    std::size_t stop_idx = 0;
+
+    // The optional first argument: `<shape> || <size> &&? [at <position>]`,
+    // tokenised by spaces. It is present when the first argument starts with
+    // a shape word, a size keyword, or `at` — a stop begins with a colour.
+    auto first_token_is = [&parts](std::initializer_list<std::string_view> words) {
+        const std::string_view p0 = parts[0];
+        const std::size_t space = p0.find_first_of(" \t\n\r\f");
+        std::string head((space == std::string_view::npos) ? p0 : p0.substr(0, space));
+        for (char& c : head) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (const std::string_view w : words) {
+            if (head == w) return true;
+        }
+        return false;
+    };
+    const bool has_spec = first_token_is({"circle", "ellipse", "closest-side",
+                                          "closest-corner", "farthest-side",
+                                          "farthest-corner", "at"});
+    if (has_spec) {
+        stop_idx = 1;
+        // Tokenise the whole first argument; walk shape, size, radii and
+        // `at`. The tokens are owned strings: a string_view into `lower`
+        // would dangle the moment the iteration's temporary died.
+        std::vector<std::string> toks;
+        {
+            std::string_view rest = parts[0];
+            while (!rest.empty()) {
+                const std::size_t space = rest.find_first_of(" \t\n\r\f");
+                const std::string_view tok = (space == std::string_view::npos)
+                    ? rest : rest.substr(0, space);
+                std::string lower(tok);
+                for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                toks.push_back(std::move(lower));
+                rest = (space == std::string_view::npos) ? std::string_view()
+                    : css_trim_view(rest.substr(space + 1));
+            }
+        }
+        std::size_t k = 0;
+        bool explicit_seen = false;
+        bool at_seen = false;
+        bool shape_word_seen = false;
+        bool size_keyword_seen = false;
+        while (k < toks.size()) {
+            const std::string_view tok = toks[k];
+            if (tok == "circle" || tok == "ellipse") {
+                if (explicit_seen || shape_word_seen) return false;  // radii fix the shape; the word says it once
+                grad.shape = (tok == "circle") ? RadialShape::Circle : RadialShape::Ellipse;
+                shape_word_seen = true;
+                ++k;
+            } else if (tok == "closest-side" || tok == "closest-corner" ||
+                       tok == "farthest-side" || tok == "farthest-corner") {
+                if (explicit_seen || size_keyword_seen) return false;
+                size_keyword_seen = true;
+                grad.size = tok == "closest-side" ? RadialSize::ClosestSide
+                    : tok == "closest-corner" ? RadialSize::ClosestCorner
+                    : tok == "farthest-side" ? RadialSize::FarthestSide
+                    : RadialSize::FarthestCorner;
+                ++k;
+            } else if (tok == "at") {
+                // The position is the rest of the argument: one or two
+                // components in `parse_background_position`'s grammar.
+                if (at_seen || k + 1 >= toks.size()) return false;
+                std::string pos_val;
+                for (std::size_t j = k + 1; j < toks.size(); ++j) {
+                    if (j > k + 1) pos_val += ' ';
+                    pos_val += std::string(toks[j]);
+                }
+                BackgroundComponent px, py;
+                if (!parse_background_position(pos_val, px, py)) return false;
+                if (px.auto_size || py.auto_size) return false;
+                grad.pos_x = px.percent ? px.value / 100.0f : px.value;
+                grad.pos_y = py.percent ? py.value / 100.0f : py.value;
+                grad.pos_x_percent = px.percent;
+                grad.pos_y_percent = py.percent;
+                at_seen = true;
+                k = toks.size();
+            } else {
+                // An explicit radius: a px length, the unitless zero, or a
+                // percentage of the box's dimension. One makes the shape a
+                // circle, two an ellipse (§3.5.2).
+                auto radius_of = [](std::string_view v, bool& percent, float& out) -> bool {
+                    if (v.empty()) return false;
+                    if (v.back() == '%') {
+                        std::string num(v.substr(0, v.size() - 1));
+                        try {
+                            std::size_t consumed = 0;
+                            const float val = std::stof(num, &consumed);
+                            if (consumed != num.size() || !std::isfinite(val)) return false;
+                            percent = true;
+                            out = val;
+                            return true;
+                        } catch (...) { return false; }
+                    }
+                    std::string_view number = v;
+                    if (number.size() > 2 && number.substr(number.size() - 2) == "px") {
+                        number.remove_suffix(2);
+                    } else if (number != "0") {
+                        return false;
+                    }
+                    if (number.empty() ||
+                        number.find_first_not_of("-+.0123456789") != std::string_view::npos) return false;
+                    try {
+                        const float val = std::stof(std::string(number));
+                        if (!std::isfinite(val)) return false;
+                        percent = false;
+                        out = val;
+                        return true;
+                    } catch (...) { return false; }
+                };
+                if (size_keyword_seen) return false;  // a keyword and radii do not mix (§3.5.2)
+                bool percent = false;
+                float radius = 0.0f;
+                if (!radius_of(toks[k], percent, radius)) return false;
+                if (!explicit_seen) {
+                    grad.radius_x = radius;
+                    grad.radius_x_percent = percent;
+                    grad.size = RadialSize::Explicit;
+                    if (shape_word_seen) {
+                        // `circle` takes one length radius; `ellipse` wants
+                        // two (and refuses a lone length, which fails the
+                        // second-radius check by never arriving).
+                        if (grad.shape == RadialShape::Circle && percent) return false;
+                    } else {
+                        // No shape word: one radius is a circle, two an
+                        // ellipse; a percentage radius names an ellipse.
+                        grad.shape = percent ? RadialShape::Ellipse : RadialShape::Circle;
+                    }
+                    explicit_seen = true;
+                } else {
+                    if (grad.shape == RadialShape::Circle) return false;  // a circle takes one radius
+                    grad.shape = RadialShape::Ellipse;
+                    grad.radius_y = radius;
+                    grad.radius_y_percent = percent;
+                }
+                ++k;
+            }
         }
     }
-    std::size_t i = 0;
-    while (i < grad.stops.size()) {
-        if (grad.stops[i].position >= 0.0f) { ++i; continue; }
-        std::size_t start_missing = i;
-        while (i < grad.stops.size() && grad.stops[i].position < 0.0f) ++i;
-        const float p0 = grad.stops[start_missing - 1].position;
-        const float p1 = grad.stops[i].position;
-        const std::size_t count = i - start_missing + 1;
-        for (std::size_t k = 0; k < i - start_missing; ++k) {
-            grad.stops[start_missing + k].position =
-                p0 + (p1 - p0) * (static_cast<float>(k + 1) / static_cast<float>(count));
-        }
+
+    if (parts.size() - stop_idx < 2) return false;
+    for (std::size_t i = stop_idx; i < parts.size(); ++i) {
+        GradientStop stop;
+        if (!parse_gradient_stop(parts[i], current_color, dark_scheme, stop)) return false;
+        grad.stops.push_back(stop);
     }
+    fixup_gradient_stops(grad.stops);
+    if (repeating) tile_gradient_stops(grad.stops);
 
     out = std::move(grad);
     return true;
@@ -669,6 +932,22 @@ std::size_t ComputedStyle::hash() const {
             hash_combine(h, hash_float(background_gradient->angle_deg));
             hash_combine(h, background_gradient->stops.size());
             for (const auto& stop : background_gradient->stops) {
+                hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
+                                (static_cast<std::size_t>(stop.color.g) << 16) |
+                                (static_cast<std::size_t>(stop.color.b) << 8) |
+                                static_cast<std::size_t>(stop.color.a));
+                hash_combine(h, hash_float(stop.position));
+            }
+        }
+        if (background_radial_gradient) {
+            hash_combine(h, static_cast<std::size_t>(background_radial_gradient->shape));
+            hash_combine(h, static_cast<std::size_t>(background_radial_gradient->size));
+            hash_combine(h, hash_float(background_radial_gradient->radius_x));
+            hash_combine(h, hash_float(background_radial_gradient->radius_y));
+            hash_combine(h, hash_float(background_radial_gradient->pos_x));
+            hash_combine(h, hash_float(background_radial_gradient->pos_y));
+            hash_combine(h, background_radial_gradient->stops.size());
+            for (const auto& stop : background_radial_gradient->stops) {
                 hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
                                 (static_cast<std::size_t>(stop.color.g) << 16) |
                                 (static_cast<std::size_t>(stop.color.b) << 8) |
@@ -1097,6 +1376,26 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
            the direction the `dir` attribute gives the element, and no
            surrounding text can reorder it. */
         bdo { unicode-bidi: bidi-override }
+        /* The top layer's `::backdrop`, CSS Positioned Layout 4 §7.2: the box
+           the size of the viewport that every element rendered in the top
+           layer has beneath it, for which that element is the originating
+           element. The standard's own UA rule is the first; `display: block`
+           is what blockification makes of the initial `inline` on an
+           absolutely positioned box (CSS Display 3 §2.7), written out because
+           this sheet answers in typed values and no layout pass does it.
+           `dialog::backdrop` is HTML §15.3.3's rule. Nothing here is
+           inherited: the pseudo-element inherits from nothing. */
+        ::backdrop {
+            position: fixed;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            display: block;
+        }
+        dialog::backdrop {
+            background-color: rgba(0, 0, 0, 0.1);
+        }
     )";
     return CssParser::parse(ua_css);
 }
@@ -1531,7 +1830,8 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                     matched = ok && language_range_matches(range, lang);
                 }
                 if (!matched) return false;
-            } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
+            } else if (name == "before" || name == "after" || name == "first-line" || name == "first-letter" ||
+                       name == "backdrop") {
                 return false;
             }
         }
@@ -1562,7 +1862,7 @@ bool StyleResolver::matches_selector_for_pseudo(const std::shared_ptr<Element>& 
     // `::before` in a non-subject position is not a selector for this element.
     if (!plain.parts.empty()) {
         auto& pcs = plain.parts.back().pseudo_classes;
-        const char* name = which == 1 ? "before" : "after";
+        const char* name = which == 1 ? "before" : which == 2 ? "after" : "backdrop";
         for (std::size_t i = pcs.size(); i > 0; --i) {
             if (pcs[i - 1].name == name) { pcs.erase(pcs.begin() + static_cast<long>(i - 1)); break; }
         }
@@ -2626,6 +2926,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 lower.rfind("radial-gradient(", 0) == 0 ||
                 lower.rfind("conic-gradient(", 0) == 0 ||
                 lower.rfind("repeating-linear-gradient(", 0) == 0 ||
+                lower.rfind("repeating-radial-gradient(", 0) == 0 ||
                 lower.rfind("url(", 0) == 0) {
                 found_image = token;
                 continue;
@@ -3701,6 +4002,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "none" || val_lower == "initial" || val_lower == "unset") {
             style.has_background_image = false;
             style.background_gradient.reset();
+            style.background_radial_gradient.reset();
             style.background_image_url.clear();
         } else if (val_lower != "inherit") {
             LinearGradient grad;
@@ -3713,16 +4015,25 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 // and decoded at layout time (Phase 662); the painter tiles it.
                 style.has_background_image = true;
                 style.background_gradient.reset();
+                style.background_radial_gradient.reset();
                 style.background_image_url = parse_css_url_value(val);
                 if (style.background_image_url.empty()) style.has_background_image = false;
-            } else if (val_lower.rfind("radial-gradient(", 0) == 0 ||
-                       val_lower.rfind("conic-gradient(", 0) == 0 ||
-                       val_lower.rfind("repeating-linear-gradient(", 0) == 0) {
-                // Recognised, accepted as a background-image, and not yet
-                // painted: only the linear gradient and url() bitmaps are.
-                style.has_background_image = true;
-                style.background_gradient.reset();
-                style.background_image_url.clear();
+            } else {
+                RadialGradient radial;
+                if (parse_radial_gradient(val, style.color, style.dark_color_scheme, radial)) {
+                    style.has_background_image = true;
+                    style.background_gradient.reset();
+                    style.background_radial_gradient = std::move(radial);
+                    style.background_image_url.clear();
+                } else if (val_lower.rfind("conic-gradient(", 0) == 0) {
+                    // Recognised, accepted as a background-image, and not yet
+                    // painted: the linear, repeating-linear, radial and
+                    // repeating-radial gradients and url() bitmaps are.
+                    style.has_background_image = true;
+                    style.background_gradient.reset();
+                    style.background_radial_gradient.reset();
+                    style.background_image_url.clear();
+                }
             }
         }
     } else if (prop == "background-repeat") {
@@ -5012,7 +5323,49 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // by the rules that name this pseudo-element.
     style.display = Display::Inline;
     style.content.clear();
+    return cascade_pseudo_element(element, which, std::move(style), /*with_user_agent_sheet=*/false);
+}
 
+ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& element) const {
+    // CSS Positioned Layout 4 §7.2: "Each element rendered in the top layer
+    // has a ::backdrop pseudo-element, for which it is the originating
+    // element"; the Fullscreen Standard's definition, which Positioned Layout
+    // 4 carries, says it "does not inherit from any element and is not
+    // inherited from". So the style starts at the initial value of every
+    // property, `inherit` has no parent to ask, and the UA sheet's own
+    // `::backdrop` rules take part beside the author's.
+    ComputedStyle style;
+    if (!element) return style;
+    const ComputedStyle* saved_inherit_parent = m_inherit_parent;
+    const float saved_em_base = m_em_base;
+    m_inherit_parent = nullptr;
+    m_em_base = style.font_size;
+    struct Restore {
+        const StyleResolver* self;
+        const ComputedStyle* saved_parent;
+        float saved_em;
+        ~Restore() { self->m_inherit_parent = saved_parent; self->m_em_base = saved_em; }
+    } restore{this, saved_inherit_parent, saved_em_base};
+    // The UA sheet's `::backdrop` rules are for the element that is in the
+    // top layer: the document's modal dialog, the only top layer this engine
+    // has. No other element has a backdrop, and `getComputedStyle` answers
+    // for one as it answers here (its UA declarations are added for the
+    // modal element alone).
+    const auto document = element->owner_document();
+    const bool in_top_layer = document && document->modal_dialog().get() == element.get();
+    return cascade_pseudo_element(element, /*which=*/3, std::move(style), /*with_user_agent_sheet=*/in_top_layer);
+}
+
+// The cascade of one pseudo-element, `which` being 1 `::before`, 2 `::after`
+// or 3 `::backdrop`: the rules that name it and match its originating
+// element, in cascade order, applied to `style`.
+//
+// Tiers: 0 UA normal, 1 layered author normal, 2 unlayered author normal,
+// 4 unlayered author `!important`, 5 layered author `!important`, 6 UA
+// `!important` -- the order of CSS Cascade 5 §6.1 with no user sheet, where
+// the UA sheet is asked only for `::backdrop`.
+ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Element>& element, int which,
+                                                    ComputedStyle style, bool with_user_agent_sheet) const {
     struct Matched {
         int tier;
         int layer_key;
@@ -5022,8 +5375,38 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     };
     std::vector<Matched> matched;
     int order = 0;
-    auto take = [&](const StyleSheet& sheet, int rank) {
-        (void)rank;
+    // The specificity of `sel` for this element. One whose specificity is not
+    // fixed -- Selectors 4 §17: `:is()` has that of the most specific argument
+    // that matches, `:not()` and `:has()` that of their most specific
+    // argument, matched or not -- has each of those pseudo-classes asked of
+    // its argument list here, as `match_selector_impl` asks for the element's
+    // own rules. `::before` and `::after` keep the parser's static count,
+    // which is what their cascade has always used and is not this phase's to
+    // change (docs/tasks/776-is-and-not-in-generated-content-rules-count-as-one-class.md).
+    auto specificity_of = [&](const Selector& sel) {
+        if (which != 3 || !sel.any_dynamic_specificity) return sel.specificity();
+        Specificity total;
+        for (const auto& part : sel.parts) {
+            Specificity s = part.specificity();
+            for (const auto& pc : part.pseudo_classes) {
+                // `:where()` adds nothing, and the static count already says so.
+                if (!pc.compiled_arg || pc.name == "where") continue;
+                const long packed = (pc.name == "not" || pc.name == "has")
+                                        ? pc.compiled_arg->most_specific()
+                                        : pc.compiled_arg->matching_specificity(*element);
+                if (packed < 0) continue;
+                --s.classes;  // the class the static count gave the pseudo-class
+                s.ids += static_cast<int>(packed / 1000000L);
+                s.classes += static_cast<int>((packed / 1000L) % 1000L);
+                s.tags += static_cast<int>(packed % 1000L);
+            }
+            total.ids += s.ids;
+            total.classes += s.classes;
+            total.tags += s.tags;
+        }
+        return total;
+    };
+    auto take = [&](const StyleSheet& sheet, bool user_agent) {
         for (const auto& rule : sheet.rules) {
             bool media_matches = true;
             for (const auto& mq : rule.media_queries) {
@@ -5038,18 +5421,21 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
                 const int lrank = layer_rank(rule.layer_name);
                 for (const auto& decl : rule.declarations) {
                     int tier = 2, lkey = 0;
-                    if (!decl.important) {
+                    if (user_agent) {
+                        tier = decl.important ? 6 : 0;
+                    } else if (!decl.important) {
                         tier = (lrank >= 0) ? 1 : 2;
                         lkey = (lrank >= 0) ? lrank : 0;
                     } else {
                         tier = (lrank < 0) ? 4 : 5;
                         lkey = (lrank < 0) ? 0 : -lrank;
                     }
-                    matched.push_back({tier, lkey, sel.cached_specificity, order++, &decl});
+                    matched.push_back({tier, lkey, specificity_of(sel), order++, &decl});
                 }
             }
         }
     };
+    if (with_user_agent_sheet) take(m_ua_sheet, true);
     ShadowRoot* shadow_scope = nullptr;
     auto curr_p = element->parent();
     while (curr_p) {
@@ -5060,9 +5446,9 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
         curr_p = curr_p->parent();
     }
     if (shadow_scope) {
-        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, 0);
+        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, false);
     } else {
-        for (const auto& sheet : m_author_sheets) take(sheet, 0);
+        for (const auto& sheet : m_author_sheets) take(sheet, false);
     }
 
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {

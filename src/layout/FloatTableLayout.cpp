@@ -3,6 +3,7 @@
 #include "litebird/render/FontRenderer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <functional>
@@ -81,18 +82,21 @@ struct RowGroupSpan {
 
 /// CSS 2.1 17.6.2.1 conflict resolution for shared cell, row and row-group
 /// edges. Hidden wins over every non-hidden candidate; otherwise width wins
-/// first, then style, then origin (cell over row over row-group). The winner's
-/// width, colour and style are handed to touching cells, which paint each half.
-/// Row and row-group borders at shared horizontal edges are then suppressed,
-/// leaving one painted edge. Outer edges and table/column origins remain
-/// outside this resolver.
+/// first, then style, then origin (cell over row over row-group over table).
+/// The winner's width, colour and style are handed to touching cells. Internal
+/// shared edges paint one half from each cell; on a fully covered outer side,
+/// the edge cell paints the whole border centred on the grid line, and the
+/// table box reserves the matching outside half without painting it.
 struct ResolvedBorders {
     std::vector<EdgeSizes> widths;
     std::vector<EdgeColors> colors;
     std::vector<EdgeStyles> styles;
+    EdgeSizes outer_widths{};
+    std::array<bool, 4> outer_edges_resolved{};
 };
 
-ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
+ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
+                                          const std::vector<PlacedCell>& placed,
                                           const std::vector<std::shared_ptr<LayoutBox>>& row_boxes,
                                           const std::vector<RowGroupSpan>& row_groups,
                                           std::size_t row_count,
@@ -267,7 +271,96 @@ ResolvedBorders resolve_collapsed_borders(const std::vector<PlacedCell>& placed,
             for (const auto& [i, side] : members) relax(i, side, winner, winner_color, winning_style);
         }
     }
-    return {used, used_colors, used_styles};
+
+    // A table border participates on each segment of the perimeter. Resolve a
+    // side only when cells cover all of its segments: the table border is a
+    // single box edge, while cells can paint the resolved edge independently
+    // for each segment. An uncovered segment keeps the legacy table edge rather
+    // than leaving a gap where no cell can paint it.
+    auto edge_width = [](const EdgeSizes& edges, int side) {
+        return (side == 0) ? edges.top
+             : (side == 1) ? edges.right
+             : (side == 2) ? edges.bottom
+                           : edges.left;
+    };
+    auto edge_style = [](const EdgeStyles& edges, int side) {
+        return (side == 0) ? edges.top
+             : (side == 1) ? edges.right
+             : (side == 2) ? edges.bottom
+                           : edges.left;
+    };
+    auto touches_perimeter = [&](const PlacedCell& entry, int side, std::size_t segment) {
+        switch (side) {
+            case 0: // top
+                return entry.row == 0 && segment >= entry.col &&
+                       segment < entry.col + entry.colspan;
+            case 1: // right
+                return entry.col + entry.colspan == column_count &&
+                       segment >= entry.row && segment < entry.row + entry.rowspan;
+            case 2: // bottom
+                return entry.row + entry.rowspan == row_count &&
+                       segment >= entry.col && segment < entry.col + entry.colspan;
+            default: // left
+                return entry.col == 0 && segment >= entry.row &&
+                       segment < entry.row + entry.rowspan;
+        }
+    };
+    EdgeSizes outer_widths{};
+    std::array<bool, 4> outer_edges_resolved{};
+    for (int side = 0; side < 4; ++side) {
+        const std::size_t segment_count = (side == 0 || side == 2) ? column_count : row_count;
+        if (segment_count == 0) continue;
+        bool fully_covered = true;
+        for (std::size_t segment = 0; segment < segment_count; ++segment) {
+            bool covered = false;
+            for (const auto& entry : placed) {
+                if (touches_perimeter(entry, side, segment)) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) {
+                fully_covered = false;
+                break;
+            }
+        }
+        if (!fully_covered) continue;
+        outer_edges_resolved[side] = true;
+
+        float max_width = 0.0f;
+        for (std::size_t segment = 0; segment < segment_count; ++segment) {
+            float winner = edge_width(table_style.border_width, side);
+            Color winner_color = table_style.border_color;
+            BorderStyle winning_style = edge_style(table_style.border_style, side);
+            int winning_origin = -1; // the table origin is below the cell origin
+            std::vector<std::pair<std::size_t, int>> members;
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto& entry = placed[i];
+                if (!touches_perimeter(entry, side, segment)) continue;
+                const auto& style = *entry.box->style;
+                const float width = edge_width(style.border_width, side);
+                const BorderStyle candidate_style = edge_style(style.border_style, side);
+                members.emplace_back(i, side);
+                if (candidate_wins(width, candidate_style, 2, winner,
+                                   winning_style, winning_origin)) {
+                    winner = width;
+                    winner_color = style.border_color;
+                    winning_style = candidate_style;
+                    winning_origin = 2;
+                }
+            }
+            max_width = std::max(max_width, winner);
+            for (const auto& [i, member_side] : members) {
+                relax(i, member_side, winner, winner_color, winning_style);
+            }
+        }
+        if (side == 0) outer_widths.top = max_width;
+        else if (side == 1) outer_widths.right = max_width;
+        else if (side == 2) outer_widths.bottom = max_width;
+        else outer_widths.left = max_width;
+    }
+
+    return {used, used_colors, used_styles, outer_widths, outer_edges_resolved};
 }
 
 bool LayoutBox::establishes_bfc() const {
@@ -553,9 +646,19 @@ void LayoutBox::layout_float(float containing_width) {
 
 void LayoutBox::layout_table(float containing_width) {
     const ComputedStyle& s = *style;
-    const float h_pb = horizontal_spacing(*this);
-    const float v_pb = vertical_spacing(*this);
     const bool collapsed = (s.border_collapse == BorderCollapse::Collapse);
+
+    // The outer-edge resolver writes a table-local border override. Clear the
+    // previous pass first so relayout starts from the computed table border.
+    const EdgeSizes previous_table_border = dimensions.border;
+    border_override.reset();
+    border_scale = 1.0f;
+    dimensions.border = s.border_width;
+    shift_position(dimensions.border.left - previous_table_border.left,
+                   dimensions.border.top - previous_table_border.top);
+    float h_pb = horizontal_spacing(*this);
+    float v_pb = vertical_spacing(*this);
+
     // A collapsed table has no spacing at all: its cells share borders.
     const float spacing_x = collapsed ? 0.0f : s.border_spacing_x;
     const float spacing_y = collapsed ? 0.0f : s.border_spacing_y;
@@ -715,15 +818,48 @@ void LayoutBox::layout_table(float containing_width) {
     if (column_count == 0) column_count = 1;
 
     // Collapsed tables: resolve the shared edges first (widest wins), handing
-    // the winner to every cell on the edge, then each cell paints half.
+    // the winner to each touching cell. Internal borders paint as two halves;
+    // on a covered table perimeter the edge cell paints the whole centred edge.
+    ResolvedBorders resolved;
     if (collapsed) {
-        const ResolvedBorders resolved =
-            resolve_collapsed_borders(placed, row_boxes, row_groups, row_count, column_count);
+        resolved = resolve_collapsed_borders(s, placed, row_boxes, row_groups, row_count, column_count);
         for (std::size_t i = 0; i < placed.size(); ++i) {
             placed[i].box->border_override = resolved.widths[i];
             placed[i].box->border_paint_override = LayoutBox::BorderPaintOverride{
                 resolved.colors[i], resolved.styles[i]};
         }
+
+        EdgeSizes table_border = s.border_width;
+        EdgeStyles table_border_styles = s.border_style;
+        const auto reserve_outer_half = [&](int side, float width) {
+            const float half = scaled_border(width, 0.5f);
+            if (side == 0) { table_border.top = half; table_border_styles.top = BorderStyle::None; }
+            else if (side == 1) { table_border.right = half; table_border_styles.right = BorderStyle::None; }
+            else if (side == 2) { table_border.bottom = half; table_border_styles.bottom = BorderStyle::None; }
+            else { table_border.left = half; table_border_styles.left = BorderStyle::None; }
+        };
+        bool has_resolved_outer_edge = false;
+        for (int side = 0; side < 4; ++side) {
+            if (!resolved.outer_edges_resolved[side]) continue;
+            const float width = side == 0 ? resolved.outer_widths.top
+                              : side == 1 ? resolved.outer_widths.right
+                              : side == 2 ? resolved.outer_widths.bottom
+                                          : resolved.outer_widths.left;
+            reserve_outer_half(side, width);
+            has_resolved_outer_edge = true;
+        }
+        if (has_resolved_outer_edge) {
+            const EdgeSizes old_border = dimensions.border;
+            border_override = table_border;
+            border_paint_override = LayoutBox::BorderPaintOverride{
+                EdgeColors(s.border_color), table_border_styles};
+            dimensions.border = table_border;
+            shift_position(dimensions.border.left - old_border.left,
+                           dimensions.border.top - old_border.top);
+            h_pb = horizontal_spacing(*this);
+            v_pb = vertical_spacing(*this);
+        }
+
         const auto prepare_container_border = [](const std::shared_ptr<LayoutBox>& box) {
             if (!box) return;
             box->border_override = box->style->border_width;
@@ -1017,6 +1153,29 @@ void LayoutBox::layout_table(float containing_width) {
         }
         const float current = cell->dimensions.margin_box().height;
         if (spanned > current) cell->dimensions.content.height += spanned - current;
+    }
+
+    // Internal cell borders use half of the resolved width on each adjacent
+    // cell. A perimeter edge has only one cell, so let it paint the full
+    // winning width around the grid line; the table box reserves its outside
+    // half above without painting a second copy.
+    if (collapsed) {
+        for (std::size_t i = 0; i < placed.size(); ++i) {
+            const auto& entry = placed[i];
+            auto& border = entry.box->dimensions.border;
+            if (resolved.outer_edges_resolved[0] && entry.row == 0) {
+                border.top = resolved.widths[i].top;
+            }
+            if (resolved.outer_edges_resolved[1] && entry.col + entry.colspan == column_count) {
+                border.right = resolved.widths[i].right;
+            }
+            if (resolved.outer_edges_resolved[2] && entry.row + entry.rowspan == row_count) {
+                border.bottom = resolved.widths[i].bottom;
+            }
+            if (resolved.outer_edges_resolved[3] && entry.col == 0) {
+                border.left = resolved.widths[i].left;
+            }
+        }
     }
 
     // Row and row-group boxes cover the grid, but not the outside border

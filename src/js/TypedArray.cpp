@@ -611,6 +611,59 @@ ElementType current_element_type(ElementType self) {
     return self;
 }
 
+/// The element type a `%TypedArray%.from` or `.of` call builds, taken from the
+/// `this` it was called with. §23.2.2.1 step 1 is `If IsConstructor(this) is
+/// false, throw a TypeError exception`, and then §23.2.1.3's
+/// TypedArrayCreateFromConstructor reads `this.@@typedarray-kind` to find which
+/// view to make: `Int8Array.from` and `class Sub extends Uint8Array {}.from`
+/// are the same function object (both reach `%TypedArray%.from`), so the
+/// receiver, not the function, is what says `Int8Array` or `Uint8Array`.
+///
+/// Where there is no receiver — `var from = Uint8Array.from; from([])` — the
+/// standard's IsConstructor check fails and the TypeError is the answer, not a
+/// guess at Int8Array.
+ElementType element_type_of_receiver(const char* what) {
+    // `is_object_like`, not `is_object`: the receiver is a *function*, and
+    // `is_object()` is true only for JsType::Object, so this read every
+    // typed-array constructor as "not a constructor" the first time it was
+    // written.
+    const JsValue& self = JsValue::current_this();
+    if (!self.is_object_like() ||
+        self.get_property("@@typedarray-kind").type != JsType::Number)
+        js_throw_type_error(std::string(what) +
+                            " called on a value that is not a typed array constructor");
+    const JsValue marker = self.get_property("@@typedarray-kind");
+    const int kind = static_cast<int>(marker.number_val);
+    if (kind < 0 || kind >= kElementTypeCount)
+        js_throw_type_error(std::string(what) +
+                            " called on a value that is not a typed array constructor");
+    return static_cast<ElementType>(kind);
+}
+
+/// Whether the receiver names an element type at all: nine constructors and
+/// every subclass of one do, `%TypedArray%` itself does not. §23.2.1.3 makes
+/// that absence a TypeError, but only when the result is finally made; see the
+/// order in typed_array_from_impl.
+bool receiver_has_element_kind(const JsValue& receiver) {
+    if (!receiver.is_object_like()) return false;
+    const JsValue marker = receiver.get_property("@@typedarray-kind");
+    if (marker.type != JsType::Number) return false;
+    const int kind = static_cast<int>(marker.number_val);
+    return kind >= 0 && kind < kElementTypeCount;
+}
+
+/// The prototype the result of `from`/`of` gets. §23.2.1.3 step 6 sets
+/// `%TypedArray%`'s intrinsic for the element type when the constructor is one
+/// of the nine, and the subclass's own prototype otherwise — which is exactly
+/// what `this.prototype` already holds, since every constructor and subclass
+/// carries its own. A receiver whose `prototype` is not an object is the
+/// standard's step 4 TypeError.
+JsObject* result_prototype_of_receiver(ElementType type) {
+    const JsValue proto = JsValue::current_this().get_property("prototype");
+    if (proto.is_object()) return proto.object_val.get();
+    return realm().protos[static_cast<int>(type)];
+}
+
 /// §10.2.1.1 / §23.2.5.1 and the rest: a built-in constructor is not callable,
 /// only constructible. `Map()` and `new Uint8Array(4)` without its `new` were
 /// both ordinary calls here, which made them make an object out of nothing --
@@ -1232,6 +1285,141 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
 }
 
 // ---------------------------------------------------------------------------
+// %TypedArray%.from and %TypedArray%.of
+// ---------------------------------------------------------------------------
+
+/// §23.2.1.2 /* TypedArrayCreateFromConstructor */:
+///
+///   1. If IsConstructor(constructor) is false, throw a TypeError.
+///   3. Let kind be ? Get(constructor, "[[TypedArrayName]]").
+///   4. If kind is undefined, throw a TypeError.
+///   5. Let proto be ? Get(constructor, "prototype").
+///   6. If Type(proto) is not Object, throw a TypeError.
+///   7. Let newTypedArray be ? TypedArrayCreate(newTarget, « length »).
+///   8. ...
+///
+/// The engine keeps `[[TypedArrayName]]` as `@@typedarray-kind`, a number, so
+/// `element_type_of_receiver` is steps 1, 3 and 4 and `result_prototype_of_
+/// receiver` is steps 5 and 6. Steps 7 to 9 make the view; the caller has
+/// already worked out its length and elements, which on this engine is the same
+/// three steps with the length known.
+JsValue typed_array_from_result(ElementType type, JsObject* proto,
+                                const std::vector<double>& values) {
+    auto data = std::make_shared<TypedArrayData>();
+    const std::size_t size = static_cast<std::size_t>(element_size(type));
+    data->buffer = make_fixed_buffer(values.size() * size);
+    data->length = values.size();
+    data->type = type;
+    for (std::size_t i = 0; i < values.size(); ++i)
+        store_element(elements_of(*data) + i * size, type, values[i]);
+    return make_view_object(std::move(data), proto);
+}
+
+/// §23.2.2.1 %TypedArray%.from(source, mapfn, thisArg).
+///
+/// The order here is the order a failing test can see: read `Symbol.iterator`
+/// once, and if it is callable iterate; otherwise read `length` once and index.
+/// Each of those reads can throw, and the throw is the caller's own — the six
+/// `built-ins/TypedArray/from/*-error.js` cases hand `from` an iterator whose
+/// `next` throws and expect *that* error out, not a TypeError of the engine's
+/// making.
+JsValue typed_array_from_impl(Args args) {
+    const JsValue& source = js_arg(args, 0);
+    const bool map = args.size() > 1 && !args[1].is_undefined();
+    const JsValue mapper = map ? args[1] : JsValue::make_undefined();
+    if (map && !mapper.is_function())
+        js_throw_type_error("TypedArray.from: mapfn is not callable");
+    const JsValue this_arg = args.size() > 2 ? args[2] : JsValue::make_undefined();
+
+    // Step 6/7, then step 8: collect, *then* convert, *then* construct. The
+    // three are separate passes on purpose, and the split is observable in both
+    // directions.
+    //
+    // Collect first, and this is the whole point of the pass. §23.2.2.1 step
+    // 6a is `Let values be ? IteratorToList(...)` — every element is taken
+    // *before* step 6b fixes `len` and step 6e starts converting. So an
+    // element's `valueOf` that shrinks the source array cannot shorten the
+    // result: `built-ins/TypedArray/from/iterated-array-changed-by-tonumber.js`
+    // does exactly that and asserts `ta[2] === 2`, and its own comment says why
+    // ("Removes all array elements. Caller must have saved all elements").
+    //
+    // **Node v22.22.3 gets this case wrong, and it is worth writing down.**
+    // Node returns `ta[2] === 0` where the spec and the test say 2, because its
+    // `from` reads elements lazily as it converts instead of collecting first.
+    // Its own array iterator, driven by hand, collects 2 correctly -- so the
+    // two halves of Node disagree, and the test262 case is the half that
+    // matches the standard. This engine's answer here must therefore NOT be
+    // checked against Node; the test262 case is the oracle. Do not "fix" this
+    // to match Node.
+    //
+    // Convert second: `ToNumber` and the mapper run over the collected list, and
+    // a throw from either is the caller's own -- the six `*-error.js` cases.
+    std::vector<JsValue> collected;
+    const JsValue iterator_method = source.get_property("@@iterator");
+    if (iterator_method.is_function() && !iterator_method.is_undefined()) {
+        js_iterate(source, [&](const JsValue& value) {
+            collected.push_back(value);
+            return true;
+        });
+    } else {
+        const double count =
+            to_integer_or_infinity(js_to_number(source.get_property("length")));
+        for (double i = 0; i < count; ++i)
+            collected.push_back(source.get_property(js_number_to_string(i)));
+    }
+
+    std::vector<double> values;
+    values.reserve(collected.size());
+    for (std::size_t i = 0; i < collected.size(); ++i) {
+        JsValue element = collected[i];
+        if (map)
+            element = js_call(mapper, this_arg,
+                              {element, JsValue::make_number(static_cast<double>(i))});
+        values.push_back(js_to_number(element));
+    }
+    // Only now, with the source read, is the result constructed. §23.2.2.1's
+    // order is step 6 `IterableToList` and step 7 `LengthOfArrayLike` *before*
+    // step 8 `TypedArrayCreateFromConstructor`, and the order is observable:
+    // `%TypedArray%.from(throwingIterable)` must let the iterable's own error
+    // out (six test262 cases turn on exactly this), and only an iterable that
+    // read cleanly reaches the abstract-class refusal. Node agrees:
+    //
+    //   TypedArray.from({ [Symbol.iterator]() { next() { throw new Error('x') } } })
+    //     // Error: x
+    //   TypedArray.from([])
+    //     // TypeError: Abstract class TypedArray not directly constructable
+    //
+    // `element_type_of_receiver` still refuses a receiver that is not a typed
+    // array constructor at all, which is §23.2.2.1 step 2's IsConstructor check
+    // for everything except `%TypedArray%` itself — that one is a constructor,
+    // so the refusal that fits it is its own, raised by constructing it.
+    // `%TypedArray%` itself has no `@@typedarray-kind`, and it is constructible
+    // (as a function) only to refuse: `new TypedArray(0)` is §23.2.1.1's
+    // TypeError from its own body. Constructing it here is how the standard's
+    // step 8 reaches that refusal, and it keeps the message the engine already
+    // gives for `new Object.getPrototypeOf(Uint8Array)`.
+    if (!receiver_has_element_kind(JsValue::current_this())) {
+        (void)js_construct(JsValue::current_this(),
+                           {JsValue::make_number(static_cast<double>(values.size()))});
+    }
+    const ElementType type = element_type_of_receiver("TypedArray.from");
+    JsObject* proto = result_prototype_of_receiver(type);
+    return typed_array_from_result(type, proto, values);
+}
+
+/// §23.2.2.2 %TypedArray%.of(...items). No source object and no iterator: the
+/// arguments are the elements, and each one is converted with ToNumber in
+/// order.
+JsValue typed_array_of_impl(Args args) {
+    const ElementType type = element_type_of_receiver("TypedArray.of");
+    JsObject* proto = result_prototype_of_receiver(type);
+    std::vector<double> values;
+    values.reserve(args.size());
+    for (const JsValue& argument : args) values.push_back(js_to_number(argument));
+    return typed_array_from_result(type, proto, values);
+}
+
+// ---------------------------------------------------------------------------
 // %TypedArray%
 // ---------------------------------------------------------------------------
 
@@ -1254,6 +1442,47 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     constructor.set_property("@@typedarray-base", JsValue::make_boolean(true));
     constructor.define_property("prototype", proto_value, 0);
     js_define_hidden(proto, "constructor", constructor);
+
+    // §23.2.2.3 get %TypedArray%[@@species]: "Return the this value." It is
+    // the same one-line accessor Array, Map, Set, Promise and RegExp carry, and
+    // it belongs on %TypedArray% because that is where SpeciesConstructor
+    // looks when it is given the shared constructor itself. Without it a view's
+    // `constructor[Symbol.species]` is undefined, so a subclass that names no
+    // species and a built-in view both fall out of SpeciesConstructor's first
+    // branch and the typed-array methods that make a new view of the receiver's
+    // type read `undefined` where `this` should be. Note what it does *not*
+    // mean here: being inherited by every concrete constructor is the point —
+    // `Int8Array[Symbol.species]` is `Int8Array` through this getter — and the
+    // methods that build a result still take the receiver's own prototype, as
+    // the comment further down says, because `%TypedArray%.prototype.map` has
+    // no species step of its own to make.
+    JsValue species_getter =
+        js_make_native("get [Symbol.species]", 0, [](Args) { return JsValue::current_this(); });
+    // A getter has [[Call]] and not [[Construct]]: without this the species
+    // getter could be `new`-ed, and the standard says it cannot.
+    species_getter.function_cell()->not_constructor = true;
+    constructor.define_accessor(kSymbolSpeciesKey, species_getter,
+                                JsValue::make_undefined(), PropertyMap::Configurable);
+
+    // §23.2.2.1 and §23.2.2.2: `from` and `of` are `%TypedArray%`'s own and
+    // every concrete constructor inherits them, which is what makes
+    // `Int8Array.from === Uint8Array.from` true and `TypedArray.from` exist at
+    // all. Their receiver is the constructor, and the receiver's
+    // `@@typedarray-kind` is what decides the view — see typed_array_from_impl.
+    // `define_property` is the interface that works on a native function with
+    // no heap cell yet: the cell is made at the end of this function, and a
+    // `js_define_hidden` here would write through a null `object_val`.
+    // PropertyMap::Hidden is { writable: true, enumerable: false,
+    // configurable: true }, which is §17's shape for a built-in method.
+    // `js_make_method`, not `js_make_native`: §10.2.4 gives a built-in method
+    // `[[Call]]` and no `[[Construct]]`, so `isConstructor(TypedArray.from)` is
+    // false and `new TypedArray.from([])` is the TypeError test262 asks for. A
+    // bare native is a constructor by default on this engine.
+    constructor.define_property("from",
+                                js_make_method("from", 1, typed_array_from_impl),
+                                PropertyMap::Hidden);
+    constructor.define_property("of", js_make_method("of", 0, typed_array_of_impl),
+                                PropertyMap::Hidden);
 
     // §23.2.3.38 (%TypedArray%.prototype[@@toStringTag], the get accessor):
     // TypedArrayName(this), or undefined for a receiver that is not a view. It
@@ -1612,9 +1841,15 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // The iterating half of the prototype. Every callback takes
     // `(value, index, typedArray)`, and every one that makes a new view makes
     // it of the receiver's own element type and prototype, so a subclass stays
-    // a subclass. There is no `Symbol.species` in the engine yet, so the
-    // receiver stands in for what a species constructor would have returned;
-    // the phase write-up records that rather than pretending otherwise.
+    // a subclass. §23.2.3's iterating methods have no species step: they take
+    // the intrinsic for the element type and set the result's prototype from
+    // the receiver, which is what these do — so `map` and `filter` on a
+    // subclass already returned the subclass before `[@@species]` existed.
+    // (`%TypedArray%` carries `[@@species]` now; see above. Two of these get
+    // the result's prototype wrong on a subclass, both older than this comment
+    // and neither about species: `slice` drops the subclass, and `toSorted`,
+    // `toReversed` and `with` keep it where §23.2.3.30 and its neighbours say
+    // to use `%TypedArray%`'s intrinsic — their own rows.)
     auto receiver_proto = [](const std::shared_ptr<TypedArrayData>& data) -> JsObject* {
         JsObject* self = JsValue::current_this().object_val.get();
         if (self && self->prototype) return self->prototype;
@@ -2289,52 +2524,16 @@ void install_one(JsEnvironment& global, ElementType type) {
         }), 0);
     }
 
-    constructor.define_property("from", js_make_native("from", 1, [type](Args args) {
-
-        const JsValue& source = js_arg(args, 0);
-        std::vector<double> values;
-        if (source.is_array() || source.get_property("@@iterator").is_function()) {
-            const bool map = args.size() > 1 && args[1].is_function();
-            if (map) {
-                JsValue mapper = args[1];
-                js_iterate(source, [&](const JsValue& value) {
-                    values.push_back(js_to_number(js_call(mapper, JsValue::make_undefined(), {value, JsValue::make_number(values.size())})));
-                    return true;
-                });
-            } else {
-                js_iterate(source, [&](const JsValue& value) {
-                    values.push_back(js_to_number(value));
-                    return true;
-                });
-            }
-        } else {
-            const double count = to_integer_or_infinity(js_to_number(source.get_property("length")));
-            const bool map = args.size() > 1 && args[1].is_function();
-            JsValue mapper = map ? args[1] : JsValue::make_undefined();
-            for (double i = 0; i < count; ++i) {
-                JsValue value = source.get_property(js_number_to_string(i));
-                if (map) value = js_call(mapper, JsValue::make_undefined(), {value, JsValue::make_number(i)});
-                values.push_back(js_to_number(value));
-            }
-        }
-        auto data = std::make_shared<TypedArrayData>();
-        data->buffer = make_fixed_buffer(values.size() * static_cast<std::size_t>(element_size(type)));
-        data->length = values.size();
-        data->type = type;
-        for (std::size_t i = 0; i < values.size(); ++i)
-            store_element(elements_of(*data) + i * element_size(type), type, values[i]);
-        return make_view_object(std::move(data), realm().protos[static_cast<int>(type)]);
-    }), 0);
-
-    constructor.define_property("of", js_make_native("of", 0, [type](Args args) {
-        auto data = std::make_shared<TypedArrayData>();
-        data->buffer = make_fixed_buffer(args.size() * static_cast<std::size_t>(element_size(type)));
-        data->length = args.size();
-        data->type = type;
-        for (std::size_t i = 0; i < args.size(); ++i)
-            store_element(elements_of(*data) + i * element_size(type), type, js_to_number(args[i]));
-        return make_view_object(std::move(data), realm().protos[static_cast<int>(type)]);
-    }), 0);
+    // `from` and `of` are not this constructor's own. §23.2.2.1 and §23.2.2.2
+    // put both on `%TypedArray%`, which every concrete constructor inherits, so
+    // `Int8Array.from === Uint8Array.from` and neither is an own property of
+    // either one -- Node reports `Int8Array`'s own keys as
+    // `length,name,prototype,BYTES_PER_ELEMENT` and nothing else. The two
+    // functions below used to be made here, per constructor, and that is why
+    // `TypedArray.from` (the abstract class the test262 harness reaches through
+    // `Object.getPrototypeOf(Int8Array)`) was `undefined`. They are built once
+    // in install_typed_array_prototype, keyed on the three concrete
+    // constructors that need a type of their own -- see typed_array_from_impl.
 
     global.define(name, std::move(constructor));
 }

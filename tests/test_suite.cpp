@@ -11331,8 +11331,11 @@ TEST(computed_style_answers_for_every_property) {
         "     top: calc(100vh - 1px) }"
         "#e { color: #11223380; border: 2.9px solid; border-left-width: 0.2px; outline: 1px solid; outline-width: 3.7px;"
         "     font-size: calc(1em + 4px) }"
+        "#k { column-rule-width: 7px } #l { column-rule-style: solid; column-rule-width: 7.4px }"
+        "#m { column-rule-style: none; column-rule-width: 0.4px }"
         "</style></head><body><div id=a><span id=a1>x</span></div><div id=b><span id=b1 style='font-size: 30px'>y</span></div>"
-        "<div id=c>z</div><textarea id=t></textarea><div id=e>e</div></body></html>");
+        "<div id=c>z</div><textarea id=t></textarea><div id=e>e</div>"
+        "<div id=k></div><div id=l></div><div id=m></div></body></html>");
     js.notify_document_loaded();
     auto cs = [&](const char* id, const char* property) {
         return js.eval(std::string("getComputedStyle(document.getElementById('") + id + "')).getPropertyValue('" +
@@ -11349,12 +11352,22 @@ TEST(computed_style_answers_for_every_property) {
     assert(cs("a", "line-height") == "40px" && cs("a1", "line-height") == "40px");
     assert(cs("b", "line-height") == "15px" && cs("b1", "line-height") == "45px");
 
-    // A border or an outline that is drawn is a whole number of pixels wide
-    // and not less than one; one that is not drawn is 0px wide, whatever
-    // its width was declared to be (jsdom: 3px for an outline nobody drew).
+    // A border that is drawn is a whole number of pixels wide and not less
+    // than one; one that is not drawn is 0px wide, whatever its width was
+    // declared to be. An outline's width is the same whole number of pixels,
+    // but a style nobody drew does not zero it: `outline-width: 3.7px` with
+    // `outline-style: none` reads `3px` (Phase 781; jsdom 31 and Chromium 158
+    // both answer `3px` for `#b`, and `0px` for a border nobody drew).
     assert(cs("a", "border-top-width") == "1px");
     assert(cs("e", "border-top-width") == "2px" && cs("e", "border-left-width") == "1px");
-    assert(cs("e", "outline-width") == "3px" && cs("a", "outline-width") == "2px" && cs("b", "outline-width") == "0px");
+    assert(cs("e", "outline-width") == "3px" && cs("a", "outline-width") == "2px" && cs("b", "outline-width") == "3px");
+    // A column rule's width is kept the way an outline's is: `7px` with no
+    // `column-rule-style` at all reads `7px`, `7.4px` beside a style of `solid`
+    // reads `7px`, and `0.4px` beside a style of `none` reads `1px` (Phase 790;
+    // jsdom 31 and Chromium 158 answer the same three, and `0px` for a border
+    // nobody drew). `tests/suites/790-…cpp` holds the whole measured table.
+    assert(cs("k", "column-rule-width") == "7px" && cs("l", "column-rule-width") == "7px");
+    assert(cs("m", "column-rule-width") == "1px");
 
     // Shorthands are given whole, the way browsers write them (jsdom leaves
     // the `none` and the `solid` out, and has `currentcolor none` for a
@@ -16109,8 +16122,8 @@ TEST(table_border_collapse_and_spacing) {
     assert(std::abs(sa->dimensions.border.left - 4.0f) < 0.01f);
     assert(std::abs(sb->dimensions.border.left - 4.0f) < 0.01f);
 
-    // Collapsed: neighbours share the border, so each cell only paints half.
-    // The visual line between A and B is still 4px (2 + 2), not 8px.
+    // Collapsed: internal neighbours share the border, so each cell paints
+    // half. At the table perimeter the lone cell paints the full centred edge.
     auto collapsed_root = build_doc(
         "<table id='ct' style='width: 200px; border-collapse: collapse'>"
         "  <tr><td id='ca' style='border: 4px solid #000'>A</td>"
@@ -16120,9 +16133,11 @@ TEST(table_border_collapse_and_spacing) {
     auto cb = find_box_by_id(collapsed_root, "cb");
     auto ct = find_box_by_id(collapsed_root, "ct");
     assert(ca && cb && ct);
-    assert(std::abs(ca->dimensions.border.left - 2.0f) < 0.01f);
+    assert(std::abs(ca->dimensions.border.left - 4.0f) < 0.01f);
     assert(std::abs(cb->dimensions.border.left - 2.0f) < 0.01f);
-    // The shared edge is the sum of the two halves.
+    assert(std::abs(ca->dimensions.border.right - 2.0f) < 0.01f);
+    assert(std::abs(cb->dimensions.border.right - 4.0f) < 0.01f);
+    // The internal shared edge remains the sum of its two halves.
     const float shared = ca->dimensions.border.right + cb->dimensions.border.left;
     assert(std::abs(shared - 4.0f) < 0.01f);
 
@@ -22806,13 +22821,9 @@ TEST(import_calls_parse_and_reject_without_a_loader) {
     //
     // ECMA-262 §13.3.12 (Import Calls) makes it an expression, and the checks
     // below separate the three things that are easy to run together: what the
-    // grammar allows, what happens to the argument, and what the missing
-    // module loader answers. Every expected answer is Node v22.22.3's.
-    auto doc = std::make_shared<Document>();
-    doc->set_url("https://example.test/app/page.html");
-    JsInterpreter js(doc);
-    js.load_page("<!DOCTYPE html><body></body>");
-    js.notify_document_loaded();
+    // grammar allows, what happens to the argument, and what a bare engine
+    // without a Document/Worker module loader answers vs a Document-backed one.
+    JsInterpreter js(nullptr);
 
     js.eval(R"JS(
         var failures = [];
@@ -22858,7 +22869,7 @@ TEST(import_calls_parse_and_reject_without_a_loader) {
         report('no argument is still a rejection, not a throw', typeof import(undefined), 'object');
         report('null is a specifier too', typeof import(null), 'object');
 
-        // ---- the loader this engine does not have -------------------------
+        // ---- bare interpreter without a host module loader --------------
         // The call answers a promise that is already rejected with a
         // TypeError, and the message names what was asked for. The handler
         // runs as a microtask, so what it sees is read in the second block
@@ -32721,7 +32732,23 @@ TEST(automatic_gc_reclaims_churn_without_calling_gc) {
         // Automatic GC must have fired multiple times and kept the live heap
         // bounded far below the 60,000+ objects allocated in the loop.
         assert(auto_after_interp > auto_before);
-        assert(alive_without_manual_gc < base_alive + 2 * Heap::kDefaultAutoGcMinThreshold);
+        // The bound is the alive the heap sizes a threshold at, not the floor
+        // alone: a collection sizes the next threshold at max(min_threshold,
+        // the alive it saw) (Heap.cpp, reset_auto_gc_after_collect_locked), so
+        // when the suites before this one leave more than min_threshold
+        // standing on the main agent -- every TestPage and every worker leaves
+        // some, and the count grows with the suite files -- one generation
+        // between two collections is that alive, and the fixed
+        // base + 2 * min_threshold this used to assert was a generation the
+        // heap could not have kept, however well it collected. The bound is
+        // base + twice the larger of the floor and the standing cells: the old
+        // number while standing cells stay under min_threshold, base + 2 *
+        // base once they pass it. What the assertion says is what it always
+        // said: the live heap does not grow with the 40000 iterations -- only
+        // the standing cells and one generation.
+        const size_t auto_gc_generation =
+            std::max(static_cast<size_t>(Heap::kDefaultAutoGcMinThreshold), base_alive);
+        assert(alive_without_manual_gc < base_alive + 2 * auto_gc_generation);
 
         // Bytecode VM safe point: allocate >10,000 objects in a VM loop without
         // calling gc() and verify automatic collection fires there as well.

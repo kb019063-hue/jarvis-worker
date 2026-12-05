@@ -115,10 +115,37 @@ independent Grek-only features and three musical-mark named/installed
 contracts distinguish correct script selection from mere cmap coverage.
 Focused **7065 normal/sanitizer checks** and configured CLI **20/194 → 194/194**
 pass, including 17 adjacent non-Greek controls.
-The old block approximations (including Coptic false positives) and full
-Script/ScriptExtensions itemization remain open. See
+The core-block approximations and full Script/ScriptExtensions itemization
+remained open after Phase 768; Phase 777 below resolves the Coptic part. See
 [phase](../phases/768-greek-out-of-block-itemization.md) and
 [finding](../findings/768-greek-script-stopped-at-block-boundaries.md).
+
+**Phase 777 (finding 777)** gives all **137** Unicode 17 Script=Coptic scalars
+an internal `copt` identity in the existing generic OpenType path. It removes
+the 14 Coptic false positives left in the Greek block by Phase 768, while
+retaining Inherited behavior, Greek's actual repertoire and matching policy.
+Independent fontTools/HarfBuzz script-only features and all three Coptic-mark
+named/installed cases improve configured CLI **9/153 → 153/153**, with Greek,
+Latin and neighbor controls. Focused **5589 normal/sanitizer checks**, full
+**788-suite** regressions, strict **118-page** pixel comparison and fuzzing
+pass. The remaining 36 old Greek-block false positives
+and general Script/ScriptExtensions remained open at that phase; Phase 788
+below resolves the 36 core false positives. See
+[phase](../phases/777-coptic-script-itemization.md) and
+[finding](../findings/777-coptic-was-greek-or-latin.md).
+
+**Phase 788 (finding 788)** replaces the two Greek core-block approximations
+with exact Unicode 17 Script=Greek ranges, removing the remaining **36**
+non-Greek/non-Coptic false positives (4 Common + 32 unassigned). All **518**
+Greek characters, Coptic identity and existing Inherited/Common resolution
+are preserved. Node/fontTools/HarfBuzz independently specify **672** contracts,
+including every negative in four contexts. Baseline CLI **564/672**, focused
+baseline check **18880** fails at U+0374; corrected **24262 normal + 24262
+canonical ASan/UBSan checks** and CLI **672/672** pass. All **796** engine
+suites, earlier font CLI controls, strict **119-page** pixel comparison and
+fuzzing pass. General Script/ScriptExtensions and wider fallback remain open. See
+[phase](../phases/788-greek-core-script-identity.md) and
+[finding](../findings/788-greek-block-holes-selected-greek-features.md).
 
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over

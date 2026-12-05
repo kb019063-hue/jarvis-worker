@@ -625,6 +625,120 @@ std::span<uint16_t> cdf_row(std::array<uint16_t, N>& table, std::size_t row,
     return {table.data() + row * row_width, row_width};
 }
 
+// --- Palette (spec 10:1755-1920) ---
+
+// Default_Palette_Y_Mode_Cdf[7][3][3]: has_palette_y, bsizeCtx x ctx, 2-ary
+// cdf row plus counter.
+constexpr uint16_t kDefaultPalYModeCdf[7][3][3] = {
+    {{31676, 32768, 0}, {3419, 32768, 0}, {1261, 32768, 0}},
+    {{31912, 32768, 0}, {2859, 32768, 0}, {980, 32768, 0}},
+    {{31823, 32768, 0}, {3400, 32768, 0}, {781, 32768, 0}},
+    {{32030, 32768, 0}, {3561, 32768, 0}, {904, 32768, 0}},
+    {{32309, 32768, 0}, {7337, 32768, 0}, {1462, 32768, 0}},
+    {{32265, 32768, 0}, {4015, 32768, 0}, {1521, 32768, 0}},
+    {{32450, 32768, 0}, {7946, 32768, 0}, {129, 32768, 0}},
+};
+
+// Default_Palette_Uv_Mode_Cdf[2][3]: has_palette_uv, ctx = (PaletteSizeY > 0).
+constexpr uint16_t kDefaultPalUvModeCdf[2][3] = {
+    {32461, 32768, 0},
+    {21488, 32768, 0},
+};
+
+// Default_Palette_Y_Size_Cdf[7][8]: palette size minus 2 (alphabet 2..8).
+constexpr uint16_t kDefaultPalYSizeCdf[7][8] = {
+    {7952, 13000, 18149, 21478, 25527, 29241, 32768, 0},
+    {7139, 11421, 16195, 19544, 23666, 28073, 32768, 0},
+    {7788, 12741, 17325, 20500, 24315, 28530, 32768, 0},
+    {8271, 14064, 18246, 21564, 25071, 28533, 32768, 0},
+    {12725, 19180, 21863, 24839, 27535, 30120, 32768, 0},
+    {9711, 14888, 16923, 21052, 25661, 27875, 32768, 0},
+    {14940, 20797, 21678, 24186, 27033, 28999, 32768, 0},
+};
+
+// Default_Palette_Uv_Size_Cdf[7][8].
+constexpr uint16_t kDefaultPalUvSizeCdf[7][8] = {
+    {8713, 19979, 27128, 29609, 31331, 32272, 32768, 0},
+    {5839, 15573, 23581, 26947, 29848, 31700, 32768, 0},
+    {4426, 11260, 17999, 21483, 25863, 29430, 32768, 0},
+    {3228, 9464, 14993, 18089, 22523, 27420, 32768, 0},
+    {3768, 8886, 13091, 17852, 22495, 27207, 32768, 0},
+    {2464, 8451, 12861, 21632, 25525, 28555, 32768, 0},
+    {1269, 5435, 10433, 18963, 21700, 25865, 32768, 0},
+};
+
+// Default_Palette_Y_Color_Cdf[7][5]: color-index map symbol, ragged rows of
+// (palette size + 1) entries including the trailing adaptation counter.
+// Row offset table: kPalColorRowOffset[sizeMinus2 * 5 + colorCtx].
+constexpr uint32_t kPalColorRowOffset[36] = {
+    0, 3, 6, 9, 12, 15, 19, 23,
+    27, 31, 35, 40, 45, 50, 55, 60,
+    66, 72, 78, 84, 90, 97, 104, 111,
+    118, 125, 133, 141, 149, 157, 165, 174,
+    183, 192, 201,
+    201,
+};
+constexpr uint16_t kDefaultPalYColorCdf[210] = {
+    28710, 32768, 0, 16384, 32768, 0, 10553, 32768,
+    0, 27036, 32768, 0, 31603, 32768, 0, 27877,
+    30490, 32768, 0, 11532, 25697, 32768, 0, 6544,
+    30234, 32768, 0, 23018, 28072, 32768, 0, 31915,
+    32385, 32768, 0, 25572, 28046, 30045, 32768, 0,
+    9478, 21590, 27256, 32768, 0, 7248, 26837, 29824,
+    32768, 0, 19167, 24486, 28349, 32768, 0, 31400,
+    31825, 32250, 32768, 0, 24779, 26955, 28576, 30282,
+    32768, 0, 8669, 20364, 24073, 28093, 32768, 0,
+    4255, 27565, 29377, 31067, 32768, 0, 19864, 23674,
+    26716, 29530, 32768, 0, 31646, 31893, 32147, 32426,
+    32768, 0, 23132, 25407, 26970, 28435, 30073, 32768,
+    0, 7443, 17242, 20717, 24762, 27982, 32768, 0,
+    6300, 24862, 26944, 28784, 30671, 32768, 0, 18916,
+    22895, 25267, 27435, 29652, 32768, 0, 31270, 31550,
+    31808, 32059, 32353, 32768, 0, 23105, 25199, 26464,
+    27684, 28931, 30318, 32768, 0, 6950, 15447, 18952,
+    22681, 25567, 28563, 32768, 0, 7560, 23474, 25490,
+    27203, 28921, 30708, 32768, 0, 18544, 22373, 24457,
+    26195, 28119, 30045, 32768, 0, 31198, 31451, 31670,
+    31882, 32123, 32391, 32768, 0, 21689, 23883, 25163,
+    26352, 27506, 28827, 30195, 32768, 0, 6892, 15385,
+    17840, 21606, 24287, 26753, 29204, 32768, 0, 5651,
+    23182, 25042, 26518, 27982, 29392, 30900, 32768, 0,
+    19349, 22578, 24418, 25994, 27524, 29031, 30448, 32768,
+    0, 31028, 31270, 31504, 31705, 31927, 32153, 32392,
+    32768, 0,
+};
+
+// Default_Palette_Uv_Color_Cdf[7][5], same ragged layout.
+constexpr uint16_t kDefaultPalUvColorCdf[210] = {
+    29089, 32768, 0, 16384, 32768, 0, 8713, 32768,
+    0, 29257, 32768, 0, 31610, 32768, 0, 25257,
+    29145, 32768, 0, 12287, 27293, 32768, 0, 7033,
+    27960, 32768, 0, 20145, 25405, 32768, 0, 30608,
+    31639, 32768, 0, 24210, 27175, 29903, 32768, 0,
+    9888, 22386, 27214, 32768, 0, 5901, 26053, 29293,
+    32768, 0, 18318, 22152, 28333, 32768, 0, 30459,
+    31136, 31926, 32768, 0, 22980, 25479, 27781, 29986,
+    32768, 0, 8413, 21408, 24859, 28874, 32768, 0,
+    2257, 29449, 30594, 31598, 32768, 0, 19189, 21202,
+    25915, 28620, 32768, 0, 31844, 32044, 32281, 32518,
+    32768, 0, 22217, 24567, 26637, 28683, 30548, 32768,
+    0, 7307, 16406, 19636, 24632, 28424, 32768, 0,
+    4441, 25064, 26879, 28942, 30919, 32768, 0, 17210,
+    20528, 23319, 26750, 29582, 32768, 0, 30674, 30953,
+    31396, 31735, 32207, 32768, 0, 21239, 23168, 25044,
+    26962, 28705, 30506, 32768, 0, 6545, 15012, 18004,
+    21817, 25503, 28701, 32768, 0, 3448, 26295, 27437,
+    28704, 30126, 31442, 32768, 0, 15889, 18323, 21704,
+    24698, 26976, 29690, 32768, 0, 30988, 31204, 31479,
+    31734, 31983, 32325, 32768, 0, 21442, 23288, 24758,
+    26246, 27649, 28980, 30563, 32768, 0, 5863, 14933,
+    17552, 20668, 23683, 26411, 29273, 32768, 0, 3415,
+    25810, 26877, 27990, 29223, 30394, 31618, 32768, 0,
+    17965, 20084, 22232, 23974, 26274, 28402, 30390, 32768,
+    0, 31190, 31329, 31516, 31679, 31825, 32026, 32322,
+    32768, 0,
+};
+
 } // namespace
 
 bool Av1CdfContext::intra_mode_context(unsigned mode, unsigned& context) {
@@ -720,6 +834,13 @@ Av1CdfContext Av1CdfContext::from_defaults() {
     copy_table(kDefaultCoeffBase4x4Luma, out.coeff_base_4x4_luma_);
     copy_table(kDefaultCoeffBr4x4Luma, out.coeff_br_4x4_luma_);
     copy_table(kDefaultDcSignLuma, out.dc_sign_luma_);
+
+    copy_table(kDefaultPalYModeCdf, out.pal_y_mode_);
+    copy_table(kDefaultPalUvModeCdf, out.pal_uv_mode_);
+    copy_table(kDefaultPalYSizeCdf, out.pal_y_size_);
+    copy_table(kDefaultPalUvSizeCdf, out.pal_uv_size_);
+    copy_table(kDefaultPalYColorCdf, out.pal_y_color_);
+    copy_table(kDefaultPalUvColorCdf, out.pal_uv_color_);
 
     return out;
 }
@@ -859,6 +980,59 @@ std::span<uint16_t> Av1CdfContext::coeff_br_4x4_luma(unsigned context) {
 
 std::span<uint16_t> Av1CdfContext::dc_sign_luma(unsigned context) {
     return cdf_row(dc_sign_luma_, context, 3, 3);
+}
+
+
+std::span<uint16_t> Av1CdfContext::pal_y_mode(unsigned bsize_ctx, unsigned context) {
+    if (bsize_ctx >= 7 || context >= 3) return {};
+    return cdf_row(pal_y_mode_, bsize_ctx * 3 + context, 21, 3);
+}
+
+std::span<uint16_t> Av1CdfContext::pal_uv_mode(unsigned context) {
+    if (context >= 2) return {};
+    return cdf_row(pal_uv_mode_, context, 2, 3);
+}
+
+std::span<uint16_t> Av1CdfContext::pal_y_size(unsigned bsize_ctx) {
+    if (bsize_ctx >= 7) return {};
+    return cdf_row(pal_y_size_, bsize_ctx, 7, 8);
+}
+
+std::span<uint16_t> Av1CdfContext::pal_uv_size(unsigned bsize_ctx) {
+    if (bsize_ctx >= 7) return {};
+    return cdf_row(pal_uv_size_, bsize_ctx, 7, 8);
+}
+
+std::span<uint16_t> Av1CdfContext::pal_y_color(unsigned size_minus_2, unsigned color_context) {
+    if (size_minus_2 >= 7 || color_context >= 5) return {};
+    const std::size_t row = size_minus_2 * 5 + color_context;
+    const std::size_t offset = kPalColorRowOffset[row];
+    const std::size_t width = size_minus_2 + 3;  // palette size + counter
+    return {pal_y_color_.data() + offset, width};
+}
+
+std::span<uint16_t> Av1CdfContext::pal_uv_color(unsigned size_minus_2, unsigned color_context) {
+    if (size_minus_2 >= 7 || color_context >= 5) return {};
+    const std::size_t row = size_minus_2 * 5 + color_context;
+    const std::size_t offset = kPalColorRowOffset[row];
+    const std::size_t width = size_minus_2 + 3;
+    return {pal_uv_color_.data() + offset, width};
+}
+
+bool Av1CdfContext::palette_color_context(unsigned score, unsigned& context) {
+    // 10 Palette_Color_Context: map a neighbor-match score to the symbol
+    // context, or report that no context exists (score 0/1/3/4).
+    constexpr int kMap[9] = {-1, -1, 0, -1, -1, 4, 3, 2, 1};
+    if (score >= 9) return false;
+    const int mapped = kMap[score];
+    if (mapped < 0) return false;
+    context = static_cast<unsigned>(mapped);
+    return true;
+}
+
+unsigned Av1CdfContext::palette_color_multiplier(unsigned plane) {
+    // 10: Color_Weight = { 1, 2, 2 } for Y, U, V.
+    return plane == 0 ? 1u : 2u;
 }
 
 } // namespace litebird

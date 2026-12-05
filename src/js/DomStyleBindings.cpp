@@ -70,7 +70,9 @@ const std::unordered_set<std::string>& known_properties() {
         "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
         "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
         "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
-        "image-rendering", "inline-size", "inset", "isolation", "justify-content", "justify-items", "justify-self",
+        "image-rendering", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
+        "inset-inline", "inset-inline-end", "inset-inline-start", "isolation", "justify-content", "justify-items",
+        "justify-self",
         "left", "letter-spacing", "line-break", "line-height", "list-style", "list-style-image",
         "list-style-position", "list-style-type", "margin", "margin-block", "margin-block-end",
         "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end", "margin-inline-start",
@@ -83,7 +85,9 @@ const std::unordered_set<std::string>& known_properties() {
         "padding-inline-start", "padding-left", "padding-right", "padding-top", "page-break-after",
         "page-break-before", "page-break-inside", "perspective", "perspective-origin", "place-content",
         "place-items", "place-self", "pointer-events", "position", "quotes", "resize", "right", "rotate", "row-gap",
-        "scale", "scroll-behavior", "scroll-margin", "scroll-padding", "scroll-snap-align", "scroll-snap-type",
+        "scale", "scroll-behavior", "scroll-margin", "scroll-margin-bottom", "scroll-margin-left",
+        "scroll-margin-right", "scroll-margin-top", "scroll-padding", "scroll-padding-bottom",
+        "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align", "scroll-snap-type",
         "scrollbar-width", "shape-outside", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap",
         "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
         "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
@@ -289,7 +293,8 @@ bool may_be_negative(const std::string& property) {
         "padding-top", "padding-right", "padding-bottom", "padding-left", "font-size", "line-height", "flex-basis",
         "row-gap", "column-gap", "outline-width", "border-top-width", "border-right-width", "border-bottom-width",
         "border-left-width", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
-        "border-bottom-left-radius", "column-width", "column-rule-width",
+        "border-bottom-left-radius", "column-width", "column-rule-width", "scroll-padding-top",
+        "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
     };
     return s_never.count(property) == 0;
 }
@@ -379,13 +384,39 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         for (const char* name : {"letter-spacing", "word-spacing", "column-gap", "row-gap"}) {
             rules[name] = {ValueKind::Length, {"normal"}};
         }
+        // The logical insets are `<length-percentage> | auto`, as the physical
+        // four are, and a writing mode is not needed to know what one is: this
+        // longhand's computed value is the declaration's own, whether the page
+        // is horizontal or not (jsdom 31 and Chromium 158 both answer `50%` for
+        // `inset-block-start: 50%` and `auto` when nothing was declared). That
+        // both of them *also* copy it onto the physical `top`/`left` is a
+        // second question, measured and left open (docs/tasks/781-a-logical-
+        // inset-is-also-its-physical-one.md).
+        for (const char* name : {"inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
+        }
+        // `scroll-margin` may be negative (it grows the snapport), has no
+        // percentage and starts at 0; `scroll-padding` may not be negative,
+        // takes a percentage and starts at `auto` (CSS Scroll Snap 1 §4-5).
+        for (const char* name : {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom",
+                                 "scroll-margin-left"}) {
+            rules[name] = {ValueKind::Length, {}};
+        }
+        for (const char* name : {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom",
+                                 "scroll-padding-left"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
+        }
         for (const char* name : {"color", "background-color", "border-top-color", "border-right-color",
                                  "border-bottom-color", "border-left-color", "outline-color", "caret-color",
                                  "text-decoration-color"}) {
             rules[name] = {ValueKind::Color, {}};
         }
+        // A column rule's width takes the same three keywords and the same
+        // lengths as the other two (Phase 790): jsdom 31 and Chromium 158 both
+        // refuse a negative length and a percentage for it, as they do for an
+        // outline, where this engine kept whatever was written.
         for (const char* name : {"border-top-width", "border-right-width", "border-bottom-width",
-                                 "border-left-width", "outline-width"}) {
+                                 "border-left-width", "outline-width", "column-rule-width"}) {
             rules[name] = {ValueKind::BorderWidth, {}};
         }
         for (const char* name : {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"}) {
@@ -1358,6 +1389,10 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"border-left", {"border-left-width", "border-left-style", "border-left-color"}},
         {"margin", {"margin-top", "margin-right", "margin-bottom", "margin-left"}},
         {"padding", {"padding-top", "padding-right", "padding-bottom", "padding-left"}},
+        {"inset-block", {"inset-block-start", "inset-block-end"}},
+        {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
+        {"scroll-margin", {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"}},
+        {"scroll-padding", {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"}},
         {"inset", {"top", "right", "bottom", "left"}},
         {"border-radius",
          {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
@@ -1406,7 +1441,8 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
 
     const std::string& name = def.name;
     if (name == "margin" || name == "padding" || name == "border-width" || name == "border-style" ||
-        name == "border-color" || name == "inset" || name == "border-radius") {
+        name == "border-color" || name == "inset" || name == "border-radius" || name == "scroll-margin" ||
+        name == "scroll-padding") {
         if (parts.size() > 4) return false;
         if (name == "border-radius" && lower.find('/') != std::string::npos) return false;
         std::vector<std::string> sides;
@@ -1426,7 +1462,7 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         return true;
     }
 
-    if (name == "overflow" || name == "gap") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
         if (parts.size() > 2) return false;
         std::string a, b;
         if (!normalize_value(def.longhands[0], parts[0], a, true)) return false;
@@ -1748,6 +1784,12 @@ struct Entry {
 class Block {
 public:
     std::vector<Entry> entries;
+    /// The block of a pseudo-element that inherits from nothing --
+    /// `::backdrop` (CSS Positioned Layout 4 §7.2, with the Fullscreen
+    /// Standard's "does not inherit from any element"). An inherited
+    /// property, and `inherit` itself, take the initial value, because there
+    /// is no parent to ask.
+    bool orphan{false};
 
     void clear() { entries.clear(); }
 
@@ -1796,10 +1838,11 @@ public:
         }
         const std::string& name = def.name;
         if (name == "margin" || name == "padding" || name == "border-width" || name == "border-style" ||
-            name == "border-color" || name == "inset" || name == "border-radius") {
+            name == "border-color" || name == "inset" || name == "border-radius" || name == "scroll-margin" ||
+            name == "scroll-padding") {
             return four_sides(values[0], values[1], values[2], values[3]);
         }
-        if (name == "overflow" || name == "gap") {
+        if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
             return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
         }
         if (name == "border-image") {
@@ -3382,7 +3425,9 @@ const char* initial_value(const std::string& property) {
         {"grid-auto-flow", "row"}, {"grid-auto-rows", "auto"}, {"grid-column-end", "auto"},
         {"grid-column-start", "auto"}, {"grid-row-end", "auto"}, {"grid-row-start", "auto"},
         {"grid-template-areas", "none"}, {"grid-template-columns", "none"}, {"grid-template-rows", "none"},
-        {"height", "auto"}, {"hyphens", "manual"}, {"inline-size", "auto"}, {"isolation", "auto"},
+        {"height", "auto"}, {"hyphens", "manual"}, {"inline-size", "auto"}, {"inset-block-end", "auto"},
+        {"inset-block-start", "auto"}, {"inset-inline-end", "auto"}, {"inset-inline-start", "auto"},
+        {"isolation", "auto"},
         {"justify-content", "normal"}, {"justify-items", "normal"}, {"justify-self", "auto"}, {"left", "auto"},
         {"letter-spacing", "normal"}, {"line-height", "normal"}, {"list-style-image", "none"},
         {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-bottom", "0px"},
@@ -3394,7 +3439,10 @@ const char* initial_value(const std::string& property) {
         {"overflow-x", "visible"}, {"overflow-y", "visible"}, {"padding-bottom", "0px"}, {"padding-left", "0px"},
         {"padding-right", "0px"}, {"padding-top", "0px"}, {"perspective", "none"}, {"pointer-events", "auto"},
         {"position", "static"}, {"quotes", "auto"}, {"resize", "none"}, {"right", "auto"}, {"row-gap", "normal"},
-        {"scroll-behavior", "auto"}, {"stroke", "none"}, {"stroke-opacity", "1"}, {"stroke-width", "1px"},
+        {"scroll-behavior", "auto"}, {"scroll-margin-bottom", "0px"}, {"scroll-margin-left", "0px"},
+        {"scroll-margin-right", "0px"}, {"scroll-margin-top", "0px"}, {"scroll-padding-bottom", "auto"},
+        {"scroll-padding-left", "auto"}, {"scroll-padding-right", "auto"}, {"scroll-padding-top", "auto"},
+        {"stroke", "none"}, {"stroke-opacity", "1"}, {"stroke-width", "1px"},
         {"tab-size", "8"}, {"table-layout", "auto"}, {"text-align", "start"},
         {"text-decoration-color", "currentcolor"}, {"text-decoration-line", "none"},
         {"text-decoration-style", "solid"}, {"text-indent", "0px"}, {"text-overflow", "clip"},
@@ -3475,6 +3523,10 @@ const std::vector<std::string>* parts_of(const std::string& name) {
     static const std::unordered_map<std::string, std::vector<std::string>> s_parts = {
         {"overflow", {"overflow-x", "overflow-y"}},
         {"gap", {"row-gap", "column-gap"}},
+        {"inset-block", {"inset-block-start", "inset-block-end"}},
+        {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
+        {"scroll-margin", {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"}},
+        {"scroll-padding", {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"}},
         {"inset", {"top", "right", "bottom", "left"}},
         {"border-radius",
          {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
@@ -3541,13 +3593,13 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         for (const auto& longhand : *longhands) out.emplace_back(longhand, lower);
         return true;
     }
-    if (name == "overflow" || name == "gap") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
         if (parts.size() > 2) return false;
         out.emplace_back((*longhands)[0], parts[0]);
         out.emplace_back((*longhands)[1], parts.back());
         return true;
     }
-    if (name == "inset" || name == "border-radius") {
+    if (name == "inset" || name == "border-radius" || name == "scroll-margin" || name == "scroll-padding") {
         // One value is all four; with two the third is the first and the
         // fourth the second; with three the fourth is the second. A radius
         // with "/" in it has two radii for a corner and is left alone.
@@ -3756,8 +3808,10 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         if (v[0] == "row") return v[1];
         return v[0] + " " + v[1];
     }
-    if (name == "overflow" || name == "gap") return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
-    if (name == "inset" || name == "border-radius") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
+        return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
+    }
+    if (name == "inset" || name == "border-radius" || name == "scroll-margin" || name == "scroll-padding") {
         if (v[3] == v[1]) {
             if (v[2] == v[0]) return v[1] == v[0] ? v[0] : v[0] + " " + v[1];
             return v[0] + " " + v[1] + " " + v[2];
@@ -3799,6 +3853,8 @@ bool covered_by(const std::string& shorthand, const std::string& name) {
         {"flex", {"flex-grow", "flex-shrink", "flex-basis"}},
         {"flex-flow", {"flex-direction", "flex-wrap"}},
         {"gap", {"row-gap", "column-gap"}},
+        {"inset-block", {"inset-block-start", "inset-block-end"}},
+        {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
         {"inset", {"top", "right", "bottom", "left"}},
         {"border-radius",
          {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
@@ -4079,16 +4135,43 @@ bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewp
 // the rules of the document's style elements, the style attribute, and then
 // the `!important` ones of the same three; within the rules by specificity,
 // then by position.
-void compute_block(Realm& realm, const Element& element, Block& block, const Node* root = nullptr) {
+/// `pseudo_element` is the pseudo-element the block is for, when it is not
+/// the element's own: "backdrop" today. Then the block has no element to take
+/// defaults, presentational hints or an inline style from, no parent to
+/// inherit from, and the UA sheet's rules for that pseudo-element apply only
+/// while the element is in the top layer.
+void compute_block(Realm& realm, const Element& element, Block& block, const Node* root = nullptr,
+                   std::string_view pseudo_element = {}) {
     block.clear();
+    block.orphan = !pseudo_element.empty();
     float viewport_width = 1024.0f;
     float viewport_height = 768.0f;
     if (auto document = element.owner_document()) {
         viewport_width = document->viewport_width();
         viewport_height = document->viewport_height();
     }
-    if (element.has_attribute("hidden") && !element.is_foreign()) block.set("display", "none", false);
-    else block.set("display", default_display(element), false);
+    std::vector<Matched> matched;
+    if (!pseudo_element.empty()) {
+        // CSS Positioned Layout 4 §7.2's UA rule for `::backdrop`, and HTML
+        // §15.3.3's for a dialog's, both of which are in the layout
+        // resolver's user-agent sheet; `display: block` is the blockified
+        // initial `inline`. An element that is not in the top layer has no
+        // backdrop, so it has no UA rule either -- what an author wrote about
+        // its `::backdrop` still cascades, and reads back.
+        const auto document = element.owner_document();
+        if (document && document->modal_dialog().get() == &element) {
+            static const std::vector<RawDeclaration> ua = {
+                {"position", "fixed", false}, {"top", "0", false},           {"right", "0", false},
+                {"bottom", "0", false},      {"left", "0", false},          {"display", "block", false},
+                {"background-color", "rgba(0, 0, 0, 0.1)", false},
+            };
+            for (const auto& declaration : ua) matched.push_back({-1, 0, &declaration});
+        }
+    } else if (element.has_attribute("hidden") && !element.is_foreign()) {
+        block.set("display", "none", false);
+    } else {
+        block.set("display", default_display(element), false);
+    }
 
     // The `dir` attribute is a presentational hint, set before the matched
     // rules are stored: `store` replaces a same-name entry in place, so any
@@ -4097,7 +4180,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // value. `dir` is an HTML enumerated attribute: ASCII case-insensitive.
     // `auto` is the element-level first strong character (HTML §3.2.5) —
     // one answer over the element's whole text, not one per paragraph.
-    if (!element.is_foreign()) {
+    if (pseudo_element.empty() && !element.is_foreign()) {
         const std::string dir = element.get_attribute("dir");
         if (ascii_lower(dir) == "ltr") block.set("direction", "ltr", false);
         else if (ascii_lower(dir) == "rtl") block.set("direction", "rtl", false);
@@ -4107,7 +4190,6 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
 
-    std::vector<Matched> matched;
     // The rules of a sheet, and for a `@media` block whose query matches the
     // window, the rules inside it: the block is not flattened into the sheet,
     // so the cascade is where the query is asked.
@@ -4123,7 +4205,12 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // are the animation engine's and the CSSOM's, and matching an
                 // element against them would be matching it against nothing.
                 if (!rule->is_style_or_media()) continue;
-                const long specificity = rule->selector.matching_specificity(element);
+                // A pseudo-element's cascade takes only the selectors whose
+                // subject names it, and matches the originating element by
+                // the rest.
+                const long specificity = pseudo_element.empty()
+                                             ? rule->selector.matching_specificity(element)
+                                             : rule->selector.matching_specificity_for_pseudo(element, pseudo_element);
                 if (specificity < 0) continue;
                 for (const auto& declaration : rule->declarations) {
                     matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
@@ -4132,7 +4219,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         };
     auto collect = [&](const ParsedSheet& sheet, int layer) { walk(sheet.rules, layer); };
     StylePart& part = realm.part<StylePart>();
-    if (!element.is_foreign()) {
+    if (pseudo_element.empty() && !element.is_foreign()) {
         if (!part.defaults) {
             part.defaults = std::make_shared<ParsedSheet>();
             const std::string css = kElementDefaults;
@@ -4188,10 +4275,12 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
     std::vector<RawDeclaration> inline_declarations;
-    if (const std::string* inline_text = element.attribute("style")) {
-        inline_declarations = parse_declarations(*inline_text);
-        for (const auto& declaration : inline_declarations) {
-            matched.push_back({declaration.important ? 5 : 2, 0, &declaration});
+    if (pseudo_element.empty()) {
+        if (const std::string* inline_text = element.attribute("style")) {
+            inline_declarations = parse_declarations(*inline_text);
+            for (const auto& declaration : inline_declarations) {
+                matched.push_back({declaration.important ? 5 : 2, 0, &declaration});
+            }
         }
     }
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {
@@ -4460,7 +4549,17 @@ double root_font_size(Realm& realm, const Element& element) {
 // The font size of an element, in px. The declared sizes from the element up
 // to the first that does not depend on its parent, and then back down: a
 // loop, because the chain is as long as the tree is deep.
-double font_size_px(Realm& realm, const Element& element) {
+double font_size_px(Realm& realm, const Element& element, const Block* own = nullptr) {
+    // A pseudo-element that inherits from nothing: its own declaration, if it
+    // has one, against the initial 16px. No parent, no chain.
+    if (own && own->orphan) {
+        double own_size = 16;
+        const Entry* declared = own->find("font-size");
+        const std::string text = declared ? ascii_lower(declared->value) : std::string();
+        if (absolute_font_size(text, own_size)) return own_size;
+        const bool in_rem = text.size() > 3 && text.compare(text.size() - 3, 3, "rem") == 0;
+        return relative_font_size(text, 16, in_rem ? root_font_size(realm, element) : 16);
+    }
     std::vector<std::string> chain;
     double size = 16;
     Block scratch;
@@ -4484,10 +4583,21 @@ double font_size_px(Realm& realm, const Element& element) {
 }
 
 // The same for the weight: `bolder` and `lighter` are steps from the parent's.
-double font_weight_of(Realm& realm, const Element& element) {
+double font_weight_of(Realm& realm, const Element& element, const Block* own = nullptr) {
     std::vector<int> steps;
     double weight = 400;
     Block scratch;
+    if (own && own->orphan) {
+        // No parent to step from: `bolder` and `lighter` step from 400.
+        const Entry* declared = own->find("font-weight");
+        const std::string text = declared ? ascii_lower(declared->value) : std::string();
+        if (text == "normal" || text == "initial") return 400;
+        if (text == "bold") return 700;
+        if (is_plain_number(text)) return std::strtod(text.c_str(), nullptr);
+        if (text == "bolder") return 700;
+        if (text == "lighter") return 100;
+        return 400;
+    }
     std::shared_ptr<Node> keep;
     std::shared_ptr<Node> next;
     const Node* top = tree_root_of(element);
@@ -4510,12 +4620,12 @@ double font_weight_of(Realm& realm, const Element& element) {
 
 // One length, in px. False for anything else: a keyword, a percentage, a unit
 // that needs the viewport or a font's metrics.
-bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px) {
+bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own = nullptr) {
     std::size_t at = 0;
     double number = 0;
     if (!parse_css_number(lower, at, number) || at == lower.size()) return false;
     const std::string unit = lower.substr(at);
-    if (unit == "em") px = number * font_size_px(realm, from);
+    if (unit == "em") px = number * font_size_px(realm, from, own);
     else if (unit == "rem") px = number * root_font_size(realm, from);
     else return absolute_length(number, unit, px);
     return true;
@@ -4543,10 +4653,14 @@ Found declared_in(const Block& block, const std::string& name, std::string& valu
 // inline size (the nearest ancestor with a container-type of inline-size or
 // size, when its width is definite) and where the element sits among its
 // siblings (for sibling-index()/sibling-count()).
-litebird::CalcContext make_calc_context(Realm& realm, const Element& subject, double em, double rem) {
+litebird::CalcContext make_calc_context(Realm& realm, const Element& subject, double em, double rem,
+                                        bool orphan = false) {
     litebird::CalcContext ctx;
     ctx.em = em;
     ctx.rem = rem;
+    // A pseudo-element that inherits from nothing is in no query container
+    // and among no siblings.
+    if (orphan) return ctx;
     if (const std::shared_ptr<Node> parent = subject.parent()) {
         double index = 0, count = 0;
         bool found = false;
@@ -4595,7 +4709,8 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     bool calc_ctx_built = false;
     const auto ensure_calc_ctx = [&]() -> const litebird::CalcContext& {
         if (!calc_ctx_built) {
-            calc_ctx = make_calc_context(realm, subject, font_size_px(realm, from), root_font_size(realm, from));
+            calc_ctx = make_calc_context(realm, subject, font_size_px(realm, from, &block), root_font_size(realm, from),
+                                         block.orphan);
             calc_ctx_built = true;
         }
         return calc_ctx;
@@ -4633,7 +4748,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         CssColor cc;
         if (lower.find("currentcolor") != std::string::npos) {
             std::string cc_str = "rgb(0, 0, 0)";
-            if (name == "color") {
+            if (name == "color" && !block.orphan) {
                 std::shared_ptr<Node> keep;
                 if (const Element* parent_el = parent_element_of(from, keep)) {
                     Block parent_block;
@@ -4655,8 +4770,8 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return value;
     }
-    if (name == "font-size") return px_text(font_size_px(realm, from));
-    if (name == "font-weight") return format_number(font_weight_of(realm, from));
+    if (name == "font-size") return px_text(font_size_px(realm, from, &block));
+    if (name == "font-weight") return format_number(font_weight_of(realm, from, &block));
     // A grid line computes with its static calc() folded and its span count
     // clamped forward like any span.
     if (name == "grid-column-start" || name == "grid-column-end" || name == "grid-row-start" ||
@@ -4672,7 +4787,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     // from the same block when it is definite.
     if (name == "grid-template-rows" || name == "grid-template-columns" || name == "grid-auto-rows" ||
         name == "grid-auto-columns") {
-        const double em = font_size_px(realm, from);
+        const double em = font_size_px(realm, from, &block);
         const double rem = root_font_size(realm, from);
         const std::string display = ascii_lower(computed_value(realm, from, block, "display", depth + 1));
         const bool is_grid = display == "grid" || display == "inline-grid";
@@ -4687,7 +4802,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             const char* basis_name = name == "grid-template-rows" ? "height" : "width";
             const std::string basis_value = ascii_lower(computed_value(realm, from, block, basis_name, depth + 1));
             double px = 0;
-            if (length_px(realm, from, basis_value, px)) basis = px;
+            if (length_px(realm, from, basis_value, px, &block)) basis = px;
         }
         const auto simplify_calc = [&](const std::string& calc_text, double& px, double& percent) {
             CalcValue sum;
@@ -4727,7 +4842,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // 14px for `line-height: calc(100% + 4px)` at 10px while
         // getComputedStyle went on quoting the declaration.
         if (name == "line-height" && triple.percent != 0) {
-            const double length = triple.px + triple.percent / 100.0 * font_size_px(realm, subject);
+            const double length = triple.px + triple.percent / 100.0 * font_size_px(realm, subject, &block);
             if (length >= 0.0) return px_text(length);
             return value;  // a negative line-height is not a length anybody can use
         }
@@ -4750,8 +4865,8 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // A bare number is inherited as a number and multiplies the font
         // size of whoever has it; a percentage is of the font size where it
         // was declared, and is inherited as that length.
-        if (unit.empty()) return px_text(number * font_size_px(realm, subject));
-        if (unit == "%") return px_text(number / 100 * font_size_px(realm, from));
+        if (unit.empty()) return px_text(number * font_size_px(realm, subject, &block));
+        if (unit == "%") return px_text(number / 100 * font_size_px(realm, from, &block));
     }
     if (name == "line-height") {
         // `calc()`, `min()`, `max()` and `clamp()` in a `line-height` are
@@ -4766,7 +4881,8 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         static const char* const kMathFns[] = {"calc", "min", "max", "clamp"};
         for (const char* fn : kMathFns) {
             if (!is_function_value(text, fn)) continue;
-            const double length = resolve_math_with_basis(text, font_size_px(realm, from), root_font_size(realm, from));
+            const double length =
+                resolve_math_with_basis(text, font_size_px(realm, from, &block), root_font_size(realm, from));
             if (length >= 0.0) return px_text(length);
             return value;  // an expression nothing here can evaluate keeps its text
         }
@@ -4777,21 +4893,38 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         if (parts.size() == 1) parts.push_back(parts[0]);
         if (parts.size() != 2) return value;
         double across = 0, down = 0;
-        if (!length_px(realm, from, parts[0], across) || !length_px(realm, from, parts[1], down)) return value;
+        if (!length_px(realm, from, parts[0], across, &block) || !length_px(realm, from, parts[1], down, &block)) {
+            return value;
+        }
         return px_text(across) + " " + px_text(down);
     }
     double px = 0;
-    const bool is_length = length_px(realm, from, text, px);
+    const bool is_length = length_px(realm, from, text, px, &block);
     if (name.size() > 6 && name.compare(name.size() - 6, 6, "-width") == 0) {
-        // A border, an outline or a column rule that is not drawn has no
-        // width, whatever was declared for it. One that is drawn has a whole
-        // number of pixels, and not less than one.
+        // A border that is not drawn has no width, whatever was declared for
+        // it: that is CSS Backgrounds 3 §4.1, and what both references answer
+        // for a border. One that is drawn has a whole number of pixels, and
+        // not less than one.
+        //
+        // An outline and a column rule are the exceptions. CSS UI 4 §2.1 and
+        // CSS Multi-column 1 §4 both say `0` when the style is `none`, and
+        // this engine said that for both until Phase 781 (the outline) and
+        // Phase 790 (the column rule); but jsdom 31 and Chromium 158 answer
+        // `7px` for `outline-width: 7px` and for `column-rule-width: 7px`
+        // with no style at all, and `0px` for `border-top-width: 7px` with no
+        // style. The selector differential's oracle is what ships, not the
+        // spec text, so neither width is zeroed here. The rounding below is
+        // still theirs: 7.4px reads `7px` here and in both references, and
+        // 0.4px reads `1px`.
         const std::string style_name = name.substr(0, name.size() - 5) + "style";
+        // Whether the style decides the width: for a border it does, for an
+        // outline and a column rule it does not (see above).
+        const bool drawn_decides = name != "outline-width" && name != "column-rule-width";
         if (*initial_value(style_name)) {
             std::string style;
             const Found found = declared_in(block, style_name, style);
-            if (found == Found::No) return "0px";
-            if (found == Found::Yes) {
+            if (drawn_decides && found == Found::No) return "0px";
+            if (drawn_decides && found == Found::Yes) {
                 style = ascii_lower(style);
                 if (style == "none" || style == "hidden") return "0px";
             }
@@ -4827,7 +4960,11 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     const Block* from_block = &block;
     Block above;
     std::shared_ptr<Node> keep;
-    if (kind == 1) {
+    if (kind == 1 && block.orphan) {
+        // A pseudo-element that inherits from nothing: the parent's value is
+        // the initial value, because it has no parent.
+        kind = 2;
+    } else if (kind == 1) {
         // Up the tree to the first ancestor that says something; a loop, for
         // a tree of any depth.
         kind = 2;
@@ -4882,6 +5019,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 // §10.3.1 leaves their width to the content), which is what a browser
 // reports.
 bool used_content_size(const Element& element, const Block& block, bool horizontal, float& out) {
+    if (block.orphan) return false;   // a pseudo-element's size is not the element's box
     if (!element.is_connected()) return false;
     if (element.is_foreign()) return false;                 // no CSS box model in SVG
     // A used size needs a layout, and asking for one is what a browser does
@@ -5101,6 +5239,9 @@ struct StyleState : JsExotic {
     Realm* realm{nullptr};
     std::shared_ptr<Element> element;
     bool computed{false};
+    /// Computed: the pseudo-element the style is for, when it is not the
+    /// element's own -- "backdrop" for `getComputedStyle(el, "::backdrop")`.
+    std::string pseudo_element;
     /// A style rule's declaration block: the declarations live in the rule,
     /// which `block` is built from and written back to.
     std::shared_ptr<RuleState> rule;
@@ -5158,7 +5299,10 @@ struct StyleState : JsExotic {
                 return;
             }
             if (version == Node::tree_version() && style_version == style_generation() && realm->alive) return;
-            if (realm->alive) compute_block(*realm, *element, block);
+            if (realm->alive) {
+                compute_block(*realm, *element, block, pseudo_element.empty() ? nullptr : tree_root_of(*element),
+                              pseudo_element);
+            }
             version = Node::tree_version();
             style_version = style_generation();
             return;
@@ -6294,11 +6438,12 @@ void setup_style_sheet(Iface& I) {
     I.alias("removeRule", "deleteRule");
 }
 
-JsValue make_style(Realm& realm, Element& element, bool computed) {
+JsValue make_style(Realm& realm, Element& element, bool computed, std::string_view pseudo_element = {}) {
     auto state = std::make_shared<StyleState>();
     state->realm = &realm;
     state->element = shared(element);
     state->computed = computed;
+    state->pseudo_element = std::string(pseudo_element);
     return realm.make("CSSStyleDeclaration", state);
 }
 
@@ -6384,8 +6529,8 @@ JsValue inline_style(Realm& realm, Element& element) {
     return cached(wrap(realm, element), "style", [&]() { return make_style(realm, element, false); });
 }
 
-JsValue computed_style(Realm& realm, Element& element) {
-    return make_style(realm, element, true);
+JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element) {
+    return make_style(realm, element, true, pseudo_element);
 }
 
 void set_inline_css_text(Realm& realm, Element& element, const std::string& text) {

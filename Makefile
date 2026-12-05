@@ -52,6 +52,8 @@ SRCS = src/common/Color.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
        src/render/Av1Decoder.cpp \
+       src/render/Av1SpecTables.cpp \
+       src/render/Av1IntraDecoder.cpp \
        src/render/FontRenderer.cpp \
        src/render/WoffDecoder.cpp \
        src/render/JpegDecoder.cpp \
@@ -216,6 +218,12 @@ $(BUILD_DIR)/relative_navigation_fixture: $(OBJS) tools/conformance/relative_nav
 .PHONY: verify-text-codec
 verify-text-codec: $(TARGET)
 	@python3 tools/conformance/verify_text_codec.py $(TARGET)
+
+## The test262 runner's own reading of a file: line terminators, and the
+## `includes:` block of a test written with CR alone. No engine, no suite.
+.PHONY: test262-runner-self-test
+test262-runner-self-test:
+	@python3 tools/conformance/test_run_test262_reader.py
 
 ## Compare the bytecode VM's answer with the tree-walker's, case by case.
 .PHONY: verify-bytecode

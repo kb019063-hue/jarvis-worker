@@ -63,7 +63,12 @@
 #   tools/watch/watch.sh taken HH:MM     a "taken" note in each pull request of the lot, a board line
 #                                        (3, and nothing sent, when one of them is no longer open at
 #                                        the head it was taken at: the lot is not in test)
-#   tools/watch/watch.sh landed "how" N [N...]   a "landed" note in each, a board line, a row for `table`
+#   tools/watch/watch.sh landed [N...]   the lot that `land` landed last (or those of it): a "landed"
+#                                        note in each, a board line, a row for `table`. The run in
+#                                        them is looked up on that lot's head, not typed
+#   tools/watch/watch.sh landed "how" N [N...]   the same of one that `once` merged or that was
+#                                        carried, in the caller's words. 3 and nothing sent when
+#                                        they name a run that did not pass on a head that is theirs
 #   tools/watch/watch.sh table           the lots that landed in this watch, as the table its own pull
 #                                        request ends with: when each run began and passed, when it
 #                                        was merged, whose pull requests, the run and its length
@@ -99,7 +104,9 @@
 # "N SHORTSHA"), notits (lines "N SHORTSHA"), once (one number a line: what `once` merged), ignore (one
 # number a line: a pull request that has no agent
 # and is left alone, as #193 is), lot.pushed (when the lot's head was pushed,
-# in seconds), land/ (the bodies of the merges and the notes).
+# in seconds), land/ (the bodies of the merges and the notes; ofN, the lot's
+# head and its main, of each #N that `land` merged; last, the numbers of the
+# lot it landed last).
 #
 # Nothing here pushes to anybody else's branch or closes a pull request.
 
@@ -1068,6 +1075,7 @@ land)
     # would have given and without its own commits (see there).
     how="--merge"; grep -qx "$n" "$STATE/squash" 2>/dev/null && how="--squash"
     if timeout 60 gh pr merge "$n" "$how" --match-head-commit "$full" --body-file "$STATE/land/body$n.txt" > "$STATE/land/merge$n.out" 2>&1; then
+      echo "$head $main7" > "$STATE/land/of$n"   # for `landed`: the lot it landed with
       echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S')$([ "$how" = "--squash" ] && echo " as one commit")"
     # An error is not always a refusal. On 30 November 2026, at 14:00:51,
     # GitHub merged #630 and answered "502 Bad Gateway" to the command.
@@ -1075,11 +1083,13 @@ land)
     # no run had passed on, until #634 was merged by hand. So it asks what
     # became of the pull request before it stops.
     elif sleep 3; [ "$(timeout 30 gh pr view "$n" --json state,headRefOid --jq '"\(.state) \(.headRefOid)"' 2>/dev/null)" = "MERGED $full" ]; then
+      echo "$head $main7" > "$STATE/land/of$n"
       echo "merged #$n ${full:0:7} $(date -u '+%H:%M:%S'): GitHub answered an error to the merge and had made it ($(tail -1 "$STATE/land/merge$n.out" | cut -c1-80))"
     else
       echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/merge$n.out" | tr '\n' ' ')"; exit 4
     fi
   done < "$STATE/lot.heads"
+  cut -d' ' -f1 "$STATE/lot.heads" > "$STATE/land/last"   # for `landed` with no number: the lot that landed last
   timeout 30 git fetch -q origin main
   now="$(git rev-parse 'origin/main^{tree}')"
   echo "main $(git rev-parse --short=7 origin/main): its tree is $([ "$now" = "$want" ] && echo "the lot's" || echo "NOT the lot's (${now:0:12} against ${want:0:12})")"
@@ -1134,7 +1144,66 @@ taken)
   [ -n "$BOARD" ] && note "$BOARD" "$STATE/land/taken.board.md" ;;
 
 landed)
-  how="$1"; shift; names=""; merged=""
+  # Three ways to say it:
+  #   landed                  the lot that `land` landed last, all of it
+  #   landed N [N...]         those, of one lot that `land` landed
+  #   landed "how" N [N...]   one that `once` merged, or that was carried: the
+  #                           words in the note are the caller's
+  # In the first two nothing is typed. `land` writes down, as it merges #N,
+  # the head of the lot and the main it was built on ($STATE/land/ofN), and
+  # the note's words and the table's row are made here from that: the run is
+  # the one GitHub has on that head.
+  #
+  # Until 4 December 2026 there was the third way alone, and the words came
+  # with a run number in them that the landing session had typed. That
+  # afternoon, for the lot of #765, #780 and #781, it typed 47389670901. The
+  # lot's run was 47389792301. Four comments said the wrong number, on the
+  # three pull requests and on the board, until they were changed by hand
+  # forty seconds later. And the row: it was taken from $STATE/lot.head and
+  # lot.heads, which are the lot in test, not the lot that landed. `full`
+  # had built the next lot in between (to push it sooner), the three were
+  # in no lot any more, and the row came out as "at once: its own run, on
+  # its own head" with the run of #765's own head.
+  #
+  # So a run number that does come typed is asked of GitHub before anything
+  # is sent: a run that passed, on the head of the lot or of a pull request
+  # that is named.
+  how=""; names=""; merged=""; began=""; ended=""; run=""; rowsha=""; atonce=""
+  if [ $# -eq 0 ]; then
+    [ -s "$STATE/land/last" ] || { echo "landed: \`land\` has landed no lot in this watch, nothing sent. Of one that \`once\` merged, or a carried one: landed \"how\" N"; exit 3; }
+    set -- $(cat "$STATE/land/last")
+  elif ! [[ "$1" =~ ^[0-9]+$ ]]; then
+    how="$1"; shift
+    [ $# -gt 0 ] || { echo "landed: of which pull request? landed \"how\" N [N...]"; exit 9; }
+  fi
+  if [ -z "$how" ]; then
+    lotmain=""
+    for n in "$@"; do
+      [ -s "$STATE/land/of$n" ] || { echo "landed: \`land\` did not merge #$n in this watch, nothing sent. Of one that \`once\` merged, or a carried one: landed \"how\" $n"; exit 3; }
+      read -r h m < "$STATE/land/of$n"
+      [ -z "$rowsha" ] || [ "$h" = "$rowsha" ] || { echo "landed: #$n landed with the lot ${h:0:7} and #$1 with the lot ${rowsha:0:7}, nothing sent. Once for each lot"; exit 3; }
+      rowsha="$h"; lotmain="$m"
+    done
+    IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 "${RUN_REPORT:-tools/ci/run_report.py}" --row "$rowsha" 2>/dev/null)"
+    [[ "${run%%,*}" =~ ^[0-9]+$ ]] || { echo "landed: the run on the lot's head ${rowsha:0:7} could not be read (\`python3 tools/ci/run_report.py --row $rowsha\` says why), nothing sent. Ask again"; exit 2; }
+    how="the lot's run ${run%%,*} passed, every job, with main $lotmain"
+  else
+    for id in $(grep -owE '[0-9]{9,}' <<< "$how"); do
+      # Of a run that is not there `gh api` prints GitHub's answer all the
+      # same ({"message":"Not Found",...}) and fails: only what it prints
+      # when it succeeds is read.
+      rs=""; rc=""; rh=""
+      if is="$(timeout 30 gh api "repos/$R/actions/runs/$id" --jq '"\(.status) \(.conclusion) \(.head_sha)"' 2>/dev/null)"; then read -r rs rc rh <<< "$is"; fi
+      known="$(cat "$STATE/lot.head" 2>/dev/null)"
+      for n in "$@"; do
+        known="$known $(cut -d' ' -f1 "$STATE/land/of$n" 2>/dev/null) $(timeout 30 gh pr view "$n" --json headRefOid --jq .headRefOid 2>/dev/null)"
+      done
+      if [ "$rs $rc" != "completed success" ] || [[ " $known " != *" $rh "* ]]; then
+        echo "landed: the words name the run $id, and GitHub says of it: ${rs:-no such run} ${rc:-} ${rh:+on ${rh:0:7}}. That is not a run that passed on the head of the lot or of $(printf '#%s ' "$@"): nothing sent. Look the number up, or leave the words out (\`landed $*\`) for a lot that \`land\` landed"
+        exit 3
+      fi
+    done
+  fi
   for n in "$@"; do
     read -r st at sha <<< "$(timeout 30 gh pr view "$n" --json state,mergedAt,headRefOid --jq '"\(.state) \(.mergedAt) \(.headRefOid[0:7])"')"
     [ "$st" = "MERGED" ] || { echo "#$n is $st: no note"; continue; }
@@ -1160,11 +1229,14 @@ landed)
   # merged with `once` while lot.heads still named both. Its row was given
   # the run of that lot's head, which the next push had cancelled: "? | ? |
   # 23:30 | #722 Whimbrel | ?" again. So `once` writes down what it merged.
-  rowsha="$(cat "$STATE/lot.head" 2>/dev/null)"; atonce=""
-  if grep -qx "$1" "$STATE/once" 2>/dev/null || ! grep -q "^$1 " "$STATE/lot.heads" 2>/dev/null; then
-    rowsha="$(timeout 30 gh pr view "$1" --json headRefOid --jq .headRefOid 2>/dev/null)"; atonce=" (at once: its own run, on its own head)"
+  if [ -z "$rowsha" ]; then   # the words were the caller's: which run the row is of is found here
+    if [ -s "$STATE/land/of$1" ]; then read -r rowsha m < "$STATE/land/of$1"
+    elif grep -qx "$1" "$STATE/once" 2>/dev/null || ! grep -q "^$1 " "$STATE/lot.heads" 2>/dev/null; then
+      rowsha="$(timeout 30 gh pr view "$1" --json headRefOid --jq .headRefOid 2>/dev/null)"; atonce=" (at once: its own run, on its own head)"
+    else rowsha="$(cat "$STATE/lot.head" 2>/dev/null)"
+    fi
+    IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 "${RUN_REPORT:-tools/ci/run_report.py}" --row "$rowsha" 2>/dev/null)"
   fi
-  IFS=$'\t' read -r began ended run <<< "$(timeout 60 python3 tools/ci/run_report.py --row "$rowsha" 2>/dev/null)"
   printf '| %s | %s | %s | %s%s | %s |\n' "${began:-?}" "${ended:-?}" "${merged:-?}" "$(echo "$names" | sed -E 's/, $//; s/ \(([^)]*)\)/ \1/g')" "$atonce" "${run:-?}" >> "$STATE/lots.md" ;;
 
 table)

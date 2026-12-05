@@ -180,6 +180,8 @@ static void blend_over(Color& dest, Color color) {
     }
 }
 
+static Color color_at_stops(const std::vector<GradientStop>& stops, float t);
+
 static Color sample_linear_gradient(const LinearGradient& grad, float px, float py, const Rect& bounds) {
     if (grad.stops.empty()) return Color::transparent();
     if (grad.stops.size() == 1 || bounds.width <= 0.0f || bounds.height <= 0.0f) {
@@ -198,13 +200,20 @@ static Color sample_linear_gradient(const LinearGradient& grad, float px, float 
     const float cy = bounds.y + bounds.height * 0.5f;
     const float proj = (px - cx) * dx + (py - cy) * dy;
     const float t = (proj / grad_len) + 0.5f;
+    return color_at_stops(grad.stops, t);
+}
 
-    if (t <= grad.stops.front().position) return grad.stops.front().color;
-    if (t >= grad.stops.back().position) return grad.stops.back().color;
+/// The colour a stop list answers at position `t` on its line: clamped to the
+/// end stops, interpolated between neighbours, and a same-position pair read
+/// as the hard edge the later stop makes — which is what a repeating
+/// gradient's tile boundary is.
+static Color color_at_stops(const std::vector<GradientStop>& stops, float t) {
+    if (t <= stops.front().position) return stops.front().color;
+    if (t >= stops.back().position) return stops.back().color;
 
-    for (std::size_t i = 0; i + 1 < grad.stops.size(); ++i) {
-        const auto& s0 = grad.stops[i];
-        const auto& s1 = grad.stops[i + 1];
+    for (std::size_t i = 0; i + 1 < stops.size(); ++i) {
+        const auto& s0 = stops[i];
+        const auto& s1 = stops[i + 1];
         if (t <= s1.position) {
             const float span = s1.position - s0.position;
             const float f = (span > 0.0f) ? std::clamp((t - s0.position) / span, 0.0f, 1.0f) : 1.0f;
@@ -219,7 +228,64 @@ static Color sample_linear_gradient(const LinearGradient& grad, float px, float 
                          lerp_ch(s0.color.a, s1.color.a));
         }
     }
-    return grad.stops.back().color;
+    return stops.back().color;
+}
+
+/// A radial-gradient sample (CSS Images 3 §3.5): the point's distance from
+/// the centre, normalized onto the ending shape — an ellipse's axes are the
+/// spec's radii resolved against the painting box. A degenerate ending shape
+/// (a zero radius) is the last stop's colour, as §3.5.4 has it.
+static Color sample_radial_gradient(const RadialGradient& grad, float px, float py, const Rect& bounds) {
+    if (grad.stops.empty()) return Color::transparent();
+    if (grad.stops.size() == 1 || bounds.width <= 0.0f || bounds.height <= 0.0f) {
+        return grad.stops.front().color;
+    }
+    const float cx = bounds.x + (grad.pos_x_percent ? bounds.width * grad.pos_x : grad.pos_x);
+    const float cy = bounds.y + (grad.pos_y_percent ? bounds.height * grad.pos_y : grad.pos_y);
+    const float left = cx - bounds.x;
+    const float right = bounds.x + bounds.width - cx;
+    const float top = cy - bounds.y;
+    const float bottom = bounds.y + bounds.height - cy;
+    float rx = 0.0f;
+    float ry = 0.0f;
+    switch (grad.size) {
+        case RadialSize::Explicit:
+            rx = grad.radius_x_percent ? bounds.width * grad.radius_x / 100.0f : grad.radius_x;
+            ry = grad.radius_y_percent ? bounds.height * grad.radius_y / 100.0f : grad.radius_y;
+            if (grad.shape == RadialShape::Circle) ry = rx;
+            break;
+        case RadialSize::ClosestSide:
+            rx = std::min(left, right);
+            ry = std::min(top, bottom);
+            if (grad.shape == RadialShape::Circle) rx = ry = std::min({left, right, top, bottom});
+            break;
+        case RadialSize::FarthestSide:
+            rx = std::max(left, right);
+            ry = std::max(top, bottom);
+            if (grad.shape == RadialShape::Circle) rx = ry = std::max({left, right, top, bottom});
+            break;
+        case RadialSize::ClosestCorner:
+            // The closest corner's edges name the ellipse's radii; the
+            // circle's radius is the distance to that corner's point.
+            rx = std::min(left, right);
+            ry = std::min(top, bottom);
+            if (grad.shape == RadialShape::Circle) {
+                rx = ry = std::sqrt(rx * rx + ry * ry);
+            }
+            break;
+        case RadialSize::FarthestCorner:
+            rx = std::max(left, right);
+            ry = std::max(top, bottom);
+            if (grad.shape == RadialShape::Circle) {
+                rx = ry = std::sqrt(rx * rx + ry * ry);
+            }
+            break;
+    }
+    if (rx <= 0.0f || ry <= 0.0f) return grad.stops.back().color;
+    const float qx = (px - cx) / rx;
+    const float qy = (py - cy) / ry;
+    const float t = std::sqrt(qx * qx + qy * qy);
+    return color_at_stops(grad.stops, t);
 }
 
 void BitmapRenderer::set_pixel(int x, int y, Color color) {
@@ -439,6 +505,16 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                     }
                 }
             }
+            if (arg.radial_gradient && !arg.radial_gradient->stops.empty()) {
+                const Rect bounds(0.0f, 0.0f, static_cast<float>(m_width), static_cast<float>(m_height));
+                for (int y = 0; y < m_height; ++y) {
+                    for (int x = 0; x < m_width; ++x) {
+                        Color c = sample_radial_gradient(*arg.radial_gradient, static_cast<float>(x) + 0.5f,
+                                                         static_cast<float>(y) + 0.5f, bounds);
+                        if (!c.is_transparent()) set_pixel(x, y, c);
+                    }
+                }
+            }
         } else if constexpr (std::is_same_v<T, DrawBackdropCommand>) {
             // The UA `::backdrop`: a colour over the whole viewport, on top of
             // everything the document has drawn so far. Not clipped by an
@@ -527,6 +603,7 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
         } else if constexpr (std::is_same_v<T, DrawRectCommand>) {
             Rect tr = current_transform().map_rect(arg.rect);
             const bool has_grad = arg.gradient && !arg.gradient->stops.empty();
+            const bool has_radial = arg.radial_gradient && !arg.radial_gradient->stops.empty();
             if (arg.border_radius <= 0.5f) {
                 // The solid colour and the gradient of one rectangle cover the
                 // same pixels, which are the rectangle's snapped edges.
@@ -534,16 +611,18 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 if (!arg.color.is_transparent()) {
                     fill_rect(e.x0, e.y0, e.x1 - e.x0, e.y1 - e.y0, arg.color);
                 }
-                if (has_grad) {
+                if (has_grad || has_radial) {
                     const int gx0 = std::clamp(e.x0, 0, m_width);
                     const int gy0 = std::clamp(e.y0, 0, m_height);
                     const int gx1 = std::clamp(e.x1, 0, m_width);
                     const int gy1 = std::clamp(e.y1, 0, m_height);
                     for (int y = gy0; y < gy1; ++y) {
                         for (int x = gx0; x < gx1; ++x) {
-                            Color c = sample_linear_gradient(*arg.gradient,
-                                                             static_cast<float>(x) + 0.5f,
-                                                             static_cast<float>(y) + 0.5f, tr);
+                            const float sx = static_cast<float>(x) + 0.5f;
+                            const float sy = static_cast<float>(y) + 0.5f;
+                            Color c = has_radial
+                                ? sample_radial_gradient(*arg.radial_gradient, sx, sy, tr)
+                                : sample_linear_gradient(*arg.gradient, sx, sy, tr);
                             if (!c.is_transparent()) set_pixel(x, y, c);
                         }
                     }
@@ -570,10 +649,14 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                                 c.a = static_cast<uint8_t>(c.a * cov);
                                 set_pixel(x, y, c);
                             }
-                            if (has_grad) {
-                                Color c = sample_linear_gradient(*arg.gradient,
-                                                                 static_cast<float>(x) + 0.5f,
-                                                                 static_cast<float>(y) + 0.5f, tr);
+                            if (has_grad || has_radial) {
+                                Color c = has_radial
+                                    ? sample_radial_gradient(*arg.radial_gradient,
+                                                             static_cast<float>(x) + 0.5f,
+                                                             static_cast<float>(y) + 0.5f, tr)
+                                    : sample_linear_gradient(*arg.gradient,
+                                                             static_cast<float>(x) + 0.5f,
+                                                             static_cast<float>(y) + 0.5f, tr);
                                 c.a = static_cast<uint8_t>(c.a * cov);
                                 set_pixel(x, y, c);
                             }

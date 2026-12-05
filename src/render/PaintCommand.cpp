@@ -355,7 +355,7 @@ void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
     const bool native_button_chrome = native_button &&
         s.background_color == Color(239, 239, 239) &&
         s.border_color == Color(118, 118, 118) &&
-        s.border_radius == 2.0f && !s.background_gradient &&
+        s.border_radius == 2.0f && !s.background_gradient && !s.background_radial_gradient &&
         border.top == 2.0f && border.right == 2.0f &&
         border.bottom == 2.0f && border.left == 2.0f;
     if (!s.is_visible()) return;
@@ -376,6 +376,13 @@ void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
             cmd.rect = bg_rect;
             cmd.color = Color::transparent();
             cmd.gradient = s.background_gradient;
+            list.add(cmd);
+        }
+        if (!box->background_propagated && s.background_radial_gradient) {
+            DrawRectCommand cmd;
+            cmd.rect = bg_rect;
+            cmd.color = Color::transparent();
+            cmd.radial_gradient = s.background_radial_gradient;
             list.add(cmd);
         }
         return;
@@ -447,6 +454,14 @@ if (!skip_cell_chrome && !box->background_propagated && s.background_gradient) {
     cmd.color = Color::transparent();
     cmd.border_radius = bg_clip_radius;
     cmd.gradient = s.background_gradient;
+    list.add(cmd);
+}
+if (!skip_cell_chrome && !box->background_propagated && s.background_radial_gradient) {
+    DrawRectCommand cmd;
+    cmd.rect = bg_clip_rect;
+    cmd.color = Color::transparent();
+    cmd.border_radius = bg_clip_radius;
+    cmd.radial_gradient = s.background_radial_gradient;
     list.add(cmd);
 }
 // 1b. A `url()` background image (Phase 662): tiles of the decoded bitmap,
@@ -1000,7 +1015,8 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
 }
 } // namespace
 
-DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const Node* top_layer) {
+DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const Node* top_layer,
+                               const ComputedStyle* backdrop_style) {
     DisplayList list;
     if (root_box) {
         // CSS Color 4 §3.2: opacity on the root element (`<html>`) applies to
@@ -1020,11 +1036,20 @@ DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const
         TopLayer top{top_layer, nullptr};
         paint_atom(root_box, list, top);
         if (top.box) {
-            // The top layer: the UA's `::backdrop` over the whole viewport, and
-            // then the dialog's own subtree in front of it. Author styles reach
-            // the dialog but not the backdrop, which is why its colour is here
-            // and not in a stylesheet.
-            list.add(DrawBackdropCommand{Color(0, 0, 0, 26)});
+            // The top layer: the element's `::backdrop` over the whole
+            // viewport, and then the dialog's own subtree in front of it. The
+            // backdrop's colour is its computed `background-color`, which the
+            // UA sheet's `dialog::backdrop` rule and any author rule that
+            // names the pseudo-element gave it; its `opacity` multiplies the
+            // alpha. No style to ask means the UA's own colour.
+            DrawBackdropCommand backdrop{Color(0, 0, 0, 26)};
+            if (backdrop_style) {
+                Color color = backdrop_style->background_color;
+                const float opacity = std::clamp(backdrop_style->opacity, 0.0f, 1.0f);
+                color.a = static_cast<uint8_t>(std::clamp(std::lround(static_cast<float>(color.a) * opacity), 0L, 255L));
+                backdrop.color = color;
+            }
+            list.add(backdrop);
             TopLayer none;
             paint_atom(top.box, list, none);
         }

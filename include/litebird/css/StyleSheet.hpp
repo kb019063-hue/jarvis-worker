@@ -43,6 +43,10 @@ struct PseudoClass {
     std::string name; // "first-child", "last-child", "nth-child", "nth-of-type", "hover", "focus", "active", "disabled", "checked", "not"
     std::string argument;
     std::shared_ptr<SelectorList> compiled_arg;
+    /// The entry that stands for a pseudo-element rather than a pseudo-class:
+    /// `::backdrop`. Selectors 4 §17 counts a pseudo-element as a type
+    /// selector, where every pseudo-class is a class.
+    bool is_pseudo_element{false};
 };
 
 struct AttributeMatch {
@@ -73,7 +77,8 @@ struct SimpleSelector {
         const std::size_t attr_count = !attribute_matches.empty() ? attribute_matches.size() : attributes.size();
         s.classes += static_cast<int>(classes.size() + attr_count);
         for (const auto& pc : pseudo_classes) {
-            if (pc.name != "where") s.classes += 1;
+            if (pc.is_pseudo_element) s.tags += 1;
+            else if (pc.name != "where") s.classes += 1;
         }
         if (!tag_name.empty() && tag_name != "*") s.tags += 1;
         return s;
@@ -96,10 +101,16 @@ struct Selector {
     bool has_host{false};
     bool has_pseudo_element{false};
     /// Which pseudo-element, when `has_pseudo_element`: 0 none, 1 `::before`,
-    /// 2 `::after`. The other pseudo-elements (`::first-line`, `::first-letter`)
-    /// set the flag and leave this 0 -- they still make a selector that matches
-    /// no element, but no generated box is made for them yet.
+    /// 2 `::after`, 3 `::backdrop`. The other pseudo-elements (`::first-line`,
+    /// `::first-letter`) set the flag and leave this 0 -- they still make a
+    /// selector that matches no element, but no generated box is made for them
+    /// yet.
     uint8_t pseudo_element{0};
+    /// A selector that names `::backdrop` somewhere the grammar does not
+    /// allow it: a second pseudo-element, or anything after the one that is
+    /// the subject. Such a selector is not a selector, and its rule is
+    /// dropped (Selectors 4 §3.2).
+    bool invalid{false};
     bool metadata_computed{false};
     bool any_dynamic_specificity{false};
     CombinatorKind combinator_kind{CombinatorKind::Single};

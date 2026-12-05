@@ -227,12 +227,16 @@ test262-runner-self-test:
 
 ## Compare the bytecode VM's answer with the tree-walker's, case by case.
 .PHONY: verify-bytecode
-verify-bytecode: $(BUILD_DIR)/bytecode_probe
+verify-bytecode: $(BUILD_DIR)/bytecode_probe $(BUILD_DIR)/bytecode_super_test
+	@$(BUILD_DIR)/bytecode_super_test
 	@python3 tools/conformance/test_bytecode_probe.py $(BUILD_DIR)/bytecode_probe
 	@python3 tools/conformance/verify_bytecode_agreement.py $(BUILD_DIR)/bytecode_probe
 
 $(BUILD_DIR)/bytecode_probe: $(OBJS) tools/conformance/bytecode_probe.cpp
 	$(CXX) $(CXXFLAGS) $(OBJS) tools/conformance/bytecode_probe.cpp -o $@
+
+$(BUILD_DIR)/bytecode_super_test: $(OBJS) tools/conformance/bytecode_super_test.cpp
+	$(CXX) $(CXXFLAGS) $(OBJS) tools/conformance/bytecode_super_test.cpp -o $@
 
 ## The original offline driver, for rechecking exposed holdout-02 tasks.
 $(BUILD_DIR)/holdout_02_driver: $(OBJS) tools/real_pages/holdout-02/drive.cpp

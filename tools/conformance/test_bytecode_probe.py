@@ -166,6 +166,23 @@ def main(probe: str, check_node: bool = False) -> int:
             if node.stdout != 'SyntaxError\n':
                 raise AssertionError(f'{case.source!r}: Node did not report SyntaxError: {node.stdout!r}')
 
+    # These are real programs; unlike the separate method-body compiler test,
+    # they currently refuse before the VM can execute the method. Assert the
+    # AST's observable error and independently verify its kind with Node.
+    for case in oracle.SUPER_REFUSES:
+        kind = 'TypeError' if 'null.boom' in case.source else 'ReferenceError'
+        actual = oracle.run_probe(probe, case.source)
+        if (not actual.get('ast', '').startswith(f'err:object:{kind}:') or
+                not oracle.is_refusal(actual.get('vm', ''))):
+            raise AssertionError(f'{case.source!r}: expected AST {kind} and VM refusal: {actual!r}')
+        if check_node:
+            code = ('try{(0,eval)(' + json.dumps(case.source) +
+                    ');console.log("accepted")}catch(e){console.log(e.name)}')
+            node = subprocess.run(['node', '-e', code], capture_output=True,
+                                  text=True, timeout=10, check=True)
+            if node.stdout != kind + '\n':
+                raise AssertionError(f'{case.source!r}: Node did not report {kind}: {node.stdout!r}')
+
     # A real refusal is marked at compilation, never guessed from a throw.
     refused = oracle.run_probe(probe, 'try{throw []}catch([a=1]){a}')
     if refused.get('ast') != 'ok:number:1' or not oracle.is_refusal(refused.get('vm', '')):

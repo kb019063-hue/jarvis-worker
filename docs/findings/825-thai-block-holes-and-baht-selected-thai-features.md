@@ -13,7 +13,8 @@ HarfBuzz runs define **292** contracts, including every negative in four
 contexts and positive/matching controls. Native exact shaping rows and
 configured unmodified CLI known-ink checks are used. Pristine CLI **166/292
 → 292/292**, native baseline check **4275** at U+0E00; repaired **10604 normal
-checks** pass on `6b7dcbb1c`. Sanitizer and broader gates are pending.
++ 10604 canonical ASan/UBSan checks**, no report, pass on `6b7dcbb1c`.
+Broader gates are pending.
 
 Reproduction and measurements: [Phase 825](../phases/825-thai-script-identity.md).
 General ScriptExtensions, wider matching, Thai shaping completeness,

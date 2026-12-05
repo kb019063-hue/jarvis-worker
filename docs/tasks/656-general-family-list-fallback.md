@@ -193,7 +193,8 @@ Thai preprocessing/mark behavior remain; **42** false positives (Common
 baht sign U+0E3F + 41 unassigned holes) become contextual. Independently
 versioned Node/fontTools/HarfBuzz specify **292** contracts. Pristine CLI
 **166/292 → 292/292**, native baseline check **4275** at U+0E00; repaired
-**10604 normal checks** pass. Further gates are pending. General
+**10604 normal + 10604 canonical ASan/UBSan checks**, no report, pass.
+Further gates are pending. General
 ScriptExtensions and wider fallback/shaping remain open. See
 [phase](../phases/825-thai-script-identity.md) and
 [finding](../findings/825-thai-block-holes-and-baht-selected-thai-features.md).

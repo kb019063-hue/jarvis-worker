@@ -67,10 +67,10 @@ Pristine main `34de5425a` configured CLI is **166/292**: exactly **126**
 Latin/mixed negative contexts fail. All 86 actual Thai witnesses, 32 native
 Thai-mark matching contracts, 42 same-Thai negative contexts and six
 ordinary/Inherited/matching controls pass. Native baseline aborts at check
-**4275**, U+0E00. Production `6b7dcbb1c` passes **10604 normal checks** and
-configured CLI **292/292**. This includes existing Thai SARA AM preprocessing
-and Thai mark handling; no preprocessing code changes. Own sanitizer, broad
-gates, strict pixels, earlier CLI controls and costs are pending. Draft retained.
+**4275**, U+0E00. Production `6b7dcbb1c` passes **10604 normal + 10604
+canonical ASan/UBSan checks**, no report, and configured CLI **292/292**.
+The canonical sanitizer ran after push, on documentation head `bcc8192a8`. This includes existing Thai SARA AM preprocessing
+and Thai mark handling; no preprocessing code changes. Broad gates, strict pixels, earlier CLI controls and costs are pending. Draft retained.
 
 ## Still open
 

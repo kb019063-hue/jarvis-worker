@@ -4,8 +4,10 @@ Status: **open**. The lane is Phase 806's
 (`docs/phases/806-a-computed-style-differential.md`): 200 generated pages, 2,646
 graded `(element, property)` answers, 36 excluded because the two references
 disagree. Its first run found 193 answers this engine gave that both references
-refused. Phase 809 closed the logical margin/padding longhand cause; the current
-ledger has 95 disagreements, and the other seven original causes remain open.
+refused. Phase 809 closed the logical margin/padding longhand cause and its
+axis-shorthand follow-up. The current ledger has 83 disagreements: Phase 809
+reduced it to 95, and independent computed-keyword fixes in Phase 818 reduced
+it further. The other seven original causes remain open.
 
 ## Where the lane came from
 
@@ -34,9 +36,11 @@ found five causes; 200 generated pages found eight.
 
 ## What the two references agree about
 
-jsdom 31.0.0 and Chromium 158.0.0 agree on 2,646 of 2,682 asked answers, and
-Phase 809 leaves the engine giving their answer for 2,551 of those. Where they
-agree, they agree exactly, as text: not "within a pixel" but the same string.
+jsdom 31.0.0 and Chromium 158.0.0 agree on 2,646 of 2,682 asked answers.
+Phase 809 left the engine giving their answer for 2,551 of those; after the
+independent computed-keyword fixes in Phase 818, the current ledger has 2,563
+matching answers. Where the references agree, they agree exactly, as text: not
+"within a pixel" but the same string.
 
 - every absolute length in `px`, `in`, `pt`, `pc`, `em` and `rem`, including a
   `calc()` of two of them (`calc(10px + 2em)` is `42px` at a 16px font);
@@ -134,9 +138,10 @@ the causes below even though `background` never does.
 
 The lane records an answer only when the two references agree *and* the engine
 differs, so the ledger is a debt of exactly the answers that are wrong, one line
-per `(case, element, property)`. The first run had 193 such answers; after Phase
-809 closed the logical margin/padding cause, the current ledger has 95. The
-original logical cause accounted for 84 answers across the lane's vocabulary.
+per `(case, element, property)`. The first run had 193 such answers; Phase 809's longhand fix reduced the
+ledger to 95, and the current ledger has 83 after the independent computed-
+keyword fixes in Phase 818. The original logical longhand cause accounted for
+84 answers across the lane's vocabulary.
 The alternative — one line per cause — would hide which answers moved, and the
 point of the ledger is that a fix which repairs some of a cause and breaks
 another answer cannot pass.

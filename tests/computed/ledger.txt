@@ -4,7 +4,7 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-computed-write` writes it from a run,
 # and a person reads what it wrote.
-# 200 cases, 2646 graded answers, 36 excluded, 95 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 2646 graded answers, 36 excluded, 83 disagreements, 0 unanswered, 0 refusals
 #
 case-0001 :: q7-e:text-decoration
 case-0006 :: q3-e:color
@@ -14,10 +14,8 @@ case-0012 :: q3-e:display
 case-0018 :: q5-e:display
 case-0019 :: q5-e:margin-top
 case-0021 :: q7-e:margin-top
-case-0022 :: q3-e:text-rendering
 case-0023 :: q1-e:transition-duration
 case-0023 :: q1-e:transition-property
-case-0029 :: q0-e:text-rendering
 case-0034 :: q4-e:background-repeat
 case-0034 :: q5-e:background-repeat
 case-0039 :: q5-e:display
@@ -33,26 +31,20 @@ case-0053 :: q3-e:background-repeat
 case-0060 :: q6-e:color
 case-0060 :: q6-e:display
 case-0060 :: q6-e:margin-top
-case-0061 :: q6-e:text-rendering
 case-0067 :: q6-e:display
-case-0073 :: q7-e:text-rendering
 case-0076 :: q1-e:display
 case-0076 :: q8-e:margin-top
-case-0079 :: q3-e:text-rendering
 case-0080 :: q2-e:perspective
 case-0082 :: q3-e:align-items
 case-0082 :: q3-e:justify-items
 case-0091 :: q1-e:margin-top
 case-0091 :: q2-e:display
-case-0092 :: q4-e:text-rendering
 case-0097 :: q4-e:text-decoration
 case-0100 :: q1-e:color
 case-0100 :: q1-e:display
 case-0100 :: q1-e:margin-top
 case-0100 :: q6-e:text-decoration
 case-0103 :: q0-e:display
-case-0107 :: q1-e-k:quotes
-case-0107 :: q1-e:quotes
 case-0107 :: q4-e:background-repeat
 case-0110 :: q1-e:transition-duration
 case-0110 :: q1-e:transition-property
@@ -72,16 +64,13 @@ case-0127 :: q0-e:text-decoration
 case-0127 :: q9-e:margin-top
 case-0129 :: q3-e:color
 case-0129 :: q3-e:display
-case-0129 :: q4-e:text-rendering
 case-0130 :: q8-e:background-repeat
 case-0133 :: q3-e:transition
 case-0133 :: q3-e:transition-duration
 case-0133 :: q3-e:transition-property
 case-0133 :: q4-e:background-repeat
-case-0133 :: q7-e:text-rendering
 case-0138 :: q3-e:transition-duration
 case-0138 :: q3-e:transition-property
-case-0141 :: q8-e:text-rendering
 case-0143 :: q6-e:align-items
 case-0143 :: q6-e:justify-items
 case-0147 :: q4-e:background-repeat
@@ -95,7 +84,6 @@ case-0168 :: q2-e:margin-top
 case-0173 :: q5-e:text-decoration
 case-0181 :: q5-e:display
 case-0183 :: q3-e:display
-case-0187 :: q1-e:text-rendering
 case-0187 :: q2-e:display
 case-0191 :: q0-e:background-repeat
 case-0195 :: q1-e:text-decoration

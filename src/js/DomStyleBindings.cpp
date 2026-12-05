@@ -1455,6 +1455,10 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"border-left", {"border-left-width", "border-left-style", "border-left-color"}},
         {"margin", {"margin-top", "margin-right", "margin-bottom", "margin-left"}},
         {"padding", {"padding-top", "padding-right", "padding-bottom", "padding-left"}},
+        {"margin-block", {"margin-block-start", "margin-block-end"}},
+        {"margin-inline", {"margin-inline-start", "margin-inline-end"}},
+        {"padding-block", {"padding-block-start", "padding-block-end"}},
+        {"padding-inline", {"padding-inline-start", "padding-inline-end"}},
         {"inset-block", {"inset-block-start", "inset-block-end"}},
         {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
         {"scroll-margin", {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"}},
@@ -1528,7 +1532,9 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         return true;
     }
 
-    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline" ||
+        name == "margin-block" || name == "margin-inline" ||
+        name == "padding-block" || name == "padding-inline") {
         if (parts.size() > 2) return false;
         std::string a, b;
         if (!normalize_value(def.longhands[0], parts[0], a, true)) return false;
@@ -1914,7 +1920,9 @@ public:
             name == "scroll-padding") {
             return four_sides(values[0], values[1], values[2], values[3]);
         }
-        if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
+        if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline" ||
+            name == "margin-block" || name == "margin-inline" ||
+            name == "padding-block" || name == "padding-inline") {
             return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
         }
         if (name == "border-image") {
@@ -3605,6 +3613,10 @@ const std::vector<std::string>* parts_of(const std::string& name) {
         {"gap", {"row-gap", "column-gap"}},
         {"inset-block", {"inset-block-start", "inset-block-end"}},
         {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
+        {"margin-block", {"margin-block-start", "margin-block-end"}},
+        {"margin-inline", {"margin-inline-start", "margin-inline-end"}},
+        {"padding-block", {"padding-block-start", "padding-block-end"}},
+        {"padding-inline", {"padding-inline-start", "padding-inline-end"}},
         {"scroll-margin", {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"}},
         {"scroll-padding", {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"}},
         {"inset", {"top", "right", "bottom", "left"}},
@@ -3671,6 +3683,18 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
     if (parts.empty()) return false;
     if (parts.size() == 1 && is_global_keyword(lower)) {
         for (const auto& longhand : *longhands) out.emplace_back(longhand, lower);
+        return true;
+    }
+    if (name == "margin-block" || name == "margin-inline" ||
+        name == "padding-block" || name == "padding-inline") {
+        if (parts.size() > 2) return false;
+        std::string first, second;
+        if (!normalize_value((*longhands)[0], parts[0], first, true) ||
+            !normalize_value((*longhands)[1], parts.back(), second, true)) {
+            return false;
+        }
+        out.emplace_back((*longhands)[0], first);
+        out.emplace_back((*longhands)[1], second);
         return true;
     }
     if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
@@ -3888,7 +3912,9 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         if (v[0] == "row") return v[1];
         return v[0] + " " + v[1];
     }
-    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline" ||
+        name == "margin-block" || name == "margin-inline" ||
+        name == "padding-block" || name == "padding-inline") {
         return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
     }
     if (name == "inset" || name == "border-radius" || name == "scroll-margin" || name == "scroll-padding") {
@@ -3935,6 +3961,10 @@ bool covered_by(const std::string& shorthand, const std::string& name) {
         {"gap", {"row-gap", "column-gap"}},
         {"inset-block", {"inset-block-start", "inset-block-end"}},
         {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
+        {"margin-block", {"margin-block-start", "margin-block-end"}},
+        {"margin-inline", {"margin-inline-start", "margin-inline-end"}},
+        {"padding-block", {"padding-block-start", "padding-block-end"}},
+        {"padding-inline", {"padding-inline-start", "padding-inline-end"}},
         {"inset", {"top", "right", "bottom", "left"}},
         {"border-radius",
          {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",

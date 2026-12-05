@@ -3,8 +3,8 @@
 Phase 806's computed-style differential found logical margin and padding
 longhands whose mapped physical computed values stayed at `0px`. Phase 789
 mapped logical insets in `horizontal-tb`; it did not measure vertical inset
-mapping. This phase closes the margin/padding longhand task without changing
-layout.
+mapping. Phase 809 closes the margin/padding longhand and logical-axis
+shorthand gaps in CSSOM computed values, without changing layout.
 
 ## What both references answer
 
@@ -29,12 +29,22 @@ margin and padding longhands compute to `0px`, and a declared unitless zero
 also serializes as `0px`. The physical `margin` and `padding` shorthands are
 assembled from the mapped physical sides.
 
-When both spellings name one side, both references return the winning
-cascaded value through either spelling. Inline declaration order and stylesheet
-source order choose the later declaration at equal cascade priority; a more
-specific declaration and `!important` retain their normal cascade precedence.
-A physical `margin` or `padding` shorthand also participates through its
-expanded physical longhands.
+The references also agree that `margin-block`, `margin-inline`,
+`padding-block` and `padding-inline` expand to their logical start/end
+longhands. One value supplies both sides; two values supply start then end.
+Those logical values map to physical sides through the same writing-mode and
+direction table. For example, in horizontal LTR, `margin-block: 5px 6px`
+computes `margin-top: 5px`, `margin-bottom: 6px` and physical `margin` as
+`5px 0px 6px`; `margin-inline: 7px 8px` gives left `7px`, right `8px` and
+`margin` as `0px 8px 0px 7px`. In `vertical-rl`, `padding-block: 15px 16px`
+gives right `15px` and left `16px`.
+
+When physical and logical spellings name one side, both references return the
+winning cascaded value through either spelling. Inline declaration order and
+stylesheet source order choose the later declaration at equal cascade
+priority; a more specific declaration and `!important` retain their normal
+cascade precedence. Physical `margin` or `padding` shorthands also participate
+through their expanded physical longhands.
 
 The older SVG writing-mode keywords already accepted by this engine were
 measured separately in Chromium: `lr`, `lr-tb`, `rl` and `rl-tb` serialize as
@@ -46,33 +56,47 @@ cross-checked cases.
 
 ## What changed
 
-`computed_longhand` now derives the physical/logical partner from the computed
+`computed_longhand` derives the physical/logical partner from computed
 writing mode and direction for all five modern modes (and the accepted legacy
-aliases). A per-entry application order preserves the cascade winner across
+aliases). Per-entry application order preserves the cascade winner across
 logical and physical spellings, including values expanded from physical
-shorthands. The change is CSSOM-only: no layout positioning, box sizing or
-used values are changed. Logical inset mapping remains a separate path.
+shorthands.
 
-The regression suite covers logical-only and physical-only declarations for
-all five modern modes in LTR and RTL, horizontal RTL controls, empty and zero
-values, inline and stylesheet alias conflicts, specificity and importance,
-physical shorthand conflicts, and two legacy writing-mode controls.
+The stylesheet and inline declaration paths now expand the four logical-axis
+shorthands to their two logical longhands. Their computed shorthand values are
+assembled from those computed logical longhands, so physical partners and
+alias winners are reflected in the result. `CSSStyleDeclaration` shorthand
+writes and serialization use the same pair expansion. The change is CSSOM-only:
+no layout positioning, box sizing or used values are changed. Logical inset
+mapping remains a separate path.
+
+## Regression suites
+
+`tests/suites/809-logical-margins-and-padding-compute-their-physical-partners.cpp`
+covers logical-only and physical-only declarations for all five modern modes
+in LTR and RTL, horizontal RTL controls, empty and zero values, inline and
+stylesheet alias conflicts, specificity and importance, physical shorthand
+conflicts, and two legacy writing-mode controls.
+
+`tests/suites/809-logical-margin-padding-shorthands-do-not-expand.cpp` covers
+all four logical-axis shorthands, one- and two-value forms, horizontal LTR/RTL,
+`vertical-rl` and `vertical-lr`, physical partners, stylesheet and inline
+declarations, CSSStyleDeclaration writes, alias order, and `!important`.
 
 ## How it was verified
 
 ```
 make -j2 suite SUITE=tests/suites/809-logical-margins-and-padding-compute-their-physical-partners.cpp
 one_suite: 1 suite(s) passed, each alone: logical_margins_and_padding_compute_their_physical_partners
+make -j2 suite SUITE=tests/suites/809-logical-margin-padding-shorthands-do-not-expand.cpp
+one_suite: 1 suite(s) passed, each alone: logical_margin_and_padding_axis_shorthands_expand_to_physical_computed_values
+make diff-computed
+200 cases, 2646 graded answers, 36 excluded, 83 disagreements, 0 unanswered, 0 refusals
+ledger    83 line(s); 83 disagreement(s) this run
+ok: every graded answer agrees, and the ledger is exact
 ```
 
-The measured modern-mode/reference probe produced 25 identical output lines in
-jsdom and Chromium, and after the change Litebird matched all 25. The two
-physical-shorthand cases in a separate four-case probe confirmed that the
-physical `margin` and `padding` shorthands share the same winner with a mapped
-logical longhand in both references and the engine.
-
-The pinned computed-style lane remains an independent check of its 200 cases;
-its current disagreement ledger is documented with the remaining causes in
-[Finding 806](../findings/806-what-three-implementations-answer.md). The
-separate logical margin/padding shorthand expansion gap found while probing is
-tracked as its own task; this phase does not claim to fix it.
+The original lane had 193 disagreements; the longhand mapping reduced that to
+95. The current ledger has 83 after the independent computed-keyword fixes in
+Phase 818. The remaining causes are listed in
+[Finding 806](../findings/806-what-three-implementations-answer.md).

@@ -1,38 +1,51 @@
 # A logical margin and a logical padding compute no physical partner
 
-**A logical margin and a logical padding compute no physical partner** since Phase 806 ([phase](docs/phases/806-a-computed-style-differential.md),
-[finding](docs/findings/806-what-three-implementations-answer.md)): Phase 806 built a
-computed-style differential — one page of declarations read back by this engine, by jsdom 31.0.0's
-cssstyle and by Chromium 158.0.0, graded only where the two references agree — and this is one of the
-eight causes behind the 193 answers both references refuse. Nothing is fixed yet.
+**Done in Phase 809** ([phase](../phases/809-logical-margins-and-padding-map-to-physical-computed-sides.md),
+[finding](../findings/809-logical-margin-and-padding-aliases-share-computed-sides)).
+Phase 806's computed-style differential found logical margin and padding
+longhands whose mapped physical computed values stayed at `0px`. Phase 789
+mapped logical insets in `horizontal-tb`; it did not cover these properties.
 
-Phase 789 gave the four logical insets their physical partners: `inset-block-start: 7px`
-computes `top: 7px`, as both references do. It did not give them to the margins and paddings,
-which CSS Logical Properties 1 §2.2 makes the same kind of declaration: `margin-block-start: 12pt`
-is `margin-top: 16px`, and this engine answers `margin-top: 0px` — the initial value, because
-nothing ever wrote one. Phase 806's differential found 84 answers of this shape over four
-properties (`margin-block-start`, `margin-inline-start`, `padding-block-start/end`,
-`padding-inline-start`) and every length in its vocabulary, and both references agree on all 84.
+Phase 809 maps the margin and padding longhands in both directions for
+`horizontal-tb`, `vertical-rl`, `vertical-lr`, `sideways-rl` and `sideways-lr`,
+with inline sides following `direction`. Logical-only values appear on their
+physical partners, physical-only values appear under their logical names, and
+both names return the same winner when both spellings are declared. Source
+order, specificity and `!important` follow the cascade; physical `margin` and
+`padding` shorthands also participate through their expanded sides. Missing
+longhands and declared unitless zero compute to `0px`.
 
-**Still open:** The mapping of each logical longhand onto its physical partner, and of the physical
-declaration onto the logical one (`src/js/DomStyleBindings.cpp` has the second half for the insets
-at line 4964, and the four-name table at line 395 for the first; the margin and padding tables have
-neither). A writing mode changes which physical property a block axis names, and Phase 789 wrote
-down why the horizontal case is decided without one.
+jsdom 31.0.0 and Chromium 158.0.8127.0 agree on the five modern modes in both
+directions, and on the alias-conflict probes. Chromium also supplied the
+mapping for the older accepted SVG writing-mode keywords; jsdom refuses those
+legacy computed-style cases, so they are not claimed as a two-reference
+agreement. This is computed-style mapping only and changes no layout behavior.
+
+**Still open in this family:** `margin-block`, `margin-inline`, `padding-block`
+and `padding-inline` are not expanded into their computed longhands. That
+separate measured gap is tracked in
+[`809-logical-margin-padding-shorthands-do-not-expand.md`](809-logical-margin-padding-shorthands-do-not-expand.md).
 
 ## Files
 
-`src/js/DomStyleBindings.cpp` (`resolved()`, `property_rules()`, the logical tables),
-`tests/suites/789-logical-insets-compute-their-physical-partners.cpp`
+`src/js/DomStyleBindings.cpp`,
+`tests/suites/809-logical-margins-and-padding-compute-their-physical-partners.cpp`,
+`tests/computed/ledger.txt`.
 
 ## Described in
 
-CSS Logical Properties 1 §2.2,
-`docs/phases/789-logical-insets-compute-their-physical-partners.md`,
-`docs/findings/806-what-three-implementations-answer.md` (cause 1)
+[Phase 806](../phases/806-a-computed-style-differential.md),
+[Finding 806](../findings/806-what-three-implementations-answer.md),
+[Phase 789](../phases/789-logical-insets-compute-their-physical-partners.md),
+CSS Logical Properties and Values 1 §2.2, CSS Writing Modes 4, CSS Cascade 5.
 
-## Note
+## Verification
 
-`python3 tools/computed/diff_computed.py --count 200 --verbose | grep -c "margin-block-start"`
-is the line count this row is measured by; fixing it should empty the `logical` rows of
-`tests/computed/ledger.txt`, and the run fails until those lines are deleted.
+```
+make -j2 suite SUITE=tests/suites/809-logical-margins-and-padding-compute-their-physical-partners.cpp
+one_suite: 1 suite(s) passed, each alone: logical_margins_and_padding_compute_their_physical_partners
+```
+
+The Phase 809 write-up records the two-reference measurement, the complete
+mode/direction table, and the remaining shorthand finding. The computed-style
+ledger now records 95 disagreements, down from the original 193.

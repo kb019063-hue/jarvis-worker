@@ -1787,6 +1787,9 @@ struct Entry {
     bool important{false};
     /// A longhand that a listed shorthand stands for: stored, not listed.
     bool implicit{false};
+    /// Effective declaration application order, used when logical and physical
+    /// longhands name the same computed side.
+    std::size_t cascade_order{0};
 };
 
 class Block {
@@ -1799,7 +1802,10 @@ public:
     /// is no parent to ask.
     bool orphan{false};
 
-    void clear() { entries.clear(); }
+    void clear() {
+        entries.clear();
+        next_cascade_order = 0;
+    }
 
     const Entry* find(const std::string& name) const {
         for (const auto& entry : entries) {
@@ -2214,7 +2220,7 @@ public:
                         break;
                     }
                 }
-                Entry listed{name, raw, important, false};
+                Entry listed{name, raw, important, false, next_cascade_order++};
                 if (position < entries.size()) entries[position] = listed;
                 else entries.push_back(listed);
                 entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& entry) {
@@ -2253,7 +2259,7 @@ public:
                                              return kept.name == name || covered_by(name, kept.name);
                                          }),
                           entries.end());
-            entries.push_back({name, trimmed, important, false});
+            entries.push_back({name, trimmed, important, false, next_cascade_order++});
             for (const auto& [longhand, value] : decomposed) store(longhand, value, important, true);
             return true;
         }
@@ -2469,6 +2475,8 @@ public:
     }
 
 private:
+    std::size_t next_cascade_order{0};
+
     static std::string join_parts(std::initializer_list<std::string> parts) {
         std::string out;
         for (const auto& part : parts) {
@@ -2506,13 +2514,15 @@ private:
     }
 
     void store(const std::string& name, const std::string& value, bool important, bool implicit) {
+        const std::size_t cascade_order = next_cascade_order++;
         if (Entry* existing = find(name)) {
             existing->value = value;
             existing->important = important;
             existing->implicit = implicit;
+            existing->cascade_order = cascade_order;
             return;
         }
-        entries.push_back({name, value, important, implicit});
+        entries.push_back({name, value, important, implicit, cascade_order});
     }
 
     // Splits "a / b / c" into its lines (the lines never contain "/").
@@ -4650,6 +4660,54 @@ bool is_color_property(const std::string& name) {
 
 enum class Found { No, Yes, Unknown };
 
+const Entry* declared_entry_for(const Block& block, const std::string& name) {
+    if (const Entry* entry = block.find(name); entry && !entry->value.empty()) return entry;
+    const Entry* latest = nullptr;
+    for (const auto& entry : block.entries) {
+        if (!entry.value.empty() && covered_by(entry.name, name) &&
+            (!latest || entry.cascade_order > latest->cascade_order)) {
+            latest = &entry;
+        }
+    }
+    return latest;
+}
+
+std::string margin_padding_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
+    std::string prefix;
+    if (name.rfind("margin-", 0) == 0) prefix = "margin-";
+    else if (name.rfind("padding-", 0) == 0) prefix = "padding-";
+    else return std::string();
+
+    // Blink serializes the older SVG writing-mode keywords as their modern
+    // equivalents. jsdom refuses these legacy values, but the parser accepts
+    // them, so give them the same side mapping as the measured modern modes.
+    const std::string mode = ascii_lower(writing_mode);
+    const bool horizontal = one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+    const bool vertical_rl = one_of(mode, {"vertical-rl", "sideways-rl", "tb", "tb-rl"});
+    const bool vertical_lr = one_of(mode, {"vertical-lr", "sideways-lr"});
+    if (!horizontal && !vertical_rl && !vertical_lr) return std::string();
+
+    const bool sideways_lr = mode == "sideways-lr";
+    const std::string block_start = horizontal ? "top" : vertical_rl ? "right" : "left";
+    const std::string block_end = horizontal ? "bottom" : vertical_rl ? "left" : "right";
+    const bool inline_start_is_bottom = horizontal ? false : (sideways_lr != rtl);
+    const std::string inline_start = horizontal ? (rtl ? "right" : "left")
+                                                : (inline_start_is_bottom ? "bottom" : "top");
+    const std::string inline_end = horizontal ? (rtl ? "left" : "right")
+                                              : (inline_start_is_bottom ? "top" : "bottom");
+    const std::string suffix = name.substr(prefix.size());
+
+    if (suffix == "block-start") return prefix + block_start;
+    if (suffix == "block-end") return prefix + block_end;
+    if (suffix == "inline-start") return prefix + inline_start;
+    if (suffix == "inline-end") return prefix + inline_end;
+    if (suffix == block_start) return prefix + "block-start";
+    if (suffix == block_end) return prefix + "block-end";
+    if (suffix == inline_start) return prefix + "inline-start";
+    if (suffix == inline_end) return prefix + "inline-end";
+    return std::string();
+}
+
 Found declared_in(const Block& block, const std::string& name, std::string& value) {
     if (const Entry* entry = block.find(name); entry && !entry->value.empty()) {
         value = entry->value;
@@ -4970,8 +5028,9 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // In horizontal-tb, the logical inset is also the physical inset on
         // its mapped side. Keep the logical property as its own computed
         // value; only a physical property with no declaration consults the
-        // corresponding logical longhand. Vertical writing modes are not
-        // mapped here: this engine does not implement their layout mapping.
+        // corresponding logical longhand. This inset path remains
+        // horizontal-tb only; Phase 809's margin/padding mapping is separate
+        // and changes no layout behavior.
         std::string logical_name;
         if (name == "top") logical_name = "inset-block-start";
         else if (name == "bottom") logical_name = "inset-block-end";
@@ -4991,38 +5050,19 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         "padding-top", "padding-right", "padding-bottom", "padding-left",
         "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
     });
-    if (found == Found::No && margin_or_padding_longhand &&
-        ascii_lower(computed_longhand(realm, element, block, "writing-mode", depth + 1)) == "horizontal-tb") {
-        // In horizontal-tb the logical margins and paddings name these same
-        // four sides. Read across only when the queried spelling has no
-        // declaration; if both spellings are declared, cascade order between
-        // them is a separate part of the cascade and is not inferred here.
-        const bool inline_side = one_of(name, {
-            "margin-left", "margin-right", "margin-inline-start", "margin-inline-end",
-            "padding-left", "padding-right", "padding-inline-start", "padding-inline-end",
-        });
-        const bool rtl = inline_side &&
-            ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
-        std::string mapped_name;
-        if (name == "margin-top") mapped_name = "margin-block-start";
-        else if (name == "margin-bottom") mapped_name = "margin-block-end";
-        else if (name == "padding-top") mapped_name = "padding-block-start";
-        else if (name == "padding-bottom") mapped_name = "padding-block-end";
-        else if (name == "margin-block-start") mapped_name = "margin-top";
-        else if (name == "margin-block-end") mapped_name = "margin-bottom";
-        else if (name == "padding-block-start") mapped_name = "padding-top";
-        else if (name == "padding-block-end") mapped_name = "padding-bottom";
-        else if (name == "margin-left") mapped_name = rtl ? "margin-inline-end" : "margin-inline-start";
-        else if (name == "margin-right") mapped_name = rtl ? "margin-inline-start" : "margin-inline-end";
-        else if (name == "padding-left") mapped_name = rtl ? "padding-inline-end" : "padding-inline-start";
-        else if (name == "padding-right") mapped_name = rtl ? "padding-inline-start" : "padding-inline-end";
-        else if (name == "margin-inline-start") mapped_name = rtl ? "margin-right" : "margin-left";
-        else if (name == "margin-inline-end") mapped_name = rtl ? "margin-left" : "margin-right";
-        else if (name == "padding-inline-start") mapped_name = rtl ? "padding-right" : "padding-left";
-        else if (name == "padding-inline-end") mapped_name = rtl ? "padding-left" : "padding-right";
-        std::string mapped_value;
-        if (!mapped_name.empty() && declared_in(block, mapped_name, mapped_value) == Found::Yes) {
-            return computed_longhand(realm, element, block, mapped_name, depth + 1);
+    if (margin_or_padding_longhand) {
+        const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+        const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+        const std::string mapped_name = margin_padding_partner(name, writing_mode, rtl);
+        if (!mapped_name.empty()) {
+            // Logical and physical spellings are aliases for one side. The
+            // block was built in cascade order, so use the spelling whose
+            // winning declaration was applied last, whichever one was queried.
+            const Entry* own_entry = declared_entry_for(block, name);
+            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            if (mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) {
+                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+            }
         }
     }
     if (found == Found::Unknown) return std::string();

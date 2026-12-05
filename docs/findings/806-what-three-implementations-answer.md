@@ -3,8 +3,9 @@
 Status: **open**. The lane is Phase 806's
 (`docs/phases/806-a-computed-style-differential.md`): 200 generated pages, 2,646
 graded `(element, property)` answers, 36 excluded because the two references
-disagree, 193 answers this engine gives that both of them refuse. Eight causes
-behind the 193, each now a task row of its own; none of them is fixed here.
+disagree. Its first run found 193 answers this engine gave that both references
+refused. Phase 809 closed the logical margin/padding longhand cause; the current
+ledger has 95 disagreements, and the other seven original causes remain open.
 
 ## Where the lane came from
 
@@ -33,9 +34,9 @@ found five causes; 200 generated pages found eight.
 
 ## What the two references agree about
 
-jsdom 31.0.0 and Chromium 158.0.0 agree on 2,646 of 2,682 asked answers, and the
-engine gives their answer for 2,453 of those. Where they agree, they agree
-exactly, as text: not "within a pixel" but the same string.
+jsdom 31.0.0 and Chromium 158.0.0 agree on 2,646 of 2,682 asked answers, and
+Phase 809 leaves the engine giving their answer for 2,551 of those. Where they
+agree, they agree exactly, as text: not "within a pixel" but the same string.
 
 - every absolute length in `px`, `in`, `pt`, `pc`, `em` and `rem`, including a
   `calc()` of two of them (`calc(10px + 2em)` is `42px` at a 16px font);
@@ -83,12 +84,15 @@ the causes below even though `background` never does.
 ## The eight causes
 
 1. **A logical margin or a logical padding computes no physical partner** — 84
-   answers. `margin-block-start: 12pt` reads `0px` where both references read
-   `16px`, and the same for `margin-inline-start`, `padding-block-start/end` and
-   `padding-inline-start`. CSS Logical Properties 1 §2.2 makes them the same
-   declaration written on another axis. Phase 789 did this for the four insets
-   (`inset-block-start` → `top`, `src/js/DomStyleBindings.cpp`), and the tables
-   that do it there have no rows for margins or paddings.
+   answers in the original run; **closed in Phase 809**. `margin-block-start: 12pt`
+   read `0px` where both references read `16px`, and the same for the other
+   logical margin/padding longhands in the lane. CSS Logical Properties 1
+   §2.2 makes them the same declaration written on another axis. Phase 809 maps
+   each longhand to its physical side and back for horizontal, vertical and
+   sideways writing modes; inline sides also follow `direction`. Both
+   references choose one cascade winner for simultaneous logical and physical
+   declarations, and the engine now does too. Phase 789's inset mapping remains
+   a separate horizontal-tb path.
 2. **Three shorthands expand to nothing** — 33 answers. `transition: opacity 1s`
    leaves `transition-property` and `transition-duration` unanswered (their
    initial values read back as the empty string), `place-items` leaves
@@ -126,17 +130,18 @@ the causes below even though `background` never does.
    Decoration 3 §2: the shorthand sets the longhands, but its computed value is
    serialised from what it set.
 
-## Why the ledger is 193 lines
+## Why the first ledger was 193 lines
 
 The lane records an answer only when the two references agree *and* the engine
 differs, so the ledger is a debt of exactly the answers that are wrong, one line
-per `(case, element, property)`. It is long because each cause reaches many
-answers: the logical margins and paddings alone are 84 of them, over four
-properties and every length in the vocabulary. The alternative — one line per
-cause — would hide which answers moved, and the point of the ledger is that a
-fix which repairs some of a cause and breaks another answer cannot pass.
+per `(case, element, property)`. The first run had 193 such answers; after Phase
+809 closed the logical margin/padding cause, the current ledger has 95. The
+original logical cause accounted for 84 answers across the lane's vocabulary.
+The alternative — one line per cause — would hide which answers moved, and the
+point of the ledger is that a fix which repairs some of a cause and breaks
+another answer cannot pass.
 
 It is also why the corpus is pinned to seed 1 and 200 cases: a different corpus
 is a different set of questions, and every line would go stale at once. A line
 whose answer starts agreeing fails the run until it is deleted, which is how a
-fix to any of the eight will announce itself.
+fix to any remaining cause will announce itself.

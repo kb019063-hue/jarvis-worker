@@ -1,8 +1,8 @@
 // Phase 789, finding 789: CSSOM maps horizontal logical insets to physical
 // computed values. The physical values below were measured in jsdom 31.0.0
-// and Chromium 158.0.8127.0; both references agree. This holds horizontal-tb
-// only: vertical writing-mode mapping is outside the engine's support and was
-// not measured in either reference.
+// and Chromium 158.0.8127.0; both references agree. This suite covers
+// horizontal-tb insets only; vertical inset mapping was outside Phase 789 and
+// is not tested here.
 TEST(horizontal_logical_insets_are_also_their_physical_computed_values) {
     using namespace litebird;
     TestPage page(TestPage::WithUrl{});

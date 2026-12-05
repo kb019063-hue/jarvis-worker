@@ -8,7 +8,7 @@ The lane exists because computed style is where the engine's CSS answers become 
 
 **The controls:** eleven judgements in `--self-test`, made on answers written by hand, plus `--mutation` — one declaration of the first question of each case moved to another value its property accepts on the page the *engine* sees, while the references read the page as written: 173 cases perturbed, the engine's answer moved in 170, every moved answer reported and nothing else reported.
 
-**Still open:** the eight causes it found (the eight rows directly below this one in `AGENTS.md`'s table), and the parts of the question the lane does not ask — `el.style` writes, pseudo-elements, and any value that needs a layout (a percentage length, a viewport unit, an `ex` or a `ch`), which the DOM corpus and the layout lane measure instead.
+**Still open:** seven of the original eight causes remain (the logical margin/padding longhand row was closed in Phase 809), and the parts of the question the lane does not ask — `el.style` writes, pseudo-elements, and any value that needs a layout (a percentage length, a viewport unit, an `ex` or a `ch`), which the DOM corpus and the layout lane measure instead. The pinned 200-case lane now records 95 disagreements, down from its original 193.
 
 ## Files
 

@@ -644,7 +644,9 @@ was when the last watch ended.
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
-| **A logical margin and a logical padding compute no physical partner** ([task](docs/tasks/806-a-logical-margin-computes-no-physical-partner.md)) | | | |
+| ~~**A logical margin and a logical padding compute no physical partner**~~ **Done in Phase 809** ([phase](docs/phases/809-logical-margins-and-padding-map-to-physical-computed-sides.md), [finding](docs/findings/809-logical-margin-and-padding-aliases-share-computed-sides.md)) ([task](docs/tasks/806-a-logical-margin-computes-no-physical-partner.md)) | | | |
+| | | | |
+| **`margin-block`, `margin-inline`, `padding-block` and `padding-inline` do not expand to computed longhands** ([task](docs/tasks/809-logical-margin-padding-shorthands-do-not-expand.md)) | | | |
 | | | | |
 | **`transition`, `place-items` and `background` expand to nothing when they are read back** ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
 | | | | |

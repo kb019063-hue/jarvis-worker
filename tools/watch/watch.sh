@@ -587,7 +587,21 @@ cands)
       runs="$(runs_of "$full" 2>/dev/null)"; case "$runs" in ""|"{"*) runs="its runs could not be read" ;; esac
       off="$(wip_off_at "$n")"
       if [ -n "$off" ]; then
-        echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC ($runs): finished and not made ready. \`tools/watch/watch.sh ready $n\` makes it ready and says so on it; it is taken at the next look" >&2
+        # What is said of it hangs on what its run says. Until 5 December
+        # 2026 the words were "finished and not made ready ... it is taken at
+        # the next look" whatever the run said. Of #820 they were printed at
+        # 13:47 UTC with "completed/failure x1" in the same line: its own new
+        # suite had failed in "Build & unit tests" ten minutes before. Made
+        # ready on that advice, it would have been refused at the next look
+        # for the failed run, and then sent back.
+        case "$runs" in
+          *failure*|*cancelled*|*timed_out*)
+            echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC, but its own run did not pass ($runs): it is not finished, and \`ready\` would not make it so. \`python3 tools/ci/run_report.py --run RUN\` says what failed. When its agent has not moved for a while, a line on it (\`note $n FILE\`) says that to whoever takes it up" >&2 ;;
+          *in_progress*|*queued*|*pending*)
+            echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC; its own run is still going ($runs). Look again when it has ended: \`tools/watch/watch.sh ready $n\` when it has passed and \`gh pr ready\` still did not happen" >&2 ;;
+          *)
+            echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC ($runs): finished and not made ready. \`tools/watch/watch.sh ready $n\` makes it ready and says so on it; it is taken at the next look" >&2 ;;
+        esac
       else
         echo "#$n ${full:0:7}: NOT taken: a draft whose title has no WIP: and never lost one ($runs). Opened without WIP:, or finished? Read it; \`tools/watch/watch.sh ready $n\` when it is finished" >&2
       fi

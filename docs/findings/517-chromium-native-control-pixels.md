@@ -110,3 +110,45 @@ uses a tolerance or ignores alpha. It reports the union separately, rather
 than silently double-counting overlapping regions. It does not compare a
 browser's own and Litebird's element geometry or attribute cause; it narrows
 where to investigate next without claiming a native-theme defect is isolated.
+
+## Isolating the button and rejecting a snap shortcut (5 December)
+
+On engine `b6b27a14`, the frozen H3 replay again answers **747 / 4,609 /
+747** differing pixels (before/open/after), with all six interaction checks
+passing. Chromium 131's DevTools `CSS.getPlatformFontsForNode` identifies the
+labeled button's actual face as DejaVu Sans, the same primary font file the
+engine uses on this host; that alone does not show identical glyph rasterizing.
+
+A separate empty-button control has Chromium's border box at
+`(8,8,112.921875,21)`. A corresponding Litebird empty button's border box is
+`(8,8,112.921875,21)` (the two fixture CSS widths differ because Chromium uses
+border-box for native buttons while the engine's UA sizing here is
+content-box). Their 800×600 RGBA frames differ by **50 pixels**, all within
+that box. This does not prove that exactly 697 of H3's 747 pixels are text:
+coverage and geometry overlap; it shows chrome by itself is not the whole
+labeled-button difference. It does not establish a general font-raster cause.
+
+An experimental change snapped both the button's background and border edges
+to integer CSS pixels before emitting the display commands. H3's mismatch fell
+from **747 / 4,609 / 747** to **713 / 4,558 / 713** and the equal-sized empty
+button from 50 to 16. But an independent seven-row native-button probe found a
+small, fractional-width 12px-high control worsened **150 → 152** differing
+pixels, even though three fractional-position rows improved. The candidate was
+**reverted**, not shipped: snapping in CSS space may also mishandle device
+transforms and does not solve antialiased corners or text. Neither the example
+nor this guard claims general parity across native controls.
+
+`tools/real_pages/holdout-01/native_button_probe.html` and
+`native_button_reference.cjs` make the same seven isolated witnesses; compare
+three 800×600 screenshots with `native_button_compare.py REFERENCE BASELINE
+CANDIDATE`. It rejects a regression in any row or outside the rows even when
+other rows improve. It is diagnostic only, not a replacement for H3's exact
+full-frame acceptance gate. `PYTHONPATH=build/python-deps python3
+tools/real_pages/holdout-01/test_native_button_compare.py` exercises unchanged,
+per-row, outside, alpha-only and wrong-size controls. To make a reference, use
+#780's pinned Chromium 131 setup, then
+`NODE_PATH="$PWD/build/holdout/node/node_modules" LD_LIBRARY_PATH="$PWD/build/holdout/runtime/lib" node tools/real_pages/holdout-01/native_button_reference.cjs build/holdout/run/button-reference.png`.
+For a candidate, serve the fixture to the holdout driver under its offline
+origin and compare its before screenshot to an equivalent baseline build.
+The seven row windows intentionally overlap neither each other nor the outside;
+they detect regional regressions, not pixel equality inside a row.

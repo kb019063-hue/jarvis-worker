@@ -5359,26 +5359,39 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     std::vector<Matched> matched;
     int order = 0;
     // The specificity of `sel` for this element. One whose specificity is not
-    // fixed -- Selectors 4 §17: `:is()` has that of the most specific argument
-    // that matches, `:not()` and `:has()` that of their most specific
-    // argument, matched or not -- has each of those pseudo-classes asked of
-    // its argument list here, as `match_selector_impl` asks for the element's
-    // own rules. `::before` and `::after` keep the parser's static count,
-    // which is what their cascade has always used and is not this phase's to
-    // change (docs/tasks/776-is-and-not-in-generated-content-rules-count-as-one-class.md).
+    // fixed has each of its functional pseudo-classes asked of its argument
+    // list here, as `match_selector_impl` asks for the element's own rules.
+    // Every pseudo-element is answered this way, `::before` and `::after`
+    // beside `::backdrop` (Phase 799; before it they kept the parser's static
+    // count, in which each of these is one class).
+    //
+    // Selectors 4 §17: "The specificity of an :is(), :not(), or :has()
+    // pseudo-class is replaced by the specificity of the most specific complex
+    // selector in its selector list argument" -- matched or not, so `:is(em,
+    // #foo)` is (1,0,0) on an `em`. `:where()` is replaced by zero. CSS
+    // Shadow 1 §3.1: "The specificity of :host() is that of a pseudo-class,
+    // plus the specificity of its argument", which is the one that keeps the
+    // class the static count gave it.
     auto specificity_of = [&](const Selector& sel) {
-        if (which != 3 || !sel.any_dynamic_specificity) return sel.specificity();
+        bool any = sel.any_dynamic_specificity;
+        for (const auto& part : sel.parts) {
+            if (part.has_dynamic_specificity) any = true;
+            for (const auto& pc : part.pseudo_classes) {
+                if (pc.name == "host" && pc.compiled_arg) any = true;
+            }
+        }
+        if (!any) return sel.specificity();
         Specificity total;
         for (const auto& part : sel.parts) {
             Specificity s = part.specificity();
             for (const auto& pc : part.pseudo_classes) {
                 // `:where()` adds nothing, and the static count already says so.
                 if (!pc.compiled_arg || pc.name == "where") continue;
-                const long packed = (pc.name == "not" || pc.name == "has")
-                                        ? pc.compiled_arg->most_specific()
-                                        : pc.compiled_arg->matching_specificity(*element);
+                const long packed = pc.compiled_arg->most_specific();
                 if (packed < 0) continue;
-                --s.classes;  // the class the static count gave the pseudo-class
+                // The class the static count gave the pseudo-class goes for
+                // `:is()`, `:not()` and `:has()`, and stays for `:host()`.
+                if (pc.name != "host") --s.classes;
                 s.ids += static_cast<int>(packed / 1000000L);
                 s.classes += static_cast<int>((packed / 1000L) % 1000L);
                 s.tags += static_cast<int>(packed % 1000L);
@@ -5402,6 +5415,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
                 // is not a selector for `b`'s before box.
                 if (!matches_selector_for_pseudo(element, sel, which)) continue;
                 const int lrank = layer_rank(rule.layer_name);
+                const Specificity spec = specificity_of(sel);
                 for (const auto& decl : rule.declarations) {
                     int tier = 2, lkey = 0;
                     if (user_agent) {
@@ -5413,7 +5427,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
                         tier = (lrank < 0) ? 4 : 5;
                         lkey = (lrank < 0) ? 0 : -lrank;
                     }
-                    matched.push_back({tier, lkey, specificity_of(sel), order++, &decl});
+                    matched.push_back({tier, lkey, spec, order++, &decl});
                 }
             }
         }

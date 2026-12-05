@@ -1166,7 +1166,10 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x1E030u && cp <= 0x1E06Du) || cp == 0x1E08Fu) {
         return kTagCyrl;
     }
-    if ((cp >= 0x0530u && cp <= 0x058Fu) || (cp >= 0xFB13u && cp <= 0xFB17u)) return kTagArmn;
+    // Exact Unicode 17 Script=Armenian; unassigned block holes are not
+    // strong Armenian. Leave them to the existing contextual policy.
+    if ((cp >= 0x0531u && cp <= 0x0556u) || (cp >= 0x0559u && cp <= 0x058Au) ||
+        (cp >= 0x058Du && cp <= 0x058Fu) || (cp >= 0xFB13u && cp <= 0xFB17u)) return kTagArmn;
     // Exact Unicode 17 Script=Georgian: U+10FB is Common and the block
     // holes are unassigned, not strong Georgian. Keep those contextual.
     if ((cp >= 0x10A0u && cp <= 0x10C5u) || cp == 0x10C7u || cp == 0x10CDu ||

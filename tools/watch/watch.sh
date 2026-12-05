@@ -80,8 +80,9 @@
 #   tools/watch/watch.sh sendback N "why, and what to do"   the line that sends #N back, in #N and
 #                                        on the board; #N is then left alone until its head moves.
 #                                        Status 3 and nothing posted when #N's head is not the one
-#                                        that was read here (origin/prN), or `why N` was not asked
-#                                        at it; `anyway` as a third word posts all the same
+#                                        that was fetched here (origin/prN), was not read
+#                                        (tools/watch/readpr.sh N), or `why N` was not asked at
+#                                        it; `anyway` as a third word posts all the same
 #   tools/watch/watch.sh note N FILE     comment FILE on #N, print the comment's id. Status 3 and
 #                                        nothing posted when #N is open and was not read at its head
 #                                        (tools/watch/readpr.sh N)
@@ -1309,6 +1310,21 @@ sendback)
   if [ "$read_at" != "$full" ] && [ "${3:-}" != "anyway" ]; then
     was="${read_at:0:7}"
     echo "sendback: nothing is posted. #$n is at ${full:0:7} now, and what was read here is ${was:-nothing}: read it again (\`plan $n\` fetches it and says whether it still conflicts), or give \`anyway\` as a third word" >&2
+    exit 3
+  fi
+  # What was fetched is not what was read: `why N` fetches #N as well. On 5
+  # December 2026, at 09:56 UTC, `why 814` and `sendback 814` stood in one
+  # command line. #814 had been read at 833cb93, where it was in conflict
+  # with main in README.md since #818's merge at 09:51. Its agent had merged
+  # main at 09:53 (6c23734), with the two rows as they should be. `why`
+  # fetched 6c23734 and said so; nobody read what it said, both questions
+  # above were answered by its fetch, and "#814 is yours again (head
+  # 6c23734): it conflicts with main" was posted in #814 and on the board
+  # about a head that did not conflict. Both were withdrawn a minute later.
+  # `full` and `note` ask for the reading (tools/watch/readpr.sh N writes
+  # $STATE/read/N); so does this, since then.
+  if [ "$(cat "$STATE/read/$n" 2>/dev/null)" != "$full" ] && [ "${3:-}" != "anyway" ]; then
+    echo "sendback: nothing is posted. #$n is at ${full:0:7} and was not read at that head: \`tools/watch/readpr.sh $n\` first (\`why $n\` fetches a head, and does not read it), or give \`anyway\` as a third word"
     exit 3
   fi
   if [ "$(cat "$STATE/why/$n" 2>/dev/null)" != "$full" ] && [ "${3:-}" != "anyway" ]; then

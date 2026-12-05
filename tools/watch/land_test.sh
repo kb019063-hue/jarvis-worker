@@ -303,6 +303,9 @@ mkdir -p "$W/state/read"; echo "$H7" > "$W/state/read/7"
 say7 "...read at its head: posted" 0 "#7 " 1 note 7 "$W/line.md"
 say7 "one is sent back before all that stands in its way was asked: nothing is posted (#673, 3 December)" 3 "was not asked" 1 sendback 7 "a reason"
 say7 "\`why\` says what the landing session has against it, and what \`merge N\` has" 0 "NO  a file is added under no number" 1 why 7
+echo "0000000000000000000000000000000000000000" > "$W/state/read/7"
+say7 "...asked, and fetched by that, but read at another head: nothing is posted (#814, 5 December)" 3 "was not read at that head" 1 sendback 7 "a reason"
+echo "$H7" > "$W/state/read/7"
 say7 "...and then it is sent back, in #7 and on the board" 0 "" 2 sendback 7 "a reason"
 same "...and is left alone while its head is that one" "$(cat "$W/state/sentback" 2>/dev/null)" "7 ${H7:0:7}"
 say7 "...of which \`why\` then says first that it went back at this head, and not that it is taken (#710, 3 December)" 0 \

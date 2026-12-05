@@ -56,6 +56,7 @@ SRCS = src/common/Color.cpp \
        src/render/Av1IntraDecoder.cpp \
        src/render/FontRenderer.cpp \
        src/render/WoffDecoder.cpp \
+       src/render/Woff2Decoder.cpp \
        src/render/JpegDecoder.cpp \
        src/render/GifDecoder.cpp \
        src/render/Vp8Decoder.cpp src/render/Vp8Tables.cpp src/render/WebPDecoder.cpp \
@@ -554,9 +555,9 @@ bench-js-core: $(TARGET)
 SHAPING_PYTHON ?= python3
 SHAPING_FONT ?=
 .PHONY: shaping-oracle shaping-oracle-self-test
-$(BUILD_DIR)/shaping-probe: tools/shaping/probe.cpp src/render/FontRenderer.cpp src/render/WoffDecoder.cpp src/net/Deflate.cpp src/js/StringUnicodeTables.cpp include/litebird/render/FontRenderer.hpp include/litebird/render/WoffDecoder.hpp include/litebird/net/Deflate.hpp include/litebird/js/StringUnicodeTables.hpp
+$(BUILD_DIR)/shaping-probe: tools/shaping/probe.cpp src/render/FontRenderer.cpp src/render/WoffDecoder.cpp src/render/Woff2Decoder.cpp src/net/Brotli.cpp src/net/BrotliTables.cpp src/net/Deflate.cpp src/js/StringUnicodeTables.cpp include/litebird/render/FontRenderer.hpp include/litebird/render/WoffDecoder.hpp include/litebird/render/Woff2Decoder.hpp include/litebird/net/Brotli.hpp include/litebird/net/Deflate.hpp include/litebird/js/StringUnicodeTables.hpp
 	@mkdir -p $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) tools/shaping/probe.cpp src/render/FontRenderer.cpp src/render/WoffDecoder.cpp src/net/Deflate.cpp src/js/StringUnicodeTables.cpp -o $@
+	$(CXX) $(CXXFLAGS) tools/shaping/probe.cpp src/render/FontRenderer.cpp src/render/WoffDecoder.cpp src/render/Woff2Decoder.cpp src/net/Brotli.cpp src/net/BrotliTables.cpp src/net/Deflate.cpp src/js/StringUnicodeTables.cpp -o $@
 
 shaping-oracle: $(BUILD_DIR)/shaping-probe
 	$(SHAPING_PYTHON) tools/shaping/compare.py --probe $(BUILD_DIR)/shaping-probe --font "$(SHAPING_FONT)" --output $(BUILD_DIR)/shaping-report.json

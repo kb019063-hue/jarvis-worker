@@ -197,16 +197,8 @@ TEST(a_radial_gradient_background_paints_its_ending_shape) {
         assert(shorthand.get_pixel(x, 20) == circle.get_pixel(x, 20));
     }
 
-    // ----------------------------------------------------------------
-    // 8. `conic-gradient(` stays in the accepted-but-unpainted branch: the
-    //    value is kept as a background image and the box shows its own
-    //    background colour until conic's phase.
-    // ----------------------------------------------------------------
-    auto conic = render_html(
-        "<!doctype html><style>body{margin:0}\n"
-        "#t{width:40px;height:40px;background-color:#00008b;"
-        "background-image:conic-gradient(#ff0000,#0000ff)}"
-        "}</style><div id=t></div>", 40, 40);
-    assert(conic.get_pixel(20, 20) == litebird::Color(0, 0, 139, 255));
+    // (`conic-gradient(` sat in the accepted-but-unpainted branch beside
+    // this phase's repair; Phase 798 painted it, and its sweep is that
+    // suite's to pin.)
     (void)kWhite;
 }

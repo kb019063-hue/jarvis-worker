@@ -656,7 +656,7 @@ was when the last watch ended.
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
-| **Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245** ([task](docs/tasks/big5s-single-bytes-are-errors-and-the-sweep-that-said.md)) | | | |
+| ~~**Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245**~~ **Done in Phase 245**, closed in [Phase 697](docs/phases/697-big5-single-bytes-are-errors.md); checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/245-the-sweep-read-three-decoders-as-one.md)) ([task](docs/tasks/big5s-single-bytes-are-errors-and-the-sweep-that-said.md)) | | | |
 | | | | |
 | **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
 | | | | |
@@ -712,8 +712,6 @@ was when the last watch ended.
 | | | | |
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| ~~**The global object's `[[Delete]]` agrees with its own `[[GetOwnProperty]]`, since Phase 431**~~ **Done in Phase 431**, its clauses closed in [Phase 690](docs/phases/690-the-implicit-global-was-already-configurable.md) and [Phase 706](docs/phases/706-a-bare-delete-asks-the-same-table-as-the-property-form.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/431-two-answers-from-one-object.md)) ([task](docs/tasks/the-global-objects-delete-agrees-with-its-own.md)) | | | |
-| | | | |
 | **The default constructor of a subclass no longer iterates its arguments** ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
 | | | | |
 | **`Object.values` and `Object.entries` are told a key is still there** ([task](docs/tasks/716-object-values-and-entries-are-told-a-key-is-still-there.md)) | | | |
@@ -750,9 +748,9 @@ was when the last watch ended.
 | | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
-| **The 2D context has `reset`, `isPointInStroke`, `createPattern` and `createConicGradient` since Phase 280** ([task](docs/tasks/the-2d-context-has-reset-ispointinstroke-createpattern-and.md)) | | | |
+| ~~**The 2D context has `reset`, `isPointInStroke`, `createPattern` and `createConicGradient` since Phase 280**~~ **Done in Phase 280**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/280-the-contexts-four-missing-methods.md)) ([task](docs/tasks/the-2d-context-has-reset-ispointinstroke-createpattern-and.md)) | | | |
 | | | | |
-| **A `CanvasPattern` is a paint since Phase 370** ([task](docs/tasks/a-canvaspattern-is-a-paint-since-phase-370.md)) | | | |
+| ~~**A `CanvasPattern` is a paint since Phase 370**~~ **Done in Phase 370**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/370-a-pattern-is-a-paint.md)) ([task](docs/tasks/a-canvaspattern-is-a-paint-since-phase-370.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
@@ -766,11 +764,7 @@ was when the last watch ended.
 | | | | |
 | **`roundRect` preserves elliptical corner radii since Phase 454** ([task](docs/tasks/roundrect-preserves-elliptical-corner-radii-since-phase-454.md)) | | | |
 | | | | |
-| ~~**`roundRect` rejects invalid radius lists before changing a path since Phase 466**~~ **Done in Phase 466**, its negative-dimension clause closed in [Phase 475](docs/phases/475-roundrect-negative-dimensions-flip-corners.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/466-roundrect-validates-radii.md)) ([task](docs/tasks/roundrect-rejects-invalid-radius-lists-before-changing-a.md)) | | | |
-| | | | |
 | **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
-| | | | |
-| ~~**AVIF, still: an AV1 intra-frame decoder.**~~ **Done in Phase 745** ([phase](docs/phases/745-the-av1-intra-frame-decoder.md), [finding](docs/findings/745-the-y-increment-stops-at-the-y-deltas.md)) ([task](docs/tasks/avif-still-an-av1-intra-frame-decoder.md)) | | | |
 | | | | |
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | | | |
 | | | | |
@@ -794,18 +788,18 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **Missing Latin composites use covered canonical parts (Phase 240, finding 244).** ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
+| ~~**Missing Latin composites use covered canonical parts (Phase 240, finding 244).**~~ **Done in Phase 240**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/240-latin-covered-decomposition.md)) ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
 | | | | |
 | ~~**An inline-block sits on the line since Phase 274**~~ **Done in Phase 274**, its baseline padding closed in [Phase 503](docs/phases/503-inline-block-baseline-padding.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/274-an-inline-block-sits-on-the-line.md)) ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
 | | | | |
 | ~~**An array's non-writable `length` was written through, since Phase 428**~~ **Done in Phase 428**, its sparse-index clause closed in [Phase 680](docs/phases/680-array-length-shrink-deletes-sparse-indices.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/428-an-array-length-that-may-not-be-written.md)) ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
 | | | | |
-| **The wrapper prototypes carry their internal slots since Phase 638** ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
+| ~~**The wrapper prototypes carry their internal slots since Phase 638**~~ **Done in Phase 638**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/638-wrapper-prototypes-carry-their-internal-slots.md)) ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
 | | | | |
-| **A class field on a frozen or closed object throws, and a private name is installed once, since Phase 651** ([task](docs/tasks/651-a-class-field-on-a-frozen-or-closed-object.md)) | | | |
+| ~~**A class field on a frozen or closed object throws, and a private name is installed once, since Phase 651**~~ **Done in Phase 651**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/651-a-field-is-not-an-assignment.md)) ([task](docs/tasks/651-a-class-field-on-a-frozen-or-closed-object.md)) | | | |
 | | | | |
-| **`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668** ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
+| ~~**`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668**~~ **Done in Phase 668**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/668-tostringtag-is-asked-first.md)) ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
 | | | | |
-| **A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675** ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
+| ~~**A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675**~~ **Done in Phase 675**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/675-a-typed-array-brand-comes-from-its-slot.md)) ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
 | | | | |
 | **The uncaught report of a thrown object never asks its `toString`** ([task](docs/tasks/782-the-uncaught-report-never-asks-the-thrown-tostring.md)) | | | |

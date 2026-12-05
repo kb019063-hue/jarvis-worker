@@ -179,8 +179,8 @@ exact Unicode 17 Script=Armenian ranges, preserving all **96** Armenian
 scalars and removing five unassigned false positives (U+0530, U+0557..0558,
 U+058B..058C). Independently versioned Node/fontTools inventories and
 HarfBuzz define **122** contracts. Pristine CLI **107/122 → 122/122**,
-native baseline check **3472** at U+0530; corrected **4473 normal checks**
-pass. Sanitizer and broader gates are pending. General ScriptExtensions,
+native baseline check **3472** at U+0530; corrected **4473 normal + 4473
+canonical ASan/UBSan checks**, no report, pass. Broader gates are pending. General ScriptExtensions,
 future Unicode-version adoption and wider fallback remain open. See
 [phase](../phases/821-armenian-script-identity.md) and
 [finding](../findings/821-armenian-block-holes-selected-armenian-features.md).

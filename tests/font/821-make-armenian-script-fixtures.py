@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 from fontTools import version
-from fontTools.unicodedata import script
+from fontTools.unicodedata import script, Scripts
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -18,7 +18,8 @@ source=HERE.parent/'wpt/fonts/Ahem.ttf'
 node=subprocess.run(['node','-e',r'''const rows=[];for(let c=0;c<=0x10ffff;c++){const s=String.fromCodePoint(c);if(/\p{Script=Armenian}/u.test(s))rows.push({cp:c,mark:/\p{Mark}/u.test(s)});}console.log(JSON.stringify({node:process.version,unicode:process.versions.unicode,rows}));'''],text=True,capture_output=True,check=True)
 properties=json.loads(node.stdout);assert properties['unicode']=='17.0'
 all_armenian=properties['rows'];extensions=all_armenian
-assert version=='4.60.1', 'pin fontTools Unicode17, not a future Unicode revision'
+assert 'Scripts-17.0.0.txt' in Path(Scripts.__file__).read_text()
+assert version=='4.61.1', 'pin fontTools Unicode17, not a future Unicode revision'
 assert [r['cp'] for r in all_armenian]==[cp for cp in range(0x110000) if script(cp)=='Armn'] # exhaustive independent script data
 assert len(extensions)==96
 ranges=[]

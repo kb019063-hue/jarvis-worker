@@ -4,20 +4,16 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-computed-write` writes it from a run,
 # and a person reads what it wrote.
-# 200 cases, 2646 graded answers, 36 excluded, 193 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 2646 graded answers, 36 excluded, 173 disagreements, 0 unanswered, 0 refusals
 #
 case-0001 :: q6-e:padding-bottom
 case-0001 :: q7-e:text-decoration
 case-0001 :: q8-e:padding-bottom
 case-0004 :: q7-e:padding-left
-case-0006 :: q3-e:color
-case-0006 :: q3-e:display
 case-0007 :: q0-e:margin-left
 case-0010 :: q2-e:padding-left
 case-0011 :: q2-e:padding-bottom
 case-0012 :: q1-e:padding-bottom
-case-0012 :: q3-e:color
-case-0012 :: q3-e:display
 case-0014 :: q0-e:padding-inline-start
 case-0014 :: q1-e:padding-block-end
 case-0014 :: q5-e:margin-left
@@ -69,9 +65,6 @@ case-0055 :: q1-e:margin-top
 case-0056 :: q2-e:margin-block-start
 case-0056 :: q4-e:margin-inline-start
 case-0060 :: q4-e:padding-left
-case-0060 :: q6-e:color
-case-0060 :: q6-e:display
-case-0060 :: q6-e:margin-top
 case-0061 :: q2-e:padding-left
 case-0061 :: q4-e:margin-top
 case-0061 :: q6-e:text-rendering
@@ -104,9 +97,6 @@ case-0092 :: q4-e:text-rendering
 case-0095 :: q0-e:margin-left
 case-0097 :: q4-e:text-decoration
 case-0097 :: q7-e:margin-top
-case-0100 :: q1-e:color
-case-0100 :: q1-e:display
-case-0100 :: q1-e:margin-top
 case-0100 :: q2-e:padding-left
 case-0100 :: q6-e:text-decoration
 case-0102 :: q2-e:padding-inline-start
@@ -121,12 +111,6 @@ case-0109 :: q1-e:margin-left
 case-0109 :: q7-e:padding-left
 case-0110 :: q1-e:transition-duration
 case-0110 :: q1-e:transition-property
-case-0110 :: q2-e:color
-case-0110 :: q2-e:display
-case-0110 :: q2-e:margin-top
-case-0110 :: q3-e:color
-case-0110 :: q3-e:display
-case-0110 :: q3-e:margin-top
 case-0113 :: q4-e:perspective
 case-0114 :: q7-e:margin-top
 case-0115 :: q6-e:text-decoration
@@ -139,8 +123,6 @@ case-0125 :: q2-e:background-repeat
 case-0127 :: q0-e:text-decoration
 case-0127 :: q9-e:margin-top
 case-0128 :: q6-e:margin-left
-case-0129 :: q3-e:color
-case-0129 :: q3-e:display
 case-0129 :: q4-e:text-rendering
 case-0130 :: q4-e:margin-top
 case-0130 :: q8-e:background-repeat
@@ -196,6 +178,4 @@ case-0191 :: q0-e:background-repeat
 case-0192 :: q6-e:padding-left
 case-0195 :: q1-e:text-decoration
 case-0197 :: q4-e:margin-left
-case-0199 :: q2-e:color
-case-0199 :: q2-e:display
 case-0200 :: q1-e:margin-top

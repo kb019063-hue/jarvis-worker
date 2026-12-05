@@ -3714,6 +3714,68 @@ std::vector<CounterOp> StyleResolver::parse_counter_ops(const std::string& raw_i
 }
 
 
+const std::vector<std::string>& StyleResolver::all_longhands() {
+    // Every longhand the cascade below can apply, in one place so that a
+    // property added to `apply_longhand` and forgotten here is a visible
+    // omission rather than a silent hole in `all`. `direction` and
+    // `unicode-bidi` are deliberately absent: CSS Cascade 5 §2 excludes them
+    // from `all`, because resetting them would renumber the logical
+    // properties that follow in the same block. Custom properties are not
+    // longhands of `all` either.
+    static const std::vector<std::string> names = {
+        // Box
+        "width", "height", "min-width", "min-height", "max-width", "max-height",
+        "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "top", "right", "bottom", "left",
+        "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end",
+        "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
+        "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
+        "display", "position", "float", "clear", "visibility", "overflow",
+        "overflow-x", "overflow-y", "box-sizing", "aspect-ratio", "contain",
+        "object-fit", "object-position", "isolation", "mix-blend-mode",
+        "clip", "clip-path", "z-index", "order",
+        // Background and border
+        "background-color", "background-image", "background-repeat",
+        "background-position", "background-size", "background-origin",
+        "background-clip", "background-attachment",
+        "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+        "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+        "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+        "border-top-left-radius", "border-top-right-radius",
+        "border-bottom-right-radius", "border-bottom-left-radius",
+        "border-collapse", "border-spacing",
+        "outline-width", "outline-style", "outline-color", "outline-offset",
+        "box-shadow",
+        // Text and font
+        "color", "font-family", "font-size", "font-weight", "font-style",
+        "font-kerning", "font-variant", "font-stretch", "font-feature-settings",
+        "line-height", "letter-spacing", "word-spacing", "text-align",
+        "text-align-last", "text-decoration-line", "text-decoration-color",
+        "text-decoration-style", "text-decoration-thickness",
+        "text-underline-position", "text-underline-offset", "text-transform",
+        "text-indent", "text-overflow", "text-shadow", "text-rendering",
+        "text-wrap", "white-space", "word-break", "overflow-wrap", "hyphens",
+        "vertical-align", "color-scheme", "quotes",
+        // Flex and grid
+        "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",
+        "justify-content", "justify-items", "justify-self", "align-content",
+        "align-items", "align-self", "row-gap", "column-gap", "gap",
+        "grid-template-columns", "grid-template-rows", "grid-template-areas",
+        "grid-auto-columns", "grid-auto-rows", "grid-auto-flow",
+        "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end",
+        "grid-area", "place-items", "place-content", "place-self",
+        // Table and lists
+        "table-layout", "caption-side", "empty-cells",
+        "list-style-type", "list-style-position", "list-style-image",
+        // Content and generated
+        "content", "counter-reset", "counter-increment", "cursor",
+        "pointer-events", "user-select", "resize", "scroll-behavior",
+        "transition", "transform", "opacity", "filter", "backdrop-filter",
+    };
+    return names;
+}
+
 void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& prop, const std::string& raw_val) const {
     if (prop.starts_with("--")) {
         style.custom_properties[prop] = raw_val;
@@ -5994,6 +6056,39 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         const std::string& prop = declaration->property;
         if (prop.rfind("--", 0) == 0 || prop == "color" || prop == "color-scheme") continue;
         if (prop == "font-size") continue;
+        // CSS Cascade 5 §2 `all`: it resets every longhand it covers to the
+        // value it names, and it does so *where it was written*, so a
+        // declaration before it still wins and one after it still loses.
+        // Expanding here rather than in the read-back path keeps a single
+        // rule for all three keywords: `initial` is the initial value,
+        // `unset` is the initial value for a non-inherited property and the
+        // inherited one for an inherited property, and `inherit` reads the
+        // parent whether the property inherits or not. `apply_longhand`
+        // already answers all three keyword by keyword, so a longhand that
+        // is not in `all_longhands()` is a name this engine cannot apply
+        // anyway.
+        if (prop == "all") {
+            std::string value = declaration->value;
+            if (value.find("var(") != std::string::npos) {
+                value = resolve_var_functions(value, style.custom_properties);
+            }
+            std::string keyword;
+            for (char ch : value) {
+                if (!std::isspace(static_cast<unsigned char>(ch))) {
+                    keyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+                }
+            }
+            // An invalid `all` is dropped, like any other invalid declaration.
+            if (keyword != "initial" && keyword != "unset" && keyword != "inherit") continue;
+            for (const auto& longhand : all_longhands()) {
+                apply_longhand(style, longhand, keyword);
+            }
+            // `color` and `font-size` are settled above the block rather than
+            // in it, so `all` has to reach them here or a page that resets
+            // `all` keeps both.
+            if (keyword != "unset") apply_longhand(style, "color", keyword);
+            continue;
+        }
         if (prop == "font") {
             std::string value = declaration->value;
             if (value.find("var(") != std::string::npos) {

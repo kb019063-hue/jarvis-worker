@@ -648,7 +648,7 @@ was when the last watch ended.
 | | | | |
 | **`transition`, `place-items` and `background` expand to nothing when they are read back** ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
 | | | | |
-| **`all` resets nothing** ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
+| **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
 | | | | |
 | **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
 | | | | |

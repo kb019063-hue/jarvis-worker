@@ -4290,6 +4290,33 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     for (const auto& entry : matched) {
         const RawDeclaration& declaration = *entry.declaration;
         if (!is_css_property(declaration.name)) continue;
+        // CSS Cascade 5 §2 `all`. It is not a shorthand -- it covers every
+        // property but `direction` and `unicode-bidi` -- so it is applied
+        // here, in source order among the other declarations, rather than
+        // expanded into a list of longhands: everything the cascade has
+        // stored so far loses to it, and a declaration written after it wins
+        // again. `declared_in` then answers any property it covers with the
+        // keyword, and `kind_of` there makes `initial` the initial value,
+        // `unset` the initial or the inherited one, and `inherit` the
+        // parent's.
+        if (declaration.name == "all") {
+            const std::string keyword = ascii_lower(trim(declaration.value));
+            // `revert` and `revert-layer` are here too: this engine has no user
+            // sheet to revert to, so both land on the initial value, which is
+            // what `kind_of` already answers for them one property at a time.
+            if (keyword != "initial" && keyword != "unset" && keyword != "inherit" && keyword != "revert" &&
+                keyword != "revert-layer") {
+                continue;
+            }
+            block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
+                                               [](const Entry& kept) {
+                                                   return kept.name != "direction" && kept.name != "unicode-bidi" &&
+                                                          !is_custom_property(kept.name);
+                                               }),
+                                block.entries.end());
+            block.set("all", keyword, declaration.important);
+            continue;
+        }
         Parts parts;
         if (take_apart(declaration.name, declaration.value, parts)) {
             for (const auto& [name, value] : parts) block.set(name, value, declaration.important);
@@ -4639,9 +4666,25 @@ bool is_color_property(const std::string& name) {
 enum class Found { No, Yes, Unknown };
 
 Found declared_in(const Block& block, const std::string& name, std::string& value) {
+    // CSS Cascade 5 §2 `all`: it covers every property but `direction`,
+    // `unicode-bidi` and the custom properties. The block's own entry comes
+    // first, because `compute_block` wipes what an `all` covers when it
+    // applies it -- so an entry of this name that is still here was written
+    // *after* the `all` and outranks it. With none of its own, `all` answers,
+    // and `kind_of` below turns the keyword into the right value for a
+    // property that may or may not inherit. `compute_block` wipes everything an
+    // `all` covers when it applies it, so an entry of this name that is still
+    // here was written *after* the `all` and outranks it. Only with no entry
+    // of its own does `all` answer.
     if (const Entry* entry = block.find(name); entry && !entry->value.empty()) {
         value = entry->value;
         return Found::Yes;
+    }
+    if (name != "all" && !is_custom_property(name) && name != "direction" && name != "unicode-bidi") {
+        if (const Entry* all_entry = block.find("all"); all_entry && !all_entry->value.empty()) {
+            value = all_entry->value;
+            return Found::Yes;
+        }
     }
     for (const auto& entry : block.entries) {
         if (!entry.value.empty() && covered_by(entry.name, name)) return Found::Unknown;
@@ -4926,6 +4969,14 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             if (drawn_decides && found == Found::No) return "0px";
             if (drawn_decides && found == Found::Yes) {
                 style = ascii_lower(style);
+                // `all` answers with the keyword, not with a value: `initial`
+                // and `unset` on a border style are both `none` (it does not
+                // inherit), so a border that `all` covered is not drawn and
+                // has no width. Comparing the word to `none` instead read
+                // `initial` as a drawn style and reported `medium`, 3px.
+                if (style == "initial" || style == "unset" || style == "revert" || style == "revert-layer") {
+                    return "0px";
+                }
                 if (style == "none" || style == "hidden") return "0px";
             }
             if (lower == "thin") return "1px";

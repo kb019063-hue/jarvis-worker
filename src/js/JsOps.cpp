@@ -119,6 +119,35 @@ std::string js_describe_thrown(const JsValue& value) {
     return "[object Object]";
 }
 
+namespace {
+
+/// Uncaught output can afford the observable conversion that contextual error
+/// messages cannot: a thrown object is described by its String value. Keep it
+/// rooted while a user-defined toString runs, and fall back to the inert
+/// description if that conversion itself throws.
+std::string describe_uncaught_value(const JsValue& value) {
+    if (!value.is_object_like() || value.type == JsType::Symbol) return js_describe_thrown(value);
+
+    JsValue rooted = value;
+    struct Root {
+        JsValue& value;
+        explicit Root(JsValue& v) : value(v) {
+            Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+                roots.push_back(&value);
+            });
+        }
+        ~Root() { Heap::default_heap().remove_root_provider(this); }
+    } root(rooted);
+
+    try {
+        return js_to_string(rooted);
+    } catch (...) {
+        return js_describe_thrown(rooted);
+    }
+}
+
+} // namespace
+
 JsThrow::JsThrow(JsValue thrown) : value(std::move(thrown)), m_description(js_describe_thrown(value)) {}
 
 JsValue js_make_bare_error(JsErrorKind kind) {
@@ -191,7 +220,7 @@ bool (*js_uncaught_handler)(const JsValue& value) = nullptr;
 void js_report_uncaught(const JsValue& value) {
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
-    std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_thrown(value))) << std::endl;
+    std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(describe_uncaught_value(value))) << std::endl;
 }
 
 void js_report_uncaught(const std::exception& ex) {
@@ -211,7 +240,7 @@ void js_report_uncaught(const std::exception& ex) {
 
 void js_report_unhandled_rejection(const JsValue& reason) {
     g_uncaught_errors.fetch_add(1);
-    std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(js_describe_thrown(reason))) << std::endl;
+    std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(describe_uncaught_value(reason))) << std::endl;
 }
 
 JsScriptScope::JsScriptScope() : m_loop(EventLoop::default_loop()) {

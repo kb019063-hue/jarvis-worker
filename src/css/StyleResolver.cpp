@@ -825,6 +825,198 @@ bool parse_radial_gradient(std::string_view raw, Color current_color, bool dark_
     return true;
 }
 
+/// `conic-gradient()` and `repeating-conic-gradient()` (CSS Images 4
+/// §3.6): an optional `from <angle>` and `at <position>`, then the colour
+/// stops, whose positions are angles (deg, grad, turn, rad) or percentages
+/// of the turn. The sweep runs clockwise from 12 o'clock; the stops share
+/// the linear parser's fixup and tiling helpers, with every position
+/// clamped into the turn's [0, 1] — a stop past the ending angle is the
+/// ending angle, per the finite-line reading css-images-4 gives the conic
+/// line. No browser-equivalence claim is made for the clamp.
+bool parse_conic_gradient(std::string_view raw, Color current_color, bool dark_scheme, ConicGradient& out) {
+    std::string_view s = css_trim_view(raw);
+    constexpr std::string_view prefix = "conic-gradient(";
+    constexpr std::string_view repeating_prefix = "repeating-conic-gradient(";
+    bool repeating = false;
+    std::size_t plen = 0;
+    auto has_prefix = [](std::string_view v, std::string_view p) {
+        if (v.size() <= p.size() + 1) return false;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            if (static_cast<char>(std::tolower(static_cast<unsigned char>(v[i]))) != p[i]) return false;
+        }
+        return true;
+    };
+    if (has_prefix(s, repeating_prefix)) {
+        repeating = true;
+        plen = repeating_prefix.size();
+    } else if (has_prefix(s, prefix)) {
+        plen = prefix.size();
+    } else {
+        return false;
+    }
+    if (s.back() != ')') return false;
+    std::string_view inner = s.substr(plen, s.size() - plen - 1);
+
+    std::vector<std::string_view> parts;
+    if (!split_gradient_args(inner, parts) || parts.size() < 2) return false;
+
+    ConicGradient grad;
+    std::size_t stop_idx = 0;
+
+    // The optional first argument begins with `from` or `at` — a stop
+    // begins with a colour.
+    {
+        const std::string_view p0 = parts[0];
+        const std::size_t space = p0.find_first_of(" \t\n\r\f");
+        std::string head((space == std::string_view::npos) ? p0 : p0.substr(0, space));
+        for (char& c : head) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (head != "from" && head != "at") stop_idx = 0;
+        else stop_idx = 1;
+    }
+    if (stop_idx == 1) {
+        // Walk `from <angle>`, `at <position>` — either, in either order,
+        // separated by spaces.
+        std::vector<std::string> toks;
+        {
+            std::string_view rest = parts[0];
+            while (!rest.empty()) {
+                const std::size_t space = rest.find_first_of(" \t\n\r\f");
+                const std::string_view tok = (space == std::string_view::npos)
+                    ? rest : rest.substr(0, space);
+                std::string lower(tok);
+                for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                toks.push_back(std::move(lower));
+                rest = (space == std::string_view::npos) ? std::string_view()
+                    : css_trim_view(rest.substr(space + 1));
+            }
+        }
+        // An angle token: a number with a deg, grad, turn or rad unit.
+        auto angle_of = [](const std::string& v, float& out_deg) -> bool {
+            if (v.size() < 4) return false;
+            float scale = 0.0f;
+            std::size_t unit = 0;
+            if (v.compare(v.size() - 3, 3, "deg") == 0) { scale = 1.0f; unit = v.size() - 3; }
+            else if (v.compare(v.size() - 4, 4, "grad") == 0) { scale = 0.9f; unit = v.size() - 4; }
+            else if (v.compare(v.size() - 4, 4, "turn") == 0) { scale = 360.0f; unit = v.size() - 4; }
+            else if (v.compare(v.size() - 3, 3, "rad") == 0) { scale = 180.0f / 3.14159265358979323846f; unit = v.size() - 3; }
+            else return false;
+            const std::string num = v.substr(0, unit);
+            if (num.empty() || num.find_first_not_of("-+.0123456789eE") != std::string::npos) return false;
+            try {
+                const float val = std::stof(num);
+                if (!std::isfinite(val)) return false;
+                out_deg = val * scale;
+                return true;
+            } catch (...) { return false; }
+        };
+        std::size_t k = 0;
+        bool at_seen = false;
+        bool from_seen = false;
+        while (k < toks.size()) {
+            if (toks[k] == "from") {
+                if (from_seen || k + 1 >= toks.size()) return false;
+                float deg = 0.0f;
+                if (!angle_of(toks[k + 1], deg)) return false;
+                grad.from_angle_deg = deg;
+                from_seen = true;
+                k += 2;
+            } else if (toks[k] == "at") {
+                if (at_seen || k + 1 >= toks.size()) return false;
+                std::string pos_val;
+                for (std::size_t j = k + 1; j < toks.size(); ++j) {
+                    if (j > k + 1) pos_val += ' ';
+                    pos_val += toks[j];
+                }
+                BackgroundComponent px, py;
+                if (!parse_background_position(pos_val, px, py)) return false;
+                if (px.auto_size || py.auto_size) return false;
+                grad.pos_x = px.percent ? px.value / 100.0f : px.value;
+                grad.pos_y = py.percent ? py.value / 100.0f : py.value;
+                grad.pos_x_percent = px.percent;
+                grad.pos_y_percent = py.percent;
+                at_seen = true;
+                k = toks.size();
+            } else {
+                return false;
+            }
+        }
+    }
+
+    if (parts.size() - stop_idx < 2) return false;
+    for (std::size_t i = stop_idx; i < parts.size(); ++i) {
+        // A stop: a colour and an optional angle or percentage position.
+        std::string_view p = parts[i];
+        if (p.empty()) return false;
+        std::vector<std::string_view> toks;
+        int d = 0;
+        std::size_t ts = 0;
+        bool in_tok = false;
+        for (std::size_t k = 0; k < p.size(); ++k) {
+            char c = p[k];
+            if (c == '(') { ++d; if (!in_tok) { ts = k; in_tok = true; } }
+            else if (c == ')') { --d; }
+            else if (std::isspace(static_cast<unsigned char>(c)) && d == 0) {
+                if (in_tok) { toks.push_back(p.substr(ts, k - ts)); in_tok = false; }
+            } else if (!in_tok) {
+                ts = k;
+                in_tok = true;
+            }
+        }
+        if (in_tok) toks.push_back(p.substr(ts));
+        if (toks.empty() || toks.size() > 2) return false;
+        Color c;
+        if (!Color::try_parse(std::string(toks[0]), c, current_color, dark_scheme)) return false;
+        GradientStop stop;
+        stop.color = c;
+        if (toks.size() == 2) {
+            const std::string_view pos_tok = toks[1];
+            if (pos_tok.empty()) return false;
+            std::string_view num = pos_tok;
+            float scale = 1.0f / 360.0f;
+            if (pos_tok.back() == '%') {
+                num = pos_tok.substr(0, pos_tok.size() - 1);
+                scale = 1.0f / 100.0f;
+            } else if (pos_tok.size() > 3 && pos_tok.compare(pos_tok.size() - 3, 3, "deg") == 0) {
+                num = pos_tok.substr(0, pos_tok.size() - 3);
+                scale = 1.0f / 360.0f;
+            } else if (pos_tok.size() > 4 && pos_tok.compare(pos_tok.size() - 4, 4, "grad") == 0) {
+                num = pos_tok.substr(0, pos_tok.size() - 4);
+                scale = 1.0f / 400.0f;
+            } else if (pos_tok.size() > 4 && pos_tok.compare(pos_tok.size() - 4, 4, "turn") == 0) {
+                num = pos_tok.substr(0, pos_tok.size() - 4);
+                scale = 1.0f;
+            } else if (pos_tok.size() > 3 && pos_tok.compare(pos_tok.size() - 3, 3, "rad") == 0) {
+                num = pos_tok.substr(0, pos_tok.size() - 3);
+                scale = 1.0f / (2.0f * 3.14159265358979323846f);
+            } else {
+                return false;
+            }
+            const std::string n(num);
+            if (n.empty() || n.find_first_not_of("-+.0123456789eE") != std::string::npos) return false;
+            try {
+                const float val = std::stof(n);
+                if (!std::isfinite(val)) return false;
+                stop.position = val * scale;
+            } catch (...) {
+                return false;
+            }
+        }
+        grad.stops.push_back(stop);
+    }
+
+    // Stops past the ending angle are the ending angle; the start-side
+    // negatives keep their sentinel for the shared fixup, which spreads the
+    // unpinned ones and clamps the ends.
+    for (GradientStop& stop : grad.stops) {
+        if (stop.position > 1.0f) stop.position = 1.0f;
+    }
+    fixup_gradient_stops(grad.stops);
+    if (repeating) tile_gradient_stops(grad.stops);
+
+    out = std::move(grad);
+    return true;
+}
+
 bool parse_timing_function(std::string_view val, TimingFunction& out) {
     std::string_view trimmed = css_trim_view(val);
     if (ascii_iequals(trimmed, "ease")) { out = TimingFunction::Ease; return true; }
@@ -948,6 +1140,19 @@ std::size_t ComputedStyle::hash() const {
             hash_combine(h, hash_float(background_radial_gradient->pos_y));
             hash_combine(h, background_radial_gradient->stops.size());
             for (const auto& stop : background_radial_gradient->stops) {
+                hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
+                                (static_cast<std::size_t>(stop.color.g) << 16) |
+                                (static_cast<std::size_t>(stop.color.b) << 8) |
+                                static_cast<std::size_t>(stop.color.a));
+                hash_combine(h, hash_float(stop.position));
+            }
+        }
+        if (background_conic_gradient) {
+            hash_combine(h, hash_float(background_conic_gradient->from_angle_deg));
+            hash_combine(h, hash_float(background_conic_gradient->pos_x));
+            hash_combine(h, hash_float(background_conic_gradient->pos_y));
+            hash_combine(h, background_conic_gradient->stops.size());
+            for (const auto& stop : background_conic_gradient->stops) {
                 hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
                                 (static_cast<std::size_t>(stop.color.g) << 16) |
                                 (static_cast<std::size_t>(stop.color.b) << 8) |
@@ -3986,12 +4191,15 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.has_background_image = false;
             style.background_gradient.reset();
             style.background_radial_gradient.reset();
+            style.background_conic_gradient.reset();
             style.background_image_url.clear();
         } else if (val_lower != "inherit") {
             LinearGradient grad;
             if (parse_linear_gradient(val, style.color, style.dark_color_scheme, grad)) {
                 style.has_background_image = true;
                 style.background_gradient = std::move(grad);
+                style.background_radial_gradient.reset();
+                style.background_conic_gradient.reset();
                 style.background_image_url.clear();
             } else if (val_lower.rfind("url(", 0) == 0 && val_lower.back() == ')') {
                 // A url() bitmap: the value is resolved against the document
@@ -3999,6 +4207,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.has_background_image = true;
                 style.background_gradient.reset();
                 style.background_radial_gradient.reset();
+                style.background_conic_gradient.reset();
                 style.background_image_url = parse_css_url_value(val);
                 if (style.background_image_url.empty()) style.has_background_image = false;
             } else {
@@ -4007,15 +4216,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                     style.has_background_image = true;
                     style.background_gradient.reset();
                     style.background_radial_gradient = std::move(radial);
+                    style.background_conic_gradient.reset();
                     style.background_image_url.clear();
-                } else if (val_lower.rfind("conic-gradient(", 0) == 0) {
-                    // Recognised, accepted as a background-image, and not yet
-                    // painted: the linear, repeating-linear, radial and
-                    // repeating-radial gradients and url() bitmaps are.
-                    style.has_background_image = true;
-                    style.background_gradient.reset();
-                    style.background_radial_gradient.reset();
-                    style.background_image_url.clear();
+                } else {
+                    ConicGradient conic;
+                    if (parse_conic_gradient(val, style.color, style.dark_color_scheme, conic)) {
+                        style.has_background_image = true;
+                        style.background_gradient.reset();
+                        style.background_radial_gradient.reset();
+                        style.background_conic_gradient = std::move(conic);
+                        style.background_image_url.clear();
+                    }
                 }
             }
         }

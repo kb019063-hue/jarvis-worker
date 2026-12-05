@@ -3,6 +3,8 @@
 // the body and does not claim end-to-end bytecode class/method support.
 #include "litebird/js/BytecodeCompiler.hpp"
 #include "litebird/js/JsLexer.hpp"
+#include "litebird/js/JsInterpreter.hpp"
+#include "litebird/dom/Document.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/VM.hpp"
 
@@ -48,6 +50,23 @@ int main() {
             if (kind != witness.error || vm.get_global("counter").to_string() != std::to_string(witness.counter))
                 throw std::runtime_error("wrong compiled result for " + std::string(witness.source) +
                                          ": " + kind + ", counter " + vm.get_global("counter").to_string());
+        }
+        // A key object's conversion hook must not run. The key expression
+        // reads the object, but calling its toString would throw the number.
+        {
+            auto doc = std::make_shared<Document>();
+            JsInterpreter interpreter(doc);
+            JsValue key = interpreter.eval("({toString:function(){throw 42}})");
+            auto fn = compile_method("class A{m(){delete super[key]}}");
+            VM vm(doc);
+            vm.set_global("key", key);
+            bool reference_error = false;
+            try { vm.interpret(fn); }
+            catch (const JsThrow& error) {
+                reference_error = error.value.is_object_like() &&
+                    error.value.get_property("name").to_string() == "ReferenceError";
+            }
+            if (!reference_error) throw std::runtime_error("compiled key was converted");
         }
         // Ordinary delete and ordinary super reads must not accidentally
         // compile to OpDeleteSuper or silently produce another value.

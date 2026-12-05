@@ -290,7 +290,8 @@ bool is_negative_length(const std::string& normalized) {
 bool may_be_negative(const std::string& property) {
     static const std::unordered_set<std::string> s_never = {
         "width", "height", "min-width", "min-height", "max-width", "max-height", "block-size", "inline-size",
-        "padding-top", "padding-right", "padding-bottom", "padding-left", "font-size", "line-height", "flex-basis",
+        "padding-top", "padding-right", "padding-bottom", "padding-left", "padding-block-start", "padding-block-end",
+        "padding-inline-start", "padding-inline-end", "font-size", "line-height", "flex-basis",
         "row-gap", "column-gap", "outline-width", "border-top-width", "border-right-width", "border-bottom-width",
         "border-left-width", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius", "column-width", "column-rule-width", "scroll-padding-top",
@@ -370,13 +371,20 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
                                  "margin-bottom", "margin-left", "flex-basis"}) {
             rules[name] = {ValueKind::LengthOrAuto, {"auto", "min-content", "max-content", "fit-content", "content"}};
         }
+        // Logical margin longhands take the same length-percentage or `auto`
+        // grammar as the physical margins; unlike width and flex-basis, they
+        // do not take intrinsic-size keywords.
+        for (const char* name : {"margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
+        }
         for (const char* name : {"min-width", "min-height"}) {
             rules[name] = {ValueKind::LengthOrAuto, {"auto", "min-content", "max-content", "fit-content"}};
         }
         for (const char* name : {"max-width", "max-height"}) {
             rules[name] = {ValueKind::LengthOrNone, {"none", "min-content", "max-content", "fit-content"}};
         }
-        for (const char* name : {"padding-top", "padding-right", "padding-bottom", "padding-left", "text-indent",
+        for (const char* name : {"padding-top", "padding-right", "padding-bottom", "padding-left", "padding-block-start",
+                                 "padding-block-end", "padding-inline-start", "padding-inline-end", "text-indent",
                                  "outline-offset", "border-top-left-radius", "border-top-right-radius",
                                  "border-bottom-right-radius", "border-bottom-left-radius"}) {
             rules[name] = {ValueKind::Length, {}};
@@ -3430,14 +3438,18 @@ const char* initial_value(const std::string& property) {
         {"isolation", "auto"},
         {"justify-content", "normal"}, {"justify-items", "normal"}, {"justify-self", "auto"}, {"left", "auto"},
         {"letter-spacing", "normal"}, {"line-height", "normal"}, {"list-style-image", "none"},
-        {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-bottom", "0px"},
-        {"margin-left", "0px"}, {"margin-right", "0px"}, {"margin-top", "0px"}, {"max-height", "none"},
+        {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-block-end", "0px"},
+        {"margin-block-start", "0px"}, {"margin-bottom", "0px"}, {"margin-inline-end", "0px"},
+        {"margin-inline-start", "0px"}, {"margin-left", "0px"}, {"margin-right", "0px"},
+        {"margin-top", "0px"}, {"max-height", "none"},
         {"max-width", "none"}, {"min-height", "auto"}, {"min-width", "auto"}, {"mix-blend-mode", "normal"},
         {"object-fit", "fill"}, {"object-position", "50% 50%"}, {"opacity", "1"}, {"order", "0"}, {"orphans", "2"},
         {"outline-color", "currentcolor"}, {"outline-offset", "0px"}, {"outline-style", "none"},
         {"outline-width", "medium"}, {"overflow-anchor", "auto"}, {"overflow-wrap", "normal"},
-        {"overflow-x", "visible"}, {"overflow-y", "visible"}, {"padding-bottom", "0px"}, {"padding-left", "0px"},
-        {"padding-right", "0px"}, {"padding-top", "0px"}, {"perspective", "none"}, {"pointer-events", "auto"},
+        {"overflow-x", "visible"}, {"overflow-y", "visible"}, {"padding-block-end", "0px"},
+        {"padding-block-start", "0px"}, {"padding-bottom", "0px"}, {"padding-inline-end", "0px"},
+        {"padding-inline-start", "0px"}, {"padding-left", "0px"}, {"padding-right", "0px"},
+        {"padding-top", "0px"}, {"perspective", "none"}, {"pointer-events", "auto"},
         {"position", "static"}, {"quotes", "auto"}, {"resize", "none"}, {"right", "auto"}, {"row-gap", "normal"},
         {"scroll-behavior", "auto"}, {"scroll-margin-bottom", "0px"}, {"scroll-margin-left", "0px"},
         {"scroll-margin-right", "0px"}, {"scroll-margin-top", "0px"}, {"scroll-padding-bottom", "auto"},
@@ -4971,6 +4983,46 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         std::string logical_value;
         if (declared_in(block, logical_name, logical_value) == Found::Yes) {
             return computed_longhand(realm, element, block, logical_name, depth + 1);
+        }
+    }
+    const bool margin_or_padding_longhand = one_of(name, {
+        "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
+        "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
+    });
+    if (found == Found::No && margin_or_padding_longhand &&
+        ascii_lower(computed_longhand(realm, element, block, "writing-mode", depth + 1)) == "horizontal-tb") {
+        // In horizontal-tb the logical margins and paddings name these same
+        // four sides. Read across only when the queried spelling has no
+        // declaration; if both spellings are declared, cascade order between
+        // them is a separate part of the cascade and is not inferred here.
+        const bool inline_side = one_of(name, {
+            "margin-left", "margin-right", "margin-inline-start", "margin-inline-end",
+            "padding-left", "padding-right", "padding-inline-start", "padding-inline-end",
+        });
+        const bool rtl = inline_side &&
+            ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+        std::string mapped_name;
+        if (name == "margin-top") mapped_name = "margin-block-start";
+        else if (name == "margin-bottom") mapped_name = "margin-block-end";
+        else if (name == "padding-top") mapped_name = "padding-block-start";
+        else if (name == "padding-bottom") mapped_name = "padding-block-end";
+        else if (name == "margin-block-start") mapped_name = "margin-top";
+        else if (name == "margin-block-end") mapped_name = "margin-bottom";
+        else if (name == "padding-block-start") mapped_name = "padding-top";
+        else if (name == "padding-block-end") mapped_name = "padding-bottom";
+        else if (name == "margin-left") mapped_name = rtl ? "margin-inline-end" : "margin-inline-start";
+        else if (name == "margin-right") mapped_name = rtl ? "margin-inline-start" : "margin-inline-end";
+        else if (name == "padding-left") mapped_name = rtl ? "padding-inline-end" : "padding-inline-start";
+        else if (name == "padding-right") mapped_name = rtl ? "padding-inline-start" : "padding-inline-end";
+        else if (name == "margin-inline-start") mapped_name = rtl ? "margin-right" : "margin-left";
+        else if (name == "margin-inline-end") mapped_name = rtl ? "margin-left" : "margin-right";
+        else if (name == "padding-inline-start") mapped_name = rtl ? "padding-right" : "padding-left";
+        else if (name == "padding-inline-end") mapped_name = rtl ? "padding-left" : "padding-right";
+        std::string mapped_value;
+        if (!mapped_name.empty() && declared_in(block, mapped_name, mapped_value) == Found::Yes) {
+            return computed_longhand(realm, element, block, mapped_name, depth + 1);
         }
     }
     if (found == Found::Unknown) return std::string();

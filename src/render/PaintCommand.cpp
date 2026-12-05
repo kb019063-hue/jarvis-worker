@@ -39,16 +39,35 @@ const std::vector<std::shared_ptr<ImageData>>& box_background_images(const Layou
 /// (a percentage of the free space, or a px length), and the repetition
 /// `background-repeat` asks for. The caller clips to the background area.
 void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip, const ComputedStyle& s,
-                           const std::shared_ptr<ImageData>& image) {
+                           std::size_t layer_index, const std::shared_ptr<ImageData>& image) {
     if (!image || !image->is_valid() || area.width <= 0.0f || area.height <= 0.0f) return;
     if (clip.width <= 0.0f || clip.height <= 0.0f) return;
     const float natural_w = static_cast<float>(image->width);
     const float natural_h = static_cast<float>(image->height);
 
+    // The layer's own entries (Phase 826): each list repeats across the
+    // layer count, so the index wraps the same way the clip list does.
+    const BackgroundComponent pos_x =
+        s.background_position_x_layers.empty()
+            ? BackgroundComponent{0.0f, true, false}
+            : s.background_position_x_layers[layer_index % s.background_position_x_layers.size()];
+    const BackgroundComponent pos_y =
+        s.background_position_y_layers.empty()
+            ? BackgroundComponent{0.0f, true, false}
+            : s.background_position_y_layers[layer_index % s.background_position_y_layers.size()];
+    const BackgroundSizeLayer size =
+        s.background_size_layers.empty()
+            ? BackgroundSizeLayer{}
+            : s.background_size_layers[layer_index % s.background_size_layers.size()];
+    const BackgroundRepeat repeat =
+        s.background_repeat_layers.empty()
+            ? BackgroundRepeat::Repeat
+            : s.background_repeat_layers[layer_index % s.background_repeat_layers.size()];
+
     // The drawn tile size.
     float tile_w = natural_w;
     float tile_h = natural_h;
-    switch (s.background_size_mode) {
+    switch (size.mode) {
         case BackgroundSizeMode::Auto:
             break;
         case BackgroundSizeMode::Cover: {
@@ -77,14 +96,14 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
                 }
                 return c.percent ? c.value * area_size / 100.0f : c.value;
             };
-            const bool w_auto = s.background_size_w.auto_size;
-            const bool h_auto = s.background_size_h.auto_size;
-            tile_w = w_auto ? resolve(s.background_size_w, area.width, natural_w,
-                                      h_auto ? nullptr : &s.background_size_h, natural_h)
-                            : resolve(s.background_size_w, area.width, natural_w, nullptr, natural_h);
-            tile_h = h_auto ? resolve(s.background_size_h, area.height, natural_h,
-                                      w_auto ? nullptr : &s.background_size_w, natural_w)
-                            : resolve(s.background_size_h, area.height, natural_h, nullptr, natural_h);
+            const bool w_auto = size.w.auto_size;
+            const bool h_auto = size.h.auto_size;
+            tile_w = w_auto ? resolve(size.w, area.width, natural_w,
+                                      h_auto ? nullptr : &size.h, natural_h)
+                            : resolve(size.w, area.width, natural_w, nullptr, natural_h);
+            tile_h = h_auto ? resolve(size.h, area.height, natural_h,
+                                      w_auto ? nullptr : &size.w, natural_w)
+                            : resolve(size.h, area.height, natural_h, nullptr, natural_h);
             break;
         }
     }
@@ -95,17 +114,17 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     const auto offset = [](const BackgroundComponent& c, float free) -> float {
         return c.percent ? free * c.value / 100.0f : c.value;
     };
-    const float origin_x = area.x + offset(s.background_position_x, area.width - tile_w);
-    const float origin_y = area.y + offset(s.background_position_y, area.height - tile_h);
+    const float origin_x = area.x + offset(pos_x, area.width - tile_w);
+    const float origin_y = area.y + offset(pos_y, area.height - tile_h);
 
     // Repetition: tiles stand at origin + k * tile in each repeated axis,
     // for every k that puts one inside the area (CSS Backgrounds 3 §3.4 —
     // the first tile is the positioned one, and the tiling extends backwards
     // and forwards from it).
-    const bool repeat_x = s.background_repeat == BackgroundRepeat::Repeat ||
-                          s.background_repeat == BackgroundRepeat::RepeatX;
-    const bool repeat_y = s.background_repeat == BackgroundRepeat::Repeat ||
-                          s.background_repeat == BackgroundRepeat::RepeatY;
+    const bool repeat_x = repeat == BackgroundRepeat::Repeat ||
+                          repeat == BackgroundRepeat::RepeatX;
+    const bool repeat_y = repeat == BackgroundRepeat::Repeat ||
+                          repeat == BackgroundRepeat::RepeatY;
     auto first_below = [](float origin, float tile, float area_min) -> float {
         if (tile <= 0.0f || origin >= area_min) return origin;
         const float steps = std::floor((area_min - origin) / tile);
@@ -506,7 +525,7 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
             }
             const std::shared_ptr<ImageData> image =
                 idx < images.size() ? images[idx] : nullptr;
-            emit_background_tiles(list, layer_origin, layer_clip, s, image);
+            emit_background_tiles(list, layer_origin, layer_clip, s, idx, image);
         }
     }
 }
@@ -1092,7 +1111,7 @@ DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const
                         i < canvas_images.size() ? canvas_images[i] : nullptr;
                     if (image) {
                         const Rect canvas_area = root_box->dimensions.border_box();
-                        emit_background_tiles(list, canvas_area, canvas_area, *root_box->style, image);
+                        emit_background_tiles(list, canvas_area, canvas_area, *root_box->style, i, image);
                     }
                 }
             }

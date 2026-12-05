@@ -9,8 +9,10 @@
 // packet is whole — a failed `postMessage` leaves the source attached, which
 // is what Node answers (`ab.byteLength` still 4 after the throw). The received
 // buffer is live with its contents, and a view over a transferred buffer
-// arrives over the one moved buffer. A MessagePort is refused: the engine
-// cannot carry a port's identity across agents yet, which the row keeps open.
+// arrives over the one moved buffer. A MessagePort listed in the transfer
+// list rides the packet too (phase 824): the copy arrives as a fresh
+// endpoint, the stale sender object goes inert without a throw, and the
+// channel at the far end keeps carrying.
 //
 // Every expected value is Node v22.22.3's, probed on the same expressions
 // through a worker_threads MessageChannel; the refusals' wording is the
@@ -79,7 +81,6 @@ TEST(a_message_transfer_list_hands_its_buffers_over) {
             return received.v instanceof Uint8Array && received.v.buffer === received.b &&
                 received.v[0] === 42 && received.v[7] === 9;
         });
-
         // The refusals, each in Node v22.22.3's own words (finding 670).
         check('duplicate entry is a DataCloneError', function () {
             var d = new ArrayBuffer(2);
@@ -96,10 +97,6 @@ TEST(a_message_transfer_list_hands_its_buffers_over) {
             var x = new ArrayBuffer(2);
             x.transfer();
             return postError(mc.port1, {}, [x]).indexOf('Cannot transfer object of unsupported type.') !== -1;
-        });
-        check('a MessagePort is refused', function () {
-            var other = new MessageChannel();
-            return postError(mc.port1, {}, [other.port1]).indexOf('Found invalid value in transferList.') !== -1;
         });
         check('a non-iterable list is a TypeError', function () {
             return postError(mc.port1, {}, 5).indexOf('TypeError') === 0;
@@ -118,12 +115,35 @@ TEST(a_message_transfer_list_hands_its_buffers_over) {
         });
         // An empty list stays the no-op it was, and its packet delivers.
         mc.port1.postMessage('plain', []);
+
+        // Phase 824: a listed port rides the packet (Node v22.22.3) —
+        // through an isolated relay so `received` keeps the buffer checks.
+        var relay = new MessageChannel();
+        var relayGot = null;
+        relay.port2.onmessage = function (e) { relayGot = e.data; };
+        var other = new MessageChannel();
+        var farGot = null;
+        other.port2.onmessage = function (e) { farGot = e.data; };
+        relay.port1.postMessage({ port: other.port1 }, [other.port1]);
     )JS");
 
     const std::string failures = js.eval("failures.join('\\n')").to_string();
     if (!failures.empty()) std::cerr << "640 suite: " << failures << "\n";
     assert(js.eval("failures.length").to_string() == "0");
     assert(wait_for(js, "plainReceived === 'plain'"));
+    // The port packet rode the relay: a fresh endpoint arrived, the stale
+    // sender object answers nothing, and the channel keeps carrying.
+    assert(wait_for(js, "relayGot !== null"));
+    assert(js.eval("relayGot.port instanceof MessagePort && relayGot.port !== other.port1 && "
+                   "relayGot.port !== other.port2")
+               .is_truthy());
+    assert(js.eval("(function(){ try { other.port1.postMessage('lost'); other.port1.start(); "
+                   "return true; } catch (e) { return false; } })()")
+               .is_truthy());
+    // The copy carries: a message from the moved endpoint still reaches the
+    // far end of its own channel — the channel survived the move.
+    js.eval("relayGot.port.postMessage('alive');");
+    assert(wait_for(js, "farGot === 'alive'"));
 
     // ------------------------------------------------------------------
     // 2. The worker's path: the same list crosses the thread boundary

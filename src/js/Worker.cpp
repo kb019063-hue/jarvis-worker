@@ -1854,10 +1854,11 @@ std::vector<JsValue> worker_transfer_list(const JsValue& transfer) {
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(const JsValue& value,
-                                                           const std::vector<JsValue>& transfer) {
+                                                           const std::vector<JsValue>& transfer,
+                                                           const JsValue* source_port = nullptr) {
     auto packet = std::make_shared<JsStructuredClone>();
     std::string error;
-    if (!js_write_structured_clone(value, transfer, *packet, error)) {
+    if (!js_write_structured_clone(value, transfer, *packet, error, source_port)) {
         throw_data_clone_error(error.empty() ? "The value could not be cloned." : error);
     }
     return packet;
@@ -1955,6 +1956,7 @@ std::shared_ptr<WorkerOwnerLoopState> main_owner_state() {
 thread_local WorkerObject* t_current_worker = nullptr;
 thread_local std::shared_ptr<WorkerOwnerLoopState>* t_current_worker_loop_state = nullptr;
 
+
 void atexit_shutdown_workers() {
     g_process_shutting_down.store(true, std::memory_order_release);
     auto main_state = main_owner_state();
@@ -1983,6 +1985,28 @@ void ensure_atexit_registered() {
 }
 
 } // namespace
+
+std::function<bool(std::function<void()>)> post_to_current_agent() {
+    // The worker thread's own loop state carries the wake the message pump
+    // waits on; every other thread is the page, whose loop polls on a
+    // bounded budget and needs no wake.
+    std::shared_ptr<WorkerOwnerLoopState> state =
+        (t_current_worker_loop_state && *t_current_worker_loop_state)
+            ? *t_current_worker_loop_state
+            : main_owner_state();
+    return [state](std::function<void()> task) {
+        if (!task) return false;
+        std::function<void()> wake;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (!state->alive || !state->loop) return false;
+            state->loop->post_task(std::move(task));
+            wake = state->wake;
+        }
+        if (wake) wake();
+        return true;
+    };
+}
 
 bool resolve_module_specifier_url(std::string_view specifier,
                                   std::string_view base_url,
@@ -2321,7 +2345,13 @@ void WorkerObject::dispatch_page_message(const std::shared_ptr<JsStructuredClone
     // Materialize only on the owner agent. The packet itself contains no
     // JsValues, so a worker never races the page heap by retaining a source
     // object in an asynchronous callback.
-    const JsValue data = message ? js_read_structured_clone(*message) : JsValue::make_undefined();
+    JsValue data;
+    const bool read_ok =
+        message ? js_read_structured_clone(*message, data) : (data = JsValue::make_undefined(), true);
+    // A packet that will not materialize is messageerror at the page's
+    // worker object, not a message (HTML §2.7.13's receive path).
+    const char* event_type = read_ok ? "message" : "messageerror";
+    const char* handler_prop = read_ok ? "onmessage" : "onmessageerror";
 
     JsValue inst = m_owner_js->js_instance;
     JsValue target = inst.is_object_like() ? inst : JsValue::make_null();
@@ -2334,7 +2364,7 @@ void WorkerObject::dispatch_page_message(const std::shared_ptr<JsStructuredClone
     }
 
     JsValue event = JsValue::make_object(Heap::default_heap().allocate_object());
-    event.set_property("type", JsValue::make_string("message"));
+    event.set_property("type", JsValue::make_string(event_type));
     event.set_property("data", data);
     event.set_property("origin", JsValue::make_string(origin));
     event.set_property("lastEventId", JsValue::make_string(""));
@@ -2352,20 +2382,24 @@ void WorkerObject::dispatch_page_message(const std::shared_ptr<JsStructuredClone
         }
     };
 
-    JsValue prop_handler = inst.is_object_like() ? inst.get_property("onmessage") : JsValue::make_undefined();
+    JsValue prop_handler = inst.is_object_like() ? inst.get_property(handler_prop) : JsValue::make_undefined();
     if (prop_handler.is_function()) {
         call_msg_handler(prop_handler);
     }
-    if (!control->immediate_stopped && m_owner_js && m_owner_js->onmessage.is_function() &&
-        (!prop_handler.is_function() || !strict_equals(m_owner_js->onmessage, prop_handler))) {
+    if (!read_ok) {
+        // The messageerror handler is only `worker.onmessageerror` — the
+        // C++-held `onmessage` field is the message handler and must not see
+        // a failed read.
+    } else if (!control->immediate_stopped && m_owner_js && m_owner_js->onmessage.is_function() &&
+               (!prop_handler.is_function() || !strict_equals(m_owner_js->onmessage, prop_handler))) {
         call_msg_handler(m_owner_js->onmessage);
     }
 
-    auto listeners = m_owner_js ? m_owner_js->listeners.snapshot("message") : std::vector<EventListenerEntry>{};
+    auto listeners = m_owner_js ? m_owner_js->listeners.snapshot(event_type) : std::vector<EventListenerEntry>{};
     for (const auto& entry : listeners) {
         if (control->immediate_stopped) break;
         if (entry.once && m_owner_js) {
-            m_owner_js->listeners.remove("message", entry.callback);
+            m_owner_js->listeners.remove(event_type, entry.callback);
         }
         JsValue thrown;
         invoke_event_listener(entry.callback, target, event, &thrown);
@@ -2871,28 +2905,34 @@ void WorkerObject::worker_thread_main(std::string script_source) {
 
         if (have_message) {
             // Decode after the queue lock is released, in the worker's agent.
-            const JsValue data = incoming_message ? js_read_structured_clone(*incoming_message)
-                                                  : JsValue::make_undefined();
+            JsValue data;
+            const bool read_ok = incoming_message
+                ? js_read_structured_clone(*incoming_message, data)
+                : (data = JsValue::make_undefined(), true);
+            // A packet that will not materialize is messageerror at the
+            // worker global, not a message (HTML §2.7.13's receive path).
+            const char* event_type = read_ok ? "message" : "messageerror";
+            const char* handler_prop = read_ok ? "onmessage" : "onmessageerror";
 
             auto control = std::make_shared<EventControl>();
             JsValue event = JsValue::make_object(Heap::default_heap().allocate_object());
             event.set_property("data", data);
-            event.set_property("type", JsValue::make_string("message"));
+            event.set_property("type", JsValue::make_string(event_type));
             event.set_property("target", self_obj);
             event.set_property("currentTarget", self_obj);
             attach_event_methods(event, control, /*cancelable=*/false);
 
-            JsValue onmsg = env->get("onmessage");
+            JsValue onmsg = env->get(handler_prop);
             if (!onmsg.is_function()) {
-                onmsg = self_obj.get_property("onmessage");
+                onmsg = self_obj.get_property(handler_prop);
             }
             if (onmsg.is_function()) {
                 run_script([&] { onmsg.call_with_this(self_obj, {event}); });
             }
-            const auto listeners = worker_listeners.snapshot("message");
+            const auto listeners = worker_listeners.snapshot(event_type);
             for (const auto& entry : listeners) {
                 if (control->immediate_stopped) break;
-                if (entry.once) worker_listeners.remove("message", entry.callback);
+                if (entry.once) worker_listeners.remove(event_type, entry.callback);
                 run_script([&] {
                     JsValue thrown;
                     invoke_event_listener(entry.callback, self_obj, event, &thrown);

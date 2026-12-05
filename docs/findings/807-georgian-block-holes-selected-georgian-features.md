@@ -19,7 +19,9 @@ installed Georgian + Inherited matching. The configured CLI invokes
 unmodified `src/main.cpp`; independent known ink/area is not copied from
 another engine rendering. Baseline CLI **198/255** and native check **6244**
 at U+10C6 reproduce the defect; corrected **9261 normal + 9261 canonical
-ASan/UBSan checks**, no report, and CLI **255/255** pass. Broader gates and
+ASan/UBSan checks**, no report, and CLI **255/255** pass. All **809 engine
+suites** and required conformance/differential/fuzz gates pass; strict
+**119-page** comparison changes **zero RGBA pixels**. Earlier CLI controls and
 costs are pending. See the
 [phase write-up](../phases/807-georgian-script-identity.md) for reproduction,
 results, costs and limitations.

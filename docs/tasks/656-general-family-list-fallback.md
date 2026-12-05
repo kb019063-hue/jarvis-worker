@@ -169,7 +169,8 @@ holes. Node/fontTools/HarfBuzz independently specify **255** contracts,
 including every negative in four contexts and named/installed Inherited-mark
 matches. Baseline CLI **198/255**, native check **6244** at U+10C6; corrected
 **9261 normal + 9261 canonical ASan/UBSan checks**, no report, and CLI
-**255/255** pass. General ScriptExtensions and wider fallback
+**255/255** pass. Full **809-suite** regressions, strict **119-page** RGBA
+comparison and fuzzing pass. General ScriptExtensions and wider fallback
 remain open. See [phase](../phases/807-georgian-script-identity.md) and
 [finding](../findings/807-georgian-block-holes-selected-georgian-features.md).
 

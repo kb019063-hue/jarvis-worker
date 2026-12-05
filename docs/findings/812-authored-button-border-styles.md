@@ -19,3 +19,9 @@ suite directly tests default and mixed per-edge cases as well.
 The H3 default button does not meet the changed condition, so this fix should
 not be counted as progress on its remaining exact-pixel mismatch. See
 [finding 517](517-chromium-native-control-pixels.md).
+
+On the Phase 812 tree, fresh Chromium 131 H3 frames against the engine still
+have **747 / 4,609 / 747** differing RGBA pixels (before/open/after), the same
+counts as the prior baseline in finding 517; all six interaction observations
+pass. Counts alone do not establish identical engine frames. Full-frame pixel
+parity is not met.

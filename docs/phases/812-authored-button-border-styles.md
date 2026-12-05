@@ -13,3 +13,12 @@ button borders, a dashed reset input, mixed edge styles and a different solid
 color. The authored-width assertion failed before the guard and passes after.
 Finding 812 records an independent Chromium control. The fix is not a claim of
 exact Chromium rasterization or H3 dialog parity; finding 517 remains open.
+
+## Checks
+
+Focused normal and ASan/UBSan suites pass. `make test`, `conformance`,
+`js-conformance`, `dom-conformance`, `url-conformance`, `xml-conformance`,
+`wpt`, `diff-trees`, `diff-xml` and `fuzz` pass locally. H3's six interaction
+observations pass, but its full-frame RGBA differences remain 747 / 4,609 /
+747 against fresh Chromium 131. Full CI, including the heavy sanitizer and deep
+jobs, is required before landing.

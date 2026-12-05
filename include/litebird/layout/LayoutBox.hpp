@@ -170,7 +170,13 @@ public:
     // `border_override` is the presence flag; keeping this payload inline avoids
     // a second optional discriminator on every layout box.
     BorderPaintOverride border_paint_override{};
-    std::shared_ptr<const LinearGradient> canvas_gradient;
+    /// The background layers the canvas took over (CSS Backgrounds 3 §2.14.2,
+    /// Phase 808): the whole stack of the html or body element the canvas
+    /// paints for, bottom of the vector first at paint time. The box that
+    /// handed its background over is marked `background_propagated`. Behind a
+    /// shared pointer — only the propagating root carries one, and LayoutBox
+    /// has a byte budget (tests/suites/423) this would otherwise spend.
+    std::shared_ptr<const std::vector<BackgroundImageLayer>> canvas_layers;
 
     // --- float context -----------------------------------------------------
     // Floats declared inside this box, in this box's content coordinates.

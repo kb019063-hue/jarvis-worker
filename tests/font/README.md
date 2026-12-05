@@ -515,3 +515,35 @@ report; CLI **672/672**.
 This completes the 36 core false positives left by Phase 777; full
 Script/ScriptExtensions, wider matching/loading and real-font parity remain
 open. See [Phase 788](../../docs/phases/788-greek-core-script-identity.md).
+
+## Phase 796: Cyrillic identity spans every script range
+
+`796-make-cyrillic-script-fixtures.py` independently enumerates all **508**
+Unicode 17 Script=Cyrillic scalars with Node and cross-checks fontTools. The
+three Ahem-derived fonts (public-domain/CC0 source attributed above) supply
+Cyrillic-only `ccmp`, mark/mkmk anchors and physical-face sentinel metrics.
+`796-cyrillic-script-oracle.json` records versions, hashes, full cmaps,
+10 positive ranges, 20 non-Cyrillic neighbors and **732** HarfBuzz contracts:
+508 feature witnesses, 56 Latin/strong-mark edges, 112 named/installed matches
+for all 56 Cyrillic marks, 32 actual-Inherited context checks and 4 controls.
+
+```sh
+PYTHONPATH=build/796-python-deps python3 tests/font/796-make-cyrillic-script-fixtures.py
+make suite SUITE=tests/suites/796-cyrillic-script-itemization.cpp
+python3 tests/font/796-build-cli-fixture.py
+python3 tests/font/796-check-cyrillic-script-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/796-cyrillic-script-itemization.cpp
+# Run alone with preserved pristine-main configured host:
+python3 tests/font/796-measure-cyrillic-script-cost.py --before build/796-cli-before --reps 31
+```
+
+The configured host invokes unmodified `src/main.cpp`; expected PNG ink/area
+is predicted independently, not copied from an engine rendering. Baseline
+**651/732**; native baseline fails check **11428** at U+1C80, corrected normal
+suite **26433 normal + 26433 canonical ASan/UBSan checks**, no report, CLI
+**732/732**. Final integrated 802-suite gates, fourteen earlier font CLI
+checks, strict 119-page RGBA comparison, fuzzing and isolated cost measurements
+pass. General ScriptExtensions,
+wider matching/loading and real-font parity remain open. See
+[Phase 796](../../docs/phases/796-cyrillic-script-identity.md).

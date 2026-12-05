@@ -83,12 +83,12 @@ in `docs/tasks/general-es-module-semantics-and-transferable-messaging.md`.
 
 ## Checks
 
-`build/test_suite` 809/809 (the whole engine), test262 `built-ins language
-annexB` **+23 pass / 0 regressions** (37913 → 37936; all 23 in
+`build/test_suite` 818/818 (the whole engine, after merging main), test262
+`built-ins language annexB` **+23 pass / 0 regressions** against a baseline
+rebuilt from the merged base (37923 → 37946; all 23 in
 `language/expressions/dynamic-import/import-attributes/`), `verify-bytecode`
-48/48 refused and 0 agreement failures, `dom-conformance` (via
-`check_suites`' page set), `security-worker` 17/0, `js-conformance`
-1154/1158 (the four pre-existing refusals) with the everyday probe 90/90,
-`check_suites`/`check_docs --base origin/main`/`check-numbers` clean,
-`native_capture_audit` clean (228 files), ASan on suite 819 after a push, and
-the 21-job lot via `tools/ci/check_pr.py merge 819`.
+48/48 refused and 0 agreement failures, `security-worker` 17/0,
+`js-conformance` 1154/1158 (the four pre-existing refusals) with the everyday
+probe 90/90, `check_suites`/`check_docs --base origin/main`/`check-numbers`
+clean, `native_capture_audit` clean (230 files), ASan on suite 819 after a
+push, and the 21-job lot via `tools/ci/check_pr.py merge 819`.

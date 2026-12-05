@@ -48,7 +48,7 @@ def main():
         ok=ink==expected and len(black)==case["black_area"]
         passed+=ok
         print(f'{name}: ink={ink}/{expected}, black-area={len(black)}/{case["black_area"]}: {"PASS" if ok else "FAIL"}',flush=True)
-    print(f'Georgian script script CLI fixture: {passed}/{len(cases())}',flush=True)
+    print(f'Georgian script CLI fixture: {passed}/{len(cases())}',flush=True)
     return passed!=len(cases())
 
 

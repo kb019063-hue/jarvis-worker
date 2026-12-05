@@ -303,6 +303,9 @@ mkdir -p "$W/state/read"; echo "$H7" > "$W/state/read/7"
 say7 "...read at its head: posted" 0 "#7 " 1 note 7 "$W/line.md"
 say7 "one is sent back before all that stands in its way was asked: nothing is posted (#673, 3 December)" 3 "was not asked" 1 sendback 7 "a reason"
 say7 "\`why\` says what the landing session has against it, and what \`merge N\` has" 0 "NO  a file is added under no number" 1 why 7
+echo "0000000000000000000000000000000000000000" > "$W/state/read/7"
+say7 "...asked, and fetched by that, but read at another head: nothing is posted (#814, 5 December)" 3 "was not read at that head" 1 sendback 7 "a reason"
+echo "$H7" > "$W/state/read/7"
 say7 "...and then it is sent back, in #7 and on the board" 0 "" 2 sendback 7 "a reason"
 same "...and is left alone while its head is that one" "$(cat "$W/state/sentback" 2>/dev/null)" "7 ${H7:0:7}"
 say7 "...of which \`why\` then says first that it went back at this head, and not that it is taken (#710, 3 December)" 0 \
@@ -311,7 +314,8 @@ unset CHECK_PR
 
 # Whether GitHub will merge the watch's own pull request after `land last`
 # (`alone`, which `full` asks of every lot): the head and main then have two
-# merge bases, and GitHub merges from main as it was before the lot alone.
+# merge bases, and GitHub has merged from main as it was before the lot alone
+# four times, and once (5 December) has not: a warning, and GitHub is asked.
 alonetry() {  # alonetry "what the case is" STATUS "words in what it printed"
   local out rc
   out="$(cd "$W/clone" && "$script" alone 2>&1)"; rc=$?
@@ -332,8 +336,10 @@ alonetry "what the watch puts on top of a lot changes a file that no member chan
 world && top src/7.txt "7, and its line end"
 alonetry "...it changes a line that a member put in (#675's row, 3 December): from main alone it does not, and the file is named" 1 \
     "do not merge: src/7.txt"
-try "...\`land last\` of that lot: nothing merged, and what to do" 8 "STOP, nothing merged: landed as the last lot" "" before last
-try "...\`land\` of it: both merged, and main has the lot's tree" 0 "its tree is the lot's" "7 8" lot
+try "...\`land last\` of that lot lands it all the same, and says to ask GitHub, which found no conflict on 5 December (#810)" 0 \
+    "ask GitHub now" "7 8" lot last
+world && top src/7.txt "7, and its line end"; (cd "$W/clone" && "$script" alone > /dev/null 2>&1) || true
+try "...\`land\` of it: both merged, main has the lot's tree, and nothing is said of GitHub: the lot is not the last" 0 "its tree is the lot's" "7 8" lot
 world && top src/7.txt "7, and its line end" && (cd "$W/clone" && "$script" alone > /dev/null 2>&1; "$script" build 7 8 > /dev/null 2>&1) \
   && LOT="$(cat "$W/state/lot.head")" && checks "$LOT" whole
 try "...the lot built again without that commit: \`land last\` lands it" 0 "its tree is the lot's" "7 8" lot last

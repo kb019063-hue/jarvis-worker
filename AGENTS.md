@@ -640,8 +640,6 @@ was when the last watch ended.
 | | | | |
 | **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
 | | | | |
-| ~~**A column rule's width is zeroed by a style of `none`, where both references keep it**~~ **Done in Phase 790** ([phase](docs/phases/790-a-column-rules-width-is-not-zeroed-by-its-style.md), [finding](docs/findings/790-the-zero-was-hiding-a-property-with-no-grammar.md)) ([task](docs/tasks/781-a-column-rule-width-is-zeroed-by-a-style-of-none.md)) | | | |
-| | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **A value the property's grammar does not take is stored** ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
@@ -653,10 +651,6 @@ was when the last watch ended.
 | **`text-decoration` sets three longhands where both references set four** ([task](docs/tasks/814-text-decoration-misses-its-thickness.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
-| | | | |
-| ~~**A logical margin and a logical padding compute no physical partner**~~ **Done in Phase 809** ([phase](docs/phases/809-logical-margins-and-padding-map-to-physical-computed-sides.md), [finding](docs/findings/809-logical-margin-and-padding-aliases-share-computed-sides.md)) ([task](docs/tasks/806-a-logical-margin-computes-no-physical-partner.md)) | | | |
-| | | | |
-| ~~**`margin-block`, `margin-inline`, `padding-block` and `padding-inline` do not expand to computed longhands**~~ **Done in Phase 809** ([phase](docs/phases/809-logical-margins-and-padding-map-to-physical-computed-sides.md), [finding](docs/findings/809-logical-margin-and-padding-aliases-share-computed-sides.md)) ([task](docs/tasks/809-logical-margin-padding-shorthands-do-not-expand.md)) | | | |
 | | | | |
 | **`transition`, `place-items` and `background` expand to nothing when they are read back** ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
 | | | | |
@@ -802,8 +796,6 @@ was when the last watch ended.
 | | | | |
 | **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
 | | | | |
-| ~~**`:is()` and `:not()` in a `::before` or `::after` rule count as one class**~~ **Done in Phase 799** ([phase](docs/phases/799-generated-content-rules-take-the-specificity-of-their-arguments.md), [finding](docs/findings/799-the-one-line-was-not-the-whole-answer.md)) ([task](docs/tasks/776-is-and-not-in-generated-content-rules-count-as-one-class.md)) | | | |
-| | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
 | **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
@@ -815,10 +807,6 @@ was when the last watch ended.
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
 | ~~**Missing Latin composites use covered canonical parts (Phase 240, finding 244).**~~ **Done in Phase 240**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/240-latin-covered-decomposition.md)) ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
-| | | | |
-| ~~**A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675**~~ **Done in Phase 675**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/675-a-typed-array-brand-comes-from-its-slot.md)) ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
-| | | | |
-| ~~**The uncaught report of a thrown object never asks its `toString` since Phase 816**~~ **Done in Phase 816** ([phase](docs/phases/816-uncaught-thrown-object-report.md), [finding](docs/findings/816-uncaught-report-used-a-made-up-error-name.md)) ([task](docs/tasks/782-the-uncaught-report-never-asks-the-thrown-tostring.md)) | | | |
 | | | | |
 | ~~**A primitive postMessage transfer list is refused in Node's words**~~ **Done in Phase 813** ([phase](docs/phases/813-primitive-transfer-list-is-node-sentence.md)) ([task](docs/tasks/813-a-primitive-transfer-list-is-refused-in-nodes-words.md)) | | | |
 | | | | |

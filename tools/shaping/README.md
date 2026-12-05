@@ -764,6 +764,6 @@ python3 tests/font/807-check-georgian-script-render.py
 ```
 
 Baseline configured CLI **198/255**, native baseline check **6244** at U+10C6;
-corrected normal suite **9261 checks**. This does not implement general
+corrected normal suite **9261 checks** and CLI **255/255**. This does not implement general
 ScriptExtensions or change WOFF2 loading. See
 [Phase 807](../../docs/phases/807-georgian-script-identity.md).

@@ -18,7 +18,8 @@ every negative in four contexts, ordinary/Inherited controls and named/
 installed Georgian + Inherited matching. The configured CLI invokes
 unmodified `src/main.cpp`; independent known ink/area is not copied from
 another engine rendering. Baseline CLI **198/255** and native check **6244**
-at U+10C6 reproduce the defect; corrected normal **9261 checks** pass. Further
+at U+10C6 reproduce the defect; corrected normal **9261 checks** and CLI
+**255/255** pass. Further
 verification is pending. See the
 [phase write-up](../phases/807-georgian-script-identity.md) for reproduction,
 results, costs and limitations.

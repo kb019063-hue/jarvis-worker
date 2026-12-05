@@ -62,7 +62,8 @@ public:
                                                const ResourceRequestContext& context);
     bool is_cached_record(const std::string& resolved_url) const;
     ModuleEvalResult import_resolved(const std::string& resolved_url,
-                                     const ResourceRequestContext& context);
+                                     const ResourceRequestContext& context,
+                                     const ImportAttributes& attributes = {});
 
 private:
     struct Impl;

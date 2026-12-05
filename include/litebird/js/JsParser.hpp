@@ -431,6 +431,10 @@ public:
 class ImportCallExpr : public Expr {
 public:
     std::unique_ptr<Expr> specifier;
+    /// The optional second argument of `import(specifier, options)` — the
+    /// ImportCallOptions bag whose `with` carries the import attributes.
+    /// Null when the call wrote one argument.
+    std::unique_ptr<Expr> options;
     explicit ImportCallExpr(std::unique_ptr<Expr> spec)
         : Expr(NodeKind::ImportCall), specifier(std::move(spec)) {}
 };

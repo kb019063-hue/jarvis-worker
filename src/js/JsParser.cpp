@@ -2458,15 +2458,23 @@ std::unique_ptr<Expr> JsParser::parse_primary() {
             advance();
             FlagScope scope(m_no_in, false);
             auto specifier = parse_assignment();
+            std::unique_ptr<Expr> options;
             if (match(JsTokenType::Comma)) {
-                // Node answers this as a SyntaxError at run time rather than a
-                // parse error; the language has no second argument, so the text
-                // is the useful part either way.
-                fail("import() takes one argument");
+                // ES2025 §13.3.12: the second argument is the ImportCallOptions
+                // bag; it is an expression evaluated at run time, and whether
+                // it holds an object (and a string-valued `with`) is a runtime
+                // TypeError, not a parse error. Both argument lists take a
+                // trailing comma (`import(x,)`, `import(x, {})`,).
+                if (!check(JsTokenType::CloseParen)) {
+                    options = parse_assignment();
+                    match(JsTokenType::Comma);
+                }
             }
             if (check(JsTokenType::Ellipsis)) fail("import() does not take a spread argument");
             consume(JsTokenType::CloseParen, "Expected ')' after the import() specifier.");
-            result = std::make_unique<ImportCallExpr>(std::move(specifier));
+            auto call = std::make_unique<ImportCallExpr>(std::move(specifier));
+            call->options = std::move(options);
+            result = std::move(call);
             break;
         }
         case JsTokenType::Yield:

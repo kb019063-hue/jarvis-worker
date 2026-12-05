@@ -27,6 +27,12 @@ enum class Containment : uint8_t {
     Content = Layout | Paint | Style
 };
 
+enum class ContainerType : uint8_t {
+    Normal = 0,
+    InlineSize,
+    Size
+};
+
 enum class Display : uint8_t {
     Inline,
     Block,
@@ -839,6 +845,7 @@ struct ComputedStyle {
 
     // Containment
     uint8_t containment{0};
+    ContainerType container_type{ContainerType::Normal};
     bool contains_layout() const { return (containment & static_cast<uint8_t>(Containment::Layout)) != 0; }
     bool contains_paint() const { return (containment & static_cast<uint8_t>(Containment::Paint)) != 0; }
     bool contains_size() const { return (containment & static_cast<uint8_t>(Containment::Size)) != 0; }
@@ -1015,6 +1022,8 @@ private:
     float parse_length(std::string_view val, float default_val = 0.0f) const;
     bool parse_grid_auto_rows(std::string_view val, std::vector<ComputedStyle::GridAutoRowDef>& out) const;
     EdgeSizes parse_box_edges(std::string_view val, EdgeSizes* percent_out = nullptr) const;
+    bool container_queries_match(const std::shared_ptr<Element>& element, const std::vector<MediaQuery>& queries) const;
+    float query_container_inline_size(const std::shared_ptr<Element>& element) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial
     // CSS background is transparent. Normalize it at the same UA origin: an

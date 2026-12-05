@@ -17,7 +17,7 @@ Repro:
 
 Inside a 500px container, `#target` should be `rgb(1, 2, 3)` in both references; this engine stays `rgb(0, 0, 0)`.
 
-Files: `src/css/CssParser.cpp`, `include/litebird/css/StyleSheet.hpp`, `src/css/StyleResolver.cpp`, `tests/suites/container-queries-evaluate-inline-size.cpp`
+Files: `src/css/CssParser.cpp`, `include/litebird/css/StyleSheet.hpp`, `src/css/StyleResolver.cpp`, `tests/suites/820-container-queries-evaluate-inline-size.cpp`
 
 Described in: CSS Containment Module Level 3 §3-4, `docs/phases/656-unicode-range-webfonts.md` for `container-type` parsing
 

@@ -22,6 +22,9 @@ struct DrawCanvasCommand {
     /// A radial-gradient background (Phase 797): the spec is computed
     /// against this command's rectangle at paint time.
     std::optional<RadialGradient> radial_gradient{std::nullopt};
+    /// A conic-gradient background (Phase 798): the sweep is computed
+    /// against this command's rectangle at paint time.
+    std::optional<ConicGradient> conic_gradient{std::nullopt};
 };
 
 /// `::backdrop`: a colour over the whole viewport, painted behind an element
@@ -41,6 +44,9 @@ struct DrawRectCommand {
     /// A radial-gradient background (Phase 797): the spec is computed
     /// against this command's rectangle at paint time.
     std::optional<RadialGradient> radial_gradient{std::nullopt};
+    /// A conic-gradient background (Phase 798): the sweep is computed
+    /// against this command's rectangle at paint time.
+    std::optional<ConicGradient> conic_gradient{std::nullopt};
 };
 
 struct DrawShadowCommand {

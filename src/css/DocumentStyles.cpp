@@ -98,11 +98,13 @@ constexpr std::size_t kMaxFontFacesPerDocument = 64;
 
 /// Whether the engine can read the format a source claims. A `format()` hint
 /// identifies a container/outline format the engine can attempt. WOFF 1 is
-/// unpacked to SFNT before the existing TrueType `glyf` parser; WOFF2 remains
-/// unsupported and is skipped without fetching. A source that claims nothing
-/// is fetched and judged by its bytes, as before.
+/// unpacked to SFNT before the existing TrueType `glyf` parser; WOFF 2 is
+/// reconstructed to SFNT the same way (TrueType outlines only; CFF/OTTO and
+/// collections are refused with a recorded reason). A source that claims
+/// nothing is fetched and judged by its bytes, as before.
 bool font_format_is_readable(const std::string& format) {
-    return format.empty() || format == "woff" || format == "truetype" || format == "opentype" ||
+    return format.empty() || format == "woff" || format == "woff2" ||
+           format == "truetype" || format == "opentype" ||
            format == "collection" || format == "ttf" || format == "otf";
 }
 

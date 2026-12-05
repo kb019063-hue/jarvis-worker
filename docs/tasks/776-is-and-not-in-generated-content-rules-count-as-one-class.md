@@ -1,43 +1,56 @@
 # `:is()` and `:not()` in a `::before` or `::after` rule count as one class
 
-**Still open:** a rule that styles generated content is ordered by the parser's
-static specificity, in which `:is()`, `:not()`, `:has()` and `:host()` are one
-class each and their argument is not looked at. So `:is(dialog)::before`
-(0,2,0) beats `dialog::before` (0,1,1) whichever is written first, where both
-are (0,0,2) and the order settles it; `:is(#x)::before` (0,2,0) loses to
-`#x::before` (1,1,0), where both are (1,0,1); and `:is(.a.b)::before` (0,2,0)
-loses to `.a.b::before` (0,3,0), where both are (0,2,1). An element's own rules
-are not affected — there the resolver asks the element, in
-`match_selector_impl` — and `::backdrop` rules were given the same answer in
-Phase 776.
+**A rule that styles `::before` or `::after` takes the specificity of its `:is()`, `:not()` and `:has()`
+arguments since Phase 799** ([phase](../phases/799-generated-content-rules-take-the-specificity-of-their-arguments.md),
+[finding](../findings/799-the-one-line-was-not-the-whole-answer.md)): `cascade_pseudo_element`'s `specificity_of`
+lambda answers for every pseudo-element, as it has for `::backdrop` since Phase 776. `:is(dialog)::before` and
+`dialog::before` are both (0,0,2) and the order settles it; `:is(#x)::before` and `#x::before` are both (1,0,1);
+`:is(.a.b)::before` and `.a.b::before` are both (0,2,1). The argument is the most specific complex selector of the
+list, matched or not (Selectors 4 §17), so `:is(.zz, p)::before` is (0,1,1) on a `p`; a part that is not the subject
+is not asked of the originating element, so `:is(#p) #q #x::before` is (3,0,1); and `:host()` is a pseudo-class plus
+its argument (CSS Shadow 1 §3.1), so `:host(.a)::before` is (0,2,1). (This engine's count holds `::before` and
+`::after` as classes, as Phase 776 recorded, so each of those totals is one class more than the standard's; every rule
+of a pseudo-element's cascade has one, and the order is the same.) The element's own rules already counted this way
+and are not touched. The task's note said the one line `if (which != 3 || !sel.any_dynamic_specificity) return
+sel.specificity();` was the whole of the difference; it is the first of four, and the other three are what the two
+references were asked.
+
+**What is still open is not the count of a pseudo-element's rules.** A script cannot read the computed style of
+`::before` or `::after`: `getComputedStyle(el, "::before")` answers the element's own colour and `normal` for
+`content`, where both references answer the pseudo-element's
+([task](799-getcomputedstyle-does-not-answer-for-before-or-after.md)). A shadow tree's `:host` rules do not reach
+the host element's own style: the layout resolver counts `:host()` as one class where Chromium and jsdom count a
+pseudo-class plus the argument, and `getComputedStyle(host)` does not see the shadow tree's rules at all
+([task](799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)). `:matches()` is taken as
+`:is()` here and is not a selector in Chromium, which drops the rule; a selector list, or no argument, inside
+`:host()` is parsed here and dropped by Chromium, whose syntax is `:host(<compound-selector>)`; and `::before` and
+`::after` are still counted as classes by the parser's static count, which no cascade can tell.
 
 ## Files
 
-`src/css/StyleResolver.cpp` (`cascade_pseudo_element`: the `specificity_of`
-lambda returns `sel.specificity()` for `which` 1 and 2),
-`include/litebird/css/StyleSheet.hpp` (`SimpleSelector::specificity`,
-`PseudoClass::compiled_arg`), `src/dom/Selector.cpp`
-(`SelectorSpecificity::of_list`, `SelectorList::most_specific`),
-`include/litebird/dom/Selector.hpp`
+`src/css/StyleResolver.cpp` (`cascade_pseudo_element`: `specificity_of` asks `most_specific()` for `:is()`, `:not()`,
+`:has()` and `:host()`, for every `which`, once per selector),
+`tests/suites/799-generated-content-rules-take-the-specificity-of-their-arguments.cpp`;
+`include/litebird/css/StyleSheet.hpp` (`SimpleSelector::specificity`, `PseudoClass::compiled_arg`), `src/dom/Selector.cpp`
+(`SelectorSpecificity::of_list`, `SelectorList::most_specific`), `include/litebird/dom/Selector.hpp` are where the
+count and the list's most specific selector are read, and are unchanged
 
 ## Described in
 
-Selectors 4 §17;
-[`docs/phases/776-backdrop-is-author-addressable.md`](docs/phases/776-backdrop-is-author-addressable.md)
-§2, "The cascade";
-[`docs/findings/776-backdrop-colour-lived-in-the-painter.md`](docs/findings/776-backdrop-colour-lived-in-the-painter.md)
+Selectors 4 §17 as it reads on 5 December 2026 (`w3c/csswg-drafts`, `selectors-4/Overview.bs`); CSS Shadow 1 §3.1
+(`css-shadow-1/Overview.bs`, the `:host` selector); jsdom 31.0.0 and Chromium 158.0.8127.0, measured on 5 December
+2026 with the two installs `make diff-selectors` uses (`build/jsdom`, `build/reference`); and
+[`docs/phases/776-backdrop-is-author-addressable.md`](../phases/776-backdrop-is-author-addressable.md) §2, "The cascade",
+[`docs/findings/776-backdrop-colour-lived-in-the-painter.md`](../findings/776-backdrop-colour-lived-in-the-painter.md)
 
 ## Note
 
-Phase 776 wrote the answer for `::backdrop` and left `::before` and `::after`
-as they were, because their cascade is not that phase's task. The answer is
-the `specificity_of` lambda of `cascade_pseudo_element`: it takes each part's
-static count and replaces the class of every functional pseudo-class that has
-a `compiled_arg` with the specificity of the argument list — the most specific
-selector that matches for `:is()`, the most specific selector for `:not()`
-and `:has()`. The one line `if (which != 3 || !sel.any_dynamic_specificity)
-return sel.specificity();` is the whole of the difference. The cases belong in
-a suite beside Part 2 of
-`tests/suites/776-backdrop-is-author-addressable.cpp`, which has them for
-`::backdrop`: `:is(dialog)`, `:is(#d)`, `:where(#d)` and `:not(dialog)`
-against a type selector of the same specificity.
+**The answer was already written for one pseudo-element, and the task was to give it to the other two.** Phase 776
+wrote it for `::backdrop` and left `::before` and `::after` as they were, because their cascade is not that phase's
+task. The lambda takes each part's static count and replaces the class of every functional pseudo-class that has a
+`compiled_arg` with the specificity of the argument list; the cases are in Part 2 of
+`tests/suites/776-backdrop-is-author-addressable.cpp` for `::backdrop` and in the suite of Phase 799 for all three.
+What Phase 799 added is that the argument list's specificity is its most specific selector *matched or not*, which
+is what §17 says and what the engine's own rules and script matcher already did; that a part which is not the
+subject is never asked of the originating element; and that `:host()` is the one functional pseudo-class that keeps
+its own class.

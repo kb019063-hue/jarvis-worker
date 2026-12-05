@@ -67,8 +67,9 @@ void install_error_stack_accessor(JsIntrinsics& realm);
 /// native code: the thrown value for JsThrow, otherwise a new Error.
 JsValue js_value_from_exception(const std::exception& ex);
 
-/// "TypeError: x is not a function" style text for an uncaught value. Never
-/// runs script code, so it is safe to call while reporting an error.
+/// An inert "TypeError: x is not a function" style description for values in
+/// contextual diagnostics. Never runs script code; uncaught reports use the
+/// value's String conversion instead, with this as a safe fallback.
 std::string js_describe_thrown(const JsValue& value);
 
 /// Reports an exception that reached the host with nothing left to catch it.

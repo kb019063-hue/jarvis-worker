@@ -1,4 +1,4 @@
-# The uncaught report of a thrown object never asks its `toString`
+# The uncaught report of a thrown object never asks its `toString`, since Phase 816
 
 **The uncaught report of a thrown object never asks its `toString`, measured at Phase 782 on 4 December 2026** ([finding 782](../findings/782-two-failures-the-engine-never-had.md) is about the runner that found it, not about this): a throw whose value is an object that is not an `Error` is reported by its `[[Prototype]]`'s `name` and `message` — `js_describe_thrown` in `src/js/JsOps.cpp` looks those two properties up — and never by `String(value)`. A script that throws `{ toString() { return "MyKind: detail" } }`, or a constructor with a `toString` and no `name`, has its `toString` ignored:
 

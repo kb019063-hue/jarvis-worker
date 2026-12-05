@@ -565,12 +565,16 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
         bool stop_on_rbrace{true};
         size_t media_len_before{0};
         std::string added_media_key;
+        size_t container_len_before{0};
+        std::string added_container_key;
     };
 
     std::vector<BlockFrame> frames;
-    frames.push_back({"", true, false, false, 0, ""});
+    frames.push_back({"", true, false, false, 0, "", 0, ""});
     std::vector<MediaQuery> active_media;
     std::vector<std::string> active_media_keys;
+    std::vector<MediaQuery> active_container;
+    std::vector<std::string> active_container_keys;
 
     auto pop_frame = [&]() {
         if (frames.size() <= 1) return;
@@ -582,6 +586,10 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
         if (active_media.size() > frame.media_len_before) {
             active_media.resize(frame.media_len_before);
             active_media_keys.resize(frame.media_len_before);
+        }
+        if (active_container.size() > frame.container_len_before) {
+            active_container.resize(frame.container_len_before);
+            active_container_keys.resize(frame.container_len_before);
         }
     };
 
@@ -634,7 +642,40 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                         active_media.push_back(parse_media_query(media_query_str));
                         active_media_keys.push_back(key);
                     }
-                    frames.push_back({current_layer, emit_rules, false, true, before_len, already ? "" : std::move(key)});
+                    frames.push_back({current_layer, emit_rules, false, true, before_len, already ? "" : std::move(key), active_container.size(), ""});
+                } else if (peek() == ';') {
+                    advance();
+                }
+                continue;
+            }
+
+            if (at_keyword == "container") {
+                consume_whitespace_and_comments();
+                std::string container_prelude = read_prelude_before_brace_or_semicolon();
+                if (match('{')) {
+                    const size_t before_len = active_container.size();
+                    std::string key(css_trim_view(container_prelude));
+                    bool already = std::find(active_container_keys.begin(), active_container_keys.end(), key) != active_container_keys.end();
+                    if (!already && active_container.size() < 64) {
+                        std::string query_str;
+                        size_t first_open = key.find('(');
+                        size_t last_close = key.rfind(')');
+                        if (first_open != std::string::npos && last_close != std::string::npos && last_close > first_open) {
+                            query_str = key.substr(first_open, last_close - first_open + 1);
+                        } else if (key.find("style") == std::string::npos) {
+                            query_str = "";
+                        }
+                        MediaQuery cq;
+                        if (!query_str.empty()) {
+                            cq = parse_media_query(query_str);
+                        }
+                        if (key.find("style(") != std::string::npos) {
+                            cq.always_false = true;
+                        }
+                        active_container.push_back(cq);
+                        active_container_keys.push_back(key);
+                    }
+                    frames.push_back({current_layer, emit_rules, false, true, active_media.size(), "", before_len, already ? "" : std::move(key)});
                 } else if (peek() == ';') {
                     advance();
                 }
@@ -646,7 +687,7 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                 std::string cond_str = read_prelude_before_brace_or_semicolon();
                 if (match('{')) {
                     const bool ok = emit_rules && evaluate_supports_condition(cond_str);
-                    frames.push_back({current_layer, ok, false, true, active_media.size(), ""});
+                    frames.push_back({current_layer, ok, false, true, active_media.size(), "", active_container.size(), ""});
                 } else if (peek() == ';') {
                     advance();
                 }
@@ -664,7 +705,7 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                     std::string qualified = current_layer.empty()
                                                 ? layer_ident
                                                 : current_layer + "." + layer_ident;
-                    frames.push_back({std::move(qualified), emit_rules, true, true, active_media.size(), ""});
+                    frames.push_back({std::move(qualified), emit_rules, true, true, active_media.size(), "", active_container.size(), ""});
                 } else {
                     if (peek() == ';') advance();
                     if (emit_rules) {
@@ -682,7 +723,7 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                 continue;
             }
 
-            // Skip other @rules like @import, @charset, @font-face, @container
+            // Skip other @rules like @import, @charset, @font-face
             skip_at_rule_remainder();
             continue;
         }
@@ -692,6 +733,9 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
             rule.layer_name = current_layer;
             if (!active_media.empty()) {
                 rule.media_queries = active_media;
+            }
+            if (!active_container.empty()) {
+                rule.container_queries = active_container;
             }
             sheet.rules.push_back(std::move(rule));
         }
@@ -1299,9 +1343,9 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         if (colon != std::string_view::npos) {
             std::string_view name = css_trim_view(expr.substr(0, colon));
             std::string_view val = css_trim_view(expr.substr(colon + 1));
-            if (name == "max-width") apply_width_bound(false, false, parse_media_length(val));
-            else if (name == "min-width") apply_width_bound(true, false, parse_media_length(val));
-            else if (name == "width") {
+            if (name == "max-width" || name == "max-inline-size") apply_width_bound(false, false, parse_media_length(val));
+            else if (name == "min-width" || name == "min-inline-size") apply_width_bound(true, false, parse_media_length(val));
+            else if (name == "width" || name == "inline-size") {
                 float px = parse_media_length(val);
                 apply_width_bound(true, false, px);
                 apply_width_bound(false, false, px);
@@ -1345,7 +1389,7 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         auto apply_range = [&](const std::string& dim, const std::string& op, const std::string& val_tok) {
             float px = parse_media_length(val_tok);
             if (px < 0.0f) return;
-            bool is_w = (dim == "width");
+            bool is_w = (dim == "width" || dim == "inline-size");
             bool is_h = (dim == "height");
             if (!is_w && !is_h) return;
             auto set_bound = [&](bool is_min, bool excl) {
@@ -1364,9 +1408,9 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             return op;
         };
         if (tokens.size() == 3) {
-            if (tokens[0] == "width" || tokens[0] == "height") apply_range(tokens[0], tokens[1], tokens[2]);
-            else if (tokens[2] == "width" || tokens[2] == "height") apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
-        } else if (tokens.size() == 5 && (tokens[2] == "width" || tokens[2] == "height")) {
+            if (tokens[0] == "width" || tokens[0] == "height" || tokens[0] == "inline-size") apply_range(tokens[0], tokens[1], tokens[2]);
+            else if (tokens[2] == "width" || tokens[2] == "height" || tokens[2] == "inline-size") apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
+        } else if (tokens.size() == 5 && (tokens[2] == "width" || tokens[2] == "height" || tokens[2] == "inline-size")) {
             apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
             apply_range(tokens[2], tokens[3], tokens[4]);
         }

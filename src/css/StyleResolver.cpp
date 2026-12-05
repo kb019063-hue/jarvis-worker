@@ -5033,6 +5033,18 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else {
             style.grid_area_name = val;
         }
+    } else if (prop == "container-type") {
+        std::string v = val_lower;
+        if (v == "inline-size") style.container_type = ContainerType::InlineSize;
+        else if (v == "size") style.container_type = ContainerType::Size;
+        else if (v == "normal" || v == "none" || v == "initial" || v == "unset") style.container_type = ContainerType::Normal;
+        else if (v.find("inline-size") != std::string::npos) style.container_type = ContainerType::InlineSize;
+        else if (v.find("size") != std::string::npos) style.container_type = ContainerType::Size;
+    } else if (prop == "container") {
+        // Shorthand: container: <name> / <type>  ; we only care about type
+        std::string v = val_lower;
+        if (v.find("inline-size") != std::string::npos) style.container_type = ContainerType::InlineSize;
+        else if (v.find("size") != std::string::npos) style.container_type = ContainerType::Size;
     } else if (prop == "contain") {
         uint8_t flags = 0;
         std::stringstream ss(val);
@@ -5567,6 +5579,42 @@ ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& el
     return cascade_pseudo_element(element, /*which=*/3, std::move(style), /*with_user_agent_sheet=*/in_top_layer);
 }
 
+
+float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>& element) const {
+    if (!element) return -1.0f;
+    auto parent = element->parent();
+    while (parent) {
+        if (parent->is_element()) {
+            auto ancestor = std::static_pointer_cast<Element>(parent);
+            // Resolve ancestor style; it may itself be under a container query but that is higher up, safe to recurse
+            ComputedStyle anc_style = resolve_style(ancestor, nullptr);
+            if (anc_style.container_type == ContainerType::InlineSize || anc_style.container_type == ContainerType::Size) {
+                // Definite px width is the query container inline size
+                if (anc_style.width >= 0.0f) return anc_style.width;
+                // If width is percent, we cannot resolve without layout; treat as 0 for now
+                // If box-sizing border-box with padding etc, width already is content+padding? But for px scope it's simple
+                return -1.0f;
+            }
+        }
+        parent = parent->parent();
+    }
+    return -1.0f;
+}
+
+bool StyleResolver::container_queries_match(const std::shared_ptr<Element>& element, const std::vector<MediaQuery>& queries) const {
+    if (queries.empty()) return true;
+    float container_inline = query_container_inline_size(element);
+    if (container_inline < 0.0f) return false;
+    for (const auto& q : queries) {
+        // Empty query (bare container name without condition) matches any container
+        if (q.always_false) return false;
+        bool empty = q.max_width < 0 && q.min_width < 0 && q.max_height < 0 && q.min_height < 0 && q.media_type == "all" && q.orientation == 0 && q.alternatives.empty() && !q.negated;
+        if (empty) continue;
+        if (!q.matches(container_inline, 0.0f)) return false;
+    }
+    return true;
+}
+
 // The cascade of one pseudo-element, `which` being 1 `::before`, 2 `::after`
 // or 3 `::backdrop`: the rules that name it and match its originating
 // element, in cascade order, applied to `style`.
@@ -5637,6 +5685,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
                 if (!mq.matches(m_viewport_width, m_viewport_height)) { media_matches = false; break; }
             }
             if (!media_matches) continue;
+            if (!container_queries_match(element, rule.container_queries)) continue;
             for (const auto& sel : rule.selectors) {
                 // Only a selector that names this pseudo-element can style it,
                 // and only the last part's pseudo-element counts: `a::before b`
@@ -5845,6 +5894,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 }
             }
             if (!media_matches) continue;
+            if (!container_queries_match(element, rule.container_queries)) continue;
 
             const auto& sel = rule.selectors[candidate.selector_index];
             Specificity spec;

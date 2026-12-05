@@ -4119,10 +4119,12 @@ JsValue JsInterpreter::eval_unary(const UnaryExpr* expr, const EnvPtr& env) {
             return js_typeof_value(evaluate(operand, env));
         }
         case JsTokenType::Delete: {
-            // A computed super reference evaluates its key expression first;
-            // its abrupt completion wins. Delete then rejects the reference
-            // without converting the key to a property key or checking the base.
+            // A super reference gets its this binding before evaluating a
+            // computed key expression. Either operation may complete abruptly.
+            // Delete rejects the reference without converting the key or
+            // checking whether the super base is null.
             if (operand->kind == NodeKind::SuperMember) {
+                (void)lookup_identifier("this", env);
                 const auto* super_member = static_cast<const SuperMemberExpr*>(operand);
                 if (super_member->computed) evaluate(super_member->computed.get(), env);
                 js_throw_error(JsErrorKind::ReferenceError,

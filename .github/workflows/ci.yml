@@ -1594,3 +1594,65 @@ jobs:
         if: failure()
         shell: bash
         run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  computed-style-differential:
+    name: Computed style against two other implementations
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          # The same two references the selector, DOM and layout lanes install:
+          # jsdom into build/jsdom, @sparticuz/chromium into build/reference.
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The comparison is made to fail before it is trusted
+        # Eleven judgements about answers this job made up, whose right answers
+        # are known without asking an engine: agreement reads as agreement, a
+        # different answer is a failure named by its case, element and property,
+        # a question the two references disagree on is excluded rather than
+        # graded, a silence is not a disagreement and a ledger cannot hold it, a
+        # reference that went quiet refuses the case, a canary read wrong refuses
+        # it too, the ledger round-trips and passes what it holds while failing a
+        # new disagreement and a stale line, and a perturbation names the key it
+        # moved. Grading 2,600 answers is worth nothing without this step,
+        # because the failure this kind of lane can have that no other kind can is
+        # to compare nothing and report it as agreement.
+        run: python3 tools/computed/diff_computed.py --self-test
+      - name: Every declaration, read back in three implementations
+        # 200 generated pages, 2,646 graded `(element, property)` answers, asked
+        # as the same program in Litebird, in jsdom's cssstyle and in Blink; a
+        # question is graded only where the two references agree, and
+        # tests/computed/ledger.txt holds the answers this engine gives that both
+        # of them do not. No expectation is recorded anywhere, so there is nothing
+        # to re-record when a value changes: the ledger may only fall.
+        run: make diff-computed
+      - name: The perturbed-page control
+        # The end-to-end half of "this can fail": one declaration of one element
+        # is moved to another value its property accepts on the page the *engine*
+        # sees, and the references get the page as written. Every answer whose
+        # engine value moved has to reach the failure list unless it happens to be
+        # the value the references give, and no answer the move did not touch may
+        # change its report. An engine that ignored the property moves nothing,
+        # which the step counts and reports rather than hiding.
+        run: make diff-computed-mutation
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"

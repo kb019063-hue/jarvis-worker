@@ -12,8 +12,8 @@ Node/fontTools inventories and explicit HarfBuzz font/script runs specify
 controls. Native exact glyph/advance/offset/font/UTF-8 rows and real CLI
 known-ink checks are used. Pristine CLI **107/122 → 122/122**, native baseline
 check **3472** at U+0530; repaired **4473 normal + 4473 canonical
-ASan/UBSan checks** pass, no report, on production `2579de7b5`. Broader
-gates are pending.
+ASan/UBSan checks** pass, no report, on production `2579de7b5`. Full **820-suite** regressions, strict **119-page** RGBA
+comparison and fuzzing pass. Earlier CLI controls and isolated costs are pending.
 
 The generator also found a version trap: fontTools 4.69.1 carries Unicode 18
 script data, assigning three of these values, despite the Node runtime

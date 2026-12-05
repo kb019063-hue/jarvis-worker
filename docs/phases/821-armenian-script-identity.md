@@ -81,8 +81,37 @@ negative contexts and six ordinary/Inherited/matching controls pass. Native
 baseline aborts at check **3472**, U+0530. Implementation `2579de7b5` passes
 **4473 normal + 4473 canonical ASan/UBSan checks**, no sanitizer report,
 and configured CLI **122/122**. The sanitizer command ran after the
-production push, on documentation head `ad126d95b`. Broad gates, strict
-pixels and controlled costs are pending; the PR remains a draft.
+production push, on documentation head `ad126d95b`. Full normal gates, strict pixels and fuzzing pass as below. Earlier font
+CLI controls and isolated costs are pending; the PR remains a draft.
+
+## Broad regression gates
+
+Measured on production `2579de7b5`, documentation head `aea881eab`, against
+pristine main `03bee939c`:
+
+- All **820 engine suites + 114 cross-origin checks** pass, including all
+  earlier Georgian, Cyrillic, Greek core/extension and Coptic suites.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** with **254**
+  listed failures and **zero unlisted**. No floor or expectation ledger changed.
+- parse5 **6000** generated pages, **zero** corrected differences. XML
+  **4000** differential documents, **zero** differences where both references
+  agree, plus **3000** unchanged round trips.
+- Render **77/78 + 1 recorded failure**, body-origin **41/41**, Canvas PNG
+  readback **45016/45016**. Strict main/current RGBA comparison across
+  **78 + 41 = 119 pages**: **zero changed pixels**, tolerance zero.
+- Isolated `make -j1 fuzz`: **400** parser mutations, **400** pipeline runs,
+  **1927** original XML documents + **600** mutations (pool **3074**), **2400**
+  media cases, **5009** colors; Brotli **53 valid / 49 cap / 6 invalid / 2000
+  mutations**; network **57 curated + 150 mutations**, all **4** planted faults
+  caught. **Zero findings.**
+- Font/manifest regeneration is byte-identical. Python compilation,
+  suite/document shape, number and whitespace checks pass.
+
+Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-821 AFTER=build/litebird`;
+repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
 
 ## Still open
 

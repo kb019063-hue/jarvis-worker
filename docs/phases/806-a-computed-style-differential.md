@@ -24,7 +24,7 @@ eight causes behind the 193 answers this engine gives that both of them refuse.
 
 ## What is asked
 
-`tools/computed/corpus.py` holds the vocabulary: 117 properties and 711
+`tools/computed/corpus.py` holds the vocabulary: 117 properties and 619
 questions, each one a declaration (`margin-top: 7px`, `border: 2px solid red`,
 `display: inline flow-root`, `transition: opacity 1s`, `all: initial`,
 `margin-top: var(--x)`) and the properties to read back after it — the
@@ -42,9 +42,9 @@ harness.
 
 ```
 python3 tools/computed/corpus.py --vocabulary
-questions  711
+questions  619
 properties 117
-answers    983 at most in one page
+answers    867 at most in one page
 ```
 
 ## The first run

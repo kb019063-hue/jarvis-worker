@@ -4,7 +4,7 @@
 
 The lane exists because computed style is where the engine's CSS answers become visible to a script, and the two places it was already measured are narrow. The DOM corpus asks jsdom seven hand-written computed-style questions; the selector differential reads computed style only for the one marker property a rule carries, and finding 781 had to *drop* three properties from that pool because the engine read them differently — a defect the lane found by accident. A differential whose corpus is declarations rather than selectors asks that question on purpose.
 
-**The first run:** 200 cases, 711 questions of vocabulary and 2,646 graded answers, 36 excluded because the two references disagree, **193 answers this engine gives that both of them refuse**, over 20 properties from eight causes. Each cause is a row of its own; none is fixed by the phase that found it.
+**The first run:** 200 cases, 619 questions of vocabulary and 2,646 graded answers, 36 excluded because the two references disagree, **193 answers this engine gives that both of them refuse**, over 20 properties from eight causes. Each cause is a row of its own; none is fixed by the phase that found it.
 
 **The controls:** eleven judgements in `--self-test`, made on answers written by hand, plus `--mutation` — one declaration of the first question of each case moved to another value its property accepts on the page the *engine* sees, while the references read the page as written: 173 cases perturbed, the engine's answer moved in 170, every moved answer reported and nothing else reported.
 

@@ -15,3 +15,8 @@ bool decode_woff1(const std::vector<uint8_t>& input, std::vector<uint8_t>& out,
                   std::size_t max_bytes = 32u * 1024u * 1024u);
 
 } // namespace litebird
+
+// The WOFF 2 sibling decoder, so that one include of the container decoders
+// declares both (the suite harness wraps its per-suite includes in their own
+// namespaces and needs this declaration to land in litebird first).
+#include "litebird/render/Woff2Decoder.hpp"

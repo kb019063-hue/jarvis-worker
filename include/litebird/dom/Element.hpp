@@ -387,15 +387,16 @@ public:
         else if (m_rare) m_rare->animation = nullptr;
     }
 
-    /// The element's decoded `url()` background image (Phase 662), loaded at
-    /// layout time from the style's URL and read by the painter through the
-    /// box's node — the same shape as the animation above.
-    std::shared_ptr<ImageData> background_image() const {
-        return m_rare ? m_rare->background_image : nullptr;
+    /// The element's decoded `url()` background images (Phase 662, Phase 808),
+    /// loaded at layout time from the style's layer list and read by the
+    /// painter through the box's node — one entry per style layer, in the
+    /// style's order, `nullptr` where a layer names no `url()`.
+    const std::vector<std::shared_ptr<ImageData>>& background_images() const {
+        static const std::vector<std::shared_ptr<ImageData>> kNone;
+        return m_rare ? m_rare->background_images : kNone;
     }
-    void set_background_image(std::shared_ptr<ImageData> image) const {
-        if (image) rare().background_image = std::move(image);
-        else if (m_rare) m_rare->background_image = nullptr;
+    void set_background_images(std::vector<std::shared_ptr<ImageData>> images) const {
+        rare().background_images = std::move(images);
     }
 
     /// Nested frame document hosted by an `<iframe>` / `<frame>`, if active.
@@ -450,9 +451,10 @@ public:
         std::weak_ptr<Document> content_document;
         /// The `<img>` element's decoded animation, when its source is one.
         std::shared_ptr<AnimatedImage> animation;
-        /// The element's decoded `url()` background image, when its style
-        /// names one and it decoded (Phase 662).
-        std::shared_ptr<ImageData> background_image;
+        /// The element's decoded `url()` background images, one entry per
+        /// style layer, when its style names any and they decoded
+        /// (Phase 662, Phase 808).
+        std::vector<std::shared_ptr<ImageData>> background_images;
     };
     /// Mutable so a const method can arm what an element rarely has (the
     /// pointee is not const even through the const element).

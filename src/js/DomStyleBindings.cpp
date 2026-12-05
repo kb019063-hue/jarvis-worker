@@ -290,7 +290,8 @@ bool is_negative_length(const std::string& normalized) {
 bool may_be_negative(const std::string& property) {
     static const std::unordered_set<std::string> s_never = {
         "width", "height", "min-width", "min-height", "max-width", "max-height", "block-size", "inline-size",
-        "padding-top", "padding-right", "padding-bottom", "padding-left", "font-size", "line-height", "flex-basis",
+        "padding-top", "padding-right", "padding-bottom", "padding-left", "padding-block-start", "padding-block-end",
+        "padding-inline-start", "padding-inline-end", "font-size", "line-height", "flex-basis",
         "row-gap", "column-gap", "outline-width", "border-top-width", "border-right-width", "border-bottom-width",
         "border-left-width", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius", "column-width", "column-rule-width", "scroll-padding-top",
@@ -370,13 +371,20 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
                                  "margin-bottom", "margin-left", "flex-basis"}) {
             rules[name] = {ValueKind::LengthOrAuto, {"auto", "min-content", "max-content", "fit-content", "content"}};
         }
+        // Logical margin longhands take the same length-percentage or `auto`
+        // grammar as the physical margins; unlike width and flex-basis, they
+        // do not take intrinsic-size keywords.
+        for (const char* name : {"margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
+        }
         for (const char* name : {"min-width", "min-height"}) {
             rules[name] = {ValueKind::LengthOrAuto, {"auto", "min-content", "max-content", "fit-content"}};
         }
         for (const char* name : {"max-width", "max-height"}) {
             rules[name] = {ValueKind::LengthOrNone, {"none", "min-content", "max-content", "fit-content"}};
         }
-        for (const char* name : {"padding-top", "padding-right", "padding-bottom", "padding-left", "text-indent",
+        for (const char* name : {"padding-top", "padding-right", "padding-bottom", "padding-left", "padding-block-start",
+                                 "padding-block-end", "padding-inline-start", "padding-inline-end", "text-indent",
                                  "outline-offset", "border-top-left-radius", "border-top-right-radius",
                                  "border-bottom-right-radius", "border-bottom-left-radius"}) {
             rules[name] = {ValueKind::Length, {}};
@@ -1447,6 +1455,10 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"border-left", {"border-left-width", "border-left-style", "border-left-color"}},
         {"margin", {"margin-top", "margin-right", "margin-bottom", "margin-left"}},
         {"padding", {"padding-top", "padding-right", "padding-bottom", "padding-left"}},
+        {"margin-block", {"margin-block-start", "margin-block-end"}},
+        {"margin-inline", {"margin-inline-start", "margin-inline-end"}},
+        {"padding-block", {"padding-block-start", "padding-block-end"}},
+        {"padding-inline", {"padding-inline-start", "padding-inline-end"}},
         {"inset-block", {"inset-block-start", "inset-block-end"}},
         {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
         {"scroll-margin", {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"}},
@@ -1520,7 +1532,9 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         return true;
     }
 
-    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline" ||
+        name == "margin-block" || name == "margin-inline" ||
+        name == "padding-block" || name == "padding-inline") {
         if (parts.size() > 2) return false;
         std::string a, b;
         if (!normalize_value(def.longhands[0], parts[0], a, true)) return false;
@@ -1837,6 +1851,9 @@ struct Entry {
     bool important{false};
     /// A longhand that a listed shorthand stands for: stored, not listed.
     bool implicit{false};
+    /// Effective declaration application order, used when logical and physical
+    /// longhands name the same computed side.
+    std::size_t cascade_order{0};
 };
 
 class Block {
@@ -1849,7 +1866,10 @@ public:
     /// is no parent to ask.
     bool orphan{false};
 
-    void clear() { entries.clear(); }
+    void clear() {
+        entries.clear();
+        next_cascade_order = 0;
+    }
 
     const Entry* find(const std::string& name) const {
         for (const auto& entry : entries) {
@@ -1900,7 +1920,9 @@ public:
             name == "scroll-padding") {
             return four_sides(values[0], values[1], values[2], values[3]);
         }
-        if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
+        if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline" ||
+            name == "margin-block" || name == "margin-inline" ||
+            name == "padding-block" || name == "padding-inline") {
             return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
         }
         if (name == "border-image") {
@@ -2264,7 +2286,7 @@ public:
                         break;
                     }
                 }
-                Entry listed{name, raw, important, false};
+                Entry listed{name, raw, important, false, next_cascade_order++};
                 if (position < entries.size()) entries[position] = listed;
                 else entries.push_back(listed);
                 entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& entry) {
@@ -2303,7 +2325,7 @@ public:
                                              return kept.name == name || covered_by(name, kept.name);
                                          }),
                           entries.end());
-            entries.push_back({name, trimmed, important, false});
+            entries.push_back({name, trimmed, important, false, next_cascade_order++});
             for (const auto& [longhand, value] : decomposed) store(longhand, value, important, true);
             return true;
         }
@@ -2519,6 +2541,8 @@ public:
     }
 
 private:
+    std::size_t next_cascade_order{0};
+
     static std::string join_parts(std::initializer_list<std::string> parts) {
         std::string out;
         for (const auto& part : parts) {
@@ -2556,13 +2580,15 @@ private:
     }
 
     void store(const std::string& name, const std::string& value, bool important, bool implicit) {
+        const std::size_t cascade_order = next_cascade_order++;
         if (Entry* existing = find(name)) {
             existing->value = value;
             existing->important = important;
             existing->implicit = implicit;
+            existing->cascade_order = cascade_order;
             return;
         }
-        entries.push_back({name, value, important, implicit});
+        entries.push_back({name, value, important, implicit, cascade_order});
     }
 
     // Splits "a / b / c" into its lines (the lines never contain "/").
@@ -3488,14 +3514,18 @@ const char* initial_value(const std::string& property) {
         {"isolation", "auto"},
         {"justify-content", "normal"}, {"justify-items", "normal"}, {"justify-self", "auto"}, {"left", "auto"},
         {"letter-spacing", "normal"}, {"line-height", "normal"}, {"list-style-image", "none"},
-        {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-bottom", "0px"},
-        {"margin-left", "0px"}, {"margin-right", "0px"}, {"margin-top", "0px"}, {"max-height", "none"},
+        {"list-style-position", "outside"}, {"list-style-type", "disc"}, {"margin-block-end", "0px"},
+        {"margin-block-start", "0px"}, {"margin-bottom", "0px"}, {"margin-inline-end", "0px"},
+        {"margin-inline-start", "0px"}, {"margin-left", "0px"}, {"margin-right", "0px"},
+        {"margin-top", "0px"}, {"max-height", "none"},
         {"max-width", "none"}, {"min-height", "auto"}, {"min-width", "auto"}, {"mix-blend-mode", "normal"},
         {"object-fit", "fill"}, {"object-position", "50% 50%"}, {"opacity", "1"}, {"order", "0"}, {"orphans", "2"},
         {"outline-color", "currentcolor"}, {"outline-offset", "0px"}, {"outline-style", "none"},
         {"outline-width", "medium"}, {"overflow-anchor", "auto"}, {"overflow-wrap", "normal"},
-        {"overflow-x", "visible"}, {"overflow-y", "visible"}, {"padding-bottom", "0px"}, {"padding-left", "0px"},
-        {"padding-right", "0px"}, {"padding-top", "0px"}, {"perspective", "none"}, {"pointer-events", "auto"},
+        {"overflow-x", "visible"}, {"overflow-y", "visible"}, {"padding-block-end", "0px"},
+        {"padding-block-start", "0px"}, {"padding-bottom", "0px"}, {"padding-inline-end", "0px"},
+        {"padding-inline-start", "0px"}, {"padding-left", "0px"}, {"padding-right", "0px"},
+        {"padding-top", "0px"}, {"perspective", "none"}, {"pointer-events", "auto"},
         {"position", "static"}, {"quotes", "auto"}, {"resize", "none"}, {"right", "auto"}, {"row-gap", "normal"},
         {"scroll-behavior", "auto"}, {"scroll-margin-bottom", "0px"}, {"scroll-margin-left", "0px"},
         {"scroll-margin-right", "0px"}, {"scroll-margin-top", "0px"}, {"scroll-padding-bottom", "auto"},
@@ -3583,6 +3613,10 @@ const std::vector<std::string>* parts_of(const std::string& name) {
         {"gap", {"row-gap", "column-gap"}},
         {"inset-block", {"inset-block-start", "inset-block-end"}},
         {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
+        {"margin-block", {"margin-block-start", "margin-block-end"}},
+        {"margin-inline", {"margin-inline-start", "margin-inline-end"}},
+        {"padding-block", {"padding-block-start", "padding-block-end"}},
+        {"padding-inline", {"padding-inline-start", "padding-inline-end"}},
         {"scroll-margin", {"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left"}},
         {"scroll-padding", {"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"}},
         {"inset", {"top", "right", "bottom", "left"}},
@@ -3649,6 +3683,18 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
     if (parts.empty()) return false;
     if (parts.size() == 1 && is_global_keyword(lower)) {
         for (const auto& longhand : *longhands) out.emplace_back(longhand, lower);
+        return true;
+    }
+    if (name == "margin-block" || name == "margin-inline" ||
+        name == "padding-block" || name == "padding-inline") {
+        if (parts.size() > 2) return false;
+        std::string first, second;
+        if (!normalize_value((*longhands)[0], parts[0], first, true) ||
+            !normalize_value((*longhands)[1], parts.back(), second, true)) {
+            return false;
+        }
+        out.emplace_back((*longhands)[0], first);
+        out.emplace_back((*longhands)[1], second);
         return true;
     }
     if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
@@ -3866,7 +3912,9 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         if (v[0] == "row") return v[1];
         return v[0] + " " + v[1];
     }
-    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline") {
+    if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline" ||
+        name == "margin-block" || name == "margin-inline" ||
+        name == "padding-block" || name == "padding-inline") {
         return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
     }
     if (name == "inset" || name == "border-radius" || name == "scroll-margin" || name == "scroll-padding") {
@@ -3913,6 +3961,10 @@ bool covered_by(const std::string& shorthand, const std::string& name) {
         {"gap", {"row-gap", "column-gap"}},
         {"inset-block", {"inset-block-start", "inset-block-end"}},
         {"inset-inline", {"inset-inline-start", "inset-inline-end"}},
+        {"margin-block", {"margin-block-start", "margin-block-end"}},
+        {"margin-inline", {"margin-inline-start", "margin-inline-end"}},
+        {"padding-block", {"padding-block-start", "padding-block-end"}},
+        {"padding-inline", {"padding-inline-start", "padding-inline-end"}},
         {"inset", {"top", "right", "bottom", "left"}},
         {"border-radius",
          {"border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
@@ -4696,6 +4748,54 @@ bool is_color_property(const std::string& name) {
 
 enum class Found { No, Yes, Unknown };
 
+const Entry* declared_entry_for(const Block& block, const std::string& name) {
+    if (const Entry* entry = block.find(name); entry && !entry->value.empty()) return entry;
+    const Entry* latest = nullptr;
+    for (const auto& entry : block.entries) {
+        if (!entry.value.empty() && covered_by(entry.name, name) &&
+            (!latest || entry.cascade_order > latest->cascade_order)) {
+            latest = &entry;
+        }
+    }
+    return latest;
+}
+
+std::string margin_padding_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
+    std::string prefix;
+    if (name.rfind("margin-", 0) == 0) prefix = "margin-";
+    else if (name.rfind("padding-", 0) == 0) prefix = "padding-";
+    else return std::string();
+
+    // Blink serializes the older SVG writing-mode keywords as their modern
+    // equivalents. jsdom refuses these legacy values, but the parser accepts
+    // them, so give them the same side mapping as the measured modern modes.
+    const std::string mode = ascii_lower(writing_mode);
+    const bool horizontal = one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+    const bool vertical_rl = one_of(mode, {"vertical-rl", "sideways-rl", "tb", "tb-rl"});
+    const bool vertical_lr = one_of(mode, {"vertical-lr", "sideways-lr"});
+    if (!horizontal && !vertical_rl && !vertical_lr) return std::string();
+
+    const bool sideways_lr = mode == "sideways-lr";
+    const std::string block_start = horizontal ? "top" : vertical_rl ? "right" : "left";
+    const std::string block_end = horizontal ? "bottom" : vertical_rl ? "left" : "right";
+    const bool inline_start_is_bottom = horizontal ? false : (sideways_lr != rtl);
+    const std::string inline_start = horizontal ? (rtl ? "right" : "left")
+                                                : (inline_start_is_bottom ? "bottom" : "top");
+    const std::string inline_end = horizontal ? (rtl ? "left" : "right")
+                                              : (inline_start_is_bottom ? "top" : "bottom");
+    const std::string suffix = name.substr(prefix.size());
+
+    if (suffix == "block-start") return prefix + block_start;
+    if (suffix == "block-end") return prefix + block_end;
+    if (suffix == "inline-start") return prefix + inline_start;
+    if (suffix == "inline-end") return prefix + inline_end;
+    if (suffix == block_start) return prefix + "block-start";
+    if (suffix == block_end) return prefix + "block-end";
+    if (suffix == inline_start) return prefix + "inline-start";
+    if (suffix == inline_end) return prefix + "inline-end";
+    return std::string();
+}
+
 Found declared_in(const Block& block, const std::string& name, std::string& value) {
     if (const Entry* entry = block.find(name); entry && !entry->value.empty()) {
         value = entry->value;
@@ -5016,8 +5116,9 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // In horizontal-tb, the logical inset is also the physical inset on
         // its mapped side. Keep the logical property as its own computed
         // value; only a physical property with no declaration consults the
-        // corresponding logical longhand. Vertical writing modes are not
-        // mapped here: this engine does not implement their layout mapping.
+        // corresponding logical longhand. This inset path remains
+        // horizontal-tb only; Phase 809's margin/padding mapping is separate
+        // and changes no layout behavior.
         std::string logical_name;
         if (name == "top") logical_name = "inset-block-start";
         else if (name == "bottom") logical_name = "inset-block-end";
@@ -5029,6 +5130,27 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         std::string logical_value;
         if (declared_in(block, logical_name, logical_value) == Found::Yes) {
             return computed_longhand(realm, element, block, logical_name, depth + 1);
+        }
+    }
+    const bool margin_or_padding_longhand = one_of(name, {
+        "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
+        "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
+    });
+    if (margin_or_padding_longhand) {
+        const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+        const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+        const std::string mapped_name = margin_padding_partner(name, writing_mode, rtl);
+        if (!mapped_name.empty()) {
+            // Logical and physical spellings are aliases for one side. The
+            // block was built in cascade order, so use the spelling whose
+            // winning declaration was applied last, whichever one was queried.
+            const Entry* own_entry = declared_entry_for(block, name);
+            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            if (mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) {
+                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+            }
         }
     }
     if (found == Found::Unknown) return std::string();

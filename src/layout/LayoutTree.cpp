@@ -702,42 +702,42 @@ void split_inline_box_around_blocks(
 
 } // namespace
 
-/// The element's decoded `url()` background image, for the style it was
-/// resolved with (Phase 662). A data URI is its own bytes; anything else is
-/// resolved against the document and shares the document's image cache with
-/// `<img>` of the same URL — one download, one decode. The answer lands in
-/// the element's Rare slot, which the painter reads through the box's node.
-std::shared_ptr<ImageData> load_background_image_for_element(const Element& element,
-                                                             const ComputedStyle& style) {
-    const std::string& url_spec = style.background_image_url;
-    if (!style.has_background_image || url_spec.empty()) return nullptr;
+/// The element's decoded `url()` background images, for the style it was
+/// resolved with (Phase 662; one entry per layer since Phase 808). A data URI
+/// is its own bytes; anything else is resolved against the document and shares
+/// the document's image cache with `<img>` of the same URL — one download, one
+/// decode. The answers land in the element's Rare slot, one per style layer in
+/// the style's order (`nullptr` where a layer names no `url()`), which the
+/// painter reads through the box's node.
+std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const Element& element,
+                                                                          const ComputedStyle& style) {
+    std::vector<std::shared_ptr<ImageData>> images(style.background_layers.size(), nullptr);
+    if (!style.has_background_image) return images;
+    bool any = false;
+    for (const BackgroundImageLayer& layer : style.background_layers) {
+        if (!layer.url.empty()) any = true;
+    }
+    if (!any) return images;
 
     std::shared_ptr<Document> doc = element.owner_document();
-    if (starts_with_data_scheme(url_spec)) {
+    // A data URI is its own immutable cache key: two elements of one URI share
+    // the decode, the way `<img>` of one URL does.
+    auto load_data_uri = [&](const std::string& url_spec) -> std::shared_ptr<ImageData> {
         MimeType mime;
         std::string body;
         if (!process_data_url(url_spec, mime, body)) return nullptr;
         const uint8_t* data = reinterpret_cast<const uint8_t*>(body.data());
-        // A data URI is its own immutable cache key: two elements of one URI
-        // share the decode, the way `<img>` of one URL does.
         if (doc) {
             bool in_cache = false;
             auto cached = doc->find_cached_image(url_spec, in_cache);
-            if (in_cache) {
-                element.set_background_image(cached);
-                return cached;
-            }
+            if (in_cache) return cached;
             auto image = ImageDecoder::decode_bytes(data, body.size(), mime.essence());
             if (image) doc->store_cached_image(url_spec, image);
-            element.set_background_image(image);
             return image;
         }
-        auto image = ImageDecoder::decode_bytes(data, body.size(), mime.essence());
-        element.set_background_image(image);
-        return image;
-    }
-
-    if (!doc) return nullptr;
+        return ImageDecoder::decode_bytes(data, body.size(), mime.essence());
+    };
+    if (!doc) return images;
     ResourceRequestContext ctx;
     RequestMode mode = RequestMode::NoCors;
     bool creds = false;
@@ -748,26 +748,33 @@ std::shared_ptr<ImageData> load_background_image_for_element(const Element& elem
         if (co == "use-credentials") creds = true;
     }
     ctx = DocumentStyles::request_context(*doc, mode, creds);
-    const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, url_spec);
-    if (resolved.empty()) return nullptr;
-
-    bool in_cache = false;
-    auto cached = doc->find_cached_image(resolved, in_cache);
-    if (in_cache) {
-        element.set_background_image(cached);
-        return cached;
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        const std::string& url_spec = style.background_layers[i].url;
+        if (url_spec.empty()) continue;
+        if (starts_with_data_scheme(url_spec)) {
+            images[i] = load_data_uri(url_spec);
+            continue;
+        }
+        const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, url_spec);
+        if (resolved.empty()) continue;
+        bool in_cache = false;
+        auto cached = doc->find_cached_image(resolved, in_cache);
+        if (in_cache) {
+            images[i] = cached;
+            continue;
+        }
+        if (!doc->allow_external_image_fetch()) continue;
+        ResourceResponse resp = ResourceLoader::load_for_page(url_spec, ctx);
+        std::shared_ptr<ImageData> image;
+        if (resp.success && !resp.body.empty()) {
+            const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());
+            image = ImageDecoder::decode_bytes(body_data, resp.body.size(), resp.content_type);
+            if (image) doc->store_cached_image(resolved, image);
+        }
+        images[i] = image;
     }
-    if (!doc->allow_external_image_fetch()) return nullptr;
-
-    ResourceResponse resp = ResourceLoader::load_for_page(url_spec, ctx);
-    std::shared_ptr<ImageData> image;
-    if (resp.success && !resp.body.empty()) {
-        const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());
-        image = ImageDecoder::decode_bytes(body_data, resp.body.size(), resp.content_type);
-        if (image) doc->store_cached_image(resolved, image);
-    }
-    element.set_background_image(image);
-    return image;
+    element.set_background_images(std::move(images));
+    return element.background_images();
 }
 
 std::shared_ptr<ImageData> load_image_for_element(const Element& element) {
@@ -985,11 +992,15 @@ void LayoutTree::build_boxes(
         }
 
         // A `url()` background image loads at layout time (Phase 662): the
-        // style carries the URL as written, the decoded pixels land in the
-        // element's Rare slot, and the painter tiles them. The cost is one
-        // empty-string check for every element that names no image.
-        if (style->has_background_image && !style->background_image_url.empty()) {
-            load_background_image_for_element(*element, *style);
+        // style carries the URLs as written, the decoded pixels land in the
+        // element's Rare slot one per layer, and the painter tiles them. The
+        // cost is one flag check for every element that names no image.
+        if (style->has_background_image) {
+            bool any_url = false;
+            for (const BackgroundImageLayer& layer : style->background_layers) {
+                if (!layer.url.empty()) any_url = true;
+            }
+            if (any_url) load_background_image_for_element(*element, *style);
         }
 
         // Synthesize visual content for void/form controls (<input>, <select>, dirty <textarea>).
@@ -1273,9 +1284,10 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                  html_style->has_background_image;
         if (html_has_bg) {
             root_box->canvas_background = html_style->background_color;
-            if (html_style->background_gradient) {
-                root_box->canvas_gradient = std::make_shared<LinearGradient>(*html_style->background_gradient);
-            }
+            // The whole layer stack goes to the canvas (CSS Backgrounds 3
+            // §2.14.2); the painter walks it bottom to top.
+            root_box->canvas_layers =
+                std::make_shared<const std::vector<BackgroundImageLayer>>(html_style->background_layers);
             canvas_source = html;
         } else if (auto body = document->body();
                    body && !body->is_foreign() && body->parent() == html) {
@@ -1290,9 +1302,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                      body_style.has_background_image;
             if (!body_style.is_none() && !body_style.is_contents() && body_has_bg) {
                 root_box->canvas_background = body_style.background_color;
-                if (body_style.background_gradient) {
-                    root_box->canvas_gradient = std::make_shared<LinearGradient>(*body_style.background_gradient);
-                }
+                root_box->canvas_layers =
+                    std::make_shared<const std::vector<BackgroundImageLayer>>(body_style.background_layers);
                 canvas_source = body;
             }
         }

@@ -166,6 +166,41 @@ def main(probe: str, check_node: bool = False) -> int:
             if node.stdout != 'SyntaxError\n':
                 raise AssertionError(f'{case.source!r}: Node did not report SyntaxError: {node.stdout!r}')
 
+    # These are real programs; unlike the separate method-body compiler test,
+    # they currently refuse before the VM can execute the method. Assert the
+    # AST's observable error and independently verify its kind with Node.
+    for case in oracle.SUPER_REFUSES:
+        kind = 'TypeError' if 'null.boom' in case.source else 'ReferenceError'
+        actual = oracle.run_probe(probe, case.source)
+        if (not actual.get('ast', '').startswith(f'err:object:{kind}:') or
+                not oracle.is_refusal(actual.get('vm', ''))):
+            raise AssertionError(f'{case.source!r}: expected AST {kind} and VM refusal: {actual!r}')
+        if check_node:
+            code = ('try{(0,eval)(' + json.dumps(case.source) +
+                    ');console.log("accepted")}catch(e){console.log(e.name)}')
+            node = subprocess.run(['node', '-e', code], capture_output=True,
+                                  text=True, timeout=10, check=True)
+            if node.stdout != kind + '\n':
+                raise AssertionError(f'{case.source!r}: Node did not report {kind}: {node.stdout!r}')
+
+    # The expression itself runs once, but its result is not coerced into a
+    # property key. Node independently checks the original source and result.
+    super_witnesses = [
+        ("var n=0;class A{m(){delete super[(n++,'x')]}}try{new A().m()}catch(e){e.name+':'+n}", 'ReferenceError:1'),
+        ("var n=0,k={toString:function(){n+=100;throw 42}};class A{m(){delete super[(n++,k)]}}try{new A().m()}catch(e){e.name+':'+n}", 'ReferenceError:1'),
+        ("var n=0;function fail(){n++;throw 'key error'}class A{m(){delete super[fail()]}}try{new A().m()}catch(e){e+':'+n}", 'key error:1'),
+        ("var n=0;class A extends null{m(){delete super[(n++,'x')]}}try{Object.create(A.prototype).m()}catch(e){e.name+':'+n}", 'ReferenceError:1'),
+    ]
+    for source, expected in super_witnesses:
+        actual = oracle.run_probe(probe, source)
+        if actual.get('ast') != 'ok:string:' + expected or not oracle.is_refusal(actual.get('vm', '')):
+            raise AssertionError(f'{source!r}: unexpected observation {actual!r}')
+        if check_node:
+            node = subprocess.run(['node', '-e', 'console.log((0,eval)(' + json.dumps(source) + '))'],
+                                  capture_output=True, text=True, timeout=10, check=True)
+            if node.stdout != expected + '\n':
+                raise AssertionError(f'{source!r}: unexpected Node result {node.stdout!r}')
+
     # A real refusal is marked at compilation, never guessed from a throw.
     refused = oracle.run_probe(probe, 'try{throw []}catch([a=1]){a}')
     if refused.get('ast') != 'ok:number:1' or not oracle.is_refusal(refused.get('vm', '')):

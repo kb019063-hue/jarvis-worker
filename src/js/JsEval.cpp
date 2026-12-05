@@ -4119,14 +4119,14 @@ JsValue JsInterpreter::eval_unary(const UnaryExpr* expr, const EnvPtr& env) {
             return js_typeof_value(evaluate(operand, env));
         }
         case JsTokenType::Delete: {
-            // §13.5.1.1 step 2.a: a SuperReference has no [[Delete]], so
-            // `delete super.x` is a ReferenceError — in sloppy code too, where
-            // every other delete is an answer rather than a throw. The step
-            // comes before the operand is evaluated (step 1), so nothing the
-            // key or the base would have done is done: no ToPropertyKey, no
-            // "Cannot convert undefined or null to object" for a `super` whose
-            // base is null, and `delete super[k]` does not evaluate `k`.
+            // A super reference gets its this binding before evaluating a
+            // computed key expression. Either operation may complete abruptly.
+            // Delete rejects the reference without converting the key or
+            // checking whether the super base is null.
             if (operand->kind == NodeKind::SuperMember) {
+                (void)lookup_identifier("this", env);
+                const auto* super_member = static_cast<const SuperMemberExpr*>(operand);
+                if (super_member->computed) evaluate(super_member->computed.get(), env);
                 js_throw_error(JsErrorKind::ReferenceError,
                                "Unsupported reference to 'super'");
             }

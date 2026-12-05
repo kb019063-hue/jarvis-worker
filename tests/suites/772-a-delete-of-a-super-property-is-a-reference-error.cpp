@@ -11,8 +11,8 @@
 // [[Delete]] that can answer false — it is a reference kind the language
 // refuses to delete at all, and it throws in **sloppy** code too, where every
 // other `delete` is an answer rather than a throw. And the throw comes before
-// the operand would have done anything: no ToPropertyKey, no evaluation of a
-// computed key, no base check.
+// converting the computed key to a property key or checking the base; the
+// computed-key expression itself is evaluated first (Phase 815).
 //
 // The engine had no case for it. Because `delete` of a Member read the object
 // and then called `delete_property`, `delete super.x` fell through to the
@@ -61,17 +61,17 @@ TEST(a_delete_of_a_super_property_is_a_reference_error) {
                "var r; try { r = String(new A().m()); } catch (e) { r = e.name; } return r; })()")
            == "ReferenceError");
 
-    // ---- step 2 comes before the operand is evaluated ---------------------
+    // ---- key expression runs, conversion and base check do not ------------
     // A computed key is not converted, so its `toString` never runs.
     assert(run("(function(){"
                "  class A { m(){ var k = { toString: function(){ throw new Error('ToPropertyKey ran'); } };"
                "                   return delete super[k]; } }"
                "  try { new A().m(); return 'ran'; } catch (e) { return e.name; } })()")
            == "ReferenceError");
-    // A computed key that would itself throw does not get the chance.
+    // The computed key expression is evaluated; its abrupt completion wins.
     assert(run("(function(){ class A { m(){ return delete super[null.boom]; } }"
                "try { new A().m(); return 'ran'; } catch (e) { return e.name; } })()")
-           == "ReferenceError");
+           == "TypeError");
     // A `super` whose base is null would be a TypeError on the ordinary path;
     // the ReferenceError comes first, which is what test262's
     // `super-property-null-base.js` asserts.

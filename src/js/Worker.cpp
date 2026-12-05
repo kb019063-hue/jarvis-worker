@@ -1844,13 +1844,25 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
 
 /// Phase 813: the transfer argument of a Worker's postMessage, or of the
 /// worker's own, that is a primitive is refused in Node v22.22.3's words, not
-/// as "… is not iterable". undefined and null keep their old path, and so do
-/// objects and functions.
+/// as "… is not iterable".
+///
+/// Phase 822: the rest of Node v22.22.3's rule, measured (the phase's table):
+/// undefined and null are no list; an object or a function is iterated when
+/// its `Symbol.iterator` is a function, and when it is not, its `transfer` is
+/// the list, which must itself be an object with a function there. The same
+/// read as a MessagePort's, which shares the measurement.
 std::vector<JsValue> worker_transfer_list(const JsValue& transfer) {
-    if (!transfer.is_nullish() && !transfer.is_object_like()) {
+    if (transfer.is_nullish()) return {};
+    if (!transfer.is_object_like()) {
         js_throw_type_error("Optional transferList argument must be an iterable");
     }
-    return message_transfer_list(transfer);
+    if (transfer.get_property(kIteratorKey).is_function()) return js_iterable_to_vector(transfer);
+    const JsValue list = transfer.get_property("transfer");
+    if (list.is_undefined()) return {};
+    if (!list.is_object_like() || !list.get_property(kIteratorKey).is_function()) {
+        js_throw_type_error("Optional options.transfer argument must be an iterable");
+    }
+    return js_iterable_to_vector(list);
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(const JsValue& value,

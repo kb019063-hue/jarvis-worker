@@ -102,8 +102,9 @@ enum class OpCode : uint8_t {
     OpDup2,
     // [base, key, old, new] -> [old, new, base, key].
     OpRotate4,
-    // `delete super.x` / `delete super[k]` — throws ReferenceError before
-    // evaluating a computed key, per ECMA-262 §13.5.1.1 step 2. No operands.
+    // `delete super.x` / `delete super[k]`: throws ReferenceError. The
+    // compiler evaluates a computed key expression first, without converting
+    // it to a property key. This opcode has no operands.
     OpDeleteSuper
 };
 

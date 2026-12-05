@@ -24,10 +24,11 @@
 #                                        the commits of the branch `own`, the carried pull requests
 #                                        ($STATE/carry), the empty rows, README's count; the checks
 #                                        that read them; `push`. 9 when anything said no (not pushed)
-#   tools/watch/watch.sh alone           would GitHub merge the watch's own pull request if this lot
-#                                        landed as the last one? `full` asks. 1, and the files, when
+#   tools/watch/watch.sh alone           may GitHub refuse the watch's own pull request if this lot
+#                                        lands as the last one? `full` asks. 1, and the files, when
 #                                        the head does not merge with main and the lot's pull
-#                                        requests from main alone
+#                                        requests from main alone: a warning (GitHub merged one
+#                                        such on 5 December), and `endcheck` asks GitHub
 #   tools/watch/watch.sh push            push the lot (forced, with lease); its run starts
 #   tools/watch/watch.sh lot             0 READY; 2 main moved or a job failed; 3 a head moved or a
 #                                        pull request is not open; 4 running; 5 the own run of one
@@ -40,8 +41,8 @@
 #                                        `last`: the watch's own merge follows, so no merge starts a
 #                                        run on main, and the tree to reach is $STATE/lot.asis.
 #                                        6, and nothing merged: GitHub refuses one of them (a rule
-#                                        the person set on main). 8, and nothing merged: `last`, of
-#                                        a lot of which `alone` said no
+#                                        the person set on main). `last`, of a lot of which `alone`
+#                                        said no: landed, and "ask GitHub now" (`endcheck W`)
 #   tools/watch/watch.sh between COMMIT [TO]   what was merged into main since COMMIT (the merge that
 #                                        ended the last watch) and up to TO (main as it is), by
 #                                        whoever merged it. Asked when a watch begins, before its
@@ -80,8 +81,9 @@
 #   tools/watch/watch.sh sendback N "why, and what to do"   the line that sends #N back, in #N and
 #                                        on the board; #N is then left alone until its head moves.
 #                                        Status 3 and nothing posted when #N's head is not the one
-#                                        that was read here (origin/prN), or `why N` was not asked
-#                                        at it; `anyway` as a third word posts all the same
+#                                        that was fetched here (origin/prN), was not read
+#                                        (tools/watch/readpr.sh N), or `why N` was not asked at
+#                                        it; `anyway` as a third word posts all the same
 #   tools/watch/watch.sh note N FILE     comment FILE on #N, print the comment's id. Status 3 and
 #                                        nothing posted when #N is open and was not read at its head
 #                                        (tools/watch/readpr.sh N)
@@ -256,12 +258,21 @@ ruled_out() {  # ruled_out N FULLSHA [STATE]: GitHub refuses to merge #N as it i
 # landed as the last one. Its head is then the lot's head, and that head and
 # main have two merge bases: main as it was before the lot, and the head of
 # each member. git merges the bases first, and `git merge-tree` here says
-# the two merge. GitHub has not said the same every time, and from all that
-# was seen it merges from main as it was before the lot alone:
+# the two merge. GitHub has not said the same every time. Until 5 December
+# 2026 all that was seen fitted one rule, that it merges from main as it was
+# before the lot alone:
 #   29 November (#577)      in conflict from that base       GitHub: DIRTY
 #   3 December (#664)       clean from it, in conflict from the member's head   CLEAN
 #   3 December (#672), 03:26  in conflict from both          DIRTY
 #   3 December (#672), 03:45  clean from it, in conflict from the member's head   CLEAN
+#   5 December (#810)       in conflict from it, clean from the member's head   CLEAN
+# The fifth does not fit. #813 had added its rows at the end of the table of
+# "Open tasks", three lines under struck rows the watch moved away; `alone`
+# said that GitHub would find #810 in conflict once #813 had landed, and
+# that the lot could not be the last. Asked when #813 was on main, GitHub
+# said MERGEABLE. Had the watch ended there, the guess would have cost a
+# run of every job for nothing. So what this finds is a warning, and GitHub
+# is asked when the lot is on main (`land last`, `endcheck`).
 # From that base main will have what the members changed, and this branch
 # has that and what it puts on top (the commits of `own`, the rows): the two
 # conflict where the top changes a line a member changed, or one beside it.
@@ -576,7 +587,21 @@ cands)
       runs="$(runs_of "$full" 2>/dev/null)"; case "$runs" in ""|"{"*) runs="its runs could not be read" ;; esac
       off="$(wip_off_at "$n")"
       if [ -n "$off" ]; then
-        echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC ($runs): finished and not made ready. \`tools/watch/watch.sh ready $n\` makes it ready and says so on it; it is taken at the next look" >&2
+        # What is said of it hangs on what its run says. Until 5 December
+        # 2026 the words were "finished and not made ready ... it is taken at
+        # the next look" whatever the run said. Of #820 they were printed at
+        # 13:47 UTC with "completed/failure x1" in the same line: its own new
+        # suite had failed in "Build & unit tests" ten minutes before. Made
+        # ready on that advice, it would have been refused at the next look
+        # for the failed run, and then sent back.
+        case "$runs" in
+          *failure*|*cancelled*|*timed_out*)
+            echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC, but its own run did not pass ($runs): it is not finished, and \`ready\` would not make it so. \`python3 tools/ci/run_report.py --run RUN\` says what failed. When its agent has not moved for a while, a line on it (\`note $n FILE\`) says that to whoever takes it up" >&2 ;;
+          *in_progress*|*queued*|*pending*)
+            echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC; its own run is still going ($runs). Look again when it has ended: \`tools/watch/watch.sh ready $n\` when it has passed and \`gh pr ready\` still did not happen" >&2 ;;
+          *)
+            echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC ($runs): finished and not made ready. \`tools/watch/watch.sh ready $n\` makes it ready and says so on it; it is taken at the next look" >&2 ;;
+        esac
       else
         echo "#$n ${full:0:7}: NOT taken: a draft whose title has no WIP: and never lost one ($runs). Opened without WIP:, or finished? Read it; \`tools/watch/watch.sh ready $n\` when it is finished" >&2
       fi
@@ -714,12 +739,23 @@ full)
   # become finished between the reading of another and a command line that
   # ran `cands`, `plan` and `full` in one go. Nothing was wrong with either,
   # and nothing had looked.
+  # A head that went back is taken when it is named here, and that is said.
+  # `cands` leaves such a head alone until it moves; `build` asks whether a
+  # head is finished and merges, not whether it went back. On 5 December
+  # 2026 #793 was taken so, twelve hours after it had gone back, on the
+  # person's word; that was meant, and nothing printed it. A number typed
+  # from an old list would have gone in the same way.
+  wentback=""
   for n in "$@"; do
     fetch_pr "$n" || { echo "full: could not fetch #$n; nothing was built"; exit 9; }
     h="$(git rev-parse "origin/pr$n")"
     if [ "$(cat "$STATE/read/$n" 2>/dev/null)" != "$h" ] && [ -z "${WATCH_UNREAD:-}" ]; then
       echo "full: #$n is at ${h:0:7} and was not read at that head: \`tools/watch/readpr.sh $n\` first. Nothing was built"
       exit 9
+    fi
+    if grep -qx "$n ${h:0:7}" "$STATE/sentback" 2>/dev/null; then
+      wentback="$wentback #$n"
+      echo "full: #$n went back at this head (${h:0:7}) and has not moved since. \`cands\` leaves it alone; it is taken here because it was named, and the report says on whose word"
     fi
   done
   "$0" build "$@"; rc=$?
@@ -824,7 +860,7 @@ Agent: $NAME"
   "$0" alone
   "$0" push | tail -1
   git log --format='  %h %s' "$(cat "$STATE/lot.asis")..HEAD" --first-parent | cut -c1-110
-  echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")"
+  echo "full: as is: ${asis:-none}; carried: ${carried:-none}; head $(git rev-parse --short=7 HEAD) on main $(cat "$STATE/lot.main")${wentback:+; taken at a head that went back:$wentback}"
   # What comes next is said here. `taken` tells each pull request of the lot
   # that it is in test, and to push nothing more. On the evening of 30
   # November 2026 #609 was in a lot for twelve minutes and landed without
@@ -832,8 +868,8 @@ Agent: $NAME"
   [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)" ;;
 
 alone)
-  # `full` asks this of every lot; `land last` refuses a lot of which it
-  # said no. (tools/watch/land_test.sh has both.)
+  # `full` asks this of every lot; `land last` says, of a lot of which it
+  # said no, that GitHub is to be asked. (tools/watch/land_test.sh has both.)
   [ -s "$STATE/lot.asis" ] && [ -s "$STATE/lot.main" ] || { echo "alone: no lot was built"; exit 9; }
   if files="$(from_main_alone "$(cat "$STATE/lot.asis")" HEAD "$(cat "$STATE/lot.main")")"; then
     rm -f "$STATE/lot.dirty"
@@ -842,7 +878,7 @@ alone)
     exit 0
   fi
   echo "$files" > "$STATE/lot.dirty"
-  echo "alone: from main alone, the head and main with the lot's pull requests do not merge: $(echo $files). Landed as the last lot (\`land last\`), GitHub would find the watch's own pull request in conflict with main. What is put on top of the lot changes a line that a member changed, or one beside it: \`git diff $(cut -c1-7 "$STATE/lot.asis") HEAD -- $(echo $files)\`. The lot can be tested and landed as it is with \`land\`; the end of the watch then wants \`full\` with no number and its run"
+  echo "alone: from main alone, the head and main with the lot's pull requests do not merge: $(echo $files). Landed as the last lot (\`land last\`), GitHub may find the watch's own pull request in conflict with main: it did on 29 November and on 3 December, and it did not on 5 December. What is put on top of the lot changes a line that a member changed, or one beside it: \`git diff $(cut -c1-7 "$STATE/lot.asis") HEAD -- $(echo $files)\`. The lot is tested and landed as it is, as the last one too; \`endcheck\` asks GitHub when it is on main, and when GitHub says no, the end of the watch wants \`full\` with no number and its run"
   exit 1 ;;
 
 push)
@@ -1084,10 +1120,14 @@ land)
   # tools/watch/land_test.sh runs this in a made-up repository: what is
   # merged, in which order and under which mark, and each way of stopping.
   last="${1:-}"
-  if [ "$last" = "last" ] && [ -s "$STATE/lot.dirty" ]; then
-    echo "STOP, nothing merged: landed as the last lot, GitHub would find the watch's own pull request in conflict with main, in $(tr '\n' ' ' < "$STATE/lot.dirty")(\`tools/watch/watch.sh alone\` says why). \`land\` lands the lot; then \`full\` with no number, and its run"
-    exit 8
-  fi
+  # A lot of which `alone` said no lands as the last one all the same, and
+  # GitHub is asked about the watch's own pull request when the lot is on
+  # main. Until 5 December 2026 this stopped here ("nothing merged"), on a
+  # guess that was wrong that day (see `from_main_alone`). The members are
+  # tested and land in either case; what the guess is about is whether the
+  # end of the watch needs one more run.
+  maybe=""
+  if [ "$last" = "last" ] && [ -s "$STATE/lot.dirty" ]; then maybe="$(tr '\n' ' ' < "$STATE/lot.dirty")"; fi
   "$0" lot > "$STATE/lot.out" 2>&1; rc=$?
   if [ $rc -eq 3 ] && "$0" rehead; then "$0" lot > "$STATE/lot.out" 2>&1; rc=$?; fi
   [ $rc -eq 0 ] || { cat "$STATE/lot.out"; echo "STOP: the lot is not READY"; exit 1; }
@@ -1144,7 +1184,8 @@ land)
   timeout 30 git fetch -q origin main
   now="$(git rev-parse 'origin/main^{tree}')"
   echo "main $(git rev-parse --short=7 origin/main): its tree is $([ "$now" = "$want" ] && echo "the lot's" || echo "NOT the lot's (${now:0:12} against ${want:0:12})")"
-  [ "$now" = "$want" ] || exit 7 ;;
+  [ "$now" = "$want" ] || exit 7
+  [ -z "$maybe" ] || echo "ask GitHub now: \`alone\` said that it may find the watch's own pull request in conflict with main, in ${maybe}now that this lot is on main. \`tools/watch/watch.sh endcheck W\` asks it. When it says no: \`full\` with no number, and its run, before the end" ;;
 
 once)
   n="$1"
@@ -1309,6 +1350,21 @@ sendback)
   if [ "$read_at" != "$full" ] && [ "${3:-}" != "anyway" ]; then
     was="${read_at:0:7}"
     echo "sendback: nothing is posted. #$n is at ${full:0:7} now, and what was read here is ${was:-nothing}: read it again (\`plan $n\` fetches it and says whether it still conflicts), or give \`anyway\` as a third word" >&2
+    exit 3
+  fi
+  # What was fetched is not what was read: `why N` fetches #N as well. On 5
+  # December 2026, at 09:56 UTC, `why 814` and `sendback 814` stood in one
+  # command line. #814 had been read at 833cb93, where it was in conflict
+  # with main in README.md since #818's merge at 09:51. Its agent had merged
+  # main at 09:53 (6c23734), with the two rows as they should be. `why`
+  # fetched 6c23734 and said so; nobody read what it said, both questions
+  # above were answered by its fetch, and "#814 is yours again (head
+  # 6c23734): it conflicts with main" was posted in #814 and on the board
+  # about a head that did not conflict. Both were withdrawn a minute later.
+  # `full` and `note` ask for the reading (tools/watch/readpr.sh N writes
+  # $STATE/read/N); so does this, since then.
+  if [ "$(cat "$STATE/read/$n" 2>/dev/null)" != "$full" ] && [ "${3:-}" != "anyway" ]; then
+    echo "sendback: nothing is posted. #$n is at ${full:0:7} and was not read at that head: \`tools/watch/readpr.sh $n\` first (\`why $n\` fetches a head, and does not read it), or give \`anyway\` as a third word"
     exit 3
   fi
   if [ "$(cat "$STATE/why/$n" 2>/dev/null)" != "$full" ] && [ "${3:-}" != "anyway" ]; then

@@ -768,3 +768,31 @@ corrected **9261 normal + 9261 canonical ASan/UBSan checks**, no report, and
 CLI **255/255**. This does not implement general
 ScriptExtensions or change WOFF2 loading. See
 [Phase 807](../../docs/phases/807-georgian-script-identity.md).
+
+## Exact Armenian script identity (Phase 821, finding 821)
+
+`tests/font/821-make-armenian-script-fixtures.py` independently exhausts
+Unicode 17 Script=Armenian: **96** positives, **four** ranges and **five**
+unassigned block holes. Node and fontTools agree over the entire scalar
+space; the generator requires fontTools 4.61.1's Scripts-17.0.0 revision.
+Newer fontTools releases already carry Unicode 18 assignments for three
+holes, so a version-blind comparison silently mixes inventories.
+
+HarfBuzz shapes **122** explicitly chosen font/script contracts, including
+every negative in Latin, Armenian and both mixed contexts, ordinary/Inherited
+controls and named/installed Inherited-mark matches. Armenian-only features,
+physical-face sentinels, exact glyph/advance/offset/font/original UTF-8 rows
+and predicted solid ink distinguish actual behavior from nominal coverage.
+
+```sh
+PYTHONPATH=build/821-python-deps python3 tests/font/821-make-armenian-script-fixtures.py
+make suite SUITE=tests/suites/821-armenian-script-itemization.cpp
+python3 tests/font/821-build-cli-fixture.py
+python3 tests/font/821-check-armenian-script-render.py
+```
+
+HarfBuzz supplies explicit shaping runs, not CSS matching decisions; the
+configured host invokes unmodified `src/main.cpp`, not a test renderer.
+No claim of general script segmentation, full Armenian shaping, future
+Unicode adoption or reference-browser glyph parity. See
+[Phase 821](../../docs/phases/821-armenian-script-identity.md).

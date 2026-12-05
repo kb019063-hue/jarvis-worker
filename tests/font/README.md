@@ -610,3 +610,36 @@ Full 809-suite regressions, fifteen earlier font CLI checks, strict 119-page
 RGBA comparison, fuzzing and isolated costs pass. General ScriptExtensions,
 wider matching/loading, WOFF2 and real-font parity are not part of this Georgian slice. See
 [Phase 807](../../docs/phases/807-georgian-script-identity.md).
+
+## Phase 821: Armenian identity excludes five unassigned block holes
+
+`821-make-armenian-script-fixtures.py` exhausts all **96** Unicode 17 Armenian
+scalars and the five unassigned values in the old spans. Node and pinned
+fontTools **4.61.1** must agree on the entire repertoire and negative list;
+the script-data revision is asserted, not guessed from a package version.
+Three deterministic Ahem-derived fonts (public-domain/CC0 source attributed
+above) supply Armenian-only `ccmp`, mark/mkmk anchors and physical-face
+sentinel advances. **122** explicit HarfBuzz contracts comprise 96 positives,
+each of five negatives in four contexts, four ordinary/Inherited controls
+and two named/installed Inherited-mark matches.
+
+```sh
+python3 -m pip install --target build/821-python-deps fonttools==4.61.1 uharfbuzz==0.52.0
+PYTHONPATH=build/821-python-deps python3 tests/font/821-make-armenian-script-fixtures.py
+make suite SUITE=tests/suites/821-armenian-script-itemization.cpp
+python3 tests/font/821-build-cli-fixture.py
+python3 tests/font/821-check-armenian-script-render.py
+# After pushing, canonical own sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/821-armenian-script-itemization.cpp
+# Alone with a preserved pristine-main configured host:
+python3 tests/font/821-measure-armenian-script-cost.py --before build/821-cli-before --reps 31
+```
+
+The configured host invokes unmodified `src/main.cpp`; PNG ink/area comes
+from independent fontTools/HarfBuzz expectations. Pristine **107/122 →
+122/122**, native baseline check **3472** at U+0530; corrected **4473 normal
++ 4473 canonical ASan/UBSan checks**, no report, pass. Full 820-suite
+regressions, sixteen earlier font CLI checks, strict 119-page RGBA comparison,
+fuzzing and isolated costs pass. General ScriptExtensions, wider
+fallback, future Unicode-version adoption and real-font parity remain open.
+See [Phase 821](../../docs/phases/821-armenian-script-identity.md).

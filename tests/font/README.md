@@ -574,6 +574,7 @@ The configured host invokes unmodified `src/main.cpp`; independently known
 PNG ink/area is not copied from an engine rendering. Baseline **198/255**,
 native baseline check **6244** at U+10C6; corrected **9261 normal + 9261
 canonical ASan/UBSan checks**, no report, and CLI **255/255**.
-Further gates are pending. General ScriptExtensions, wider matching/loading,
-WOFF2 and real-font parity are not part of this Georgian slice. See
+Full 809-suite regressions, fifteen earlier font CLI checks, strict 119-page
+RGBA comparison, fuzzing and isolated costs pass. General ScriptExtensions,
+wider matching/loading, WOFF2 and real-font parity are not part of this Georgian slice. See
 [Phase 807](../../docs/phases/807-georgian-script-identity.md).

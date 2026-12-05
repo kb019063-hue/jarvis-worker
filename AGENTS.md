@@ -652,7 +652,7 @@ was when the last watch ended.
 | | | | |
 | **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
 | | | | |
-| **`text-rendering` and `quotes` are echoed as written, not serialised** ([task](docs/tasks/806-two-keywords-are-echoed-as-written.md)) | | | |
+| ~~**`text-rendering` and `quotes` are echoed as written, not serialised**~~ **Done in Phase 818** ([phase](docs/phases/818-two-keywords-are-serialised-not-echoed.md), [finding](docs/findings/818-a-computed-style-was-the-text-the-page-wrote.md)) ([task](docs/tasks/806-two-keywords-are-echoed-as-written.md)) | | | |
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |

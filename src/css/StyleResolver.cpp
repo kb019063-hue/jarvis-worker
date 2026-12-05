@@ -720,7 +720,8 @@ std::size_t ComputedStyle::hash() const {
     if (!grid_template_columns.empty() || !grid_template_rows.empty() ||
         !grid_col_track_defs.empty() || !grid_row_track_defs.empty() ||
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
-        !grid_auto_rows.empty() || !grid_named_areas.empty() || !grid_area_name.empty() ||
+        !grid_auto_rows.empty() || !grid_auto_columns.empty() ||
+        !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
         grid_column_start != 0 || grid_column_end != 0 ||
         grid_row_start_span != 0 || grid_row_end_span != 0 ||
@@ -746,6 +747,11 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, grid_auto_fit_columns ? 1u : 0u);
         hash_combine(h, grid_auto_rows.size());
         for (const auto& d : grid_auto_rows) {
+            hash_combine(h, hash_float(d.min_px));
+            hash_combine(h, hash_float(d.max_px));
+        }
+        hash_combine(h, grid_auto_columns.size());
+        for (const auto& d : grid_auto_columns) {
             hash_combine(h, hash_float(d.min_px));
             hash_combine(h, hash_float(d.max_px));
         }
@@ -3615,6 +3621,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else {
             std::vector<ComputedStyle::GridAutoRowDef> rows;
             if (parse_grid_auto_rows(trimmed, rows)) style.grid_auto_rows = std::move(rows);
+        }
+    } else if (prop == "grid-auto-columns") {
+        // The columns' counterpart. An invalid list is a dropped declaration, as
+        // in the grammar: the value it had stays. `initial` and `unset` restore
+        // `auto`. Phase 783.
+        std::string_view trimmed = css_trim_view(val);
+        if (trimmed == "initial" || trimmed == "unset") {
+            style.grid_auto_columns.clear();
+        } else {
+            std::vector<ComputedStyle::GridAutoRowDef> cols;
+            if (parse_grid_auto_rows(trimmed, cols)) style.grid_auto_columns = std::move(cols);
         }
     } else if (prop == "grid-template-rows") {
         bool dummy_af = false;

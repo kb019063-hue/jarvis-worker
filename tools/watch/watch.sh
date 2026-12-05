@@ -48,7 +48,9 @@
 #                                        first landing: for each merge, was main in the head, is the
 #                                        merge's tree the head's, did every job pass on the head. A
 #                                        line that begins !! for each that was not so, with what
-#                                        main's own run said of it. 1 when there is one. (A lot's
+#                                        main's own run said of it. 1 when there is one. Not !!:
+#                                        a head that lacked only documents of main's, and a pull
+#                                        request of documents only, as `merge N` allows both. (A lot's
 #                                        members are such merges by design: main has the lot's tree
 #                                        after the last of them, not after each.)
 #   tools/watch/watch.sh endcheck N      after the last landing, before #N (the watch's own pull request)
@@ -133,6 +135,20 @@ BOARD="${CHECK_PR_BOARD:-$(timeout 30 gh pr list --state open --limit 100 --json
 RUNS_JQ='[.check_runs | group_by(.name)[] | max_by(.id) | "\(.status)/\(.conclusion)"] | group_by(.) | map("\(.[0]) x\(length)") | join(", ")'
 runs_of() {  # runs_of FULLSHA -> "completed/success x12" and the like
   timeout 30 gh api "repos/$R/commits/$1/check-runs?per_page=100" --jq "$RUNS_JQ"
+}
+# Every file that differs between two commits is a document or a check that
+# reads them: `QUICK` of tools/ci/check_pr.py, by which `merge N` decides
+# that a `main` that has moved asks no new CI run. It is read from there, so
+# that the two cannot come apart. 1 when a file is of another kind, and when
+# check_pr.py cannot be read: not knowing the files is not knowing that.
+quick_only() {  # quick_only FROM TO
+  local ci; ci="$(dirname "$0")/../ci"; [ -f "$ci/check_pr.py" ] || ci="tools/ci"
+  git diff --name-only "$1" "$2" | python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import check_pr
+names = [name for name in sys.stdin.read().split("\n") if name]
+sys.exit(0 if all(check_pr.QUICK.search(name) for name in names) else 1)' "$ci" 2>/dev/null
 }
 whole() {  # whole FULLSHA: every check run of it has ended in success, and there are ten or more
   local runs; runs="$(runs_of "$1")"
@@ -929,6 +945,18 @@ between)
   # did so with a line of shell that it wrote anew each time. On 30 November
   # 2026 that line showed #590, merged 31 commits behind main on a run three
   # hours old: a tree no run had passed on, which main's own run then passed.
+  #
+  # `merge N` says "ready" without main in the head in two cases, and both
+  # are meant: main has moved by commits that change only documents and the
+  # checks that read them, or the pull request itself changes nothing else
+  # (`merge_lines` in tools/ci/check_pr.py: "no new CI run for that"). Until
+  # 5 December 2026 this command called both `!!`, as it does a head that
+  # lacks main's code. On the 4th, at 21:17 and 21:33, Tern merged #794 (four
+  # rows of the table struck) and Whimbrel #790 (three commits behind, which
+  # were #794's): each had asked `merge N`, each said so on its pull request,
+  # and the next watch began with two lines that said they had not. Now such
+  # a merge is `ok`, with the reason and with what main's own run said: that
+  # run is then the first on the merged tree, and `!!` when it failed.
   since="${1:-}"; [ -n "$since" ] || { echo "between COMMIT [TO]: the merge on main that ended the last watch"; exit 9; }
   timeout 60 git fetch -q origin main || { echo "between: main could not be fetched"; exit 9; }
   bad=0
@@ -936,12 +964,24 @@ between)
     p1="$(git rev-parse "$m^1")"; p2="$(git rev-parse -q --verify "$m^2")"
     what="$(git log -1 --format=%s "$m" | grep -o '#[0-9]*' | head -1) $(git log -1 --format=%cd --date=format:'%d %H:%M' "$m")"
     [ -n "$p2" ] || { echo "!! ${m:0:7} $what: a commit straight on main, no merge: $(git log -1 --format=%s "$m" | cut -c1-70)"; bad=1; continue; }
-    runs="$(runs_of "$p2")"; why=""
-    git merge-base --is-ancestor "$p1" "$p2" || why="main was not in the head ($(git rev-list --count "$p2..$p1") commits behind)"
-    [ "$(git rev-parse "$m^{tree}")" = "$(git rev-parse "$p2^{tree}")" ] || why="${why:+$why; }the merge's tree is not the head's"
+    runs="$(runs_of "$p2")"; why=""; meant=""
+    if ! git merge-base --is-ancestor "$p1" "$p2"; then
+      behind="$(git rev-list --count "$p2..$p1")"; base="$(git merge-base "$p1" "$p2")"
+      if quick_only "$base" "$p1"; then meant="main had $behind commit(s) that the head had not, and they change only documents and the checks that read them"
+      elif quick_only "$base" "$p2"; then meant="main had $behind commit(s) that the head had not, and the pull request changes only documents and the checks that read them"
+      else why="main was not in the head ($behind commits behind)"
+      fi
+    fi
+    # With main not in the head the merge's tree cannot be the head's: that is
+    # said once, by the line above or by `meant`.
+    [ -n "$meant" ] || [ "$(git rev-parse "$m^{tree}")" = "$(git rev-parse "$p2^{tree}")" ] || why="${why:+$why; }the merge's tree is not the head's"
     case "$runs" in *failure*|*timed_out*|*cancelled*|*in_progress*|*queued*|"") why="${why:+$why; }on the head: ${runs:-no check runs}" ;; esac
+    own=""; [ -z "$why$meant" ] || own="$(runs_of "$m")"
+    case "$meant:$own" in ?*:*failure*|?*:*timed_out*|?*:*cancelled*) why="$meant, and main's own run, the first on that tree, did not pass" ;; esac
     if [ -n "$why" ]; then
-      echo "!! $what ${p2:0:7}: $why. main's own run on ${m:0:7}: $(runs_of "$m")"; bad=1
+      echo "!! $what ${p2:0:7}: $why. main's own run on ${m:0:7}: $own"; bad=1
+    elif [ -n "$meant" ]; then
+      echo "ok $what ${p2:0:7}: $meant: \`merge N\` asks no new run for that. On the head: $runs; main's own run on ${m:0:7}: ${own:-none yet}"
     else
       echo "ok $what ${p2:0:7}: main in the head, the merge's tree is the head's; $runs"
     fi

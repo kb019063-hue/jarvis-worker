@@ -1480,10 +1480,14 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 emit_opcode(OpCode::OpNot);
             }
         } else if (unary->op == JsTokenType::Delete) {
-            // §13.5.1.1 step 2: delete super.x throws ReferenceError before
-            // evaluating a computed key. Step 2 comes before step 1's operand
-            // work, so nothing the key would have done is done.
+            // Evaluate the computed expression (and propagate abrupt
+            // completion), but do not convert its value to a property key.
             if (unary->operand && unary->operand->kind == NodeKind::SuperMember) {
+                const auto* member = static_cast<const SuperMemberExpr*>(unary->operand.get());
+                if (member->computed) {
+                    compile_expr(member->computed.get());
+                    emit_opcode(OpCode::OpPop);
+                }
                 emit_opcode(OpCode::OpDeleteSuper);
             } else {
                 throw std::runtime_error("This unary operator is not supported by the bytecode compiler");

@@ -8,7 +8,8 @@
 # check runs of its head; when it was renamed, made ready, made a draft,
 # pushed over; whether it merges with main and what that merge would take
 # out of AGENTS.md; what it changes outside the directories where every
-# pull request adds its own files; the commands its write-up says were run;
+# pull request adds its own files; the rows of "Open tasks" it strikes and
+# what their task files still call open; the commands its write-up says were run;
 # the beginning of its text; its last comments. It fetches the head to
 # origin/prN (as `watch.sh plan` does) and changes nothing else.
 #
@@ -45,6 +46,47 @@ else
   echo "-- CONFLICTS with main: $(git merge-tree --write-tree --name-only origin/main "$h" 2>/dev/null | sed -n '2,/^$/p' | tr '\n' ' ')"
 fi
 echo "-- what check_pr.py says of its claim:"; timeout 80 python3 tools/ci/check_pr.py claim "$n" 2>&1 | grep -E '^NO|opened first' | cut -c1-200 | head -6
+# The rows of "Open tasks" it strikes, with what each row's task file still
+# calls open, and how many rows it adds. A struck row says that nothing of
+# it is left. On 5 December 2026 #803 struck eight rows whose titles named
+# an old phase, after it had held each against that phase's suite. Three of
+# the eight task files had a sentence that begins "Still open", which its
+# write-up did not mention: the landing session found them with `grep`, by
+# hand, and read them (what they named was done since, or stands in
+# ROADMAP.md). A pull request that strikes its own row and adds a row for
+# what is left shows here as "strikes 1, adds 1", with the sentence between.
+git diff "origin/main...$h" -- AGENTS.md | python3 -c '
+import re, subprocess, sys
+head = sys.argv[1]
+plus, minus = [], []
+for line in sys.stdin.read().split("\n"):
+    if line.startswith("+| "):
+        plus.append(line[1:])
+    elif line.startswith("-| "):
+        minus.append(line[1:])
+def tasks(row):
+    return re.findall(r"\]\((docs/tasks/[^)]+\.md)\)", row)
+def title(row):
+    found = re.search(r"\*\*(.+?)\*\*", row)
+    return (found.group(1) if found else row).replace("`", "")[:60]
+was_struck = {t for row in minus if row.startswith("| ~~") for t in tasks(row)}
+was_open = {t for row in minus if row.startswith("| **") for t in tasks(row)}
+struck = [row for row in plus if row.startswith("| ~~") and not set(tasks(row)) & was_struck]
+new = [row for row in plus if row.startswith("| **") and not set(tasks(row)) & was_open]
+if struck:
+    print(f"-- it strikes {len(struck)} row(s) of \"Open tasks\" and adds {len(new)}; what the struck rows\x27 task files still call open:")
+    quiet = 0
+    for row in struck:
+        said = False
+        for path in tasks(row):
+            text = subprocess.run(["git", "show", f"{head}:{path}"], capture_output=True, text=True).stdout
+            found = re.search(r"(?i)(?:still open|remains? open|left open|not yet)[^\n]{0,170}", text)
+            if found:
+                print(f"  {title(row)}: {found.group(0)}")
+                said = True
+        quiet += not said
+    if quiet:
+        print(f"  {quiet} of them: no such sentence in the task file, or no task file")' "$h"
 # The commands its write-up says were run: in its phase's and its finding's
 # file, the lines of a code block that are a command (with `$ ` before them
 # or without), and what stands in backticks and begins like one. They are

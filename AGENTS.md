@@ -662,8 +662,6 @@ was when the last watch ended.
 | | | | |
 | **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
 | | | | |
-| ~~**`text-rendering` and `quotes` are echoed as written, not serialised**~~ **Done in Phase 818** ([phase](docs/phases/818-two-keywords-are-serialised-not-echoed.md), [finding](docs/findings/818-a-computed-style-was-the-text-the-page-wrote.md)) ([task](docs/tasks/806-two-keywords-are-echoed-as-written.md)) | | | |
-| | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
 | **`display`'s inline-`*` keywords read `block`** ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
@@ -683,8 +681,6 @@ was when the last watch ended.
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
-| | | | |
-| ~~**Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245**~~ **Done in Phase 245**, closed in [Phase 697](docs/phases/697-big5-single-bytes-are-errors.md); checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/245-the-sweep-read-three-decoders-as-one.md)) ([task](docs/tasks/big5s-single-bytes-are-errors-and-the-sweep-that-said.md)) | | | |
 | | | | |
 | **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
 | | | | |
@@ -776,10 +772,6 @@ was when the last watch ended.
 | | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
-| ~~**The 2D context has `reset`, `isPointInStroke`, `createPattern` and `createConicGradient` since Phase 280**~~ **Done in Phase 280**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/280-the-contexts-four-missing-methods.md)) ([task](docs/tasks/the-2d-context-has-reset-ispointinstroke-createpattern-and.md)) | | | |
-| | | | |
-| ~~**A `CanvasPattern` is a paint since Phase 370**~~ **Done in Phase 370**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/370-a-pattern-is-a-paint.md)) ([task](docs/tasks/a-canvaspattern-is-a-paint-since-phase-370.md)) | | | |
-| | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
@@ -821,16 +813,6 @@ was when the last watch ended.
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
 | ~~**Missing Latin composites use covered canonical parts (Phase 240, finding 244).**~~ **Done in Phase 240**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/240-latin-covered-decomposition.md)) ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
-| | | | |
-| ~~**An inline-block sits on the line since Phase 274**~~ **Done in Phase 274**, its baseline padding closed in [Phase 503](docs/phases/503-inline-block-baseline-padding.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/274-an-inline-block-sits-on-the-line.md)) ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
-| | | | |
-| ~~**An array's non-writable `length` was written through, since Phase 428**~~ **Done in Phase 428**, its sparse-index clause closed in [Phase 680](docs/phases/680-array-length-shrink-deletes-sparse-indices.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/428-an-array-length-that-may-not-be-written.md)) ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
-| | | | |
-| ~~**The wrapper prototypes carry their internal slots since Phase 638**~~ **Done in Phase 638**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/638-wrapper-prototypes-carry-their-internal-slots.md)) ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
-| | | | |
-| ~~**A class field on a frozen or closed object throws, and a private name is installed once, since Phase 651**~~ **Done in Phase 651**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/651-a-field-is-not-an-assignment.md)) ([task](docs/tasks/651-a-class-field-on-a-frozen-or-closed-object.md)) | | | |
-| | | | |
-| ~~**`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668**~~ **Done in Phase 668**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/668-tostringtag-is-asked-first.md)) ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
 | | | | |
 | ~~**A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675**~~ **Done in Phase 675**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/675-a-typed-array-brand-comes-from-its-slot.md)) ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
 | | | | |

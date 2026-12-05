@@ -101,7 +101,10 @@ enum class OpCode : uint8_t {
     // Duplicate the top pair: [base, key] -> [base, key, base, key].
     OpDup2,
     // [base, key, old, new] -> [old, new, base, key].
-    OpRotate4
+    OpRotate4,
+    // `delete super.x` / `delete super[k]` — throws ReferenceError before
+    // evaluating a computed key, per ECMA-262 §13.5.1.1 step 2. No operands.
+    OpDeleteSuper
 };
 
 inline std::string_view opcode_name(OpCode op) {
@@ -169,6 +172,7 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpToNumber:     return "OP_TO_NUMBER";
         case OpCode::OpDup2:         return "OP_DUP2";
         case OpCode::OpRotate4:      return "OP_ROTATE4";
+        case OpCode::OpDeleteSuper:  return "OP_DELETE_SUPER";
     }
     return "UNKNOWN_OPCODE";
 }

@@ -2,14 +2,6 @@
 // independently decoded SFNT, reject malformed/bomb containers, and reach
 // CSS font selection, layout and rasterization through the existing
 // TrueType parser.
-#include "litebird/render/Woff2Decoder.hpp"
-#include "litebird/render/FontRenderer.hpp"
-#include <cassert>
-#include <cstdint>
-#include <fstream>
-#include <iostream>
-#include <vector>
-
 TEST(woff2_webfonts_decode_safely_and_reach_layout) {
     using litebird::decode_woff2;
     using ::litebird::TrueTypeFont;
@@ -134,5 +126,6 @@ TEST(woff2_webfonts_decode_safely_and_reach_layout) {
     auto resolver = litebird::DocumentStyles::build_resolver(*doc, nullptr, 300, 100);
     require(fr.family_id_for("Woff2-801") != litebird::FontRenderer::kDefaultFamily);
     fr.clear_webfonts();
+    std::cout << "WOFF 2: " << checks << " checks passed (reference-font goldens, raster, CSS admission, malformed containers)\n";
     assert(checks > 1000);
 }

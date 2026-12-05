@@ -29,6 +29,7 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/FontRenderer.hpp"
 #include "litebird/render/WoffDecoder.hpp"
+#include "litebird/render/Woff2Decoder.hpp"
 #include "litebird/text/Bidi.hpp"
 #include "litebird/render/JpegDecoder.hpp"
 #include "litebird/render/GifDecoder.hpp"

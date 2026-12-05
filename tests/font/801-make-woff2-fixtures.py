@@ -29,6 +29,27 @@ spec.loader.exec_module(oracle)
 
 RESOURCES = Path("/tmp/refs/woff2-tests-main/generators/resources")
 GOOGLE_DEC = "/tmp/woff2_decompress"
+W3C_TESTS_TGZ = ("https://codeload.github.com/w3c/woff2-tests"
+                 "/tar.gz/refs/heads/main")
+
+
+def ensure_resources():
+    """The W3C test suite's reference fonts, fetched into build/ when absent."""
+    if (RESOURCES / "SFNT-TTF.ttf").exists():
+        return RESOURCES
+    import tarfile
+    import urllib.request
+    root = HERE.parent.parent / "build" / "801-w3c-tests-src"
+    root.parent.mkdir(parents=True, exist_ok=True)
+    tgz = root.parent / "801-w3c-tests-src.tar.gz"
+    if not root.exists():
+        if not tgz.exists():
+            print(f"downloading the W3C test sources to {tgz} ...")
+            urllib.request.urlretrieve(W3C_TESTS_TGZ, tgz)
+        with tarfile.open(tgz) as tf:
+            tf.extractall(root.parent)
+        (root.parent / "woff2-tests-main").rename(root)
+    return root / "generators" / "resources"
 
 import brotli
 from fontTools.ttLib.woff2 import compress
@@ -322,12 +343,13 @@ def record(name, data, expect, note, rule=None, google_divergence=None):
 def main():
     manifest = {"w3c_reference_fonts": "w3c/woff2-tests generators/resources",
                 "fontTools": "4.69.1", "fixtures": fixtures}
-    work = HERE / "build-fixtures-tmp"
-    work.mkdir(exist_ok=True)
+    work = HERE.parent.parent / "build" / "801-fixtures-tmp"
+    work.mkdir(parents=True, exist_ok=True)
+    resources = ensure_resources()
 
     # --- round-trip fixtures through fontTools -----------------------------
-    ttf = (RESOURCES / "SFNT-TTF.ttf").read_bytes()
-    composite = (RESOURCES / "SFNT-TTF-Composite.ttf").read_bytes()
+    ttf = (resources / "SFNT-TTF.ttf").read_bytes()
+    composite = (resources / "SFNT-TTF-Composite.ttf").read_bytes()
     for name, font_bytes, tt in [
         ("rt-ttf-transformed", ttf, None),
         ("rt-ttf-null-transforms", ttf, set()),

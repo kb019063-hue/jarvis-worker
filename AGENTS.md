@@ -825,3 +825,9 @@ was when the last watch ended.
 | ~~**A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675**~~ **Done in Phase 675**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/675-a-typed-array-brand-comes-from-its-slot.md)) ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
 | | | | |
 | **The uncaught report of a thrown object never asks its `toString`** ([task](docs/tasks/782-the-uncaught-report-never-asks-the-thrown-tostring.md)) | | | |
+| | | | |
+| ~~**A primitive postMessage transfer list is refused in Node's words**~~ **Done in Phase 813** ([phase](docs/phases/813-primitive-transfer-list-is-node-sentence.md)) ([task](docs/tasks/813-a-primitive-transfer-list-is-refused-in-nodes-words.md)) | | | |
+| | | | |
+| **`postMessage` takes `null` and an object as a transfer list, as Node does** ([task](docs/tasks/813-postmessage-takes-null-and-an-object-as-node-does.md)) | | | |
+| | | | |
+| **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |

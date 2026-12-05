@@ -677,6 +677,18 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
     return js_iterable_to_vector(transfer);
 }
 
+/// Phase 813: a MessagePort's transfer argument that is a primitive (a number,
+/// a boolean, a string, a symbol, a BigInt) is not a sequence. Node v22.22.3
+/// refuses every one with its own sentence, not with "… is not iterable".
+/// undefined and null keep their old path; objects and functions are read as
+/// they were.
+std::vector<JsValue> message_port_transfer_list(const JsValue& transfer) {
+    if (!transfer.is_nullish() && !transfer.is_object_like()) {
+        js_throw_type_error("Optional transferList argument must be an iterable");
+    }
+    return message_transfer_list(transfer);
+}
+
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(Realm& realm, const JsValue& value,
                                                            const std::vector<JsValue>& transfer) {
     auto packet = std::make_shared<JsStructuredClone>();
@@ -783,7 +795,7 @@ void setup_message_channel(Iface& I) {
 void setup_message_port(Iface& I) {
     I.method("postMessage", 1, [](Realm& realm, Args args) {
         require_args(args, 1, "MessagePort.postMessage");
-        const std::vector<JsValue> transfer = message_transfer_list(js_arg(args, 1));
+        const std::vector<JsValue> transfer = message_port_transfer_list(js_arg(args, 1));
         MessagePortState& source = message_port_state();
         if (source.closed) return undefined();
         std::shared_ptr<MessagePortState> peer = source.peer.lock();

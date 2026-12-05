@@ -83,9 +83,9 @@ in `docs/tasks/general-es-module-semantics-and-transferable-messaging.md`.
 
 ## Checks
 
-`build/test_suite` 818/818 (the whole engine, after merging main), test262
+`build/test_suite` 819/819 (the whole engine, after merging main), test262
 `built-ins language annexB` **+23 pass / 0 regressions** against a baseline
-rebuilt from the merged base (37923 → 37946; all 23 in
+rebuilt from the merged base (37935 → 37958; all 23 in
 `language/expressions/dynamic-import/import-attributes/`), `verify-bytecode`
 48/48 refused and 0 agreement failures, `security-worker` 17/0,
 `js-conformance` 1154/1158 (the four pre-existing refusals) with the everyday

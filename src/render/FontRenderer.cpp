@@ -1218,7 +1218,14 @@ uint32_t classify_codepoint_script(uint32_t cp) {
     // Exact Unicode 17 Script=Thai: the baht sign is Common and block
     // holes are unassigned. Neither should force a strong Thai run.
     if ((cp >= 0x0E01u && cp <= 0x0E3Au) || (cp >= 0x0E40u && cp <= 0x0E5Bu)) return kTagThai;
-    if (cp >= 0x0E80u && cp <= 0x0EFFu) return kTagLao;
+    // Exact Unicode 17 Script=Lao: block holes are unassigned, not
+    // strong Lao. Leave those values to the existing contextual policy.
+    if ((cp >= 0x0E81u && cp <= 0x0E82u) || cp == 0x0E84u ||
+        (cp >= 0x0E86u && cp <= 0x0E8Au) || (cp >= 0x0E8Cu && cp <= 0x0EA3u) ||
+        cp == 0x0EA5u || (cp >= 0x0EA7u && cp <= 0x0EBDu) ||
+        (cp >= 0x0EC0u && cp <= 0x0EC4u) || cp == 0x0EC6u ||
+        (cp >= 0x0EC8u && cp <= 0x0ECEu) || (cp >= 0x0ED0u && cp <= 0x0ED9u) ||
+        (cp >= 0x0EDCu && cp <= 0x0EDFu)) return kTagLao;
     // Unicode 17 Script=Devanagari also spans both extension blocks.
     // Keep Inherited signs above contextual; these ranges are strong script.
     if ((cp >= 0x0900u && cp <= 0x097Fu) ||

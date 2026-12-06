@@ -216,7 +216,13 @@ def mutation(args: argparse.Namespace, cases: list[dict]) -> int:
         if outside:
             print(f"  FAIL {label}: reported {sorted(outside)}, which the perturbation did not touch")
             failures += 1
-        vanished = {key for key in before_keys if key.startswith(f"{label} :: ")} - after_keys
+        # An answer that stops being reported *is* allowed inside the element the
+        # move touched: the move may hand the engine the value the references
+        # give, and then there is nothing left to report. Outside it, a report
+        # that vanishes is the lane losing sight of something it had seen.
+        vanished = {key for key in before_keys - after_keys
+                    if key.startswith(f"{label} :: ")
+                    and key.split(" :: ", 1)[1] not in asks}
         if vanished:
             print(f"  FAIL {label}: stopped reporting {sorted(vanished)}")
             failures += 1

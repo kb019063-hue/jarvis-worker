@@ -1,10 +1,13 @@
 // Phase 646, finding 646: the terminal backend drew `groove`, `ridge`,
 // `inset` and `outset` as `solid` -- the same `-`, `|` and `+` a solid border
 // gets, so a page with a shaded border looked flat in a terminal. Each now has
-// its own glyph. `groove` and `ridge` are one shade block, `░`, since a cell
-// holds one glyph and cannot show the bitmap's two tones; `inset` and `outset`
-// are the heavy lines `━ ┃` and corners `┏ ┓ ┗ ┛`. The pairs stay alike here,
-// which is the honest limit of a one-cell border, and is the row's clause.
+// its own glyph. `groove` and `ridge` were one shade block, `░`, since a cell
+// holds one glyph and could not show the bitmap's two tones; `inset` and
+// `outset` are the heavy lines `━ ┃` and corners `┏ ┓ ┗ ┛`.
+// Phase 834, finding 834, split the cell: `groove` and `ridge` are half blocks
+// now, the foreground colour carrying the inner tone and the background the
+// outer one, the two members of the pair drawing opposite ways. This suite
+// keeps holding each style to its own glyph; the tones are suite 834's.
 TEST(the_terminal_draws_shaded_borders_with_their_own_glyphs) {
     using namespace litebird;
 
@@ -49,18 +52,20 @@ TEST(the_terminal_draws_shaded_borders_with_their_own_glyphs) {
         return out;
     };
 
-    const std::string shade = "\xE2\x96\x91";      // ░
+    const std::string shade = "\xE2\x96\x84";      // ▄ (the two-tone half block, Phase 834)
     const std::string heavy_h = "\xE2\x94\x81";    // ━
     const std::string heavy_v = "\xE2\x94\x83";    // ┃
 
-    // 1. `groove` is the shade block on every cell of its top edge.
+    // 1. `groove` is the half block on every cell of its top edge.
     {
         const std::string text = render(BorderStyle::Groove);
         assert(row(text, 0).rfind(repeat(shade, 12), 0) == 0);
         assert(row(text, 0).find('-') == std::string::npos);
     }
 
-    // 2. `ridge` draws the same glyph as `groove`: one cell, one shade.
+    // 2. `ridge` draws the same half block as `groove` -- the glyph is one
+    //    and the same; the two members of the pair keep apart by tone, which
+    //    is Phase 834's suite to hold.
     {
         assert(row(render(BorderStyle::Ridge), 0).rfind(repeat(shade, 12), 0) == 0);
     }

@@ -148,6 +148,18 @@ WRITES = [
                 ("m:len", "sheet.media ? String(sheet.media.length) : 'none'"),
                 ("m:attr", "document.querySelector('style') ?"
                  " document.querySelector('style').getAttribute('media') : 'no-el'")]},
+    {"group": "media", "name": "attr-change-print",
+     "try": "document.querySelector('style').setAttribute('media', 'print');",
+     "probes": [("m:color", "getComputedStyle(document.getElementById('p')).color"),
+                ("m:mediaText", "sheet.media ? sheet.media.mediaText : 'none'"),
+                ("m:attr", "document.querySelector('style') ?"
+                 " document.querySelector('style').getAttribute('media') : 'no-el'")]},
+    {"group": "media", "name": "attr-remove",
+     "try": "document.querySelector('style').removeAttribute('media');",
+     "probes": [("m:color", "getComputedStyle(document.getElementById('p')).color"),
+                ("m:mediaText", "sheet.media ? sheet.media.mediaText : 'none'"),
+                ("m:attr", "document.querySelector('style') ?"
+                 " document.querySelector('style').getAttribute('media') : 'no-el'")]},
     {"group": "read-after-write", "name": "insert-then-read-rule",
      "try": "took = sheet.insertRule('em { margin: 2px }', 0);",
      "probes": [("w:parent", "at(0) ? String(at(0).parentStyleSheet === sheet) : 'none'"),

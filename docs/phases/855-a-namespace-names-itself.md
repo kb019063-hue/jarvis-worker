@@ -42,18 +42,20 @@ the observed descriptor shows and what a namespace's name has.
 One test, and it is the one that named the fault:
 
 ```
-default directories   15,444 -> 15,445    (fail 242 -> 241)
-                      gained 1, lost 0
-whole suite           37,958 -> 37,959    (fail 10,001 -> 10,000)
-                      gained 1, lost 0
+default directories   15,444 -> 15,445    (fail 242 -> 241)   gained 1, lost 0
+whole suite           37,990 -> 37,991    (fail 9,969 -> 9,968)  gained 1, lost 0
 ```
 
-The whole-suite figures are this branch's own, from a two-binary run of the same
-command against the same build with and without the change — `before` 37,958 and
-`now` 37,959. They are **not** compared with the 37,923 the ledger carried: that
-figure came from 4 December and is 35 behind this branch's baseline because of
-phases that landed on `main` since, which a single-binary reading of today's
-tree would have charged to this one-line change.
+Both pairs are from **one run of one command against two binaries on the same
+tree**, the `before` built by removing this phase's one line and rebuilding —
+measured after `main` was merged in, so the figures are the merged tree's and not
+a branch point's.
+
+An earlier reading of this same change, taken before the merge, said `37,958 ->
+37,959`; `main` moved twice while the pull request waited and the ledger's
+figure moved with it. The pair was re-measured rather than adjusted: **a stored
+number is not a baseline**, and neither is an earlier pair once the tree under it
+has changed.
 
 ## What is not here
 

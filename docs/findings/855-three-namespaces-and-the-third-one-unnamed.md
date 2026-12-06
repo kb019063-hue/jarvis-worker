@@ -25,17 +25,21 @@ presented as a confidently wrong answer.
 
 ```
 default directories   15,444 -> 15,445    gained 1, lost 0
-whole suite           37,958 -> 37,959    gained 1, lost 0
+whole suite           37,990 -> 37,991    gained 1, lost 0
 ```
 
-The whole-suite pair is from **one run of one command against two binaries** on
-the same tree — `--binary before=… --binary now=…`, with the `before` built by
-stashing the one-line change. The first attempt read a single-binary figure
-(37,959) against the ledger's stored 37,923 and would have reported a gain of
-36. It is 35 plus this one: the ledger's figure is from 4 December, and phases
-that landed on `main` since moved it. **A stored number is not a baseline.**
-Only a second binary on the same tree is, and this is the second time in three
-tasks that conflating them nearly put a wrong number in a document.
+Both pairs come from **one run of one command against two binaries on the same
+tree** — `--binary before=… --binary now=…`, the `before` built by removing this
+phase's one line and rebuilding — and were taken after `main` was merged in.
+
+The first attempt read a single-binary figure (37,959) against the ledger's
+stored 37,923 and would have reported a gain of 36; that figure was from
+4 December and 35 behind the branch. Before the merge was done the pair was
+37,958 -> 37,959, and by the time `main` was merged `main` itself was at 37,990,
+so the pair was measured a third time on the merged tree. **A stored number is
+not a baseline, and neither is an earlier pair once the tree under it has
+moved.** One line changing by one test is exactly the case where a stale
+baseline produces a plausible, wrong, larger number.
 
 The `Atomics`, `Intl` and `WebAssembly` namespaces do not exist here, so their
 absence is not a gap this phase could close; what is left of the namespace

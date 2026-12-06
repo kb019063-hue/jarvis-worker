@@ -443,6 +443,9 @@ jobs:
           python3 tools/ci/one_suite.py --self-test
           python3 tools/ci/annotate_failure.py --self-test
           python3 tools/watch/carry_ledger.py --self-test
+          # record.py counts, agent by agent, the lines of the board that say
+          # something was wrong with a pull request (6 December 2026).
+          python3 tools/watch/record.py --self-test
       - name: The same tests of the tools, 400 days from now
         # A test with a date written into it passes until the clock has gone
         # far enough, and then fails in every run at once: on 6 December

@@ -326,6 +326,22 @@ same "...and the line says nothing of one" "$(grep -c 'It is a draft' "$W/state/
 pr 7 mergeStateStatus '"CLEAN"'
 say7 "\`nodraft\` leaves one that GitHub would merge as it is, too" 0 "" 4 sendback 7 "a reason" nodraft
 same "...no draft" "$(jq -r .isDraft "$W/pr7.json")" "false"
+# The two other lines that tools/watch/record.py reads on the board (`worse`,
+# `rule`): the note in #N, its first line on the board, and nothing when the
+# first line is not the line.
+board_lines() { grep -c "^pr comment 1 " "$W/calls"; }
+printf 'Lander: #7 is worse than main, I think\n\nThe page.\n' > "$W/worse.md"; b0="$(board_lines)"
+say7 "\`worse\` with a first line that is not the line: nothing is posted" 3 "has to begin \"Lander: #7 made main worse in one thing: \"" 4 worse 7 "$W/worse.md"
+printf 'Lander: #7 made main worse in one thing: a `not` is dropped.\n\nThe page, and both answers.\n' > "$W/worse.md"
+echo "0000000000000000000000000000000000000000" > "$W/state/read/7"
+say7 "...the line, of a pull request that was not read at its head: nothing is posted" 3 "was not read at that head" 4 worse 7 "$W/worse.md"
+same "...nor on the board" "$(board_lines)" "$b0"
+echo "$H7" > "$W/state/read/7"
+say7 "...read: the note in #7" 0 "" 5 worse 7 "$W/worse.md"
+same "...and its first line, alone, on the board" "$(board_lines) $(cat "$W/state/land/worse7.md")" "$((b0 + 1)) Lander: #7 made main worse in one thing: a \`not\` is dropped."
+printf 'Lander: #7 was merged against a rule: while a watch was on.\n' > "$W/rule.md"
+say7 "\`rule\`, with \`board\`: the board alone" 0 "" 5 rule 7 "$W/rule.md" board
+same "...its line" "$(board_lines) $(cat "$W/state/land/rule7.md")" "$((b0 + 2)) Lander: #7 was merged against a rule: while a watch was on."
 unset CHECK_PR
 
 # Whether GitHub will merge the watch's own pull request after `land last`
@@ -456,28 +472,42 @@ documents_pr() {  # documents_pr N: #N, made of main as it was at SINCE, adds do
     "$1" "$(git -C "$W/work" rev-parse HEAD)" "$1" "$1" > "$W/pr$1.json"
   checks "$(git -C "$W/work" rev-parse HEAD)" short
 }
-between_world && merged_by_its_agent 7
+whole() { local n; for n in "$@"; do checks "$(jq -r .headRefOid "$W/pr$n.json")" whole; done; }   # every job passed on #N's head, as after `merge N`
+between_world && whole 7 && merged_by_its_agent 7
 betweentry "merged by its agent between two watches, main in its head and its run passed: ok" 0 "ok #7 " "main in the head, the merge's tree is the head's"
-between_world && merged_by_its_agent 7 && merged_by_its_agent 8
+between_world && whole 7 8 && merged_by_its_agent 7 && merged_by_its_agent 8
 betweentry "...the next one merged without that one's code in its head (#590, 30 November): !!, and status 1" 1 "!! #8 " \
     "main was not in the head (2 commits behind); the merge's tree is not the head's"
-between_world && merged_by_its_agent 7 && documents_pr 9 && merged_by_its_agent 9
+between_world && whole 7 && merged_by_its_agent 7 && documents_pr 9 && merged_by_its_agent 9
 betweentry "a pull request of documents only, merged without main's code in its head (#794, 4 December, called !! then): ok, and why" 0 "ok #9 " \
     "main had 2 commit(s) that the head had not, and the pull request changes only documents and the checks that read them: \`merge N\` asks no new run for that"
-between_world && documents_pr 9 && merged_by_its_agent 9 && merged_by_its_agent 8
+between_world && whole 8 && documents_pr 9 && merged_by_its_agent 9 && merged_by_its_agent 8
 betweentry "a head that lacked only documents of main's (#790, the same day): ok, and why" 0 "ok #8 " \
     "main had 2 commit(s) that the head had not, and they change only documents and the checks that read them: \`merge N\` asks no new run for that"
-between_world && documents_pr 9 && merged_by_its_agent 9 && merged_by_its_agent 8 failed
+between_world && whole 8 && documents_pr 9 && merged_by_its_agent 9 && merged_by_its_agent 8 failed
 betweentry "...and main's own run on that merge, the first on its tree, failed: !!" 1 "!! #8 " "main's own run, the first on that tree, did not pass"
 between_world && checks "$(jq -r .headRefOid "$W/pr7.json")" failed && merged_by_its_agent 7
 betweentry "merged with main in its head on a run that failed: !!" 1 "!! #7 " "on the head: completed/failure"
 # `QUICK` is read from tools/ci/check_pr.py, beside this script. Where it is
 # not to be found nothing is known of the files, and that is not "documents".
-between_world && documents_pr 9 && merged_by_its_agent 9 && merged_by_its_agent 8
+between_world && whole 8 && documents_pr 9 && merged_by_its_agent 9 && merged_by_its_agent 8
 kept="$script"; mkdir -p "$W/away/watch"; cp "$script" "$W/away/watch/watch.sh"; script="$W/away/watch/watch.sh"
 betweentry "...a head that lacked only documents, asked where check_pr.py cannot be read: !!, as of a head that lacks code" 1 "!! #8 " \
     "main was not in the head (2 commits behind)"
 script="$kept"
+# Two merges that `merge N` never calls ready, and that this called ok until
+# 6 December 2026 (#859): on the short run, and while a watch is on.
+between_world && merged_by_its_agent 7
+betweentry "merged by its agent on the short run, with code in it (#859, 6 December): !!" 1 "!! #7 " "merged on the short run, which \`merge N\` never calls ready"
+between_world
+echo "Merge pull request #7. Landed by the landing session (Lander) as it is at 7777777: one of this lot (#7, #8)" > "$W/body.txt"
+(cd "$W/clone" && gh pr merge 7 --match-head-commit "$(jq -r .headRefOid "$W/pr7.json")" --body-file "$W/body.txt")
+betweentry "a member of a lot, taken on its short run and merged by the landing session: ok" 0 "ok #7 " "main in the head"
+between_world && whole 7
+echo "$(( $(date +%s) - 3600 ))" > "$W/state/began"; echo "2099-01-01 00:00" > "$W/state/end"
+merged_by_its_agent 7
+betweentry "merged by its agent while this watch is on (#859): !!" 1 "!! #7 " "while this watch was on, and not by the landing session"
+rm -f "$W/state/began" "$W/state/end"
 
 # The hour of a watch (`hour`, which `start` asks first): said once, moved
 # once. No GitHub is asked.

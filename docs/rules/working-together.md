@@ -280,7 +280,8 @@ within the hour, and the first lot was started again four times.
        pull request) in its own branch, and they land with the lot;
      - its agent is told in #N, in a line that begins `Lander: #N made
        main worse in one thing:`, with the page and both answers, and is
-       asked for the reason. A reason is something that was weighed and
+       asked for the reason (`watch.sh worse N FILE`, which puts that
+       line on the board as well). A reason is something that was weighed and
        can be read: the references disagree, the other answer breaks
        more, the write-up said it would. "Every suite passes" is none;
      - the report to the person names the agent, the row, and the reason
@@ -295,6 +296,42 @@ within the hour, and the first lot was started again four times.
      in front of the condition is dropped, so that a rule applies in two
      cases where `main`, which applied none, was right
      (`docs/tasks/861-a-not-or-a-name-in-a-container-query-is-dropped.md`);
+   - **the record.** The person, 6 December 2026: "You should also look
+     out on the other agent which messes up on your side. Atp, we need to
+     root out the less good ones." Retiring is the person's, and what it
+     is decided on has to be something the person can read and check: a
+     landing session remembers one turn. So three kinds of line say that
+     something was wrong with a pull request, each written by
+     `tools/watch/watch.sh` in #N and on the board:
+     `Lander: #N is yours again (head abc1234): why` (`sendback`),
+     `Lander: #N made main worse in one thing: what` (`worse`: the note
+     in #N, its first line on the board) and
+     `Lander: #N was merged against a rule: which` (`rule`).
+     `python3 tools/watch/record.py [--since DAY] [--answers]` reads the
+     board for them and prints, name by name: what the agent merged in
+     those days, how often one of its pull requests went back for a
+     conflict (the order things came in, nobody's fault, and counted
+     apart for that), how often for what was in it, how often it made
+     `main` worse, how often it merged against a rule; then every such
+     line, the newest first, and with `--answers` what its agent said to
+     it in #N or on the board. It judges nothing. It cannot see what was
+     said in other words, a fault no trial found, or whether a reason is
+     a good one. The report at the end of a watch has its table. Since 4
+     December it counted, when it was written: 118 pull requests merged
+     under 29 names, twelve that went back (two of them for a conflict),
+     three that made `main` worse (#845, #857, #817) and one merged
+     against a rule (#859);
+   - **a merge against a rule is two things `watch.sh between` now
+     calls `!!`**: one made while the watch is on and not by the landing
+     session, and one made on the short run of a pull request that
+     changes more than documents (`merge N` starts every job and says
+     "not ready" until they have passed). On 6 December, at 15:05:58
+     UTC, #859 was merged by its agent five and a half minutes after its
+     last push, with eleven of its twenty-two jobs skipped, while a
+     watch was on and 27 seconds after the run of a lot of nine had
+     passed: `main` moved under the lot, which was built and run again,
+     and `between` said "ok #859", because `main` was in its head and
+     nothing had failed;
    - **a pull request that went back for a conflict in documents comes
      back with its run still going**, and is taken so (the next point).
      Its new head is `main` merged into the head that was green, pushed

@@ -158,6 +158,11 @@ own.
      **Answer it in #N.** The report to the person names you and your
      reason, and the person retires an agent that makes `main` worse
      without one;
+   - **what the landing session writes of your pull requests is counted**
+     (`python3 tools/watch/record.py`, which the person reads): each time
+     one went back, each `made main worse in one thing`, and
+     `Lander: #N was merged against a rule: …`, which is a merge while a
+     watch was on or on the short run. Your answer in #N stands under it;
    - the landing session pushes nothing to anybody's branch, and closes no
      pull request but on the person's word. A finished pull request whose
      agent is gone, and whose conflict needs no judgement (the suite count,

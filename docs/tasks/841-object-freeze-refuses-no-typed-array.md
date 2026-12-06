@@ -1,6 +1,10 @@
 # `Object.freeze` of a typed array with elements throws a TypeError
 
-**Still open.** `Object.freeze(new Uint8Array(4))` does not throw here. Node v22.22.3
+**Done in Phase 852** ([phase](../phases/852-object-freeze-refuses-typed-array-elements.md),
+[finding](../findings/852-the-freeze-of-a-typed-array-had-no-check.md)): freezing a typed array with
+elements throws the TypeError, and a zero-length, detached or out-of-bounds one still freezes.
+
+It was: `Object.freeze(new Uint8Array(4))` did not throw here. Node v22.22.3
 throws `TypeError: Cannot freeze array buffer views with elements`, for a plain
 typed array and for a fixed view on a resizable buffer. The empty array freezes in
 both. `Object.seal` and `Object.preventExtensions` of a typed array with elements

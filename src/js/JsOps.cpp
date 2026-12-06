@@ -2061,6 +2061,45 @@ std::vector<JsValue> js_iterable_to_vector(const JsValue& iterable) {
     return out;
 }
 
+bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::vector<JsValue>& out) {
+    // Node's own loop, for a transfer list: what is not an object, or not
+    // callable, ends the walk with no list instead of a TypeError, and the
+    // entries read so far are dropped. `iterate_with` above stays the
+    // language's loop — `for…of`, spread and `Array.from` keep 7.4.3's
+    // TypeErrors — so this one is written out beside it, and only the two
+    // transfer-list readers call it.
+    if (method_is_installed(iterable, method)) {
+        // An array or a string the realm still iterates itself: its iterator
+        // would answer the same, so none is made.
+        std::vector<JsValue> entries;
+        if (iterable.type == JsType::String) {
+            auto collect = [&](const JsValue& v) {
+                entries.push_back(v);
+                return true;
+            };
+            visit_code_points(iterable, collect);
+            out = std::move(entries);
+        } else {
+            out = iterable.array_snapshot();
+        }
+        return true;
+    }
+    JsValue iterator = method.call_with_this(iterable, {});
+    if (!iterator.is_object_like()) return false;
+    // Read once, before the first step, as Node reads it.
+    JsValue next = iterator.get_property("next");
+    if (!next.is_function()) return false;
+    std::vector<JsValue> entries;
+    while (true) {
+        JsValue step = js_call(next, iterator, {});
+        if (!step.is_object_like()) return false;
+        if (step.get_property("done").is_truthy()) break;
+        entries.push_back(step.get_property("value"));
+    }
+    out = std::move(entries);
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Built-in definition helpers
 // ---------------------------------------------------------------------------

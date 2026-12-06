@@ -653,6 +653,8 @@ was when the last watch ended.
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
+| **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
+| | | | |
 | **A sheet's `media` list is missing** ([task](docs/tasks/853-a-sheets-media-list-is-missing.md)) | | | |
 | | | | |
 | **`insertRule` refuses a rule both references take** ([task](docs/tasks/853-insert-rule-refuses-a-rule-both-references-take.md)) | | | |
@@ -664,6 +666,10 @@ was when the last watch ended.
 | **An empty declaration block gets two spaces** ([task](docs/tasks/853-an-empty-declaration-block-gets-two-spaces.md)) | | | |
 | | | | |
 | **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
+| | | | |
+| **A Range, named by two boundary points, by three implementations** ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
+| | | | |
+| **An `Attr` may be a range's boundary, and this engine refuses it** ([task](docs/tasks/859-an-attr-may-be-a-range-boundary.md)) | | | |
 | | | | |
 | **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |
@@ -783,7 +789,9 @@ was when the last watch ended.
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
-| **A terminal corner splits with its horizontal edge, not along the diagonal** ([task](docs/tasks/834-a-terminal-corner-splits-with-its-horizontal-edge.md)) | | | |
+| ~~**An outline is painted since Phase 202**~~ **Done in Phase 834** ([phase](docs/phases/834-the-terminal-splits-a-shaded-border-in-two.md), [finding](docs/findings/834-both-members-of-a-shaded-pair-drew-alike-in-a-terminal.md)) ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
+| | | | |
+| ~~**A terminal corner splits with its horizontal edge, not along the diagonal**~~ **Done in Phase 850** ([phase](docs/phases/850-a-terminal-corner-splits-along-the-diagonal.md), [finding](docs/findings/850-a-terminal-corner-split-with-its-horizontal-edge.md)) ([task](docs/tasks/834-a-terminal-corner-splits-with-its-horizontal-edge.md)) | | | |
 | | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
@@ -843,12 +851,12 @@ was when the last watch ended.
 | | | | |
 | ~~**A clone refusal describes a symbol and a WeakMap as Node does**~~ **Done in Phase 862** ([phase](docs/phases/862-the-refusal-names-the-value.md), [finding](docs/findings/862-a-kind-is-not-a-value.md)) ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
 | | | | |
-| **A malformed iterator in a transfer list is refused, where Node reads no list** ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
+| ~~**A malformed iterator in a transfer list is refused, where Node reads no list**~~ **Done in Phase 851** ([phase](docs/phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md), [finding](docs/findings/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)) ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
 | | | | |
 | ~~**The defineProperty and defineProperties cases in test262 are diagnosed**~~ **Done in Phase 841** ([phase](docs/phases/841-defineproperty-cases-are-diagnosed.md)) ([task](docs/tasks/841-the-defineproperty-cases-in-test262-are-diagnosed.md)) | | | |
 | | | | |
-| **`Object.freeze` of a typed array with elements throws a TypeError** ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
+| ~~**`Object.freeze` of a typed array with elements throws a TypeError**~~ **Done in Phase 852** ([phase](docs/phases/852-object-freeze-refuses-typed-array-elements.md)) ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
 | | | | |
-| **`Reflect.apply` refuses a missing argument list** ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
+| ~~**`Reflect.apply` refuses a missing argument list**~~ **Done in Phase 856** ([phase](docs/phases/856-reflect-apply-refuses-a-missing-argument-list.md)) ([finding](docs/findings/856-the-empty-list-of-function-apply-answered-for-reflect.md)) ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
 | | | | |
 | **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |

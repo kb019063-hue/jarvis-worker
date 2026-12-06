@@ -14,7 +14,9 @@ checked. CLI known-ink expectations additionally apply independent Python
 and Rust bidi oracles to visual cluster order, without reading engine
 answers. Pristine CLI **92/134 → 134/134**, native baseline check **2608**
 at U+07B2; repaired **4908 normal + 4908 canonical ASan/UBSan checks**,
-no report, pass on `549f155e2`. Broader gates are pending.
+no report, pass on `549f155e2`. Full **834-suite** regressions, strict
+**119-page** RGBA comparison and fuzzing pass. Earlier font CLI controls
+and isolated costs are pending.
 
 Reproduction, oracle limits and measurements:
 [Phase 854](../phases/854-thaana-script-identity.md).

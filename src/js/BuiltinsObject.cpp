@@ -2496,6 +2496,12 @@ void install_object_builtins(JsIntrinsics& realm) {
         }
         return js_construct(target, list, new_target);      // refuses what is not a constructor, in its own words
     });
+    // §28.1.14 / §20.1.3.6: `Reflect` is a namespace object, and the standard
+    // gives it an own @@toStringTag of "Reflect" with the attributes a
+    // namespace's name has -- not writable, not enumerable, configurable --
+    // which is the descriptor `Math` and `JSON` already carry. Without it
+    // `Object.prototype.toString.call(Reflect)` answered "[object Object]".
+    reflect.define_property("@@toStringTag", JsValue::make_string("Reflect"), PropertyMap::Configurable);
     realm.add_global("Reflect", reflect);
 
     // ---- Miscellaneous globals --------------------------------------------

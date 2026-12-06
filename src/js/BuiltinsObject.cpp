@@ -1311,6 +1311,26 @@ struct CloneState {
     dom::throw_dom(dom::current_realm(), "DataCloneError", what);
 }
 
+// The words for a class of object `structuredClone` refuses, so its refusal
+// names the value the way `postMessage`'s does rather than saying "a host or
+// exotic object" for all of them (finding 813).
+const char* clone_kind_name(ObjectClass klass) {
+    switch (klass) {
+        case ObjectClass::Date: return "Date";
+        case ObjectClass::RegExp: return "RegExp";
+        case ObjectClass::Map: return "Map";
+        case ObjectClass::Set: return "Set";
+        case ObjectClass::WeakMap: return "WeakMap";
+        case ObjectClass::WeakSet: return "WeakSet";
+        case ObjectClass::Error: return "Error";
+        case ObjectClass::DOMException: return "DOMException";
+        case ObjectClass::Promise: return "Promise";
+        case ObjectClass::Generator: return "Generator";
+        case ObjectClass::Iterator: return "iterator";
+        default: return "host or exotic object";
+    }
+}
+
 /// EnumerableOwnProperties(array, key), without reading values. Array own
 /// string properties include author names that the general enumeration path
 /// hides as slot-like ("%x", "__x__", ...); clone must not drop those names.
@@ -1485,7 +1505,19 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         // A Promise, a generator, an iterator, a WeakMap, a host object with
         // computed properties: no clone of them is defined, and a plain object
         // that answered one of their methods would be worse than a refusal.
-        throw_data_clone("a host or exotic object");
+        // The refusal names the value, as Node's does -- `#<WeakMap>` for a
+        // weak container, `A Promise` for anything else with no words of its
+        // own (finding 813, and it is the same sentence `postMessage` uses).
+        // Node prints the inspection form for the objects that have one --
+        // `#<WeakMap>`, `#<Promise>` -- and "A Promise" only where the words
+        // are the plain kind's.
+        switch (cell->klass) {
+            case ObjectClass::WeakMap: throw_data_clone("#<WeakMap>");
+            case ObjectClass::WeakSet: throw_data_clone("#<WeakSet>");
+            case ObjectClass::Promise: throw_data_clone("#<Promise>");
+            default: break;
+        }
+        throw_data_clone(("A " + std::string(clone_kind_name(cell->klass))).c_str());
     }
     for (const auto& key : reflected_own_keys(value, cell->klass == ObjectClass::Error || cell->klass == ObjectClass::DOMException)) {
         copy.set_property(key, structured_clone(value.get_property(key), state));

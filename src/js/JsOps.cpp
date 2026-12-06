@@ -1209,10 +1209,25 @@ private:
     }
 
     bool unsupported(const JsValue& value) {
+        // The refusal names the value, in the words the value gives about
+        // itself, and only falls back to "A <kind>" for a value that has no
+        // words of its own (finding 813, Phase 695's other half).
         if (value.is_function()) {
             const std::string description = value.to_string();
             m_error = (description.empty() ? "a function" : description) +
                       std::string(" could not be cloned.");
+        } else if (value.is_symbol()) {
+            // V8 and Node print `Symbol(s) could not be cloned.`: the symbol's
+            // own description, not "A symbol".
+            const std::string description = value.to_string();
+            m_error = (description.empty() ? "Symbol()" : description) + std::string(" could not be cloned.");
+        } else if (value.type == JsType::Object && value.object_val &&
+                   (value.object_val->klass == ObjectClass::WeakMap ||
+                    value.object_val->klass == ObjectClass::WeakSet ||
+                    value.object_val->klass == ObjectClass::Promise)) {
+            // Node prints the engine's inspection form for these -- `#<WeakMap>`,
+            // `#<Promise>` -- where the plain words would say "A WeakMap".
+            m_error = std::string("#<") + unsupported_clone_kind(value) + "> could not be cloned.";
         } else {
             m_error = std::string("A ") + unsupported_clone_kind(value) + " could not be cloned.";
         }

@@ -120,6 +120,19 @@ url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-854 AFTER=build/litebird`;
 repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
 
+## Main refresh
+
+After the measurements, merge `485f7e1b4` brings current main `6378e6a8e`
+into the branch. Its difference from measured main `41c47d1c7` is **only**
+finding 517 and four holdout button-text probe files: no engine, fixture,
+unit-suite or build inputs changed. `make -j2 all` reports nothing to build.
+On that refreshed tree, **4908 normal + 4908 canonical ASan/UBSan checks**
+pass again, no report, as do all **834 engine suites + 114 cross-origin
+checks**. The incoming probe's self-test passes after installing its Pillow
+prerequisite into the excluded build dependency directory. Suite/document
+shape, number and whitespace checks pass again. Earlier full gates and
+costs above name their measured commits; no new numbers are inferred.
+
 ## Controlled costs
 
 Two isolated trials on implementation `549f155e2` (documentation head

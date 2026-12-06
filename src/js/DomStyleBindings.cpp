@@ -3233,6 +3233,14 @@ std::string MediaListState::text() const {
     return rule ? rule->media_text : (sheet ? sheet->media_text : std::string());
 }
 
+/// The write behind `mediaText` and the `media` put-forwards: `null` writes
+/// the empty string (what jsdom 31 and Chromium 158 both answer for
+/// `mediaText = null`), `undefined` the string `"undefined"` (WebIDL's
+/// non-nullable DOMString), everything else as given.
+void set_media_text_value(MediaListState& state, const JsValue& value) {
+    state.set_text(value.is_nullish() && !value.is_undefined() ? std::string() : trim(to_str(value)));
+}
+
 void MediaListState::set_text(const std::string& value) {
     if (rule) {
         rule->media_text = value;
@@ -3269,6 +3277,9 @@ struct RuleObjectsPart : RealmPart {
 std::string serialize_selector_list(const SelectorList& list);
 std::string serialize_declarations(const std::vector<RawDeclaration>& declarations);
 std::string rule_block_text(Realm& realm, RuleState& state);
+std::vector<std::string> media_alternatives(const std::string& query);
+std::string serialise_media_query(const std::string& raw);
+bool media_text_matches(const std::string& text);
 
 /// Parses `text` as one rule for `insertRule`: a style rule, or an `@media`
 /// rule and the rules in its block. False when it is not one.
@@ -3313,6 +3324,12 @@ struct SheetEntry {
     std::string source;
     bool applied{false};
     uint64_t version{0};
+    /// The element's `media` attribute the sheet's list was last synced from
+    /// (Phase 864): an attribute change — a set, a reflected `style.media`
+    /// write, a removal — overwrites the list, exactly as jsdom 31 and
+    /// Chromium 158 answer; between attribute changes the list is the list's
+    /// own, and a `mediaText` write does not touch the attribute.
+    std::string media_attr_seen;
 };
 
 struct StylePart : RealmPart {
@@ -3364,14 +3381,20 @@ std::shared_ptr<ParsedSheet> sheet_for(Realm& realm, const std::string& css) {
 bool sheet_is_applied(Element& element) {
     if (!element.is_connected()) return false;
     // The sheet's own media list decides (Phase 857), through the one
-    // evaluator `matchMedia` answers with — not the element's attribute,
-    // which the list is decoupled from after the sheet is created.
+    // evaluator `matchMedia` answers with — with the attribute's change fed
+    // into the list first (Phase 864): a set, a reflected `style.media`
+    // write or a removal overwrites the list, as both references answer.
     StylePart& part = current_realm().part<StylePart>();
     auto found = part.sheet_objects.find(&element);
-    const std::string& media = found != part.sheet_objects.end() && found->second.sheet
-                                   ? found->second.sheet->media_text
-                                   : std::string();
-    return evaluate_media_query(media);
+    if (found != part.sheet_objects.end() && found->second.sheet) {
+        const std::string attr = element.get_attribute("media");
+        if (attr != found->second.media_attr_seen) {
+            found->second.sheet->media_text = attr;
+            found->second.media_attr_seen = attr;
+        }
+        return media_text_matches(found->second.sheet->media_text);
+    }
+    return evaluate_media_query(std::string());
 }
 
 // The sheet one element has at this state of the tree: the one it had before
@@ -3409,6 +3432,7 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
         // `mediaText` write does not go back to the attribute, and neither
         // reference reflects the attribute forward after creation either.
         entry.sheet->media_text = element.get_attribute("media");
+        entry.media_attr_seen = entry.sheet->media_text;
         entry.applied = sheet_is_applied(element);
         entry.version = Node::tree_version();
         entry.source = sheet_text_of(element);
@@ -4106,6 +4130,79 @@ struct Matched {
 /// The parts of a media query list: its comma-separated alternatives, each
 /// trimmed, with the empty ones dropped. A query written with a function
 /// (`(width > 100px)` has none here) is split on the top-level commas only.
+/// One alternative as a browser serialises it (Phase 864): trimmed,
+/// lowercased, runs of whitespace collapsed to one space, and the media
+/// feature's colon written `feature: value` — jsdom 31 and Chromium 158 both
+/// answer `  SCREEN ,  print and (orientation:landscape)  ` as
+/// `screen, print and (orientation: landscape)`.
+std::string serialise_media_query(const std::string& raw) {
+    std::string text = ascii_lower(strip_ascii_space(raw));
+    std::string collapsed;
+    bool space = false;
+    for (const char c : text) {
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+            space = !collapsed.empty();
+            continue;
+        }
+        if (space) {
+            collapsed += ' ';
+            space = false;
+        }
+        collapsed += c;
+    }
+    (void)space;
+    std::string out;
+    std::size_t i = 0;
+    while (i < collapsed.size()) {
+        const char c = collapsed[i];
+        if (c == ':') {
+            // The feature's colon reads `feature: value`: no space before it,
+            // exactly one after, whatever the source wrote.
+            while (!out.empty() && out.back() == ' ') out.pop_back();
+            out += ": ";
+            ++i;
+            while (i < collapsed.size() && (collapsed[i] == ' ' || collapsed[i] == '\t' ||
+                                            collapsed[i] == '\n' || collapsed[i] == '\r' ||
+                                            collapsed[i] == '\f')) {
+                ++i;
+            }
+            continue;
+        }
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+            if (!out.empty() && out.back() != ' ') out += ' ';
+            ++i;
+            continue;
+        }
+        out += c;
+        ++i;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+/// The list's text as it reads back: the alternatives serialised, joined with
+/// `", "`.
+std::string serialise_media_text(const std::string& raw) {
+    std::string out;
+    for (const std::string& alternative : media_alternatives(raw)) {
+        if (!out.empty()) out += ", ";
+        out += serialise_media_query(alternative);
+    }
+    return out;
+}
+
+/// Whether the list's text matches at all: a media query list matches when
+/// ANY of its alternatives matches (both references apply a sheet whose list
+/// is `screen, print` on this engine's screen).
+bool media_text_matches(const std::string& text) {
+    const std::vector<std::string> alternatives = media_alternatives(text);
+    if (alternatives.empty()) return evaluate_media_query(text);
+    for (const std::string& alternative : alternatives) {
+        if (evaluate_media_query(alternative)) return true;
+    }
+    return false;
+}
+
 std::vector<std::string> media_alternatives(const std::string& query) {
     std::vector<std::string> out;
     std::string current;
@@ -4470,8 +4567,20 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             }
             // The sheet's own media list decides, through the one evaluator
             // `matchMedia` answers with (Phase 857): a sheet whose list does
-            // not match is in the object model and out of the cascade.
-            if (!evaluate_media_query(part.style_sheets[i]->media_text)) continue;
+            // not match is in the object model and out of the cascade. The
+            // element's attribute feeds the list first, whether or not the
+            // tree version moved (Phase 864) — the compare is one string.
+            if (owner) {
+                auto found = part.sheet_objects.find(owner);
+                if (found != part.sheet_objects.end() && found->second.sheet) {
+                    const std::string attr = owner->get_attribute("media");
+                    if (attr != found->second.media_attr_seen) {
+                        found->second.sheet->media_text = attr;
+                        found->second.media_attr_seen = attr;
+                    }
+                }
+            }
+            if (!media_text_matches(part.style_sheets[i]->media_text)) continue;
             collect(*part.style_sheets[i], 1);
         }
     }
@@ -6426,9 +6535,13 @@ void AdoptedSheetListState::keys(JsObject*, std::vector<std::string>& out) {
 }
 
 /// A media query list as the parts a browser counts: `media.length` is the
-/// number of alternatives, and each is trimmed as it is stored.
+/// number of alternatives, and each reads back serialised (Phase 864).
 std::vector<std::string> media_list_items(const MediaListState& state) {
-    return media_alternatives(state.text());
+    std::vector<std::string> out;
+    for (const std::string& alternative : media_alternatives(state.text())) {
+        out.push_back(serialise_media_query(alternative));
+    }
+    return out;
 }
 
 bool MediaListState::get(JsObject*, const std::string& name, JsValue& out) {
@@ -6754,16 +6867,16 @@ void setup_media_list(Iface& I) {
     // is the text the sheet's media list holds, not the object tag.
     I.method("toString", 0, [](Realm&, Args) {
         MediaListState& state = this_state<MediaListState>("MediaList");
-        return str(state.text());
+        return str(serialise_media_text(state.text()));
     });
     I.accessor("mediaText",
         [](Realm&) {
             MediaListState& state = this_state<MediaListState>("MediaList");
-            return str(state.text());
+            return str(serialise_media_text(state.text()));
         },
         [](Realm&, const JsValue& value) {
             MediaListState& state = this_state<MediaListState>("MediaList");
-            state.set_text(trim(to_str(value)));
+            set_media_text_value(state, value);
         });
     I.getter("length", [](Realm&) {
         MediaListState& state = this_state<MediaListState>("MediaList");
@@ -6784,11 +6897,17 @@ void setup_media_list(Iface& I) {
         const std::string medium = trim(to_str(args[0]));
         if (medium.empty()) return undefined();
         std::vector<std::string> items = media_list_items(state);
-        const std::string lower = ascii_lower(medium);
+        const std::string candidate = serialise_media_query(medium);
+        if (candidate.empty()) return undefined();
         for (const auto& item : items) {
-            if (ascii_lower(item) == lower) return undefined();
+            if (item == candidate) return undefined();
         }
-        state.set_text(items.empty() ? medium : state.text() + ", " + medium);
+        std::string text;
+        for (const auto& item : items) {
+            if (!text.empty()) text += ", ";
+            text += item;
+        }
+        state.set_text(text.empty() ? candidate : text + ", " + candidate);
         (void)realm;
         return undefined();
     });
@@ -6798,11 +6917,11 @@ void setup_media_list(Iface& I) {
         if (!state.rule && !state.sheet) return undefined();
         const std::string medium = trim(to_str(args[0]));
         std::vector<std::string> items = media_list_items(state);
-        const std::string lower = ascii_lower(medium);
+        const std::string candidate = serialise_media_query(medium);
         std::vector<std::string> kept;
         bool found = false;
         for (const auto& item : items) {
-            if (ascii_lower(item) == lower) {
+            if (!found && item == candidate) {
                 found = true;
                 continue;
             }
@@ -6843,10 +6962,21 @@ void setup_style_sheet(Iface& I) {
     // then the list's to write. The cascade reads the list, not the
     // attribute, so `media.mediaText = 'print'` stops the sheet applying
     // without touching the element (CSSOM §6.4.1).
-    I.getter("media", [](Realm& realm) {
-        SheetState& state = this_state<SheetState>("CSSStyleSheet");
-        return make_sheet_media_list(realm, state.sheet);
-    });
+    // CSSOM puts `media` writes forward to `mediaText` on the sheet's own
+    // list: `sheet.media = 'screen'` is `sheet.media.mediaText = 'screen'`,
+    // which is what both references answer. (A `@media` rule's `media` has
+    // no such forwards — measured: the assignment is a plain expando there.)
+    I.accessor("media",
+        [](Realm& realm) {
+            SheetState& state = this_state<SheetState>("CSSStyleSheet");
+            return make_sheet_media_list(realm, state.sheet);
+        },
+        [](Realm& realm, const JsValue& value) {
+            SheetState& state = this_state<SheetState>("CSSStyleSheet");
+            JsValue list = make_sheet_media_list(realm, state.sheet);
+            MediaListState& media = *state_of<MediaListState>(list);
+            set_media_text_value(media, value);
+        });
     I.getter("href", [](Realm&) {
         SheetState& state = this_state<SheetState>("CSSStyleSheet");
         return state.href.empty() ? null() : str(state.href);

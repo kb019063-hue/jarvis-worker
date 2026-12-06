@@ -643,6 +643,8 @@ was when the last watch ended.
 | | | | |
 | **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
 | | | | |
+| **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
+| | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **A value the property's grammar does not take is stored** ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |

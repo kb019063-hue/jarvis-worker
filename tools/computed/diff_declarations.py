@@ -1,0 +1,254 @@
+"""The declaration-list differential: the text a `style` attribute holds, three ways.
+
+A `style` attribute is a string a page writes, an error-recovery procedure
+consumes, and a serialiser writes back canonically. This lane asks this engine's
+parser and serialiser, jsdom cssstyle's and Blink's the same questions about the
+same text, and grades an answer only where those two agree with each other.
+
+    make diff-declarations              # the lane, against the ledger
+    make diff-declarations-write        # write the ledger from a run
+    make diff-declarations-mutation     # the control: a list moves, the lane must name it
+    python3 tools/computed/diff_declarations.py --self-test
+
+The corpus is `tools/computed/declarations.py`; the grading, the ledger and the
+report are `tools/computed/grading.py`, shared with Phases 806 and 814 so that
+what "the two references agree" means is written down once.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "selectors"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import declarations                           # noqa: E402  (the corpus)
+import diff_selectors as reference            # noqa: E402  (the two references, and the engine)
+import grading                                # noqa: E402  (the half the three lanes share)
+
+LEDGER = REPO / "tests" / "computed" / "declaration-ledger.txt"
+
+LEDGER_HEADER = [
+    "# The declaration-list answers this engine gives that its two references,",
+    "# agreeing with each other, do not. One `case :: element:question` per line.",
+    "# A debt, not a scoreboard: it may only fall; a line whose answer has started",
+    "# agreeing fails the run until it is deleted, and a disagreement that is not",
+    "# here fails as a REGRESSION. `make diff-declarations-write` writes it from a",
+    "# run, and a person reads what it wrote.",
+]
+
+
+def write_ledger(path: Path, keys: list[str], summary: str) -> None:
+    grading.write_ledger(path, keys, summary, LEDGER_HEADER)
+
+
+def run(args: argparse.Namespace, cases: list[dict]) -> tuple[grading.Tally, dict]:
+    workdir = Path(tempfile.mkdtemp(prefix="declarations-"))
+    engine = {case["name"]: reference.run_engine(args.binary, case, workdir, args.timeout)
+              for case in cases}
+    jsdom = reference.run_jsdom(cases, Path(args.jsdom), args.jobs, args.timeout)
+    chromium = reference.run_chromium(cases, args.reference, args.timeout)
+    tally = grading.grade(cases, engine, jsdom, chromium, grading.Tally(), declarations.CANARY)
+    return tally, {"engine": engine, "jsdom": jsdom, "chromium": chromium}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--count", type=int, default=200)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--size", type=int, default=0, help="lists per case (0: four to seven)")
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--binary", default=str(REPO / "build" / "litebird"))
+    parser.add_argument("--jsdom", default=str(REPO / "build" / "jsdom"))
+    parser.add_argument("--reference", default=str(REPO / "build" / "reference"))
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--timeout", type=int, default=40)
+    parser.add_argument("--ledger", default=str(LEDGER))
+    parser.add_argument("--write", action="store_true")
+    parser.add_argument("--json", default="")
+    parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--mutation", action="store_true")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return self_test()
+    cases = declarations.make_cases(args.count, args.seed, args.size)
+    if args.limit:
+        cases = cases[:args.limit]
+    if args.mutation:
+        return mutation(args, cases)
+    tally, _ = run(args, cases)
+    ledger = grading.read_ledger(Path(args.ledger))
+    if args.write:
+        write_ledger(Path(args.ledger), tally.keys, grading.summarise(tally))
+        print(f"wrote {args.ledger}: {len(tally.keys)} line(s)")
+    if args.json:
+        Path(args.json).write_text(json.dumps({
+            "summary": grading.summarise(tally),
+            "excluded": [{"key": k, "jsdom": j, "chromium": c, "list": d}
+                         for k, j, c, d in tally.excluded],
+            "disagreements": [{"key": k, "refs": r, "engine": e, "list": d}
+                              for k, r, e, d in tally.disagreements],
+            "unanswered": tally.unanswered, "refusals": tally.refusals,
+        }, indent=1) + "\n", encoding="utf-8")
+    return grading.report(tally, ledger, args.verbose)
+
+
+def mutation(args: argparse.Namespace, cases: list[dict]) -> int:
+    """Move one element's declaration list on the page the engine alone reads.
+
+    The references read the page as written and the engine reads the page with
+    one element carrying another list of the same group (a second value its
+    property takes). Every answer whose engine value moved has to be reported
+    unless the moved value is the one the references give, no answer the move did
+    not touch may change its report, and a question the two references disagree
+    about is excluded and owes no report at all.
+    """
+    workdir = Path(tempfile.mkdtemp(prefix="declarations-mutation-"))
+    chosen = [case for case in cases if case.get("perturb")]
+    if not chosen:
+        print("FAIL: no case could be perturbed")
+        return 1
+    jsdom = reference.run_jsdom(chosen, Path(args.jsdom), args.jobs, args.timeout)
+    chromium = reference.run_chromium(chosen, args.reference, args.timeout)
+    before_engine = {case["name"]: reference.run_engine(args.binary, case, workdir, args.timeout)
+                     for case in chosen}
+    before = grading.grade(chosen, before_engine, jsdom, chromium, grading.Tally(),
+                           declarations.CANARY)
+    before_keys = set(before.keys)
+
+    moved_cases = []
+    for case in chosen:
+        perturb = case["perturb"]
+        which = perturb.get("field", "html")
+        if case[which].count(perturb["old"]) != 1:
+            print(f"REFUSED {case['name']}: the element to move is not on the page once")
+            return 1
+        moved = dict(case)
+        moved[which] = case[which].replace(perturb["old"], perturb["new"], 1)
+        moved_cases.append((case, moved, {f"{e}:{p}" for e, p in perturb["asks"]}))
+    after_engine = {moved["name"]: reference.run_engine(args.binary, moved, workdir, args.timeout)
+                    for _, moved, _ in moved_cases}
+    after = grading.grade([case for case, _, _ in moved_cases], after_engine, jsdom, chromium,
+                          grading.Tally(), declarations.CANARY)
+    after_keys = set(after.keys)
+
+    failures = 0
+    silent = 0
+    touched = 0
+    for case, _, asks in moved_cases:
+        label = case["name"]
+        blamed = set()
+        for key in asks:
+            was = grading.field(before_engine[label], key)
+            is_now = grading.field(after_engine[label], key)
+            jsdom_text = grading.field(jsdom[label], key)
+            chromium_text = grading.field(chromium[label], key)
+            if jsdom_text != chromium_text:
+                # The two references disagree: the lane excludes this question,
+                # and a move in an excluded answer is not a report it owes.
+                continue
+            refs = jsdom_text
+            if is_now is None:
+                print(f"  FAIL {label}: {key} is not answered at all after the move")
+                failures += 1
+                continue
+            if is_now == was:
+                continue
+            blamed.add(key)
+            if is_now != refs and f"{label} :: {key}" not in after_keys:
+                print(f"  FAIL {label}: {key} moved to {is_now!r} against {refs!r} "
+                      f"and was not reported")
+                failures += 1
+        if not blamed:
+            silent += 1
+            continue
+        touched += 1
+        appeared = {key for key in after_keys if key.startswith(f"{label} :: ")} - before_keys
+        outside = {key for key in appeared if key.split(" :: ", 1)[1] not in asks}
+        if outside:
+            print(f"  FAIL {label}: reported {sorted(outside)}, which the move did not touch")
+            failures += 1
+        vanished = {key for key in before_keys if key.startswith(f"{label} :: ")} - after_keys
+        if vanished:
+            print(f"  FAIL {label}: stopped reporting {sorted(vanished)}")
+            failures += 1
+    print(f"mutation  {len(moved_cases)} case(s) perturbed; the engine's answer moved in "
+          f"{touched}, and {silent} case(s) moved nothing")
+    if failures:
+        print(f"FAIL: {failures} report(s) did not follow the move")
+        return 1
+    if not touched:
+        print("FAIL: no perturbation moved an answer, so nothing was learned")
+        return 1
+    print("ok: every answer the move touched was reported, and nothing else was")
+    return 0
+
+
+def self_test() -> int:
+    """Five judgements about this lane's own corpus; the grading is Phases 806
+    and 814's, and their controls cover it."""
+    failures = 0
+
+    def check(number: int, what: str, ok: bool) -> None:
+        nonlocal failures
+        print(f"  {'ok  ' if ok else 'FAIL'} {number}. {what}")
+        if not ok:
+            failures += 1
+
+    cases = declarations.make_cases(10, 1)
+    missing: list[str] = []
+    stray: list[str] = []
+    for case in cases:
+        for element, prop in case["asks"]:
+            if f"OUT('{element}:{prop} | hits=" not in case["code"]:
+                missing.append(f"{case['name']} :: {element}:{prop}")
+        asked = {f"{e}:{p}" for e, p in case["asks"]}
+        for line in case["code"].splitlines():
+            if "OUT('" in line:
+                key = line.split("OUT('", 1)[1].split(" | hits=", 1)[0]
+                if key not in asked:
+                    stray.append(f"{case['name']} :: {key}")
+        for element in ("canary", "canary-off"):
+            if f'id="{element}"' not in case["html"]:
+                missing.append(f"{case['name']}: no {element} on the page")
+    check(1, "every answer asked for has a line that prints it, and every line is asked for",
+          not missing and not stray)
+    check(2, "every page carries both canaries", not missing)
+    perturbed = [case for case in cases if case.get("perturb")]
+    check(3, "most pages can be perturbed, and the element to move is on the page once",
+          len(perturbed) >= len(cases) - 1
+          and all(case[case["perturb"].get("field", "html")].count(case["perturb"]["old"]) == 1
+                  for case in perturbed))
+    escape = next(entry for entry in declarations.vocabulary() if entry["group"] == "escapes")
+    check(4, "an escaped property name is read as the property it names",
+          declarations._first_property(escape["text"]) == "\\63 olor")
+    canaries = {"canary:cssText": "margin-top: 7px;", "canary-off:cssText": "",
+                "canary-off:length": "0"}
+    case = {"name": "case-0001", "asks": [["q0", "cssText"]],
+            "decl": {"q0:cssText": "style='color: red'"}, "html": "", "code": "",
+            "perturb": None}
+
+    def answer(values: dict[str, str]) -> "reference.Answer":
+        return reference.Answer(answers={k: f"hits={v}" for k, v in values.items()},
+                                canary="", ran=True)
+    good = answer({**canaries, "q0:cssText": "color: red;"})
+    tally = grading.grade([case], {"case-0001": good}, {"case-0001": good}, {"case-0001": good},
+                          grading.Tally(), declarations.CANARY)
+    check(5, "three answers that agree, canaries included, are graded and clean",
+          tally.graded == 1 and not tally.disagreements and not tally.refusals)
+    print(f"self-test: {5 - failures} of 5 controls passed")
+    if failures:
+        print(f"FAIL: {failures} control(s) failed")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

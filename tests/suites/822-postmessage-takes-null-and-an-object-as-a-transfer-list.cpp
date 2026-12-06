@@ -180,9 +180,19 @@ TEST(a_postmessage_takes_null_and_an_object_as_a_transfer_list) {
     )JS");
     js.eval("var inner = new Worker('data:text/javascript,' + encodeURIComponent(workerSource));"
             "inner.onmessage = function (e) { workerSeen = e.data; };");
-    const bool replied = wait_for(js, "workerSeen !== ''");
-    if (!replied) std::cerr << "worker seen: " << js.eval("workerSeen").to_string() << "\n";
+    // The wait is for the reply itself, the array. The three calls above
+    // that do not throw each send a message of their own (`{}`) before it,
+    // and the handler keeps the last one it was given. Until 6 December 2026
+    // the wait was for `workerSeen !== ''`, which the first of those three
+    // answers: when the page's loop turned between it and the reply,
+    // `workerSeen[0]` was read off a `{}`. On 5 December that failed `main`'s
+    // own run at f107184 in the sanitizer build (run 47552239347, the first
+    // assertion below), on a tree that had passed the same job forty minutes
+    // before.
+    const bool replied = wait_for(js, "Array.isArray(workerSeen)");
+    if (!replied) std::cerr << "worker seen: " << js.eval("JSON.stringify(workerSeen)").to_string() << "\n";
     assert(replied);
+    assert(js.eval("workerSeen.length").to_number() == 5);
     assert(js.eval("workerSeen[0]").to_string() == "no throw");
     assert(js.eval("workerSeen[1]").to_string() == "no throw");
     assert(js.eval("workerSeen[2]").to_string() == "no throw transferred=true");

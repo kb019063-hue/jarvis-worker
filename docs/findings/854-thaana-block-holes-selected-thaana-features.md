@@ -1,0 +1,20 @@
+# Finding 854: fourteen unassigned values select Thaana-only features
+
+Pristine main `41c47d1c7` labels all U+0780..07BF strong Thaana. Unicode 17
+Script=Thaana contains only U+0780..07B1 (**50** scalars). U+07B2..07BF
+(**14** values) are unassigned and must not force a Thaana OpenType plan
+between Latin or unlike strong neighbors.
+
+Phase 854 changes only the Thaana predicate, preserving actual Thaana and
+contextual Common/Inherited behavior. Independently versioned Node/fontTools
+inventories and explicit HarfBuzz runs define **134** contracts, including
+all positives, each negative in four contexts and named/installed matching
+controls. Exact native visual-RTL glyph/advance/offset/font/UTF-8 rows are
+checked. CLI known-ink expectations additionally apply independent Python
+and Rust bidi oracles to visual cluster order, without reading engine
+answers. Baseline/green and broader gates are pending.
+
+Reproduction, oracle limits and measurements:
+[Phase 854](../phases/854-thaana-script-identity.md).
+General ScriptExtensions, bidi coverage, wider fallback/shaping and
+reference-browser parity remain separate work.

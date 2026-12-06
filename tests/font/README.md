@@ -702,6 +702,6 @@ python3 tests/font/833-measure-lao-script-cost.py --before build/833-cli-before 
 The configured host invokes unmodified `src/main.cpp`; independent
 fontTools/HarfBuzz expectations predict PNG ink/area. Pristine **168/303 →
 303/303**, native baseline check **4239** at U+0E80; repaired **11000 normal
-checks** pass. Further gates are pending. General ScriptExtensions, wider
++ 11000 canonical ASan/UBSan checks**, no report, pass. Further gates are pending. General ScriptExtensions, wider
 matching, shaping completeness and reference-browser parity remain open.
 See [Phase 833](../../docs/phases/833-lao-script-identity.md).

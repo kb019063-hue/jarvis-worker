@@ -65,12 +65,14 @@ Pristine main `471467b7c` configured CLI is **168/303**: exactly **135**
 Latin/mixed negative contexts fail. All 83 actual Lao witnesses, 34 Lao-mark
 matching contracts, 45 same-Lao negative contexts and six controls pass.
 Native baseline aborts at check **4239**, U+0E80. Production `6c8b5b4a1`
-passes **11000 normal checks** and CLI **303/303**, retaining existing Lao
+passes **11000 normal + 11000 canonical ASan/UBSan checks**, no report,
+and CLI **303/303**, retaining existing Lao
 SARA AM preprocessing and mark handling. A fixture-adaptation typo in a
 supplementary-selector control was corrected to actual U+E0100; both native
 and CLI baselines were rerun with corrected fixtures before recording these
-results. Canonical own sanitizer, broad gates, strict pixels, earlier font
-CLI controls and costs are pending; draft retained.
+results. Canonical sanitizer ran after push on documentation head
+`82b53107e`. Broad gates, strict pixels, earlier font CLI controls and costs
+are pending; draft retained.
 
 ## Still open
 

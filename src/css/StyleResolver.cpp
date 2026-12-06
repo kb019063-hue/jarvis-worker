@@ -4092,7 +4092,27 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     for (char& c : val_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
     if (prop == "display") {
-        if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
+        // CSS Display 3 §2: the two-keyword form names the same box its legacy
+        // one-keyword equivalent does, so `inline flex` is `inline-flex`.
+        static const std::unordered_map<std::string, const char*> s_pair = {
+            {"block flow", "block"}, {"inline flow", "inline"},
+            {"block flow-root", "flow-root"}, {"inline flow-root", "inline-block"},
+            {"block flex", "flex"}, {"inline flex", "inline-flex"},
+            {"block grid", "grid"}, {"inline grid", "inline-grid"},
+            {"block table", "table"}, {"inline table", "inline-table"},
+            {"block list-item", "list-item"},
+        };
+        if (const auto pair = s_pair.find(val_lower); pair != s_pair.end()) val_lower = pair->second;
+        // The forms this engine has no enum for. `flow-root` is a block-level
+        // box that establishes a block formatting context: the box is what
+        // layout needs and the context is not modelled here, so it is a block.
+        // Ruby and an inline `list-item` keep their outside keyword, which is
+        // the half the layout acts on.
+        if (val_lower == "flow-root" || val_lower == "block ruby" || val_lower == "block list-item") {
+            style.display = Display::Block;
+        } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
+            style.display = Display::Inline;
+        } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
         else if (val_lower == "inline") style.display = Display::Inline;
         else if (val_lower == "flex" || val_lower == "inline-flex") style.display = Display::Flex;
         else if (val_lower == "grid" || val_lower == "inline-grid") style.display = Display::Grid;

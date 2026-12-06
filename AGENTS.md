@@ -711,8 +711,6 @@ was when the last watch ended.
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
-| ~~**`structuredClone` keeps the type of what it copies since Phase 252**~~ **Done in Phase 828** ([phase](docs/phases/828-structured-clone-transfer-list-takes-a-port.md), [finding](docs/findings/828-a-port-moves-to-the-clone.md)) ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
-| | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
@@ -772,8 +770,6 @@ was when the last watch ended.
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
-| | | | |
-| ~~**An outline is painted since Phase 202**~~ **Done in Phase 834** ([phase](docs/phases/834-the-terminal-splits-a-shaded-border-in-two.md), [finding](docs/findings/834-both-members-of-a-shaded-pair-drew-alike-in-a-terminal.md)) ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
 | | | | |
 | **A terminal corner splits with its horizontal edge, not along the diagonal** ([task](docs/tasks/834-a-terminal-corner-splits-with-its-horizontal-edge.md)) | | | |
 | | | | |

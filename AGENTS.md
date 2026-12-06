@@ -809,8 +809,6 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| ~~**Missing Latin composites use covered canonical parts (Phase 240, finding 244).**~~ **Done in Phase 240**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/240-latin-covered-decomposition.md)) ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
-| | | | |
 | **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
 | | | | |
 | **A malformed iterator in a transfer list is refused, where Node reads no list** ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |

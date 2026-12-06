@@ -1046,6 +1046,9 @@ private:
     EdgeSizes parse_box_edges(std::string_view val, EdgeSizes* percent_out = nullptr) const;
     bool container_queries_match(const std::shared_ptr<Element>& element, const std::vector<MediaQuery>& queries) const;
     float query_container_inline_size(const std::shared_ptr<Element>& element) const;
+    ContainerType fast_container_type(const Element& el) const;
+    float fast_width_px(const Element& el) const;
+    bool get_inline_property(const Element& el, const std::string& prop, std::string& out) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial
     // CSS background is transparent. Normalize it at the same UA origin: an
@@ -1079,6 +1082,7 @@ private:
         std::size_t prefix{0};
     };
     mutable std::unordered_map<const Element*, std::size_t> m_depth_cache;
+    mutable std::unordered_map<const Element*, float> m_container_inline_cache;
     mutable std::unordered_map<const Selector*, std::unordered_map<const Element*, DescPrefixEntry>> m_desc_prefix_cache;
 
     int layer_rank(const std::string& layer_name) const;

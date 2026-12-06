@@ -14,6 +14,7 @@ import uharfbuzz as hb
 from importlib.metadata import version as package_version
 from bidi import algorithm as bidi_algorithm, get_display
 assert package_version('python-bidi')=='0.6.7'
+assert hb.__version__=='0.52.0' and hb.version_string()=='12.1.0'
 
 
 def visual_indices(text, negatives):
@@ -52,12 +53,12 @@ for row in extensions:
     cp=row['cp']
     if ranges and ranges[-1][1]+1==cp:ranges[-1][1]=cp
     else:ranges.append([cp,cp])
-assert len(ranges)==2
+assert ranges==[[0x7c0,0x7fa],[0x7fd,0x7ff]]
 # Exhaust the old NKo block spans independently of the production predicate.
 negative=[]
 for cp in range(0x7c0,0x800):
     if script(cp)!='Nkoo':negative.append(cp)
-assert len(negative)==2
+assert negative==[0x7fb,0x7fc]
 assert sum(script(cp)=='Zyyy' for cp in negative)==0
 assert all(script(cp) in ('Zyyy','Zzzz') for cp in negative)
 node_negative=subprocess.run(['node','-e',r'''const rows=[];for(const [lo,hi] of [[0x7c0,0x7ff]])for(let cp=lo;cp<=hi;cp++){const ch=String.fromCodePoint(cp);if(!/\p{Script=Nko}/u.test(ch))rows.push(cp);}console.log(JSON.stringify(rows));'''],text=True,capture_output=True,check=True)
@@ -115,6 +116,7 @@ contracts += [('ordinary','XXX','base','base,whole',[],False),
               ('coptic-inherited','\u03e2\u0301X','features','features',[],False),
               ('named-inherited','\u07ca\u0301X','whole','base,whole',[],False),
               ('installed-inherited','\u07ca\u0301X','whole','base,trap',['whole'],False)]
+assert len(contracts)==96
 for name,text,label,families,paths,active in contracts:
     offsets=[];off=0
     for ch in text:offsets.append(off);off+=len(ch.encode())

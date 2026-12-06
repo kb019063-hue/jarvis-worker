@@ -480,6 +480,9 @@ struct TypedArrayRealm {
     JsObject* dataview_proto{nullptr};
     JsObject* typed_array_proto{nullptr};
     JsObject* protos[kElementTypeCount]{};
+    // The intrinsic constructor of each element type: the default that
+    // SpeciesConstructor falls back to in TypedArraySpeciesCreate (§23.2.4.1).
+    JsObject* ctor_cells[kElementTypeCount]{};
     JsObject* typed_array_ctor_cell{nullptr};  // %TypedArray%'s function cell
 };
 
@@ -1278,6 +1281,19 @@ void typed_array_set_index(TypedArrayData& target, std::size_t index, const JsVa
                   target.type, number);
 }
 
+/// §23.2.4.1 TypedArraySpeciesCreate(exemplar, « length »): the constructor is
+/// the exemplar's SpeciesConstructor, whose default is the intrinsic of the
+/// exemplar's element type; the result is then made as TypedArrayCreate does,
+/// with the same three checks as `from`. A subclass with its own @@species, or
+/// one whose @@species is a different typed-array constructor, gets its own
+/// result here, which is what `map`, `filter` and the rest of the standard say.
+CreatedTypedArray typed_array_species_create(const JsValue& exemplar, const TypedArrayData& data,
+                                             std::size_t length, const char* what) {
+    const JsValue default_ctor = JsValue::make_object(realm().ctor_cells[static_cast<int>(data.type)]);
+    const JsValue ctor = species_constructor(exemplar, default_ctor);
+    return typed_array_create_from_constructor(ctor, length, what);
+}
+
 /// §23.2.2.1 %TypedArray%.from(source, mapfn, thisArg).
 ///
 ///   1. Let C be the this value.
@@ -1869,21 +1885,25 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         return read_live(*data, static_cast<std::size_t>(index));
     });
 
-    js_define_method(proto, "map", 1, [receiver_proto, copy_like](Args args) {
+    js_define_method(proto, "map", 1, [](Args args) {
         const JsValue self = JsValue::current_this();
         auto data = require_view(self, "TypedArray.prototype.map");
         const std::size_t len = effective_length(*data);
         const JsValue callback = require_callback(args, "TypedArray.prototype.map");
-        std::vector<double> out(len);
+        // §23.2.3.20: the result is made first, with the length, and each mapped
+        // value is Set into it as it is produced -- not collected and copied at
+        // the end -- so a mapper that shrinks the result's buffer is seen.
+        CreatedTypedArray created = typed_array_species_create(self, *data, len, "TypedArray.prototype.map");
         for (std::size_t i = 0; i < len; ++i) {
             const JsValue current = read_live(*data, i);
-            out[i] = js_to_number(js_call(callback, js_arg(args, 1),
-                                          {current, JsValue::make_number(static_cast<double>(i)), self}));
+            const JsValue mapped = js_call(callback, js_arg(args, 1),
+                                           {current, JsValue::make_number(static_cast<double>(i)), self});
+            typed_array_set_index(*created.data, i, mapped);
         }
-        return copy_like(*data, out, receiver_proto(data));
+        return created.object;
     });
 
-    js_define_method(proto, "filter", 1, [receiver_proto, copy_like](Args args) {
+    js_define_method(proto, "filter", 1, [](Args args) {
         const JsValue self = JsValue::current_this();
         auto data = require_view(self, "TypedArray.prototype.filter");
         const std::size_t len = effective_length(*data);
@@ -1895,7 +1915,13 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
                                              {current, JsValue::make_number(static_cast<double>(i)), self});
             if (decision.is_truthy()) kept.push_back(js_to_number(current));
         }
-        return copy_like(*data, kept, receiver_proto(data));
+        // §23.2.3.11: the result is made after the callbacks, with the count of
+        // the kept values, and only then are they Set into it.
+        CreatedTypedArray created = typed_array_species_create(self, *data, kept.size(),
+                                                               "TypedArray.prototype.filter");
+        for (std::size_t i = 0; i < kept.size(); ++i)
+            typed_array_set_index(*created.data, i, JsValue::make_number(kept[i]));
+        return created.object;
     });
 
     js_define_method(proto, "forEach", 1, [](Args args) {
@@ -2392,6 +2418,7 @@ void install_one(JsEnvironment& global, ElementType type) {
         if (JsObject* cell = constructor.function_cell())
             cell->prototype = realm().typed_array_ctor_cell;
     }
+    realm().ctor_cells[index] = constructor.as_prototype();
     // `@@typedarray-kind` is how a subclass's `new.target` finds its element
     // type: `class L extends Int16Array {}` makes an Int16Array view.
     constructor.define_property("@@typedarray-kind", JsValue::make_number(index), 0);
@@ -2538,6 +2565,16 @@ bool typed_array_iteration_length(const JsValue& value, std::size_t& length) {
         js_throw_type_error("TypedArray iterator: the underlying buffer was detached or resized out of bounds");
     length = effective_length(*view);
     return true;
+}
+
+bool typed_array_has_elements(const JsValue& value) {
+    auto view = view_of(value);
+    if (!view || is_out_of_bounds(*view)) return false;
+    // An immutable buffer's elements are already non-writable and non-configurable,
+    // so SetIntegrityLevel's redefinition of them is the identical one and changes
+    // nothing (Phase 482 freezes such a view on purpose).
+    if (view->buffer->immutable) return false;
+    return effective_length(*view) > 0;
 }
 
 bool view_is_typed_array(const JsValue& value) {

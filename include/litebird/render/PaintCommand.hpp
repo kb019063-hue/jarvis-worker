@@ -152,7 +152,20 @@ struct PushOpacityCommand {
 
 struct PopOpacityCommand {};
 
-using PaintCommand = std::variant<DrawCanvasCommand, DrawBackdropCommand, DrawRectCommand, DrawShadowCommand, DrawWaveCommand, DrawBorderCommand, DrawTextCommand, DrawImageCommand, PushTransformCommand, PopTransformCommand, PushClipCommand, PopClipCommand, PushOpacityCommand, PopOpacityCommand>;
+/// Begins a `background-clip: text` group (CSS Backgrounds 4 §2.2): the
+/// commands until the matching pop paint into an isolated layer, which is
+/// composited only through the alpha of `runs` — the glyphs of the element
+/// and its in-flow descendants, rasterized exactly the way DrawTextCommand
+/// draws them. The terminal renderer ignores the pair and paints the group's
+/// commands as they are: a cell grid has no glyph mask, so the padding box
+/// stays the fallback there.
+struct PushTextClipCommand {
+    std::vector<DrawTextCommand> runs;
+};
+
+struct PopTextClipCommand {};
+
+using PaintCommand = std::variant<DrawCanvasCommand, DrawBackdropCommand, DrawRectCommand, DrawShadowCommand, DrawWaveCommand, DrawBorderCommand, DrawTextCommand, DrawImageCommand, PushTransformCommand, PopTransformCommand, PushClipCommand, PopClipCommand, PushOpacityCommand, PopOpacityCommand, PushTextClipCommand, PopTextClipCommand>;
 
 class DisplayList {
 public:

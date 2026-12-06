@@ -2938,7 +2938,8 @@ def check_landed(number: int, wait: int) -> int:
         back = sent_back(comments, number)
         if back and pr["headRefOid"].startswith(back[0]):
             print(f"#{number} is yours again. The landing session wrote:\n\n{back[1]}\n\n"
-                  "Change it, push, and let CI pass on the new head commit: it is taken again then.")
+                  f"Change it, push, make it ready again if that line made it a draft (`gh pr ready {number}`), "
+                  "and let CI pass on the new head commit: it is taken again then.")
             return 1
         watch = watch_state(comments, now_utc())
         if not watch.on:

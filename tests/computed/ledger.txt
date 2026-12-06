@@ -4,12 +4,8 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-computed-write` writes it from a run,
 # and a person reads what it wrote.
-# 200 cases, 2646 graded answers, 36 excluded, 67 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 2646 graded answers, 36 excluded, 47 disagreements, 0 unanswered, 0 refusals
 #
-case-0006 :: q3-e:color
-case-0006 :: q3-e:display
-case-0012 :: q3-e:color
-case-0012 :: q3-e:display
 case-0019 :: q5-e:margin-top
 case-0021 :: q7-e:margin-top
 case-0023 :: q1-e:transition-duration
@@ -25,34 +21,20 @@ case-0046 :: q0-e:transition-property
 case-0053 :: q1-e:transition-duration
 case-0053 :: q1-e:transition-property
 case-0053 :: q3-e:background-repeat
-case-0060 :: q6-e:color
-case-0060 :: q6-e:display
-case-0060 :: q6-e:margin-top
 case-0076 :: q8-e:margin-top
 case-0080 :: q2-e:perspective
 case-0082 :: q3-e:align-items
 case-0082 :: q3-e:justify-items
 case-0091 :: q1-e:margin-top
-case-0100 :: q1-e:color
-case-0100 :: q1-e:display
-case-0100 :: q1-e:margin-top
 case-0107 :: q4-e:background-repeat
 case-0110 :: q1-e:transition-duration
 case-0110 :: q1-e:transition-property
-case-0110 :: q2-e:color
-case-0110 :: q2-e:display
-case-0110 :: q2-e:margin-top
-case-0110 :: q3-e:color
-case-0110 :: q3-e:display
-case-0110 :: q3-e:margin-top
 case-0113 :: q4-e:perspective
 case-0115 :: q8-e:margin-top
 case-0119 :: q2-e:background-repeat
 case-0124 :: q1-e:margin-top
 case-0125 :: q2-e:background-repeat
 case-0127 :: q9-e:margin-top
-case-0129 :: q3-e:color
-case-0129 :: q3-e:display
 case-0130 :: q8-e:background-repeat
 case-0133 :: q3-e:transition
 case-0133 :: q3-e:transition-duration
@@ -71,5 +53,3 @@ case-0163 :: q3-e:transition-property
 case-0165 :: q4-e:margin-top
 case-0168 :: q2-e:margin-top
 case-0191 :: q0-e:background-repeat
-case-0199 :: q2-e:color
-case-0199 :: q2-e:display

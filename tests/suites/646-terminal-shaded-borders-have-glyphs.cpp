@@ -55,36 +55,42 @@ TEST(the_terminal_draws_shaded_borders_with_their_own_glyphs) {
     const std::string shade = "\xE2\x96\x84";      // ▄ (the two-tone half block, Phase 834)
     const std::string heavy_h = "\xE2\x94\x81";    // ━
     const std::string heavy_v = "\xE2\x94\x83";    // ┃
+    // Phase 850: the corners split along the diagonal, so a shaded top edge
+    // runs interior triangle -- half blocks -- interior triangle, and the
+    // mixed `inset`/`outset` corners take the triangle of their horizontal
+    // half. The bytes are in the assertions below.
 
-    // 1. `groove` is the half block on every cell of its top edge.
+    // 1. `groove`'s top edge: the interior triangle at the left corner, the
+    //    half block along the run, the interior triangle at the right corner.
     {
         const std::string text = render(BorderStyle::Groove);
-        assert(row(text, 0).rfind(repeat(shade, 12), 0) == 0);
+        assert(row(text, 0).rfind("\xE2\x97\xA3" + repeat(shade, 10) + "\xE2\x97\xA2", 0) == 0);
         assert(row(text, 0).find('-') == std::string::npos);
     }
 
-    // 2. `ridge` draws the same half block as `groove` -- the glyph is one
-    //    and the same; the two members of the pair keep apart by tone, which
-    //    is Phase 834's suite to hold.
+    // 2. `ridge` draws the same glyphs as `groove` -- the shapes are one and
+    //    the same; the two members of the pair keep apart by tone, which is
+    //    Phase 834's suite to hold.
     {
-        assert(row(render(BorderStyle::Ridge), 0).rfind(repeat(shade, 12), 0) == 0);
+        assert(row(render(BorderStyle::Ridge), 0).rfind("\xE2\x97\xA3" + repeat(shade, 10) + "\xE2\x97\xA2", 0) == 0);
     }
 
-    // 3. `inset` is the heavy line, corners included, on both rows.
+    // 3. `inset` is the heavy line along its edges: the top-left corner is
+    //    the uniform ┏ (both its halves take the dark tone), the top-right
+    //    and bottom-left corners are mixed and split along the diagonal, and
+    //    the bottom-right is the uniform ┛.
     {
         const std::string text = render(BorderStyle::Inset);
-        assert(row(text, 0).rfind("\xE2\x94\x8F" + repeat(heavy_h, 10) + "\xE2\x94\x93", 0) == 0);  // ┏ ━ ┓
-        assert(row(text, 1).rfind("\xE2\x94\x97" + repeat(heavy_h, 10) + "\xE2\x94\x9B", 0) == 0);  // ┗ ━ ┛
+        assert(row(text, 0).rfind("\xE2\x94\x8F" + repeat(heavy_h, 10) + "\xE2\x97\xA4", 0) == 0);  // ┏ ━ ◤
+        assert(row(text, 1).rfind("\xE2\x97\xA3" + repeat(heavy_h, 10) + "\xE2\x94\x9B", 0) == 0);  // ◢ ━ ┛
         // Its side is the heavy vertical, checked on a taller box below.
     }
 
-    // 4. `outset` draws the same heavy glyphs as `inset`.
+    // 4. `outset` draws the same corner glyphs as `inset` -- only the tones
+    //    differ, which is Phase 850's suite to hold.
     {
-        assert(row(render(BorderStyle::Outset), 0).rfind("\xE2\x94\x8F" + repeat(heavy_h, 10) + "\xE2\x94\x93", 0) == 0);
+        assert(row(render(BorderStyle::Outset), 0).rfind("\xE2\x94\x8F" + repeat(heavy_h, 10) + "\xE2\x97\xA4", 0) == 0);
     }
-
-    // 5. The vertical side of `inset` is the heavy vertical, on a box tall
-    //    enough to have interior rows (6 rows of 16px).
     {
         DrawBorderCommand border;
         border.rect = Rect(0.0f, 0.0f, 96.0f, 96.0f);

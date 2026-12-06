@@ -162,3 +162,107 @@ PYTHONPATH="$PWD/build/python-deps" python3 "$H/native_button_compare.py" "$R/ru
 Build both drivers from their respective trees as in the preceding H3 recipe.
 The seven row windows intentionally overlap neither each other nor the outside;
 they detect regional regressions, not pixel equality inside a row.
+
+## Text-only control (6 December)
+
+The text-only probe removes native buttons entirely. Its six absolutely
+positioned 300×25 blocks paint black or gray text on an opaque `#efefef`
+canvas, with explicit `13.3333px/20px Arial, sans-serif`; three use H3's
+button labels, one a longer alphabet/digit control, one a half-pixel x origin,
+and one a lighter text color. At 800×600 Chromium 131 reports DejaVu Sans for
+the first block through `CSS.getPlatformFontsForNode`; the engine on this
+host has DejaVu Sans as its primary system font. Chromium and the engine
+report the six block boxes at the same coordinates and sizes (10,10 / 10,45 /
+10,80 / 10,115 / 10.5,150 / 10,185; each 300×25). Matching boxes and a font
+family do **not** prove identical font files, baselines, glyph advances, or
+coverage rasterization. These blocks are not a replay of the native button's
+text placement, and this control does not attribute H3's pixels to text.
+
+On engine `471467b7`, exact RGBA differences by row are **629, 279, 313,
+1,429, 619, 627** respectively, with **0 outside the six regions** (3,896
+total). On the first row, non-background ink bounds in Chromium are
+`[11,13,107,27)` and in Litebird `[11,13,107,26)`; this is evidence of a
+text rendering or positioning discrepancy separate from chrome, not a diagnosis
+of which part. Fresh H3 on the same build again has **747 / 4,609 / 747**
+different pixels and six passing interaction observations. The existing seven-row
+chrome probe reports 16 / 260 / 589 / 572 / 570 / 150 / 284, also the prior
+baseline counts, and zero outside. Exact parity remains unmet; equal difference
+counts do not establish byte-identical frames.
+
+Reproduction uses the pinned Chromium and Pillow setup in the earlier recipe:
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/button_text_reference.cjs" "$R/text-reference.png"
+./build/litebird --render-png "$R/text-baseline.png" "$H/button_text_probe.html"
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/test_button_text_compare.py"
+# Replace the second baseline with a candidate to test whether any region worsens.
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/button_text_compare.py" \
+  "$R/text-reference.png" "$R/text-baseline.png" "$R/text-baseline.png"
+# This strict gate correctly fails on this baseline: equality is not achieved.
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/button_text_compare.py" \
+  "$R/text-reference.png" "$R/text-baseline.png" "$R/text-baseline.png" --require-equal
+```
+
+The normal comparison rejects any regional or outside regression but is not a
+full-frame equality test; `--require-equal` requires zero RGBA differences
+anywhere. Negative controls cover alpha, a row worsening hidden by another
+row's improvement, outside pixels and image dimensions. H3 remains the final
+acceptance gate, not this synthetic witness.
+
+## Rejected fractional-size-only raster experiment (6 December)
+
+On baseline `ddf2c690`, `draw_text` shapes and advances at the CSS font size
+but rounds the glyph bitmap size to an integer. A temporary candidate instead
+rasterized TrueType shaped glyphs at the CSS size rounded to 1/64px, keyed the
+cache by that size, and retained integer fallback-bitmap sizing. It left pen
+coordinates and the baseline rounded, retained the 4-subscanline rasterizer,
+and did not change canvas or decoration measurement. It was an experiment,
+not a complete fractional-text implementation, and has **not** been shipped.
+
+With fresh Chromium 131, the existing text-only probe's six exact RGBA row
+counts changed **629/279/313/1429/619/627 → 651/288/312/1441/632/650**;
+five rows worsened, with zero differences outside the regions both times.
+The H3 before/open/after counts changed **747/4609/747 → 741/4617/741**,
+and six interaction observations passed in both. An improved closed frame
+cannot excuse a worse open frame or the separate text-row regressions. These
+counts do not prove which part of glyph placement or antialiasing is at fault.
+
+An independent nine-row size sweep, all `Update details` on `#efefef`, used
+font sizes 12 through 14px in 0.25px increments and a 24px line height.
+Exact differences before → experiment were **725→725, 716→719, 792→745,
+790→757, 751→751, 778→770, 857→823, 856→815, 827→827** respectively.
+The 12.25px row worsened even while other sizes improved. This does **not**
+show that fractional glyph rasterization in general is wrong; this specific
+incomplete candidate is rejected, and integer pen positions, hinting, pixel
+coverage and font choice remain possible independent factors.
+
+Reproduction: use the earlier pinned Chromium setup and two clean builds based
+on `ddf2c690`. `tools/real_pages/holdout-01/rejected_fractional_size.patch`
+records the exact *unvalidated experimental* change, not a production patch;
+apply it with `git apply --unidiff-zero` only to a disposable copy of that
+tree, never to the working engine.
+The regular H3 and text probe commands above compare baseline and candidate.
+For the sweep, make the independent Chromium PNG and render the same fixture
+with each build's holdout driver:
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/fractional_size_reference.cjs" "$R/sizes-reference.png"
+cp "$H/fractional_size_probe.html" "$R/sites/H3/font-sizes.html"
+"$R/driver-before" "$PWD/$R/sites/H3" font-sizes.html "$PWD/$R/sizes-before-" </dev/null
+"$R/driver-after" "$PWD/$R/sites/H3" font-sizes.html "$PWD/$R/sizes-after-" </dev/null
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/test_fractional_size_compare.py"
+# This returns nonzero for the rejected candidate.
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/fractional_size_compare.py" \
+  "$R/sizes-reference.png" "$R/sizes-before-before.png" "$R/sizes-after-before.png"
+```
+
+Compare disjoint half-open regions `[0,y-2,350,y+30)` for `y=10,45,...,290`
+with `fractional_size_compare.py` and the same reference. It rejects a
+regression in any row or outside the rows, even if the total improves;
+`--require-equal` additionally requires full-frame exact RGBA equality. Its
+negative controls include alpha, dimensions, outside pixels and a regression
+hidden by another row’s improvement. The experiment is not a parity claim.

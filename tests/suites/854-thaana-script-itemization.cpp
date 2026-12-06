@@ -2,7 +2,7 @@
 TEST(thaana_uses_script_not_block_membership) {
     std::size_t checks=0;
     auto require=[&](bool ok){++checks;if(!ok)std::cerr<<"Thaana check "<<checks<<" failed\n";assert(ok);};
-    auto equal=[&](float a,float b){require(std::fabs(a-b)<0.01f);};
+    auto equal=[&](float a,float b){if(std::fabs(a-b)>=0.01f)std::cerr<<"equal mismatch "<<a<<" vs "<<b<<"\n";require(std::fabs(a-b)<0.01f);};
     auto read=[](const std::string& path){std::ifstream f(path,std::ios::binary|std::ios::ate);assert(f);auto n=f.tellg();assert(n>0);std::vector<uint8_t>b(static_cast<std::size_t>(n));f.seekg(0);f.read(reinterpret_cast<char*>(b.data()),n);assert(f);return b;};
     auto base=read("tests/font/854-base.ttf"),whole=read("tests/font/854-whole.ttf"),features=read("tests/font/854-features.ttf");
     auto bytes=read("tests/font/854-thaana-script-oracle.json");auto oracle=Json::parse(std::string(bytes.begin(),bytes.end()));
@@ -65,6 +65,17 @@ TEST(thaana_uses_script_not_block_membership) {
     fr.set_fallbacks({});fr.register_webfont("whole",{[&]{return whole;}});require(fr.face_for(0x780,400,fr.family_id_for("base"))!=fr.face_for(0x301,400,fr.family_id_for("whole")));
     auto supplementary=fr.shape_text(utf8(0x780)+utf8(0x1f600)+"X",20,400,"whole",false,true,false);require(supplementary.size()==3);require(supplementary[1].cluster==2&&supplementary[2].cluster==6);
     std::string definitions;const char* hex="0123456789ABCDEF";for(int i=0;i<2;++i){const auto& font=i?whole:base;std::string data="data:font/ttf,";for(auto b:font){data+='%';data+=hex[b>>4];data+=hex[b&15];}definitions+="@font-face{font-family:"+std::string(i?"whole":"base")+";src:url('"+data+"')}";}
-    auto doc=HtmlParser::parse("<style>"+definitions+"</style><div id=x style='font:20px base,whole'>"+unit+"XX</div>");auto resolver=DocumentStyles::build_resolver(*doc,nullptr,400,100);auto root=LayoutTree::build(doc,resolver,400,100);auto el=doc->get_element_by_id("x");require(bool(root)&&bool(el));equal(laid_out_width(root,el->first_child()),80);
+    auto doc=HtmlParser::parse("<style>"+definitions+"</style><div id=x style='font:20px base,whole'>"+unit+"XX</div>");auto resolver=DocumentStyles::build_resolver(*doc,nullptr,400,100);auto root=LayoutTree::build(doc,resolver,400,100);auto el=doc->get_element_by_id("x");require(bool(root)&&bool(el));
+    // Bidi splits the source text into visual fragments; the old LTR helper
+    // looks for one unchanged fragment and cannot measure this paragraph.
+    auto find_box=[&](auto&& self,const std::shared_ptr<LayoutBox>& box)->std::shared_ptr<LayoutBox>{
+        if(!box)return {};if(box->node==el)return box;
+        for(const auto& child:box->children)if(auto found=self(self,child))return found;
+        return {};
+    };
+    auto paragraph=find_box(find_box,root);require(bool(paragraph));
+    require(paragraph->line_boxes.size()==1);float width=0;bool saw_rtl=false;
+    for(const auto& fragment:paragraph->line_boxes[0].fragments){width+=fragment.rect.width;saw_rtl|=fragment.is_rtl_visual;}
+    require(saw_rtl);equal(width,80);
     std::cout<<"Thaana: "<<checks<<" checks, "<<oracle.get_property("extensions").array_elements().size()<<" Unicode17 Thaana scalars + "<<cases.array_elements().size()<<" expected runs passed\n";
 }

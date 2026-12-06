@@ -5,8 +5,8 @@
 // shorthand stored any token it had not classified as a number or length as its
 // basis, and `text-decoration-line` had no grammar rule at all. Both jsdom
 // 31.0.0 and Chromium 158.0.0 refuse these values; each must leave the style
-// map unchanged, while the legal `flex-basis: content` and text-decoration
-// shorthand still work.
+// map unchanged, while the legal `flex-basis: content`, CSS Text Decoration 4
+// error-line keywords, and text-decoration shorthand still work.
 TEST(a_value_the_property_grammar_does_not_take_is_not_stored) {
     TestPage page;
     JsInterpreter& js = page.js;
@@ -36,6 +36,29 @@ TEST(a_value_the_property_grammar_does_not_take_is_not_stored) {
     set("width", "content");
     assert(value("width") == "12px");
     assert(length() == "1");
+
+    // Width/height take intrinsic-size keywords; offsets and margins do not.
+    // In particular, `content` is not accepted by the whole shared property
+    // family merely because flex-basis takes it.
+    for (const char* property : {"height", "margin-top", "top"}) {
+        clear();
+        set(property, "content");
+        assert(value(property).empty());
+        assert(length() == "0");
+    }
+    clear();
+    set("height", "min-content");
+    assert(value("height") == "min-content");
+    assert(length() == "1");
+    clear();
+    set("margin-top", "min-content");
+    assert(value("margin-top").empty());
+    assert(length() == "0");
+    clear();
+    set("top", "fit-content");
+    assert(value("top").empty());
+    assert(length() == "0");
+
     clear();
     set("flex-basis", "content");
     assert(value("flex-basis") == "content");
@@ -64,6 +87,12 @@ TEST(a_value_the_property_grammar_does_not_take_is_not_stored) {
     assert(css_text().empty());
     set("text-decoration-line", "OVERLINE underline");
     assert(value("text-decoration-line") == "overline underline");
+    clear();
+    set("text-decoration-line", "spelling-error");
+    assert(value("text-decoration-line") == "spelling-error");
+    clear();
+    set("text-decoration-line", "grammar-error");
+    assert(value("text-decoration-line") == "grammar-error");
     clear();
     set("text-decoration", "underline dotted red");
     assert(value("text-decoration-line") == "underline");

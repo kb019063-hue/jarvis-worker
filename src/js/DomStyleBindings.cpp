@@ -355,7 +355,8 @@ bool normalize_text_decoration_line(const std::string& text, std::string& out) {
     std::vector<std::string> seen;
     out.clear();
     for (const std::string& component : components) {
-        if (!one_of(component, {"underline", "overline", "line-through", "blink"}) ||
+        if (!one_of(component, {"underline", "overline", "line-through", "blink", "spelling-error",
+                                "grammar-error"}) ||
             std::find(seen.begin(), seen.end(), component) != seen.end()) {
             return false;
         }
@@ -391,16 +392,21 @@ struct PropertyRule {
 const std::unordered_map<std::string, PropertyRule>& property_rules() {
     static const std::unordered_map<std::string, PropertyRule> s_rules = [] {
         std::unordered_map<std::string, PropertyRule> rules;
-        for (const char* name : {"height", "top", "right", "bottom", "left", "margin-top", "margin-right",
-                                 "margin-bottom", "margin-left", "flex-basis"}) {
-            rules[name] = {ValueKind::LengthOrAuto, {"auto", "min-content", "max-content", "fit-content", "content"}};
+        for (const char* name : {"width", "height"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto", "min-content", "max-content", "fit-content"}};
         }
-        // `content` is the special flex-basis keyword, not a width keyword
-        // (CSS Sizing 3 §2 and CSS Flexible Box 1 §7.1).
-        rules["width"] = {ValueKind::LengthOrAuto, {"auto", "min-content", "max-content", "fit-content"}};
+        // Offsets and margins take <length-percentage> or `auto`, not the
+        // intrinsic-size keywords accepted by width, height and flex-basis.
+        for (const char* name : {"top", "right", "bottom", "left", "margin-top", "margin-right",
+                                 "margin-bottom", "margin-left"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
+        }
+        // `content` is the special flex-basis keyword, not a width or height
+        // keyword (CSS Sizing 3 §2 and CSS Flexible Box 1 §7.1).
+        rules["flex-basis"] = {ValueKind::LengthOrAuto,
+                               {"auto", "min-content", "max-content", "fit-content", "content"}};
         // Logical margin longhands take the same length-percentage or `auto`
-        // grammar as the physical margins; unlike width and flex-basis, they
-        // do not take intrinsic-size keywords.
+        // grammar as physical margins; neither takes intrinsic-size keywords.
         for (const char* name : {"margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end"}) {
             rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
         }

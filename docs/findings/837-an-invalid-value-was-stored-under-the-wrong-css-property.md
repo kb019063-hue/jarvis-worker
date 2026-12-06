@@ -11,8 +11,10 @@ its property is not added to the declaration block.
 `normalize_value()` in `src/js/DomStyleBindings.cpp` checks a value against
 `property_rules()`, but these cases bypassed or mis-specified that grammar:
 
-- `width` and `flex-basis` shared a keyword list, so `width: content` was
-  accepted even though `content` is the special flex-basis keyword.
+- `width`, `height`, physical offsets, physical margins and `flex-basis` shared
+  a keyword list. That let `width: content` through even though `content` is the
+  special flex-basis keyword, and also gave offsets and margins intrinsic-size
+  keywords that their grammars do not take.
 - `decompose("flex", …)` inferred a candidate basis from any otherwise
   unclassified token and wrote it to `flex-basis` without validating the
   longhand. Thus `flex: display` became `flex: 1 1 display`.
@@ -26,12 +28,14 @@ operation contributes its value and/or serialization and declaration count.
 
 ## What closed it
 
-Phase 837 gives `width` a separate keyword set, adds a list grammar for
-`text-decoration-line`, and runs a parsed flex basis through the same
-`normalize_value("flex-basis", …)` check as a longhand write. The check happens
-before any shorthand longhands are stored, so refusal does not leave a partial
-map or replace an earlier valid declaration. `flex-basis: content` and the
-`text-decoration` shorthand remain accepted.
+Phase 837 gives width/height their intrinsic-size keyword set, limits offsets
+and margins to `auto` or a length-percentage, and keeps `content` on
+`flex-basis`. It adds a list grammar for `text-decoration-line`, including the
+CSS Text Decoration 4 `spelling-error` and `grammar-error` keywords, and runs a
+parsed flex basis through the same `normalize_value("flex-basis", …)` check as a
+longhand write. The check happens before any shorthand longhands are stored, so
+refusal does not leave a partial map or replace an earlier valid declaration.
+`flex-basis: content` and the `text-decoration` shorthand remain accepted.
 
 The suite
 `tests/suites/837-a-value-the-grammar-does-not-take-is-not-stored.cpp` asserts

@@ -17,11 +17,13 @@ and `length` is 0. Phase 814's differential found 41 answers of this shape, whic
 operations counted three ways (the value, the `cssText` and the count).
 
 **Done in Phase 837** ([phase](../phases/837-a-value-the-property-grammar-does-not-take-is-refused.md),
-[finding](../findings/837-an-invalid-value-was-stored-under-the-wrong-css-property.md)): `width`
-no longer borrows `content` from `flex-basis`, `text-decoration-line` checks its keyword-list
-grammar, and a `flex` shorthand candidate is validated as `flex-basis` before expansion. The
-focused suite and Phase 814 differential close the 41-answer cause; the other three Phase 814
-causes remain in their own task files.
+[finding](../findings/837-an-invalid-value-was-stored-under-the-wrong-css-property.md)): width and
+height have their intrinsic-size keywords, offsets and margins accept only `auto` or a
+length-percentage, `content` is limited to `flex-basis`, and `text-decoration-line` checks its
+line-keyword grammar.
+A `flex` shorthand candidate is validated as `flex-basis` before expansion. The focused suite and
+Phase 814 differential close the 41-answer cause; the other three Phase 814 causes remain in their
+own task files.
 
 ## Files
 

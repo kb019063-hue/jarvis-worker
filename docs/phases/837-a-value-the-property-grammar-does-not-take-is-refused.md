@@ -17,16 +17,18 @@ grammar.
 
 ## What changed
 
-`width` now has its own intrinsic-size keyword list, which leaves `content` on
-`flex-basis` and refuses it for `width`. `text-decoration-line` has a rule for
-`none` or a space-separated set of distinct line keywords (`underline`,
-`overline`, `line-through`, and `blink`); it refuses tokens such as `dotted` or
-`red`, duplicates, and `none` combined with another line. The `flex`
-shorthand's candidate basis now passes through `normalize_value("flex-basis", …)`
-before any longhand is stored, so shorthand and longhand writes share the same
-refusal. A refused write leaves both an empty map and any pre-existing valid
-entries unchanged; `flex-basis: content` and the valid `text-decoration`
-shorthand still work.
+`width` and `height` now have their own intrinsic-size keyword lists. Insets and
+margins take only `auto` or a length-percentage; `content` remains on
+`flex-basis`, the property whose grammar accepts it. `text-decoration-line` has
+a rule for `none` or a space-separated sequence of distinct line keywords:
+`underline`, `overline`, `line-through`, `blink`, `spelling-error`, and
+`grammar-error` (CSS Text Decoration 4). It refuses tokens such as `dotted` or
+`red`, duplicates, and `none` combined with another line. The `flex` shorthand's
+candidate basis now passes through `normalize_value("flex-basis", …)` before any
+longhand is stored, so shorthand and longhand writes share the same refusal. A
+refused write leaves both an empty map and any pre-existing valid entries
+unchanged; `flex-basis: content` and the valid `text-decoration` shorthand
+still work.
 
 The focused regression suite is
 `tests/suites/837-a-value-the-grammar-does-not-take-is-not-stored.cpp`.

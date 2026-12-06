@@ -88,6 +88,11 @@ SHEETS = [
     # -- a comment between the rules, and whitespace that a sheet keeps
     {"group": "text", "text": "/* x */ p { color: red }", "rules": 1},
     {"group": "text", "text": "p { color: red; } div{color:blue;}", "rules": 2},
+    # -- a sheet with a `media` attribute (Phase 857): the sheet exists whatever
+    #    the query answers, and its MediaList starts as the attribute's text
+    {"group": "media-sheet", "text": "p { color: red }", "rules": 1, "attr": "print"},
+    {"group": "media-sheet", "text": "em { margin: 2px }", "rules": 1, "attr": "screen"},
+    {"group": "media-sheet", "text": "div { }", "rules": 1, "attr": "print"},
 ]
 
 # What a case does to its sheet. `code` runs in order with `sheet` already bound;
@@ -124,6 +129,25 @@ WRITES = [
     {"group": "delete", "name": "delete-last",
      "try": "took = sheet.deleteRule(len() - 1);",
      "probes": [("w:return", "String(took)"), ("w:length", "len()"), ("w:at0", "txt(0)")]},
+    {"group": "media", "name": "media-set-print",
+     "try": "sheet.media.mediaText = 'print';",
+     "probes": [("m:after", "sheet.media ? sheet.media.mediaText : 'none'"),
+                ("m:len", "sheet.media ? String(sheet.media.length) : 'none'"),
+                ("m:attr", "document.querySelector('style') ?"
+                 " document.querySelector('style').getAttribute('media') : 'no-el'"),
+                ("m:pcolor", "getComputedStyle(document.getElementById('p')).color")]},
+    {"group": "media", "name": "media-append-screen",
+     "try": "sheet.media.appendMedium('screen');",
+     "probes": [("m:after", "sheet.media ? sheet.media.mediaText : 'none'"),
+                ("m:len", "sheet.media ? String(sheet.media.length) : 'none'"),
+                ("m:attr", "document.querySelector('style') ?"
+                 " document.querySelector('style').getAttribute('media') : 'no-el'")]},
+    {"group": "media", "name": "media-delete-print",
+     "try": "sheet.media.deleteMedium('print');",
+     "probes": [("m:after", "sheet.media ? sheet.media.mediaText : 'none'"),
+                ("m:len", "sheet.media ? String(sheet.media.length) : 'none'"),
+                ("m:attr", "document.querySelector('style') ?"
+                 " document.querySelector('style').getAttribute('media') : 'no-el'")]},
     {"group": "read-after-write", "name": "insert-then-read-rule",
      "try": "took = sheet.insertRule('em { margin: 2px }', 0);",
      "probes": [("w:parent", "at(0) ? String(at(0).parentStyleSheet === sheet) : 'none'"),
@@ -155,6 +179,21 @@ READS = [
     ("sheets:media",
      "document.styleSheets[0].media ? document.styleSheets[0].media.mediaText"
      " : 'none'"),
+    ("sheets:mediaType", "document.styleSheets[0].media ?"
+     " typeof document.styleSheets[0].media : 'none'"),
+    ("sheets:mediaLen", "document.styleSheets[0].media ?"
+     " String(document.styleSheets[0].media.length) : 'none'"),
+    ("sheets:mediaItem0", "document.styleSheets[0].media &&"
+     " document.styleSheets[0].media.item(0) !== null ?"
+     " document.styleSheets[0].media.item(0) : 'none'"),
+    ("sheets:mediaStr", "document.styleSheets[0].media ?"
+     " String(document.styleSheets[0].media) : 'none'"),
+    ("sheets:mediaIdx", "document.styleSheets[0].media ?"
+     " String(document.styleSheets[0].media['print']) : 'none'"),
+    ("own:mediaText", "(function () { var own = new CSSStyleSheet();"
+     " return own.media ? own.media.mediaText : 'none'; })()"),
+    ("own:len", "(function () { var own = new CSSStyleSheet({media: 'print'});"
+     " return own.media ? String(own.media.length) : 'none'; })()"),
     ("rules:length", "sheet.cssRules.length"),
 ]
 
@@ -242,8 +281,10 @@ def make_case(seed: int, index: int) -> dict:
         decl[f"{element}:{suffix}"] = "the canary"
     lines.extend(CANARY_CODE)
 
+    attr = sheet.get("attr", "")
+    open_tag = f"<style media=\"{attr}\">{sheet['text']}</style>" if attr else f"<style>{sheet['text']}</style>"
     html = ("<!DOCTYPE html><html><head><title>rule list case</title>"
-            f"<style>{sheet['text']}</style></head><body>"
+            + open_tag + "</head><body>"
             "<p id=\"p\">a</p><div id=\"d\">b</div><span>c</span><em>d</em>"
             + CANARY_HTML + "</body></html>")
 
@@ -254,11 +295,14 @@ def make_case(seed: int, index: int) -> dict:
     others = [other for other in SHEETS
               if other["rules"] == sheet["rules"]
               and tuple(other.get("media", ())) == tuple(sheet.get("media", ()))
+              and other.get("attr", "") == sheet.get("attr", "")
               and other["text"] != sheet["text"]]
     perturb = None
     if others:
-        old = f"<style>{sheet['text']}</style>"
-        new = f"<style>{rng.choice(others)['text']}</style>"
+        old = open_tag
+        chosen = rng.choice(others)
+        new = (f"<style media=\"{chosen['attr']}\">{chosen['text']}</style>"
+               if chosen.get("attr") else f"<style>{chosen['text']}</style>")
         if html.count(old) == 1:
             perturb = {"field": "html", "old": old, "new": new,
                        "asks": [[element, key] for element, key in asks

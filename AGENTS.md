@@ -709,6 +709,8 @@ was when the last watch ended.
 | | | | |
 | **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
 | | | | |
+| **`all: revert` and `all: unset` leave an earlier `font-size`, `color` or `background-color` of the same rule drawn** ([task](docs/tasks/861-all-revert-and-all-unset-leave-an-earlier-declaration-drawn.md)) | | | |
+| | | | |
 | **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |

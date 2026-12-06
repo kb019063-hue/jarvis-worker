@@ -867,4 +867,4 @@ was when the last watch ended.
 | | | | |
 | ~~**A malformed iterator in a transfer list is refused, where Node reads no list**~~ **Done in Phase 851** ([phase](docs/phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md), [finding](docs/findings/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)) ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
 | | | | |
-| **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |
+| ~~**`Reflect` has an own `Symbol.toStringTag` of `Reflect`**~~ **Done in Phase 855** ([phase](docs/phases/855-a-namespace-names-itself.md), [finding](docs/findings/855-three-namespaces-and-the-third-one-unnamed.md)) ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)); the row was left open, #869 measured it done on `main` and struck it through | | | |

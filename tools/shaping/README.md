@@ -892,6 +892,7 @@ make -j2 asan-suite SUITE=tests/suites/863-nko-script-itemization.cpp
 python3 tests/font/863-measure-nko-script-cost.py --before build/863-cli-before --reps 31
 ```
 
-Generator passes; baseline/red/green, sanitizer, broad gates and cost results
-are pending. General ScriptExtensions, joining/shaping, bidi/browser parity,
+Generator passes and regenerates byte-identically. On `6244d3b`, CLI
+**90/96 → 96/96** and **3540 native checks** pass. Sanitizer, broad gates and
+cost results are pending. General ScriptExtensions, joining/shaping, bidi/browser parity,
 matching and discovery remain open. No speedup claim.

@@ -51,7 +51,18 @@ python3 tests/font/863-measure-nko-script-cost.py --before build/863-cli-before 
 
 ## Verification status
 
-The independent generator passes: **62** Unicode 17 characters and **96**
-explicit expected contracts. Baseline native/CLI, repaired checks, sanitizer,
-full gates, earlier controls and isolated costs are pending. The pull request
-remains draft/WIP. No performance or memory-saving claim.
+Measured on production `6244d3b`, against pristine main `e145cf231`:
+
+- Baseline native suite fails check **2968**, `latin-7FB` (U+07FB).
+- Baseline real CLI **90/96**; exactly six failures: both holes in Latin,
+  N’Ko→Latin and Latin→N’Ko contexts. Both same-N’Ko contexts and all
+  positives/mark matches/ordinary/Inherited controls already pass.
+- Corrected native **3540 checks**, corrected real CLI **96/96** pass.
+  All 62 positives and 20 N’Ko-mark matches are preserved.
+- Font and manifest regeneration is byte-identical (SHA256 checked).
+- Production predicate now covers only U+07C0..07FA and U+07FD..07FF;
+  no other executable code changes.
+
+Canonical own-suite sanitizer, full gates, earlier controls and isolated costs
+are pending. The pull request remains draft/WIP. No performance or
+memory-saving claim.

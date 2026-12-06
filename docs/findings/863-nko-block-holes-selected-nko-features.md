@@ -18,8 +18,11 @@ A N’Ko-only `ccmp` makes a falsely selected plan visible; distinct physical
 font sentinels also witness named and installed base/mark fallback.
 
 Restrict only the N’Ko classifier predicate to the two exact ranges.
-Baseline red/green evidence and full verification are pending; this is not
-finished work yet. See [Phase 863](../phases/863-nko-script-identity.md) for
+Pristine main fails native check **2968** at U+07FB and real CLI **90/96**
+(exactly six Latin/mixed-context failures). On production `6244d3b`, native
+**3540 checks** and real CLI **96/96** pass. All 62 positives, 20 mark
+matches and same-N’Ko contexts are preserved. Full verification is pending;
+this is not finished work yet. See [Phase 863](../phases/863-nko-script-identity.md) for
 commands, dependencies, contracts and current status.
 
 ## Still open

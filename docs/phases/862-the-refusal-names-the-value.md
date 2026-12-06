@@ -51,3 +51,21 @@ This is the wording of a refusal, and the wording is all it is: the set of
 values that can be cloned, and the values that cannot, is exactly what it was.
 A `Proxy` still refuses as a host object because this engine has no `Proxy`
 yet, and that is a different row.
+
+## What the landing session measured, and what it left
+
+The lander held this head against Node v22.22.3 on 37 values and found a
+`WeakMap`, a `WeakSet`, a `Promise`, a `WeakMap` nested in an object, and
+`postMessage(Symbol('pm'))` refused in Node's words. It named three cases that
+still differ, and none of them is this row:
+
+- **A generator object** says `A Generator could not be cloned.` where Node
+  says `[object Generator] could not be cloned.` — a generator has no
+  inspection form here to quote, which is a different row.
+- **A function of more than about a hundred characters** is quoted whole where
+  Node cuts its source with `...<omitted>...`.
+- **`WeakRef`** this engine does not have at all.
+
+A page that clones one of those still gets a refusal that names the kind, which
+is what every refusal did before this phase. They are recorded here so the next
+row starts from the measurement rather than from the text.

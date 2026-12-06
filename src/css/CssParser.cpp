@@ -239,7 +239,7 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     // §3.8): every entry is a keyword of its own, and an empty entry is
     // invalid.
     if (name == "background-clip" || name == "background-origin" ||
-        name == "background-repeat") {
+        name == "background-repeat" || name == "background-attachment") {
         for (const auto item : split_top_level(lower, ',')) {
             if (found->second.count(ascii_lower(css_trim_view(item))) == 0) return false;
         }

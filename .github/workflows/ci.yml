@@ -1724,7 +1724,7 @@ jobs:
         # `document.styleSheets`, `cssRules.length`, every rule's `cssText`,
         # `selectorText`, `style`, `type`, index and parent, then one `insertRule`
         # or `deleteRule` and what it returned, and nine rules a sheet cannot take
-        # and the error each threw: 6,370 graded answers, graded only where jsdom
+        # and the error each threw: 7,718 graded answers, graded only where jsdom
         # and Blink agree. tests/computed/rules-ledger.txt holds what this engine
         # answers differently; it may only fall.
         run: make diff-rules

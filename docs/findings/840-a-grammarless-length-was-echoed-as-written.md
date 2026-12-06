@@ -49,9 +49,10 @@ zeroes of `orphans`, `widows`, `zoom`, `scrollbar-width`, `aspect-ratio` and
 `docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md` — where the
 unit is not the question.
 
-**Where the numbers moved.** `tests/computed/ledger.txt` 83 → 80 (the three
-`perspective` answers); the style-API lane is untouched at 69 and its corpus
-asks none of the five properties. Nothing the two references agree on moved
+**Where the numbers moved.** `tests/computed/ledger.txt` 83 → 80 on this change (the three
+`perspective` answers); after the merge of `main`, whose own landed family fixes had brought the
+ledger to 74, the lane stands at 71 and exact. The style-API lane is untouched at 69 and its
+corpus asks none of the five properties. Nothing the two references agree on moved
 the wrong way: the run is exact, the mutation control reports only what it
 moved, and `opacity: 0`, `z-index: 0` and the other number-typed zeroes read
 `0` still — the control a blanket "zero becomes px" would have broken.

@@ -14,7 +14,9 @@ style lane fell **83 → 80** disagreements (its three `perspective` lines) and 
 style-API lane is untouched at 69; number-typed zeroes (`opacity`, `z-index`) still read `0`,
 which is the control a blanket conversion would have broken;
 `tests/suites/840-a-zero-length-is-read-back-0px.cpp` pins the row's list, the five grammars and
-their refusals against values measured in jsdom 31.0.0 and Chromium 158.0.
+their refusals against values measured in jsdom 31.0.0 and Chromium 158.0. (The lane stood at 80
+disagreements on the change alone — the three `perspective` lines gone — and at 71 once `main`'s
+own landed family fixes, which had brought it to 74, were merged in.)
 
 The row's original text: `perspective: 0` computed `0px` in jsdom 31 and Chromium 158 and `0`
 here, and so did a logical property declared `0` (`margin-block-start`, `padding-inline-start`,

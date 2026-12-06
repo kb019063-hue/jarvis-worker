@@ -47,10 +47,11 @@ answer, and was given its entry in the same block.
 
 **Verification.**
 
-- `tests/computed/ledger.txt`: **83 → 80 disagreements** — the three
-  `perspective` lines deleted and nothing else moved; the lane is exact
-  (`make diff-computed`), its mutation control 173 perturbed / 170 moved /
-  3 "a property it does not read", its self-test 11/11.
+- `tests/computed/ledger.txt`: **83 → 80 disagreements** on this change alone — the three
+  `perspective` lines deleted and nothing else moved. After the merge of `main` (whose own
+  landed family fixes had already brought the ledger to 74) the lane stands at **71** and is
+  exact (`make diff-computed`), its mutation control 173 perturbed / 171 moved /
+  2 "a property it does not read", its self-test 11/11.
 - `make diff-style-api` is untouched: 69 disagreements, ledger exact,
   mutation 200 / 160 / 40, self-test 5/5. The corpus of that lane asks none
   of the five properties.

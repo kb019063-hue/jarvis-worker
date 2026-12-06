@@ -92,21 +92,60 @@ time, own entry wins" removed the ordering question entirely.
   `revert` and `revert-layer` land on the initial value — which `kind_of` had
   already been answering one property at a time.
 
+## 4b. The defect the landing session caught
+
+The first head read back correctly and *drew* wrongly, and this is the part
+worth keeping. `font-size`, `color-scheme` and `color` are applied **before**
+`resolve_style`'s source-order loop, and the loop skips them (`if (prop ==
+"font-size") continue;` and the line above it). The new `all` branch sat in the
+loop and reset all three, so a `color` or `font-size` declared *after* the
+`all` was never applied again:
+
+```html
+#q { all: initial; display: block; color: rgb(0, 128, 0); font-size: 30px }
+```
+
+```
+                      getComputedStyle   drawn
+main                  green 30px         green 30px
+#817 before this fix  green 30px         black 16px
+```
+
+Two resolvers, one element, different answers — the same shape of fault as the
+row itself, one level down. The fix re-applies the declarations written after
+the `all` for those three properties, in their own order.
+
+**The `font` shorthand had the same latent fault** and did not show it: it
+resets `font-size` in the loop where `font-size` is skipped, so any page with
+`font: …` written before a `font-size` was already drawn wrong on `main`. The
+same re-apply went in for it, so this phase fixes that too.
+
+Two smaller disagreements between the two resolvers went with it:
+
+- **`display` had no CSS-wide keywords at all** in `resolve_style`, so an
+  `all: unset` on a `div` read back `inline` and laid out as a block. It does
+  not inherit, so `initial`/`unset`/`revert` are all `inline`.
+- **`all: revert` was dropped** as invalid in `resolve_style` where the
+  read-back path took it.
+
 ## 5. Verification
 
-- **`make diff-computed`: 193 disagreements before, 173 after**, ledger exact,
-  `ok: every graded answer agrees`. The twenty deleted lines were all
-  `all:` questions. No answer moved the wrong way.
+- **`make diff-computed`: 193 disagreements before, 63 after** (173 when this
+  branch was cut; #809 and #818 took the rest out of the same ledger while it
+  waited), ledger exact, `ok: every graded answer agrees`. The twenty lines
+  this phase deleted were all `all:` questions. No answer moved the wrong
+  way.
 - Suite `tests/suites/817-all-resets-the-properties-it-covers.cpp`: the three
   keywords on inherited and non-inherited properties; source order within one
   block, both directions; a shorthand's longhands; `revert`; and `initial`
   against `inherit` on the same parent, which is the pair that catches a fix
-  computing one value for all three. **It fails at its first assertion without
+  computing one value for all three; and the landing session's page, whose
+  read-back answers must stay right. **It fails at its first assertion without
   the fix.**
-- `./build/test_suite`: **812/812** (was 811).
+- `./build/test_suite`: **812/812** when cut, **829/829** on the merged tree.
 - `make conformance`: **1973/1973** on 62 files.
-- `make reftests`: **0 REGRESSION**, and 329 agreeing pairs where the run
-  before this phase had 324 — five pairs the layout half fixed.
+- `make reftests`: **0 REGRESSION** (332 agreeing pairs on the merged tree,
+  where the run before this phase had 324).
 
 ## 6. What is left, and what it is not
 

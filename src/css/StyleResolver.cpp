@@ -4143,7 +4143,19 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     for (char& c : val_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
     if (prop == "display") {
-        if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
+        // The CSS-wide keywords. `display` does not inherit, so `initial`,
+        // `unset`, `revert` and `revert-layer` are all its initial value
+        // `inline`; `inherit` keeps what the copy of the parent's style holds,
+        // which is what the caller wants and what the rest of the cascade
+        // already assumes. Without this an `all: unset` left a `div` laid out
+        // as a block while `getComputedStyle` said `inline` -- the landing
+        // session's second point, and a disagreement between the two
+        // resolvers about the same element.
+        if (val_lower == "initial" || val_lower == "unset" || val_lower == "revert" || val_lower == "revert-layer") {
+            style.display = Display::Inline;
+        } else if (val_lower == "inherit") {
+            // Nothing to do: the inherited copy is already in `style`.
+        } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
         else if (val_lower == "inline") style.display = Display::Inline;
         else if (val_lower == "flex" || val_lower == "inline-flex") style.display = Display::Flex;
         else if (val_lower == "grid" || val_lower == "inline-grid") style.display = Display::Grid;
@@ -6247,6 +6259,55 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // because it has just been settled above. Everything else about a `font`
     // shorthand travels with it, so the shorthand lands where it was written
     // rather than at the front of the block.
+    // The declarations written after `at` in `cascade_order` that name `prop`,
+    // applied in their own order. Used by `all` and by the `font` shorthand,
+    // the two declarations that reset a property the loop below skips: those
+    // are settled above the loop so that `em` lengths elsewhere on the element
+    // resolve against the right size, and something has to put back the ones
+    // written after the reset. A declaration that names `prop` inside another
+    // shorthand is not seen here; `font-size` is the one that matters, and its
+    // two carriers (`font-size` and `font`) are handled.
+    auto reapply_after = [&](const Declaration* at, const char* name) {
+        bool seen = false;
+        for (const auto* declaration : cascade_order) {
+            if (declaration == at) {
+                seen = true;
+                continue;
+            }
+            if (!seen || declaration->property != name) continue;
+            std::string value = declaration->value;
+            if (value.find("var(") != std::string::npos) {
+                value = resolve_var_functions(value, style.custom_properties);
+            }
+            apply_longhand(style, name, value);
+        }
+    };
+    auto reapply_font_size_after = [&](const Declaration* at) {
+        bool seen = false;
+        for (const auto* declaration : cascade_order) {
+            if (declaration == at) {
+                seen = true;
+                continue;
+            }
+            if (!seen) continue;
+            const std::string& name = declaration->property;
+            if (name != "font-size" && name != "font") continue;
+            std::string value = declaration->value;
+            if (value.find("var(") != std::string::npos) {
+                value = resolve_var_functions(value, style.custom_properties);
+            }
+            if (name == "font-size") {
+                apply_longhand(style, "font-size", value);
+                continue;
+            }
+            std::vector<std::pair<std::string, std::string>> longhands;
+            if (expand_shorthand(name, value, longhands)) {
+                for (const auto& [longhand, longhand_value] : longhands) {
+                    if (longhand == "font-size") apply_longhand(style, longhand, longhand_value);
+                }
+            }
+        }
+    };
     for (const auto* declaration : cascade_order) {
         const std::string& prop = declaration->property;
         if (prop.rfind("--", 0) == 0 || prop == "color" || prop == "color-scheme") continue;
@@ -6274,14 +6335,28 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 }
             }
             // An invalid `all` is dropped, like any other invalid declaration.
-            if (keyword != "initial" && keyword != "unset" && keyword != "inherit") continue;
+            if (keyword != "initial" && keyword != "unset" && keyword != "inherit" && keyword != "revert" &&
+                keyword != "revert-layer") {
+                continue;
+            }
             for (const auto& longhand : all_longhands()) {
                 apply_longhand(style, longhand, keyword);
             }
-            // `color` and `font-size` are settled above the block rather than
-            // in it, so `all` has to reach them here or a page that resets
-            // `all` keeps both.
-            if (keyword != "unset") apply_longhand(style, "color", keyword);
+            // `color`, `color-scheme` and `font-size` are settled above this
+            // loop, which then skips them, so an `all` resetting them would
+            // wipe a value nothing would put back. The declarations written
+            // *after* this one are re-applied here, in their own order; the
+            // ones before it have already lost, which is the cascade's rule.
+            //
+            // This is the defect the landing session caught: the page
+            // `#q { all: initial; display: block; color: rgb(0, 128, 0);
+            // font-size: 30px }` read back green 30px and was *drawn* black
+            // 16px, because `getComputedStyle` and the layout box are resolved
+            // by two different cascades and only one of them had the later
+            // declarations back.
+            reapply_after(declaration, "color");
+            reapply_after(declaration, "color-scheme");
+            reapply_font_size_after(declaration);
             continue;
         }
         if (prop == "font") {
@@ -6294,6 +6369,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 for (const auto& [longhand, longhand_value] : longhands) {
                     if (longhand != "font-size") apply_longhand(style, longhand, longhand_value);
                 }
+                // The `font` shorthand carries `font-size` too, and resets it
+                // here as well as every other longhand it names -- so a
+                // `font-size` declared after it has to be re-applied, exactly
+                // as it does after an `all`.
+                reapply_font_size_after(declaration);
                 continue;
             }
         }

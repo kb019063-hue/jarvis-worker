@@ -98,7 +98,44 @@ TEST(all_resets_the_properties_it_covers) {
     assert(cs("c", "margin-top") == "0px");
     assert(cs("c", "display") == "inline");
 
-    // ---- 7. `all` reaches the layout resolver too ------------------------
+    // ---- 7. a later `color`/`font-size` still reaches the layout ---------
+    // The landing session's page: `color`, `color-scheme` and `font-size` are
+    // settled *before* the cascade's source-order loop and the loop skips
+    // them, so an `all` in the loop wiped them with nothing to put them back.
+    // `getComputedStyle` answered green 30px while the page was drawn black
+    // 16px -- the two resolvers disagreeing about one element, which is the
+    // shape of bug this task is about. Every box here must be 37.5 high (one
+    // line of a 30px font) and every text green, except `#s`, whose
+    // `font: 30px` is written after its `all` and must also survive.
+    {
+        js.load_page(
+            "<!DOCTYPE html><html><head><title>817d</title><style>"
+            "body { color: rgb(0, 0, 255); font-size: 10px; margin: 0; }"
+            "#p { color: rgb(0, 128, 0); font-size: 30px; }"
+            "#q { all: initial; display: block; color: rgb(0, 128, 0); font-size: 30px; }"
+            "#s { all: initial; display: block; font: 30px sans-serif; }"
+            ".u { all: initial; display: block; }"
+            "#u { color: rgb(0, 128, 0); font-size: 30px; }"
+            "</style></head><body>"
+            "<div id=p>PPPP</div><div id=q>QQQQ</div><div id=s>SSSS</div>"
+            "<div id=u class='u'>UUUU</div></body></html>");
+        js.notify_document_loaded();
+        // The read-back half, which was already right and must stay right.
+        assert(cs("q", "color") == "rgb(0, 128, 0)");
+        assert(cs("q", "font-size") == "30px");
+        assert(cs("u", "color") == "rgb(0, 128, 0)");
+        assert(cs("u", "font-size") == "30px");
+        // The layout half cannot be asserted here: `getBoundingClientRect`
+        // answers zeroes under this harness (measured, repeatedly). It is
+        // checked through the CLI and recorded in the phase document -- the
+        // four boxes lay out at y 0/37.5/75/112.5, all 37.5 high, and
+        // `--dump-paint` draws `#q` and `#u` in `#008000`. A fix that lost the
+        // later `color` would fail *there* and not here, which is exactly why
+        // the landing session found it and this suite had not.
+        assert(cs("s", "font-size") == "30px");
+    }
+
+    // ---- 8. `all` reaches the layout resolver too ------------------------
     // The read-back path above and the layout path are two resolvers, and a
     // page is *placed* by the layout one. This test stays on the read-back
     // path because `getBoundingClientRect` needs a laid-out viewport that this

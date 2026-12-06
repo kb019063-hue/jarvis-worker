@@ -130,9 +130,9 @@ Two smaller disagreements between the two resolvers went with it:
 
 ## 5. Verification
 
-- **`make diff-computed`: 193 disagreements before, 63 after** (173 when this
+- **`make diff-computed`: 193 disagreements before, 54 after** (173 when this
   branch was cut; #809 and #818 took the rest out of the same ledger while it
-  waited), ledger exact, `ok: every graded answer agrees`. The twenty lines
+  waited, and this phase's re-apply took the last twenty), ledger exact, `ok: every graded answer agrees`. The twenty lines
   this phase deleted were all `all:` questions. No answer moved the wrong
   way.
 - Suite `tests/suites/817-all-resets-the-properties-it-covers.cpp`: the three
@@ -142,9 +142,9 @@ Two smaller disagreements between the two resolvers went with it:
   computing one value for all three; and the landing session's page, whose
   read-back answers must stay right. **It fails at its first assertion without
   the fix.**
-- `./build/test_suite`: **812/812** when cut, **829/829** on the merged tree.
+- `./build/test_suite`: **812/812** when cut, **834/834** on the merged tree.
 - `make conformance`: **1973/1973** on 62 files.
-- `make reftests`: **0 REGRESSION** (332 agreeing pairs on the merged tree,
+- `make reftests`: **0 REGRESSION** (333 agreeing pairs on the merged tree,
   where the run before this phase had 324).
 
 ## 6. What is left, and what it is not

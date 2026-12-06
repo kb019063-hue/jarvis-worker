@@ -5146,6 +5146,34 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     return is_length ? px_text(px) : value;
 }
 
+// CSS Display 3 §2.7: a computed `display` is the *pair* of keywords, and a
+// pair that has a legacy name is serialised as that one name. Both references
+// of the computed-style differential answer this table, from a declaration
+// written either way: `inline flex` and `inline-flex` compute to the same
+// thing and are read back as the same text. `block ruby` and
+// `inline list-item` have no legacy name and stay two keywords.
+std::string display_serialisation(const std::string& value) {
+    const std::string lower = ascii_lower(trim(value));
+    static const std::unordered_map<std::string, const char*> s_canonical = {
+        {"block flow", "block"},
+        {"inline flow", "inline"},
+        {"block flow-root", "flow-root"},
+        {"inline flow-root", "inline-block"},
+        {"block flex", "flex"},
+        {"inline flex", "inline-flex"},
+        {"block grid", "grid"},
+        {"inline grid", "inline-grid"},
+        {"block table", "table"},
+        {"inline table", "inline-table"},
+        {"inline ruby", "ruby"},
+        {"block list-item", "list-item"},
+        {"block ruby", "block ruby"},
+        {"inline list-item", "inline list-item"},
+    };
+    const auto found = s_canonical.find(lower);
+    return found == s_canonical.end() ? value : std::string(found->second);
+}
+
 std::string computed_longhand(Realm& realm, const Element& element, const Block& block, const std::string& name,
                               int depth) {
     const bool inherited = is_inherited(name);
@@ -5247,7 +5275,9 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         from = &element;
         from_block = &block;
     }
-    return resolved(realm, element, *from, *from_block, name, value, depth);
+    const std::string computed = resolved(realm, element, *from, *from_block, name, value, depth);
+    if (name == "display") return display_serialisation(computed);
+    return computed;
 }
 
 // The used content-box size, from the layout box the element already has.

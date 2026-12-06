@@ -675,3 +675,35 @@ regressions, seventeen earlier font CLI checks, strict 119-page RGBA
 comparison, fuzzing and isolated costs pass. General ScriptExtensions, wider
 matching, shaping completeness and reference-browser parity remain open.
 See [Phase 825](../../docs/phases/825-thai-script-identity.md).
+
+## Phase 833: Lao identity excludes 45 unassigned block holes
+
+`833-make-lao-script-fixtures.py` independently exhausts all **83** Unicode
+17 Lao scalars and **45** unassigned values in the old block span. Node and
+fontTools 4.61.1 must agree over the entire scalar space; Scripts-17.0.0 is
+asserted. Three deterministic Ahem-derived fonts (public-domain/CC0 source
+attributed above) supply Lao-only `ccmp`, mark/mkmk anchors and physical-face
+sentinels. **303** explicit HarfBuzz contracts include 83 positives, 34
+named/installed Lao-mark matches, each negative in four contexts, four
+ordinary/Inherited controls and two named/installed Inherited-mark matches.
+
+```sh
+python3 -m pip install --target build/833-python-deps fonttools==4.61.1 uharfbuzz==0.52.0
+PYTHONPATH=build/833-python-deps python3 tests/font/833-make-lao-script-fixtures.py
+make suite SUITE=tests/suites/833-lao-script-itemization.cpp
+python3 tests/font/833-build-cli-fixture.py
+python3 tests/font/833-check-lao-script-render.py
+# After pushing, canonical own sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/833-lao-script-itemization.cpp
+# Alone with a preserved pristine-main configured host:
+python3 tests/font/833-measure-lao-script-cost.py --before build/833-cli-before --reps 31
+```
+
+The configured host invokes unmodified `src/main.cpp`; independent
+fontTools/HarfBuzz expectations predict PNG ink/area. Pristine **168/303 →
+303/303**, native baseline check **4239** at U+0E80; repaired **11000 normal
++ 11000 canonical ASan/UBSan checks**, no report, pass. Full 829-suite
+regressions, eighteen earlier font CLI checks, strict 119-page RGBA
+comparison, fuzzing and isolated costs pass. General ScriptExtensions, wider
+matching, shaping completeness and reference-browser parity remain open.
+See [Phase 833](../../docs/phases/833-lao-script-identity.md).

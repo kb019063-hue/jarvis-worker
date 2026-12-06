@@ -3129,10 +3129,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         std::vector<std::string> found_positions;  // one <bg-position> per piece, "" when omitted
         std::vector<std::string> found_sizes;      // one <bg-size> per piece, "" when omitted
         std::vector<std::string> found_repeats;    // one <repeat-style> per piece, "" when omitted
+        std::vector<std::string> found_attachments;  // one attachment keyword per piece, "" when omitted
         bool colour_ok = true;
         bool any_position = false;
         bool any_size = false;
         bool any_repeat = false;
+        bool any_attachment = false;
         std::string found_clip;
         std::vector<std::string> found_boxes;
         const std::vector<std::string> pieces = split_top_level_commas(trim(val));
@@ -3141,6 +3143,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             std::string piece_position;
             std::string piece_size;
             std::string piece_repeat;
+            std::string piece_attachment;
             bool after_slash = false;
             for (const auto& token : split_tokens(pieces[p])) {
                 std::string lower(token);
@@ -3173,10 +3176,11 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                     piece_size += lower;
                     continue;
                 }
-                if (lower == "fixed" || lower == "scroll" || lower == "local" || lower == "auto") {
-                    // Attachment keywords are accepted and carry no paint yet
-                    // (row 52's attachment item); `auto` outside a size slot is
-                    // nothing either.
+                if (lower == "fixed" || lower == "scroll" || lower == "local") {
+                    piece_attachment = lower;
+                    continue;
+                }
+                if (lower == "auto") {
                     continue;
                 }
                 // A piece's position comes before its `/`, its size after
@@ -3262,9 +3266,11 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             found_positions.push_back(piece_position);
             found_sizes.push_back(piece_size);
             found_repeats.push_back(piece_repeat);
+            found_attachments.push_back(piece_attachment);
             any_position = any_position || !piece_position.empty();
             any_size = any_size || !piece_size.empty();
             any_repeat = any_repeat || !piece_repeat.empty();
+            any_attachment = any_attachment || !piece_attachment.empty();
         }
         if (!colour_ok) return false;
         // Every component the shorthand emits must parse as its longhand's
@@ -3286,6 +3292,10 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             if (value.empty()) continue;
             BackgroundRepeat repeat;
             if (!parse_background_repeat(value, repeat)) return false;
+        }
+        for (const std::string& value : found_attachments) {
+            if (value.empty()) continue;
+            if (value != "fixed" && value != "scroll" && value != "local") return false;
         }
         out.emplace_back("background-color", found_color.empty() ? "transparent" : found_color);
         if (found_images.size() == 1) {
@@ -3313,6 +3323,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         if (any_position) emit_layer_list("background-position", found_positions, "0% 0%");
         if (any_size) emit_layer_list("background-size", found_sizes, "auto");
         if (any_repeat) emit_layer_list("background-repeat", found_repeats, "repeat");
+        if (any_attachment) emit_layer_list("background-attachment", found_attachments, "scroll");
         if (!found_boxes.empty()) {
             found_clip = found_boxes.back();
             out.emplace_back("background-origin", found_boxes.front());
@@ -3867,15 +3878,13 @@ std::vector<CounterOp> StyleResolver::parse_counter_ops(const std::string& raw_i
 
 
 const std::vector<std::string>& StyleResolver::all_longhands() {
-    // Every longhand the cascade below can apply, in one place so that a
-    // property added to `apply_longhand` and forgotten here is a visible
-    // omission rather than a silent hole in `all`. `direction` and
-    // `unicode-bidi` are deliberately absent: CSS Cascade 5 §2 excludes them
-    // from `all`, because resetting them would renumber the logical
-    // properties that follow in the same block. Custom properties are not
-    // longhands of `all` either.
+    // Every longhand the cascade can apply, in one place so that a property
+    // added to `apply_longhand` and forgotten here is a visible omission rather
+    // than a silent hole in `all`. `direction` and `unicode-bidi` are
+    // deliberately absent: CSS Cascade 5 §2 excludes them, because resetting
+    // them mid-cascade would renumber every logical property below them.
+    // Custom properties are not longhands of `all` either.
     static const std::vector<std::string> names = {
-        // Box
         "width", "height", "min-width", "min-height", "max-width", "max-height",
         "margin-top", "margin-right", "margin-bottom", "margin-left",
         "padding-top", "padding-right", "padding-bottom", "padding-left",
@@ -3887,7 +3896,6 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "overflow-x", "overflow-y", "box-sizing", "aspect-ratio", "contain",
         "object-fit", "object-position", "isolation", "mix-blend-mode",
         "clip", "clip-path", "z-index", "order",
-        // Background and border
         "background-color", "background-image", "background-repeat",
         "background-position", "background-size", "background-origin",
         "background-clip", "background-attachment",
@@ -3899,7 +3907,6 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "border-collapse", "border-spacing",
         "outline-width", "outline-style", "outline-color", "outline-offset",
         "box-shadow",
-        // Text and font
         "color", "font-family", "font-size", "font-weight", "font-style",
         "font-kerning", "font-variant", "font-stretch", "font-feature-settings",
         "line-height", "letter-spacing", "word-spacing", "text-align",
@@ -3909,7 +3916,6 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "text-indent", "text-overflow", "text-shadow", "text-rendering",
         "text-wrap", "white-space", "word-break", "overflow-wrap", "hyphens",
         "vertical-align", "color-scheme", "quotes",
-        // Flex and grid
         "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",
         "justify-content", "justify-items", "justify-self", "align-content",
         "align-items", "align-self", "row-gap", "column-gap", "gap",
@@ -3917,10 +3923,8 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "grid-auto-columns", "grid-auto-rows", "grid-auto-flow",
         "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end",
         "grid-area", "place-items", "place-content", "place-self",
-        // Table and lists
         "table-layout", "caption-side", "empty-cells",
         "list-style-type", "list-style-position", "list-style-image",
-        // Content and generated
         "content", "counter-reset", "counter-increment", "cursor",
         "pointer-events", "user-select", "resize", "scroll-behavior",
         "transition", "transform", "opacity", "filter", "backdrop-filter",
@@ -4143,18 +4147,40 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     for (char& c : val_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
     if (prop == "display") {
-        // The CSS-wide keywords. `display` does not inherit, so `initial`,
-        // `unset`, `revert` and `revert-layer` are all its initial value
-        // `inline`; `inherit` keeps what the copy of the parent's style holds,
-        // which is what the caller wants and what the rest of the cascade
-        // already assumes. Without this an `all: unset` left a `div` laid out
-        // as a block while `getComputedStyle` said `inline` -- the landing
-        // session's second point, and a disagreement between the two
-        // resolvers about the same element.
+        // The CSS-wide keywords, before everything else. `display` does not
+        // inherit, so `initial`, `unset`, `revert` and `revert-layer` are all
+        // its initial value `inline`; `inherit` keeps what the copy of the
+        // parent's style already holds. Without this an `all: unset` left a
+        // `div` laid out as a block while `getComputedStyle` said `inline` --
+        // the two resolvers disagreeing about one element (finding 817).
         if (val_lower == "initial" || val_lower == "unset" || val_lower == "revert" || val_lower == "revert-layer") {
             style.display = Display::Inline;
         } else if (val_lower == "inherit") {
             // Nothing to do: the inherited copy is already in `style`.
+        }
+        // CSS Display 3 §2: the two-keyword form names the same box its legacy
+        // one-keyword equivalent does, so `inline flex` is `inline-flex`.
+        static const std::unordered_map<std::string, const char*> s_pair = {
+            {"block flow", "block"}, {"inline flow", "inline"},
+            {"block flow-root", "flow-root"}, {"inline flow-root", "inline-block"},
+            {"block flex", "flex"}, {"inline flex", "inline-flex"},
+            {"block grid", "grid"}, {"inline grid", "inline-grid"},
+            {"block table", "table"}, {"inline table", "inline-table"},
+            {"block list-item", "list-item"},
+        };
+        if (const auto pair = s_pair.find(val_lower); pair != s_pair.end()) val_lower = pair->second;
+        // The forms this engine has no enum for. `flow-root` is a block-level
+        // box that establishes a block formatting context: the box is what
+        // layout needs and the context is not modelled here, so it is a block.
+        // Ruby and an inline `list-item` keep their outside keyword, which is
+        // the half the layout acts on.
+        if (val_lower == "initial" || val_lower == "unset" || val_lower == "revert" || val_lower == "revert-layer" ||
+            val_lower == "inherit") {
+            // answered above
+        } else if (val_lower == "flow-root" || val_lower == "block ruby" || val_lower == "block list-item") {
+            style.display = Display::Block;
+        } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
+            style.display = Display::Inline;
         } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
         else if (val_lower == "inline") style.display = Display::Inline;
         else if (val_lower == "flex" || val_lower == "inline-flex") style.display = Display::Flex;
@@ -4498,6 +4524,22 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 else { valid = false; break; }
             }
             if (valid && !layers.empty()) style.background_repeat_layers = std::move(layers);
+        }
+    } else if (prop == "background-attachment") {
+        // One entry per layer (Phase 832); the list repeats across the layer
+        // count, and an entry the grammar refuses drops the whole declaration.
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.background_attachment_layers.assign(1, BackgroundAttachment::Scroll);
+        } else if (val_lower != "inherit") {
+            bool valid = true;
+            std::vector<BackgroundAttachment> layers;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                if (item == "scroll") layers.push_back(BackgroundAttachment::Scroll);
+                else if (item == "fixed") layers.push_back(BackgroundAttachment::Fixed);
+                else if (item == "local") layers.push_back(BackgroundAttachment::Local);
+                else { valid = false; break; }
+            }
+            if (valid && !layers.empty()) style.background_attachment_layers = std::move(layers);
         }
     } else if (prop == "background-origin") {
         // The same list grammar as background-clip, and the same refusal of `inherit`.
@@ -6259,14 +6301,12 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // because it has just been settled above. Everything else about a `font`
     // shorthand travels with it, so the shorthand lands where it was written
     // rather than at the front of the block.
-    // The declarations written after `at` in `cascade_order` that name `prop`,
-    // applied in their own order. Used by `all` and by the `font` shorthand,
-    // the two declarations that reset a property the loop below skips: those
-    // are settled above the loop so that `em` lengths elsewhere on the element
-    // resolve against the right size, and something has to put back the ones
-    // written after the reset. A declaration that names `prop` inside another
-    // shorthand is not seen here; `font-size` is the one that matters, and its
-    // two carriers (`font-size` and `font`) are handled.
+    // The declarations written after `at` that name `name`, applied in their
+    // own order. `color`, `color-scheme` and `font-size` are settled *above*
+    // the loop below, which then skips them, so a declaration in the loop
+    // that resets them -- `all`, and the `font` shorthand for `font-size` --
+    // has to put back the ones written after it. The ones before it have
+    // already lost, which is the cascade's rule (finding 817).
     auto reapply_after = [&](const Declaration* at, const char* name) {
         bool seen = false;
         for (const auto* declaration : cascade_order) {
@@ -6313,16 +6353,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         if (prop.rfind("--", 0) == 0 || prop == "color" || prop == "color-scheme") continue;
         if (prop == "font-size") continue;
         // CSS Cascade 5 §2 `all`: it resets every longhand it covers to the
-        // value it names, and it does so *where it was written*, so a
-        // declaration before it still wins and one after it still loses.
-        // Expanding here rather than in the read-back path keeps a single
-        // rule for all three keywords: `initial` is the initial value,
-        // `unset` is the initial value for a non-inherited property and the
-        // inherited one for an inherited property, and `inherit` reads the
-        // parent whether the property inherits or not. `apply_longhand`
-        // already answers all three keyword by keyword, so a longhand that
-        // is not in `all_longhands()` is a name this engine cannot apply
-        // anyway.
+        // value it names, where it was written -- a declaration before it still
+        // wins and one after it still loses. `apply_longhand` already answers
+        // all four keywords property by property.
         if (prop == "all") {
             std::string value = declaration->value;
             if (value.find("var(") != std::string::npos) {
@@ -6342,18 +6375,6 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             for (const auto& longhand : all_longhands()) {
                 apply_longhand(style, longhand, keyword);
             }
-            // `color`, `color-scheme` and `font-size` are settled above this
-            // loop, which then skips them, so an `all` resetting them would
-            // wipe a value nothing would put back. The declarations written
-            // *after* this one are re-applied here, in their own order; the
-            // ones before it have already lost, which is the cascade's rule.
-            //
-            // This is the defect the landing session caught: the page
-            // `#q { all: initial; display: block; color: rgb(0, 128, 0);
-            // font-size: 30px }` read back green 30px and was *drawn* black
-            // 16px, because `getComputedStyle` and the layout box are resolved
-            // by two different cascades and only one of them had the later
-            // declarations back.
             reapply_after(declaration, "color");
             reapply_after(declaration, "color-scheme");
             reapply_font_size_after(declaration);
@@ -6369,10 +6390,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 for (const auto& [longhand, longhand_value] : longhands) {
                     if (longhand != "font-size") apply_longhand(style, longhand, longhand_value);
                 }
-                // The `font` shorthand carries `font-size` too, and resets it
-                // here as well as every other longhand it names -- so a
-                // `font-size` declared after it has to be re-applied, exactly
-                // as it does after an `all`.
+                // The `font` shorthand resets `font-size` too, and `font-size`
+                // is settled above this loop, so a `font-size` written after
+                // the shorthand is re-applied here -- the same latent fault as
+                // `all`, and it was already drawing such pages at 16px before
+                // this phase (finding 817).
                 reapply_font_size_after(declaration);
                 continue;
             }

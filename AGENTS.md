@@ -643,6 +643,20 @@ was when the last watch ended.
 | | | | |
 | **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
 | | | | |
+| **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
+| | | | |
+| **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
+| | | | |
+| **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
+| | | | |
+| **A function left open at the end of a declaration list is refused** ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
+| | | | |
+| **`!important` loses to a later normal declaration in one block** ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
+| | | | |
+| **An empty custom property is dropped** ([task](docs/tasks/847-an-empty-custom-property-is-dropped.md)) | | | |
+| | | | |
+| **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
+| | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **A value the property's grammar does not take is stored** ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
@@ -663,7 +677,7 @@ was when the last watch ended.
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
-| **`display`'s inline-`*` keywords read `block`** ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
+| ~~**`display`'s inline-`*` keywords read `block`**~~ **Done in Phase 848** ([phase](docs/phases/848-a-computed-display-is-the-pair.md), [finding](docs/findings/848-the-display-that-was-never-stored.md)) ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
 | | | | |
 | **`text-decoration` expands too far** ([task](docs/tasks/806-text-decoration-expands-too-far.md)) | | | |
 | | | | |
@@ -689,7 +703,7 @@ was when the last watch ended.
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
-| **`structuredClone` keeps the type of what it copies since Phase 252** ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
+| ~~**`structuredClone` keeps the type of what it copies since Phase 252**~~ **Done in Phase 828** ([phase](docs/phases/828-structured-clone-transfer-list-takes-a-port.md), [finding](docs/findings/828-a-port-moves-to-the-clone.md)) ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
@@ -751,7 +765,9 @@ was when the last watch ended.
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
-| **An outline is painted since Phase 202** ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
+| ~~**An outline is painted since Phase 202**~~ **Done in Phase 834** ([phase](docs/phases/834-the-terminal-splits-a-shaded-border-in-two.md), [finding](docs/findings/834-both-members-of-a-shaded-pair-drew-alike-in-a-terminal.md)) ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
+| | | | |
+| **A terminal corner splits with its horizontal edge, not along the diagonal** ([task](docs/tasks/834-a-terminal-corner-splits-with-its-horizontal-edge.md)) | | | |
 | | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
@@ -813,3 +829,10 @@ was when the last watch ended.
 | | | | |
 | **A malformed iterator in a transfer list is refused, where Node reads no list** ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
 | | | | |
+| ~~**The defineProperty and defineProperties cases in test262 are diagnosed**~~ **Done in Phase 841** ([phase](docs/phases/841-defineproperty-cases-are-diagnosed.md)) ([task](docs/tasks/841-the-defineproperty-cases-in-test262-are-diagnosed.md)) | | | |
+| | | | |
+| **`Object.freeze` of a typed array with elements throws a TypeError** ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
+| | | | |
+| **`Reflect.apply` refuses a missing argument list** ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
+| | | | |
+| **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |

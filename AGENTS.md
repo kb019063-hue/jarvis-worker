@@ -734,6 +734,8 @@ was when the last watch ended.
 | | | | |
 | **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
 | | | | |
+| **Top-level `await` in a module is a SyntaxError** ([task](docs/tasks/868-top-level-await-in-a-module-is-a-syntax-error.md)) | | | |
+| | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |

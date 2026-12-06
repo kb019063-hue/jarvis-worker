@@ -63,6 +63,9 @@ Measured on production `6244d3b`, against pristine main `e145cf231`:
 - Production predicate now covers only U+07C0..07FA and U+07FD..07FF;
   no other executable code changes.
 
-Canonical own-suite sanitizer, full gates, earlier controls and isolated costs
-are pending. The pull request remains draft/WIP. No performance or
+**Canonical own-suite ASan/UBSan: 3540 checks pass**, no report, on
+production `6244d3b` (documentation/generator head `09c345f`). The exact
+`make -j2 asan-suite SUITE=tests/suites/863-nko-script-itemization.cpp`
+command ran exclusively after the production push. Full gates, earlier
+controls and isolated costs are pending. The pull request remains draft/WIP. No performance or
 memory-saving claim.

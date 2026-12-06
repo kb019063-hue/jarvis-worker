@@ -3580,7 +3580,7 @@ h3 { font-size: 1.17em; margin-top: 1em; margin-bottom: 1em }
 h4 { margin-top: 1.33em; margin-bottom: 1.33em }
 h5 { font-size: 0.83em; margin-top: 1.67em; margin-bottom: 1.67em }
 h6 { font-size: 0.67em; margin-top: 2.33em; margin-bottom: 2.33em }
-body { margin: 8px; color: #222222 }
+body { margin: 8px }
 p, blockquote, figure, pre, listing, xmp, plaintext, dl, ol, ul, menu, dir { margin-top: 1em; margin-bottom: 1em }
 blockquote, figure { margin-left: 40px; margin-right: 40px }
 dd { margin-left: 40px }

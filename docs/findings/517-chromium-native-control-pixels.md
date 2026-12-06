@@ -254,8 +254,15 @@ NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
 cp "$H/fractional_size_probe.html" "$R/sites/H3/font-sizes.html"
 "$R/driver-before" "$PWD/$R/sites/H3" font-sizes.html "$PWD/$R/sizes-before-" </dev/null
 "$R/driver-after" "$PWD/$R/sites/H3" font-sizes.html "$PWD/$R/sizes-after-" </dev/null
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/test_fractional_size_compare.py"
+# This returns nonzero for the rejected candidate.
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/fractional_size_compare.py" \
+  "$R/sizes-reference.png" "$R/sizes-before-before.png" "$R/sizes-after-before.png"
 ```
 
 Compare disjoint half-open regions `[0,y-2,350,y+30)` for `y=10,45,...,290`
-with `pixel_diagnostic.py` and the same reference. Those windows report exact
-RGBA differences, not a tolerance, and the experiment is not a parity claim.
+with `fractional_size_compare.py` and the same reference. It rejects a
+regression in any row or outside the rows, even if the total improves;
+`--require-equal` additionally requires full-frame exact RGBA equality. Its
+negative controls include alpha, dimensions, outside pixels and a regression
+hidden by another row’s improvement. The experiment is not a parity claim.

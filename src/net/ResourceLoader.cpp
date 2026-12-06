@@ -103,6 +103,14 @@ std::string get_test_ca_bundle() {
     return {};
 }
 
+bool crl_check_enabled_for_testing() {
+    // Local security fixtures opt in because the default platform trust store
+    // generally has no CRLs. With the flag set, OpenSSL must find and validate
+    // the leaf's issuer CRL in the configured verification store.
+    const char* value = std::getenv("LITEBIRD_SSL_CRL_CHECK");
+    return value && std::string_view(value) == "1";
+}
+
 // Runtime-loaded OpenSSL 3 / 1.1 client bindings (zero -dev header dependency).
 struct OpenSslApi {
     using SSL_METHOD = void;
@@ -505,8 +513,11 @@ bool configure_tls_session(OpenSslApi::SSL_CTX*& ctx_out,
         api.SSL_set_bio_fn(ssl_out, rbio, wbio);
     }
     constexpr unsigned long kPartialChain = 0x80000UL;
+    constexpr unsigned long kCrlCheckLeaf = 0x4UL; // X509_V_FLAG_CRL_CHECK
+    const unsigned long verify_flags = kPartialChain |
+        (crl_check_enabled_for_testing() ? kCrlCheckLeaf : 0UL);
     auto* verify_param = api.SSL_get0_param_fn(ssl_out);
-    if (!verify_param || api.X509_VERIFY_PARAM_set_flags_fn(verify_param, kPartialChain) != 1) {
+    if (!verify_param || api.X509_VERIFY_PARAM_set_flags_fn(verify_param, verify_flags) != 1) {
         error_out = "Failed to configure TLS certificate verification";
         return false;
     }

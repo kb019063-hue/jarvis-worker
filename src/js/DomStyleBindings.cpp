@@ -4440,6 +4440,33 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     for (const auto& entry : matched) {
         const RawDeclaration& declaration = *entry.declaration;
         if (!is_css_property(declaration.name)) continue;
+        // CSS Cascade 5 §2 `all`. It is not a shorthand -- it covers every
+        // property but `direction` and `unicode-bidi` -- so it is applied
+        // here, in source order among the other declarations, rather than
+        // expanded into a list of longhands: everything the cascade has
+        // stored so far loses to it, and a declaration written after it wins
+        // again. `declared_in` then answers any property it covers with the
+        // keyword, and `kind_of` there makes `initial` the initial value,
+        // `unset` the initial or the inherited one, and `inherit` the
+        // parent's.
+        if (declaration.name == "all") {
+            const std::string keyword = ascii_lower(trim(declaration.value));
+            // `revert` and `revert-layer` are here too: `kind_of` answers them
+            // from the user-agent layer -- the element defaults -- and lands on
+            // the initial value only where that layer says nothing.
+            if (keyword != "initial" && keyword != "unset" && keyword != "inherit" && keyword != "revert" &&
+                keyword != "revert-layer") {
+                continue;
+            }
+            block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
+                                               [](const Entry& kept) {
+                                                   return kept.name != "direction" && kept.name != "unicode-bidi" &&
+                                                          !is_custom_property(kept.name);
+                                               }),
+                                block.entries.end());
+            block.set("all", keyword, declaration.important);
+            continue;
+        }
         Parts parts;
         if (take_apart(declaration.name, declaration.value, parts)) {
             for (const auto& [name, value] : parts) block.set(name, value, declaration.important);
@@ -4718,8 +4745,31 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
     const Node* top = tree_root_of(element);
     for (const Element* at = &element; at; at = parent_element_of(*at, next), keep = next) {
         compute_block(realm, *at, scratch, top);
+        // `all` covers `font-size`, and an `all` written after a `font-size`
+        // wins over it. The block keeps both entries, the earlier one first,
+        // so `find` alone would answer the declaration the `all` replaced --
+        // the read-back said 10px where the box drew at 16 (finding 817).
         const Entry* entry = scratch.find("font-size");
-        const std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        const Entry* covering_all = nullptr;
+        for (const auto& kept : scratch.entries) {
+            if (kept.name != "all") continue;
+            if (!covering_all || kept.cascade_order > covering_all->cascade_order) covering_all = &kept;
+        }
+        const std::string all_keyword = covering_all ? ascii_lower(covering_all->value) : std::string();
+        std::string lower;
+        if (!all_keyword.empty() && (!entry || covering_all->cascade_order > entry->cascade_order)) {
+            // The `all` is the winner for `font-size`. `initial` is 16px, and
+            // this engine has no user sheet to `revert` to, so that is 16px
+            // too; `unset` and `inherit` are the parent's, answered below by
+            // leaving the chain entry empty.
+            if (all_keyword == "initial" || all_keyword == "revert" || all_keyword == "revert-layer") {
+                size = 16;
+                break;
+            }
+            lower = all_keyword == "unset" || all_keyword == "inherit" ? std::string() : std::string();
+        } else {
+            lower = entry ? ascii_lower(entry->value) : std::string();
+        }
         if (absolute_font_size(lower, size)) break;
         chain.push_back(lower);
     }
@@ -4837,9 +4887,25 @@ std::string margin_padding_partner(const std::string& name, const std::string& w
 }
 
 Found declared_in(const Block& block, const std::string& name, std::string& value) {
+    // CSS Cascade 5 §2 `all`: it covers every property but `direction`,
+    // `unicode-bidi` and the custom properties. The block's own entry comes
+    // first, because `compute_block` wipes what an `all` covers when it
+    // applies it -- so an entry of this name that is still here was written
+    // *after* the `all` and outranks it. With none of its own, `all` answers,
+    // and `kind_of` below turns the keyword into the right value for a
+    // property that may or may not inherit. `compute_block` wipes everything an
+    // `all` covers when it applies it, so an entry of this name that is still
+    // here was written *after* the `all` and outranks it. Only with no entry
+    // of its own does `all` answer.
     if (const Entry* entry = block.find(name); entry && !entry->value.empty()) {
         value = entry->value;
         return Found::Yes;
+    }
+    if (name != "all" && !is_custom_property(name) && name != "direction" && name != "unicode-bidi") {
+        if (const Entry* all_entry = block.find("all"); all_entry && !all_entry->value.empty()) {
+            value = all_entry->value;
+            return Found::Yes;
+        }
     }
     for (const auto& entry : block.entries) {
         if (!entry.value.empty() && covered_by(entry.name, name)) return Found::Unknown;
@@ -5124,6 +5190,14 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             if (drawn_decides && found == Found::No) return "0px";
             if (drawn_decides && found == Found::Yes) {
                 style = ascii_lower(style);
+                // `all` answers with the keyword, not with a value: `initial`
+                // and `unset` on a border style are both `none` (it does not
+                // inherit), so a border that `all` covered is not drawn and
+                // has no width. Comparing the word to `none` instead read
+                // `initial` as a drawn style and reported `medium`, 3px.
+                if (style == "initial" || style == "unset" || style == "revert" || style == "revert-layer") {
+                    return "0px";
+                }
                 if (style == "none" || style == "hidden") return "0px";
             }
             if (lower == "thin") return "1px";
@@ -5171,7 +5245,14 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         const std::string lower = ascii_lower(text);
         if (lower == "inherit") return 1;
         if (lower == "initial") return 2;
-        if (lower == "unset" || lower == "revert" || lower == "revert-layer") return inherited ? 1 : 2;
+        if (lower == "unset") return inherited ? 1 : 2;
+        // CSS Cascade 5 §7.1: `revert` rolls back to the last declaration in an
+        // earlier origin -- the user-agent layer -- and only to the initial
+        // value when that origin has none. A `div` is a block because the
+        // element defaults say so, not because `display`'s initial value is a
+        // block; `all: revert` is how a page asks for exactly that (finding
+        // 817, the landing session's report of 6 December).
+        if (lower == "revert" || lower == "revert-layer") return 3;
         // The colour of the text, asked of the colour of the text.
         if (lower == "currentcolor" && name == "color") return 1;
         return 0;
@@ -5258,7 +5339,23 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             if (!inherited) break;
         }
     }
-    if (kind == 2) {
+    if (kind == 3) {
+        // The user-agent layer. Where this resolver has an element default --
+        // `display` per tag, above -- that is the answer; everywhere else the
+        // layer has no declaration and `revert` lands on the initial value,
+        // which is what CSS Cascade 5 §7.1 says to do.
+        if (name == "display") {
+            if (element.is_foreign()) {
+                value = "inline";
+            } else if (const char* fallback = default_display(element)) {
+                value = fallback;
+            } else {
+                value = initial_value(name);
+            }
+        } else {
+            value = initial_value(name);
+        }
+    } else if (kind == 2) {
         value = initial_value(name);
         if (value.empty()) return value;
         from = &element;

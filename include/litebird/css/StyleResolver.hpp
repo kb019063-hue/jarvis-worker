@@ -1033,6 +1033,16 @@ private:
     bool matches_simple_selector(const std::shared_ptr<Element>& element, const SimpleSelector& sel) const;
 
     void apply_declaration(ComputedStyle& style, const std::string& prop, const std::string& val) const;
+    /// CSS Cascade 5 §2 `all`: the longhands one `all` declaration covers.
+    /// `direction` and `unicode-bidi` are the two it does not (CSS Writing
+    /// Modes gives `all` no say over them, since changing them mid-cascade
+    /// would renumber every logical property below it), and custom
+    /// properties are outside it too. Returned by reference so the ~200
+    /// names are built once.
+    static const std::vector<std::string>& all_longhands();
+    // `revert` and `revert-layer` both roll a property back to an earlier
+    // origin; with one origin group here they answer alike.
+    static bool is_revert_value(const std::string& keyword);
     /// Applies a single longhand property (no shorthand expansion).
     void apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& val) const;
     /// `text-decoration-thickness`: `auto`, `from-font`, a length or a

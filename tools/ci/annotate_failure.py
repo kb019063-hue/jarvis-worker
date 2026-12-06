@@ -43,6 +43,7 @@ import sys
 from pathlib import Path
 
 LINE_WIDTH = 260          # characters kept of one line
+ASSERTION_WIDTH = 150     # ...of which an assertion at its end may take these
 BEFORE_MAKE_ERROR = 60    # lines kept before make's first `***`
 REPORT_LINES = 45         # lines kept of the first sanitizer report
 OTHER_LINES = 40          # other lines that look like a failure
@@ -68,9 +69,46 @@ ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 STOPPED = re.compile(r"^logged\.sh: this step had not ended after \d+ seconds and was stopped")
 
 
+# What `assert` prints: "BINARY: FILE:LINE: FUNCTION: Assertion `EXPR' failed."
+ASSERTION = re.compile(r"Assertion [`'].*' failed\.?$")
+FILE_AND_LINE = re.compile(r"\S+:\d+:")
+
+
+def kept(line: str) -> str:
+    """One line as it is shown: its first LINE_WIDTH characters, and when it
+    is longer and ends with an assertion, its beginning, the file and line,
+    and the assertion. What is left out between them is the function's name.
+
+    A suite's name is in such a line three times: "Running test: NAME... ",
+    the file, and the function, "void suite_N_NAME::test_NAME()". On 5
+    December 2026 `main`'s own run failed in a suite whose name has 57
+    characters. The line had 379, and the 260 that were kept ended
+    "...::test_a_postmessag": the expression that had failed,
+    `js.eval("workerSeen[0]").to_string() == "no throw"`, was not in the
+    annotation, which is all an agent can read of a job. One agent read the
+    numbers of the other stretches beside it and wrote that a slow machine
+    had done it; another went from ":186:" to the source seven hours later.
+    """
+    if len(line) <= LINE_WIDTH:
+        return line
+    said = ASSERTION.search(line)
+    if not said:
+        return line[:LINE_WIDTH]
+    assertion = line[said.start():]
+    if len(assertion) > ASSERTION_WIDTH:
+        assertion = assertion[:ASSERTION_WIDTH - 4] + " ..."
+    places = list(FILE_AND_LINE.finditer(line, 0, said.start()))
+    where = places[-1].group(0)[-120:] if places else ""
+    head = line[:places[-1].start() if places else said.start()]
+    room = max(LINE_WIDTH - len(assertion) - len(where) - 10, 0)
+    if len(head) > room:
+        head = head[:room].rstrip() + " ... "
+    return f"{head}{where} ... {assertion}"
+
+
 def read_lines(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8", errors="replace")
-    return [ANSI.sub("", line).rstrip()[:LINE_WIDTH] for line in text.splitlines()]
+    return [kept(ANSI.sub("", line).rstrip()) for line in text.splitlines()]
 
 
 def explain(lines: list[str], whatever: bool = False) -> list[str] | None:
@@ -119,6 +157,9 @@ def explain(lines: list[str], whatever: bool = False) -> list[str] | None:
             shown.add(i)
             out.append(f"{i + 1}: {lines[i]}")
 
+    # First of all, because it is what failed: the lines before make's error
+    # are sixty, and most of them are what the suite before it printed.
+    take("an assertion failed", [i for i, line in enumerate(lines) if ASSERTION.search(line)][:3])
     if first_make_error is not None:
         take(f"before make's first error (line {first_make_error + 1} of {len(lines)})",
              range(first_make_error - BEFORE_MAKE_ERROR, first_make_error + 1))
@@ -196,6 +237,40 @@ def self_test() -> int:
          (explain(stopped[:2] + stopped[3:]) or [""])[0][:44], "--- the step did not end and was stopped at "),
         ("a line about a stopped step far from the end is an old one, of a step before: the file is read as any other",
          explain([stopped[-1]] + quiet), None),
+    ]
+    # The line of 5 December 2026, as the sanitizer build printed it.
+    name = "a_postmessage_takes_null_and_an_object_as_a_transfer_list"
+    file = "./tests/suites/822-postmessage-takes-null-and-an-object-as-a-transfer-list.cpp:186:"
+    assertion = "Assertion `js.eval(\"workerSeen[0]\").to_string() == \"no throw\"' failed."
+    of_5_december = f"Running test: {name}... test_suite: {file} void suite_822_{name[2:]}::test_{name}(): {assertion}"
+    long_one = "Assertion `" + "x == y && " * 40 + "z' failed."
+    armenian = [f"Armenian case {n}" for n in range(70)]
+    cases += [
+        ("a line that ends with an assertion and is too long keeps the test, the file and line, and the assertion",
+         kept(of_5_december), f"Running test: {name}... test_suite: {file} ... {assertion}"),
+        ("...which the first 260 characters of it did not have: they ended where the annotation of that night ends",
+         [len(of_5_december), of_5_december[:LINE_WIDTH].endswith("::test_a_postmessag"), "workerSeen" in of_5_december[:LINE_WIDTH],
+          len(kept(of_5_december)) <= LINE_WIDTH], [379, True, False, True]),
+        ("a line that is short enough is as it was, with its assertion",
+         kept(f"test_suite: a.cpp:7: void f(): {assertion}"), f"test_suite: a.cpp:7: void f(): {assertion}"),
+        ("a long line with no assertion keeps its beginning, as before",
+         kept("x" * 400), "x" * LINE_WIDTH),
+        ("an assertion longer than its share is cut at its own end, and the file and line stay",
+         [kept(f"Running test: {name}... test_suite: {file} void f(): {long_one}").count(file),
+          kept(f"Running test: {name}... test_suite: {file} void f(): {long_one}").endswith(" ... " + long_one[:ASSERTION_WIDTH - 4] + " ..."),
+          len(kept(f"Running test: {name}... test_suite: {file} void f(): {long_one}")) <= LINE_WIDTH + 10], [1, True, True]),
+        ("an assertion with no file before it keeps the beginning of the line and the assertion",
+         kept("y" * 300 + " " + assertion), "y" * (LINE_WIDTH - len(assertion) - 10) + " ...  ... " + assertion),
+        ("the assertion comes first in what is shown, before the sixty lines that led up to make's error",
+         (explain(armenian + [kept(of_5_december), "", "FAILED: stretch 0 of 6 failed (exit status -6)",
+                              "make[1]: *** [Makefile:471: test-in-stretches] Error 1"]) or [])[:3],
+         ["--- an assertion failed", f"71: Running test: {name}... test_suite: {file} ... {assertion}",
+          "--- before make's first error (line 74 of 74)"]),
+        ("...and is not said again among them",
+         sum(1 for line in explain(armenian + [kept(of_5_december), "", "make: *** [a] Error 1"]) or [] if "workerSeen" in line), 1),
+        ("an output with no assertion begins as it did",
+         (explain(["cc -c a.c", "a.c:1: error: x", "make: *** [a.o] Error 1"]) or [""])[0],
+         "--- before make's first error (line 3 of 3)"),
     ]
     failed = 0
     for name, got, want in cases:

@@ -39,10 +39,12 @@ complete cascade rollback and is not changed here.
 * `make diff-computed` grades 2,646 answers in 200 cases, with 36 excluded;
   disagreements went from 83 to 76, exactly the seven shorthand entries, with
   zero unanswered and refusals. After merging Phase 848 from main, the same
-  seven removals take its 74 disagreements to 67. `make diff-computed-mutation` detected every
-  changed answer in 173 perturbed cases.
+  seven removals take its 74 disagreements to 67. After merging Phases 817
+  and 837 from main, the exact ledger is 47, down from 54 on that main.
+  `make diff-computed-mutation` detected every changed answer in 173 perturbed cases.
 * `make diff-style-api` grades 4,340 answers, 73 excluded; disagreements went
-  from 69 to 66, exactly three stale length entries, with no regressions.
+  from 69 to 66, exactly three stale length entries, with no regressions. After
+  merging Phase 837 from main, the exact ledger is 25, down from 28.
   `make diff-style-api-mutation` detected every changed answer in 200 cases.
 * The declaration-list lane added on main in Phase 847 has 5,937 graded
   answers, 188 excluded. The merge reported exactly 16 stale length entries,

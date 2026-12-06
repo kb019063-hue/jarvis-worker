@@ -720,10 +720,6 @@ was when the last watch ended.
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
-| ~~**`display`'s inline-`*` keywords read `block`**~~ **Done in Phase 848** ([phase](docs/phases/848-a-computed-display-is-the-pair.md), [finding](docs/findings/848-the-display-that-was-never-stored.md)) ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
-| | | | |
-| ~~**`text-decoration` expands too far**~~ since Phase 838 ([phase](docs/phases/838-text-decoration-computed-serialization.md)) ([task](docs/tasks/806-text-decoration-expands-too-far.md)) | | | |
-| | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |
@@ -866,8 +862,6 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| ~~**A `media` attribute changed after the sheet was made does not reach `getComputedStyle`**~~ **Done in Phase 864** ([phase](docs/phases/864-a-later-media-attribute-reaches-the-cascade-and-its-list.md), [finding](docs/findings/864-the-attribute-is-the-lists-live-source.md)) ([task](docs/tasks/861-a-later-media-attribute-does-not-reach-getcomputedstyle.md)) | | | |
-| | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
@@ -877,9 +871,3 @@ was when the last watch ended.
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
-| | | | |
-| ~~**A clone refusal describes a symbol and a WeakMap as Node does**~~ **Done in Phase 862** ([phase](docs/phases/862-the-refusal-names-the-value.md), [finding](docs/findings/862-a-kind-is-not-a-value.md)) ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
-| | | | |
-| ~~**A malformed iterator in a transfer list is refused, where Node reads no list**~~ **Done in Phase 851** ([phase](docs/phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md), [finding](docs/findings/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)) ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
-| | | | |
-| ~~**`Reflect` has an own `Symbol.toStringTag` of `Reflect`**~~ **Done in Phase 855** ([phase](docs/phases/855-a-namespace-names-itself.md), [finding](docs/findings/855-three-namespaces-and-the-third-one-unnamed.md)) ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)); the row was left open, #869 measured it done on `main` and struck it through | | | |

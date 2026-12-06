@@ -707,3 +707,39 @@ regressions, eighteen earlier font CLI checks, strict 119-page RGBA
 comparison, fuzzing and isolated costs pass. General ScriptExtensions, wider
 matching, shaping completeness and reference-browser parity remain open.
 See [Phase 833](../../docs/phases/833-lao-script-identity.md).
+
+## Phase 854: Thaana identity excludes fourteen unassigned block holes
+
+`854-make-thaana-script-fixtures.py` independently exhausts all **50** Unicode
+17 Thaana scalars and **14** block holes. Node and fontTools 4.61.1 agree over
+the entire scalar space; Scripts-17.0.0 is asserted. Three deterministic
+Ahem-derived fonts (public-domain/CC0 source attributed above) supply
+Thaana-only `ccmp`, mark/mkmk anchors and physical-face sentinels. **134**
+explicit HarfBuzz contracts include 50 positives, 22 named/installed mark
+matches, each negative in four contexts and six ordinary/Inherited/matching
+controls. Native expected Thaana rows are visual **RTL**; supplemental
+starter-inspection controls request logical order explicitly.
+
+CSS paragraph bidi is separate: python-bidi 0.6.7's Python implementation
+preserves original source indices, and its independent Rust engine must
+agree on the display string of every contract. These visual clusters plus
+fontTools/HarfBuzz outlines predict PNG ink/area, not an engine rendering.
+The configured host invokes unmodified `src/main.cpp`.
+
+```sh
+python3 -m pip install --target build/854-python-deps fonttools==4.61.1 uharfbuzz==0.52.0 python-bidi==0.6.7
+PYTHONPATH=build/854-python-deps python3 tests/font/854-make-thaana-script-fixtures.py
+make suite SUITE=tests/suites/854-thaana-script-itemization.cpp
+python3 tests/font/854-build-cli-fixture.py
+python3 tests/font/854-check-thaana-script-render.py
+# After pushing, canonical own sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/854-thaana-script-itemization.cpp
+# Alone with a preserved pristine-main configured host:
+python3 tests/font/854-measure-thaana-script-cost.py --before build/854-cli-before --reps 31
+```
+
+Pristine **92/134 → 134/134**, native baseline check **2608** at U+07B2;
+repaired **4908 normal checks** pass. Further gates are pending. General
+ScriptExtensions, wider matching/shaping, general bidi coverage and
+reference-browser parity remain open. See
+[Phase 854](../../docs/phases/854-thaana-script-identity.md).

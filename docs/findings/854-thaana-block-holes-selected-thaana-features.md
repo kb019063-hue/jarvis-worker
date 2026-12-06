@@ -12,7 +12,9 @@ all positives, each negative in four contexts and named/installed matching
 controls. Exact native visual-RTL glyph/advance/offset/font/UTF-8 rows are
 checked. CLI known-ink expectations additionally apply independent Python
 and Rust bidi oracles to visual cluster order, without reading engine
-answers. Baseline/green and broader gates are pending.
+answers. Pristine CLI **92/134 → 134/134**, native baseline check **2608**
+at U+07B2; repaired **4908 normal checks** pass on `549f155e2`. Sanitizer
+and broader gates are pending.
 
 Reproduction, oracle limits and measurements:
 [Phase 854](../phases/854-thaana-script-identity.md).

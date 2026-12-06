@@ -815,3 +815,10 @@ was when the last watch ended.
 | | | | |
 | **A malformed iterator in a transfer list is refused, where Node reads no list** ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
 | | | | |
+| ~~**The defineProperty and defineProperties cases in test262 are diagnosed**~~ **Done in Phase 841** ([phase](docs/phases/841-defineproperty-cases-are-diagnosed.md)) ([task](docs/tasks/841-the-defineproperty-cases-in-test262-are-diagnosed.md)) | | | |
+| | | | |
+| **`Object.freeze` of a typed array with elements throws a TypeError** ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
+| | | | |
+| **`Reflect.apply` refuses a missing argument list** ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
+| | | | |
+| **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |

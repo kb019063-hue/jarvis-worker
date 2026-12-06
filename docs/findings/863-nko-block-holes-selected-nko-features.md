@@ -22,7 +22,9 @@ Pristine main fails native check **2968** at U+07FB and real CLI **90/96**
 (exactly six Latin/mixed-context failures). On production `6244d3b`, native
 **3540 checks** and real CLI **96/96** pass. All 62 positives, 20 mark
 matches and same-N’Ko contexts are preserved. Canonical own ASan/UBSan
-**3540 checks** pass with no report, after push. Further verification is pending;
+**3540 checks** pass with no report, after push. Full **849-suite** gates,
+strict **119-page** pixel comparison and isolated fuzzing pass. Earlier CLI
+controls and costs are pending;
 this is not finished work yet. See [Phase 863](../phases/863-nko-script-identity.md) for
 commands, dependencies, contracts and current status.
 

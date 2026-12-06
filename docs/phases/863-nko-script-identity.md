@@ -66,6 +66,36 @@ Measured on production `6244d3b`, against pristine main `e145cf231`:
 **Canonical own-suite ASan/UBSan: 3540 checks pass**, no report, on
 production `6244d3b` (documentation/generator head `09c345f`). The exact
 `make -j2 asan-suite SUITE=tests/suites/863-nko-script-itemization.cpp`
-command ran exclusively after the production push. Full gates, earlier
-controls and isolated costs are pending. The pull request remains draft/WIP. No performance or
+command ran exclusively after the production push. Full gates pass below;
+earlier font CLI controls and isolated costs are pending. The pull request remains draft/WIP. No performance or
 memory-saving claim.
+
+## Broad regression gates
+
+Measured on production `6244d3b`, documentation/generator head `2c642cd`,
+against preserved pristine main `e145cf231`:
+
+- All **849 engine suites + 114 cross-origin checks** pass, including prior
+  Thaana, Lao, Thai, Armenian, Georgian, Cyrillic, Greek and Coptic suites.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms / 2585 documents**; WPT **9570/9824**,
+  **254** listed failures, **zero unlisted**. No expectation/floor change.
+- parse5 **6000** generated pages: **zero corrected differences**. XML
+  differential **4000 documents**, **3958** agree with both references,
+  **zero DIFFER**, 13 reference disagreements, 29 invalid versions refused;
+  **3000** unchanged round trips.
+- Render **77/78 + 1 recorded failure**, body-origin **41/41**, Canvas PNG
+  **45016/45016**. Strict pristine/current RGBA comparisons: **78 + 41 = 119
+  pages**, **zero changed pixels**, tolerance zero.
+- Complete isolated `make -j1 fuzz` passes: **400** parser mutations,
+  **400** pipeline runs, XML **600 mutations / 3074-document pool**,
+  **2400** media cases, **5009** color cases, Brotli **53 valid / 49 cap /
+  6 invalid / 2000 mutations**, network **57 curated + 150 mutations**,
+  all **4/4** planted faults caught. **Zero findings.**
+
+Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-863 AFTER=build/litebird`;
+repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+Python lxml is installed in excluded `build/863-python-deps`; no runtime
+package or generated build artifact is committed.

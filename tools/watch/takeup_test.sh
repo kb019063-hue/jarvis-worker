@@ -156,6 +156,9 @@ same "...and the other is on \`own\`" "$(own_subjects)" "own two: a new tool|"
 
 # The rows, from the board: the lots of this watch are those after the line
 # that ended the watch before.
+# The board below is dated 4 December 2026, and `takeup.sh rows` reads the
+# board since two days ago by the clock unless it is told since when.
+export TAKEUP_SINCE="2026-12-04T00:00:00Z"
 board() {  # board LINE...: the board's comments, a minute apart
   local i=0 l; for l in "$@"; do i=$((i + 1)); jq -n --arg b "$l" --arg t "$(printf '2026-12-04T03:%02d:00Z' "$i")" '{created_at: $t, body: $b}'; done | jq -s . > "$W/board.json"
 }

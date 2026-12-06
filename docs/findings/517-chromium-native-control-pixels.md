@@ -184,8 +184,10 @@ total). On the first row, non-background ink bounds in Chromium are
 `[11,13,107,27)` and in Litebird `[11,13,107,26)`; this is evidence of a
 text rendering or positioning discrepancy separate from chrome, not a diagnosis
 of which part. Fresh H3 on the same build again has **747 / 4,609 / 747**
-different pixels and six passing interaction observations. Exact parity
-remains unmet; equal difference counts do not establish byte-identical frames.
+different pixels and six passing interaction observations. The existing seven-row
+chrome probe reports 16 / 260 / 589 / 572 / 570 / 150 / 284, also the prior
+baseline counts, and zero outside. Exact parity remains unmet; equal difference
+counts do not establish byte-identical frames.
 
 Reproduction uses the pinned Chromium and Pillow setup in the earlier recipe:
 

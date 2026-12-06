@@ -1611,7 +1611,7 @@ jobs:
         run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
 
   computed-style-differential:
-    name: CSS values, declarations and the parser, against two implementations
+    name: CSS values, declarations, the parser and rule lists, against two implementations
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
@@ -1712,6 +1712,28 @@ jobs:
         # that element may change its report, and a question the two references
         # disagree about owes no report at all.
         run: make diff-declarations-mutation
+      - name: The rule list's own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the sheet to swap is on it once, the sheet a
+        # case says it holds is the sheet on its page, and a page whose three
+        # answers agree is clean.
+        run: python3 tools/computed/diff_rules.py --self-test
+      - name: A stylesheet's rule list, inserted, deleted and read by three implementations
+        # 200 pages with one `<style>` of one to three rules, each read back as
+        # `document.styleSheets`, `cssRules.length`, every rule's `cssText`,
+        # `selectorText`, `style`, `type`, index and parent, then one `insertRule`
+        # or `deleteRule` and what it returned, and nine rules a sheet cannot take
+        # and the error each threw: 6,370 graded answers, graded only where jsdom
+        # and Blink agree. tests/computed/rules-ledger.txt holds what this engine
+        # answers differently; it may only fall.
+        run: make diff-rules
+      - name: The rule list's perturbed-page control
+        # The sheet on the page the engine alone reads is swapped for another of
+        # the same shape — same rule count, same `@media` positions — so every
+        # answer that moved must be reported and nothing outside the sheet may
+        # change its report.
+        run: make diff-rules-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

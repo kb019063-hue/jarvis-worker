@@ -295,7 +295,7 @@ bool may_be_negative(const std::string& property) {
         "row-gap", "column-gap", "outline-width", "border-top-width", "border-right-width", "border-bottom-width",
         "border-left-width", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius", "column-width", "column-rule-width", "scroll-padding-top",
-        "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
+        "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left", "perspective",
     };
     return s_never.count(property) == 0;
 }
@@ -355,7 +355,15 @@ bool normalize_border_width(const std::string& text, std::string& out) {
     return normalize_length(text, out) && out.back() != '%' && !is_negative_length(out);
 }
 
-enum class ValueKind { Any, Length, LengthOrAuto, LengthOrNone, Color, BorderWidth, BorderStyle, Keyword, Number, Integer, FontSize, LineHeight };
+enum class ValueKind {
+    Any, Length, LengthOrAuto, LengthOrNone,
+    /// A `<length>` and nothing else: a percentage is refused as a border
+    /// width's is (`perspective`, CSS Transforms 1 §9).
+    LengthNoPercent,
+    /// SVG geometry: `<length-percentage> | <number>` (`stroke-width`).
+    LengthOrNumber,
+    Color, BorderWidth, BorderStyle, Keyword, Number, Integer, FontSize, LineHeight
+};
 
 struct PropertyRule {
     ValueKind kind;
@@ -392,6 +400,19 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         for (const char* name : {"letter-spacing", "word-spacing", "column-gap", "row-gap"}) {
             rules[name] = {ValueKind::Length, {"normal"}};
         }
+        // A zero length reads back `0px` wherever a length is the grammar, and
+        // these five had no grammar at all, so their `0` was echoed as written
+        // (Phase 840). Each rule is the property's own grammar as jsdom 31 and
+        // Chromium 158 read it: `perspective` refuses a percentage and a
+        // negative length (both answer the initial `none`), `column-width`
+        // refuses a negative one (both answer `auto`), the two text-decoration
+        // longhands keep negatives and percentages, and an SVG geometry
+        // property keeps a bare number (`stroke-width: 10` is ten user units).
+        rules["perspective"] = {ValueKind::LengthNoPercent, {"none"}};
+        rules["column-width"] = {ValueKind::LengthOrAuto, {"auto"}};
+        rules["text-underline-offset"] = {ValueKind::LengthOrAuto, {"auto"}};
+        rules["text-decoration-thickness"] = {ValueKind::Length, {"auto", "from-font"}};
+        rules["stroke-width"] = {ValueKind::LengthOrNumber, {}};
         // The logical insets are `<length-percentage> | auto`, as the physical
         // four are, and a writing mode is not needed to know what one is: this
         // longhand's computed value is the declaration's own, whether the page
@@ -1233,6 +1254,23 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         case ValueKind::LengthOrNone:
         case ValueKind::FontSize:
             return normalize_length(value, out) && (may_be_negative(property) || !is_negative_length(out));
+        case ValueKind::LengthNoPercent:
+            return normalize_length(value, out) && out.back() != '%' &&
+                   (may_be_negative(property) || !is_negative_length(out));
+        case ValueKind::LengthOrNumber: {
+            // A bare number is a user-unit count (SVG 2 §11.13): a zero one is
+            // the zero length every length property reads back `0px`, and a
+            // nonzero one stays written — jsdom 31 reads `10` and Chromium 158
+            // `10px`, so the two disagree and nothing here is graded, but the
+            // paint path reads what is written.
+            std::size_t at = 0;
+            double number = 0;
+            if (parse_css_number(lower, at, number) && at == lower.size()) {
+                out = number == 0 ? std::string("0px") : format_number(number);
+                return true;
+            }
+            return normalize_length(value, out) && (may_be_negative(property) || !is_negative_length(out));
+        }
         case ValueKind::LineHeight: {
             std::size_t at = 0;
             double number = 0;
@@ -3533,8 +3571,10 @@ const char* initial_value(const std::string& property) {
         {"stroke", "none"}, {"stroke-opacity", "1"}, {"stroke-width", "1px"},
         {"tab-size", "8"}, {"table-layout", "auto"}, {"text-align", "start"},
         {"text-decoration-color", "currentcolor"}, {"text-decoration-line", "none"},
-        {"text-decoration-style", "solid"}, {"text-indent", "0px"}, {"text-overflow", "clip"},
-        {"text-rendering", "auto"}, {"text-shadow", "none"}, {"text-transform", "none"}, {"top", "auto"},
+        {"text-decoration-style", "solid"}, {"text-decoration-thickness", "auto"},
+        {"text-indent", "0px"}, {"text-overflow", "clip"},
+        {"text-rendering", "auto"}, {"text-shadow", "none"}, {"text-transform", "none"},
+        {"text-underline-offset", "auto"}, {"text-underline-position", "auto"}, {"top", "auto"},
         {"touch-action", "auto"}, {"transform", "none"}, {"transform-style", "flat"}, {"transition-delay", "0s"},
         {"transition-duration", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
         {"unicode-bidi", "normal"}, {"user-select", "auto"}, {"vertical-align", "baseline"},

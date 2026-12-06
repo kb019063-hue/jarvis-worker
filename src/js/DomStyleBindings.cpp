@@ -2865,7 +2865,7 @@ struct SheetRule;
 using SheetRulePtr = std::shared_ptr<SheetRule>;
 
 struct SheetRule {
-    enum class Kind { Style, Media, Keyframes, Keyframe, FontFace };
+    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace };
 
     Kind kind{Kind::Style};
     /// A style rule: what `selectorText` reads, and the rule the cascade
@@ -2877,6 +2877,8 @@ struct SheetRule {
     /// A `CSSMediaRule`: its query, as written, and the rules inside it.
     /// The cascade applies those only when the query matches the window.
     std::string media_text;
+    /// A `CSSContainerRule`: its query, as written (the prelude after `@container`).
+    std::string container_text;
     /// A `CSSKeyframesRule`: the name it declares. A `CSSKeyframeRule`: the
     /// selectors it was written with, `0%` or `50%, 100%`.
     std::string keyframes_name;
@@ -2902,6 +2904,7 @@ struct SheetRule {
 
     bool is_font_face() const { return kind == Kind::FontFace; }
     bool is_media() const { return kind == Kind::Media; }
+    bool is_container() const { return kind == Kind::Container; }
     bool is_keyframes() const { return kind == Kind::Keyframes; }
     bool is_keyframe() const { return kind == Kind::Keyframe; }
     /// Whether the cascade has anything to say about the rule: a style rule,
@@ -2909,6 +2912,7 @@ struct SheetRule {
     /// rule and its frames are for the animation engine and the CSSOM, not
     /// for matching selectors against an element.
     bool is_style_or_media() const { return kind == Kind::Style || kind == Kind::Media; }
+    bool is_style_media_or_container() const { return kind == Kind::Style || kind == Kind::Media || kind == Kind::Container; }
 
     void forget_media_answer() {
         cached_match = -1;
@@ -2923,6 +2927,13 @@ struct ParsedSheet {
     uint64_t generation{0};
     /// The number the next rule of this sheet gets.
     uint64_t next_rule_id{1};
+    /// The sheet's `media` (Phase 857): the text the sheet's own MediaList
+    /// holds, set once from the element's `media` attribute when the sheet is
+    /// created (CSSOM §6.4.1) and then the list's to write. The cascade asks
+    /// this, not the attribute: a `mediaText` write re-evaluates the sheet
+    /// while the element's attribute stays as it was written — both
+    /// references keep the two decoupled that way.
+    std::string media_text;
 
     /// Gives every rule an id, after the text was parsed — the rules of an
     /// `@media` block too, so that `media.cssRules[0]` has one of its own.
@@ -3005,6 +3016,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         const std::string lower = ascii_lower(prelude);
         if (!prelude.empty() && prelude[0] == '@') {
             const bool is_media = lower.compare(0, 6, "@media") == 0;
+            const bool is_container = lower.compare(0, 10, "@container") == 0;
             const bool is_keyframes = lower.compare(0, 10, "@keyframes") == 0 ||
                                       lower.compare(0, 18, "@-webkit-keyframes") == 0;
             const bool applies = lower.compare(0, 9, "@supports") == 0 || lower.compare(0, 6, "@layer") == 0;
@@ -3063,6 +3075,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Media;
                 rule->media_text = trim(prelude.substr(6));
+                parse_rules(css, at, rule->children, true);
+                out.push_back(std::move(rule));
+            } else if (is_container) {
+                auto rule = std::make_shared<SheetRule>();
+                rule->kind = SheetRule::Kind::Container;
+                rule->container_text = trim(prelude.substr(10));
                 parse_rules(css, at, rule->children, true);
                 out.push_back(std::move(rule));
             } else if (applies) {
@@ -3195,16 +3213,38 @@ struct RuleListState : JsExotic {
 };
 
 /// `media.mediaText`, `media.length` and `media.item(i)` over a `@media`
-/// rule's query: the alternatives are its comma-separated parts, each
-/// trimmed, as a browser writes them back.
+/// rule's query, and — `rule` null — over the sheet's own `media` (Phase
+/// 857): the alternatives are its comma-separated parts, each trimmed, as a
+/// browser writes them back. A sheet's list holds the sheet's `media_text`,
+/// which the cascade reads; the element's attribute stays as it was written.
 struct MediaListState : JsExotic {
     std::shared_ptr<ParsedSheet> sheet;
     SheetRulePtr rule;
 
+    /// The text this list holds: the rule's query, or the sheet's `media`.
+    std::string text() const;
+    void set_text(const std::string& value);
     bool get(JsObject*, const std::string& name, JsValue& out) override;
     bool has(JsObject*, const std::string& name) override;
     void keys(JsObject*, std::vector<std::string>& out) override;
 };
+
+std::string MediaListState::text() const {
+    return rule ? rule->media_text : (sheet ? sheet->media_text : std::string());
+}
+
+void MediaListState::set_text(const std::string& value) {
+    if (rule) {
+        rule->media_text = value;
+        rule->forget_media_answer();
+        touch_sheet(sheet);
+        return;
+    }
+    if (sheet) {
+        sheet->media_text = value;
+        touch_sheet(sheet);
+    }
+}
 
 // The rule objects of a realm, one per rule, so that a rule object is the same
 // object every time it is read.
@@ -3216,9 +3256,13 @@ struct RuleObjectEntry {
 struct RuleObjectsPart : RealmPart {
     std::map<std::pair<const ParsedSheet*, const SheetRule*>, RuleObjectEntry> objects;
     std::map<const ParsedSheet*, RuleObjectEntry> sheets;
+    /// A sheet's own `media` list (Phase 857): one object per sheet, so
+    /// holding `sheet.media` twice holds the same list.
+    std::map<const ParsedSheet*, RuleObjectEntry> media_lists;
     void trace(Heap& heap) override {
         for (auto& entry : objects) heap.mark_value(entry.second.object);
         for (auto& entry : sheets) heap.mark_value(entry.second.object);
+        for (auto& entry : media_lists) heap.mark_value(entry.second.object);
     }
 };
 
@@ -3319,7 +3363,15 @@ std::shared_ptr<ParsedSheet> sheet_for(Realm& realm, const std::string& css) {
 /// `media` is not print.
 bool sheet_is_applied(Element& element) {
     if (!element.is_connected()) return false;
-    return ascii_lower(element.get_attribute("media")).find("print") == std::string::npos;
+    // The sheet's own media list decides (Phase 857), through the one
+    // evaluator `matchMedia` answers with — not the element's attribute,
+    // which the list is decoupled from after the sheet is created.
+    StylePart& part = current_realm().part<StylePart>();
+    auto found = part.sheet_objects.find(&element);
+    const std::string& media = found != part.sheet_objects.end() && found->second.sheet
+                                   ? found->second.sheet->media_text
+                                   : std::string();
+    return evaluate_media_query(media);
 }
 
 // The sheet one element has at this state of the tree: the one it had before
@@ -3352,6 +3404,11 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
         std::size_t at = 0;
         parse_rules(sheet_text_of(element), at, entry.sheet->rules, false);
         entry.sheet->number_rules();
+        // The sheet's MediaList starts as the element's `media` attribute
+        // (CSSOM §6.4.1), and from then on it is the list's to write: a
+        // `mediaText` write does not go back to the attribute, and neither
+        // reference reflects the attribute forward after creation either.
+        entry.sheet->media_text = element.get_attribute("media");
         entry.applied = sheet_is_applied(element);
         entry.version = Node::tree_version();
         entry.source = sheet_text_of(element);
@@ -3410,11 +3467,14 @@ const std::vector<std::shared_ptr<Element>>& style_elements_of(Realm& realm, con
     StylePart& part = realm.part<StylePart>();
     if (part.version == Node::tree_version() && part.root == &root) return part.style_elements;
     part.style_elements.clear();
+    // A sheet whose media query does not match is still a sheet: it stays in
+    // `document.styleSheets` and answers `cssRules` (CSSOM §6.1.2), and only
+    // the cascade skips it — the collect loop asks the sheet's own media
+    // list (Phase 857). The element filter here used to drop `print` sheets
+    // outright, which took them out of the object model the references keep.
     for_each_descendant(root, [&](Node& node) {
         if (is_html_element(node, "style")) {
-            auto& element = static_cast<Element&>(node);
-            const std::string media = ascii_lower(element.get_attribute("media"));
-            if (media.find("print") == std::string::npos) part.style_elements.push_back(shared(element));
+            part.style_elements.push_back(shared(static_cast<Element&>(node)));
         } else if (is_html_element(node, "link")) {
             // A linked stylesheet takes part in the cascade like an inline one.
             // Leaving it out was the defect: a page whose only CSS is a
@@ -3422,8 +3482,7 @@ const std::vector<std::shared_ptr<Element>>& style_elements_of(Realm& realm, con
             // told about, so `getComputedStyle` and the painted box disagreed.
             auto& element = static_cast<Element&>(node);
             if (DocumentStyles::is_stylesheet_rel(element.get_attribute("rel"))) {
-                const std::string media = ascii_lower(element.get_attribute("media"));
-                if (media.find("print") == std::string::npos) part.style_elements.push_back(shared(element));
+                part.style_elements.push_back(shared(element));
             }
         }
         return true;
@@ -4159,12 +4218,13 @@ bool media_feature_matches(const std::string& feature, float viewport_width, flo
     name = ascii_lower(trim(name));
     const std::string lower_value = ascii_lower(value);
 
-    if (name == "min-width" || name == "max-width" || name == "width") {
+    if (name == "min-width" || name == "max-width" || name == "width" ||
+        name == "min-inline-size" || name == "max-inline-size" || name == "inline-size") {
         double wanted = 0;
         if (!media_length(value, wanted)) return false;
         const double actual = viewport_width;
-        if (name == "width") return std::abs(actual - wanted) < 1e-6;
-        return name == "min-width" ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
+        if (name == "width" || name == "inline-size") return std::abs(actual - wanted) < 1e-6;
+        return (name == "min-width" || name == "min-inline-size") ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
     }
     if (name == "min-height" || name == "max-height" || name == "height") {
         double wanted = 0;
@@ -4271,6 +4331,11 @@ bool media_query_matches(const std::string& query, float viewport_width, float v
 /// Whether a `@media` rule's query holds for this window, read once per
 /// window: a sheet's block is asked about by every element the cascade
 /// computes, and its text does not change between them.
+void compute_block(Realm& realm, const Element& element, Block& block, const Node* root, std::string_view pseudo_element);
+bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own);
+const Element* parent_element_of(const Element& el, std::shared_ptr<Node>& keep);
+const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
+const Node* tree_root_of(const Node& n);
 bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewport_height) {
     if (rule.cached_match < 0 || rule.cached_width != viewport_width || rule.cached_height != viewport_height) {
         rule.cached_match = media_query_matches(rule.media_text, viewport_width, viewport_height) ? 1 : 0;
@@ -4279,6 +4344,9 @@ bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewp
     }
     return rule.cached_match == 1;
 }
+
+static std::string extract_container_query(const std::string& text);
+bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element);
 
 // What the cascade gives one element: the declarations that apply to it, the
 // last word on each property. In order of weight: the element's defaults,
@@ -4351,6 +4419,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     if (media_rule_matches(*rule, viewport_width, viewport_height)) walk(rule->children, layer);
                     continue;
                 }
+                if (rule->is_container()) {
+                    if (container_rule_matches(realm, *rule, element)) walk(rule->children, layer);
+                    continue;
+                }
                 // A `@keyframes` rule and its frames declare no selector: they
                 // are the animation engine's and the CSSOM's, and matching an
                 // element against them would be matching it against nothing.
@@ -4396,6 +4468,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 }
                 if (part.is_disabled(part.style_sheets[i].get())) continue;
             }
+            // The sheet's own media list decides, through the one evaluator
+            // `matchMedia` answers with (Phase 857): a sheet whose list does
+            // not match is in the object model and out of the cascade.
+            if (!evaluate_media_query(part.style_sheets[i]->media_text)) continue;
             collect(*part.style_sheets[i], 1);
         }
     }
@@ -4956,6 +5032,40 @@ litebird::CalcContext make_calc_context(Realm& realm, const Element& subject, do
         return ctx; // the nearest query container decides, even when its size is not definite
     }
     return ctx;
+}
+
+static std::string extract_container_query(const std::string& text) {
+    size_t first = text.find('(');
+    size_t last = text.rfind(')');
+    if (first != std::string::npos && last != std::string::npos && last > first) return text.substr(first, last - first + 1);
+    if (text.find("style(") != std::string::npos || text.find("style (") != std::string::npos) return "style";
+    return "";
+}
+
+bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element) {
+    std::string q = extract_container_query(rule.container_text);
+    if (q == "style") return false;
+    const Node* top = tree_root_of(element);
+    std::shared_ptr<Node> keep;
+    for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
+        Block block;
+        compute_block(realm, *at, block, top);
+        std::string ct;
+        if (declared_in(block, "container-type", ct) != Found::Yes) continue;
+        std::string lower = ascii_lower(ct);
+        if (lower != "inline-size" && lower != "size") continue;
+        std::string width;
+        double px = 0;
+        bool has_width = false;
+        if (declared_in(block, "width", width) == Found::Yes) {
+            if (length_px(realm, *at, ascii_lower(width), px)) has_width = true;
+        }
+        if (q.empty()) return true;
+        float container_w = has_width ? static_cast<float>(px) : -1.0f;
+        if (container_w < 0) return false;
+        return media_query_matches(q, container_w, 0.0f);
+    }
+    return false;
 }
 
 std::string computed_value(Realm& realm, const Element& element, const Block& block, const std::string& name,
@@ -6181,6 +6291,19 @@ JsValue make_media_list(Realm& realm, std::shared_ptr<ParsedSheet> sheet, SheetR
     return realm.make("MediaList", state);
 }
 
+/// A sheet's own `media` list (Phase 857): the list the cascade reads, held
+/// once per sheet so `sheet.media === sheet.media`.
+JsValue make_sheet_media_list(Realm& realm, const std::shared_ptr<ParsedSheet>& sheet) {
+    auto& lists = realm.part<RuleObjectsPart>().media_lists;
+    auto found = lists.find(sheet.get());
+    if (found != lists.end() && found->second.sheet.lock() == sheet) return found->second.object;
+    auto state = std::make_shared<MediaListState>();
+    state->sheet = sheet;
+    JsValue object = realm.make("MediaList", state);
+    lists[sheet.get()] = RuleObjectEntry{sheet, object};
+    return object;
+}
+
 /// The rules of a list: the sheet's own, or the ones inside a `@media` rule —
 /// still in the sheet, or, once the rule has left it, in the rule, which is
 /// still the rule it was.
@@ -6304,15 +6427,14 @@ void AdoptedSheetListState::keys(JsObject*, std::vector<std::string>& out) {
 
 /// A media query list as the parts a browser counts: `media.length` is the
 /// number of alternatives, and each is trimmed as it is stored.
-std::vector<std::string> media_list_items(const SheetRulePtr& rule) {
-    if (!rule) return {};
-    return media_alternatives(rule->media_text);
+std::vector<std::string> media_list_items(const MediaListState& state) {
+    return media_alternatives(state.text());
 }
 
 bool MediaListState::get(JsObject*, const std::string& name, JsValue& out) {
     std::size_t index = 0;
     if (!parse_index(name, index)) return false;
-    const std::vector<std::string> items = media_list_items(rule);
+    const std::vector<std::string> items = media_list_items(*this);
     if (index >= items.size()) return false;
     out = str(items[index]);
     return true;
@@ -6321,11 +6443,11 @@ bool MediaListState::get(JsObject*, const std::string& name, JsValue& out) {
 bool MediaListState::has(JsObject*, const std::string& name) {
     std::size_t index = 0;
     if (!parse_index(name, index)) return false;
-    return index < media_list_items(rule).size();
+    return index < media_list_items(*this).size();
 }
 
 void MediaListState::keys(JsObject*, std::vector<std::string>& out) {
-    const std::vector<std::string> items = media_list_items(rule);
+    const std::vector<std::string> items = media_list_items(*this);
     for (std::size_t i = 0; i < items.size(); ++i) out.push_back(std::to_string(i));
 }
 
@@ -6628,27 +6750,29 @@ void setup_keyframe_rule(Iface& I) {
 // `MediaList`: the query a `@media` rule holds, as `mediaText` and as the
 // alternatives `length` and `item(i)` count.
 void setup_media_list(Iface& I) {
+    // CSSOM §4.2: a MediaList stringifies as its `mediaText` — `String(sheet.media)`
+    // is the text the sheet's media list holds, not the object tag.
+    I.method("toString", 0, [](Realm&, Args) {
+        MediaListState& state = this_state<MediaListState>("MediaList");
+        return str(state.text());
+    });
     I.accessor("mediaText",
         [](Realm&) {
             MediaListState& state = this_state<MediaListState>("MediaList");
-            if (!state.rule) return str("");
-            return str(state.rule->media_text);
+            return str(state.text());
         },
         [](Realm&, const JsValue& value) {
             MediaListState& state = this_state<MediaListState>("MediaList");
-            if (!state.rule) return;
-            state.rule->media_text = trim(to_str(value));
-            state.rule->forget_media_answer();
-            touch_sheet(state.sheet);
+            state.set_text(trim(to_str(value)));
         });
     I.getter("length", [](Realm&) {
         MediaListState& state = this_state<MediaListState>("MediaList");
-        return num(static_cast<double>(media_list_items(state.rule).size()));
+        return num(static_cast<double>(media_list_items(state).size()));
     });
     I.method("item", 1, [](Realm&, Args args) {
         require_args(args, 1, "MediaList.item");
         MediaListState& state = this_state<MediaListState>("MediaList");
-        const std::vector<std::string> items = media_list_items(state.rule);
+        const std::vector<std::string> items = media_list_items(state);
         const std::size_t index = static_cast<std::size_t>(to_ulong(args[0]));
         if (index >= items.size()) return null();
         return str(items[index]);
@@ -6656,30 +6780,24 @@ void setup_media_list(Iface& I) {
     I.method("appendMedium", 1, [](Realm& realm, Args args) {
         require_args(args, 1, "MediaList.appendMedium");
         MediaListState& state = this_state<MediaListState>("MediaList");
-        if (!state.rule) return undefined();
+        if (!state.rule && !state.sheet) return undefined();
         const std::string medium = trim(to_str(args[0]));
         if (medium.empty()) return undefined();
-        std::vector<std::string> items = media_list_items(state.rule);
+        std::vector<std::string> items = media_list_items(state);
         const std::string lower = ascii_lower(medium);
         for (const auto& item : items) {
             if (ascii_lower(item) == lower) return undefined();
         }
-        if (items.empty()) {
-            state.rule->media_text = medium;
-        } else {
-            state.rule->media_text = state.rule->media_text + ", " + medium;
-        }
-        state.rule->forget_media_answer();
-        touch_sheet(state.sheet);
+        state.set_text(items.empty() ? medium : state.text() + ", " + medium);
         (void)realm;
         return undefined();
     });
     I.method("deleteMedium", 1, [](Realm& realm, Args args) {
         require_args(args, 1, "MediaList.deleteMedium");
         MediaListState& state = this_state<MediaListState>("MediaList");
-        if (!state.rule) return undefined();
+        if (!state.rule && !state.sheet) return undefined();
         const std::string medium = trim(to_str(args[0]));
-        std::vector<std::string> items = media_list_items(state.rule);
+        std::vector<std::string> items = media_list_items(state);
         const std::string lower = ascii_lower(medium);
         std::vector<std::string> kept;
         bool found = false;
@@ -6700,9 +6818,7 @@ void setup_media_list(Iface& I) {
             if (i) text += ", ";
             text += kept[i];
         }
-        state.rule->media_text = text;
-        state.rule->forget_media_answer();
-        touch_sheet(state.sheet);
+        state.set_text(text);
         return undefined();
     });
 }
@@ -6721,6 +6837,15 @@ void setup_style_sheet(Iface& I) {
     I.getter("ownerRule", [](Realm&) {
         this_state<SheetState>("CSSStyleSheet");
         return null();
+    });
+    // The sheet's `media` (Phase 857): a MediaList over the sheet's own
+    // media text — the element's `media` attribute as the sheet was created,
+    // then the list's to write. The cascade reads the list, not the
+    // attribute, so `media.mediaText = 'print'` stops the sheet applying
+    // without touching the element (CSSOM §6.4.1).
+    I.getter("media", [](Realm& realm) {
+        SheetState& state = this_state<SheetState>("CSSStyleSheet");
+        return make_sheet_media_list(realm, state.sheet);
     });
     I.getter("href", [](Realm&) {
         SheetState& state = this_state<SheetState>("CSSStyleSheet");
@@ -6881,11 +7006,13 @@ void set_document_adopted_style_sheets(Realm& realm, Document& document, const J
 
 JsValue document_style_sheets(Realm& realm, Document& document) {
     std::vector<JsValue> out;
+    // Every `<style>` element is a sheet (CSSOM §6.1.2), one whose media
+    // query does not match included: the object model holds it and the
+    // cascade skips it (Phase 857).
     for_each_descendant(document, [&](Node& node) {
         if (!node.is_element()) return true;
         Element& element = static_cast<Element&>(node);
         if (!is_html_element(element, "style")) return true;
-        if (ascii_lower(element.get_attribute("media")).find("print") != std::string::npos) return true;
         out.push_back(sheet_object(realm, element));
         return true;
     });
@@ -6921,6 +7048,20 @@ JsValue construct_style_sheet(Realm& realm, const InterfaceDef&, Args args, cons
     // drafts `media`/`disabled`), and an object is the only thing accepted.
     if (!args.empty() && !args[0].is_undefined() && !args[0].is_object_like()) {
         js_throw_type_error("Failed to construct 'CSSStyleSheet': The provided value is not of type 'CSSStyleSheetInit'.");
+    }
+    // `media` is a string or a MediaList, and it is the sheet's own media
+    // text from birth — the empty string when the option is not given, which
+    // is what both references answer for `new CSSStyleSheet()` (Phase 857).
+    if (!args.empty() && args[0].is_object_like()) {
+        JsValue media = member(args[0], "media");
+        if (!media.is_undefined() && !media.is_nullish()) {
+            if (media.is_object()) {
+                JsValue text = member(media, "mediaText");
+                state->sheet->media_text = text.is_undefined() ? std::string() : trim(to_str(text));
+            } else {
+                state->sheet->media_text = trim(to_str(media));
+            }
+        }
     }
     JsValue object = realm.make("CSSStyleSheet", state, derived);
     realm.part<RuleObjectsPart>().sheets[state->sheet.get()] = RuleObjectEntry{state->sheet, object};

@@ -788,6 +788,29 @@ rules-selftest:
 	@python3 tools/computed/diff_rules.py --self-test
 	@python3 tools/computed/rules.py --vocabulary
 
+## a `Range` — two boundary points on a tree, and every operation defined on them:
+## `setStart`/`setEnd` and their normalisation, `collapsed`, the common ancestor,
+## `cloneContents`, `extractContents`, `deleteContents`, `insertNode`,
+## `surroundContents` and its partial-containment refusal, `compareBoundaryPoints`,
+## `comparePoint`, `isPointInRange`, `intersectsNode`, `createContextualFragment`,
+## `cloneRange`, and the errors each throws. The first lane in this family that asks
+## a DOM object rather than a CSSOM one. Graded only where jsdom and Chromium agree,
+## with a ledger (`tests/computed/ranges-ledger.txt`) that may only fall.
+## `--mutation` changes one text node on the page the engine alone reads.
+.PHONY: diff-ranges diff-ranges-write diff-ranges-mutation ranges-selftest
+diff-ranges: $(TARGET)
+	@python3 tools/computed/diff_ranges.py --binary $(TARGET)
+
+diff-ranges-write: $(TARGET)
+	@python3 tools/computed/diff_ranges.py --binary $(TARGET) --write
+
+diff-ranges-mutation: $(TARGET)
+	@python3 tools/computed/diff_ranges.py --binary $(TARGET) --mutation
+
+ranges-selftest:
+	@python3 tools/computed/diff_ranges.py --self-test
+	@python3 tools/computed/ranges.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

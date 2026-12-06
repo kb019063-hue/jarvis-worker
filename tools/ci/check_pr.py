@@ -1225,12 +1225,27 @@ def main_note(run: dict | None, jobs: list[dict], twin: dict | None = None) -> s
     so_far = "" if run.get("status") == "completed" else " so far"
     names = ", ".join(bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
     if twin:
+        it = "it" if len(bad) == 1 else "them"
+        since = twin.get("since") or {}
+        if since.get("failed", 0) >= 2 and not since.get("passed"):
+            return (f"`main`'s own CI run at {run['headSha'][:7]} failed{so_far} in {len(bad)} job(s) ({names}), and so have "
+                    f"runs on {since['failed']} other commits since, with none that passed {it}. The same tree passed {it} "
+                    f"in run {twin['run']}, on {twin['sha'][:7]}, the head that was merged: so no merge did this, and it is "
+                    "no test that fails sometimes. Something outside the tree has changed: a date that a test has passed, "
+                    f"a download, a runner. Nothing can be merged while {it} fail{'s' if len(bad) == 1 else ''}. `python3 "
+                    f"tools/ci/run_report.py --run {run['databaseId']}` names what fails; write it on the board if no line "
+                    "there has it, and say it first in your reply: your person calls the landing session (AGENTS.md, "
+                    "\"Working together\", point 6)")
+        seen = ("" if not since.get("failed") or since.get("passed") else
+                f" One run on another commit has failed in {it} since, and none has passed {it}.")
         return (f"`main` is not broken at {run['headSha'][:7]}, though {len(bad)} job(s) of its own CI run failed{so_far} "
-                f"({names}): the same tree passed {'it' if len(bad) == 1 else 'them'} in run {twin['run']}, on "
+                f"({names}): the same tree passed {it} in run {twin['run']}, on "
                 f"{twin['sha'][:7]}, the head that was merged. A job that passes and fails on one tree is a test that "
                 "fails sometimes, not a merge that should not have happened: branch from `main` and measure as usual. "
                 f"`python3 tools/ci/run_report.py --run {run['databaseId']}` names the test; write it on the board if no "
-                "line there has it (AGENTS.md, \"Working together\", point 6), and the landing session mends it")
+                "line there has it (AGENTS.md, \"Working together\", point 6), and the landing session mends it."
+                f"{seen} If your own run fails in the same job, ask again: when every run since fails there, it is "
+                "the clock or the world and not chance, and this line says so")
     return (f"`main` is broken at {run['headSha'][:7]}: {len(bad)} job(s) of its own CI run failed{so_far} ({names}). "
             f"`python3 tools/ci/run_report.py --run {run['databaseId']}` says why. If a merge did it, a branch made "
             "from this `main` has it too: AGENTS.md, \"Working together\", point 6, says what to do; "
@@ -1280,16 +1295,48 @@ def same_tree_pass(commit: dict | None, second_parent: dict | None, runs: list[t
                 continue
             passed = {job.get("name") for job in jobs if job.get("conclusion") == "success"}
             if all(name in passed for name in bad):
-                return {"sha": parents[1], "run": run.get("id") or run.get("databaseId")}
+                return {"sha": parents[1], "run": run.get("id") or run.get("databaseId"),
+                        "began": run.get("created_at") or run.get("run_started_at") or ""}
     except (KeyError, TypeError, AttributeError):
         return None
     return None
 
 
+def runs_since(later: list[tuple[dict, list[dict]]], bad: list[str]) -> dict:
+    """{"failed": n, "passed": m}: on how many commits a run has failed in a
+    job of `bad`, and on how many every job of `bad` has passed, among the
+    runs in `later` (each with its jobs). A commit where one run failed and
+    another passed is one that passed: that is a test that fails sometimes.
+
+    What `same_tree_pass` finds says that no merge broke `main`. It does not
+    say that the job fails only sometimes. On 6 December 2026, an hour after
+    it was written, `main`'s own run failed in "Documentation shape" on the
+    merge of #829, which had passed that job seventeen minutes before: a
+    test of the landing session's had a board dated 4 December in it, the
+    tool it tests reads the board "since two days ago", and at 03:04 UTC the
+    board was two days old. Every run failed there from then on, and this
+    file would have said "`main` is not broken ... a test that fails
+    sometimes: branch from `main` and measure as usual". The runs since tell
+    the two apart: a test that fails sometimes passes in some of them.
+    """
+    failed: set[str] = set()
+    passed: set[str] = set()
+    for run, jobs in later:
+        head = run.get("head_sha") or run.get("headSha") or ""
+        said = {job.get("name"): (job.get("conclusion") or "") for job in jobs}
+        if any(said.get(name) in ("failure", "timed_out") for name in bad):
+            failed.add(head)
+        elif bad and all(said.get(name) == "success" for name in bad):
+            passed.add(head)
+    return {"failed": len(failed - passed), "passed": len(passed)}
+
+
 def twin_of_main(sha: str, bad: list[str]) -> dict | None:
     """`same_tree_pass` for `main`'s head, asked of the API: at most three
-    runs on the head that was merged are read. A lookup that fails finds
-    nothing, and `main` is called broken as before."""
+    runs on the head that was merged are read, and when one of them has
+    the jobs passed, at most six runs that began after it on other commits
+    (`runs_since`). A lookup that fails finds nothing, and `main` is called
+    broken as before."""
     def api(path: str) -> dict:
         got = subprocess.run(("gh", "api", f"{REPO}/{path}"), capture_output=True, text=True, timeout=30)
         return json.loads(got.stdout or "{}") if got.returncode == 0 else {}
@@ -1302,7 +1349,16 @@ def twin_of_main(sha: str, bad: list[str]) -> dict | None:
         listed = api(f"actions/runs?head_sha={parents[1]}&per_page=20").get("workflow_runs") or []
         runs = [(run, api(f"actions/runs/{run['id']}/jobs?per_page=100").get("jobs") or [])
                 for run in [run for run in listed if run.get("status") == "completed"][:3]]
-        return same_tree_pass(commit, second, runs, bad)
+        twin = same_tree_pass(commit, second, runs, bad)
+        if not twin:
+            return None
+        # The runs that began after that one, on other commits: six at most.
+        newest = api("actions/runs?per_page=30").get("workflow_runs") or []
+        later = [run for run in newest
+                 if run.get("head_sha") not in (sha, parents[1]) and (run.get("created_at") or "") > twin["began"]][:6]
+        twin["since"] = runs_since([(run, api(f"actions/runs/{run['id']}/jobs?per_page=100").get("jobs") or [])
+                                    for run in later], bad)
+        return twin
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         return None
 
@@ -3991,10 +4047,21 @@ def self_test() -> int:
                 {"name": "Build & unit tests", "conclusion": "success"},
                 {"name": "Sanitizers: fuzzing", "conclusion": "skipped"}]
     unit = ["Sanitizers: unit suites"]
-    twin_826 = {"sha": "66ea36d" + "0" * 33, "run": 47548406387}
+    twin_826 = {"sha": "66ea36d" + "0" * 33, "run": 47548406387, "began": "2026-12-05T17:32:11Z"}
+    run_826["created_at"] = "2026-12-05T17:32:11Z"
     run_f107184 = {"databaseId": 47552239347, "headSha": "f107184" + "0" * 33, "status": "completed", "conclusion": "failure"}
     flaky_main = ("`main` is not broken at f107184, though 1 job(s) of its own CI run failed (Sanitizers: unit suites): the "
                   "same tree passed it in run 47548406387, on 66ea36d, the head that was merged.")
+    # 6 December 2026: 45dbe62 is the merge of #829, whose head 2992f9e had
+    # passed "Documentation shape" at 02:58; from 03:04 a test in it failed
+    # by the clock.
+    docs = ["Documentation shape"]
+    docs_failed = [{"name": "Documentation shape", "conclusion": "failure"}, {"name": "Build & unit tests", "conclusion": "success"}]
+    docs_passed = [{"name": "Documentation shape", "conclusion": "success"}]
+    run_45dbe62 = {"databaseId": 47602253317, "headSha": "45dbe62" + "0" * 33, "status": "completed", "conclusion": "failure"}
+    twin_829 = {"sha": "2992f9e" + "0" * 33, "run": 47600829058, "began": "2026-12-06T02:57:50Z"}
+    clock_main = ("`main`'s own CI run at 45dbe62 failed in 1 job(s) (Documentation shape), and so have runs on 2 other "
+                  "commits since, with none that passed it.")
     cases += [
         ("the merge has the tree of the head that was merged, and the failed job passed there: that run is found",
          same_tree_pass(merge_826, head_826, [(run_826, jobs_826)], unit), twin_826),
@@ -4026,6 +4093,38 @@ def self_test() -> int:
         ("an answer that is no commit at all: nothing is found, and nothing is thrown",
          [same_tree_pass(answer, head_826, [(run_826, jobs_826)], unit) for answer in (None, {}, {"message": "Not Found"})],
          [None] * 3),
+        ("the line of a test that fails sometimes says to ask again when the own run fails in the same job",
+         "If your own run fails in the same job, ask again" in
+         (main_note(run_f107184, [{"name": "Sanitizers: unit suites", "conclusion": "failure"}], twin_826) or ""), True),
+        ("runs since, on other commits: two that failed in the job, one that passed it elsewhere",
+         runs_since([({"head_sha": "a" * 40}, docs_failed), ({"head_sha": "b" * 40}, docs_failed),
+                     ({"head_sha": "c" * 40}, docs_passed)], docs), {"failed": 2, "passed": 1}),
+        ("...two runs on one commit count once, and a commit where it failed and then passed is one that passed",
+         runs_since([({"head_sha": "a" * 40}, docs_failed), ({"head_sha": "a" * 40}, docs_failed),
+                     ({"head_sha": "b" * 40}, docs_failed), ({"head_sha": "b" * 40}, docs_passed)], docs),
+         {"failed": 1, "passed": 1}),
+        ("...a run where the job was skipped, was cut or is still going says nothing",
+         runs_since([({"head_sha": "a" * 40}, [{"name": "Documentation shape", "conclusion": "skipped"}]),
+                     ({"head_sha": "b" * 40}, [{"name": "Documentation shape", "conclusion": None}]),
+                     ({"head_sha": "c" * 40}, [{"name": "Documentation shape", "conclusion": "cancelled"}]),
+                     ({"head_sha": "d" * 40}, [])], docs), {"failed": 0, "passed": 0}),
+        ("every run since failed in it, on two commits: no merge did it and it is no chance; nothing can be merged",
+         (main_note(run_45dbe62, docs_failed, {**twin_829, "since": {"failed": 2, "passed": 0}}) or "")[:len(clock_main)],
+         clock_main),
+        ("...and that line tells the agent to say it first, and names the run that passed",
+         [text in (main_note(run_45dbe62, docs_failed, {**twin_829, "since": {"failed": 2, "passed": 0}}) or "")
+          for text in ("in run 47600829058, on 2992f9e", "Nothing can be merged while it fails", "say it first in your reply")],
+         [True, True, True]),
+        ("one run since failed and none passed: still a test that fails sometimes, and the line says what was seen",
+         "One run on another commit has failed in it since, and none has passed it." in
+         (main_note(run_45dbe62, docs_failed, {**twin_829, "since": {"failed": 1, "passed": 0}}) or ""), True),
+        ("runs since failed and one passed: a test that fails sometimes, as before",
+         (main_note(run_45dbe62, docs_failed, {**twin_829, "since": {"failed": 3, "passed": 1}}) or "")[:34],
+         "`main` is not broken at 45dbe62, t"),
+        ("no run since at all (the first minutes after the merge): a test that fails sometimes, with the advice to ask again",
+         [(main_note(run_45dbe62, docs_failed, {**twin_829, "since": {"failed": 0, "passed": 0}}) or "")[:34],
+          "One run on another commit" in (main_note(run_45dbe62, docs_failed, {**twin_829, "since": {"failed": 0, "passed": 0}}) or "")],
+         ["`main` is not broken at 45dbe62, t", False]),
         ("failed_jobs: failure and timed_out, sorted; nothing else",
          failed_jobs([{"name": "b", "conclusion": "timed_out"}, {"name": "a", "conclusion": "failure"},
                       {"name": "c", "conclusion": "cancelled"}, {"name": "d", "conclusion": None}]), ["a", "b"]),

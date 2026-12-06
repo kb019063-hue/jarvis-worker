@@ -156,6 +156,22 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
                          "contents", "table", "inline-table", "table-row", "table-cell", "table-row-group",
                          "table-header-group", "table-footer-group", "table-column", "table-column-group",
                          "table-caption", "list-item", "flow-root", "run-in", "ruby"});
+        // CSS Display 3 §2: `display` is two keywords, an outside one and an
+        // inside one or a legacy single-keyword equivalent of the pair. The
+        // two-keyword forms are what a page writes when it means exactly what
+        // it says (`inline flex`, `block flow-root`); the legacy names above
+        // stay, because they are still what the computed value is serialised
+        // as wherever the pair has one (see `css_display_pair`).
+        // The set holds `string_view`s, so every one of these must point at
+        // storage that outlives it: literals, never a `std::string` built in
+        // the loop (a view into one dangles, and the property then takes
+        // nothing at all — which is exactly what the first attempt did).
+        for (const char* pair : {"block flow", "block flow-root", "block flex", "block grid", "block table",
+                                 "block ruby", "block list-item",
+                                 "inline flow", "inline flow-root", "inline flex", "inline grid", "inline table",
+                                 "inline ruby", "inline list-item"}) {
+            values["display"].insert(pair);
+        }
         add("position", {"static", "relative", "absolute", "fixed", "sticky"});
         add("visibility", {"visible", "hidden", "collapse"});
         add("float", {"left", "right", "none", "inline-start", "inline-end"});
@@ -239,7 +255,7 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     // §3.8): every entry is a keyword of its own, and an empty entry is
     // invalid.
     if (name == "background-clip" || name == "background-origin" ||
-        name == "background-repeat") {
+        name == "background-repeat" || name == "background-attachment") {
         for (const auto item : split_top_level(lower, ',')) {
             if (found->second.count(ascii_lower(css_trim_view(item))) == 0) return false;
         }

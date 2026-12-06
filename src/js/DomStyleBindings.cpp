@@ -2865,7 +2865,7 @@ struct SheetRule;
 using SheetRulePtr = std::shared_ptr<SheetRule>;
 
 struct SheetRule {
-    enum class Kind { Style, Media, Keyframes, Keyframe, FontFace };
+    enum class Kind { Style, Media, Container, Keyframes, Keyframe, FontFace };
 
     Kind kind{Kind::Style};
     /// A style rule: what `selectorText` reads, and the rule the cascade
@@ -2877,6 +2877,8 @@ struct SheetRule {
     /// A `CSSMediaRule`: its query, as written, and the rules inside it.
     /// The cascade applies those only when the query matches the window.
     std::string media_text;
+    /// A `CSSContainerRule`: its query, as written (the prelude after `@container`).
+    std::string container_text;
     /// A `CSSKeyframesRule`: the name it declares. A `CSSKeyframeRule`: the
     /// selectors it was written with, `0%` or `50%, 100%`.
     std::string keyframes_name;
@@ -2902,6 +2904,7 @@ struct SheetRule {
 
     bool is_font_face() const { return kind == Kind::FontFace; }
     bool is_media() const { return kind == Kind::Media; }
+    bool is_container() const { return kind == Kind::Container; }
     bool is_keyframes() const { return kind == Kind::Keyframes; }
     bool is_keyframe() const { return kind == Kind::Keyframe; }
     /// Whether the cascade has anything to say about the rule: a style rule,
@@ -2909,6 +2912,7 @@ struct SheetRule {
     /// rule and its frames are for the animation engine and the CSSOM, not
     /// for matching selectors against an element.
     bool is_style_or_media() const { return kind == Kind::Style || kind == Kind::Media; }
+    bool is_style_media_or_container() const { return kind == Kind::Style || kind == Kind::Media || kind == Kind::Container; }
 
     void forget_media_answer() {
         cached_match = -1;
@@ -3005,6 +3009,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         const std::string lower = ascii_lower(prelude);
         if (!prelude.empty() && prelude[0] == '@') {
             const bool is_media = lower.compare(0, 6, "@media") == 0;
+            const bool is_container = lower.compare(0, 10, "@container") == 0;
             const bool is_keyframes = lower.compare(0, 10, "@keyframes") == 0 ||
                                       lower.compare(0, 18, "@-webkit-keyframes") == 0;
             const bool applies = lower.compare(0, 9, "@supports") == 0 || lower.compare(0, 6, "@layer") == 0;
@@ -3063,6 +3068,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Media;
                 rule->media_text = trim(prelude.substr(6));
+                parse_rules(css, at, rule->children, true);
+                out.push_back(std::move(rule));
+            } else if (is_container) {
+                auto rule = std::make_shared<SheetRule>();
+                rule->kind = SheetRule::Kind::Container;
+                rule->container_text = trim(prelude.substr(10));
                 parse_rules(css, at, rule->children, true);
                 out.push_back(std::move(rule));
             } else if (applies) {
@@ -4159,12 +4170,13 @@ bool media_feature_matches(const std::string& feature, float viewport_width, flo
     name = ascii_lower(trim(name));
     const std::string lower_value = ascii_lower(value);
 
-    if (name == "min-width" || name == "max-width" || name == "width") {
+    if (name == "min-width" || name == "max-width" || name == "width" ||
+        name == "min-inline-size" || name == "max-inline-size" || name == "inline-size") {
         double wanted = 0;
         if (!media_length(value, wanted)) return false;
         const double actual = viewport_width;
-        if (name == "width") return std::abs(actual - wanted) < 1e-6;
-        return name == "min-width" ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
+        if (name == "width" || name == "inline-size") return std::abs(actual - wanted) < 1e-6;
+        return (name == "min-width" || name == "min-inline-size") ? actual >= wanted - 1e-6 : actual <= wanted + 1e-6;
     }
     if (name == "min-height" || name == "max-height" || name == "height") {
         double wanted = 0;
@@ -4271,6 +4283,11 @@ bool media_query_matches(const std::string& query, float viewport_width, float v
 /// Whether a `@media` rule's query holds for this window, read once per
 /// window: a sheet's block is asked about by every element the cascade
 /// computes, and its text does not change between them.
+void compute_block(Realm& realm, const Element& element, Block& block, const Node* root, std::string_view pseudo_element);
+bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own);
+const Element* parent_element_of(const Element& el, std::shared_ptr<Node>& keep);
+const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
+const Node* tree_root_of(const Node& n);
 bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewport_height) {
     if (rule.cached_match < 0 || rule.cached_width != viewport_width || rule.cached_height != viewport_height) {
         rule.cached_match = media_query_matches(rule.media_text, viewport_width, viewport_height) ? 1 : 0;
@@ -4279,6 +4296,9 @@ bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewp
     }
     return rule.cached_match == 1;
 }
+
+static std::string extract_container_query(const std::string& text);
+bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element);
 
 // What the cascade gives one element: the declarations that apply to it, the
 // last word on each property. In order of weight: the element's defaults,
@@ -4349,6 +4369,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 if (!rule) continue;
                 if (rule->is_media()) {
                     if (media_rule_matches(*rule, viewport_width, viewport_height)) walk(rule->children, layer);
+                    continue;
+                }
+                if (rule->is_container()) {
+                    if (container_rule_matches(realm, *rule, element)) walk(rule->children, layer);
                     continue;
                 }
                 // A `@keyframes` rule and its frames declare no selector: they
@@ -4956,6 +4980,40 @@ litebird::CalcContext make_calc_context(Realm& realm, const Element& subject, do
         return ctx; // the nearest query container decides, even when its size is not definite
     }
     return ctx;
+}
+
+static std::string extract_container_query(const std::string& text) {
+    size_t first = text.find('(');
+    size_t last = text.rfind(')');
+    if (first != std::string::npos && last != std::string::npos && last > first) return text.substr(first, last - first + 1);
+    if (text.find("style(") != std::string::npos || text.find("style (") != std::string::npos) return "style";
+    return "";
+}
+
+bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element) {
+    std::string q = extract_container_query(rule.container_text);
+    if (q == "style") return false;
+    const Node* top = tree_root_of(element);
+    std::shared_ptr<Node> keep;
+    for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
+        Block block;
+        compute_block(realm, *at, block, top);
+        std::string ct;
+        if (declared_in(block, "container-type", ct) != Found::Yes) continue;
+        std::string lower = ascii_lower(ct);
+        if (lower != "inline-size" && lower != "size") continue;
+        std::string width;
+        double px = 0;
+        bool has_width = false;
+        if (declared_in(block, "width", width) == Found::Yes) {
+            if (length_px(realm, *at, ascii_lower(width), px)) has_width = true;
+        }
+        if (q.empty()) return true;
+        float container_w = has_width ? static_cast<float>(px) : -1.0f;
+        if (container_w < 0) return false;
+        return media_query_matches(q, container_w, 0.0f);
+    }
+    return false;
 }
 
 std::string computed_value(Realm& realm, const Element& element, const Block& block, const std::string& name,

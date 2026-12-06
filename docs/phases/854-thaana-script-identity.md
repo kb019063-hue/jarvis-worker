@@ -79,11 +79,12 @@ Pristine main `41c47d1c7` CLI is **92/134**: exactly **42** Latin/mixed
 negative contexts fail. All 50 actual Thaana, 22 Thaana-mark matches,
 14 same-Thaana negative contexts and six controls pass. Native baseline
 aborts at check **2608**, U+07B2. Production `549f155e2` passes **4908 normal
-checks** and CLI **134/134**. The layout check sums visual fragments and
++ 4908 canonical ASan/UBSan checks**, no report, and CLI **134/134**.
+Canonical sanitizer ran after push, on documentation head `0b87f4e91`. The layout check sums visual fragments and
 asserts an actual RTL fragment: the earlier LTR helper required one unchanged
 text fragment and could not measure this mixed-direction paragraph.
-Canonical own sanitizer, broad gates, strict pixels, earlier font CLI
-controls and isolated costs are pending; draft retained.
+Broad gates, strict pixels, earlier font CLI controls and isolated costs
+are pending; draft retained.
 
 ## Still open
 

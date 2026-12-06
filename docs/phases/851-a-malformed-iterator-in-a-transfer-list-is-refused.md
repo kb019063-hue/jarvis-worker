@@ -145,4 +145,6 @@ with the options sentence, and 5 in the log alone, the second read of
 - `make diff-selectors`, which must not have moved: 18/18 controls pass; 400
   cases, 3160 selectors and 794 pairs asked; 5542 questions, 5542 agree, 0
   disagree; 0 cases refused; 0 cascade drift. It exits 0.
-- The sanitizer build's own suite (`make -j2 asan-suite SUITE=…`): ASAN_PLACEHOLDER
+- The sanitizer build's own suite (`make -j2 asan-suite SUITE=…`): exit 0,
+  the suite passes in the AddressSanitizer and UndefinedBehaviorSanitizer
+  build with no report from either.

@@ -817,7 +817,7 @@ was when the last watch ended.
 | | | | |
 | ~~**The defineProperty and defineProperties cases in test262 are diagnosed**~~ **Done in Phase 841** ([phase](docs/phases/841-defineproperty-cases-are-diagnosed.md)) ([task](docs/tasks/841-the-defineproperty-cases-in-test262-are-diagnosed.md)) | | | |
 | | | | |
-| **`Object.freeze` of a typed array with elements throws a TypeError** ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
+| ~~**`Object.freeze` of a typed array with elements throws a TypeError**~~ **Done in Phase 852** ([phase](docs/phases/852-object-freeze-refuses-typed-array-elements.md)) ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
 | | | | |
 | **`Reflect.apply` refuses a missing argument list** ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
 | | | | |

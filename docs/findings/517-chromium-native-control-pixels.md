@@ -162,3 +162,51 @@ PYTHONPATH="$PWD/build/python-deps" python3 "$H/native_button_compare.py" "$R/ru
 Build both drivers from their respective trees as in the preceding H3 recipe.
 The seven row windows intentionally overlap neither each other nor the outside;
 they detect regional regressions, not pixel equality inside a row.
+
+## Text-only control (6 December)
+
+The text-only probe removes native buttons entirely. Its six absolutely
+positioned 300×25 blocks paint black or gray text on an opaque `#efefef`
+canvas, with explicit `13.3333px/20px Arial, sans-serif`; three use H3's
+button labels, one a longer alphabet/digit control, one a half-pixel x origin,
+and one a lighter text color. At 800×600 Chromium 131 reports DejaVu Sans for
+the first block through `CSS.getPlatformFontsForNode`; the engine on this
+host has DejaVu Sans as its primary system font. Chromium and the engine
+report the six block boxes at the same coordinates and sizes (10,10 / 10,45 /
+10,80 / 10,115 / 10.5,150 / 10,185; each 300×25). Matching boxes and a font
+family do **not** prove identical font files, baselines, glyph advances, or
+coverage rasterization. These blocks are not a replay of the native button's
+text placement, and this control does not attribute H3's pixels to text.
+
+On engine `471467b7`, exact RGBA differences by row are **629, 279, 313,
+1,429, 619, 627** respectively, with **0 outside the six regions** (3,896
+total). On the first row, non-background ink bounds in Chromium are
+`[11,13,107,27)` and in Litebird `[11,13,107,26)`; this is evidence of a
+text rendering or positioning discrepancy separate from chrome, not a diagnosis
+of which part. Fresh H3 on the same build again has **747 / 4,609 / 747**
+different pixels and six passing interaction observations. The existing seven-row
+chrome probe reports 16 / 260 / 589 / 572 / 570 / 150 / 284, also the prior
+baseline counts, and zero outside. Exact parity remains unmet; equal difference
+counts do not establish byte-identical frames.
+
+Reproduction uses the pinned Chromium and Pillow setup in the earlier recipe:
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/button_text_reference.cjs" "$R/text-reference.png"
+./build/litebird --render-png "$R/text-baseline.png" "$H/button_text_probe.html"
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/test_button_text_compare.py"
+# Replace the second baseline with a candidate to test whether any region worsens.
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/button_text_compare.py" \
+  "$R/text-reference.png" "$R/text-baseline.png" "$R/text-baseline.png"
+# This strict gate correctly fails on this baseline: equality is not achieved.
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/button_text_compare.py" \
+  "$R/text-reference.png" "$R/text-baseline.png" "$R/text-baseline.png" --require-equal
+```
+
+The normal comparison rejects any regional or outside regression but is not a
+full-frame equality test; `--require-equal` requires zero RGBA differences
+anywhere. Negative controls cover alpha, a row worsening hidden by another
+row's improvement, outside pixels and image dimensions. H3 remains the final
+acceptance gate, not this synthetic witness.

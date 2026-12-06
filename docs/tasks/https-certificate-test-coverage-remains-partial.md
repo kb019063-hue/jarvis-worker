@@ -4,7 +4,7 @@
 
 ## Files
 
-`src/net/ResourceLoader.cpp`, `tools/security/verify_https.py`
+`src/net/ResourceLoader.cpp`, `tools/security/verify_https.py`, `tests/suites/867-https-crl-revocation.cpp`
 
 ## Described in
 

@@ -16,7 +16,7 @@ External, quoted or escaped URLs; detached contexts; unresolved or wrong-namespa
 
 - `make suite SUITE=tests/suites/843-canvas-filter-url-reference.cpp`: **1/1 suite passed**. The suite checks actual Gaussian output, case-sensitive and document-scoped lookup, unresolved/wrong-case/unsupported references preserving the previous filter, detached-owner refusal, and continued support for a function filter.
 - `make suite SUITE=tests/suites/406-canvas-filter.cpp`: **1/1 suite passed**, retaining the existing function-filter behavior.
-- `make -j2 test`: **831 engine suites passed**; the cross-origin Window/Location and MessageChannel suite passed **114/114**.
+- `make -j2 all && make -j2 test`: **834 engine suites passed**; the cross-origin Window/Location and MessageChannel suite passed **114/114** on the merged-main tree.
 
 ## What is still open
 

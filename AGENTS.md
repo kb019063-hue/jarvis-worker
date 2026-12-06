@@ -645,6 +645,18 @@ was when the last watch ended.
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
+| **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
+| | | | |
+| **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
+| | | | |
+| **A function left open at the end of a declaration list is refused** ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
+| | | | |
+| **`!important` loses to a later normal declaration in one block** ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
+| | | | |
+| **An empty custom property is dropped** ([task](docs/tasks/847-an-empty-custom-property-is-dropped.md)) | | | |
+| | | | |
+| **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
+| | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **A value the property's grammar does not take is stored** ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |

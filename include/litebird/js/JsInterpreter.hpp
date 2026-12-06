@@ -554,8 +554,12 @@ public:
     JsValue run(std::string_view source);
 
     using ScriptOrModuleRecord = JsValue::ScriptOrModuleRecord;
+    /// The import attributes of a dynamic `import()` call (namespace-scope
+    /// `litebird::ImportAttributes`, declared in JsOps.hpp).
+    using ImportAttributes = litebird::ImportAttributes;
     using DynamicImportHandler =
-        std::function<JsValue(const std::string& specifier, const ScriptOrModuleRecord& referrer)>;
+        std::function<JsValue(const std::string& specifier, const ImportAttributes& attributes,
+                              const ScriptOrModuleRecord& referrer)>;
 
     /// Installs or clears the host `HostLoadImportedModule` hook for dynamic
     /// `import(specifier)` (ECMA-262 §13.3.12, HTML §8.1.6.4).

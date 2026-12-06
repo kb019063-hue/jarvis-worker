@@ -454,6 +454,31 @@ struct CounterOp {
     bool operator==(const CounterOp& other) const = default;
 };
 
+/// One layer's `background-size` entry (CSS Backgrounds 3 §3.9): the
+/// cover/contain keywords, or an explicit two-component size where an
+/// omitted second component scales to keep the image's ratio.
+struct BackgroundSizeLayer {
+    BackgroundSizeMode mode{BackgroundSizeMode::Auto};
+    BackgroundComponent w{0.0f, false, true};
+    BackgroundComponent h{0.0f, false, true};
+
+    bool operator==(const BackgroundSizeLayer& other) const = default;
+};
+
+/// One layer of a `background-image` list (CSS Backgrounds 3 §3.3): a comma
+/// piece that is either `none` (an empty layer paints nothing), a `url()`
+/// bitmap resolved at layout time, or one of the three gradient forms. The
+/// layers paint bottom to top — the list's first entry is the topmost.
+struct BackgroundImageLayer {
+    std::string url;
+    std::optional<LinearGradient> linear;
+    std::optional<RadialGradient> radial;
+    std::optional<ConicGradient> conic;
+
+    bool empty() const { return url.empty() && !linear && !radial && !conic; }
+    bool operator==(const BackgroundImageLayer& other) const = default;
+};
+
 struct ComputedStyle {
     Display display{Display::Inline};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
@@ -472,17 +497,11 @@ struct ComputedStyle {
     Color color{Color::black()};
     Color background_color{Color::transparent()};
     bool has_background_image{false};
-    std::optional<LinearGradient> background_gradient;
-    /// A `radial-gradient()` or `repeating-radial-gradient()` background
-    /// (Phase 797): the spec above, computed against the painting box.
-    std::optional<RadialGradient> background_radial_gradient;
-    /// A `conic-gradient()` or `repeating-conic-gradient()` background
-    /// (Phase 798): the spec above, computed against the painting box.
-    std::optional<ConicGradient> background_conic_gradient;
-    /// A `url()` background image (Phase 662): the value as written, resolved
-    /// against the document at layout time and decoded into the element's
-    /// Rare slot; the painter tiles it by the fields below.
-    std::string background_image_url;
+    /// The `background-image` layers (Phase 808), CSS order — `front()` is the
+    /// topmost. `background_image_layers` counts what the declaration named
+    /// (empty `none` layers included), which the clip and origin lists repeat
+    /// against; the stack itself holds every layer the declaration parsed.
+    std::vector<BackgroundImageLayer> background_layers;
     BackgroundRepeat background_repeat{BackgroundRepeat::Repeat};
     /// `background-clip` as a list, one entry per layer; a shorter list repeats.
     /// The colour paints the bottom-most layer's entry (CSS Backgrounds 3 §3.7),
@@ -492,15 +511,18 @@ struct ComputedStyle {
     /// `background-origin` as a list, one entry per layer. The `url()` image is
     /// positioned by the first entry (the topmost layer).
     std::vector<BackgroundOrigin> background_origin_layers{BackgroundOrigin::PaddingBox};
-    /// CSS `background-position`: two components, each a percentage of the
-    /// free space (the keyword positions are 0% / 50% / 100%) or a px length.
-    /// The initial value is `0% 0%`.
-    BackgroundComponent background_position_x{0.0f, true, false};
-    BackgroundComponent background_position_y{0.0f, true, false};
-    BackgroundSizeMode background_size_mode{BackgroundSizeMode::Auto};
-    /// The explicit size's two components (used when the mode is `Explicit`).
-    BackgroundComponent background_size_w{0.0f, false, true};
-    BackgroundComponent background_size_h{0.0f, false, true};
+    /// `background-position` as a list, one entry per layer (CSS Backgrounds 3
+    /// §3.3, Phase 826): each is a percentage of the free space (the keyword
+    /// positions are 0% / 50% / 100%) or a px length. The lists repeat across
+    /// the layer count, like the clip and origin lists above; the initial
+    /// value is `0% 0%`.
+    std::vector<BackgroundComponent> background_position_x_layers{BackgroundComponent{0.0f, true, false}};
+    std::vector<BackgroundComponent> background_position_y_layers{BackgroundComponent{0.0f, true, false}};
+    /// `background-size` as a list, one entry per layer; `auto` is the initial.
+    std::vector<BackgroundSizeLayer> background_size_layers{BackgroundSizeLayer{}};
+    /// `background-repeat` as a list, one entry per layer; `repeat` is the
+    /// initial.
+    std::vector<BackgroundRepeat> background_repeat_layers{BackgroundRepeat::Repeat};
     bool dark_color_scheme{false};
     float width{-1.0f};  // -1 indicates auto
     float height{-1.0f}; // -1 indicates auto

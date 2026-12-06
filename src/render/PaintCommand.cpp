@@ -25,10 +25,13 @@ std::shared_ptr<AnimatedImage> box_animation(const LayoutBox& box) {
 /// The `url()` background image the box's element had loaded at layout time
 /// (Phase 662): decoded pixels in the element's Rare slot, read through the
 /// box's node so the box carries none of it.
-std::shared_ptr<ImageData> box_background_image(const LayoutBox& box) {
+/// The element's decoded `url()` background images, one entry per style layer
+/// in the style's order (Phase 662, Phase 808), read through the box's node.
+const std::vector<std::shared_ptr<ImageData>>& box_background_images(const LayoutBox& box) {
+    static const std::vector<std::shared_ptr<ImageData>> kNone;
     const Node* node = box.node.get();
-    if (!node || !node->is_element()) return nullptr;
-    return node->as_element()->background_image();
+    if (!node || !node->is_element()) return kNone;
+    return node->as_element()->background_images();
 }
 
 /// One tile's rectangle for a `url()` background (CSS Backgrounds 3): the
@@ -36,16 +39,35 @@ std::shared_ptr<ImageData> box_background_image(const LayoutBox& box) {
 /// (a percentage of the free space, or a px length), and the repetition
 /// `background-repeat` asks for. The caller clips to the background area.
 void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip, const ComputedStyle& s,
-                           const std::shared_ptr<ImageData>& image) {
+                           std::size_t layer_index, const std::shared_ptr<ImageData>& image) {
     if (!image || !image->is_valid() || area.width <= 0.0f || area.height <= 0.0f) return;
     if (clip.width <= 0.0f || clip.height <= 0.0f) return;
     const float natural_w = static_cast<float>(image->width);
     const float natural_h = static_cast<float>(image->height);
 
+    // The layer's own entries (Phase 826): each list repeats across the
+    // layer count, so the index wraps the same way the clip list does.
+    const BackgroundComponent pos_x =
+        s.background_position_x_layers.empty()
+            ? BackgroundComponent{0.0f, true, false}
+            : s.background_position_x_layers[layer_index % s.background_position_x_layers.size()];
+    const BackgroundComponent pos_y =
+        s.background_position_y_layers.empty()
+            ? BackgroundComponent{0.0f, true, false}
+            : s.background_position_y_layers[layer_index % s.background_position_y_layers.size()];
+    const BackgroundSizeLayer size =
+        s.background_size_layers.empty()
+            ? BackgroundSizeLayer{}
+            : s.background_size_layers[layer_index % s.background_size_layers.size()];
+    const BackgroundRepeat repeat =
+        s.background_repeat_layers.empty()
+            ? BackgroundRepeat::Repeat
+            : s.background_repeat_layers[layer_index % s.background_repeat_layers.size()];
+
     // The drawn tile size.
     float tile_w = natural_w;
     float tile_h = natural_h;
-    switch (s.background_size_mode) {
+    switch (size.mode) {
         case BackgroundSizeMode::Auto:
             break;
         case BackgroundSizeMode::Cover: {
@@ -74,14 +96,14 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
                 }
                 return c.percent ? c.value * area_size / 100.0f : c.value;
             };
-            const bool w_auto = s.background_size_w.auto_size;
-            const bool h_auto = s.background_size_h.auto_size;
-            tile_w = w_auto ? resolve(s.background_size_w, area.width, natural_w,
-                                      h_auto ? nullptr : &s.background_size_h, natural_h)
-                            : resolve(s.background_size_w, area.width, natural_w, nullptr, natural_h);
-            tile_h = h_auto ? resolve(s.background_size_h, area.height, natural_h,
-                                      w_auto ? nullptr : &s.background_size_w, natural_w)
-                            : resolve(s.background_size_h, area.height, natural_h, nullptr, natural_h);
+            const bool w_auto = size.w.auto_size;
+            const bool h_auto = size.h.auto_size;
+            tile_w = w_auto ? resolve(size.w, area.width, natural_w,
+                                      h_auto ? nullptr : &size.h, natural_h)
+                            : resolve(size.w, area.width, natural_w, nullptr, natural_h);
+            tile_h = h_auto ? resolve(size.h, area.height, natural_h,
+                                      w_auto ? nullptr : &size.w, natural_w)
+                            : resolve(size.h, area.height, natural_h, nullptr, natural_h);
             break;
         }
     }
@@ -92,17 +114,17 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     const auto offset = [](const BackgroundComponent& c, float free) -> float {
         return c.percent ? free * c.value / 100.0f : c.value;
     };
-    const float origin_x = area.x + offset(s.background_position_x, area.width - tile_w);
-    const float origin_y = area.y + offset(s.background_position_y, area.height - tile_h);
+    const float origin_x = area.x + offset(pos_x, area.width - tile_w);
+    const float origin_y = area.y + offset(pos_y, area.height - tile_h);
 
     // Repetition: tiles stand at origin + k * tile in each repeated axis,
     // for every k that puts one inside the area (CSS Backgrounds 3 §3.4 —
     // the first tile is the positioned one, and the tiling extends backwards
     // and forwards from it).
-    const bool repeat_x = s.background_repeat == BackgroundRepeat::Repeat ||
-                          s.background_repeat == BackgroundRepeat::RepeatX;
-    const bool repeat_y = s.background_repeat == BackgroundRepeat::Repeat ||
-                          s.background_repeat == BackgroundRepeat::RepeatY;
+    const bool repeat_x = repeat == BackgroundRepeat::Repeat ||
+                          repeat == BackgroundRepeat::RepeatX;
+    const bool repeat_y = repeat == BackgroundRepeat::Repeat ||
+                          repeat == BackgroundRepeat::RepeatY;
     auto first_below = [](float origin, float tile, float area_min) -> float {
         if (tile <= 0.0f || origin >= area_min) return origin;
         const float steps = std::floor((area_min - origin) / tile);
@@ -352,11 +374,15 @@ void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
     // the remaining pixel. Only use that paint treatment while the UA chrome
     // is intact; author-supplied background/border styling stays on the normal
     // CSS box path.
+    bool style_has_gradient_image = false;
+    for (const BackgroundImageLayer& layer : s.background_layers) {
+        if (layer.linear || layer.radial || layer.conic) style_has_gradient_image = true;
+    }
     const bool native_button_chrome = native_button &&
         s.background_color == Color(239, 239, 239) &&
         s.border_color == Color(118, 118, 118) &&
-        s.border_radius == 2.0f && !s.background_gradient && !s.background_radial_gradient &&
-        !s.background_conic_gradient &&
+        s.border_style == EdgeStyles(BorderStyle::Solid) &&
+        s.border_radius == 2.0f && !style_has_gradient_image &&
         border.top == 2.0f && border.right == 2.0f &&
         border.bottom == 2.0f && border.left == 2.0f;
     if (!s.is_visible()) return;
@@ -372,26 +398,20 @@ void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
             cmd.color = s.background_color;
             list.add(cmd);
         }
-        if (!box->background_propagated && s.background_gradient) {
-            DrawRectCommand cmd;
-            cmd.rect = bg_rect;
-            cmd.color = Color::transparent();
-            cmd.gradient = s.background_gradient;
-            list.add(cmd);
-        }
-        if (!box->background_propagated && s.background_radial_gradient) {
-            DrawRectCommand cmd;
-            cmd.rect = bg_rect;
-            cmd.color = Color::transparent();
-            cmd.radial_gradient = s.background_radial_gradient;
-            list.add(cmd);
-        }
-        if (!box->background_propagated && s.background_conic_gradient) {
-            DrawRectCommand cmd;
-            cmd.rect = bg_rect;
-            cmd.color = Color::transparent();
-            cmd.conic_gradient = s.background_conic_gradient;
-            list.add(cmd);
+        // The column's image layers, bottom to top (Phase 808); a column
+        // paints no borders, so no per-layer clip boxes are read here.
+        if (!box->background_propagated && s.has_background_image) {
+            for (std::size_t idx = s.background_layers.size(); idx-- > 0;) {
+                const BackgroundImageLayer& layer = s.background_layers[idx];
+                if (layer.empty()) continue;
+                DrawRectCommand cmd;
+                cmd.rect = bg_rect;
+                cmd.color = Color::transparent();
+                if (layer.linear) cmd.gradient = layer.linear;
+                else if (layer.radial) cmd.radial_gradient = layer.radial;
+                else cmd.conic_gradient = layer.conic;
+                list.add(cmd);
+            }
         }
         return;
     }
@@ -456,42 +476,58 @@ if (!skip_cell_chrome && !box->background_propagated && !s.background_color.is_t
     cmd.color = s.background_color;
     list.add(cmd);
 }
-if (!skip_cell_chrome && !box->background_propagated && s.background_gradient) {
-    DrawRectCommand cmd;
-    cmd.rect = bg_clip_rect;
-    cmd.color = Color::transparent();
-    cmd.border_radius = bg_clip_radius;
-    cmd.gradient = s.background_gradient;
-    list.add(cmd);
-}
-if (!skip_cell_chrome && !box->background_propagated && s.background_radial_gradient) {
-    DrawRectCommand cmd;
-    cmd.rect = bg_clip_rect;
-    cmd.color = Color::transparent();
-    cmd.border_radius = bg_clip_radius;
-    cmd.radial_gradient = s.background_radial_gradient;
-    list.add(cmd);
-}
-if (!skip_cell_chrome && !box->background_propagated && s.background_conic_gradient) {
-    DrawRectCommand cmd;
-    cmd.rect = bg_clip_rect;
-    cmd.color = Color::transparent();
-    cmd.border_radius = bg_clip_radius;
-    cmd.conic_gradient = s.background_conic_gradient;
-    list.add(cmd);
-}
-// 1b. A `url()` background image (Phase 662): tiles of the decoded bitmap,
-// clipped to the background area, over the color and under the borders.
-if (!skip_cell_chrome && !box->background_propagated && !s.background_image_url.empty()) {
-    // The image is positioned and sized in its origin box, and clipped to the
-    // background-clip area (the colour's rule, the bottom-most layer).
-    Rect origin_rect = box->dimensions.padding_box();
-    if (!s.background_origin_layers.empty()) {
-        const BackgroundOrigin origin = s.background_origin_layers.front();
-        if (origin == BackgroundOrigin::BorderBox) origin_rect = box->dimensions.border_box();
-        else if (origin == BackgroundOrigin::ContentBox) origin_rect = box->dimensions.content;
+// 1a. The image layers (CSS Backgrounds 3 §3.3, Phase 808): painted bottom to
+// top through the painter's source-over blend — the list's first entry, the
+// topmost, paints last. Each layer clips to its own background-clip list
+// entry (the list repeats across the layer count, as the colour's
+// bottom-most entry above does) and each `url()` layer positions and sizes
+// in its own background-origin entry.
+if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) {
+    const std::size_t n_layers = std::max<std::size_t>(1, s.background_image_layers);
+    const auto& images = box_background_images(*box);
+    for (std::size_t idx = n_layers; idx-- > 0;) {
+        if (idx >= s.background_layers.size()) continue;
+        const BackgroundImageLayer& layer = s.background_layers[idx];
+        if (layer.empty()) continue;
+        Rect layer_clip = box->dimensions.padding_box();
+        float layer_clip_radius = s.border_radius;
+        if (!s.background_clip_layers.empty()) {
+            const BackgroundClip clip = s.background_clip_layers[idx % s.background_clip_layers.size()];
+            if (clip == BackgroundClip::BorderBox) {
+                layer_clip = box->dimensions.border_box();
+            } else if (clip == BackgroundClip::ContentBox) {
+                layer_clip = box->dimensions.content;
+                // The curve of the outer edge is inset by the border and padding on each side.
+                const float inset = std::max({box->dimensions.border.top + box->dimensions.padding.top,
+                                              box->dimensions.border.right + box->dimensions.padding.right,
+                                              box->dimensions.border.bottom + box->dimensions.padding.bottom,
+                                              box->dimensions.border.left + box->dimensions.padding.left});
+                layer_clip_radius = std::max(0.0f, s.border_radius - inset);
+            }
+        }
+        if (layer.linear || layer.radial || layer.conic) {
+            DrawRectCommand cmd;
+            cmd.rect = layer_clip;
+            cmd.color = Color::transparent();
+            cmd.border_radius = layer_clip_radius;
+            if (layer.linear) cmd.gradient = layer.linear;
+            else if (layer.radial) cmd.radial_gradient = layer.radial;
+            else cmd.conic_gradient = layer.conic;
+            list.add(cmd);
+        }
+        if (!layer.url.empty()) {
+            Rect layer_origin = box->dimensions.padding_box();
+            if (!s.background_origin_layers.empty()) {
+                const BackgroundOrigin origin =
+                    s.background_origin_layers[idx % s.background_origin_layers.size()];
+                if (origin == BackgroundOrigin::BorderBox) layer_origin = box->dimensions.border_box();
+                else if (origin == BackgroundOrigin::ContentBox) layer_origin = box->dimensions.content;
+            }
+            const std::shared_ptr<ImageData> image =
+                idx < images.size() ? images[idx] : nullptr;
+            emit_background_tiles(list, layer_origin, layer_clip, s, idx, image);
+        }
     }
-    emit_background_tiles(list, origin_rect, bg_clip_rect, s, box_background_image(*box));
 }
 
 // 2. Borders
@@ -1046,8 +1082,39 @@ DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const
         // distinguish it from an arbitrary subtree and use the white backdrop.
         if (root_box->has_document_canvas) {
             DrawCanvasCommand canvas_cmd{root_box->canvas_background};
-            if (root_box->canvas_gradient) canvas_cmd.gradient = *root_box->canvas_gradient;
             list.add(std::move(canvas_cmd));
+            // The layers the canvas took over (CSS Backgrounds 3 §2.14.2,
+            // Phase 808), bottom to top: one command per gradient layer over
+            // the whole canvas, and each `url()` layer tiled by the source
+            // element's position and repeat fields in the source box's area —
+            // the root element's box is the initial containing block, so its
+            // border box is the canvas the root's background paints on.
+            const auto& canvas_images = box_background_images(*root_box);
+            const std::vector<BackgroundImageLayer>& canvas_layers =
+                root_box->canvas_layers ? *root_box->canvas_layers : std::vector<BackgroundImageLayer>{};
+            // Bottom to top, like the box path: the stack's front() is the
+            // topmost layer and paints last (this loop ran forward once and
+            // the opaque bottom layer covered the translucent top one —
+            // reftest background-attachment-margin-root-001 caught it).
+            for (std::size_t i = canvas_layers.size(); i-- > 0;) {
+                const BackgroundImageLayer& layer = canvas_layers[i];
+                if (layer.empty()) continue;
+                if (layer.linear || layer.radial || layer.conic) {
+                    DrawCanvasCommand layer_cmd{Color::transparent()};
+                    if (layer.linear) layer_cmd.gradient = layer.linear;
+                    else if (layer.radial) layer_cmd.radial_gradient = layer.radial;
+                    else layer_cmd.conic_gradient = layer.conic;
+                    list.add(std::move(layer_cmd));
+                }
+                if (!layer.url.empty() && root_box->style) {
+                    const std::shared_ptr<ImageData> image =
+                        i < canvas_images.size() ? canvas_images[i] : nullptr;
+                    if (image) {
+                        const Rect canvas_area = root_box->dimensions.border_box();
+                        emit_background_tiles(list, canvas_area, canvas_area, *root_box->style, i, image);
+                    }
+                }
+            }
         }
         TopLayer top{top_layer, nullptr};
         paint_atom(root_box, list, top);

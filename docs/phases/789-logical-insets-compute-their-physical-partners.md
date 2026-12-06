@@ -4,8 +4,9 @@
 logical inset longhands readable in the CSSOM and left one paired-value question
 open: on the same `horizontal-tb` element, both references returned the logical
 value and its mapped physical value, while Litebird returned the logical value
-beside `auto` for the physical side. This phase closes that computed-style gap;
-it does not add vertical writing-mode support or change layout.
+beside `auto` for the physical side. This phase closes that computed-style gap
+for `horizontal-tb` insets; it does not change layout or address vertical inset
+mapping.
 
 ## The mapping, without replacing the logical value
 
@@ -69,9 +70,11 @@ one_suite: 1 suite(s) passed, each alone: horizontal_logical_insets_are_also_the
 
 ## What remains outside this phase
 
-This engine does not implement vertical writing-mode layout, so this phase makes
-no vertical mapping claim and does not test one. The initial finding also did not
-ask about the cascade order between a logical inset and a simultaneously authored
-physical inset; this phase addresses the measured logical-only case and keeps the
-existing direct-only physical path intact. Layout positioning and used inset
-values are unchanged.
+Phase 789 did not measure or implement vertical inset mapping, and makes no claim
+about those CSSOM values. Phase 809 separately measures and maps computed margin
+and padding partners in horizontal, vertical and sideways writing modes; it does
+not change inset mapping or layout. The initial finding also did not ask about the
+cascade order between a logical inset and a simultaneously authored physical
+inset; this phase addresses the measured logical-only case and keeps the existing
+direct-only physical path intact. Layout positioning and used inset values are
+unchanged.

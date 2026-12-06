@@ -547,3 +547,131 @@ checks, strict 119-page RGBA comparison, fuzzing and isolated cost measurements
 pass. General ScriptExtensions,
 wider matching/loading and real-font parity remain open. See
 [Phase 796](../../docs/phases/796-cyrillic-script-identity.md).
+
+## Phase 801 — independent WOFF 2 fixtures
+
+`801-make-woff2-fixtures.py` builds the corpus with **fontTools 4.69.1**
+compressions of the W3C test suite's reference TrueType fonts
+(`SFNT-TTF.ttf`, `SFNT-TTF-Composite.ttf`, fetched from `w3c/woff2-tests`
+into ignored `build/` when absent) plus hand-packed edge fixtures (all
+three 255UInt16 encodings at 506 points, long loca, explicit bounding
+boxes, hmtx transform flags 2 and 3, `loca`-before-`glyf`, and twenty-odd
+refusal shapes). Every accept fixture's golden is the
+`801-woff2-oracle.py` reconstruction and is cross-checked byte-for-byte
+against the reference decoder of the specification's editors before it is
+written; a fixture the two do not agree on is a generation failure, not a
+golden (the one recorded divergence is the reference's wrong `loca`
+directory offset for `loca`-first input). `801-woff2-oracle.json` records
+expectations, golden names and the `#conform-*` rule of each refusal.
+
+```sh
+pip install --break-system-packages fonttools==4.69.1 brotli
+python3 tests/font/801-make-woff2-fixtures.py
+g++ -std=c++20 -O2 -Wall -Iinclude tests/font/801-woff2-probe.cpp \
+    src/render/Woff2Decoder.cpp src/net/Brotli.cpp src/net/BrotliTables.cpp \
+    -o build/801-woff2-probe
+python3 tests/font/801-check-woff2-oracle.py --decoder build/801-woff2-probe
+```
+
+The checker grades the fixtures (36 agree) and then the W3C's own compiled
+Format corpus (`w3c/woff2-compiled-tests`, downloaded to ignored `build/`
+when absent) against the `testcaseindex.xht` validity contract: **193
+agree, 103 out of scope, 0 mismatched** out of 296 cases. The out-of-scope
+set is the never-inflated metadata stream's content rules, counted as
+scope, never as agreement. See [Phase 801](../../docs/phases/801-woff2-webfonts.md).
+
+## Phase 807: Georgian identity excludes block holes and Common U+10FB
+
+`807-make-georgian-script-fixtures.py` independently enumerates all **173**
+Unicode 17 Georgian scalars with Node/fontTools and all **19** non-Georgian
+values in the old block spans (1 Common + 18 unassigned). Three Ahem-derived
+fonts (public-domain/CC0 source attributed above) supply Georgian-only `ccmp`,
+mark/mkmk anchors and physical-face sentinel advances. The manifest records
+versions, hashes, cmaps, ranges, inventory and **255** HarfBuzz contracts:
+173 positives, every negative in four contexts, four ordinary/Inherited
+controls and two named/installed Inherited-mark matches.
+
+```sh
+PYTHONPATH=build/807-python-deps python3 tests/font/807-make-georgian-script-fixtures.py
+make suite SUITE=tests/suites/807-georgian-script-itemization.cpp
+python3 tests/font/807-build-cli-fixture.py
+python3 tests/font/807-check-georgian-script-render.py
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/807-georgian-script-itemization.cpp
+# Alone with a preserved pristine-main configured host:
+python3 tests/font/807-measure-georgian-script-cost.py --before build/807-cli-before --reps 31
+```
+
+The configured host invokes unmodified `src/main.cpp`; independently known
+PNG ink/area is not copied from an engine rendering. Baseline **198/255**,
+native baseline check **6244** at U+10C6; corrected **9261 normal + 9261
+canonical ASan/UBSan checks**, no report, and CLI **255/255**.
+Full 809-suite regressions, fifteen earlier font CLI checks, strict 119-page
+RGBA comparison, fuzzing and isolated costs pass. General ScriptExtensions,
+wider matching/loading, WOFF2 and real-font parity are not part of this Georgian slice. See
+[Phase 807](../../docs/phases/807-georgian-script-identity.md).
+
+## Phase 821: Armenian identity excludes five unassigned block holes
+
+`821-make-armenian-script-fixtures.py` exhausts all **96** Unicode 17 Armenian
+scalars and the five unassigned values in the old spans. Node and pinned
+fontTools **4.61.1** must agree on the entire repertoire and negative list;
+the script-data revision is asserted, not guessed from a package version.
+Three deterministic Ahem-derived fonts (public-domain/CC0 source attributed
+above) supply Armenian-only `ccmp`, mark/mkmk anchors and physical-face
+sentinel advances. **122** explicit HarfBuzz contracts comprise 96 positives,
+each of five negatives in four contexts, four ordinary/Inherited controls
+and two named/installed Inherited-mark matches.
+
+```sh
+python3 -m pip install --target build/821-python-deps fonttools==4.61.1 uharfbuzz==0.52.0
+PYTHONPATH=build/821-python-deps python3 tests/font/821-make-armenian-script-fixtures.py
+make suite SUITE=tests/suites/821-armenian-script-itemization.cpp
+python3 tests/font/821-build-cli-fixture.py
+python3 tests/font/821-check-armenian-script-render.py
+# After pushing, canonical own sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/821-armenian-script-itemization.cpp
+# Alone with a preserved pristine-main configured host:
+python3 tests/font/821-measure-armenian-script-cost.py --before build/821-cli-before --reps 31
+```
+
+The configured host invokes unmodified `src/main.cpp`; PNG ink/area comes
+from independent fontTools/HarfBuzz expectations. Pristine **107/122 →
+122/122**, native baseline check **3472** at U+0530; corrected **4473 normal
++ 4473 canonical ASan/UBSan checks**, no report, pass. Full 820-suite
+regressions, sixteen earlier font CLI checks, strict 119-page RGBA comparison,
+fuzzing and isolated costs pass. General ScriptExtensions, wider
+fallback, future Unicode-version adoption and real-font parity remain open.
+See [Phase 821](../../docs/phases/821-armenian-script-identity.md).
+
+## Phase 825: Thai identity excludes baht and 41 unassigned block holes
+
+`825-make-thai-script-fixtures.py` independently exhausts all **86** Unicode
+17 Thai scalars and **42** non-Thai block values. Node and fontTools 4.61.1
+must agree over the entire scalar space; Scripts-17.0.0 is asserted. Three
+deterministic Ahem-derived fonts (public-domain/CC0 source attributed above)
+supply Thai-only `ccmp`, mark/mkmk anchors and physical-face sentinels.
+**292** explicit HarfBuzz contracts include 86 positive features, 32
+named/installed Thai-mark matches, every negative in four contexts, four
+ordinary/Inherited controls and two named/installed Inherited-mark matches.
+
+```sh
+python3 -m pip install --target build/825-python-deps fonttools==4.61.1 uharfbuzz==0.52.0
+PYTHONPATH=build/825-python-deps python3 tests/font/825-make-thai-script-fixtures.py
+make suite SUITE=tests/suites/825-thai-script-itemization.cpp
+python3 tests/font/825-build-cli-fixture.py
+python3 tests/font/825-check-thai-script-render.py
+# After pushing, canonical own sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/825-thai-script-itemization.cpp
+# Alone with a preserved pristine-main configured host:
+python3 tests/font/825-measure-thai-script-cost.py --before build/825-cli-before --reps 31
+```
+
+The configured host invokes unmodified `src/main.cpp`; independent
+fontTools/HarfBuzz expectations predict PNG ink/area. Pristine **166/292 →
+292/292**, native baseline check **4275** at U+0E00; repaired **10604 normal
++ 10604 canonical ASan/UBSan checks**, no report, pass. Full 826-suite
+regressions, seventeen earlier font CLI checks, strict 119-page RGBA
+comparison, fuzzing and isolated costs pass. General ScriptExtensions, wider
+matching, shaping completeness and reference-browser parity remain open.
+See [Phase 825](../../docs/phases/825-thai-script-identity.md).

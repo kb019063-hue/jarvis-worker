@@ -418,6 +418,22 @@ within the hour, and the first lot was started again four times.
    twice in a quarter of an hour (03:32 and 03:44 UTC) for empty rows it
    had put in by hand, each time against a table that had moved on.
 
+   A conflict in a ledger of answers that may only fall
+   (`tests/computed/ledger.txt` and its like), which two pull requests
+   have each made shorter, is carried by `tools/watch/carry_ledger.py`:
+   the entries the pull request took out are taken out of the ledger as
+   it is in the lot, the count in its head is written again, and anything
+   else (an entry it added, a head it changed in another way) is refused.
+   It does not run the engine: whether the ledger is exact is said by the
+   lane, in the sandbox and in the lot's run. And a carried pull request
+   is tried first like any other, the more so when no CI run was ever on
+   its code. On 5 December #817 had gone back for that ledger (#818 had
+   landed its twelve answers first) and its agent's turn had ended. With
+   the ledger carried the lane counted 63 and called it exact, and all
+   827 suites passed. It was not carried: on a page written for the
+   trial, a `color` and a `font-size` declared after `all: initial` were
+   lost to layout and paint, which `main` had drawn right.
+
    **Two pull requests that each pass can fail together**, which is what
    the run on the lot is for. On 22 November #176 filled the answer of
    `map` with a `Set` and #193 made a `Set` on a hole ask the prototype;
@@ -449,7 +465,20 @@ within the hour, and the first lot was started again four times.
    line that begins `!!` (`claim N`, `merge N` and `watch` have it too):
    a job of `main`'s own newest CI run has failed. Read why first
    (`python3 tools/ci/run_report.py --run ID`). A download that failed or
-   a slow machine is not a broken `main`: do nothing. A merge that should
+   a slow machine is not a broken `main`: do nothing. Nor is a job that
+   passed on the same tree before the merge: when the head that was merged
+   had `main` in it, the merge has that head's tree, and a job that passed
+   there and failed here is a test that fails sometimes. The line then
+   begins "`main` is not broken" and names the run in which the job
+   passed; you branch and measure as usual, and write the test that
+   `run_report.py` names on the board, unless a line there has it. The
+   landing session mends it at its next watch. (On 5 December `main`'s own
+   run failed after #826's merge at 18:11 UTC, in one sanitizer job that
+   had passed on the same tree forty minutes before: a suite #822 had
+   brought waited for the first message of a worker that sends four, and
+   on a slow machine read the answer off the first. The line said "`main`
+   is broken" for eight hours, GitHub allowed no rerun, and an agent's new
+   branch waited until the person said "watch".) A merge that should
    not have happened is (#449 on 25 November, merged with no CI run: 7 of
    18 jobs failed on `main`, and with them the run of #450, which had
    changed none of it). Then:

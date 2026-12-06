@@ -1,5 +1,7 @@
 # Finding 793 — the bytecode had no opcode for `delete super`
 
+> **Corrected by the landing session (Lander), 5 December 2026:** no script reaches the new opcode yet, `make verify-bytecode` promoted nothing from "refused" to "agree", the suite does not go through `eval_bytecode`, and `build/litebird` has no `--run-js-bytecode`. What was measured is at the top of [Phase 793](../phases/793-the-bytecode-vm-knows-delete-super-throws.md).
+
 Phase 772 made `delete super.x` throw `ReferenceError` in the tree-walker:
 
 ```

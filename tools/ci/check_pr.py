@@ -1205,10 +1205,12 @@ def show_number_clashes() -> int:
     return 0
 
 
-def main_note(run: dict | None, jobs: list[dict]) -> str | None:
+def main_note(run: dict | None, jobs: list[dict], twin: dict | None = None) -> str | None:
     """What an agent is told about the newest CI run on `main`: nothing until a
     job of it has failed. `run` is an entry of `gh run list --json
-    databaseId,headSha,status,conclusion`, `jobs` the jobs of that run.
+    databaseId,headSha,status,conclusion`, `jobs` the jobs of that run, and
+    `twin` what `same_tree_pass` found: a run in which the jobs that failed
+    here passed on this very tree.
 
     #449 was merged on 25 November at 21:32:51 with no CI run and broke
     `main` for nine minutes. The first job of `main`'s own run had failed 49
@@ -1217,15 +1219,92 @@ def main_note(run: dict | None, jobs: list[dict]) -> str | None:
     and its agent was told by hand half an hour later."""
     if not run:
         return None
-    bad = sorted(job["name"] for job in jobs if (job.get("conclusion") or "") in ("failure", "timed_out"))
+    bad = failed_jobs(jobs)
     if not bad:
         return None
     so_far = "" if run.get("status") == "completed" else " so far"
     names = ", ".join(bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
+    if twin:
+        return (f"`main` is not broken at {run['headSha'][:7]}, though {len(bad)} job(s) of its own CI run failed{so_far} "
+                f"({names}): the same tree passed {'it' if len(bad) == 1 else 'them'} in run {twin['run']}, on "
+                f"{twin['sha'][:7]}, the head that was merged. A job that passes and fails on one tree is a test that "
+                "fails sometimes, not a merge that should not have happened: branch from `main` and measure as usual. "
+                f"`python3 tools/ci/run_report.py --run {run['databaseId']}` names the test; write it on the board if no "
+                "line there has it (AGENTS.md, \"Working together\", point 6), and the landing session mends it")
     return (f"`main` is broken at {run['headSha'][:7]}: {len(bad)} job(s) of its own CI run failed{so_far} ({names}). "
             f"`python3 tools/ci/run_report.py --run {run['databaseId']}` says why. If a merge did it, a branch made "
             "from this `main` has it too: AGENTS.md, \"Working together\", point 6, says what to do; "
             "measure nothing on that tree, and `git fetch origin && git merge origin/main` again when `main` is mended")
+
+
+def failed_jobs(jobs: list[dict]) -> list[str]:
+    """The names of the jobs that failed, as `main_note` counts them."""
+    return sorted(job["name"] for job in jobs if (job.get("conclusion") or "") in ("failure", "timed_out"))
+
+
+def same_tree_pass(commit: dict | None, second_parent: dict | None, runs: list[tuple[dict, list[dict]]],
+                   bad: list[str]) -> dict | None:
+    """{"sha": the head that was merged, "run": a run on it} when the jobs in
+    `bad` each passed there and that head has the very tree `main` has now;
+    None in every other case, and then `main` is called broken as before.
+
+    `commit` is what `gh api repos/.../commits/SHA` answers for `main`'s head,
+    `second_parent` what `gh api repos/.../git/commits/SHA` answers for the
+    second parent of that merge, and `runs` the runs on the second parent,
+    newest first, each with its jobs.
+
+    On 5 December 2026 #826 was merged at 18:11 UTC with `main` in its head:
+    the merge f107184 has the tree of that head, 66ea36d, on which every job
+    had passed forty minutes before (run 47548406387). In `main`'s own run
+    one job failed, "Sanitizers: unit suites", in a suite #822 had brought
+    that afternoon, whose wait a slow machine could beat. Every `check_pr.py`
+    said "`main` is broken" from then on. `gh run rerun --failed` answered
+    "cannot be rerun", only a push to `main` starts a run there, and nothing
+    is merged from a branch made from a broken tree: at 02:18 an agent wrote
+    on the board that its new branch was still waiting. A tree that passed a
+    job and failed it has a test that fails sometimes. That is to be said
+    and mended, and it is no reason to stop.
+
+    A job that was skipped on that head is not one that passed there: a
+    short run skips many.
+    """
+    try:
+        parents = [parent["sha"] for parent in (commit or {}).get("parents") or []]
+        tree = (commit or {})["commit"]["tree"]["sha"]
+        if len(parents) != 2 or not bad or (second_parent or {}).get("sha") != parents[1]:
+            return None
+        if not tree or (second_parent or {})["tree"]["sha"] != tree:
+            return None
+        for run, jobs in runs:
+            if (run.get("head_sha") or run.get("headSha")) != parents[1]:
+                continue
+            passed = {job.get("name") for job in jobs if job.get("conclusion") == "success"}
+            if all(name in passed for name in bad):
+                return {"sha": parents[1], "run": run.get("id") or run.get("databaseId")}
+    except (KeyError, TypeError, AttributeError):
+        return None
+    return None
+
+
+def twin_of_main(sha: str, bad: list[str]) -> dict | None:
+    """`same_tree_pass` for `main`'s head, asked of the API: at most three
+    runs on the head that was merged are read. A lookup that fails finds
+    nothing, and `main` is called broken as before."""
+    def api(path: str) -> dict:
+        got = subprocess.run(("gh", "api", f"{REPO}/{path}"), capture_output=True, text=True, timeout=30)
+        return json.loads(got.stdout or "{}") if got.returncode == 0 else {}
+    try:
+        commit = api(f"commits/{sha}")
+        parents = [parent["sha"] for parent in commit.get("parents") or []]
+        if len(parents) != 2 or not bad:
+            return None
+        second = api(f"git/commits/{parents[1]}")
+        listed = api(f"actions/runs?head_sha={parents[1]}&per_page=20").get("workflow_runs") or []
+        runs = [(run, api(f"actions/runs/{run['id']}/jobs?per_page=100").get("jobs") or [])
+                for run in [run for run in listed if run.get("status") == "completed"][:3]]
+        return same_tree_pass(commit, second, runs, bad)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return None
 
 
 def newest_run_on_main(answer: dict | None) -> dict | None:
@@ -1270,7 +1349,9 @@ def main_run_note() -> str | None:
                               capture_output=True, text=True, timeout=30)
         if jobs.returncode != 0:
             return unread_main_note(jobs.stderr or jobs.stdout)
-        return main_note(run, json.loads(jobs.stdout or "{}").get("jobs", []))
+        its_jobs = json.loads(jobs.stdout or "{}").get("jobs", [])
+        bad = failed_jobs(its_jobs)
+        return main_note(run, its_jobs, twin_of_main(run["headSha"], bad) if bad else None)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         return unread_main_note(f"{type(error).__name__}: {error}")
 
@@ -2487,10 +2568,21 @@ def rewrites(last: Watch, until: datetime | None) -> bool:
     A look of the same watch (the same end) rewrites its comment, and so does
     the end of a watch; a new watch gets a comment of its own, at the foot of
     the board where it is seen. `until` is None for the end of a watch.
+
+    A watch that is on and is given another end is that watch with its hour
+    moved (tools/watch/watch.sh `hour`: once a watch), and its comment is
+    rewritten as well. Until 5 December 2026 another end always meant a new
+    watch. That day's watch moved its hour at 09:51 UTC from 10:00 to 10:20:
+    a second status was written at the foot of the board, and the first went
+    on saying "WATCH ON until 10:00, last look 09:50" above it until the
+    landing session changed it by hand after the watch. No agent's answer
+    hung on it, since the last status decides; a person reading the board
+    saw two watches. A watch nobody ended (its time is up, or nobody has
+    looked for half an hour) is not on, and what follows it is a new watch.
     """
     if last.comment is None or last.state in ("off", "none"):
         return False
-    return until is None or last.until == until
+    return until is None or last.until == until or last.state == "on"
 
 
 def stray_status(comments: list[dict], comment: dict | None) -> dict | None:
@@ -3640,11 +3732,17 @@ def self_test() -> int:
          [rewrites(watch_state(board, at("2026-11-23 05:10")), at("2026-11-23 12:00")),
           rewrites(watch_state(board, at("2026-11-23 05:10")), None),
           rewrites(watch_state(board, at("2026-11-23 13:00")), None)], [True, True, True]),
-        ("a new watch (another end, or after an OFF, or on an empty board) gets a comment of its own",
-         [rewrites(watch_state(board, at("2026-11-23 05:10")), at("2026-11-23 20:00")),
-          rewrites(watch_state(board + [off], at("2026-11-23 07:00")), at("2026-11-23 12:00")),
+        ("a new watch (after an OFF, on an empty board, or after one nobody ended: its time is up, or nobody "
+         "has looked for half an hour) gets a comment of its own",
+         [rewrites(watch_state(board + [off], at("2026-11-23 07:00")), at("2026-11-23 12:00")),
           rewrites(watch_state([], at("2026-11-23 07:00")), at("2026-11-23 12:00")),
-          rewrites(watch_state(board + [off], at("2026-11-23 07:00")), None)], [False] * 4),
+          rewrites(watch_state(board + [off], at("2026-11-23 07:00")), None),
+          rewrites(watch_state(board, at("2026-11-23 13:00")), at("2026-11-23 20:00")),
+          rewrites(watch_state(board, at("2026-11-23 05:40")), at("2026-11-23 20:00"))], [False] * 5),
+        ("a watch that is on and is given another end has moved its hour: its comment is rewritten, and no "
+         "second one says ON above it (5 December)",
+         [watch_state(board, at("2026-11-23 05:10")).state,
+          rewrites(watch_state(board, at("2026-11-23 05:10")), at("2026-11-23 20:00"))], ["on", True]),
         ("sent back: at which head, and the whole of what was written",
          sent_back(board, 7), ("abc1234", "Lander: #7 is yours again (head abc1234): it conflicts with main in `src/a.cpp`")),
         ("sent back: not a pull request the board says nothing of", sent_back(board, 8), None),
@@ -3881,6 +3979,56 @@ def self_test() -> int:
         ("a lookup that failed says that it failed, in one line, and how to look",
          unread_main_note("unknown flag: --event\n\nUsage:  gh run list [flags]\n")[:101],
          "whether `main` is broken could not be read here (unknown flag: --event Usage: gh run list [flags]). L"),
+    ]
+
+    # 5 December 2026: f107184 is the merge of #826, whose head 66ea36d had
+    # `main` in it; one job failed on the merge that had passed on the head.
+    merge_826 = {"sha": "f107184" + "0" * 33, "commit": {"tree": {"sha": "65d7c7e4a094"}},
+                 "parents": [{"sha": "7e26a94" + "0" * 33}, {"sha": "66ea36d" + "0" * 33}]}
+    head_826 = {"sha": "66ea36d" + "0" * 33, "tree": {"sha": "65d7c7e4a094"}}
+    run_826 = {"id": 47548406387, "head_sha": "66ea36d" + "0" * 33, "status": "completed", "conclusion": "success"}
+    jobs_826 = [{"name": "Sanitizers: unit suites", "conclusion": "success"},
+                {"name": "Build & unit tests", "conclusion": "success"},
+                {"name": "Sanitizers: fuzzing", "conclusion": "skipped"}]
+    unit = ["Sanitizers: unit suites"]
+    twin_826 = {"sha": "66ea36d" + "0" * 33, "run": 47548406387}
+    run_f107184 = {"databaseId": 47552239347, "headSha": "f107184" + "0" * 33, "status": "completed", "conclusion": "failure"}
+    flaky_main = ("`main` is not broken at f107184, though 1 job(s) of its own CI run failed (Sanitizers: unit suites): the "
+                  "same tree passed it in run 47548406387, on 66ea36d, the head that was merged.")
+    cases += [
+        ("the merge has the tree of the head that was merged, and the failed job passed there: that run is found",
+         same_tree_pass(merge_826, head_826, [(run_826, jobs_826)], unit), twin_826),
+        ("...and main is then called not broken, with that run and the run to read",
+         (main_note(run_f107184, [{"name": "Sanitizers: unit suites", "conclusion": "failure"}], twin_826) or "")[:len(flaky_main)],
+         flaky_main),
+        ("...which still names the run whose report has the test",
+         "run_report.py --run 47552239347` names the test" in
+         (main_note(run_f107184, [{"name": "Sanitizers: unit suites", "conclusion": "failure"}], twin_826) or ""), True),
+        ("without such a run the same failure is a broken main, as before",
+         (main_note(run_f107184, [{"name": "Sanitizers: unit suites", "conclusion": "failure"}]) or "")[:35],
+         "`main` is broken at f107184: 1 job("),
+        ("a job that was skipped on the head did not pass there: nothing is found",
+         same_tree_pass(merge_826, head_826, [(run_826, jobs_826)], ["Sanitizers: fuzzing"]), None),
+        ("two jobs failed and one of them did not pass on the head: nothing is found",
+         same_tree_pass(merge_826, head_826, [(run_826, jobs_826)], ["Build & unit tests", "Sanitizers: fuzzing"]), None),
+        ("an older run on the head has them all, a newer one was cut short: the older one is found",
+         same_tree_pass(merge_826, head_826,
+                        [({**run_826, "id": 2, "conclusion": "cancelled"}, [{"name": "Sanitizers: unit suites", "conclusion": "cancelled"}]),
+                         (run_826, jobs_826)], unit), twin_826),
+        ("the merge's tree is not the head's (main was not in the head): nothing is found",
+         same_tree_pass(merge_826, {**head_826, "tree": {"sha": "0000"}}, [(run_826, jobs_826)], unit), None),
+        ("a commit with one parent (a push, a squash) has no head that was merged: nothing is found",
+         same_tree_pass({**merge_826, "parents": merge_826["parents"][:1]}, head_826, [(run_826, jobs_826)], unit), None),
+        ("a run on another commit does not count",
+         same_tree_pass(merge_826, head_826, [({**run_826, "head_sha": "a" * 40}, jobs_826)], unit), None),
+        ("what was asked for is not the second parent: nothing is found",
+         same_tree_pass(merge_826, {**head_826, "sha": "a" * 40}, [(run_826, jobs_826)], unit), None),
+        ("an answer that is no commit at all: nothing is found, and nothing is thrown",
+         [same_tree_pass(answer, head_826, [(run_826, jobs_826)], unit) for answer in (None, {}, {"message": "Not Found"})],
+         [None] * 3),
+        ("failed_jobs: failure and timed_out, sorted; nothing else",
+         failed_jobs([{"name": "b", "conclusion": "timed_out"}, {"name": "a", "conclusion": "failure"},
+                      {"name": "c", "conclusion": "cancelled"}, {"name": "d", "conclusion": None}]), ["a", "b"]),
     ]
 
     blocked = "GitHub will not merge #7 as it is (it reports BLOCKED): the rule the person set on `main` wants a passed run of "

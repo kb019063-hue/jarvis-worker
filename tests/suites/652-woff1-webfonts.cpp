@@ -131,13 +131,15 @@ TEST(woff1_webfonts_decode_safely_and_reach_layout) {
         "@font-face{font-family:Woff652;src:url('"+good+"') format('woff')}"
         "@font-face{font-family:Sniff652;src:url('"+good+"')}"
         "@font-face{font-family:Fallback652;src:url('"+invalid+"') format('woff'),url('"+good+"') format('woff')}"
-        "@font-face{font-family:Skip652;src:url('"+good+"') format('woff2')}"
+        "@font-face{font-family:Skip652;src:url('"+good+"') format('embedded-opentype')}"
         "</style><div id=x style='font:20px Woff652'>XXXX</div>");
     auto resolver=DocumentStyles::build_resolver(*doc,nullptr,300,100);
     for(const char* family:{"Woff652","Sniff652","Fallback652"}) {
         require(fr.family_id_for(family)!=FontRenderer::kDefaultFamily);
         require(std::fabs(fr.measure_text("XXXX",20,400,family)-80)<0.01f);
     }
+    // A format() hint the engine cannot read is skipped without fetching.
+    // (format('woff2') became readable in Phase 801 and is asserted there.)
     require(fr.family_id_for("Skip652")==FontRenderer::kDefaultFamily);
     auto root=LayoutTree::build(doc,resolver,300,100);
     auto el=doc->get_element_by_id("x");require(bool(root)&&bool(el));

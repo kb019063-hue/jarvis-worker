@@ -6,6 +6,7 @@
 #include "litebird/js/JsLexer.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/JsParser.hpp"
+#include "litebird/js/Json.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/Fetch.hpp"
@@ -179,12 +180,28 @@ std::string response_content_type(const ResourceResponse& resp) {
     return {};
 }
 
+/// What the requester expects the response to be. The worker entry and
+/// `importScripts` want JavaScript and refuse everything else; a module
+/// dependency carries its import attributes and is validated against the
+/// response's Content-Type after the fetch — Node's missing / unsupported /
+/// incompatible readings are TypeErrors that name the module, and the loader
+/// must let the response through for them to be able to.
+enum class ModuleScriptKind {
+    JavaScript,    // the worker entry, importScripts: JavaScript MIME only
+    ModuleDefault, // a dependency without `type`: JavaScript, or JSON so the
+                   //   missing-attribute TypeError can name it
+    ModuleJson,    // a dependency with `type: "json"`: application/json, or
+                   //   anything else so the incompatible TypeError can name it
+};
+
 std::optional<std::string> load_worker_script(
     std::string_view url_or_path,
     const ResourceRequestContext& context,
     RequestMode mode,
     std::string& error,
-    std::string& loaded_url
+    std::string& loaded_url,
+    ModuleScriptKind kind = ModuleScriptKind::JavaScript,
+    std::string* content_type_out = nullptr
 ) {
     // A worker script is a page-initiated load (Phase 33 local-file boundary
     // plus Phase 36 request modes: same-origin for a top-level classic worker,
@@ -204,16 +221,28 @@ std::optional<std::string> load_worker_script(
 
     // HTML's worker-script fetches require a JavaScript MIME type (no MIME
     // sniffing), for both the classic path and this engine's module graph.
+    // A module dependency's attributes are checked after this, against the
+    // Content-Type, so ModuleDefault lets a JSON response through for the
+    // missing-attribute TypeError to name it, and ModuleJson lets anything
+    // through for the incompatible one.
     const std::string ct = response_content_type(resp);
+    if (content_type_out) *content_type_out = ct;
     if (ct.empty()) {
-        error = "Refused to execute worker script: missing Content-Type header (expected a JavaScript MIME type)";
+        error = kind == ModuleScriptKind::ModuleJson
+                    ? "Refused to load JSON module: missing Content-Type header (expected application/json)"
+                    : "Refused to execute worker script: missing Content-Type header (expected a JavaScript MIME type)";
         return std::nullopt;
     }
-    if (!WorkerObject::is_javascript_mime_type(ct)) {
-        const std::string essence = extract_mime_essence(ct);
-        error = "Refused to execute worker script: non-JavaScript MIME type '" +
-                (essence.empty() ? ct : essence) + "'";
-        return std::nullopt;
+    const bool js_mime = WorkerObject::is_javascript_mime_type(ct);
+    if (kind == ModuleScriptKind::JavaScript ||
+        (kind == ModuleScriptKind::ModuleDefault && !js_mime &&
+         extract_mime_essence(ct) != "application/json")) {
+        if (!js_mime) {
+            const std::string essence = extract_mime_essence(ct);
+            error = "Refused to execute worker script: non-JavaScript MIME type '" +
+                    (essence.empty() ? ct : essence) + "'";
+            return std::nullopt;
+        }
     }
 
     return mode == RequestMode::Cors ? utf8_decode(resp.body) : resp.body;
@@ -247,6 +276,9 @@ struct ModuleImportBinding {
 struct ModuleDependency {
     std::string specifier;
     std::vector<ModuleImportBinding> bindings;
+    /// The `with { ... }` clause as written (static), or the `with` object of
+    /// a dynamic `import()` — keys and string values in source order.
+    JsInterpreter::ImportAttributes attributes;
 };
 
 struct ModuleExportBinding {
@@ -377,6 +409,68 @@ std::size_t module_statement_end(const std::vector<JsToken>& tokens, std::size_t
     module_syntax_error(tokens[next], "expected a semicolon or line break after module declaration");
 }
 
+/// The WithClause of an import or a re-export: `with { "type": "json" }`
+/// (ES2025 §16.2.1.4). Keys are IdentifierName or a string, values are
+/// strings, a trailing comma is allowed, and a duplicate key is a
+/// SyntaxError — Node v22.22.3 answers all three this way. `with` here is
+/// the keyword token: a module is strict, so no `with` statement can follow
+/// a declaration and the clause is the only reading left. Absent → nothing.
+void parse_module_attribute_clause(const std::vector<JsToken>& tokens,
+                                   std::size_t& pos,
+                                   ModuleDependency& dependency) {
+    if (pos >= tokens.size() || tokens[pos].type != JsTokenType::With) return;
+    ++pos;
+    if (pos >= tokens.size() || tokens[pos].type != JsTokenType::OpenBrace) {
+        module_syntax_error(tokens[std::min(pos, tokens.size() - 1)], "expected '{' after 'with'");
+    }
+    ++pos;
+    if (pos < tokens.size() && tokens[pos].type == JsTokenType::CloseBrace) {
+        ++pos;
+        return;
+    }
+    while (true) {
+        if (pos >= tokens.size()) {
+            module_syntax_error(tokens.back(), "unterminated import attributes");
+        }
+        const JsToken& key = tokens[pos];
+        if (!module_export_name_token(key)) {
+            module_syntax_error(key, "expected an attribute name in import attributes");
+        }
+        const std::string name = module_token_name(key);
+        ++pos;
+        if (pos >= tokens.size() || tokens[pos].type != JsTokenType::Colon) {
+            module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
+                                "expected ':' in import attributes");
+        }
+        ++pos;
+        if (pos >= tokens.size() || tokens[pos].type != JsTokenType::String) {
+            module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
+                                "expected a string import attribute value");
+        }
+        const std::string value = tokens[pos++].text;
+        for (const auto& prior : dependency.attributes) {
+            if (prior.first == name) {
+                module_syntax_error(key, "duplicate import attribute '" + name + "'");
+            }
+        }
+        dependency.attributes.emplace_back(name, value);
+        if (pos < tokens.size() && tokens[pos].type == JsTokenType::Comma) {
+            ++pos;
+            if (pos < tokens.size() && tokens[pos].type == JsTokenType::CloseBrace) {
+                ++pos;  // trailing comma
+                return;
+            }
+            continue;
+        }
+        if (pos < tokens.size() && tokens[pos].type == JsTokenType::CloseBrace) {
+            ++pos;
+            return;
+        }
+        module_syntax_error(tokens[std::min(pos, tokens.size() - 1)],
+                            "expected ',' or '}' in import attributes");
+    }
+}
+
 void module_add_export(ModuleTransform& transform,
                        const JsToken& where,
                        std::string exported_name,
@@ -502,6 +596,7 @@ std::size_t parse_module_import(const std::vector<JsToken>& tokens,
         dependency.specifier = tokens[pos++].text;
     }
 
+    parse_module_attribute_clause(tokens, pos, dependency);
     const std::size_t end = module_statement_end(tokens, pos);
     transform.dependencies.push_back(std::move(dependency));
     return end;
@@ -819,6 +914,7 @@ std::size_t parse_module_export(const std::vector<JsToken>& tokens,
             }
             ModuleDependency dependency;
             dependency.specifier = tokens[pos++].text;
+            parse_module_attribute_clause(tokens, pos, dependency);
             for (const auto& name : names) {
                 const std::string generated = module_fresh_identifier(source, name_serial, "reexport");
                 module_add_import(transform, *name.export_where, dependency, name.local, generated, false);
@@ -872,6 +968,7 @@ std::size_t parse_module_export(const std::vector<JsToken>& tokens,
 
         ModuleDependency dependency;
         dependency.specifier = specifier;
+        parse_module_attribute_clause(tokens, pos, dependency);
         if (namespace_reexport) {
             // A namespace re-export is the same binding shape as `import *
             // as local` followed by `export { local as name }`. Use a fresh
@@ -1091,7 +1188,8 @@ public:
     }
 
     ModuleEvalResult import_resolved(const std::string& resolved_url,
-                                     const ResourceRequestContext& context) {
+                                     const ResourceRequestContext& context,
+                                     const JsInterpreter::ImportAttributes& attributes = {}) {
         if (resolved_url.empty()) {
             return ModuleEvalResult{ModuleEvalStatus::FetchFailed, JsValue::make_undefined(),
                                     "Empty module script URL"};
@@ -1108,7 +1206,7 @@ public:
 
         std::vector<std::shared_ptr<ModuleRecord>> batch;
         std::string fetch_error;
-        auto entry = discover_external(resolved_url, root_ctx, batch, fetch_error);
+        auto entry = discover_external(resolved_url, root_ctx, batch, fetch_error, attributes);
         if (!entry) {
             discard_batch(batch);
             return ModuleEvalResult{ModuleEvalStatus::FetchFailed, JsValue::make_undefined(),
@@ -1178,10 +1276,12 @@ private:
         }
     }
 
-    std::shared_ptr<ModuleRecord> discover_external(const std::string& requested_url,
-                                                    const ResourceRequestContext& root_ctx,
-                                                    std::vector<std::shared_ptr<ModuleRecord>>& batch,
-                                                    std::string& fetch_error_out) {
+    std::shared_ptr<ModuleRecord> discover_external(
+            const std::string& requested_url,
+            const ResourceRequestContext& root_ctx,
+            std::vector<std::shared_ptr<ModuleRecord>>& batch,
+            std::string& fetch_error_out,
+            const JsInterpreter::ImportAttributes& attributes = {}) {
         if (m_failed_fetches.count(requested_url) != 0) {
             fetch_error_out = "NetworkError: Failed to load module '" + requested_url + "'";
             return nullptr;
@@ -1208,7 +1308,15 @@ private:
 
         std::string error;
         std::string loaded_url;
-        auto source = load_worker_script(requested_url, req_ctx, RequestMode::Cors, error, loaded_url);
+        std::string content_type;
+        const bool wants_json =
+            std::any_of(attributes.begin(), attributes.end(),
+                        [](const auto& attr) { return attr.first == "type"; });
+        auto source = load_worker_script(requested_url, req_ctx, RequestMode::Cors, error,
+                                         loaded_url,
+                                         wants_json ? ModuleScriptKind::ModuleJson
+                                                    : ModuleScriptKind::ModuleDefault,
+                                         &content_type);
         if (!source) {
             m_failed_fetches.insert(requested_url);
             fetch_error_out = "NetworkError: Failed to load module '" + requested_url + "': " + error;
@@ -1228,7 +1336,52 @@ private:
         if (auto existing = m_records.find(loaded_url); existing != m_records.end()) {
             return existing->second;
         }
-        return discover_source(loaded_url, loaded_url, *source, root_ctx, batch, fetch_error_out);
+        // The attributes are checked against the response after the fetch, in
+        // Node's order: an unsupported key, then an unsupported `type` value,
+        // then the MIME pair — a JSON module that never said `type: "json"`,
+        // and a `type: "json"` on something that is not JSON. Each is a
+        // TypeError naming the module, recorded as this record's parse
+        // failure rather than a fetch failure: the bytes arrived. The record
+        // is keyed by URL, so an edge with invalid attributes fails the URL
+        // for every edge — where Node keys the map by URL and attributes.
+        const bool json_mime = extract_mime_essence(content_type) == "application/json";
+        std::string attribute_error;
+        for (const auto& [key, value] : attributes) {
+            if (key != "type") {
+                attribute_error = "Import attribute \"" + key + "\" with value \"" + value +
+                                  "\" is not supported in " + loaded_url;
+                break;
+            }
+            if (value != "json") {
+                attribute_error = "Import attribute \"type\" with value \"" + value +
+                                  "\" is not supported in " + loaded_url;
+                break;
+            }
+        }
+        if (attribute_error.empty()) {
+            if (!attributes.empty() && !json_mime) {
+                attribute_error = "Module \"" + loaded_url + "\" is not of type \"json\"";
+            } else if (attributes.empty() && json_mime) {
+                attribute_error =
+                    "Module \"" + loaded_url + "\" needs an import attribute of \"type: json\"";
+            }
+        }
+        if (!attribute_error.empty()) {
+            auto record = std::make_shared<ModuleRecord>();
+            record->key = loaded_url;
+            record->base_url = loaded_url;
+            record->state = ModuleRecord::State::ParseFailed;
+            JsValue thrown;
+            (void)js_capture_throw([&] {
+                js_throw_error(JsErrorKind::TypeError, attribute_error);
+            }, thrown);
+            record->error_value = thrown;
+            m_records.emplace(loaded_url, record);
+            batch.push_back(record);
+            return record;
+        }
+        return discover_source(loaded_url, loaded_url, *source, root_ctx, batch, fetch_error_out,
+                               wants_json);
     }
 
     std::shared_ptr<ModuleRecord> discover_source(const std::string& key,
@@ -1236,7 +1389,8 @@ private:
                                                   const std::string& source,
                                                   const ResourceRequestContext& root_ctx,
                                                   std::vector<std::shared_ptr<ModuleRecord>>& batch,
-                                                  std::string& fetch_error_out) {
+                                                  std::string& fetch_error_out,
+                                                  bool json_module = false) {
         if (auto existing = m_records.find(key); existing != m_records.end()) return existing->second;
         if (m_records.size() >= kMaxModuleRecords) {
             auto record = std::make_shared<ModuleRecord>();
@@ -1265,9 +1419,28 @@ private:
         // again is a back-edge in the graph, not a reason to evaluate it yet.
         m_records.emplace(key, record);
 
+        if (json_module) {
+            // A JSON module parses as JSON first — Node fails the whole graph
+            // before any body runs when the file is not JSON — and then
+            // evaluates as `export default JSON.parse(...)`, so the value is
+            // built by JSON.parse: CreateDataProperty, not the object
+            // literal's `__proto__` rule. The parse failure names the module
+            // the way Node's does.
+            try {
+                Json::parse(source);
+            } catch (const std::exception& ex) {
+                record->state = ModuleRecord::State::ParseFailed;
+                (void)js_capture_throw([&] {
+                    js_throw_error(JsErrorKind::SyntaxError, key + ": " + ex.what());
+                }, record->error_value);
+                return record;
+            }
+            record->source = "export default JSON.parse(" + module_quote(source) + ");";
+        }
+
         JsValue parse_thrown;
         const bool parsed_ok = js_capture_throw([&] {
-            record->transform = transform_module_source(source, m_name_serial);
+            record->transform = transform_module_source(record->source, m_name_serial);
             validate_transformed_module(record->transform);
         }, parse_thrown);
         if (!parsed_ok) {
@@ -1291,7 +1464,8 @@ private:
                 }
                 continue;
             }
-            auto target = discover_external(resolved_dep, root_ctx, batch, fetch_error_out);
+            auto target = discover_external(resolved_dep, root_ctx, batch, fetch_error_out,
+                                                      dependency.attributes);
             if (!target) {
                 return nullptr;
             }
@@ -1668,11 +1842,35 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
     return js_iterable_to_vector(transfer);
 }
 
+/// Phase 813: the transfer argument of a Worker's postMessage, or of the
+/// worker's own, that is a primitive is refused in Node v22.22.3's words, not
+/// as "… is not iterable".
+///
+/// Phase 822: the rest of Node v22.22.3's rule, measured (the phase's table):
+/// undefined and null are no list; an object or a function is iterated when
+/// its `Symbol.iterator` is a function, and when it is not, its `transfer` is
+/// the list, which must itself be an object with a function there. The same
+/// read as a MessagePort's, which shares the measurement.
+std::vector<JsValue> worker_transfer_list(const JsValue& transfer) {
+    if (transfer.is_nullish()) return {};
+    if (!transfer.is_object_like()) {
+        js_throw_type_error("Optional transferList argument must be an iterable");
+    }
+    if (transfer.get_property(kIteratorKey).is_function()) return js_iterable_to_vector(transfer);
+    const JsValue list = transfer.get_property("transfer");
+    if (list.is_undefined()) return {};
+    if (!list.is_object_like() || !list.get_property(kIteratorKey).is_function()) {
+        js_throw_type_error("Optional options.transfer argument must be an iterable");
+    }
+    return js_iterable_to_vector(list);
+}
+
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(const JsValue& value,
-                                                           const std::vector<JsValue>& transfer) {
+                                                           const std::vector<JsValue>& transfer,
+                                                           const JsValue* source_port = nullptr) {
     auto packet = std::make_shared<JsStructuredClone>();
     std::string error;
-    if (!js_write_structured_clone(value, transfer, *packet, error)) {
+    if (!js_write_structured_clone(value, transfer, *packet, error, source_port)) {
         throw_data_clone_error(error.empty() ? "The value could not be cloned." : error);
     }
     return packet;
@@ -1770,6 +1968,7 @@ std::shared_ptr<WorkerOwnerLoopState> main_owner_state() {
 thread_local WorkerObject* t_current_worker = nullptr;
 thread_local std::shared_ptr<WorkerOwnerLoopState>* t_current_worker_loop_state = nullptr;
 
+
 void atexit_shutdown_workers() {
     g_process_shutting_down.store(true, std::memory_order_release);
     auto main_state = main_owner_state();
@@ -1798,6 +1997,28 @@ void ensure_atexit_registered() {
 }
 
 } // namespace
+
+std::function<bool(std::function<void()>)> post_to_current_agent() {
+    // The worker thread's own loop state carries the wake the message pump
+    // waits on; every other thread is the page, whose loop polls on a
+    // bounded budget and needs no wake.
+    std::shared_ptr<WorkerOwnerLoopState> state =
+        (t_current_worker_loop_state && *t_current_worker_loop_state)
+            ? *t_current_worker_loop_state
+            : main_owner_state();
+    return [state](std::function<void()> task) {
+        if (!task) return false;
+        std::function<void()> wake;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (!state->alive || !state->loop) return false;
+            state->loop->post_task(std::move(task));
+            wake = state->wake;
+        }
+        if (wake) wake();
+        return true;
+    };
+}
 
 bool resolve_module_specifier_url(std::string_view specifier,
                                   std::string_view base_url,
@@ -1837,8 +2058,9 @@ bool ScriptModuleGraph::is_cached_record(const std::string& resolved_url) const 
 }
 
 ModuleEvalResult ScriptModuleGraph::import_resolved(const std::string& resolved_url,
-                                                    const ResourceRequestContext& context) {
-    return m_impl->engine.import_resolved(resolved_url, context);
+                                                    const ResourceRequestContext& context,
+                                                    const JsInterpreter::ImportAttributes& attributes) {
+    return m_impl->engine.import_resolved(resolved_url, context, attributes);
 }
 
 struct WorkerOwnerJsState {
@@ -2135,7 +2357,13 @@ void WorkerObject::dispatch_page_message(const std::shared_ptr<JsStructuredClone
     // Materialize only on the owner agent. The packet itself contains no
     // JsValues, so a worker never races the page heap by retaining a source
     // object in an asynchronous callback.
-    const JsValue data = message ? js_read_structured_clone(*message) : JsValue::make_undefined();
+    JsValue data;
+    const bool read_ok =
+        message ? js_read_structured_clone(*message, data) : (data = JsValue::make_undefined(), true);
+    // A packet that will not materialize is messageerror at the page's
+    // worker object, not a message (HTML §2.7.13's receive path).
+    const char* event_type = read_ok ? "message" : "messageerror";
+    const char* handler_prop = read_ok ? "onmessage" : "onmessageerror";
 
     JsValue inst = m_owner_js->js_instance;
     JsValue target = inst.is_object_like() ? inst : JsValue::make_null();
@@ -2148,7 +2376,7 @@ void WorkerObject::dispatch_page_message(const std::shared_ptr<JsStructuredClone
     }
 
     JsValue event = JsValue::make_object(Heap::default_heap().allocate_object());
-    event.set_property("type", JsValue::make_string("message"));
+    event.set_property("type", JsValue::make_string(event_type));
     event.set_property("data", data);
     event.set_property("origin", JsValue::make_string(origin));
     event.set_property("lastEventId", JsValue::make_string(""));
@@ -2166,20 +2394,24 @@ void WorkerObject::dispatch_page_message(const std::shared_ptr<JsStructuredClone
         }
     };
 
-    JsValue prop_handler = inst.is_object_like() ? inst.get_property("onmessage") : JsValue::make_undefined();
+    JsValue prop_handler = inst.is_object_like() ? inst.get_property(handler_prop) : JsValue::make_undefined();
     if (prop_handler.is_function()) {
         call_msg_handler(prop_handler);
     }
-    if (!control->immediate_stopped && m_owner_js && m_owner_js->onmessage.is_function() &&
-        (!prop_handler.is_function() || !strict_equals(m_owner_js->onmessage, prop_handler))) {
+    if (!read_ok) {
+        // The messageerror handler is only `worker.onmessageerror` — the
+        // C++-held `onmessage` field is the message handler and must not see
+        // a failed read.
+    } else if (!control->immediate_stopped && m_owner_js && m_owner_js->onmessage.is_function() &&
+               (!prop_handler.is_function() || !strict_equals(m_owner_js->onmessage, prop_handler))) {
         call_msg_handler(m_owner_js->onmessage);
     }
 
-    auto listeners = m_owner_js ? m_owner_js->listeners.snapshot("message") : std::vector<EventListenerEntry>{};
+    auto listeners = m_owner_js ? m_owner_js->listeners.snapshot(event_type) : std::vector<EventListenerEntry>{};
     for (const auto& entry : listeners) {
         if (control->immediate_stopped) break;
         if (entry.once && m_owner_js) {
-            m_owner_js->listeners.remove("message", entry.callback);
+            m_owner_js->listeners.remove(event_type, entry.callback);
         }
         JsValue thrown;
         invoke_event_listener(entry.callback, target, event, &thrown);
@@ -2470,7 +2702,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
         if (args.empty() || m_terminated.load(std::memory_order_acquire)) {
             return JsValue::make_undefined();
         }
-        auto message = clone_message_or_throw(args[0], args.size() > 1 ? message_transfer_list(args[1]) : std::vector<JsValue>{});
+        auto message = clone_message_or_throw(args[0], args.size() > 1 ? worker_transfer_list(args[1]) : std::vector<JsValue>{});
 
         post_to_owner([weak_self = weak_from_this(), message = std::move(message)]() {
             auto worker = weak_self.lock();
@@ -2562,6 +2794,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     worker_js.set_dynamic_import_handler(
         [this, worker_modules, worker_alive, worker_context](
             const std::string& specifier,
+            const JsInterpreter::ImportAttributes& attributes,
             const JsInterpreter::ScriptOrModuleRecord& referrer) -> JsValue {
             if (!*worker_alive || m_terminated.load(std::memory_order_acquire) ||
                 g_process_shutting_down.load(std::memory_order_acquire)) {
@@ -2594,13 +2827,16 @@ void WorkerObject::worker_thread_main(std::string script_source) {
             JsValue promise_obj = Promise::create_promise_instance(promise);
             const bool cached = worker_modules->is_cached_record(resolved_url);
 
-            auto job = [this, worker_modules, worker_alive, resolved_url, req_ctx, promise]() {
+            // The attributes ride along by value: the handler's parameter is
+            // gone by the time this job runs.
+            auto job = [this, worker_modules, worker_alive, resolved_url, req_ctx, attributes,
+                       promise]() {
                 if (!*worker_alive || m_terminated.load(std::memory_order_acquire) ||
                     g_process_shutting_down.load(std::memory_order_acquire)) {
                     return;
                 }
                 JsScriptScope script_scope;
-                ModuleEvalResult res = worker_modules->import_resolved(resolved_url, req_ctx);
+                ModuleEvalResult res = worker_modules->import_resolved(resolved_url, req_ctx, attributes);
                 if (res.status == ModuleEvalStatus::Completed) {
                     Promise::resolve(promise, res.module_namespace);
                 } else if (res.status == ModuleEvalStatus::AbruptCompletion) {
@@ -2681,28 +2917,34 @@ void WorkerObject::worker_thread_main(std::string script_source) {
 
         if (have_message) {
             // Decode after the queue lock is released, in the worker's agent.
-            const JsValue data = incoming_message ? js_read_structured_clone(*incoming_message)
-                                                  : JsValue::make_undefined();
+            JsValue data;
+            const bool read_ok = incoming_message
+                ? js_read_structured_clone(*incoming_message, data)
+                : (data = JsValue::make_undefined(), true);
+            // A packet that will not materialize is messageerror at the
+            // worker global, not a message (HTML §2.7.13's receive path).
+            const char* event_type = read_ok ? "message" : "messageerror";
+            const char* handler_prop = read_ok ? "onmessage" : "onmessageerror";
 
             auto control = std::make_shared<EventControl>();
             JsValue event = JsValue::make_object(Heap::default_heap().allocate_object());
             event.set_property("data", data);
-            event.set_property("type", JsValue::make_string("message"));
+            event.set_property("type", JsValue::make_string(event_type));
             event.set_property("target", self_obj);
             event.set_property("currentTarget", self_obj);
             attach_event_methods(event, control, /*cancelable=*/false);
 
-            JsValue onmsg = env->get("onmessage");
+            JsValue onmsg = env->get(handler_prop);
             if (!onmsg.is_function()) {
-                onmsg = self_obj.get_property("onmessage");
+                onmsg = self_obj.get_property(handler_prop);
             }
             if (onmsg.is_function()) {
                 run_script([&] { onmsg.call_with_this(self_obj, {event}); });
             }
-            const auto listeners = worker_listeners.snapshot("message");
+            const auto listeners = worker_listeners.snapshot(event_type);
             for (const auto& entry : listeners) {
                 if (control->immediate_stopped) break;
-                if (entry.once) worker_listeners.remove("message", entry.callback);
+                if (entry.once) worker_listeners.remove(event_type, entry.callback);
                 run_script([&] {
                     JsValue thrown;
                     invoke_event_listener(entry.callback, self_obj, event, &thrown);
@@ -2723,7 +2965,7 @@ JsValue WorkerObject::attach_js_instance(const std::shared_ptr<WorkerObject>& wo
 
     inst.set_property("postMessage", JsValue::make_native_function([worker](const std::vector<JsValue>& msg_args) {
         if (msg_args.empty()) return JsValue::make_undefined();
-        worker->post_message(clone_message_or_throw(msg_args[0], msg_args.size() > 1 ? message_transfer_list(msg_args[1]) : std::vector<JsValue>{}));
+        worker->post_message(clone_message_or_throw(msg_args[0], msg_args.size() > 1 ? worker_transfer_list(msg_args[1]) : std::vector<JsValue>{}));
         return JsValue::make_undefined();
     }));
 

@@ -1120,44 +1120,49 @@ std::size_t ComputedStyle::hash() const {
                     static_cast<std::size_t>(visibility));
     if (has_background_image) {
         hash_combine(h, 0x9e3779b9u);
-        if (background_gradient) {
-            hash_combine(h, hash_float(background_gradient->angle_deg));
-            hash_combine(h, background_gradient->stops.size());
-            for (const auto& stop : background_gradient->stops) {
-                hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
-                                (static_cast<std::size_t>(stop.color.g) << 16) |
-                                (static_cast<std::size_t>(stop.color.b) << 8) |
-                                static_cast<std::size_t>(stop.color.a));
-                hash_combine(h, hash_float(stop.position));
+        hash_combine(h, background_image_layers);
+        hash_combine(h, background_layers.size());
+        for (const BackgroundImageLayer& layer : background_layers) {
+            hash_combine(h, std::hash<std::string>{}(layer.url));
+            if (layer.linear) {
+                hash_combine(h, hash_float(layer.linear->angle_deg));
+                hash_combine(h, layer.linear->stops.size());
+                for (const auto& stop : layer.linear->stops) {
+                    hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
+                                    (static_cast<std::size_t>(stop.color.g) << 16) |
+                                    (static_cast<std::size_t>(stop.color.b) << 8) |
+                                    static_cast<std::size_t>(stop.color.a));
+                    hash_combine(h, hash_float(stop.position));
+                }
             }
-        }
-        if (background_radial_gradient) {
-            hash_combine(h, static_cast<std::size_t>(background_radial_gradient->shape));
-            hash_combine(h, static_cast<std::size_t>(background_radial_gradient->size));
-            hash_combine(h, hash_float(background_radial_gradient->radius_x));
-            hash_combine(h, hash_float(background_radial_gradient->radius_y));
-            hash_combine(h, hash_float(background_radial_gradient->pos_x));
-            hash_combine(h, hash_float(background_radial_gradient->pos_y));
-            hash_combine(h, background_radial_gradient->stops.size());
-            for (const auto& stop : background_radial_gradient->stops) {
-                hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
-                                (static_cast<std::size_t>(stop.color.g) << 16) |
-                                (static_cast<std::size_t>(stop.color.b) << 8) |
-                                static_cast<std::size_t>(stop.color.a));
-                hash_combine(h, hash_float(stop.position));
+            if (layer.radial) {
+                hash_combine(h, static_cast<std::size_t>(layer.radial->shape));
+                hash_combine(h, static_cast<std::size_t>(layer.radial->size));
+                hash_combine(h, hash_float(layer.radial->radius_x));
+                hash_combine(h, hash_float(layer.radial->radius_y));
+                hash_combine(h, hash_float(layer.radial->pos_x));
+                hash_combine(h, hash_float(layer.radial->pos_y));
+                hash_combine(h, layer.radial->stops.size());
+                for (const auto& stop : layer.radial->stops) {
+                    hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
+                                    (static_cast<std::size_t>(stop.color.g) << 16) |
+                                    (static_cast<std::size_t>(stop.color.b) << 8) |
+                                    static_cast<std::size_t>(stop.color.a));
+                    hash_combine(h, hash_float(stop.position));
+                }
             }
-        }
-        if (background_conic_gradient) {
-            hash_combine(h, hash_float(background_conic_gradient->from_angle_deg));
-            hash_combine(h, hash_float(background_conic_gradient->pos_x));
-            hash_combine(h, hash_float(background_conic_gradient->pos_y));
-            hash_combine(h, background_conic_gradient->stops.size());
-            for (const auto& stop : background_conic_gradient->stops) {
-                hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
-                                (static_cast<std::size_t>(stop.color.g) << 16) |
-                                (static_cast<std::size_t>(stop.color.b) << 8) |
-                                static_cast<std::size_t>(stop.color.a));
-                hash_combine(h, hash_float(stop.position));
+            if (layer.conic) {
+                hash_combine(h, hash_float(layer.conic->from_angle_deg));
+                hash_combine(h, hash_float(layer.conic->pos_x));
+                hash_combine(h, hash_float(layer.conic->pos_y));
+                hash_combine(h, layer.conic->stops.size());
+                for (const auto& stop : layer.conic->stops) {
+                    hash_combine(h, (static_cast<std::size_t>(stop.color.r) << 24) |
+                                    (static_cast<std::size_t>(stop.color.g) << 16) |
+                                    (static_cast<std::size_t>(stop.color.b) << 8) |
+                                    static_cast<std::size_t>(stop.color.a));
+                    hash_combine(h, hash_float(stop.position));
+                }
             }
         }
     }
@@ -3114,53 +3119,200 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
     // repeat and the size keywords (Phase 662). Position/size component pairs
     // in the shorthand stay the row's own item.
     if (prop == "background") {
+        // Layers first (CSS Backgrounds 3 §3.11): a comma piece is one <bg-layer>.
+        // The final layer may carry the colour — a colour in a non-final layer
+        // makes the whole declaration invalid. The repeat, size and box
+        // keywords of any piece feed the shared single-value longhands, whose
+        // one-entry lists repeat across the layers the image list names.
         std::string found_color;
-        std::string found_image;
-        std::string found_repeat;
-        std::string found_size;
+        std::vector<std::string> found_images;
+        std::vector<std::string> found_positions;  // one <bg-position> per piece, "" when omitted
+        std::vector<std::string> found_sizes;      // one <bg-size> per piece, "" when omitted
+        std::vector<std::string> found_repeats;    // one <repeat-style> per piece, "" when omitted
+        bool colour_ok = true;
+        bool any_position = false;
+        bool any_size = false;
+        bool any_repeat = false;
         std::string found_clip;
         std::vector<std::string> found_boxes;
-        for (const auto& token : split_tokens(trim(val))) {
-            std::string lower(token);
-            for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (lower == "none") {
-                found_image = "none";
-                continue;
+        const std::vector<std::string> pieces = split_top_level_commas(trim(val));
+        for (std::size_t p = 0; p < pieces.size() && colour_ok; ++p) {
+            bool piece_image = false;
+            std::string piece_position;
+            std::string piece_size;
+            std::string piece_repeat;
+            bool after_slash = false;
+            for (const auto& token : split_tokens(pieces[p])) {
+                std::string lower(token);
+                for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (lower == "none") {
+                    if (piece_image) colour_ok = false;
+                    found_images.push_back("none");
+                    piece_image = true;
+                    continue;
+                }
+                if (lower.rfind("linear-gradient(", 0) == 0 ||
+                    lower.rfind("radial-gradient(", 0) == 0 ||
+                    lower.rfind("conic-gradient(", 0) == 0 ||
+                    lower.rfind("repeating-linear-gradient(", 0) == 0 ||
+                    lower.rfind("repeating-radial-gradient(", 0) == 0 ||
+                    lower.rfind("repeating-conic-gradient(", 0) == 0 ||
+                    lower.rfind("url(", 0) == 0) {
+                    if (piece_image) colour_ok = false;
+                    found_images.push_back(token);
+                    piece_image = true;
+                    continue;
+                }
+                if (lower == "no-repeat" || lower == "repeat" || lower == "repeat-x" ||
+                    lower == "repeat-y") {
+                    piece_repeat = lower;
+                    continue;
+                }
+                if (lower == "cover" || lower == "contain") {
+                    if (!piece_size.empty()) piece_size += ' ';
+                    piece_size += lower;
+                    continue;
+                }
+                if (lower == "fixed" || lower == "scroll" || lower == "local" || lower == "auto") {
+                    // Attachment keywords are accepted and carry no paint yet
+                    // (row 52's attachment item); `auto` outside a size slot is
+                    // nothing either.
+                    continue;
+                }
+                // A piece's position comes before its `/`, its size after
+                // (CSS Backgrounds 3 §3.11's <bg-position> [ / <bg-size> ]?).
+                // The separator is the first slash OUTSIDE parentheses — a
+                // colour like rgb(255 0 0 / 1) carries its own — and it is
+                // handled after the image test above, so a data URI's slashes
+                // stay part of its url() token too.
+                std::size_t slash = std::string::npos;
+                {
+                    int depth = 0;
+                    for (std::size_t k = 0; k < token.size(); ++k) {
+                        const char ch = token[k];
+                        if (ch == '(') ++depth;
+                        else if (ch == ')' && depth > 0) --depth;
+                        else if (ch == '/' && depth == 0) { slash = k; break; }
+                    }
+                }
+                if (slash != std::string::npos) {
+                    std::string low_left(token.substr(0, slash));
+                    for (char& c : low_left) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    std::string low_right(token.substr(slash + 1));
+                    for (char& c : low_right) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (!low_left.empty()) {
+                        if (!piece_position.empty()) piece_position += ' ';
+                        piece_position += low_left;
+                    }
+                    const bool right_size = !low_right.empty() &&
+                        (low_right == "auto" || low_right == "cover" || low_right == "contain" ||
+                         low_right.back() == '%' ||
+                         low_right.size() > 2 &&
+                             low_right.compare(low_right.size() - 2, 2, "px") == 0 ||
+                         low_right.find_first_not_of("+-.0") == std::string::npos &&
+                             low_right.find_first_of("0") != std::string::npos);
+                    if (right_size) {
+                        if (!piece_size.empty()) piece_size += ' ';
+                        piece_size += low_right;
+                    }
+                    after_slash = true;
+                    continue;
+                }
+                {
+                    // A position word, or a <length-percentage> in a unit the
+                    // resolver reads: px, a percentage, or the unitless zero.
+                    // A length in any other unit (1em, 2rem) is left alone —
+                    // the resolver has no value for it and the tile keeps its
+                    // default position, as it did before the pair was read.
+                    const bool is_position_word = lower == "left" || lower == "center" ||
+                        lower == "right" || lower == "top" || lower == "bottom";
+                    const bool is_length_like = !lower.empty() &&
+                        (lower.back() == '%' ||
+                         lower.size() > 2 && lower.compare(lower.size() - 2, 2, "px") == 0 ||
+                         lower.find_first_not_of("+-.0") == std::string::npos &&
+                             lower.find_first_of("0") != std::string::npos);
+                    if (is_position_word || is_length_like) {
+                        // Before the separator a length is the position;
+                        // after it, the size.
+                        std::string& bucket = after_slash ? piece_size : piece_position;
+                        if (!bucket.empty()) bucket += ' ';
+                        bucket += lower;
+                        continue;
+                    }
+                }
+                // The shorthand resets background-clip to its initial value unless a
+                // box keyword is given (CSS Backgrounds 3 §3.11).
+                // One box keyword sets both the origin and the clip; two set the origin, then the clip.
+                if (lower == "border-box" || lower == "padding-box" || lower == "content-box") {
+                    found_boxes.push_back(lower);
+                    continue;
+                }
+                if (found_color.empty() && is_color_token(token)) {
+                    if (p + 1 != pieces.size()) colour_ok = false;
+                    found_color = token;
+                }
             }
-            if (lower.rfind("linear-gradient(", 0) == 0 ||
-                lower.rfind("radial-gradient(", 0) == 0 ||
-                lower.rfind("conic-gradient(", 0) == 0 ||
-                lower.rfind("repeating-linear-gradient(", 0) == 0 ||
-                lower.rfind("repeating-radial-gradient(", 0) == 0 ||
-                lower.rfind("url(", 0) == 0) {
-                found_image = token;
-                continue;
+            if (!piece_image) found_images.push_back("none");
+            // The engine's position grammar is one or two components; a
+            // piece with more (the 3- and 4-value forms) leaves the position
+            // at its initial value, as it was before the pair was read.
+            if (std::count(piece_position.begin(), piece_position.end(), ' ') > 1) {
+                piece_position.clear();
             }
-            if (lower == "no-repeat" || lower == "repeat" || lower == "repeat-x" ||
-                lower == "repeat-y") {
-                found_repeat = lower;
-                continue;
-            }
-            // The shorthand resets background-clip to its initial value unless a
-            // box keyword is given (CSS Backgrounds 3 §3.11).
-            // One box keyword sets both the origin and the clip; two set the origin, then the clip.
-            if (lower == "border-box" || lower == "padding-box" || lower == "content-box") {
-                found_boxes.push_back(lower);
-                continue;
-            }
-            if (lower == "fixed" || lower == "scroll" ||
-                lower == "local" || lower == "cover" || lower == "contain") {
-                if (lower == "cover" || lower == "contain") found_size = lower;
-                continue;
-            }
-            if (found_color.empty() && is_color_token(token)) {
-                found_color = token;
-            }
+            found_positions.push_back(piece_position);
+            found_sizes.push_back(piece_size);
+            found_repeats.push_back(piece_repeat);
+            any_position = any_position || !piece_position.empty();
+            any_size = any_size || !piece_size.empty();
+            any_repeat = any_repeat || !piece_repeat.empty();
+        }
+        if (!colour_ok) return false;
+        // Every component the shorthand emits must parse as its longhand's
+        // entry: a shorthand is all-or-nothing, so a piece with a component
+        // the grammar refuses — a bare number where a position belongs —
+        // drops the whole declaration, not just that longhand.
+        for (const std::string& value : found_positions) {
+            if (value.empty()) continue;
+            BackgroundComponent x{}, y{};
+            if (!parse_background_position(value, x, y)) return false;
+        }
+        for (const std::string& value : found_sizes) {
+            if (value.empty()) continue;
+            BackgroundSizeMode mode = BackgroundSizeMode::Auto;
+            BackgroundComponent w{}, h{};
+            if (!parse_background_size(value, mode, w, h)) return false;
+        }
+        for (const std::string& value : found_repeats) {
+            if (value.empty()) continue;
+            BackgroundRepeat repeat;
+            if (!parse_background_repeat(value, repeat)) return false;
         }
         out.emplace_back("background-color", found_color.empty() ? "transparent" : found_color);
-        out.emplace_back("background-image", found_image.empty() ? "none" : found_image);
-        if (!found_repeat.empty()) out.emplace_back("background-repeat", found_repeat);
-        if (!found_size.empty()) out.emplace_back("background-size", found_size);
+        if (found_images.size() == 1) {
+            out.emplace_back("background-image", found_images.front());
+        } else {
+            std::string joined;
+            for (const std::string& image : found_images) {
+                if (!joined.empty()) joined += ", ";
+                joined += image;
+            }
+            out.emplace_back("background-image", joined);
+        }
+        // The per-layer lists: a piece that omitted a component keeps the
+        // initial value, and the emitted list has one entry per layer.
+        auto emit_layer_list = [&](const char* prop_name, const std::vector<std::string>& values,
+                                   const char* initial) {
+            if (values.empty()) return;
+            std::string joined;
+            for (const std::string& value : values) {
+                if (!joined.empty()) joined += ", ";
+                joined += value.empty() ? initial : value;
+            }
+            out.emplace_back(prop_name, joined);
+        };
+        if (any_position) emit_layer_list("background-position", found_positions, "0% 0%");
+        if (any_size) emit_layer_list("background-size", found_sizes, "auto");
+        if (any_repeat) emit_layer_list("background-repeat", found_repeats, "repeat");
         if (!found_boxes.empty()) {
             found_clip = found_boxes.back();
             out.emplace_back("background-origin", found_boxes.front());
@@ -4262,59 +4414,78 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.background_color = parsed;
         }
     } else if (prop == "background-image") {
-        // One layer per comma-separated image; the count tells background-clip which
-        // list entry is the bottom-most layer's.
-        style.background_image_layers = val_lower == "initial" || val_lower == "unset"
-            ? 1 : split_top_level_commas(val_lower).size();
-        if (val_lower == "none" || val_lower == "initial" || val_lower == "unset") {
+        // One layer per comma-separated image (CSS Backgrounds 3 §3.3): each
+        // piece is `none` (an empty layer), a `url()` bitmap, or one of the
+        // three gradient forms. The list's first entry paints topmost. A piece
+        // the grammar refuses makes the whole declaration invalid — accepted-
+        // but-ignored layers are the failure finding 787 names — and the count
+        // tells background-clip and background-origin which list entry each
+        // layer repeats to.
+        if (val_lower == "initial" || val_lower == "unset" || val_lower == "none") {
             style.has_background_image = false;
-            style.background_gradient.reset();
-            style.background_radial_gradient.reset();
-            style.background_conic_gradient.reset();
-            style.background_image_url.clear();
+            style.background_layers.assign(1, BackgroundImageLayer{});
+            style.background_image_layers = 1;
         } else if (val_lower != "inherit") {
-            LinearGradient grad;
-            if (parse_linear_gradient(val, style.color, style.dark_color_scheme, grad)) {
-                style.has_background_image = true;
-                style.background_gradient = std::move(grad);
-                style.background_radial_gradient.reset();
-                style.background_conic_gradient.reset();
-                style.background_image_url.clear();
-            } else if (val_lower.rfind("url(", 0) == 0 && val_lower.back() == ')') {
-                // A url() bitmap: the value is resolved against the document
-                // and decoded at layout time (Phase 662); the painter tiles it.
-                style.has_background_image = true;
-                style.background_gradient.reset();
-                style.background_radial_gradient.reset();
-                style.background_conic_gradient.reset();
-                style.background_image_url = parse_css_url_value(val);
-                if (style.background_image_url.empty()) style.has_background_image = false;
-            } else {
-                RadialGradient radial;
-                if (parse_radial_gradient(val, style.color, style.dark_color_scheme, radial)) {
-                    style.has_background_image = true;
-                    style.background_gradient.reset();
-                    style.background_radial_gradient = std::move(radial);
-                    style.background_conic_gradient.reset();
-                    style.background_image_url.clear();
+            // The pieces split from the value as written: a data URI's base64
+            // payload is case-sensitive, so lowercasing the whole piece would
+            // corrupt it (the keywords are matched on a lowered copy).
+            bool ok = true;
+            std::vector<BackgroundImageLayer> layers;
+            for (const std::string& piece_raw : split_top_level_commas(css_trim_view(val))) {
+                std::string lower(piece_raw);
+                for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                BackgroundImageLayer layer;
+                if (lower == "none") {
+                    // An empty layer paints nothing; it still counts.
+                } else if (lower.rfind("url(", 0) == 0 && lower.back() == ')') {
+                    // A url() bitmap: resolved against the document and decoded
+                    // at layout time (Phase 662); the painter tiles it.
+                    layer.url = parse_css_url_value(piece_raw);
+                    if (layer.url.empty()) ok = false;
                 } else {
+                    LinearGradient linear;
+                    RadialGradient radial;
                     ConicGradient conic;
-                    if (parse_conic_gradient(val, style.color, style.dark_color_scheme, conic)) {
-                        style.has_background_image = true;
-                        style.background_gradient.reset();
-                        style.background_radial_gradient.reset();
-                        style.background_conic_gradient = std::move(conic);
-                        style.background_image_url.clear();
+                    if (parse_linear_gradient(piece_raw, style.color, style.dark_color_scheme, linear)) {
+                        layer.linear = std::move(linear);
+                    } else if (parse_radial_gradient(piece_raw, style.color, style.dark_color_scheme, radial)) {
+                        layer.radial = std::move(radial);
+                    } else if (parse_conic_gradient(piece_raw, style.color, style.dark_color_scheme, conic)) {
+                        layer.conic = std::move(conic);
+                    } else {
+                        ok = false;
                     }
                 }
+                if (!ok) break;
+                layers.push_back(std::move(layer));
+            }
+            if (ok) {
+                style.background_layers = std::move(layers);
+                style.background_image_layers = style.background_layers.size();
+                style.has_background_image = false;
+                for (const BackgroundImageLayer& layer : style.background_layers) {
+                    if (!layer.empty()) style.has_background_image = true;
+                }
+            } else {
+                style.has_background_image = false;
+                style.background_layers.clear();
+                style.background_image_layers = 1;
             }
         }
     } else if (prop == "background-repeat") {
-        BackgroundRepeat repeat;
+        // One entry per layer (Phase 826); the list repeats across the layer
+        // count, and an entry the grammar refuses drops the whole declaration.
         if (val_lower == "initial" || val_lower == "unset") {
-            style.background_repeat = BackgroundRepeat::Repeat;
-        } else if (val_lower != "inherit" && parse_background_repeat(val_lower, repeat)) {
-            style.background_repeat = repeat;
+            style.background_repeat_layers.assign(1, BackgroundRepeat::Repeat);
+        } else if (val_lower != "inherit") {
+            bool valid = true;
+            std::vector<BackgroundRepeat> layers;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                BackgroundRepeat repeat;
+                if (parse_background_repeat(item, repeat)) layers.push_back(repeat);
+                else { valid = false; break; }
+            }
+            if (valid && !layers.empty()) style.background_repeat_layers = std::move(layers);
         }
     } else if (prop == "background-origin") {
         // The same list grammar as background-clip, and the same refusal of `inherit`.
@@ -4351,23 +4522,47 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (valid && !layers.empty()) style.background_clip_layers = std::move(layers);
         }
     } else if (prop == "background-position") {
-        BackgroundComponent x{}, y{};
+        // One x/y pair per layer (Phase 826); the lists repeat across the
+        // layer count, and an entry the grammar refuses drops the whole
+        // declaration.
         if (val_lower == "initial" || val_lower == "unset") {
-            style.background_position_x = {0.0f, true, false};
-            style.background_position_y = {0.0f, true, false};
-        } else if (val_lower != "inherit" && parse_background_position(val, x, y)) {
-            style.background_position_x = x;
-            style.background_position_y = y;
+            style.background_position_x_layers.assign(1, BackgroundComponent{0.0f, true, false});
+            style.background_position_y_layers.assign(1, BackgroundComponent{0.0f, true, false});
+        } else if (val_lower != "inherit") {
+            bool valid = true;
+            std::vector<BackgroundComponent> xs, ys;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                BackgroundComponent x{}, y{};
+                if (parse_background_position(item, x, y)) {
+                    xs.push_back(x);
+                    ys.push_back(y);
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid && !xs.empty()) {
+                style.background_position_x_layers = std::move(xs);
+                style.background_position_y_layers = std::move(ys);
+            }
         }
     } else if (prop == "background-size") {
-        BackgroundSizeMode mode = BackgroundSizeMode::Auto;
-        BackgroundComponent w{}, h{};
+        // One entry per layer, as the position above.
         if (val_lower == "initial" || val_lower == "unset") {
-            style.background_size_mode = BackgroundSizeMode::Auto;
-        } else if (val_lower != "inherit" && parse_background_size(val, mode, w, h)) {
-            style.background_size_mode = mode;
-            style.background_size_w = w;
-            style.background_size_h = h;
+            style.background_size_layers.assign(1, BackgroundSizeLayer{});
+        } else if (val_lower != "inherit") {
+            bool valid = true;
+            std::vector<BackgroundSizeLayer> layers;
+            for (const auto& item : split_top_level_commas(val_lower)) {
+                BackgroundSizeLayer entry;
+                if (parse_background_size(item, entry.mode, entry.w, entry.h)) {
+                    layers.push_back(entry);
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid && !layers.empty()) style.background_size_layers = std::move(layers);
         }
     } else if (prop == "width" || prop == "height" || prop == "min-width" ||
                prop == "max-width" || prop == "min-height" || prop == "max-height") {

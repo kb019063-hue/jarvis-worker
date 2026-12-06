@@ -205,6 +205,8 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
                              "pan-down", "pinch-zoom"});
         add("scroll-behavior", {"auto", "smooth"});
         add("image-rendering", {"auto", "smooth", "high-quality", "crisp-edges", "pixelated"});
+        // SVG 2 §11.3. `text-rendering` has these four and nothing else.
+        add("text-rendering", {"auto", "optimizespeed", "optimizelegibility", "geometricprecision"});
         add("justify-content", {"normal", "flex-start", "flex-end", "center", "space-between", "space-around",
                                 "space-evenly", "stretch", "start", "end", "left", "right"});
         add("align-items", {"normal", "stretch", "flex-start", "flex-end", "center", "baseline", "start", "end",
@@ -233,9 +235,11 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         return true;
     }
     if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
-    // A list property (one entry per layer, CSS Backgrounds 3 §3.7 and §3.8):
-    // every entry is a keyword of its own, and an empty entry is invalid.
-    if (name == "background-clip" || name == "background-origin") {
+    // A list property (one entry per layer, CSS Backgrounds 3 §3.3, §3.7 and
+    // §3.8): every entry is a keyword of its own, and an empty entry is
+    // invalid.
+    if (name == "background-clip" || name == "background-origin" ||
+        name == "background-repeat") {
         for (const auto item : split_top_level(lower, ',')) {
             if (found->second.count(ascii_lower(css_trim_view(item))) == 0) return false;
         }

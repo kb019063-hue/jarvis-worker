@@ -161,6 +161,45 @@ comparison and fuzzing pass. General ScriptExtensions and wider fallback remain 
 [phase](../phases/796-cyrillic-script-identity.md) and
 [finding](../findings/796-cyrillic-extensions-lost-their-script.md).
 
+**Phase 807 (finding 807)** replaces the three Georgian block approximations
+with ten exact Unicode 17 Script=Georgian ranges, preserving all **173**
+Georgian scalars and contextual Inherited/Common behavior. It removes **19**
+non-Georgian strong-script false positives: Common U+10FB and 18 unassigned
+holes. Node/fontTools/HarfBuzz independently specify **255** contracts,
+including every negative in four contexts and named/installed Inherited-mark
+matches. Baseline CLI **198/255**, native check **6244** at U+10C6; corrected
+**9261 normal + 9261 canonical ASan/UBSan checks**, no report, and CLI
+**255/255** pass. Full **809-suite** regressions, strict **119-page** RGBA
+comparison, fifteen earlier font CLI checks and fuzzing pass. General
+ScriptExtensions and wider fallback remain open. See [phase](../phases/807-georgian-script-identity.md) and
+[finding](../findings/807-georgian-block-holes-selected-georgian-features.md).
+
+**Phase 821 (finding 821)** replaces Armenian block membership with four
+exact Unicode 17 Script=Armenian ranges, preserving all **96** Armenian
+scalars and removing five unassigned false positives (U+0530, U+0557..0558,
+U+058B..058C). Independently versioned Node/fontTools inventories and
+HarfBuzz define **122** contracts. Pristine CLI **107/122 → 122/122**,
+native baseline check **3472** at U+0530; corrected **4473 normal + 4473
+canonical ASan/UBSan checks**, no report, pass. Full **820-suite** regressions,
+strict **119-page** RGBA comparison, sixteen earlier font CLI checks and
+fuzzing pass. General ScriptExtensions,
+future Unicode-version adoption and wider fallback remain open. See
+[phase](../phases/821-armenian-script-identity.md) and
+[finding](../findings/821-armenian-block-holes-selected-armenian-features.md).
+
+**Phase 825 (finding 825)** replaces the Thai block approximation with two
+exact Unicode 17 Script=Thai ranges. All **86** Thai scalars and existing
+Thai preprocessing/mark behavior remain; **42** false positives (Common
+baht sign U+0E3F + 41 unassigned holes) become contextual. Independently
+versioned Node/fontTools/HarfBuzz specify **292** contracts. Pristine CLI
+**166/292 → 292/292**, native baseline check **4275** at U+0E00; repaired
+**10604 normal + 10604 canonical ASan/UBSan checks**, no report, pass.
+Full **826-suite** regressions, strict **119-page** RGBA comparison,
+seventeen earlier font CLI checks and fuzzing pass. General ScriptExtensions
+and wider fallback/shaping remain open. See
+[phase](../phases/825-thai-script-identity.md) and
+[finding](../findings/825-thai-block-holes-and-baht-selected-thai-features.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

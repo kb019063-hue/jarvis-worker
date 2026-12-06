@@ -745,3 +745,78 @@ ASan/UBSan checks**, no report, and CLI **732/732**.
 The repair covers 78 missing Cyrillic identities, including FE2E/FE2F, not
 general ScriptExtensions or real-font shaping parity. See
 [Phase 796](../../docs/phases/796-cyrillic-script-identity.md).
+
+## Exact Georgian script identity (Phase 807, finding 807)
+
+`tests/font/807-make-georgian-script-fixtures.py` independently exhausts
+Unicode 17 Georgian with Node/fontTools: **173** positives and **19**
+non-Georgian values in the old block spans. HarfBuzz shapes **255** explicitly
+chosen font/script contracts, including every negative in Latin, Georgian
+and both mixed contexts, ordinary/Inherited controls and named/installed
+Inherited-mark matches. Georgian-only features and physical-face sentinels
+distinguish script/face selection from mere cmap coverage.
+
+```sh
+PYTHONPATH=build/807-python-deps python3 tests/font/807-make-georgian-script-fixtures.py
+make suite SUITE=tests/suites/807-georgian-script-itemization.cpp
+python3 tests/font/807-build-cli-fixture.py
+python3 tests/font/807-check-georgian-script-render.py
+```
+
+Baseline configured CLI **198/255**, native baseline check **6244** at U+10C6;
+corrected **9261 normal + 9261 canonical ASan/UBSan checks**, no report, and
+CLI **255/255**. This does not implement general
+ScriptExtensions or change WOFF2 loading. See
+[Phase 807](../../docs/phases/807-georgian-script-identity.md).
+
+## Exact Armenian script identity (Phase 821, finding 821)
+
+`tests/font/821-make-armenian-script-fixtures.py` independently exhausts
+Unicode 17 Script=Armenian: **96** positives, **four** ranges and **five**
+unassigned block holes. Node and fontTools agree over the entire scalar
+space; the generator requires fontTools 4.61.1's Scripts-17.0.0 revision.
+Newer fontTools releases already carry Unicode 18 assignments for three
+holes, so a version-blind comparison silently mixes inventories.
+
+HarfBuzz shapes **122** explicitly chosen font/script contracts, including
+every negative in Latin, Armenian and both mixed contexts, ordinary/Inherited
+controls and named/installed Inherited-mark matches. Armenian-only features,
+physical-face sentinels, exact glyph/advance/offset/font/original UTF-8 rows
+and predicted solid ink distinguish actual behavior from nominal coverage.
+
+```sh
+PYTHONPATH=build/821-python-deps python3 tests/font/821-make-armenian-script-fixtures.py
+make suite SUITE=tests/suites/821-armenian-script-itemization.cpp
+python3 tests/font/821-build-cli-fixture.py
+python3 tests/font/821-check-armenian-script-render.py
+```
+
+HarfBuzz supplies explicit shaping runs, not CSS matching decisions; the
+configured host invokes unmodified `src/main.cpp`, not a test renderer.
+No claim of general script segmentation, full Armenian shaping, future
+Unicode adoption or reference-browser glyph parity. See
+[Phase 821](../../docs/phases/821-armenian-script-identity.md).
+
+## Exact Thai script identity (Phase 825, finding 825)
+
+`tests/font/825-make-thai-script-fixtures.py` exhausts Unicode 17 Script=Thai
+with independently versioned Node/fontTools inventories: **86** positives,
+two ranges and **42** non-Thai block values (Common baht sign +41 unassigned).
+HarfBuzz shapes **292** explicitly selected font/script contracts: each
+positive, named/installed Thai marks, every negative in Latin/Thai/both mixed
+contexts and ordinary/Inherited/matching controls. Thai-only features and
+physical-face sentinels expose actual script and face selection.
+
+```sh
+PYTHONPATH=build/825-python-deps python3 tests/font/825-make-thai-script-fixtures.py
+make suite SUITE=tests/suites/825-thai-script-itemization.cpp
+python3 tests/font/825-build-cli-fixture.py
+python3 tests/font/825-check-thai-script-render.py
+```
+
+Exact glyph/advance/offset/font/original UTF-8 rows and predicted solid ink
+are not reference-browser screenshot parity. HarfBuzz supplies explicit
+runs, not CSS matching decisions; the host invokes unmodified `src/main.cpp`.
+Existing Thai preprocessing/mark behavior is retained, not generalized.
+General ScriptExtensions, wider shaping/matching and discovery/loading
+remain open. See [Phase 825](../../docs/phases/825-thai-script-identity.md).

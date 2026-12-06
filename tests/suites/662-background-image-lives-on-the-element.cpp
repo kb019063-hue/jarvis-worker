@@ -72,7 +72,7 @@ TEST(background_image_lives_on_the_element_and_shares) {
     auto element_a = doc->get_element_by_id("a");
     auto element_b = doc->get_element_by_id("b");
     assert(element_a && element_b);
-    auto image_a = element_a->background_image();
+    auto image_a = element_a->background_images().empty() ? nullptr : element_a->background_images().front();
     assert(image_a && image_a->is_valid());
     assert(image_a->width == 2 && image_a->height == 2);
     // The source pixels, as the PPM wrote them (0xAARRGGBB).
@@ -80,7 +80,7 @@ TEST(background_image_lives_on_the_element_and_shares) {
     assert(image_a->get_pixel(1, 0) == 0xFF00FF00);
     assert(image_a->get_pixel(1, 1) == 0xFFFFFFFF);
     // One URL, one decode: both elements share the document cache's answer.
-    assert(element_b->background_image() == image_a);
+    assert(!element_b->background_images().empty() && element_b->background_images().front() == image_a);
 
     // The pixels really land: both divs paint the same first tile (block
     // divs stack, so #b's begins where #a's 4px box ended).
@@ -96,7 +96,8 @@ TEST(background_image_lives_on_the_element_and_shares) {
     // A rebuild re-finds the cached image, not a new decode.
     auto rebuilt = LayoutTree::build(doc, resolver, 40.0f, 40.0f);
     assert(rebuilt);
-    assert(doc->get_element_by_id("a")->background_image() == image_a);
+    assert(!doc->get_element_by_id("a")->background_images().empty() &&
+           doc->get_element_by_id("a")->background_images().front() == image_a);
 
     // The cache is the document's subresource cache: clearing it empties it.
     bool in_cache = false;

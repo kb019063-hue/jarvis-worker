@@ -4119,14 +4119,14 @@ JsValue JsInterpreter::eval_unary(const UnaryExpr* expr, const EnvPtr& env) {
             return js_typeof_value(evaluate(operand, env));
         }
         case JsTokenType::Delete: {
-            // §13.5.1.1 step 2.a: a SuperReference has no [[Delete]], so
-            // `delete super.x` is a ReferenceError — in sloppy code too, where
-            // every other delete is an answer rather than a throw. The step
-            // comes before the operand is evaluated (step 1), so nothing the
-            // key or the base would have done is done: no ToPropertyKey, no
-            // "Cannot convert undefined or null to object" for a `super` whose
-            // base is null, and `delete super[k]` does not evaluate `k`.
+            // A super reference gets its this binding before evaluating a
+            // computed key expression. Either operation may complete abruptly.
+            // Delete rejects the reference without converting the key or
+            // checking whether the super base is null.
             if (operand->kind == NodeKind::SuperMember) {
+                (void)lookup_identifier("this", env);
+                const auto* super_member = static_cast<const SuperMemberExpr*>(operand);
+                if (super_member->computed) evaluate(super_member->computed.get(), env);
                 js_throw_error(JsErrorKind::ReferenceError,
                                "Unsupported reference to 'super'");
             }
@@ -4350,8 +4350,38 @@ JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr
     const ScriptOrModuleRecord referrer = active_script_or_module();
     JsValue specifier = evaluate(expr->specifier.get(), env);
     const std::string text = js_to_string(specifier);
+    // The optional second argument is the ImportCallOptions bag: a runtime
+    // TypeError (as a rejected promise, never a synchronous throw) when it is
+    // not an object, when its `with` is neither absent nor an object, or when
+    // an attribute value is not a string — Node v22.22.3 answers all three
+    // this way, with these words.
+    ImportAttributes attributes;
+    if (expr->options) {
+        JsValue options = evaluate(expr->options.get(), env);
+        if (!options.is_undefined()) {
+            if (!options.is_object_like()) {
+                return Promise::make_rejected(js_make_error(
+                    JsErrorKind::TypeError, "The second argument to import() must be an object"));
+            }
+            JsValue with = get_member(options, "with");
+            if (!with.is_undefined()) {
+                if (!with.is_object_like()) {
+                    return Promise::make_rejected(js_make_error(
+                        JsErrorKind::TypeError, "The 'assert' option must be an object"));
+                }
+                for (const std::string& key : with.own_keys(/*include_non_enumerable=*/false)) {
+                    JsValue value = get_member(with, key);
+                    if (value.type != JsType::String) {
+                        return Promise::make_rejected(js_make_error(
+                            JsErrorKind::TypeError, "Import assertion value must be a string"));
+                    }
+                    attributes.emplace_back(key, value.string_val.str());
+                }
+            }
+        }
+    }
     if (m_dynamic_import_handler) {
-        return m_dynamic_import_handler(text, referrer);
+        return m_dynamic_import_handler(text, attributes, referrer);
     }
     JsValue error = js_make_error(JsErrorKind::TypeError,
                                   "'import()' is not available: this engine does not load modules (asked for '" +

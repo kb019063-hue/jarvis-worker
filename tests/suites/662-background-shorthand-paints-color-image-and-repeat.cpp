@@ -89,13 +89,14 @@ TEST(background_shorthand_paints_color_image_and_repeat) {
         assert(o.r > 200 && o.g > 200 && o.b > 200);
     }
 
-    // The position pair in the shorthand is the row's remaining item: the
-    // tile stands at the default 0% 0% wherever the grammar put it.
+    // The position pair in the shorthand: Phase 662 dropped it and the tile
+    // stood at 0% 0% wherever the grammar put it; Phase 826 reads it, and
+    // the 2x2 tile centers at (3, 3) of the 8px box.
     bmp = render_html(
         "<!doctype html><style>body{margin:0}\n"
         "#t{width:8px;height:8px;background:url(" + uri + ") no-repeat 50% 50%}</style>"
         "<div id=t></div>", 40, 40);
-    assert(bmp.get_pixel(0, 0) == kRed);
-    assert(bmp.get_pixel(1, 1) == kWhite);
-    assert(bmp.get_pixel(4, 4) == kPage);
+    assert(bmp.get_pixel(0, 0) == kPage);  // off the tile now
+    assert(bmp.get_pixel(3, 3) == kRed);   // the tile's red quadrant, centered
+    assert(bmp.get_pixel(4, 4) == kWhite);  // its white quadrant
 }

@@ -7,6 +7,8 @@
 // Keeping one implementation here is what stops the tree-walker and the VM
 // from disagreeing about what `==` or `+` means.
 
+#include "litebird/js/EventLoop.hpp"
+#include "litebird/js/Heap.hpp"
 #include "litebird/js/JsValue.hpp"
 #include <atomic>
 #include <cstddef>
@@ -24,6 +26,12 @@ namespace litebird {
 class JsObject;
 class JsIntrinsics;
 class EventLoop;
+
+/// A module's import attributes in source order — the `with { ... }` clause
+/// of a static import or re-export, or the `with` object of a dynamic
+/// `import()`. Keys are IdentifierNames and strings as written; values are
+/// strings. Lives here so every header that names a module graph can say it.
+using ImportAttributes = std::vector<std::pair<std::string, std::string>>;
 
 // ---------------------------------------------------------------------------
 // Exceptions
@@ -67,8 +75,9 @@ void install_error_stack_accessor(JsIntrinsics& realm);
 /// native code: the thrown value for JsThrow, otherwise a new Error.
 JsValue js_value_from_exception(const std::exception& ex);
 
-/// "TypeError: x is not a function" style text for an uncaught value. Never
-/// runs script code, so it is safe to call while reporting an error.
+/// An inert "TypeError: x is not a function" style description for values in
+/// contextual diagnostics. Never runs script code; uncaught reports use the
+/// value's String conversion instead, with this as a safe fallback.
 std::string js_describe_thrown(const JsValue& value);
 
 /// Reports an exception that reached the host with nothing left to catch it.
@@ -372,6 +381,7 @@ struct JsStructuredClone {
         ArrayBuffer,
         TypedArray,
         DataView,
+        MessagePort,
     };
 
     struct Node {
@@ -397,6 +407,41 @@ struct JsStructuredClone {
 
     std::vector<Node> nodes;
     std::size_t root{0};
+    /// The MessagePorts this packet moves (HTML §2.7.5): each `Kind::MessagePort`
+    /// node's `ref` indexes here. The states ride the packet itself, so a
+    /// port crosses agents on the same ownership handoff as the bytes — no
+    /// process-wide registry, and a second read of the same packet finds the
+    /// slot spent and fails, which is what fires `messageerror`.
+    std::vector<std::shared_ptr<JsExotic>> transferred_ports;
+};
+
+/// A port is an EventTarget with one peer. Its queue uses the same neutral
+/// packet form as worker messages, so the recipient observes an independent
+/// structured clone rather than the sender's object identity. The struct
+/// lives here because the clone reader materializes it: a transferred port's
+/// state rides in `JsStructuredClone::transferred_ports` and is re-homed to
+/// the receiving realm when the packet is read.
+struct MessagePortState : JsExotic {
+    uint64_t realm_id{0};
+    std::weak_ptr<MessagePortState> peer;
+    JsValue object;
+    std::deque<std::shared_ptr<JsStructuredClone>> pending;
+    bool started{false};
+    bool closed{false};
+    bool delivery_queued{false};
+    /// The agent that owns this endpoint — its event loop, and a poster that
+    /// wakes that loop. Set at construction and again when a transfer re-homes
+    /// the state, always from the owning thread. A delivery scheduled from
+    /// another agent posts a neutral pump here; the rooted message task is
+    /// only ever posted from the owning thread itself, so a JsValue root
+    /// never crosses agents.
+    EventLoop* agent_loop{nullptr};
+    std::function<bool(std::function<void()>)> post_to_agent;
+    /// Guards `pending` and the flags a peer on another agent reads or
+    /// writes: the queue crosses threads the moment a port does.
+    mutable std::mutex pending_mutex;
+
+    void trace(Heap& heap) override;
 };
 
 /// Writes `value` into a thread-neutral structured-clone packet. Returns false
@@ -404,20 +449,31 @@ struct JsStructuredClone {
 /// an enumerable own property may still throw its ordinary script exception.
 bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std::string& error);
 
-/// The same packet, sent with a transfer list (HTML §2.7.5): every entry must
-/// be a live `ArrayBuffer` and no buffer may be listed twice, `error` carrying
-/// the DataCloneError reason in the engine's structuredClone wording (a
-/// MessagePort is refused — transferred ports are their own open item). The
-/// list is validated before the value is read, and the sources detach only
-/// once the packet is whole: a failed write leaves them attached, as
+/// The same packet, sent with a transfer list (HTML §2.7.5): every entry is
+/// a live `ArrayBuffer` or a live `MessagePort`, each listed once, `error`
+/// carrying the DataCloneError reason in Node v22.22.3's own words. `source_port`
+/// is the port postMessage was called on, if any: it may not list itself
+/// ("Transfer list contains source port"). The list is validated before the
+/// value is read — in scan order, so an invalid entry ahead of the source
+/// answers first — and the sources detach, and the transferred ports go inert,
+/// only once the packet is whole: a failed write leaves them whole, as
 /// Node v22.22.3 answers a failed `postMessage`.
 bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>& transfer,
-                               JsStructuredClone& out, std::string& error);
+                               JsStructuredClone& out, std::string& error,
+                               const JsValue* source_port = nullptr);
 
-/// Materializes a packet in the current agent/realm. Packets emitted by
-/// js_write_structured_clone are valid; a malformed packet becomes undefined
-/// rather than following an untrusted index.
-JsValue js_read_structured_clone(const JsStructuredClone& clone);
+/// Materializes a packet in the current agent/realm. Returns false when the
+/// packet is malformed — a bad node index, a MessagePort node whose slot in
+/// `transferred_ports` is absent or already spent — leaving `out` undefined;
+/// the caller fires `messageerror` where HTML queues one instead of `message`.
+/// A spent slot is what makes a second read of one packet fail.
+bool js_read_structured_clone(JsStructuredClone& clone, JsValue& out);
+
+/// The port delivery queue of `queue_message_port_delivery` (defined with the
+/// MessagePort bindings): schedules one message event per task at the port's
+/// realm, or nothing when the realm is gone. Suites reach it to inject a
+/// packet the writer cannot produce.
+void queue_message_port_delivery(const std::shared_ptr<MessagePortState>& state);
 
 // ---------------------------------------------------------------------------
 // Intrinsics

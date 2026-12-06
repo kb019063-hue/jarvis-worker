@@ -1001,10 +1001,20 @@ AGREES: list[Case] = [
     Case("var keep={v:11};function f(){for(var i=0;i<25;i++){try{switch(i%3){case 0:let a={x:i};gc();continue;case 1:let b={y:i};gc();break;case 2:function g(){return keep.v}gc();if(i===23)return g()+i}}finally{gc()}}}f()", "GC across repeated switch lexicals, functions, and finalizer unwinds"),
 ]
 
+# Whole methods/classes are not yet compiled; the compiler-body test is not
+# evidence that these end-to-end scripts run on the VM.
+SUPER_REFUSES: list[Case] = [
+    Case("class A{m(){delete super.x}} new A().m()", "class method delete super"),
+    Case("class A{m(){delete super[null.boom]}} new A().m()", "computed key must not run"),
+    Case("class A{static m(){delete super.x}} A.m()", "static method delete super"),
+    Case("var o={m(){delete super.x}};o.m()", "object method delete super"),
+]
+
 # The compiler refuses these. Kept here so the count of what is left has a
 # number, and so the day one of them starts working shows up as a failure
 # rather than as silence.
 REFUSES: list[Case] = [
+    *SUPER_REFUSES,
     # Eight cases left this list on 4 December 2026, when Phase 747 made a
     # duplicate lexical declaration a parse-time SyntaxError. Each named a name
     # twice — `catch([a]){let a=3}` and its six relatives — so the **parser**

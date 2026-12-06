@@ -172,8 +172,11 @@ own.
    that begins `!!` (`claim N`, `merge N` and `watch` have it too): a job of
    `main`'s own newest CI run has failed. Read why first
    (`python3 tools/ci/run_report.py --run ID`). A download that failed or a
-   slow machine is not a broken `main`: do nothing. A merge that should not
-   have happened is. Then:
+   slow machine is not a broken `main`: do nothing. Nor is a job that passed
+   on the same tree before the merge: the line then says "`main` is not
+   broken" and names that run. Go on as usual, and write the test the report
+   names on the board, unless a line there has it: the landing session mends
+   it. A merge that should not have happened is. Then:
    - write on the board `NAME: main is broken by #N (run ID)`, unless a line
      there says so already;
    - while a watch is on, the landing session takes the merge out;
@@ -640,19 +643,23 @@ was when the last watch ended.
 | | | | |
 | **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
 | | | | |
-| ~~**A column rule's width is zeroed by a style of `none`, where both references keep it**~~ **Done in Phase 790** ([phase](docs/phases/790-a-column-rules-width-is-not-zeroed-by-its-style.md), [finding](docs/findings/790-the-zero-was-hiding-a-property-with-no-grammar.md)) ([task](docs/tasks/781-a-column-rule-width-is-zeroed-by-a-style-of-none.md)) | | | |
+| **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
+| | | | |
+| **A value the property's grammar does not take is stored** ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
+| | | | |
+| **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
+| | | | |
+| **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
+| | | | |
+| **`text-decoration` sets three longhands where both references set four** ([task](docs/tasks/814-text-decoration-misses-its-thickness.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
-| | | | |
-| **A logical margin and a logical padding compute no physical partner** ([task](docs/tasks/806-a-logical-margin-computes-no-physical-partner.md)) | | | |
 | | | | |
 | **`transition`, `place-items` and `background` expand to nothing when they are read back** ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
 | | | | |
 | **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
 | | | | |
 | **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
-| | | | |
-| **`text-rendering` and `quotes` are echoed as written, not serialised** ([task](docs/tasks/806-two-keywords-are-echoed-as-written.md)) | | | |
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
@@ -668,13 +675,11 @@ was when the last watch ended.
 | | | | |
 | **`FormData` bodies reach the wire as `multipart/form-data` since Phase 488** ([task](docs/tasks/formdata-bodies-reach-the-wire-as-multipart-form-data-since.md)) | | | |
 | | | | |
-| **General ES-module semantics and transferable messaging remain open.** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) | | | |
+| **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
 | | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
-| | | | |
-| ~~**Big5's single bytes are errors, and the sweep that said otherwise was wrong since Phase 245**~~ **Done in Phase 245**, closed in [Phase 697](docs/phases/697-big5-single-bytes-are-errors.md); checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/245-the-sweep-read-three-decoders-as-one.md)) ([task](docs/tasks/big5s-single-bytes-are-errors-and-the-sweep-that-said.md)) | | | |
 | | | | |
 | **Array destructuring reads the places since Phase 137** ([task](docs/tasks/array-destructuring-reads-the-places-since-phase-137.md)) | | | |
 | | | | |
@@ -766,10 +771,6 @@ was when the last watch ended.
 | | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
-| ~~**The 2D context has `reset`, `isPointInStroke`, `createPattern` and `createConicGradient` since Phase 280**~~ **Done in Phase 280**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/280-the-contexts-four-missing-methods.md)) ([task](docs/tasks/the-2d-context-has-reset-ispointinstroke-createpattern-and.md)) | | | |
-| | | | |
-| ~~**A `CanvasPattern` is a paint since Phase 370**~~ **Done in Phase 370**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/370-a-pattern-is-a-paint.md)) ([task](docs/tasks/a-canvaspattern-is-a-paint-since-phase-370.md)) | | | |
-| | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
@@ -798,8 +799,6 @@ was when the last watch ended.
 | | | | |
 | **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
 | | | | |
-| ~~**`:is()` and `:not()` in a `::before` or `::after` rule count as one class**~~ **Done in Phase 799** ([phase](docs/phases/799-generated-content-rules-take-the-specificity-of-their-arguments.md), [finding](docs/findings/799-the-one-line-was-not-the-whole-answer.md)) ([task](docs/tasks/776-is-and-not-in-generated-content-rules-count-as-one-class.md)) | | | |
-| | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
 | **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
@@ -810,18 +809,7 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| ~~**Missing Latin composites use covered canonical parts (Phase 240, finding 244).**~~ **Done in Phase 240**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/240-latin-covered-decomposition.md)) ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
+| **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
 | | | | |
-| ~~**An inline-block sits on the line since Phase 274**~~ **Done in Phase 274**, its baseline padding closed in [Phase 503](docs/phases/503-inline-block-baseline-padding.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/274-an-inline-block-sits-on-the-line.md)) ([task](docs/tasks/an-inline-block-sits-on-the-line-since-phase-274.md)) | | | |
+| **A malformed iterator in a transfer list is refused, where Node reads no list** ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
 | | | | |
-| ~~**An array's non-writable `length` was written through, since Phase 428**~~ **Done in Phase 428**, its sparse-index clause closed in [Phase 680](docs/phases/680-array-length-shrink-deletes-sparse-indices.md); checked closed in [Phase 794](docs/phases/794-strike-the-open-rows-that-their-phases-finished.md) ([phase](docs/phases/428-an-array-length-that-may-not-be-written.md)) ([task](docs/tasks/an-arrays-non-writable-length-was-written-through-since.md)) | | | |
-| | | | |
-| ~~**The wrapper prototypes carry their internal slots since Phase 638**~~ **Done in Phase 638**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/638-wrapper-prototypes-carry-their-internal-slots.md)) ([task](docs/tasks/638-the-wrapper-prototypes-carry-their-internal-slots.md)) | | | |
-| | | | |
-| ~~**A class field on a frozen or closed object throws, and a private name is installed once, since Phase 651**~~ **Done in Phase 651**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/651-a-field-is-not-an-assignment.md)) ([task](docs/tasks/651-a-class-field-on-a-frozen-or-closed-object.md)) | | | |
-| | | | |
-| ~~**`Object.prototype.toString` asks `Symbol.toStringTag` first, for every receiver, since Phase 668**~~ **Done in Phase 668**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/668-tostringtag-is-asked-first.md)) ([task](docs/tasks/668-tostringtag-is-asked-first-for-every-receiver.md)) | | | |
-| | | | |
-| ~~**A typed array's brand is its internal slot, not a tag on a prototype, since Phase 675**~~ **Done in Phase 675**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/675-a-typed-array-brand-comes-from-its-slot.md)) ([task](docs/tasks/675-a-typed-array-brand-comes-from-its-slot.md)) | | | |
-| | | | |
-| **The uncaught report of a thrown object never asks its `toString`** ([task](docs/tasks/782-the-uncaught-report-never-asks-the-thrown-tostring.md)) | | | |

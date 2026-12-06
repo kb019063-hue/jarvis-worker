@@ -745,3 +745,29 @@ pass. Full 834-suite regressions, nineteen earlier font CLI checks, strict
 ScriptExtensions, wider matching/shaping, general bidi coverage and
 reference-browser parity remain open. See
 [Phase 854](../../docs/phases/854-thaana-script-identity.md).
+
+## Exact N’Ko identity (Phase 863, finding 863; in progress)
+
+The independent `tests/font/863-make-nko-script-fixtures.py` generator
+exhausts Unicode 17 Script=Nko with Node and fontTools 4.61.1, agreeing on
+**62** positives and two unassigned holes **U+07FB/U+07FC**. **96** explicit
+HarfBuzz contracts use RTL for N’Ko and LTR for Latin/Coptic. Python-bidi
+0.6.7 Python source-index tracking must agree with its separate Rust display
+engine for each CLI paragraph. Fixture glyph outlines and visual clusters,
+not this engine’s output, predict ink/area. Named/installed matching controls
+cover ranges, weight/slant, source order, ownership and bounds.
+
+```sh
+PYTHONPATH=build/863-python-deps python3 tests/font/863-make-nko-script-fixtures.py
+make suite SUITE=tests/suites/863-nko-script-itemization.cpp
+python3 tests/font/863-build-cli-fixture.py
+python3 tests/font/863-check-nko-script-render.py
+# After push, exclusively:
+make -j2 asan-suite SUITE=tests/suites/863-nko-script-itemization.cpp
+# Alone, preserved pristine configured CLI host:
+python3 tests/font/863-measure-nko-script-cost.py --before build/863-cli-before --reps 31
+```
+
+Generator passes; baseline/red/green, sanitizer, broad gates and cost results
+are pending. General ScriptExtensions, joining/shaping, bidi/browser parity,
+matching and discovery remain open. No speedup claim.

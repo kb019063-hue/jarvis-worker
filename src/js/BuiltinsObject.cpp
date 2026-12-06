@@ -6,6 +6,7 @@
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/TypedArray.hpp"
+#include "litebird/js/Worker.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -1284,6 +1285,17 @@ struct CloneState {
     /// their storage is filled, after serialization has succeeded.
     std::unordered_map<const void*, JsValue> transferred;
     std::vector<JsValue> transfer_sources;
+    /// A MessagePort the transfer list named: the endpoint moves to the
+    /// clone the walk builds over the same state, exactly as a message
+    /// packet's reader re-homes it (Phase 824). A listed port the value
+    /// never mentions still transfers — its slot's `clone` stays empty and
+    /// the detach step only neuters it, which is what Node v22.22.3 does.
+    struct PortSlot {
+        JsValue original;
+        std::shared_ptr<MessagePortState> state;
+        JsValue clone;
+    };
+    std::vector<PortSlot> ports;
 };
 
 // The exception the standard names: a DOMException called DataCloneError, so
@@ -1441,6 +1453,27 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         return copy;
     }
 
+    // --- a MessagePort: only the one the transfer list named ---------------
+    // The endpoint does not copy — the walk builds the destination object
+    // over the same state, and the detach step (after everything that can
+    // fail) moves the state onto it. A port the list never named is refused
+    // in the message vocabulary, which is Node's sentence at this sink too.
+    if (cell->exotic) {
+        if (auto port = std::dynamic_pointer_cast<MessagePortState>(cell->exotic)) {
+            for (auto& slot : state.ports) {
+                if (slot.state.get() != port.get()) continue;
+                if (!slot.clone.is_object()) {
+                    dom::Realm& realm = dom::current_realm();
+                    slot.clone = realm.make("MessagePort", slot.state);
+                    state.seen.emplace(value.identity(), slot.clone);
+                }
+                return slot.clone;
+            }
+            throw_data_clone_plain(
+                "Object that needs transfer was found in message but not listed in transferList");
+        }
+    }
+
     // --- ordinary objects, Date, Error -------------------------------------
     JsValue copy = JsValue::make_object();
     state.seen.emplace(value.identity(), copy);
@@ -1466,35 +1499,68 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
 // still mutate or resize these buffers.
 void reserve_transfer_buffers(const JsValue& list, CloneState& state) {
     if (list.is_undefined()) return;
-    if (!list.is_object_like()) js_throw_type_error("transfer must be a sequence of objects");
+    // Web IDL sequence<object> conversion, in Node v22.22.3's words: a value
+    // that is not an object at all never reaches the kind checks below, and a
+    // transfer that is not iterable answers the one sequence sentence.
+    if (!list.is_object_like()) {
+        js_throw_type_error(
+            "Failed to execute 'structuredClone': transfer in Options can not be converted to sequence.");
+    }
     // Web IDL sequence<object> does not IteratorClose on conversion failure;
     // js_iterate's visitor-throw close semantics are for ECMAScript consumers.
     JsValue method;
-    if (!js_iterator_method(list, method)) js_throw_type_error("transfer is not iterable");
+    if (!js_iterator_method(list, method)) {
+        js_throw_type_error(
+            "Failed to execute 'structuredClone': transfer in Options can not be converted to sequence.");
+    }
     JsValue iterator = js_call(method, list, {});
-    if (!iterator.is_object_like()) js_throw_type_error("transfer iterator is not an object");
+    if (!iterator.is_object_like()) {
+        js_throw_type_error(
+            "Failed to execute 'structuredClone': transfer in Options can not be converted to sequence.");
+    }
     JsValue next = iterator.get_property("next");
     while (true) {
         JsValue step = js_call(next, iterator, {});
         if (!step.is_object_like()) js_throw_type_error("transfer iterator result is not an object");
         if (step.get_property("done").is_truthy()) break;
         JsValue item = step.get_property("value");
-        if (!item.is_object_like()) js_throw_type_error("transfer entry is not an object");
+        if (!item.is_object_like()) js_throw_type_error("Value is not an object");
         state.transfer_sources.push_back(item);
     }
     // Node v22.22.3 answers each entry kind first, liveness second and
-    // duplicate third, and all of it before any getter in the graph runs.
+    // duplicate third — per item, in list order — and all of it before any
+    // getter in the graph runs. A MessagePort is a kind of its own now: the
+    // endpoint is reserved like a buffer's bytes, to move at the detach.
     for (const JsValue& item : state.transfer_sources) {
-        if (!value_is_array_buffer(item)) {
-            throw_data_clone_plain("Found invalid value in transferList.");
+        std::shared_ptr<MessagePortState> port;
+        if (item.is_object_like() && item.object_val && item.object_val->exotic) {
+            port = std::dynamic_pointer_cast<MessagePortState>(item.object_val->exotic);
         }
-        if (!array_buffer_is_transferable(item)) {
-            throw_data_clone_plain("Cannot transfer object of unsupported type.");
+        if (!port) {
+            if (!value_is_array_buffer(item)) {
+                throw_data_clone_plain("Found invalid value in transferList.");
+            }
+            if (!array_buffer_is_transferable(item)) {
+                throw_data_clone_plain("Cannot transfer object of unsupported type.");
+            }
+            if (state.transferred.contains(item.identity())) {
+                throw_data_clone_plain("Transfer list contains duplicate ArrayBuffer");
+            }
+            state.transferred.emplace(item.identity(), array_buffer_from_bytes({}));
+            continue;
         }
-        if (state.transferred.contains(item.identity())) {
-            throw_data_clone_plain("Transfer list contains duplicate ArrayBuffer");
+        // The stale object of a moved endpoint, or a closed one: detached,
+        // in the message path's words (Phase 824 probed them the same way).
+        if (port->closed || !port->object.is_object() ||
+            port->object.identity() != item.identity()) {
+            throw_data_clone_plain("MessagePort in transfer list is already detached");
         }
-        state.transferred.emplace(item.identity(), array_buffer_from_bytes({}));
+        for (const auto& slot : state.ports) {
+            if (slot.state.get() == port.get()) {
+                throw_data_clone_plain("Transfer list contains duplicate MessagePort");
+            }
+        }
+        state.ports.push_back(CloneState::PortSlot{item, port, JsValue()});
     }
 }
 
@@ -1508,6 +1574,24 @@ void detach_transfer_buffers(CloneState& state) {
         if (!array_buffer_is_transferable(source)) continue;
         if (!array_buffer_transfer_into(source, state.transferred.at(source.identity()))) {
             throw_data_clone_plain("Cannot transfer object of unsupported type.");
+        }
+    }
+    // The ports move the same way, at the same moment: the state is moved
+    // onto the clone the walk built — the far end keeps its peer on that
+    // same state, so it follows the endpoint — and the stale original object
+    // stops answering (identity check, Phase 824). A listed port the value
+    // never mentioned has no clone: it is neutered alone and the channel
+    // through its far end loses it, which is what Node answers.
+    for (auto& slot : state.ports) {
+        std::lock_guard<std::mutex> lock(slot.state->pending_mutex);
+        if (slot.clone.is_object()) {
+            dom::Realm& realm = dom::current_realm();
+            slot.state->realm_id = realm.id;
+            slot.state->agent_loop = &EventLoop::default_loop();
+            slot.state->post_to_agent = post_to_current_agent();
+            slot.state->object = slot.clone;
+        } else {
+            slot.state->object = JsValue();
         }
     }
 }
@@ -2422,7 +2506,8 @@ void install_object_builtins(JsIntrinsics& realm) {
         CloneState state;
         const JsValue& options = js_arg(args, 1);
         if (!options.is_nullish() && !options.is_object_like()) {
-            js_throw_type_error("structuredClone options must be an object");
+            js_throw_type_error(
+                "Failed to execute 'structuredClone': Options cannot be converted to a dictionary");
         }
         if (options.is_object_like()) reserve_transfer_buffers(options.get_property("transfer"), state);
         JsValue copy = structured_clone(js_arg(args, 0), state);

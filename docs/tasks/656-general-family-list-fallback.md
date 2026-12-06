@@ -200,6 +200,17 @@ and wider fallback/shaping remain open. See
 [phase](../phases/825-thai-script-identity.md) and
 [finding](../findings/825-thai-block-holes-and-baht-selected-thai-features.md).
 
+**Phase 833 (finding 833)** replaces the Lao block approximation with eleven
+exact Unicode 17 Script=Lao ranges, preserving all **83** Lao scalars and
+existing preprocessing/mark behavior. **45** unassigned strong-script false
+positives become contextual. Independently versioned Node/fontTools/HarfBuzz
+specify **303** contracts. Pristine CLI **168/303 → 303/303**, native baseline
+check **4239** at U+0E80; repaired **11000 normal + 11000 canonical
+ASan/UBSan checks**, no report, pass. Full **829-suite** regressions, strict
+**119-page** RGBA comparison, eighteen earlier font CLI checks and fuzzing
+pass. General ScriptExtensions and wider fallback/shaping remain open. See [phase](../phases/833-lao-script-identity.md) and
+[finding](../findings/833-lao-block-holes-selected-lao-features.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

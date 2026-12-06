@@ -863,7 +863,7 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
+| ~~**A clone refusal describes a symbol and a WeakMap as Node does**~~ **Done in Phase 862** ([phase](docs/phases/862-the-refusal-names-the-value.md), [finding](docs/findings/862-a-kind-is-not-a-value.md)) ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
 | | | | |
 | ~~**A malformed iterator in a transfer list is refused, where Node reads no list**~~ **Done in Phase 851** ([phase](docs/phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md), [finding](docs/findings/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)) ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
 | | | | |

@@ -1,6 +1,9 @@
 # A clone refusal describes a symbol and a WeakMap as Node does
 
-**Still open.** The `DataCloneError` that `postMessage` raises for a value it cannot
+**Done in Phase 862.** Both refusals quote the value now: a symbol by its
+own description and a `WeakMap`/`WeakSet`/`Promise` in the inspection form
+Node prints. The `structuredClone` path, which had its own sentence, is fixed
+with them. See [the phase](../phases/862-the-refusal-names-the-value.md). The `DataCloneError` that `postMessage` raises for a value it cannot
 clone names a symbol and a WeakMap in the engine's words, and Node's words name
 the value itself:
 

@@ -163,6 +163,28 @@ says how a new entry is added.
   writing one. (Since 21 November the agent that merged is cut off from
   GitHub within minutes and cannot watch: "Nobody sees CI on `main` after
   their own merge", below, says what is left.)
+- **A test with a date written into it fails for everybody on the day the
+  clock passes it.** `tools/watch/takeup_test.sh`, a test of the landing
+  session's own tool, gave that tool a board whose comments were dated 4
+  December 2026, 03:01 to 03:07 UTC, and the tool reads the board "since
+  two days ago" by the clock. On 6 December at 03:04 the test began to
+  fail (29 of 31), and with it "Documentation shape", which the rule on
+  `main` asks for on every head commit: no pull request could be merged.
+  It was found by chance and late. The watch's own pull request, #829,
+  passed the job at 02:58 and was merged at 03:14; `main`'s own run on
+  that merge ran it at 03:15 and failed; the landing session was still
+  watching that run, saw it at 03:19, and merged #831 at 03:37 (the test
+  says since when: `TAKEUP_SINCE`). With no watch on, every run of every
+  agent would have failed there until the person called one. With the
+  clock set to 03:03 that morning the test as it was passes, and at
+  03:05 it fails. **Since then `tools/ci/clock_test.sh` runs every tool's
+  own test that CI runs and that needs no build with the clock moved by
+  400 days and 13 hours** (libfaketime), in "Documentation shape", and an
+  agent runs it the same way (`CLOCK_TEST_ONLY=name` for one). The first
+  time, at four offsets from 13 hours to 400 days, the 25 tests and
+  checks all passed: this one was the only one. A test that fails there
+  gives its tool the clock, a "now" or a "since", instead of a date
+  that the real one will pass.
 - **A page that "reported nothing" in the sanitizer job was the engine's
   real-time limit, not chance.** The job failed that way on `main` at
   `73e23a2` and on #73's first commit: the engine stops a page's callbacks

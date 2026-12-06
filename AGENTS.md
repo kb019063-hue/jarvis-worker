@@ -176,7 +176,10 @@ own.
    on the same tree before the merge: the line then says "`main` is not
    broken" and names that run. Go on as usual, and write the test the report
    names on the board, unless a line there has it: the landing session mends
-   it. A merge that should not have happened is. Then:
+   it. When the line says that every run since has failed in that job too,
+   something outside the tree has changed (a date, a download): nothing can
+   be merged, and you say it first in your reply. A merge that should not
+   have happened is a broken `main`. Then:
    - write on the board `NAME: main is broken by #N (run ID)`, unless a line
      there says so already;
    - while a watch is on, the landing session takes the merge out;
@@ -508,6 +511,11 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `python3 tools/ci/run_report.py N --times` for several runs before you
   change anything.
 
+- **A test with a date written into it fails for everybody on the day the
+  clock passes it**: give the tool its "now" from the test.
+  `bash tools/ci/clock_test.sh` runs the tools' tests 400 days ahead, and so
+  does CI.
+
 **The turn, and what a merge does to it** (`docs/rules/gone-wrong-turn.md`)
 
 - **An agent works while its turn lasts, and not in between**: nothing wakes
@@ -643,6 +651,20 @@ was when the last watch ended.
 | | | | |
 | **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
 | | | | |
+| **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
+| | | | |
+| **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
+| | | | |
+| **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
+| | | | |
+| **A function left open at the end of a declaration list is refused** ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
+| | | | |
+| **`!important` loses to a later normal declaration in one block** ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
+| | | | |
+| **An empty custom property is dropped** ([task](docs/tasks/847-an-empty-custom-property-is-dropped.md)) | | | |
+| | | | |
+| **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
+| | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **A value the property's grammar does not take is stored** ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
@@ -663,7 +685,7 @@ was when the last watch ended.
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
-| **`display`'s inline-`*` keywords read `block`** ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
+| ~~**`display`'s inline-`*` keywords read `block`**~~ **Done in Phase 848** ([phase](docs/phases/848-a-computed-display-is-the-pair.md), [finding](docs/findings/848-the-display-that-was-never-stored.md)) ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
 | | | | |
 | **`text-decoration` expands too far** ([task](docs/tasks/806-text-decoration-expands-too-far.md)) | | | |
 | | | | |
@@ -688,8 +710,6 @@ was when the last watch ended.
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
-| | | | |
-| ~~**`structuredClone` keeps the type of what it copies since Phase 252**~~ **Done in Phase 828** ([phase](docs/phases/828-structured-clone-transfer-list-takes-a-port.md), [finding](docs/findings/828-a-port-moves-to-the-clone.md)) ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |

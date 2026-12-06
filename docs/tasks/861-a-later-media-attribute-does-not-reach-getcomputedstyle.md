@@ -1,6 +1,31 @@
 # A `media` attribute changed after the sheet was made does not reach `getComputedStyle`
 
-**Still open, and a step back from `main` as it was before Phase 857** in
+**Done in Phase 864** ([phase](docs/phases/864-a-later-media-attribute-reaches-the-cascade-and-its-list.md),
+[finding](docs/findings/864-the-attribute-is-the-lists-live-source.md)), measured first: the
+attribute is the list's live source — a `setAttribute`, the reflected
+`style.media` write or a `removeAttribute` overwrites the sheet's `media_text`
+(even after a `mediaText` write, and a removal makes it `''`, matching all) and
+the cascade follows it; `getComputedStyle` answers as `main` did before Phase
+857 and as jsdom 31.0.0 answers, with `mediaText` reading the attribute's new
+text. The measurement also answered the direction Phase 857 had left
+unprobed, and three of the smaller gaps from #857's landing read: a media
+query list matches when **any** of its alternatives matches (`screen, print`
+applies on this engine's screen; the engine had refused both alternatives
+here); `mediaText = null` writes the empty string (`undefined` still writes
+the string `"undefined"`, as WebIDL's non-nullable `DOMString` has it); the
+list serialises on read — trimmed, lowercased, runs of whitespace collapsed,
+the feature's colon `feature: value`, alternatives joined with `, ` — and
+`appendMedium`/`deleteMedium` work on the serialised items; and
+`sheet.media = …` is put forwards to `mediaText` (CSSOM's
+`[PutForwards=mediaText]`), which a `@media` rule's `media` is not — that
+assignment is a plain expando in both references, and is left as they leave
+it. The rule-list corpus asks the attribute's change (`attr-change-print`,
+`attr-remove`), grading 7,718 answers with the ledger exact at 908 — the
+attribute questions were never debts, because they agree since this phase;
+README's row and the ci.yml comment carry the numbers. `tests/suites/864-a-later-media-attribute-reaches-the-cascade-and-its-list.cpp`
+pins all of it.
+
+**The original, as it was before Phase 864** in
 this one answer. Phase 857 (#857, Bittern) gives a sheet its `media` list:
 the list is set from the element's attribute when the sheet is made, and the
 cascade behind `getComputedStyle` asks the list from then on. A script that

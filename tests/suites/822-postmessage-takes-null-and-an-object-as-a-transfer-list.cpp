@@ -175,11 +175,15 @@ TEST(a_postmessage_takes_null_and_an_object_as_a_transfer_list) {
             'seen.push(messageOf(function () { postMessage({}, { transfer: [ab] }); }) + " transferred=" + (ab.byteLength === 0));',
             'seen.push(messageOf(function () { postMessage({}, { transfer: 5 }); }));',
             'seen.push(messageOf(function () { postMessage({}, 5); }));',
-            'postMessage(seen);'
+            // The probes above are messages as well: the two that do not throw
+            // reach the parent's listener before this reply does, each in a task
+            // of its own. The reply is marked, and the listener takes the marked
+            // one alone.
+            'postMessage({ reply: seen });'
         ].join('\n');
     )JS");
     js.eval("var inner = new Worker('data:text/javascript,' + encodeURIComponent(workerSource));"
-            "inner.onmessage = function (e) { workerSeen = e.data; };");
+            "inner.onmessage = function (e) { if (e.data && e.data.reply) workerSeen = e.data.reply; };");
     const bool replied = wait_for(js, "workerSeen !== ''");
     if (!replied) std::cerr << "worker seen: " << js.eval("workerSeen").to_string() << "\n";
     assert(replied);

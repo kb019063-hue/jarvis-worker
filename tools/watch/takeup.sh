@@ -62,7 +62,13 @@ rows)
   R="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
   BOARD="${CHECK_PR_BOARD:-$(timeout 30 gh pr list --state open --limit 100 --json number,title --jq '[.[] | select(.title | test("^BOARD:"))][0].number' 2>/dev/null)}"
   [ -n "$BOARD" ] || { echo "takeup rows: no board" >&2; exit 2; }
-  since="${2:-$(date -u -d '2 days ago' '+%Y-%m-%dT%H:%M:%SZ')}"; until="${3:-9999}"
+  # Since two days ago, by the clock. The test has a board of its own, dated
+  # 4 December 2026, and says since when with TAKEUP_SINCE: until 6 December
+  # it said nothing, and at 03:04 UTC that day its board was two days old.
+  # Every run of "Documentation shape" failed from then on, the first of
+  # them `main`'s own, on the merge of the watch that had mended a test
+  # that fails sometimes.
+  since="${2:-${TAKEUP_SINCE:-$(date -u -d '2 days ago' '+%Y-%m-%dT%H:%M:%SZ')}}"; until="${3:-9999}"
   lines="$(timeout 90 gh api "repos/$R/issues/$BOARD/comments?per_page=100&since=$since" --paginate \
       --jq ".[] | select(.created_at >= \"$since\" and .created_at < \"$until\") | .body | split(\"\n\")[0]")" \
     || { echo "takeup rows: the board (#$BOARD) could not be read" >&2; exit 2; }

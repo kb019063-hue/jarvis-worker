@@ -864,7 +864,11 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **A `media` attribute changed after the sheet was made does not reach `getComputedStyle`** ([task](docs/tasks/861-a-later-media-attribute-does-not-reach-getcomputedstyle.md)) | | | |
+| ~~**A `media` attribute changed after the sheet was made does not reach `getComputedStyle`**~~ **Done in Phase 864** ([phase](docs/phases/864-a-later-media-attribute-reaches-the-cascade-and-its-list.md), [finding](docs/findings/864-the-attribute-is-the-lists-live-source.md)) ([task](docs/tasks/861-a-later-media-attribute-does-not-reach-getcomputedstyle.md)) | | | |
+| | | | |
+| **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
+| | | | |
+| **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |

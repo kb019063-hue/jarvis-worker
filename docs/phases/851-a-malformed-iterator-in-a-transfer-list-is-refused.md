@@ -143,9 +143,10 @@ with the options sentence, and 5 in the log alone, the second read of
   files, 254 failing as listed; `make diff-trees` — 1500/1500, 0 differ; `make
   reftests` — 502 pairs from 808 pages, 333 agree, 169 disagree, 0 ungraded;
   `make security-websocket` — 66 checks, 0 failures. Every one of them exits
-  0. They were run again on this pull request's merge with `main`
-  (`41c47d1`, the watch's own tooling and documents, no engine code), with
-  the same numbers.
+  0. They were run again on this pull request's two merges with `main`
+  (`41c47d1`, the watch's own tooling and documents, and `6378e6a`, a finding
+  and a probe under `tools/real_pages/`; no engine code in either), with the
+  same numbers.
 - `make diff-selectors`, which must not have moved: 18/18 controls pass; 400
   cases, 3160 selectors and 794 pairs asked; 5542 questions, 5542 agree, 0
   disagree; 0 cases refused; 0 cascade drift. It exits 0.

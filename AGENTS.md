@@ -695,8 +695,6 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| ~~**A value the property's grammar does not take is stored**~~ **Done in Phase 837** ([phase](docs/phases/837-a-value-the-property-grammar-does-not-take-is-refused.md), [finding](docs/findings/837-an-invalid-value-was-stored-under-the-wrong-css-property.md)) ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
-| | | | |
 | **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
@@ -803,10 +801,6 @@ was when the last watch ended.
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
-| ~~**An outline is painted since Phase 202**~~ **Done in Phase 834** ([phase](docs/phases/834-the-terminal-splits-a-shaded-border-in-two.md), [finding](docs/findings/834-both-members-of-a-shaded-pair-drew-alike-in-a-terminal.md)) ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
-| | | | |
-| ~~**A terminal corner splits with its horizontal edge, not along the diagonal**~~ **Done in Phase 850** ([phase](docs/phases/850-a-terminal-corner-splits-along-the-diagonal.md), [finding](docs/findings/850-a-terminal-corner-split-with-its-horizontal-edge.md)) ([task](docs/tasks/834-a-terminal-corner-splits-with-its-horizontal-edge.md)) | | | |
-| | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
@@ -872,11 +866,5 @@ was when the last watch ended.
 | **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
 | | | | |
 | ~~**A malformed iterator in a transfer list is refused, where Node reads no list**~~ **Done in Phase 851** ([phase](docs/phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md), [finding](docs/findings/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)) ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
-| | | | |
-| ~~**The defineProperty and defineProperties cases in test262 are diagnosed**~~ **Done in Phase 841** ([phase](docs/phases/841-defineproperty-cases-are-diagnosed.md)) ([task](docs/tasks/841-the-defineproperty-cases-in-test262-are-diagnosed.md)) | | | |
-| | | | |
-| ~~**`Object.freeze` of a typed array with elements throws a TypeError**~~ **Done in Phase 852** ([phase](docs/phases/852-object-freeze-refuses-typed-array-elements.md)) ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
-| | | | |
-| ~~**`Reflect.apply` refuses a missing argument list**~~ **Done in Phase 856** ([phase](docs/phases/856-reflect-apply-refuses-a-missing-argument-list.md)) ([finding](docs/findings/856-the-empty-list-of-function-apply-answered-for-reflect.md)) ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
 | | | | |
 | **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |

@@ -743,6 +743,29 @@ style-api-selftest:
 	@python3 tools/computed/diff_style_api.py --self-test
 	@python3 tools/computed/style_api.py --vocabulary
 
+## declaration lists — the text a `style` attribute holds, parsed and serialised
+## by three implementations: the serialisation (`style.cssText`), the count
+## (`style.length`), the attribute the page wrote, the declaration's own value
+## and the computed value (the third object the CSS differentials ask about: 806
+## asks what a declaration computes to, the declaration API lane asks what a
+## script's writes do, and this asks what the parser made of the text). Graded
+## the same way, only where jsdom and Chromium agree, with a ledger
+## (`tests/computed/declaration-ledger.txt`) that may only fall. `--mutation`
+## moves one element's declaration list on the page the engine alone reads.
+.PHONY: diff-declarations diff-declarations-write diff-declarations-mutation declarations-selftest
+diff-declarations: $(TARGET)
+	@python3 tools/computed/diff_declarations.py --binary $(TARGET)
+
+diff-declarations-write: $(TARGET)
+	@python3 tools/computed/diff_declarations.py --binary $(TARGET) --write
+
+diff-declarations-mutation: $(TARGET)
+	@python3 tools/computed/diff_declarations.py --binary $(TARGET) --mutation
+
+declarations-selftest:
+	@python3 tools/computed/diff_declarations.py --self-test
+	@python3 tools/computed/declarations.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

@@ -820,3 +820,27 @@ runs, not CSS matching decisions; the host invokes unmodified `src/main.cpp`.
 Existing Thai preprocessing/mark behavior is retained, not generalized.
 General ScriptExtensions, wider shaping/matching and discovery/loading
 remain open. See [Phase 825](../../docs/phases/825-thai-script-identity.md).
+
+## Exact Lao script identity (Phase 833, finding 833)
+
+`tests/font/833-make-lao-script-fixtures.py` exhausts Unicode 17 Script=Lao
+with independently versioned Node/fontTools inventories: **83** positives,
+11 ranges and **45** unassigned block holes. HarfBuzz shapes **303** explicit
+font/script contracts: each positive, named/installed Lao marks, every
+negative in Latin/Lao/both mixed contexts and ordinary/Inherited controls.
+Lao-only features and physical-face sentinels expose actual script/face
+selection, not only nominal cmap.
+
+```sh
+PYTHONPATH=build/833-python-deps python3 tests/font/833-make-lao-script-fixtures.py
+make suite SUITE=tests/suites/833-lao-script-itemization.cpp
+python3 tests/font/833-build-cli-fixture.py
+python3 tests/font/833-check-lao-script-render.py
+```
+
+Exact glyph/advance/offset/font/original UTF-8 rows and predicted solid ink
+are not reference-browser screenshot parity. HarfBuzz supplies explicit
+runs, not CSS matching decisions; the host invokes unmodified `src/main.cpp`.
+Existing Lao preprocessing and mark handling are retained, not generalized.
+General ScriptExtensions, wider shaping/matching and discovery/loading
+remain open. See [Phase 833](../../docs/phases/833-lao-script-identity.md).

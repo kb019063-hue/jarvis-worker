@@ -61,9 +61,16 @@ python3 tests/font/833-measure-lao-script-cost.py --before build/833-cli-before 
 
 ## Verification status
 
-Baseline red, repaired native/CLI, canonical own sanitizer, broad gates,
-strict pixels, earlier font CLI controls and isolated costs are pending.
-Draft retained.
+Pristine main `471467b7c` configured CLI is **168/303**: exactly **135**
+Latin/mixed negative contexts fail. All 83 actual Lao witnesses, 34 Lao-mark
+matching contracts, 45 same-Lao negative contexts and six controls pass.
+Native baseline aborts at check **4239**, U+0E80. Production `6c8b5b4a1`
+passes **11000 normal checks** and CLI **303/303**, retaining existing Lao
+SARA AM preprocessing and mark handling. A fixture-adaptation typo in a
+supplementary-selector control was corrected to actual U+E0100; both native
+and CLI baselines were rerun with corrected fixtures before recording these
+results. Canonical own sanitizer, broad gates, strict pixels, earlier font
+CLI controls and costs are pending; draft retained.
 
 ## Still open
 

@@ -11,7 +11,9 @@ handling. Independently versioned Node/fontTools inventories and explicit
 HarfBuzz runs define **303** contracts, including every negative in four
 contexts, all positives and named/installed matching controls. Native exact
 shaping rows and configured unmodified CLI known-ink checks are used.
-Baseline/green and broader validation results are pending.
+Pristine CLI **168/303 → 303/303**, native baseline check **4239** at
+U+0E80; repaired **11000 normal checks** pass on `6c8b5b4a1`. Sanitizer
+and broader gates are pending.
 
 Reproduction and measurements: [Phase 833](../phases/833-lao-script-identity.md).
 General ScriptExtensions, wider matching, shaping completeness, reference

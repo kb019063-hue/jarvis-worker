@@ -4,7 +4,7 @@
 [finding](docs/findings/806-what-three-implementations-answer.md)): Phase 806 built a
 computed-style differential — one page of declarations read back by this engine, by jsdom 31.0.0's
 cssstyle and by Chromium 158.0.0, graded only where the two references agree — and this is one of the
-eight causes behind the 193 answers both references refuse. Nothing is fixed yet.
+eight causes behind the 193 answers both references refused in the first run. Phase 838 fixes this cause.
 
 `text-decoration: none` reads back `none solid rgb(0, 0, 0)` and `text-decoration:
 line-through` reads `line-through solid rgb(0, 0, 0)`; both references read `none` and
@@ -13,10 +13,9 @@ line-through` reads `line-through solid rgb(0, 0, 0)`; both references read `non
 from what the shorthand set, so one that named only a line does not gain a style and a colour from
 the longhands' initial values. Seven answers of Phase 806's differential.
 
-**Still open:** The shorthand's own serialisation: write the fields that were set, in the shorthand's order,
-and omit the rest. The longhands agree already (`text-decoration-style` reads `solid` only when it
-was set), so this is a serialiser for one shorthand and a check of the others that use the same
-"write every field" rule.
+**Closed in Phase 838:** omit semantic initial components, not merely values that were not written.
+Longhands retain their initial values, and explicit colors remain included even when equal to the
+text color. The serializer also includes noninitial thickness.
 
 ## Files
 

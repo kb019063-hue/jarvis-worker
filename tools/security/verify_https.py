@@ -81,8 +81,13 @@ def ca_config(root: Path, issuer: str, cert: Path, key: Path) -> Path:
     return config
 
 
-def extensions(san: str | None, is_ca: bool) -> str:
-    lines = ['basicConstraints = critical,' + ('CA:TRUE' if is_ca else 'CA:FALSE')]
+def extensions(san: str | None, is_ca: bool, path_length: int | None = None) -> str:
+    if path_length is not None and (not is_ca or path_length < 0):
+        raise ValueError('path length is only valid as a non-negative CA constraint')
+    constraints = 'CA:TRUE' if is_ca else 'CA:FALSE'
+    if path_length is not None:
+        constraints += f',pathlen:{path_length}'
+    lines = ['basicConstraints = critical,' + constraints]
     if is_ca:
         lines.append('keyUsage = critical,keyCertSign,cRLSign')
     else:
@@ -113,13 +118,14 @@ def root_certificate(root: Path, name: str) -> tuple[Path, Path]:
 
 def issued(root: Path, name: str, issuer: str,
            issuer_cert: Path, issuer_key: Path, *,
-           san: str | None = None, is_ca: bool = False, days: int = 2,
+           san: str | None = None, is_ca: bool = False,
+           path_length: int | None = None, days: int = 2,
            startdate: str | None = None, enddate: str | None = None) -> tuple[Path, Path]:
-    """A certificate signed by `issuer`, with dates when they are asked for."""
+    """A certificate signed by `issuer`, with dates or a CA path limit when asked for."""
     key, csr = keypair(root, name)
     cert = root / f'{name}.crt'
     outside = root / f'{name}.ext'
-    outside.write_text(extensions(san, is_ca))
+    outside.write_text(extensions(san, is_ca, path_length))
     config = ca_config(root, issuer, issuer_cert, issuer_key)
     dates = ['-startdate', startdate, '-enddate', enddate] if startdate and enddate else ['-days', str(days)]
     openssl('ca', '-batch', '-config', str(config), '-in', str(csr), '-out', str(cert),
@@ -241,6 +247,7 @@ _VERIFY_NAMES: dict[int, str] = {
     20: 'unable to get local issuer certificate',
     21: 'unable to verify the first certificate',
     24: 'invalid CA certificate',
+    25: 'path length constraint exceeded',
     27: 'certificate not trusted',
     62: 'hostname mismatch',
     64: 'IP address mismatch',
@@ -253,29 +260,40 @@ _NAMES_CONFIRMED = False
 def confirm_verify_names(root: Path) -> None:
     """Ask `openssl verify` to correct `_VERIFY_NAMES` before anything uses it.
 
-    Three fixtures are built — a name mismatch, an untrusted issuer, and a
-    certificate that is not yet valid — and the code-and-name line the tool
-    prints is read back over the table. If OpenSSL words a code differently
-    from the table, the table takes OpenSSL's wording; that is the whole point
-    of not trusting the table's author.
+    Fixtures are built for the name, issuer, date, and CA path-length errors
+    used by the differential. The code-and-name line `openssl verify` prints
+    is read back over the table. If OpenSSL words a code differently from the
+    table, the table takes OpenSSL's wording; that is the whole point of not
+    trusting the table's author.
     """
     global _NAMES_CONFIRMED
     if _NAMES_CONFIRMED:
         return
     root_ca = root_certificate(root, 'names-root')
     other_ca = root_certificate(root, 'names-other')
+    path_limited_ca = issued(root, 'names-pathlen-ca', 'names-root', *root_ca,
+                             is_ca=True, path_length=0)
+    subordinate_ca = issued(root, 'names-subordinate-ca', 'names-pathlen-ca',
+                            *path_limited_ca, is_ca=True)
+    path_length_leaf = issued(root, 'names-pathlen-leaf', 'names-subordinate-ca',
+                              *subordinate_ca, san='DNS:localhost')
+    path_length_chain = chain_file(root, 'names-pathlen-untrusted',
+                                   [subordinate_ca[0], path_limited_ca[0]])
     fixtures = [
-        (issued(root, 'names-wrong', 'names-root', *root_ca, san='DNS:other.invalid'), root_ca[0], 'localhost'),
-        (issued(root, 'names-ut', 'names-root', *root_ca, san='DNS:localhost'), other_ca[0], 'localhost'),
+        (issued(root, 'names-wrong', 'names-root', *root_ca, san='DNS:other.invalid'), root_ca[0], 'localhost', None),
+        (issued(root, 'names-ut', 'names-root', *root_ca, san='DNS:localhost'), other_ca[0], 'localhost', None),
         (issued(root, 'names-future', 'names-root', *root_ca, san='DNS:localhost',
-                startdate='20990101000000Z', enddate='20990201000000Z'), root_ca[0], 'localhost'),
+                startdate='20990101000000Z', enddate='20990201000000Z'), root_ca[0], 'localhost', None),
         (issued(root, 'names-expired', 'names-root', *root_ca, san='DNS:localhost',
-                startdate='20200101000000Z', enddate='20200102000000Z'), root_ca[0], 'localhost'),
+                startdate='20200101000000Z', enddate='20200102000000Z'), root_ca[0], 'localhost', None),
+        (path_length_leaf, root_ca[0], 'localhost', path_length_chain),
     ]
-    for (certificate, _), trust, host in fixtures:
-        result = subprocess.run(['openssl', 'verify', '-CAfile', str(trust),
-                                 '-verify_hostname', host, str(certificate)],
-                                capture_output=True, text=True)
+    for (certificate, _), trust, host, untrusted in fixtures:
+        command = ['openssl', 'verify', '-CAfile', str(trust), '-verify_hostname', host]
+        if untrusted is not None:
+            command.extend(['-untrusted', str(untrusted)])
+        command.append(str(certificate))
+        result = subprocess.run(command, capture_output=True, text=True)
         for line in (result.stdout + result.stderr).splitlines():
             match = re.match(r'error (\d+) at \d+ depth lookup: (.*?)\s*$', line)
             if match:
@@ -284,10 +302,10 @@ def confirm_verify_names(root: Path) -> None:
 
 
 # The X509_V_ERR number the engine will print for each name Python reports.
-# Two independent readers of the same decision: Python's ssl says what was
-# wrong with the certificate, the engine says which code it saved, and the
-# harness checks that they agree. A table rather than a shared string, because
-# the point is that the two were produced by different code.
+# Python's ssl and the engine exercise separate clients, though both use
+# OpenSSL here; the harness checks that they report the same verification
+# decision. A table rather than a shared string keeps the code assertion
+# explicit.
 CODE_FOR_REASON = {
     'certificate has expired': 10,
     'certificate is not yet valid': 9,
@@ -295,6 +313,7 @@ CODE_FOR_REASON = {
     'IP address mismatch': 64,
     'unable to get local issuer certificate': 20,
     'invalid CA certificate': 79,
+    'path length constraint exceeded': 25,
     'self-signed certificate': 18,
     'self-signed certificate in certificate chain': 19,
     'unable to verify the first certificate': 21,
@@ -563,6 +582,10 @@ def main() -> int:
         confirm_verify_names(root)
         root_ca = root_certificate(root, 'root')
         intermediate = issued(root, 'inter', 'root', *root_ca, is_ca=True)
+        path_limited_intermediate = issued(root, 'path-limited-inter', 'root', *root_ca,
+                                           is_ca=True, path_length=0)
+        subordinate_intermediate = issued(root, 'subordinate-inter', 'path-limited-inter',
+                                          *path_limited_intermediate, is_ca=True)
         expired_intermediate = issued(root, 'expired-inter', 'root', *root_ca, is_ca=True,
                                       startdate='20200101000000Z', enddate='20200102000000Z')
         not_a_ca = issued(root, 'not-a-ca', 'root', *root_ca, is_ca=False, san='DNS:localhost')
@@ -579,6 +602,10 @@ def main() -> int:
             'v6-only': leaf('v6-only', 'inter', intermediate, san='DNS:localhost,IP:::1'),
             'chained': leaf('chained', 'inter', intermediate,
                             san='DNS:localhost,IP:127.0.0.1,IP:::1'),
+            'path-limited-leaf': leaf('path-limited-leaf', 'path-limited-inter',
+                                      path_limited_intermediate, san='DNS:localhost'),
+            'path-too-deep': leaf('path-too-deep', 'subordinate-inter',
+                                  subordinate_intermediate, san='DNS:localhost'),
             'expired': leaf('expired', 'inter', intermediate, san='DNS:localhost',
                             startdate='20200101000000Z', enddate='20200102000000Z'),
             'future': leaf('future', 'inter', intermediate, san='DNS:localhost',
@@ -594,6 +621,13 @@ def main() -> int:
         wrong_proxy_tls.load_cert_chain(*identities['dns'])
         served = {
             'chained': chain_file(root, 'chained', [identities['chained'][0], intermediate[0]]),
+            'path-limited-leaf': chain_file(
+                root, 'path-limited-leaf',
+                [identities['path-limited-leaf'][0], path_limited_intermediate[0]]),
+            'path-too-deep': chain_file(
+                root, 'path-too-deep',
+                [identities['path-too-deep'][0], subordinate_intermediate[0],
+                 path_limited_intermediate[0]]),
             'expired': chain_file(root, 'expired', [identities['expired'][0], intermediate[0]]),
             'future': chain_file(root, 'future', [identities['future'][0], intermediate[0]]),
             'expired-issuer': chain_file(root, 'expired-issuer',
@@ -634,6 +668,13 @@ def main() -> int:
              identities['chained'][1], 'localhost', root_ca[0], 'unable to get local issuer certificate', None, None),
             ('intermediate marked not a CA', served['bad-issuer'], identities['bad-issuer'][1],
              'localhost', root_ca[0], 'invalid CA certificate', None, None),
+            # A pathlen:0 intermediate can still issue leaves, but not another
+            # non-self-issued CA below it.
+            ('pathlen zero permits a directly issued leaf', served['path-limited-leaf'],
+             identities['path-limited-leaf'][1], 'localhost', root_ca[0], None, None, None),
+            ('subordinate CA exceeds intermediate path length', served['path-too-deep'],
+             identities['path-too-deep'][1], 'localhost', root_ca[0],
+             'path length constraint exceeded', None, None),
             # A local trust store may anchor at an intermediate or even the leaf;
             # trust still does not waive identity or validity checks.
             ('trusted intermediate without root', identities['chained'][0],

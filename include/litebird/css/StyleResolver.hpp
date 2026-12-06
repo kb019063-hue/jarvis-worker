@@ -203,6 +203,17 @@ enum class BackgroundRepeat : uint8_t {
     NoRepeat
 };
 
+/// CSS Backgrounds 3 §3.5: whether a layer's background scrolls with the
+/// box (`scroll`), stays put against the viewport (`fixed`), or scrolls with
+/// the box's content (`local`). This engine scrolls only the document, and
+/// only at shell level, so `local` renders exactly as `scroll` does — its
+/// difference needs a scrolled content box, which no element has yet.
+enum class BackgroundAttachment : uint8_t {
+    Scroll,
+    Fixed,
+    Local
+};
+
 /// CSS `background-clip` (CSS Backgrounds 3 §3.7): the area a background
 /// paints in. The initial value is `border-box`. `text` (paint only under the
 /// glyphs) is not implemented: it is kept, and paints as the padding box did
@@ -522,7 +533,11 @@ struct ComputedStyle {
     std::vector<BackgroundSizeLayer> background_size_layers{BackgroundSizeLayer{}};
     /// `background-repeat` as a list, one entry per layer; `repeat` is the
     /// initial.
-    std::vector<BackgroundRepeat> background_repeat_layers{BackgroundRepeat::Repeat};
+    std::vector<BackgroundRepeat> background_repeat_layers{BackgroundRepeat::Repeat};    /// `background-attachment` as a list, one entry per layer (Phase 832);
+    /// `scroll` is the initial. A `fixed` layer positions and sizes its tiles
+    /// against the viewport — the display list's viewport rect, the root box's
+    /// border box — while its painting area stays the box's own clip.
+    std::vector<BackgroundAttachment> background_attachment_layers{BackgroundAttachment::Scroll};
     bool dark_color_scheme{false};
     float width{-1.0f};  // -1 indicates auto
     float height{-1.0f}; // -1 indicates auto

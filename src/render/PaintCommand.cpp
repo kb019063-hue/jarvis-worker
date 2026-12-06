@@ -2,6 +2,7 @@
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/render/FontRenderer.hpp"
+#include "litebird/dom/Document.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/render/AnimatedImage.hpp"
 #include <algorithm>
@@ -63,6 +64,20 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
         s.background_repeat_layers.empty()
             ? BackgroundRepeat::Repeat
             : s.background_repeat_layers[layer_index % s.background_repeat_layers.size()];
+    // The layer's attachment (Phase 832): a `fixed` layer positions and sizes
+    // its tiles against the viewport — the display list's viewport rect —
+    // while its painting area stays the box's own clip. `local` renders as
+    // `scroll`: the engine scrolls only the document, and only at shell
+    // level, so no content box has a scroll offset to attach to yet.
+    const BackgroundAttachment attachment =
+        s.background_attachment_layers.empty()
+            ? BackgroundAttachment::Scroll
+            : s.background_attachment_layers[layer_index % s.background_attachment_layers.size()];
+    const Rect& positioning =
+        (attachment == BackgroundAttachment::Fixed && list.viewport.width > 0.0f &&
+         list.viewport.height > 0.0f)
+            ? list.viewport
+            : area;
 
     // The drawn tile size.
     float tile_w = natural_w;
@@ -71,13 +86,13 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
         case BackgroundSizeMode::Auto:
             break;
         case BackgroundSizeMode::Cover: {
-            const float k = std::max(area.width / natural_w, area.height / natural_h);
+            const float k = std::max(positioning.width / natural_w, positioning.height / natural_h);
             tile_w = natural_w * k;
             tile_h = natural_h * k;
             break;
         }
         case BackgroundSizeMode::Contain: {
-            const float k = std::min(area.width / natural_w, area.height / natural_h);
+            const float k = std::min(positioning.width / natural_w, positioning.height / natural_h);
             tile_w = natural_w * k;
             tile_h = natural_h * k;
             break;
@@ -98,12 +113,12 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
             };
             const bool w_auto = size.w.auto_size;
             const bool h_auto = size.h.auto_size;
-            tile_w = w_auto ? resolve(size.w, area.width, natural_w,
+            tile_w = w_auto ? resolve(size.w, positioning.width, natural_w,
                                       h_auto ? nullptr : &size.h, natural_h)
-                            : resolve(size.w, area.width, natural_w, nullptr, natural_h);
-            tile_h = h_auto ? resolve(size.h, area.height, natural_h,
+                            : resolve(size.w, positioning.width, natural_w, nullptr, natural_h);
+            tile_h = h_auto ? resolve(size.h, positioning.height, natural_h,
                                       w_auto ? nullptr : &size.w, natural_w)
-                            : resolve(size.h, area.height, natural_h, nullptr, natural_h);
+                            : resolve(size.h, positioning.height, natural_h, nullptr, natural_h);
             break;
         }
     }
@@ -114,8 +129,8 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     const auto offset = [](const BackgroundComponent& c, float free) -> float {
         return c.percent ? free * c.value / 100.0f : c.value;
     };
-    const float origin_x = area.x + offset(pos_x, area.width - tile_w);
-    const float origin_y = area.y + offset(pos_y, area.height - tile_h);
+    const float origin_x = positioning.x + offset(pos_x, positioning.width - tile_w);
+    const float origin_y = positioning.y + offset(pos_y, positioning.height - tile_h);
 
     // Repetition: tiles stand at origin + k * tile in each repeated axis,
     // for every k that puts one inside the area (CSS Backgrounds 3 §3.4 —
@@ -1071,6 +1086,21 @@ DisplayList DisplayList::build(const std::shared_ptr<LayoutBox>& root_box, const
                                const ComputedStyle* backdrop_style) {
     DisplayList list;
     if (root_box) {
+        // The viewport the list is built against (Phase 832): the document's
+        // viewport size, reached through the root box's element. A
+        // `background-attachment: fixed` layer positions against it. The root
+        // box's own border box is not the viewport — its height is the
+        // content's, and an absolutely-positioned child collapses it to zero.
+        const Node* root_node = root_box->node.get();
+        std::shared_ptr<Document> root_document =
+            root_node && root_node->is_element()
+                ? root_node->as_element()->owner_document()
+                : nullptr;
+        if (root_document && root_document->viewport_width() > 0.0f &&
+            root_document->viewport_height() > 0.0f) {
+            list.viewport = Rect(0.0f, 0.0f, root_document->viewport_width(),
+                                 root_document->viewport_height());
+        }
         // CSS Color 4 §3.2: opacity on the root element (`<html>`) applies to
         // the entire document paint, including its propagated canvas.
         const bool has_root_opacity = root_box->has_document_canvas && root_box->root_opacity < 1.0f;

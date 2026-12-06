@@ -133,6 +133,24 @@ prerequisite into the excluded build dependency directory. Suite/document
 shape, number and whitespace checks pass again. Earlier full gates and
 costs above name their measured commits; no new numbers are inferred.
 
+### Typed-array main refresh
+
+Short CI passed on `3fcf7d10f`; the merge helper then required main
+`088909120` (Phase 842 typed-array species), merged as `3391b058b` while
+this pull request was draft/WIP again. On that refreshed tree all required
+local gates were repeated: **835 engine suites + 114 cross-origin checks**,
+HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+XML **1718/1718 + 261 canonical forms**, WPT **9570/9824** (254 listed,
+zero unlisted), parse5 **6000** pages with zero corrected differences, XML
+**4000** differential documents and **3000** round trips, and unchanged
+render/Canvas gates. The rebuilt configured CLI passes **134/134**, native
+**4908** checks and canonical own ASan/UBSan **4908** checks pass without a
+report. Strict **78 + 41** pages again have **zero changed pixels** at zero
+tolerance. Complete isolated `make -j1 fuzz` passes again, zero findings,
+including all **4/4** planted network faults caught. Earlier costs and
+nineteen font CLI controls retain their explicitly named measured commits;
+no timings are relabeled as measurements of the refreshed tree.
+
 ## Controlled costs
 
 Two isolated trials on implementation `549f155e2` (documentation head

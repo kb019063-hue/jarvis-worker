@@ -837,6 +837,6 @@ was when the last watch ended.
 | | | | |
 | **`Object.freeze` of a typed array with elements throws a TypeError** ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
 | | | | |
-| **`Reflect.apply` refuses a missing argument list** ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
+| ~~**`Reflect.apply` refuses a missing argument list**~~ **Done in Phase 856** ([phase](docs/phases/856-reflect-apply-refuses-a-missing-argument-list.md)) ([finding](docs/findings/856-the-empty-list-of-function-apply-answered-for-reflect.md)) ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
 | | | | |
 | **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |

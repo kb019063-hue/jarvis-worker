@@ -176,7 +176,10 @@ own.
    on the same tree before the merge: the line then says "`main` is not
    broken" and names that run. Go on as usual, and write the test the report
    names on the board, unless a line there has it: the landing session mends
-   it. A merge that should not have happened is. Then:
+   it. When the line says that every run since has failed in that job too,
+   something outside the tree has changed (a date, a download): nothing can
+   be merged, and you say it first in your reply. A merge that should not
+   have happened is a broken `main`. Then:
    - write on the board `NAME: main is broken by #N (run ID)`, unless a line
      there says so already;
    - while a watch is on, the landing session takes the merge out;
@@ -508,6 +511,11 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `python3 tools/ci/run_report.py N --times` for several runs before you
   change anything.
 
+- **A test with a date written into it fails for everybody on the day the
+  clock passes it**: give the tool its "now" from the test.
+  `bash tools/ci/clock_test.sh` runs the tools' tests 400 days ahead, and so
+  does CI.
+
 **The turn, and what a merge does to it** (`docs/rules/gone-wrong-turn.md`)
 
 - **An agent works while its turn lasts, and not in between**: nothing wakes
@@ -715,8 +723,6 @@ was when the last watch ended.
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
-| ~~**`structuredClone` keeps the type of what it copies since Phase 252**~~ **Done in Phase 828** ([phase](docs/phases/828-structured-clone-transfer-list-takes-a-port.md), [finding](docs/findings/828-a-port-moves-to-the-clone.md)) ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
-| | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
@@ -776,8 +782,6 @@ was when the last watch ended.
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
-| | | | |
-| ~~**An outline is painted since Phase 202**~~ **Done in Phase 834** ([phase](docs/phases/834-the-terminal-splits-a-shaded-border-in-two.md), [finding](docs/findings/834-both-members-of-a-shaded-pair-drew-alike-in-a-terminal.md)) ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
 | | | | |
 | **A terminal corner splits with its horizontal edge, not along the diagonal** ([task](docs/tasks/834-a-terminal-corner-splits-with-its-horizontal-edge.md)) | | | |
 | | | | |

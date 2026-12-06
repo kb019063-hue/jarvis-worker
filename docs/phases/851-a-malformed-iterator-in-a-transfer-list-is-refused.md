@@ -132,6 +132,8 @@ with the options sentence, and 5 in the log alone, the second read of
   65 of its 124 lines differ before the change and none after — outcome,
   buffers detached, message delivered and the log of reads and calls
   alike.
+  The probe and the two runs on `main`'s files were made on `9bddc9d`,
+  which differs from `3e74c0e` in two comments only.
 - The gates, on `3e74c0e` (this pull request's head: its engine, suite and
   documents): `make test` — all 834 engine test suites, and the cross-origin
   suite's 114 checks with 0 failures; `make conformance` — DOM tree
@@ -141,10 +143,12 @@ with the options sentence, and 5 in the log alone, the second read of
   files, 254 failing as listed; `make diff-trees` — 1500/1500, 0 differ; `make
   reftests` — 502 pairs from 808 pages, 333 agree, 169 disagree, 0 ungraded;
   `make security-websocket` — 66 checks, 0 failures. Every one of them exits
-  0.
+  0. They were run again on this pull request's merge with `main`
+  (`41c47d1`, the watch's own tooling and documents, no engine code), with
+  the same numbers.
 - `make diff-selectors`, which must not have moved: 18/18 controls pass; 400
   cases, 3160 selectors and 794 pairs asked; 5542 questions, 5542 agree, 0
   disagree; 0 cases refused; 0 cascade drift. It exits 0.
-- The sanitizer build's own suite (`make -j2 asan-suite SUITE=…`): exit 0,
-  the suite passes in the AddressSanitizer and UndefinedBehaviorSanitizer
-  build with no report from either.
+- The sanitizer build's own suite (`make -j2 asan-suite SUITE=…`), on
+  `931b2ea`: exit 0, the suite passes in the AddressSanitizer and
+  UndefinedBehaviorSanitizer build with no report from either.

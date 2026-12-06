@@ -221,6 +221,7 @@ struct Rule {
     std::vector<Selector> selectors;
     std::vector<Declaration> declarations;
     std::vector<MediaQuery> media_queries;
+    std::vector<MediaQuery> container_queries;
     std::string layer_name;
 };
 

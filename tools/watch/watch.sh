@@ -80,6 +80,9 @@
 #                                        NO to. `sendback` wants it asked first
 #   tools/watch/watch.sh sendback N "why, and what to do"   the line that sends #N back, in #N and
 #                                        on the board; #N is then left alone until its head moves.
+#                                        One that GitHub would still merge as it is (no conflict)
+#                                        is made a draft, and the line says so; `nodraft` as a
+#                                        third or fourth word leaves it as it is.
 #                                        Status 3 and nothing posted when #N's head is not the one
 #                                        that was fetched here (origin/prN), was not read
 #                                        (tools/watch/readpr.sh N), or `why N` was not asked at
@@ -534,8 +537,9 @@ start)
   # before anything was written to it.
   if [ -n "$BOARD" ]; then
     # sentback.when has the hour of each of those lines beside it ("N SHORTSHA
-    # 2026-12-03T02:27:18Z"), for `cands`, which says after half an hour
-    # what the rule says of a pull request that went back and got no answer.
+    # 2026-12-03T02:27:18Z"), for `cands`, which says after a quarter of an
+    # hour (half an hour until 6 December 2026) what the rule says of a pull
+    # request that went back and got no answer.
     timeout 90 gh pr view "$BOARD" --json comments --jq '.comments[] | "\(.createdAt) \(.body | split("\n")[0])"' 2>/dev/null \
       | sed -nE 's/^([0-9TZ:-]+) [A-Za-z]+: #([0-9]+) is yours again \(head ([0-9a-f]{7})[0-9a-f]*\).*/\2 \3 \1/p' > "$STATE/sentback.when.board"
     cut -d' ' -f1,2 "$STATE/sentback.when.board" > "$STATE/sentback.board"
@@ -636,7 +640,7 @@ cands)
       when="$(grep "^$n ${full:0:7} " "$STATE/sentback.when" 2>/dev/null | tail -1 | cut -d' ' -f3)"
       if [ -n "$when" ] && [ ! -e "$STATE/land/back$n.${full:0:7}.said" ]; then
         mins=$(( ( $(date -u +%s) - $(date -u -d "$when" +%s) ) / 60 ))
-        if [ "$mins" -ge 30 ]; then
+        if [ "$mins" -ge 15 ]; then
           echo "#$n ${full:0:7}: sent back $((mins / 60)) h $((mins % 60)) min ago, and its head has not moved: its agent's turn has ended. Does what it lacks need no judgement (a name, a number, a row)? Then it is carried, in this branch, and that is said in #$n. If it does, it waits for the person, and the report at the end says so (docs/rules/working-together.md, point 4: \"what it cannot land goes back\", and \"Carried\"). When the person says to take it, \`full $n\` takes it as it is" >&2
           mkdir -p "$STATE/land"; : > "$STATE/land/back$n.${full:0:7}.said"
         fi
@@ -1397,7 +1401,34 @@ sendback)
     echo "sendback: nothing is posted. What stands in #$n's way at ${full:0:7} was not asked: \`tools/watch/watch.sh why $n\` says all of it, the landing session's side and \`merge $n\`'s, and one line then says everything (or give \`anyway\` as a third word)" >&2
     exit 3
   fi
-  printf '%s: #%s is yours again (head %s): %s\n' "$NAME" "$n" "${full:0:7}" "$why" > "$STATE/land/back$n.md"
+  # One that GitHub would still merge as it is becomes a draft with the line
+  # (since 6 December 2026, the person's "you decide"). That is one that
+  # goes back for what it does: the lot fails with it, or the trial found
+  # it out. Until then it stayed green and without `WIP:`, `merge N` says no
+  # to a head that went back only while a watch is on, and so, from the
+  # minute the watch ended, the very head that had gone back was "ready".
+  # In every list it looked like a pull request waiting to be landed, and
+  # `cands` knows otherwise only from the lines of the board (#366, 24
+  # November, above). One that conflicts (GitHub says DIRTY) is left as it
+  # is: GitHub refuses that merge by itself, and a draft is out of every
+  # lot, the last one too, where it would be carried. `nodraft` as a third
+  # or fourth word leaves any of them as it is.
+  mkdir -p "$STATE/land"
+  draft=""
+  if [ "${3:-}" != nodraft ] && [ "${4:-}" != nodraft ]; then
+    gh_says="$(timeout 30 gh pr view "$n" --json mergeStateStatus,isDraft --jq '"\(.mergeStateStatus) \(.isDraft)"' 2>/dev/null)"
+    if [ "${gh_says%% *}" = UNKNOWN ]; then
+      sleep "${SENDBACK_ASK_AGAIN:-5}"
+      gh_says="$(timeout 30 gh pr view "$n" --json mergeStateStatus,isDraft --jq '"\(.mergeStateStatus) \(.isDraft)"' 2>/dev/null)"
+    fi
+    case "$gh_says" in
+      ""|"DIRTY "*|*" true") ;;          # no answer; a conflict; a draft already
+      *) if timeout 30 gh pr ready "$n" --undo >/dev/null 2>&1; then draft=1
+         else echo "sendback: #$n could not be made a draft (GitHub says ${gh_says%% *} of it): \`gh pr ready $n --undo\` by hand, and say so in #$n" >&2; fi ;;
+    esac
+  fi
+  printf '%s: #%s is yours again (head %s): %s%s\n' "$NAME" "$n" "${full:0:7}" "$why" \
+    "${draft:+ It is a draft from now on, so that nobody merges it as it is: \`gh pr ready $n\` with the push that mends it.}" > "$STATE/land/back$n.md"
   note "$n" "$STATE/land/back$n.md"; [ -n "$BOARD" ] && note "$BOARD" "$STATE/land/back$n.md"
   echo "$n ${full:0:7}" >> "$STATE/sentback"
   echo "$n ${full:0:7} $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$STATE/sentback.when" ;;

@@ -1024,32 +1024,6 @@ struct MediaQueryState : JsExotic {
     bool matches{false};
 };
 
-// Enough of media queries for the questions scripts ask at start-up: the
-// window is a 1024x768 screen in light mode with a mouse.
-bool evaluate_media_query(const std::string& query) {
-    const std::string text = ascii_lower(strip_ascii_space(query));
-    if (text.empty() || text == "all" || text == "screen") return true;
-    if (text.find("print") != std::string::npos) return false;
-    auto feature = [&](const char* name, double& out) {
-        const auto at = text.find(name);
-        if (at == std::string::npos) return false;
-        const auto colon = text.find(':', at);
-        if (colon == std::string::npos) return false;
-        out = std::atof(text.c_str() + colon + 1);
-        return true;
-    };
-    double value = 0;
-    if (feature("min-width", value) && 1024 < value) return false;
-    if (feature("max-width", value) && 1024 > value) return false;
-    if (feature("min-height", value) && 768 < value) return false;
-    if (feature("max-height", value) && 768 > value) return false;
-    if (text.find("prefers-color-scheme: dark") != std::string::npos) return false;
-    if (text.find("prefers-reduced-motion: reduce") != std::string::npos) return false;
-    if (text.find("hover: none") != std::string::npos || text.find("pointer: coarse") != std::string::npos) return false;
-    if (text.find("orientation: portrait") != std::string::npos) return false;
-    return true;
-}
-
 void setup_media_query_list(Iface& I) {
     I.getter("media", [](Realm&) { return str(this_state<MediaQueryState>("MediaQueryList").media); });
     I.getter("matches", [](Realm&) { return boolean(this_state<MediaQueryState>("MediaQueryList").matches); });

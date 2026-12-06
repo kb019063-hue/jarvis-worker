@@ -147,7 +147,17 @@ own.
    - **what the landing session cannot land goes back**, with one line on
      the board and the same in #N:
      `Lander: #N is yours again (head abc1234): why`. #N is then left alone
-     until its head is another commit;
+     until its head is another commit. **One that GitHub would still merge
+     as it is becomes a draft with that line** (it went back for what it
+     does, not for a conflict): mend it, push, and `gh pr ready N` with
+     that push;
+   - **one that is right in what it is for, and worse than `main` in one
+     thing beside it, lands all the same** (the person, 6 December): with a
+     row in "Open tasks" for what it made worse, and a line in #N,
+     `Lander: #N made main worse in one thing: …`, that asks you why.
+     **Answer it in #N.** The report to the person names you and your
+     reason, and the person retires an agent that makes `main` worse
+     without one;
    - the landing session pushes nothing to anybody's branch, and closes no
      pull request but on the person's word. A finished pull request whose
      agent is gone, and whose conflict needs no judgement (the suite count,
@@ -685,8 +695,6 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| ~~**A value the property's grammar does not take is stored**~~ **Done in Phase 837** ([phase](docs/phases/837-a-value-the-property-grammar-does-not-take-is-refused.md), [finding](docs/findings/837-an-invalid-value-was-stored-under-the-wrong-css-property.md)) ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
-| | | | |
 | **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
@@ -698,6 +706,10 @@ was when the last watch ended.
 | **`transition`, `place-items` and `background` expand to nothing when they are read back** ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
 | | | | |
 | **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
+| | | | |
+| **`all: revert` and `all: unset` leave an earlier `font-size`, `color` or `background-color` of the same rule drawn** ([task](docs/tasks/861-all-revert-and-all-unset-leave-an-earlier-declaration-drawn.md)) | | | |
+| | | | |
+| **`all: revert` drops what the user-agent sheet sets, except `display`** ([task](docs/tasks/861-all-revert-drops-what-the-user-agent-sheet-sets.md)) | | | |
 | | | | |
 | **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
 | | | | |
@@ -789,10 +801,6 @@ was when the last watch ended.
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
-| ~~**An outline is painted since Phase 202**~~ **Done in Phase 834** ([phase](docs/phases/834-the-terminal-splits-a-shaded-border-in-two.md), [finding](docs/findings/834-both-members-of-a-shaded-pair-drew-alike-in-a-terminal.md)) ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
-| | | | |
-| ~~**A terminal corner splits with its horizontal edge, not along the diagonal**~~ **Done in Phase 850** ([phase](docs/phases/850-a-terminal-corner-splits-along-the-diagonal.md), [finding](docs/findings/850-a-terminal-corner-split-with-its-horizontal-edge.md)) ([task](docs/tasks/834-a-terminal-corner-splits-with-its-horizontal-edge.md)) | | | |
-| | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
@@ -843,6 +851,12 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
 | | | | |
+| **A `not` or a container's name in a container query is dropped, and the rule applies where it must not** ([task](docs/tasks/861-a-not-or-a-name-in-a-container-query-is-dropped.md)) | | | |
+| | | | |
+| **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
+| | | | |
+| **A `media` attribute changed after the sheet was made does not reach `getComputedStyle`** ([task](docs/tasks/861-a-later-media-attribute-does-not-reach-getcomputedstyle.md)) | | | |
+| | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
@@ -852,11 +866,5 @@ was when the last watch ended.
 | ~~**A clone refusal describes a symbol and a WeakMap as Node does**~~ **Done in Phase 862** ([phase](docs/phases/862-the-refusal-names-the-value.md), [finding](docs/findings/862-a-kind-is-not-a-value.md)) ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
 | | | | |
 | ~~**A malformed iterator in a transfer list is refused, where Node reads no list**~~ **Done in Phase 851** ([phase](docs/phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md), [finding](docs/findings/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)) ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
-| | | | |
-| ~~**The defineProperty and defineProperties cases in test262 are diagnosed**~~ **Done in Phase 841** ([phase](docs/phases/841-defineproperty-cases-are-diagnosed.md)) ([task](docs/tasks/841-the-defineproperty-cases-in-test262-are-diagnosed.md)) | | | |
-| | | | |
-| ~~**`Object.freeze` of a typed array with elements throws a TypeError**~~ **Done in Phase 852** ([phase](docs/phases/852-object-freeze-refuses-typed-array-elements.md)) ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
-| | | | |
-| ~~**`Reflect.apply` refuses a missing argument list**~~ **Done in Phase 856** ([phase](docs/phases/856-reflect-apply-refuses-a-missing-argument-list.md)) ([finding](docs/findings/856-the-empty-list-of-function-apply-answered-for-reflect.md)) ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
 | | | | |
 | **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |

@@ -1,24 +1,24 @@
 # A sheet's `media` list is missing
 
-**A sheet's `media` list is missing** since Phase 853 ([phase](docs/phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
-[finding](docs/findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
-differential — a `<style>` sheet's `cssRules`, each rule's `cssText`, `selectorText`, `style`, `type`,
-index and parent, one write through `insertRule`/`deleteRule` and what it returned, and nine rules a
-sheet cannot take and the error each threw — asked of this engine, jsdom 31.0.0 and Chromium 158.0.0
-and graded only where the two references agree. They agreed on all 6,370 answers and this is one of
-the six causes behind the 1,119 that disagree. Nothing is fixed yet.
-
-Every stylesheet has a `media` attribute and it is always there: a `MediaList` whose
-`mediaText` is `''` for a `<style>` written without a `media` attribute (CSSOM §6.4.1). jsdom
-31.0.0 and Chromium 158.0.0 both give one; this engine's sheet has no `media` property at all, so
-`String(sheet.media && sheet.media.mediaText)` reads `undefined`. Phase 853's rule-list differential
-found 200 answers of this shape — one per case, because the question does not depend on the sheet.
-
-**Still open:** The property on the sheet object, its `mediaText` for a `<style>` with and without a `media`
-attribute, `sheet.media.mediaText = '…'` (which CSSOM makes settable and which re-evaluates the
-cascade), and `MediaList` itself — the string index, `length`, `item()`, `appendMedium` and
-`deleteMedium`, which this campaign has not asked of any reference. The `media` attribute of a
-`<style>` element is the second half: today the corpus only writes sheets without one.
+**Done in Phase 857** ([phase](docs/phases/857-a-sheets-media-list-is-missing.md),
+[finding](docs/findings/857-the-list-and-the-attribute-are-decoupled.md)): the sheet's `media`
+property is a `MediaList` — the same object every read, `mediaText` `''` for a `<style>` without
+the attribute and the attribute's text for one with it, `length`/`item` over the comma-separated
+alternatives, `appendMedium` (deduping, joined with `, `), `deleteMedium` (`NotFoundError` for a
+medium the list does not hold), the stringifier (`String(sheet.media)` is the text), and no named
+access (`media['print']` is `undefined`; the indices are the only names). The list is set once from
+the element's attribute at the sheet's creation and is then the list's to write: a `mediaText` write
+re-evaluates the cascade and does not touch the attribute, and the cascade reads the list — both
+measured, agreeing, in both references. `new CSSStyleSheet()` carries `''` (not `'screen'`), and the
+`{media: '…'}` init option is read. A sheet whose media query does not match is now in the object
+model — it was filtered out of `document.styleSheets` outright before — and only the cascade skips
+it, through the one evaluator `matchMedia` answers with. The corpus writes sheets with and without
+a `media` attribute; `sheet:sheets:media`'s 200 ledgered answers are paid (the lane is 7,731 graded
+answers, 908 debts, ledger exact). `tests/suites/857-a-sheets-media-list-is-missing.cpp` pins all of
+it. Still open beside the row: a `<link rel=stylesheet>` element is not in `document.styleSheets`
+(the cascade reads it; the object model does not list it — pre-existing, unmeasured), and whether
+the references follow a *later* change to the element's `media` attribute after the sheet exists
+was not asked, so nothing is claimed there.
 
 ## Files
 

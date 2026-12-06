@@ -465,7 +465,20 @@ within the hour, and the first lot was started again four times.
    line that begins `!!` (`claim N`, `merge N` and `watch` have it too):
    a job of `main`'s own newest CI run has failed. Read why first
    (`python3 tools/ci/run_report.py --run ID`). A download that failed or
-   a slow machine is not a broken `main`: do nothing. A merge that should
+   a slow machine is not a broken `main`: do nothing. Nor is a job that
+   passed on the same tree before the merge: when the head that was merged
+   had `main` in it, the merge has that head's tree, and a job that passed
+   there and failed here is a test that fails sometimes. The line then
+   begins "`main` is not broken" and names the run in which the job
+   passed; you branch and measure as usual, and write the test that
+   `run_report.py` names on the board, unless a line there has it. The
+   landing session mends it at its next watch. (On 5 December `main`'s own
+   run failed after #826's merge at 18:11 UTC, in one sanitizer job that
+   had passed on the same tree forty minutes before: a suite #822 had
+   brought waited for the first message of a worker that sends four, and
+   on a slow machine read the answer off the first. The line said "`main`
+   is broken" for eight hours, GitHub allowed no rerun, and an agent's new
+   branch waited until the person said "watch".) A merge that should
    not have happened is (#449 on 25 November, merged with no CI run: 7 of
    18 jobs failed on `main`, and with them the run of #450, which had
    changed none of it). Then:

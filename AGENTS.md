@@ -172,8 +172,11 @@ own.
    that begins `!!` (`claim N`, `merge N` and `watch` have it too): a job of
    `main`'s own newest CI run has failed. Read why first
    (`python3 tools/ci/run_report.py --run ID`). A download that failed or a
-   slow machine is not a broken `main`: do nothing. A merge that should not
-   have happened is. Then:
+   slow machine is not a broken `main`: do nothing. Nor is a job that passed
+   on the same tree before the merge: the line then says "`main` is not
+   broken" and names that run. Go on as usual, and write the test the report
+   names on the board, unless a line there has it: the landing session mends
+   it. A merge that should not have happened is. Then:
    - write on the board `NAME: main is broken by #N (run ID)`, unless a line
      there says so already;
    - while a watch is on, the landing session takes the merge out;
@@ -805,8 +808,6 @@ was when the last watch ended.
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
-| | | | |
-| ~~**Missing Latin composites use covered canonical parts (Phase 240, finding 244).**~~ **Done in Phase 240**; checked closed in [Phase 803](docs/phases/803-strike-eight-rows-whose-phases-finished-them.md) ([phase](docs/phases/240-latin-covered-decomposition.md)) ([task](docs/tasks/missing-latin-composites-use-covered-canonical-parts-phase.md)) | | | |
 | | | | |
 | **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
 | | | | |

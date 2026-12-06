@@ -64,10 +64,10 @@ Four more things the measurement settled:
   a `TypeError` throws it out of `postMessage`; Node does not fall back to
   `transfer` for it.
 
-And two of the argument itself, which the first of them decides: an argument
-that is a well-formed iterable *is* the list, and its `transfer` is never
-read; an argument that is not iterable has `Symbol.iterator` read once, and
-then `transfer`, whose getter runs before the iterator inside it is touched.
+And two more, of the argument itself. An argument that is a well-formed
+iterable *is* the list, and its `transfer` is never read. An argument that is
+not iterable has `Symbol.iterator` read once, and then `transfer`, whose
+getter runs before the iterator inside it is touched.
 
 Before this phase 65 of the 124 lines differed from Node's — 60 in the
 outcome, 40 of them where Node posts the message and 20 where it refuses
@@ -132,5 +132,17 @@ with the options sentence, and 5 in the log alone, the second read of
   65 of its 124 lines differ before the change and none after — outcome,
   buffers detached, message delivered and the log of reads and calls
   alike.
-- The gates, on GATES_PLACEHOLDER
+- The gates, on `3e74c0e` (this pull request's head: its engine, suite and
+  documents): `make test` — all 834 engine test suites, and the cross-origin
+  suite's 114 checks with 0 failures; `make conformance` — DOM tree
+  construction 1973/1973; `make js-conformance` — 1154/1158, everyday 90/90, 0
+  crashes and 0 timeouts; `make dom-conformance` — 678/678, everyday 68/68;
+  `make url-conformance` — 1188/1188; `make wpt` — 9570/9824 subtests in 190
+  files, 254 failing as listed; `make diff-trees` — 1500/1500, 0 differ; `make
+  reftests` — 502 pairs from 808 pages, 333 agree, 169 disagree, 0 ungraded;
+  `make security-websocket` — 66 checks, 0 failures. Every one of them exits
+  0.
+- `make diff-selectors`, which must not have moved: 18/18 controls pass; 400
+  cases, 3160 selectors and 794 pairs asked; 5542 questions, 5542 agree, 0
+  disagree; 0 cases refused; 0 cascade drift. It exits 0.
 - The sanitizer build's own suite (`make -j2 asan-suite SUITE=…`): ASAN_PLACEHOLDER

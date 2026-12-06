@@ -180,6 +180,11 @@ public:
     static DisplayList build(const std::shared_ptr<LayoutBox>& root_box, const Node* top_layer = nullptr,
                              const ComputedStyle* backdrop_style = nullptr);
 
+    /// The viewport the list was built against (Phase 832): the root box's
+    /// border box, which is the initial containing block. `background-attachment:
+    /// fixed` positions its layers against this instead of the box's origin.
+    Rect viewport{0.0f, 0.0f, 0.0f, 0.0f};
+
 private:
     std::vector<PaintCommand> m_commands;
 };

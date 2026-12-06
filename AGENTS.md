@@ -689,7 +689,7 @@ was when the last watch ended.
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
-| **`structuredClone` keeps the type of what it copies since Phase 252** ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
+| ~~**`structuredClone` keeps the type of what it copies since Phase 252**~~ **Done in Phase 828** ([phase](docs/phases/828-structured-clone-transfer-list-takes-a-port.md), [finding](docs/findings/828-a-port-moves-to-the-clone.md)) ([task](docs/tasks/structuredclone-keeps-the-type-of-what-it-copies-since.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
@@ -751,7 +751,9 @@ was when the last watch ended.
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
-| **An outline is painted since Phase 202** ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
+| ~~**An outline is painted since Phase 202**~~ **Done in Phase 834** ([phase](docs/phases/834-the-terminal-splits-a-shaded-border-in-two.md), [finding](docs/findings/834-both-members-of-a-shaded-pair-drew-alike-in-a-terminal.md)) ([task](docs/tasks/an-outline-is-painted-since-phase-202.md)) | | | |
+| | | | |
+| **A terminal corner splits with its horizontal edge, not along the diagonal** ([task](docs/tasks/834-a-terminal-corner-splits-with-its-horizontal-edge.md)) | | | |
 | | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
@@ -813,3 +815,10 @@ was when the last watch ended.
 | | | | |
 | **A malformed iterator in a transfer list is refused, where Node reads no list** ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
 | | | | |
+| ~~**The defineProperty and defineProperties cases in test262 are diagnosed**~~ **Done in Phase 841** ([phase](docs/phases/841-defineproperty-cases-are-diagnosed.md)) ([task](docs/tasks/841-the-defineproperty-cases-in-test262-are-diagnosed.md)) | | | |
+| | | | |
+| **`Object.freeze` of a typed array with elements throws a TypeError** ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
+| | | | |
+| **`Reflect.apply` refuses a missing argument list** ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
+| | | | |
+| **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |

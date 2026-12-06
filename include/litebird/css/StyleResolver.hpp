@@ -1040,6 +1040,9 @@ private:
     /// properties are outside it too. Returned by reference so the ~200
     /// names are built once.
     static const std::vector<std::string>& all_longhands();
+    // `revert` and `revert-layer` both roll a property back to an earlier
+    // origin; with one origin group here they answer alike.
+    static bool is_revert_value(const std::string& keyword);
     /// Applies a single longhand property (no shorthand expansion).
     void apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& val) const;
     /// `text-decoration-thickness`: `auto`, `from-font`, a length or a

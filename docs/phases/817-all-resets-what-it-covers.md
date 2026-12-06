@@ -128,6 +128,44 @@ Two smaller disagreements between the two resolvers went with it:
 - **`all: revert` was dropped** as invalid in `resolve_style` where the
   read-back path took it.
 
+## 4c. The step back the landing session caught: `revert` is not `initial`
+
+With the re-apply in place, `revert` was answered as "there is no user sheet,
+so it lands on the initial value". That is wrong on `display`, and it is the
+one place where being wrong is loud:
+
+| rule on a `div` | `main` laid out | #817 before this fix | a browser |
+| :--- | :--- | :--- | :--- |
+| `display: revert` | a block | inline | block |
+| `all: revert` | a block | inline | block |
+| `display: none; display: revert` | nothing | inline | block |
+
+CSS Cascade 5 §7.1: `revert` rolls the property back to the last declaration
+in an **earlier origin**. This engine has no user origin, so that origin is
+the user-agent sheet, and it says `div { display: block }`. `all: revert` is
+precisely what a page writes to give a subtree back its default look, so
+answering it with `display`'s initial value turned every block in such a
+subtree inline. Where the earlier origin says nothing (`margin-top`, which no
+UA rule sets) `revert` does land on the initial value, and that is unchanged.
+
+Both resolvers needed it, and they needed it differently:
+
+- **`StyleResolver`** collects the user-agent layer's winning declaration per
+  property while it walks the matched rules (tier 0), and `revert` answers
+  from that map, falling back to `initial`. `display: revert` alone now goes
+  through the same path, where before the loop handed the raw keyword to
+  `apply_declaration` and it was read as a keyword the chain did not know.
+- **`DomStyleBindings`** has its own cascade and its own defaults table
+  (`default_display`, by tag). `revert` there is a third kind — the
+  user-agent layer — beside the parent's and the initial value.
+
+**One more read-back disagreement, no step back.** After
+`color; font-size: 30px; all: initial`, the box was laid out at 16px, which is
+right, and `getComputedStyle` answered `font-size: 10px`, the parent's.
+`font_size_px` asks the block for `font-size` and `find` answers the first
+entry, which is the declaration the `all` replaced. An `all` written after a
+`font-size` now wins for it in that path too, so both say 16px.
+
 ## 5. Verification
 
 - **`make diff-computed`: 193 disagreements before, 54 after** (173 when this

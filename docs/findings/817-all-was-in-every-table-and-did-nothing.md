@@ -41,3 +41,20 @@ And when a property is applied at cascade time, the order is the whole
 specification: `all` wipes what came before it and loses to what follows. That
 cannot be recovered by comparing entries afterwards — it has to be applied
 where the declarations are still in the order they were written.
+
+## The same fault one level down
+
+Applying the keyword property by property is not enough when the
+*implementation* splits a property's resolution into a phase of its own.
+`color`, `color-scheme` and `font-size` are settled before `resolve_style`'s
+source-order loop, and the loop skips them; an `all` inside the loop therefore
+reset them with nothing to put back a declaration written after it. Both
+resolvers answered the winners and only one of them drew them, which is the
+row's own shape — two implementations disagreeing about one element — a level
+down. Anything else that resets a property from inside that loop has the same
+fault: the `font` shorthand did, for `font-size`, and had it on `main`.
+
+And `revert` is not `initial`. It rolls back to an earlier *origin*, and the
+only earlier origin here is the user-agent sheet, which is where a `div` gets
+`display: block` from. Answering it with the initial value is invisible in a
+table of lengths and destroys every block in a `all: revert` subtree.

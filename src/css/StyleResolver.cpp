@@ -3877,6 +3877,10 @@ std::vector<CounterOp> StyleResolver::parse_counter_ops(const std::string& raw_i
 }
 
 
+bool StyleResolver::is_revert_value(const std::string& keyword) {
+    return keyword == "revert" || keyword == "revert-layer";
+}
+
 const std::vector<std::string>& StyleResolver::all_longhands() {
     // Every longhand the cascade can apply, in one place so that a property
     // added to `apply_longhand` and forgotten here is a visible omission rather
@@ -4153,7 +4157,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // parent's style already holds. Without this an `all: unset` left a
         // `div` laid out as a block while `getComputedStyle` said `inline` --
         // the two resolvers disagreeing about one element (finding 817).
-        if (val_lower == "initial" || val_lower == "unset" || val_lower == "revert" || val_lower == "revert-layer") {
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.display = Display::Inline;
+        } else if (is_revert_value(val_lower)) {
+            // `revert` is answered before this point, from the user-agent
+            // sheet (a `div` is a block there); this is the fall-through for
+            // a caller that reached here anyway, and `initial` is the safe
+            // answer.
             style.display = Display::Inline;
         } else if (val_lower == "inherit") {
             // Nothing to do: the inherited copy is already in `style`.
@@ -6229,6 +6239,27 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         (d.important ? important_inline : normal_inline).push_back(&d);
     }
 
+    // CSS Cascade 5 §7.1: `revert` rolls the property back to the last
+    // declaration for it in an *earlier origin* -- here, the user-agent sheet
+    // -- and only to its initial value when that origin never mentioned it.
+    // A `div` is a block because the user-agent sheet says so, not because
+    // `display`'s initial value is a block, and `all: revert` is exactly what
+    // a page writes to give a subtree back its default look. The landing
+    // session caught the difference (finding 817).
+    //
+    // One value per covered property, the winning one, in the order the sheet
+    // writes them, so a later UA rule still wins over an earlier one.
+    std::unordered_map<std::string, std::string> ua_values;
+    std::vector<std::string> ua_order;
+    for (const auto& m : matched) {
+        if (m.tier != 0) continue;
+        const std::string& property = m.decl->property;
+        if (property.rfind("--", 0) == 0) continue;
+        auto found = ua_values.find(property);
+        if (found == ua_values.end()) ua_order.push_back(property);
+        ua_values[property] = m.decl->value;
+    }
+
     std::vector<const Declaration*> cascade_order;
     cascade_order.insert(cascade_order.end(), normal_author.begin(), normal_author.end());
     cascade_order.insert(cascade_order.end(), normal_inline.begin(), normal_inline.end());
@@ -6307,6 +6338,33 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // that resets them -- `all`, and the `font` shorthand for `font-size` --
     // has to put back the ones written after it. The ones before it have
     // already lost, which is the cascade's rule (finding 817).
+    // `revert` (and `revert-layer`, which with one origin group lands in the
+    // same place) answers with the user-agent sheet's declaration for the
+    // property, or its initial value when that sheet has none.
+    auto apply_reverted = [&](const char* name) {
+        const auto found = ua_values.find(name);
+        apply_longhand(style, name,
+                       found == ua_values.end() ? std::string("initial") : found->second);
+    };
+    auto is_revert = [](const std::string& keyword) {
+        return keyword == "revert" || keyword == "revert-layer";
+    };
+    // The bare CSS-wide keyword a declaration's value is, whitespace removed
+    // and lowercased, or empty when it is anything else.
+    auto keyword_of = [&](const std::string& raw) {
+        std::string value = raw;
+        if (value.find("var(") != std::string::npos) {
+            value = resolve_var_functions(value, style.custom_properties);
+        }
+        std::string keyword;
+        for (char ch : value) {
+            if (!std::isspace(static_cast<unsigned char>(ch))) {
+                keyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+            }
+        }
+        return keyword;
+    };
+
     auto reapply_after = [&](const Declaration* at, const char* name) {
         bool seen = false;
         for (const auto* declaration : cascade_order) {
@@ -6318,6 +6376,16 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             std::string value = declaration->value;
             if (value.find("var(") != std::string::npos) {
                 value = resolve_var_functions(value, style.custom_properties);
+            }
+            std::string keyword;
+            for (char ch : value) {
+                if (!std::isspace(static_cast<unsigned char>(ch))) {
+                    keyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+                }
+            }
+            if (is_revert(keyword)) {
+                apply_reverted(name);
+                continue;
             }
             apply_longhand(style, name, value);
         }
@@ -6336,8 +6404,18 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             if (value.find("var(") != std::string::npos) {
                 value = resolve_var_functions(value, style.custom_properties);
             }
+            std::string keyword;
+            for (char ch : value) {
+                if (!std::isspace(static_cast<unsigned char>(ch))) {
+                    keyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+                }
+            }
             if (name == "font-size") {
-                apply_longhand(style, "font-size", value);
+                if (is_revert(keyword)) {
+                    apply_reverted("font-size");
+                } else {
+                    apply_longhand(style, "font-size", value);
+                }
                 continue;
             }
             std::vector<std::pair<std::string, std::string>> longhands;
@@ -6372,8 +6450,19 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 keyword != "revert-layer") {
                 continue;
             }
-            for (const auto& longhand : all_longhands()) {
-                apply_longhand(style, longhand, keyword);
+            if (is_revert(keyword)) {
+                // `all: revert` gives the element back the user-agent sheet's
+                // look, not the initial values: a block stays a block.
+                for (const auto& longhand : all_longhands()) {
+                    if (longhand == "color" || longhand == "color-scheme" || longhand == "font-size") continue;
+                    const auto found = ua_values.find(longhand);
+                    apply_longhand(style, longhand,
+                                   found == ua_values.end() ? std::string("initial") : found->second);
+                }
+            } else {
+                for (const auto& longhand : all_longhands()) {
+                    apply_longhand(style, longhand, keyword);
+                }
             }
             reapply_after(declaration, "color");
             reapply_after(declaration, "color-scheme");
@@ -6399,7 +6488,22 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 continue;
             }
         }
-        apply_declaration(style, declaration->property, declaration->value);
+        {
+            if (is_revert(keyword_of(declaration->value))) {
+                // `revert` on its own, outside `all`: roll the property back to
+                // the user-agent sheet's declaration, or its initial value when
+                // the sheet has none. On `display` that is the difference
+                // between a `div` that stays a block and one that becomes
+                // inline.
+                apply_reverted(declaration->property.c_str());
+                continue;
+            }
+        }
+        std::string value = declaration->value;
+        if (value.find("var(") != std::string::npos) {
+            value = resolve_var_functions(value, style.custom_properties);
+        }
+        apply_declaration(style, declaration->property, value);
     }
 
     if (style.border_radius_percent >= 0.0f && style.width > 0.0f) {

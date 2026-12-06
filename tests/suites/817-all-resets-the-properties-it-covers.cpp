@@ -43,6 +43,11 @@ TEST(all_resets_the_properties_it_covers) {
         "<div id=a style='all: initial'></div>"
         "<div id=b style='all: unset'></div>"
         "<div id=c style='all: revert'></div>"
+        "<div id=c2 style='all: revert; display: none'></div>"
+        "<div id=r1 style='display: revert'></div>"
+        "<div id=r2 style='display: none; display: revert'></div>"
+        "<div id=r3 style='display: initial'></div>"
+        "<div id=r4 style='display: unset'></div>"
         "<div id=d style='all: unset;margin-top:11px;display:block'></div>"
         "<div id=e style='margin-top:11px;display:block;all:unset'></div>"
         "<div id=f style='all:initial'></div>"
@@ -92,11 +97,29 @@ TEST(all_resets_the_properties_it_covers) {
     assert(cs("f", "border-top-style") == "none");
     assert(cs("f", "padding-left") == "0px");
 
-    // ---- 6. `revert` in an author rule is the initial value --------------
-    // There is no user sheet to revert to here, so CSS Cascade 5 §3.3's
-    // `revert` lands on the initial value, exactly as `initial` does.
+    // ---- 6. `revert` is the user-agent layer, not the initial value ------
+    // CSS Cascade 5 §7.1: `revert` rolls the property back to the last
+    // declaration in an *earlier origin*. The user-agent sheet is that origin,
+    // and it says `div { display: block }`, so `all: revert` leaves a `div` a
+    // block -- it is the declaration a page writes to give a subtree back its
+    // default look. Landing on `display`'s initial value (`inline`) instead is
+    // the step back the landing session caught on 6 December. Where the
+    // earlier origin says nothing -- `margin-top`, which no UA rule sets --
+    // `revert` does land on the initial value.
     assert(cs("c", "margin-top") == "0px");
-    assert(cs("c", "display") == "inline");
+    assert(cs("c", "display") == "block");
+    // A `revert` written before a `display: none` still loses to it, and one
+    // written after `display: none` wins over it: `revert` is a value, not an
+    // undo of the declarations around it.
+    assert(cs("c2", "display") == "none");
+    assert(cs("r1", "display") == "block");
+    // The landing session's "two rules" row: `display: none` then
+    // `display: revert` in the style attribute.
+    assert(cs("r2", "display") == "block");
+    // And the row that was already right on `main` and must stay right:
+    // `initial` and `unset` are `inline` for a non-inherited property.
+    assert(cs("r3", "display") == "inline");
+    assert(cs("r4", "display") == "inline");
 
     // ---- 7. a later `color`/`font-size` still reaches the layout ---------
     // The landing session's page: `color`, `color-scheme` and `font-size` are

@@ -1,0 +1,40 @@
+diff --git a/include/litebird/render/FontRenderer.hpp b/include/litebird/render/FontRenderer.hpp
+index 0ecb2edd4..f851db4c1 100644
+--- a/include/litebird/render/FontRenderer.hpp
++++ b/include/litebird/render/FontRenderer.hpp
+@@ -127 +127 @@ public:
+-    GlyphBitmap rasterize_glyph_index(uint16_t glyph, int pixel_size) const;
++    GlyphBitmap rasterize_glyph_index(uint16_t glyph, float pixel_size) const;
+@@ -870 +870 @@ public:
+-    const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size, int font_weight);
++    const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, float pixel_size, int font_weight);
+diff --git a/src/render/FontRenderer.cpp b/src/render/FontRenderer.cpp
+index 8bb620768..eb4d83b0a 100644
+--- a/src/render/FontRenderer.cpp
++++ b/src/render/FontRenderer.cpp
+@@ -4792,2 +4792,2 @@ GlyphBitmap TrueTypeFont::rasterize_glyph(uint32_t codepoint, int pixel_size) co
+-GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, int pixel_size) const {
+-    const int px = std::clamp(pixel_size, 6, 160);
++GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, float pixel_size) const {
++    const float px = std::clamp(pixel_size, 6.0f, 160.0f);
+@@ -4795 +4795 @@ GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, int pixel_size) co
+-        return rasterize_fallback_8x8(gid, px, false);
++        return rasterize_fallback_8x8(gid, static_cast<int>(std::lround(px)), false);
+@@ -6030 +6030 @@ float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph
+-const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size,
++const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, float pixel_size,
+@@ -6032 +6032,2 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int
+-    const int px = std::clamp(pixel_size, 6, 160);
++    const int units = static_cast<int>(std::lround(std::clamp(pixel_size, 6.0f, 160.0f) * 64));
++    const float px = units / 64.0f;
+@@ -6037 +6038 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int
+-    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, glyph.shear, true};
++    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, units, weight, glyph.shear, true};
+@@ -6046 +6047 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int
+-        bmp = rasterize_fallback_8x8(glyph.glyph, px, bold);
++        bmp = rasterize_fallback_8x8(glyph.glyph, static_cast<int>(std::lround(px)), bold);
+@@ -6121 +6121,0 @@ void FontRenderer::draw_text(
+-    const int px_size = std::clamp(static_cast<int>(std::lround(font_size)), 6, 160);
+@@ -6156 +6156 @@ void FontRenderer::draw_text(
+-        const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
++        const GlyphBitmap& g = get_glyph_shaped(shaped[i], font_size, font_weight);

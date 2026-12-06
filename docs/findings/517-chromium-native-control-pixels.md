@@ -210,3 +210,59 @@ full-frame equality test; `--require-equal` requires zero RGBA differences
 anywhere. Negative controls cover alpha, a row worsening hidden by another
 row's improvement, outside pixels and image dimensions. H3 remains the final
 acceptance gate, not this synthetic witness.
+
+## Rejected fractional-size-only raster experiment (6 December)
+
+On baseline `ddf2c690`, `draw_text` shapes and advances at the CSS font size
+but rounds the glyph bitmap size to an integer. A temporary candidate instead
+rasterized TrueType shaped glyphs at the CSS size rounded to 1/64px, keyed the
+cache by that size, and retained integer fallback-bitmap sizing. It left pen
+coordinates and the baseline rounded, retained the 4-subscanline rasterizer,
+and did not change canvas or decoration measurement. It was an experiment,
+not a complete fractional-text implementation, and has **not** been shipped.
+
+With fresh Chromium 131, the existing text-only probe's six exact RGBA row
+counts changed **629/279/313/1429/619/627 → 651/288/312/1441/632/650**;
+five rows worsened, with zero differences outside the regions both times.
+The H3 before/open/after counts changed **747/4609/747 → 741/4617/741**,
+and six interaction observations passed in both. An improved closed frame
+cannot excuse a worse open frame or the separate text-row regressions. These
+counts do not prove which part of glyph placement or antialiasing is at fault.
+
+An independent nine-row size sweep, all `Update details` on `#efefef`, used
+font sizes 12 through 14px in 0.25px increments and a 24px line height.
+Exact differences before → experiment were **725→725, 716→719, 792→745,
+790→757, 751→751, 778→770, 857→823, 856→815, 827→827** respectively.
+The 12.25px row worsened even while other sizes improved. This does **not**
+show that fractional glyph rasterization in general is wrong; this specific
+incomplete candidate is rejected, and integer pen positions, hinting, pixel
+coverage and font choice remain possible independent factors.
+
+Reproduction: use the earlier pinned Chromium setup and two clean builds based
+on `ddf2c690`. `tools/real_pages/holdout-01/rejected_fractional_size.patch`
+records the exact *unvalidated experimental* change, not a production patch;
+apply it with `git apply --unidiff-zero` only to a disposable copy of that
+tree, never to the working engine.
+The regular H3 and text probe commands above compare baseline and candidate.
+For the sweep, make the independent Chromium PNG and render the same fixture
+with each build's holdout driver:
+
+```sh
+H=tools/real_pages/holdout-01; R=build/holdout
+NODE_PATH="$PWD/$R/node/node_modules" LD_LIBRARY_PATH="$PWD/$R/runtime/lib" \
+  node "$H/fractional_size_reference.cjs" "$R/sizes-reference.png"
+cp "$H/fractional_size_probe.html" "$R/sites/H3/font-sizes.html"
+"$R/driver-before" "$PWD/$R/sites/H3" font-sizes.html "$PWD/$R/sizes-before-" </dev/null
+"$R/driver-after" "$PWD/$R/sites/H3" font-sizes.html "$PWD/$R/sizes-after-" </dev/null
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/test_fractional_size_compare.py"
+# This returns nonzero for the rejected candidate.
+PYTHONPATH="$PWD/build/python-deps" python3 "$H/fractional_size_compare.py" \
+  "$R/sizes-reference.png" "$R/sizes-before-before.png" "$R/sizes-after-before.png"
+```
+
+Compare disjoint half-open regions `[0,y-2,350,y+30)` for `y=10,45,...,290`
+with `fractional_size_compare.py` and the same reference. It rejects a
+regression in any row or outside the rows, even if the total improves;
+`--require-equal` additionally requires full-frame exact RGBA equality. Its
+negative controls include alpha, dimensions, outside pixels and a regression
+hidden by another row’s improvement. The experiment is not a parity claim.

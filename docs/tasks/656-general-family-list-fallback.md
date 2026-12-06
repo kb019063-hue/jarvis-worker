@@ -218,7 +218,8 @@ holes. Node/fontTools inventories and explicit RTL HarfBuzz runs define
 cluster order. Pristine CLI **92/134 → 134/134**, native baseline check
 **2608** at U+07B2; repaired **4908 normal + 4908 canonical ASan/UBSan
 checks**, no report, pass. Full **834-suite** regressions, strict **119-page**
-RGBA comparison and fuzzing pass. General ScriptExtensions, bidi coverage and wider fallback/shaping
+RGBA comparison, nineteen earlier font CLI checks and fuzzing pass. General
+ScriptExtensions, bidi coverage and wider fallback/shaping
 remain open. See [phase](../phases/854-thaana-script-identity.md) and
 [finding](../findings/854-thaana-block-holes-selected-thaana-features.md).
 

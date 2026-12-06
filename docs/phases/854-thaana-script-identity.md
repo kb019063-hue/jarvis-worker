@@ -83,8 +83,8 @@ aborts at check **2608**, U+07B2. Production `549f155e2` passes **4908 normal
 Canonical sanitizer ran after push, on documentation head `0b87f4e91`. The layout check sums visual fragments and
 asserts an actual RTL fragment: the earlier LTR helper required one unchanged
 text fragment and could not measure this mixed-direction paragraph.
-Broad gates, strict pixels and fuzzing pass as below. Earlier font CLI
-controls and isolated costs are pending; draft retained.
+Full normal gates, strict pixels, earlier font CLI controls, fuzzing and
+isolated costs pass as below. Local work is finished; CI and landing remain.
 
 ## Broad regression gates
 
@@ -107,6 +107,11 @@ pristine main `41c47d1c7`:
   media cases, **5009** colors; Brotli **53 valid / 49 cap / 6 invalid / 2000
   mutations**; network **57 curated + 150 mutations**, all **4** planted faults
   caught. **Zero findings.**
+- Earlier font CLI controls: 661 **12/12**, 669 **3/3**, 684 **11/11**, 686
+  **14/14**, 693 **14/14**, 707 **14/14**, 718 **15/15**, 721 **20/20**, 734
+  **26/26**, 742 **26/26**, 753 **83/83**, 768 **194/194**, 777 **153/153**,
+  788 **672/672**, 796 **732/732**, 807 **255/255**, 821 **122/122**,
+  825 **292/292**, 833 **303/303**. All nineteen checks pass.
 - Font/manifest regeneration is byte-identical. Python compilation,
   suite/document shape, number and whitespace checks pass.
 
@@ -114,6 +119,40 @@ Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
 url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-854 AFTER=build/litebird`;
 repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
+## Controlled costs
+
+Two isolated trials on implementation `549f155e2` (documentation head
+`fbb59adf5`) against pristine main `41c47d1c7`: 200-block pages, one warmup
+and **31 measured repetitions per trial**, rotating main / identical copied
+host / current. Native child median wall milliseconds:
+
+| Case | Main 1 | Copy 1 | Current 1 | Main 2 | Copy 2 | Current 2 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| System | 50.751 | 49.864 | 52.369 | 48.188 | 48.191 | 48.332 |
+| Ordinary | 49.981 | 50.043 | 51.153 | 47.441 | 47.370 | 47.911 |
+| Greek + Inherited | 46.203 | 44.549 | 45.438 | 44.952 | 44.835 | 44.994 |
+| Latin + Inherited | 42.522 | 42.760 | 43.247 | 44.093 | 43.929 | 43.983 |
+| Thaana + Inherited | 49.477 | 48.395 | 48.819 | 45.604 | 47.330 | 44.927 |
+| Named mark | 57.446 | 58.440 | 65.182 | 47.209 | 47.530 | 46.868 |
+| Unassigned + Latin (changed work) | 49.770 | 50.927 | 49.129 | 49.205 | 48.674 | 47.952 |
+| Unassigned + Thaana | 45.768 | 47.459 | 47.512 | 47.243 | 49.278 | 48.723 |
+| Mixed (changed work) | 48.527 | 48.160 | 48.611 | 46.881 | 46.684 | 47.201 |
+| Installed mark | 49.857 | 47.888 | 46.997 | 47.246 | 46.994 | 46.467 |
+
+Both trials assert identical decoded pixels for eight invariant cases, and
+changed pixels for two corrected-boundary cases (not identical-work
+comparisons). Trial 1's named-mark **+13.5%** was investigated by repeating
+the full isolated trial rather than discarding it: trial 2 reads **−0.7%**
+there. Invariant trial-2 deltas span **−1.6%..+3.1%**, with identical-copy
+drift up to **4.3%**. **No speedup is claimed.** These noisy process/layout
+timings are observations, not performance floors.
+
+Trial-2 current peak RSS medians, in table order: **26628, 26016, 26060,
+26008, 26304, 26260, 26240, 25932, 26116, 26260 KiB** (about 25–27 MiB).
+No memory-saving claim. Production CLI **17083208 bytes** and configured
+host **17096592 bytes** are both unchanged in size. No allocation or cache
+is added by the predicate change.
 
 ## Still open
 

@@ -740,7 +740,8 @@ python3 tests/font/854-measure-thaana-script-cost.py --before build/854-cli-befo
 
 Pristine **92/134 → 134/134**, native baseline check **2608** at U+07B2;
 repaired **4908 normal + 4908 canonical ASan/UBSan checks**, no report,
-pass. Further gates are pending. General
+pass. Full 834-suite regressions, nineteen earlier font CLI checks, strict
+119-page RGBA comparison, fuzzing and isolated costs pass. General
 ScriptExtensions, wider matching/shaping, general bidi coverage and
 reference-browser parity remain open. See
 [Phase 854](../../docs/phases/854-thaana-script-identity.md).

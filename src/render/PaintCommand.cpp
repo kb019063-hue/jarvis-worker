@@ -366,6 +366,88 @@ void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList&
     }
 }
 
+// The glyph runs a `background-clip: text` layer paints through (Phase 849):
+// the text of the box and its in-flow descendants, collected in the paint
+// order the normal walk uses so a run in the mask is a run the text paints.
+// Floats, out-of-flow boxes and positioned descendants paint in their own
+// steps of Appendix E and are not part of the box's painting area; the
+// terminal renderer, which has no glyph mask, keeps its padding-box fallback.
+void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<DrawTextCommand>& out) {
+    // A box that established an inline formatting context painted its
+    // children into its lines (paint_block_backgrounds does not walk the
+    // subtree again): the fragments are the subtree's text.
+    if (!box->line_boxes.empty()) {
+        for (const auto& line : box->line_boxes) {
+            for (const auto& frag : line.fragments) {
+                if (frag.is_space) continue;
+                if (frag.box && frag.box->style->is_inline_block()) {
+                    collect_text_clip_runs(frag.box, out);
+                    continue;
+                }
+                const ComputedStyle& fs = *frag.style;
+                if (!fs.is_visible()) continue;
+                if (frag.text.empty()) continue;
+                DrawTextCommand cmd;
+                cmd.position = Point(frag.rect.x, frag.rect.y);
+                cmd.text = frag.text;
+                cmd.color = fs.color;
+                cmd.font_size = fs.font_size;
+                cmd.font_weight = fs.font_weight;
+                cmd.font_family = fs.font_family;
+                cmd.font_italic = fs.font_style != FontStyle::Normal;
+                cmd.font_kerning = fs.kerning_enabled();
+                cmd.is_rtl_visual = frag.is_rtl_visual;
+                out.push_back(std::move(cmd));
+            }
+        }
+        return;
+    }
+    // A standalone text node paints its own lines (the same arithmetic the
+    // fallback path in emit_contents uses).
+    if (box->box_type == BoxType::TextNode) {
+        const ComputedStyle& s = *box->style;
+        if (!s.is_visible()) return;
+        const float line_h = s.font_size * 1.25f;
+        if (!box->lines.empty()) {
+            for (std::size_t i = 0; i < box->lines.size(); ++i) {
+                DrawTextCommand cmd;
+                cmd.position = Point(box->dimensions.content.x,
+                                     box->dimensions.content.y + static_cast<float>(i) * line_h);
+                cmd.text = box->lines[i];
+                cmd.color = s.color;
+                cmd.font_size = s.font_size;
+                cmd.font_weight = s.font_weight;
+                cmd.font_family = s.font_family;
+                cmd.font_italic = s.font_style != FontStyle::Normal;
+                cmd.font_kerning = s.kerning_enabled();
+                out.push_back(std::move(cmd));
+            }
+        } else if (!box->text.empty()) {
+            DrawTextCommand cmd;
+            cmd.position = Point(box->dimensions.content.x, box->dimensions.content.y);
+            cmd.text = box->text;
+            cmd.color = s.color;
+            cmd.font_size = s.font_size;
+            cmd.font_weight = s.font_weight;
+            cmd.font_family = s.font_family;
+            cmd.font_italic = s.font_style != FontStyle::Normal;
+            cmd.font_kerning = s.kerning_enabled();
+            out.push_back(std::move(cmd));
+        }
+        return;
+    }
+    // A block's in-flow children: the roles the background walk paints
+    // (Block and AtomicBlock). Inline and text children are part of an IFC
+    // above and were collected from its fragments; floats and out-of-flow
+    // boxes paint in their own steps and stay out of the mask.
+    for (const auto& child : box->children) {
+        const PaintRole role = paint_role(*child);
+        if (role == PaintRole::Block || role == PaintRole::AtomicBlock) {
+            collect_text_clip_runs(child, out);
+        }
+    }
+}
+
 void emit_chrome(const std::shared_ptr<LayoutBox>& box, DisplayList& list) {
     const ComputedStyle& s = *box->style;
     bool native_button = false;
@@ -473,7 +555,23 @@ if (bg_clip == BackgroundClip::BorderBox) {
                                   box->dimensions.border.bottom + box->dimensions.padding.bottom,
                                   box->dimensions.border.left + box->dimensions.padding.left});
     bg_clip_radius = std::max(0.0f, s.border_radius - inset);
+} else if (bg_clip == BackgroundClip::Text) {
+    // Phase 849: the glyphs are the painting area. The rect below only
+    // bounds the raster; the glyph mask does the clipping, so the box's own
+    // corner radius must not round it.
+    bg_clip_radius = 0.0f;
 }
+
+// The glyph runs a `text` clip paints through (Phase 849), collected once
+// for the colour and every layer that names Text. No text, no mask, no paint.
+std::vector<DrawTextCommand> text_clip_runs;
+bool any_text_clip = bg_clip == BackgroundClip::Text;
+if (!any_text_clip) {
+    for (const BackgroundClip entry : s.background_clip_layers) {
+        if (entry == BackgroundClip::Text) { any_text_clip = true; break; }
+    }
+}
+if (any_text_clip) collect_text_clip_runs(box, text_clip_runs);
 
 // 1. Background (solid color, then background-image gradient on top)
 if (!skip_cell_chrome && !box->background_propagated && !s.background_color.is_transparent()) {
@@ -484,12 +582,21 @@ if (!skip_cell_chrome && !box->background_propagated && !s.background_color.is_t
                         std::max(0.0f, border_box.width - 2.0f),
                         std::max(0.0f, border_box.height - 2.0f));
         cmd.border_radius = std::max(0.0f, s.border_radius - 1.0f);
+    } else if (bg_clip == BackgroundClip::Text) {
+        cmd.rect = bg_clip_rect;
+        cmd.border_radius = 0.0f;
     } else {
         cmd.rect = bg_clip_rect;
         cmd.border_radius = bg_clip_radius;
     }
     cmd.color = s.background_color;
-    list.add(cmd);
+    if (bg_clip == BackgroundClip::Text) {
+        list.add(PushTextClipCommand{text_clip_runs});
+        list.add(cmd);
+        list.add(PopTextClipCommand{});
+    } else {
+        list.add(cmd);
+    }
 }
 // 1a. The image layers (CSS Backgrounds 3 §3.3, Phase 808): painted bottom to
 // top through the painter's source-over blend — the list's first entry, the
@@ -506,6 +613,8 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
         if (layer.empty()) continue;
         Rect layer_clip = box->dimensions.padding_box();
         float layer_clip_radius = s.border_radius;
+        Rect layer_origin = box->dimensions.padding_box();
+        bool layer_text_clip = false;
         if (!s.background_clip_layers.empty()) {
             const BackgroundClip clip = s.background_clip_layers[idx % s.background_clip_layers.size()];
             if (clip == BackgroundClip::BorderBox) {
@@ -518,7 +627,22 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
                                               box->dimensions.border.bottom + box->dimensions.padding.bottom,
                                               box->dimensions.border.left + box->dimensions.padding.left});
                 layer_clip_radius = std::max(0.0f, s.border_radius - inset);
+            } else if (clip == BackgroundClip::Text) {
+                // Phase 849: the glyphs are this layer's painting area. The
+                // layer rasterizes over its positioning area and the group's
+                // glyph mask clips it.
+                layer_text_clip = true;
             }
+        }
+        if (!s.background_origin_layers.empty()) {
+            const BackgroundOrigin origin =
+                s.background_origin_layers[idx % s.background_origin_layers.size()];
+            if (origin == BackgroundOrigin::BorderBox) layer_origin = box->dimensions.border_box();
+            else if (origin == BackgroundOrigin::ContentBox) layer_origin = box->dimensions.content;
+        }
+        if (layer_text_clip) {
+            layer_clip = layer_origin;
+            layer_clip_radius = 0.0f;
         }
         if (layer.linear || layer.radial || layer.conic) {
             DrawRectCommand cmd;
@@ -528,19 +652,24 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
             if (layer.linear) cmd.gradient = layer.linear;
             else if (layer.radial) cmd.radial_gradient = layer.radial;
             else cmd.conic_gradient = layer.conic;
-            list.add(cmd);
+            if (layer_text_clip) {
+                list.add(PushTextClipCommand{text_clip_runs});
+                list.add(cmd);
+                list.add(PopTextClipCommand{});
+            } else {
+                list.add(cmd);
+            }
         }
         if (!layer.url.empty()) {
-            Rect layer_origin = box->dimensions.padding_box();
-            if (!s.background_origin_layers.empty()) {
-                const BackgroundOrigin origin =
-                    s.background_origin_layers[idx % s.background_origin_layers.size()];
-                if (origin == BackgroundOrigin::BorderBox) layer_origin = box->dimensions.border_box();
-                else if (origin == BackgroundOrigin::ContentBox) layer_origin = box->dimensions.content;
-            }
             const std::shared_ptr<ImageData> image =
                 idx < images.size() ? images[idx] : nullptr;
-            emit_background_tiles(list, layer_origin, layer_clip, s, idx, image);
+            if (layer_text_clip) {
+                list.add(PushTextClipCommand{text_clip_runs});
+                emit_background_tiles(list, layer_origin, layer_origin, s, idx, image);
+                list.add(PopTextClipCommand{});
+            } else {
+                emit_background_tiles(list, layer_origin, layer_clip, s, idx, image);
+            }
         }
     }
 }

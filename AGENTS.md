@@ -653,6 +653,8 @@ was when the last watch ended.
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
+| **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
+| | | | |
 | **A sheet's `media` list is missing** ([task](docs/tasks/853-a-sheets-media-list-is-missing.md)) | | | |
 | | | | |
 | **`insertRule` refuses a rule both references take** ([task](docs/tasks/853-insert-rule-refuses-a-rule-both-references-take.md)) | | | |
@@ -664,6 +666,10 @@ was when the last watch ended.
 | **An empty declaration block gets two spaces** ([task](docs/tasks/853-an-empty-declaration-block-gets-two-spaces.md)) | | | |
 | | | | |
 | **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
+| | | | |
+| **A Range, named by two boundary points, by three implementations** ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
+| | | | |
+| **An `Attr` may be a range's boundary, and this engine refuses it** ([task](docs/tasks/859-an-attr-may-be-a-range-boundary.md)) | | | |
 | | | | |
 | **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |

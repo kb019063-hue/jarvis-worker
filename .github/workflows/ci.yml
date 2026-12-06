@@ -1611,7 +1611,7 @@ jobs:
         run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
 
   computed-style-differential:
-    name: CSS values, declarations, the parser and rule lists, against two implementations
+    name: CSS and DOM object models, against two implementations
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
@@ -1734,6 +1734,30 @@ jobs:
         # answer that moved must be reported and nothing outside the sheet may
         # change its report.
         run: make diff-rules-mutation
+      - name: The Range's own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the text to change is on it once, every page
+        # carries its hosts and its tree, and a page whose three answers agree is
+        # clean.
+        run: python3 tools/computed/diff_ranges.py --self-test
+      - name: A Range's two boundary points, named by three implementations
+        # 200 pages of a small tree and four hosts, each answering ten to fourteen
+        # range questions of its own (a `Range` per question, so order never
+        # matters): the text a range covers, its container and offset, the common
+        # ancestor, the fragments clone/extract/delete produce, an insert that
+        # splits a text node and moves both ends, `surroundContents` inside one text
+        # node and refused across element boundaries, the four comparisons, the
+        # point questions, the four errors a range throws, and the boundary an
+        # `Attr` may be: 5,402 graded answers, graded only where jsdom and Blink
+        # agree. tests/computed/ranges-ledger.txt holds what this engine answers
+        # differently; it may only fall.
+        run: make diff-ranges
+      - name: The Range's perturbed-page control
+        # One text node's content changes on the page the engine alone reads: every
+        # answer whose value moved must be reported, and nothing else may change its
+        # report.
+        run: make diff-ranges-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

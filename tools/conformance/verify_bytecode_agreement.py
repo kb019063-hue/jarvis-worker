@@ -21,7 +21,8 @@ It runs every case through `tools/conformance/bytecode_probe`, which evaluates
 the same script twice -- once in `JsInterpreter::run` with an eval-style script
 checkpoint and once in `JsInterpreter::eval_bytecode` -- and requires the two
 completions to be equal. Values and uncaught thrown values are compared by
-JavaScript type and string representation; the probe's ASCII-escaped payload
+JavaScript type and string representation, with negative zero distinguished
+from positive zero; the probe's ASCII-escaped payload
 is reversibly decoded, and compiler errors have a distinct tag. A conversion
 that itself throws is an inconclusive failure, never agreement.
 
@@ -68,6 +69,17 @@ class Case:
 # Both paths must answer these alike. Each was run on the engine and read
 # before it was written here; none of them is a guess.
 AGREES: list[Case] = [
+    # Positive and negative zero must retain their sign through both kinds of
+    # completion, not just through explicit String(...) observations.
+    Case("0", "positive zero result"),
+    Case("-0", "negative zero result"),
+    Case("-(-0)", "negating negative zero"),
+    Case("-1*0", "multiplication produces negative zero"),
+    Case("1/(-Infinity)", "division produces negative zero"),
+    Case("Math.round(-0.1)", "round produces negative zero"),
+    Case("throw 0", "positive zero throw"),
+    Case("throw -0", "negative zero throw"),
+    Case("throw -1*0", "computed negative zero throw"),
     # Phase 727: uncaught throws complete their outer checkpoint.
     Case("var v=1;Promise.resolve().then(function(){v=2});throw {toString:function(){return String(v)}}", "promise mutates thrown global"),
     Case("var o={x:1,toString:function(){return String(this.x)}};queueMicrotask(function(){o.x=7});throw o", "queue mutates thrown object"),
@@ -1187,6 +1199,9 @@ def main(argv: list[str]) -> int:
             "ast threw native RangeError: Maximum call stack size exceeded": (
                 "ast", "err:native:RangeError: Maximum call stack size exceeded"),
             "vm value number 42": ("vm", "ok:number:42"),
+            "ast value number-negative-zero 0": ("ast", "ok:number-negative-zero:0"),
+            "vm threw number-negative-zero 0": ("vm", "err:number-negative-zero:0"),
+            "vm value number 0": ("vm", "ok:number:0"),
             "ast value string ": ("ast", "ok:string:"),
             "vm value null null": ("vm", "ok:null:null"),
             "vm compile-error Function-scoped var is not supported": (
@@ -1342,12 +1357,16 @@ def parse_line(line: str) -> tuple[str, str] | None:
     encoded = parts[2] if len(parts) > 2 else ""
     if status in ("value", "threw"):
         kind, separator, payload = encoded.partition(" ")
-        allowed = {"undefined", "null", "boolean", "number", "string", "object", "function", "symbol"}
+        allowed = {"undefined", "null", "boolean", "number", "number-negative-zero", "string", "object", "function", "symbol"}
         if status == "threw":
             allowed.add("native")
         if not separator or kind not in allowed:
             raise ValueError("missing or unknown completion type")
         text = decode_payload(payload)
+        # The special tag retains String(-0) == "0" and is not a second
+        # spelling for other numbers; accepting one would hide protocol bugs.
+        if kind == "number-negative-zero" and text != "0":
+            raise ValueError("negative zero must stringify as 0")
         return (side, ("ok:" if status == "value" else "err:") + kind + ":" + text)
     text = decode_payload(encoded)
     if status == "compile-error" and side == "vm":

@@ -659,7 +659,9 @@ was when the last watch ended.
 | | | | |
 | **`all` resets nothing** ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
 | | | | |
-| **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
+| ~~**A zero length is read back `0`, where both references read `0px`**~~ **Done in Phase 840** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) ([phase](docs/phases/840-a-zero-length-is-read-back-with-its-unit.md), [finding](docs/findings/840-a-grammarless-length-was-echoed-as-written.md)) | | | |
+| | | | |
+| **A `border-spacing` read back writes two components where the references write one** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) | | | |
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |

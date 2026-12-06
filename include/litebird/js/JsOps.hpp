@@ -262,7 +262,7 @@ void js_append_code_point(std::string& out, uint32_t code_point);
 void js_iterate(const JsValue& iterable, const std::function<bool(const JsValue&)>& visit);
 std::vector<JsValue> js_iterable_to_vector(const JsValue& iterable);
 
-/// The read a transfer list gets in Node (v22.22.3, measured in Phase 835):
+/// The read a transfer list gets in Node (v22.22.3, measured in Phase 851):
 /// `method` is what `iterable[Symbol.iterator]` answered, read once by the
 /// caller, and the iterator is walked with a native loop that *stops* where
 /// ECMA-262 7.4.3 would throw a TypeError — the method's result is not an

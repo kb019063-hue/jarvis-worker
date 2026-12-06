@@ -690,7 +690,7 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
 /// refused with Node's other sentence. An ArrayBuffer is refused that way,
 /// because `ArrayBuffer.prototype.transfer` is a function.
 ///
-/// Phase 835: a malformed iterator. Node's loop stops, and takes no list,
+/// Phase 851: a malformed iterator. Node's loop stops, and takes no list,
 /// where the engine's threw a TypeError: the method's result is not an object,
 /// `next` is not callable, or a step is not an object. Node then treats the
 /// value as one that is not iterable and reads its `transfer` all the same,

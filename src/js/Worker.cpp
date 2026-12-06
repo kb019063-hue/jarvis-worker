@@ -1852,7 +1852,7 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
 /// the list, which must itself be an object with a function there. The same
 /// read as a MessagePort's, which shares the measurement.
 ///
-/// Phase 835: a malformed iterator — the method's result not an object, `next`
+/// Phase 851: a malformed iterator — the method's result not an object, `next`
 /// not callable, a step not an object — stops Node's loop with no list, and
 /// the value is then read for its `transfer` as one that is not iterable; a
 /// malformed iterator inside a `transfer` is the other sentence. The same

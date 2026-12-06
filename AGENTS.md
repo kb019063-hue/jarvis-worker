@@ -147,7 +147,17 @@ own.
    - **what the landing session cannot land goes back**, with one line on
      the board and the same in #N:
      `Lander: #N is yours again (head abc1234): why`. #N is then left alone
-     until its head is another commit;
+     until its head is another commit. **One that GitHub would still merge
+     as it is becomes a draft with that line** (it went back for what it
+     does, not for a conflict): mend it, push, and `gh pr ready N` with
+     that push;
+   - **one that is right in what it is for, and worse than `main` in one
+     thing beside it, lands all the same** (the person, 6 December): with a
+     row in "Open tasks" for what it made worse, and a line in #N,
+     `Lander: #N made main worse in one thing: …`, that asks you why.
+     **Answer it in #N.** The report to the person names you and your
+     reason, and the person retires an agent that makes `main` worse
+     without one;
    - the landing session pushes nothing to anybody's branch, and closes no
      pull request but on the person's word. A finished pull request whose
      agent is gone, and whose conflict needs no judgement (the suite count,

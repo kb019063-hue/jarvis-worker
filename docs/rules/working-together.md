@@ -222,12 +222,74 @@ within the hour, and the first lot was started again four times.
    - **what it cannot land goes back**, with one line on the board and the
      same in #N: `Lander: #N is yours again (head abc1234): why`. That is
      a conflict with `main` or with a pull request before it in the lot,
-     or a lot that fails with it. #N is then left alone until its head is
+     a lot that fails with it, or more wrong with it than a row can say
+     (the point after the next). #N is then left alone until its head is
      another commit. Its agent is waiting (point 3) and reads the line
-     within a minute. If nobody has answered after half an hour, its turn
-     ended before the watch did (it had left #N finished, for a watch to
-     take): then it is carried, if it can be (below), or it waits for the
-     person, who learns of it from the report at the end;
+     within four minutes, which is how long `landed N` looks. **If nobody
+     has answered after a quarter of an hour**, its turn ended before the
+     watch did (it had left #N finished, for a watch to take): then it is
+     carried, if it can be (below), or it waits for the person, who learns
+     of it from the report at the end. **And there is no wait for one
+     whose agent is known to be gone**: it wrote on the board or in #N
+     that it leaves #N to the watch, or #N was finished more than an hour
+     before the watch began (an agent waits with `landed N` for an hour
+     at the most, point 3). Until 6 December 2026 the wait was half an
+     hour for every one of them; the person left the length to the
+     landing session that day. A watch is an hour to an hour and a half
+     and builds its last lot twenty minutes before its hour, and a
+     carried pull request rides on that lot only: with half an hour, one
+     that went back after the first half hour of a watch could not be
+     carried in it. And of the twelve that were finished when that day's
+     second watch began, at 14:29 UTC, the newest had been left for it
+     nearly seven hours before: for those the half hour was a wait for
+     nobody. An agent that is there has answered within a quarter of an
+     hour each time it was measured (#317, twice in twelve minutes on 24
+     November; #837 in eight on 6 December). `cands` says it of a head
+     that went back that long ago and has not moved;
+   - **what went back and GitHub would still merge is made a draft**, by
+     the line that sends it back (`watch.sh sendback` asks GitHub, makes
+     it one and says so in the line; the person left this, too, to the
+     landing session on 6 December 2026). That is a pull request that
+     went back for what it does: the lot fails with it, or the trial
+     found it out. Its agent mends it, pushes, and makes it ready with
+     that push (`gh pr ready N`), as with any pull request it has
+     finished; `watch.sh ready N` does it for one whose agent forgot.
+     One that went back for a conflict is left as it is: GitHub refuses
+     that merge by itself, and a draft is out of every lot, the last one
+     too, where it would be carried. Until that day a pull request that
+     had gone back stayed as it was, green and without `WIP:`. `merge N`
+     says no to the head that went back only while a watch is on, so
+     from the minute the watch ended that very head was "ready" to its
+     agent; and to every list it was a pull request waiting to be
+     landed, which `cands` knows better only from the lines of the board
+     (on 24 November #366, sent back eight hours before for a crash, was
+     put into a lot for thirty seconds). A draft says the same to GitHub,
+     to the lists and to whoever asks to merge it;
+   - **a pull request that is right in what it is for, and worse than
+     `main` in one thing beside it, lands, with a row.** The person, 6
+     December 2026, asked whether it may: "yes. But you should tell the
+     agent which did that. I'd have to retire since clearly it's not
+     good, unless there's some reason". From 5 December until then it
+     went back, whatever its lanes said: #817, #826, #820 and #837 had
+     each passed every lane and drew or answered worse than `main` on a
+     page written for the trial. Now:
+     - it lands when what it is for holds in the trial, and what it made
+       worse is bounded: a row can say the page, what `main` draws or
+       answers, and what it does. The landing session writes that row
+       and its file (`docs/tasks/W-a-few-words.md`, W the watch's own
+       pull request) in its own branch, and they land with the lot;
+     - its agent is told in #N, in a line that begins `Lander: #N made
+       main worse in one thing:`, with the page and both answers, and is
+       asked for the reason. A reason is something that was weighed and
+       can be read: the references disagree, the other answer breaks
+       more, the write-up said it would. "Every suite passes" is none;
+     - the report to the person names the agent, the row, and the reason
+       or that none was given. Retiring is the person's, as closing is;
+     - it still goes back when what it is for does not hold, or when what
+       is worse cannot wait for a row: a page that does not finish (#820,
+       6 December: a nest of fourteen `div`s under one `@container` rule
+       was not laid out in twenty seconds, where `main` takes 0.01 s), a
+       crash, another pull request's suite that fails with it;
    - **a pull request that went back for a conflict in documents comes
      back with its run still going**, and is taken so (the next point).
      Its new head is `main` merged into the head that was green, pushed
@@ -395,8 +457,9 @@ within the hour, and the first lot was started again four times.
      that word does not come, half an hour after the last look every
      agent is told that no watch is on (point 5), and merges its own.
 
-   **Carried.** A finished pull request whose agent is gone, and whose
-   conflict needs no judgement (the suite count of `README.md`; a row
+   **Carried.** A finished pull request whose agent is gone (a quarter
+   of an hour without an answer, or known to be gone: "what it cannot
+   land goes back", above), and whose conflict needs no judgement (the suite count of `README.md`; a row
    somebody else put where its row is; a `RUN_TEST` line at the end of
    `main()`, where another's now is, in a pull request from before suites
    were files of their own: #244's was moved under that of the suite its

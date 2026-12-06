@@ -63,6 +63,10 @@ case "${a[0]:-} ${a[1]:-}" in
   "pr view") say < "$W/pr${a[2]}.json" ;;
   "pr list") jq -s '[.[] | select(.state == "OPEN")]' "$W"/pr*.json | say ;;
   "pr comment") echo "https://github.invalid/pull/${a[2]}#issuecomment-1" ;;
+  "pr ready")
+    # `gh pr ready N` makes it ready, `gh pr ready N --undo` a draft.
+    d=false; for x in "${a[@]:3}"; do [ "$x" = --undo ] && d=true; done
+    jq ".isDraft = $d" "$W/pr${a[2]}.json" > "$W/pr${a[2]}.new" && mv "$W/pr${a[2]}.new" "$W/pr${a[2]}.json" ;;
   "pr merge")
     n="${a[2]}"; sha=""; body=""
     for ((i = 3; i < ${#a[@]}; i++)); do
@@ -308,8 +312,20 @@ say7 "...asked, and fetched by that, but read at another head: nothing is posted
 echo "$H7" > "$W/state/read/7"
 say7 "...and then it is sent back, in #7 and on the board" 0 "" 2 sendback 7 "a reason"
 same "...and is left alone while its head is that one" "$(cat "$W/state/sentback" 2>/dev/null)" "7 ${H7:0:7}"
+same "...and is a draft from then on: GitHub would have merged it as it was (6 December)" "$(jq -r .isDraft "$W/pr7.json")" "true"
+same "...which the line says, with the command that makes it ready again" \
+    "$(grep -c 'It is a draft from now on, so that nobody merges it as it is: `gh pr ready 7` with the push that mends it\.$' "$W/state/land/back7.md")" "1"
 say7 "...of which \`why\` then says first that it went back at this head, and not that it is taken (#710, 3 December)" 0 \
     "the landing session does not take #7 at ${H7:0:7}: it was sent back at this head (" 2 why 7
+# One that conflicts goes back as it is: GitHub refuses that merge by itself,
+# and a draft would be out of the lot it could be carried in.
+pr 7 isDraft false; pr 7 mergeStateStatus '"DIRTY"'
+say7 "one that conflicts with main goes back and is no draft for it" 0 "" 3 sendback 7 "a conflict"
+same "...no draft" "$(jq -r .isDraft "$W/pr7.json")" "false"
+same "...and the line says nothing of one" "$(grep -c 'It is a draft' "$W/state/land/back7.md")" "0"
+pr 7 mergeStateStatus '"CLEAN"'
+say7 "\`nodraft\` leaves one that GitHub would merge as it is, too" 0 "" 4 sendback 7 "a reason" nodraft
+same "...no draft" "$(jq -r .isDraft "$W/pr7.json")" "false"
 unset CHECK_PR
 
 # Whether GitHub will merge the watch's own pull request after `land last`

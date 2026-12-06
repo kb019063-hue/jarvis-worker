@@ -870,7 +870,7 @@ decisions. General ScriptExtensions, wider matching/shaping, general bidi
 coverage and reference-browser parity remain open. See
 [Phase 854](../../docs/phases/854-thaana-script-identity.md).
 
-## Exact N’Ko identity (Phase 863, finding 863; in progress)
+## Exact N’Ko identity (Phase 863, finding 863)
 
 The independent `tests/font/863-make-nko-script-fixtures.py` generator
 exhausts Unicode 17 Script=Nko with Node and fontTools 4.61.1, agreeing on
@@ -893,6 +893,7 @@ python3 tests/font/863-measure-nko-script-cost.py --before build/863-cli-before 
 ```
 
 Generator passes and regenerates byte-identically. On `6244d3b`, CLI
-**90/96 → 96/96** and **3540 native checks** pass. Sanitizer, broad gates and
-cost results are pending. General ScriptExtensions, joining/shaping, bidi/browser parity,
+**90/96 → 96/96**, **3540 normal + 3540 canonical ASan/UBSan checks** pass
+with no report. Full **849-suite** gates, all **20** earlier font CLI controls,
+strict **119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, joining/shaping, bidi/browser parity,
 matching and discovery remain open. No speedup claim.

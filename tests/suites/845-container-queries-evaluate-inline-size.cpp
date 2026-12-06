@@ -1,4 +1,4 @@
-// Phase 820: Container queries evaluate against the query container's inline size.
+// Phase 845: Container queries evaluate against the query container's inline size.
 // The parser skipped @container as unknown at-rule and the cascade never
 // checked container-type. This suite is the differential the task asks for.
 TEST(container_queries_evaluate_inline_size) {

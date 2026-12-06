@@ -1,6 +1,6 @@
-# Phase 820 — container queries evaluate against the query container's inline size
+# Phase 845 — container queries evaluate against the query container's inline size
 
-Task: `docs/tasks/container-queries-evaluate-inline-size.md` row “Container queries evaluate against the query container's inline size” — CSS Containment Module Level 3 §3-4. Agent Heron. Finding 820 records what was still open.
+Task: `docs/tasks/820-container-queries-evaluate-inline-size.md` row “Container queries evaluate against the query container's inline size” — CSS Containment Module Level 3 §3-4. Agent Heron. Finding 845 records what was still open.
 
 ## 1. What was wrong
 
@@ -29,7 +29,7 @@ For `container-type: inline-size; width: 500px` with `@container (min-width: 400
 
 ## 3. Verification
 
-- `tests/suites/820-container-queries-evaluate-inline-size.cpp` over `DocumentStyles::build_resolver` / `StyleResolver::resolve_style`: 500px hits min-width, 300px hits max-width, no container misses, `size` and `inline-size` aliases, `width >=` and `inline-size >` range syntax, named container ignored but still evaluated, style query never matches, nearest ancestor wins, nested `@container` AND, bare `@container` matches any container, stylesheet-declared container, and `@media` inside `@container`.
+- `tests/suites/845-container-queries-evaluate-inline-size.cpp` over `DocumentStyles::build_resolver` / `StyleResolver::resolve_style`: 500px hits min-width, 300px hits max-width, no container misses, `size` and `inline-size` aliases, `width >=` and `inline-size >` range syntax, named container ignored but still evaluated, style query never matches, nearest ancestor wins, nested `@container` AND, bare `@container` matches any container, stylesheet-declared container, and `@media` inside `@container`.
 
 - Bite proof: stashing the resolver/container check, the suite fails at the 500px case — `#target` stays black.
 

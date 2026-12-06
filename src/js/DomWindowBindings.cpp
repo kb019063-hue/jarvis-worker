@@ -689,18 +689,36 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
 /// whose `Symbol.iterator` is a function is the list, and anything else is
 /// refused with Node's other sentence. An ArrayBuffer is refused that way,
 /// because `ArrayBuffer.prototype.transfer` is a function.
+///
+/// Phase 835: a malformed iterator. Node's loop stops, and takes no list,
+/// where the engine's threw a TypeError: the method's result is not an object,
+/// `next` is not callable, or a step is not an object. Node then treats the
+/// value as one that is not iterable and reads its `transfer` all the same,
+/// so an argument whose iterator is malformed and which carries a `transfer`
+/// transfers that one; inside a `transfer`, where there is nothing to fall
+/// back to, the other sentence is the answer. `Symbol.iterator` is read once,
+/// here, and handed to the loop with the value it came from.
 std::vector<JsValue> message_port_transfer_list(const JsValue& transfer) {
     if (transfer.is_nullish()) return {};
     if (!transfer.is_object_like()) {
         js_throw_type_error("Optional transferList argument must be an iterable");
     }
-    if (transfer.get_property(kIteratorKey).is_function()) return js_iterable_to_vector(transfer);
+    const JsValue method = transfer.get_property(kIteratorKey);
+    if (method.is_function()) {
+        std::vector<JsValue> entries;
+        if (js_transfer_list_of(transfer, method, entries)) return entries;
+    }
     const JsValue list = transfer.get_property("transfer");
     if (list.is_undefined()) return {};
-    if (!list.is_object_like() || !list.get_property(kIteratorKey).is_function()) {
+    if (!list.is_object_like()) {
         js_throw_type_error("Optional options.transfer argument must be an iterable");
     }
-    return js_iterable_to_vector(list);
+    const JsValue inner = list.get_property(kIteratorKey);
+    std::vector<JsValue> entries;
+    if (!inner.is_function() || !js_transfer_list_of(list, inner, entries)) {
+        js_throw_type_error("Optional options.transfer argument must be an iterable");
+    }
+    return entries;
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(Realm& realm, const JsValue& value,

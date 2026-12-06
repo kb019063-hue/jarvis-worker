@@ -806,12 +806,26 @@ Agent: $NAME" || echo "full: #$n: nothing to commit"
         # #818 landed, #817 went back for the ledger at 13:51 UTC, and its
         # agent's turn had ended. Until then anything but AGENTS.md was
         # "left out" here.
-        ledgers=""; rest=""
+        # A third, since 6 December 2026: lines of README.md or ROADMAP.md
+        # that each side changed in place and none of them both, which git
+        # calls a conflict when the lines are neighbours (the rows of the
+        # five lanes: #838 waited through three watches for them).
+        # tools/watch/carry_lines.py takes each line from the side that
+        # changed it, and refuses anything else.
+        ledgers=""; lines=""; rest=""
         for f in $u; do
-          case "$f" in tests/*ledger.txt) ledgers="$ledgers$f " ;; *) rest="$rest$f " ;; esac
+          case "$f" in tests/*ledger.txt) ledgers="$ledgers$f " ;; README.md|ROADMAP.md) lines="$lines$f " ;; *) rest="$rest$f " ;; esac
         done
         if [ -n "$rest" ] && [ "$rest" != "AGENTS.md " ]; then echo "full: #$n conflicts in: $u; left out"; git merge --abort; continue; fi
         : > "$STATE/land/carry$n.txt"
+        if [ -n "$lines" ]; then
+          # shellcheck disable=SC2086
+          if ! python3 tools/watch/carry_lines.py $lines >> "$STATE/land/carry$n.txt" 2>&1; then
+            echo "full: #$n: carry_lines refused: $(tail -1 "$STATE/land/carry$n.txt")"; git merge --abort; continue
+          fi
+          # shellcheck disable=SC2086
+          git add $lines
+        fi
         if [ -n "$ledgers" ]; then
           # shellcheck disable=SC2086
           if ! python3 tools/watch/carry_ledger.py "origin/pr$n" $ledgers >> "$STATE/land/carry$n.txt" 2>&1; then
@@ -834,7 +848,8 @@ Every other file is its own, as it is at $h. What it did to the table
 is here (tools/watch/carry_rows.py); what it took out of a ledger of
 answers was taken out of the ledger as it is here, and the count in its
 head written again (tools/watch/carry_ledger.py, which does not run the
-engine: the lane says whether the ledger is exact):
+engine: the lane says whether the ledger is exact); a line of README.md or
+ROADMAP.md that one side changed is that side's (tools/watch/carry_lines.py):
 
 $(fold -s -w 74 "$STATE/land/carry$n.txt" | sed 's/^/  /' | head -40)
 
@@ -891,7 +906,7 @@ Agent: $NAME"
   python3 tools/ci/check_docs.py --base origin/main > "$STATE/land/docs.log" 2>&1 || { bad=1; echo "check_docs failed"; grep -i 'fail' "$STATE/land/docs.log" | head -5; }
   python3 tools/ci/check_numbers.py > "$STATE/land/numbers.log" 2>&1 || { bad=1; echo "check_numbers failed"; tail -3 "$STATE/land/numbers.log"; }
   python3 tools/ci/check_suites.py > "$STATE/land/suites.log" 2>&1 || { bad=1; echo "check_suites failed"; tail -3 "$STATE/land/suites.log"; }
-  for t in tools/ci/check_rows.py tools/ci/check_pr.py tools/ci/check_numbers.py tools/ci/check_suites.py tools/ci/check_ci_parts.py tools/watch/carry_rows.py tools/watch/carry_ledger.py tools/ci/run_stretches.py; do
+  for t in tools/ci/check_rows.py tools/ci/check_pr.py tools/ci/check_numbers.py tools/ci/check_suites.py tools/ci/check_ci_parts.py tools/watch/carry_rows.py tools/watch/carry_ledger.py tools/watch/carry_lines.py tools/ci/run_stretches.py; do
     python3 "$t" --self-test > "$STATE/land/self.log" 2>&1 || { bad=1; echo "$t --self-test failed"; tail -2 "$STATE/land/self.log"; }
   done
   [ "$(git log -1 --format=%B | grep -c 'skip ci')" = "0" ] || { bad=1; echo "the head commit's message holds the mark: no run would start"; }

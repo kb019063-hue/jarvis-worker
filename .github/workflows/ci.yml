@@ -446,6 +446,9 @@ jobs:
           # record.py counts, agent by agent, the lines of the board that say
           # something was wrong with a pull request (6 December 2026).
           python3 tools/watch/record.py --self-test
+          # carry_lines.py carries a conflict in neighbouring lines of README.md
+          # that each side changed in place (#838, 6 December 2026).
+          python3 tools/watch/carry_lines.py --self-test
       - name: The same tests of the tools, 400 days from now
         # A test with a date written into it passes until the clock has gone
         # far enough, and then fails in every run at once: on 6 December

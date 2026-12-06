@@ -172,8 +172,11 @@ own.
    that begins `!!` (`claim N`, `merge N` and `watch` have it too): a job of
    `main`'s own newest CI run has failed. Read why first
    (`python3 tools/ci/run_report.py --run ID`). A download that failed or a
-   slow machine is not a broken `main`: do nothing. A merge that should not
-   have happened is. Then:
+   slow machine is not a broken `main`: do nothing. Nor is a job that passed
+   on the same tree before the merge: the line then says "`main` is not
+   broken" and names that run. Go on as usual, and write the test the report
+   names on the board, unless a line there has it: the landing session mends
+   it. A merge that should not have happened is. Then:
    - write on the board `NAME: main is broken by #N (run ID)`, unless a line
      there says so already;
    - while a watch is on, the landing session takes the merge out;

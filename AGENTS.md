@@ -643,6 +643,20 @@ was when the last watch ended.
 | | | | |
 | **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
 | | | | |
+| **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
+| | | | |
+| **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
+| | | | |
+| **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
+| | | | |
+| **A function left open at the end of a declaration list is refused** ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
+| | | | |
+| **`!important` loses to a later normal declaration in one block** ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
+| | | | |
+| **An empty custom property is dropped** ([task](docs/tasks/847-an-empty-custom-property-is-dropped.md)) | | | |
+| | | | |
+| **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
+| | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **A value the property's grammar does not take is stored** ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
@@ -663,7 +677,7 @@ was when the last watch ended.
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
-| **`display`'s inline-`*` keywords read `block`** ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
+| ~~**`display`'s inline-`*` keywords read `block`**~~ **Done in Phase 848** ([phase](docs/phases/848-a-computed-display-is-the-pair.md), [finding](docs/findings/848-the-display-that-was-never-stored.md)) ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
 | | | | |
 | **`text-decoration` expands too far** ([task](docs/tasks/806-text-decoration-expands-too-far.md)) | | | |
 | | | | |

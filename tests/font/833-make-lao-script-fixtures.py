@@ -38,7 +38,7 @@ assert all(script(cp) in ('Zyyy','Zzzz') for cp in negative)
 node_negative=subprocess.run(['node','-e',r'''const rows=[];for(const [lo,hi] of [[0xe80,0xeff]])for(let cp=lo;cp<=hi;cp++){const ch=String.fromCodePoint(cp);if(!/\p{Script=Lao}/u.test(ch))rows.push(cp);}console.log(JSON.stringify(rows));'''],text=True,capture_output=True,check=True)
 assert json.loads(node_negative.stdout)==negative
 base_cps={0x3b1,0x3e2,0xe81,0x41,0x42,0x51,0x58,0x410}
-extra_marks={0x1d242,0x301,0x20dd,0x34f,0x200c,0x200d,0xfe0f,0xe8100,0x1f3fb}
+extra_marks={0x1d242,0x301,0x20dd,0x34f,0x200c,0x200d,0xfe0f,0xe0100,0x1f3fb}
 manifest={'fonttools':version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),'node':properties['node'],'unicode':properties['unicode'],
           'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'all_lao':all_lao,'extensions':extensions,'extension_ranges':ranges,'non_lao_core':negative,'fonts':{},'cases':[]}
 for label in ['base','whole','features']:

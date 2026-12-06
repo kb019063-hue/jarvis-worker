@@ -51,7 +51,7 @@ TEST(lao_uses_script_not_block_membership) {
     fr.clear_webfonts();fr.set_fallbacks({});fr.register_webfont("base",{[&]{return base;}});fr.register_webfont("whole",{[&]{return whole;}});
     // New script labels cannot consume excluded continuation prefixes or
     // over-bound units, and cannot override nominal cmap lookup.
-    for(uint32_t excluded:{0x34fu,0x200cu,0x200du,0xfe0fu,0xe8100u,0x1f3fbu}){
+    for(uint32_t excluded:{0x34fu,0x200cu,0x200du,0xfe0fu,0xe0100u,0x1f3fbu}){
         auto g=fr.shape_text(unit+utf8(excluded)+"X",20,400,"base,whole",false);require(!g.empty());equal(g[0].advance,20);
     }
     std::string boundary=utf8(0xe81);for(int i=0;i<31;++i)boundary+=utf8(0x301);

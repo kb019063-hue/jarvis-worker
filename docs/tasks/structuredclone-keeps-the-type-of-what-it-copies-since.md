@@ -6,7 +6,7 @@
 
 **Phase 635** ([notes](../phases/635-message-clone-array-holes.md), [finding](../findings/635-message-clone-array-holes.md)) preserves sparse array length, holes and own enumerable keys in the cross-agent message packet; the separate same-agent array defect is [tracked here](635-structured-clone-arrays-lose-length-and-properties.md).
 
-**Still open:** the message wording is the engine's, and a failed `structuredClone` still detaches its transfer sources before the value is read (Node keeps them attached — finding 640). The message path's own transfer list is Phase 640's
+**Phase 670** ([phase](../phases/670-structured-clone-validates-before-it-reads.md), [finding](../findings/670-a-failed-clone-left-its-transfer-sources-detached.md)) closed the two clauses this row used to name: a failed clone leaves its transfer sources attached, and both sinks answer the list refusals in Node v22.22.3's words. **Phase 828** ([phase](../phases/828-structured-clone-transfer-list-takes-a-port.md), [finding](../findings/828-a-port-moves-to-the-clone.md)) takes the port: a `MessagePort` in the transfer list moves its endpoint to the returned clone (the far end follows it both ways, the stale original answers nothing, a listed port the value never mentions is neutered with no successor), the list's port refusals are the message path's sentences, and the option-conversion TypeErrors take Node's exact words (`Options cannot be converted to a dictionary`, `transfer in Options can not be converted to sequence.`, `Value is not an object`). The message path's own transfer list is Phase 640's
 
 ## Files
 

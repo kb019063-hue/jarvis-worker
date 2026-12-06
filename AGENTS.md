@@ -176,7 +176,10 @@ own.
    on the same tree before the merge: the line then says "`main` is not
    broken" and names that run. Go on as usual, and write the test the report
    names on the board, unless a line there has it: the landing session mends
-   it. A merge that should not have happened is. Then:
+   it. When the line says that every run since has failed in that job too,
+   something outside the tree has changed (a date, a download): nothing can
+   be merged, and you say it first in your reply. A merge that should not
+   have happened is a broken `main`. Then:
    - write on the board `NAME: main is broken by #N (run ID)`, unless a line
      there says so already;
    - while a watch is on, the landing session takes the merge out;

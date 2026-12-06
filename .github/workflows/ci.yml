@@ -442,6 +442,21 @@ jobs:
           sh tools/ci/enough_memory.sh --self-test
           python3 tools/ci/one_suite.py --self-test
           python3 tools/ci/annotate_failure.py --self-test
+          python3 tools/watch/carry_ledger.py --self-test
+      - name: The same tests of the tools, 400 days from now
+        # A test with a date written into it passes until the clock has gone
+        # far enough, and then fails in every run at once: on 6 December
+        # 2026, from 03:04 UTC, tools/watch/takeup_test.sh did (its board was
+        # dated 4 December, and the tool reads the board "since two days
+        # ago"), this job failed with it on every head commit, and nothing
+        # could be merged for 33 minutes. clock_test.sh runs every tool's own
+        # test that this file runs and that needs no build, with the clock
+        # moved by 400 days and 13 hours (libfaketime, built by pip). Where
+        # the library cannot be had it says so in a notice and passes: a
+        # download that failed is not a test that failed.
+        run: |
+          bash tools/ci/clock_test.sh --self-test
+          bash tools/ci/clock_test.sh
       - name: The documents keep their shape and stay under their budgets
         # ARCHITECTURE.md is 84% phase write-ups and AUDIT.md is 53 resolved
         # findings of 61. Both are frozen as append targets; new write-ups go
@@ -1596,7 +1611,7 @@ jobs:
         run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
 
   computed-style-differential:
-    name: Computed values and the declaration API, against two implementations
+    name: CSS values, declarations and the parser, against two implementations
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
@@ -1674,6 +1689,29 @@ jobs:
         # must be reported unless the moved value is the references' own, and no
         # answer the move did not touch may change its report.
         run: make diff-style-api-mutation
+      - name: The declaration list's own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the element to move is on it once, an escaped
+        # property name reads as the property it names, and a page whose three
+        # answers agree is clean.
+        run: python3 tools/computed/diff_declarations.py --self-test
+      - name: The declaration list, parsed and serialised three ways
+        # 200 pages of `style` attributes — a declaration, two of one property, a
+        # list a parser must recover from, its whitespace and comments, escapes,
+        # custom properties and names no implementation knows — read back as
+        # `cssText`, `length`, the attribute, the declared value and the computed
+        # value: 5,937 graded answers, graded only where jsdom cssstyle and Blink
+        # agree. tests/computed/declaration-ledger.txt holds what this engine
+        # answers differently; it may only fall.
+        run: make diff-declarations
+      - name: The declaration list's perturbed-page control
+        # One element carries another list of the same group on the page the
+        # engine alone reads: every answer whose value moved must be reported
+        # unless the moved list is the one the references give, no answer outside
+        # that element may change its report, and a question the two references
+        # disagree about owes no report at all.
+        run: make diff-declarations-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

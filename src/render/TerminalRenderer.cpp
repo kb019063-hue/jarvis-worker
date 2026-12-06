@@ -192,38 +192,45 @@ struct OutlineSides { bool top, right, bottom, left; };
 // `dotted` is a middle dot, not the box-drawing quadruple dash: the bitmap
 // backend draws circles for it, and a dash mark made `dotted` look like
 // `dashed` in a terminal.
-// `groove` and `ridge` are one shade block, `░`: a cell has one glyph, so the
-// two tones the bitmap splits a band into cannot both show, and the pair reads
-// as a shaded edge rather than a solid one. `inset` and `outset` are the heavy
-// lines, `━` and `┃`, so the tone difference of the bitmap shows as weight
-// against the light `-` and `|` of `solid`. The two members of each pair
-// stay the same glyph here; the bitmap backend keeps them apart.
-const char* outline_glyph_horizontal(BorderStyle style) {
+// `groove` and `ridge` split the cell the way the bitmap splits the band
+// (Phase 834): the glyph is a half block, its own half painted in the inner
+// tone as the foreground colour and the background colour left showing the
+// outer one, so one cell carries the two tones and the two members of the
+// pair draw opposite ways. Which half is the glyph's depends on the edge:
+// the outer tone must fall on the half that faces out of the box, so a top
+// edge (outside up) paints `▄` -- its lower, inner half in the foreground --
+// and a bottom edge paints `▀`; a left edge paints `▐` and a right one `▌`.
+// `inset` and `outset` keep the heavy lines, `━` and `┃`, tinted per edge in
+// the handler below, where they had been drawn in the edge's own colour.
+const char* outline_glyph_horizontal(BorderStyle style, OutlineSide side) {
     switch (style) {
         case BorderStyle::Double: return "\u2550";   // ═
         case BorderStyle::Dashed: return "\u2504";   // ┄
         case BorderStyle::Dotted: return "\u00b7";   // ·
         case BorderStyle::Groove:
-        case BorderStyle::Ridge: return "\u2591";    // ░
+        case BorderStyle::Ridge:
+            return side == OutlineSide::Top ? "\u2584" /* ▄ */ : "\u2580" /* ▀ */;
         case BorderStyle::Inset:
         case BorderStyle::Outset: return "\u2501";   // ━
         default: return "-";
     }
 }
-const char* outline_glyph_vertical(BorderStyle style) {
+const char* outline_glyph_vertical(BorderStyle style, OutlineSide side) {
     switch (style) {
         case BorderStyle::Double: return "\u2551";   // ║
         case BorderStyle::Dashed: return "\u2506";   // ┆
         case BorderStyle::Dotted: return "\u00b7";   // ·
         case BorderStyle::Groove:
-        case BorderStyle::Ridge: return "\u2591";    // ░
+        case BorderStyle::Ridge:
+            return side == OutlineSide::Left ? "\u2590" /* ▐ */ : "\u258C" /* ▌ */;
         case BorderStyle::Inset:
         case BorderStyle::Outset: return "\u2503";   // ┃
         default: return "|";
     }
 }
-const char* outline_glyph_corner(BorderStyle style, int corner) {
-    // 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
+const char* outline_glyph_corner(BorderStyle style, int corner, OutlineSide side) {
+    // 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right. The horizontal
+    // edge owns the corner, so a two-tone corner takes that edge's glyph.
     if (style == BorderStyle::Double) {
         switch (corner) {
             case 0: return "\u2554";   // ╔
@@ -240,7 +247,9 @@ const char* outline_glyph_corner(BorderStyle style, int corner) {
             default: return "\u251b";  // ┛
         }
     }
-    if (style == BorderStyle::Groove || style == BorderStyle::Ridge) return "\u2591";  // ░
+    if (style == BorderStyle::Groove || style == BorderStyle::Ridge) {
+        return side == OutlineSide::Top ? "\u2584" /* ▄ */ : "\u2580" /* ▀ */;
+    }
     return "+";
 }
 bool outline_edge_gap(BorderStyle style) {
@@ -274,7 +283,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
     // grid. Counting from the absolute column would shift the pattern by a
     // cell whenever the box sits at an odd column, and again on every scroll.
     if (has_top) {
-        const char* glyph = outline_glyph_horizontal(styles.top);
+        const char* glyph = outline_glyph_horizontal(styles.top, OutlineSide::Top);
         const bool skip = gap(OutlineSide::Top);
         for (int c = o.visible.first_col; c <= o.visible.last_col; ++c) {
             if (skip && ((c - o.visible.first_col) % 2) != 0) continue;
@@ -282,7 +291,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         }
     }
     if (has_bottom) {
-        const char* glyph = outline_glyph_horizontal(styles.bottom);
+        const char* glyph = outline_glyph_horizontal(styles.bottom, OutlineSide::Bottom);
         const bool skip = gap(OutlineSide::Bottom);
         for (int c = o.visible.first_col; c <= o.visible.last_col; ++c) {
             if (skip && ((c - o.visible.first_col) % 2) != 0) continue;
@@ -290,7 +299,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         }
     }
     if (has_left) {
-        const char* glyph = outline_glyph_vertical(styles.left);
+        const char* glyph = outline_glyph_vertical(styles.left, OutlineSide::Left);
         const bool skip = gap(OutlineSide::Left);
         for (int r = o.visible.first_row; r <= o.visible.last_row; ++r) {
             if (skip && ((r - o.visible.first_row) % 2) != 0) continue;
@@ -298,7 +307,7 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         }
     }
     if (has_right) {
-        const char* glyph = outline_glyph_vertical(styles.right);
+        const char* glyph = outline_glyph_vertical(styles.right, OutlineSide::Right);
         const bool skip = gap(OutlineSide::Right);
         for (int r = o.visible.first_row; r <= o.visible.last_row; ++r) {
             if (skip && ((r - o.visible.first_row) % 2) != 0) continue;
@@ -306,10 +315,10 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
         }
     }
     // At a visible intersection the horizontal edge owns the corner color.
-    if (has_top && has_left) paint(static_cast<int>(o.left), static_cast<int>(o.top), outline_glyph_corner(styles.top, 0), OutlineSide::Top);
-    if (has_top && has_right) paint(static_cast<int>(o.right), static_cast<int>(o.top), outline_glyph_corner(styles.top, 1), OutlineSide::Top);
-    if (has_bottom && has_left) paint(static_cast<int>(o.left), static_cast<int>(o.bottom), outline_glyph_corner(styles.bottom, 2), OutlineSide::Bottom);
-    if (has_bottom && has_right) paint(static_cast<int>(o.right), static_cast<int>(o.bottom), outline_glyph_corner(styles.bottom, 3), OutlineSide::Bottom);
+    if (has_top && has_left) paint(static_cast<int>(o.left), static_cast<int>(o.top), outline_glyph_corner(styles.top, 0, OutlineSide::Top), OutlineSide::Top);
+    if (has_top && has_right) paint(static_cast<int>(o.right), static_cast<int>(o.top), outline_glyph_corner(styles.top, 1, OutlineSide::Top), OutlineSide::Top);
+    if (has_bottom && has_left) paint(static_cast<int>(o.left), static_cast<int>(o.bottom), outline_glyph_corner(styles.bottom, 2, OutlineSide::Bottom), OutlineSide::Bottom);
+    if (has_bottom && has_right) paint(static_cast<int>(o.right), static_cast<int>(o.bottom), outline_glyph_corner(styles.bottom, 3, OutlineSide::Bottom), OutlineSide::Bottom);
 }
 } // namespace
 
@@ -460,6 +469,26 @@ void TerminalRenderer::execute_command(const PaintCommand& cmd) {
                 if (side == OutlineSide::Right) color = colors.right;
                 else if (side == OutlineSide::Bottom) color = colors.bottom;
                 else if (side == OutlineSide::Left) color = colors.left;
+                const BorderStyle style = side == OutlineSide::Right   ? arg.styles.right
+                                        : side == OutlineSide::Bottom  ? arg.styles.bottom
+                                        : side == OutlineSide::Left    ? arg.styles.left
+                                                                       : arg.styles.top;
+                // The tones the bitmap derives (Phase 512): halfway towards
+                // black for the dark side, halfway towards white for the
+                // light one, `dark_side` true for the top and left edges --
+                // the sides `inset` makes dark. `groove`/`ridge` split the
+                // band: the outer half of a dark-side edge is dark and its
+                // inner half light (`groove`), `ridge` the exact inverse.
+                const bool dark_side = side == OutlineSide::Top || side == OutlineSide::Left;
+                const auto darken = [](Color base) {
+                    return Color{static_cast<uint8_t>(base.r * 0.5f), static_cast<uint8_t>(base.g * 0.5f),
+                                 static_cast<uint8_t>(base.b * 0.5f), base.a};
+                };
+                const auto lighten = [](Color base) {
+                    return Color{static_cast<uint8_t>(base.r + (255 - base.r) * 0.5f),
+                                 static_cast<uint8_t>(base.g + (255 - base.g) * 0.5f),
+                                 static_cast<uint8_t>(base.b + (255 - base.b) * 0.5f), base.a};
+                };
                 auto& cell = m_grid[static_cast<size_t>(r) * m_cols + c];
                 // The glyphs this renderer writes are single-column, so the
                 // outline needs no width table.
@@ -468,7 +497,28 @@ void TerminalRenderer::execute_command(const PaintCommand& cmd) {
                 decode_cluster_codepoint(glyph, 0, cp);
                 cell.codepoint = cp != 0 ? cp : static_cast<unsigned char>('+');
                 cell.width = 1;
-                cell.fg = over_opaque(color, cell.bg);
+                if (style == BorderStyle::Groove || style == BorderStyle::Ridge) {
+                    // One cell carries both tones: the half block paints its
+                    // own half in the inner tone as the foreground, and the
+                    // background colour is left showing the outer half. The
+                    // glyph was chosen by edge above, so the outer tone falls
+                    // on the half that faces out of the box. The foreground
+                    // is composited over the background it sits on, as the
+                    // bitmap composites the inner half over the outer one.
+                    const bool outer_dark = (style == BorderStyle::Groove) == dark_side;
+                    const Color outer = outer_dark ? darken(color) : lighten(color);
+                    const Color inner = outer_dark ? lighten(color) : darken(color);
+                    cell.bg = over_opaque(outer, cell.bg);
+                    cell.fg = over_opaque(inner, cell.bg);
+                } else if (style == BorderStyle::Inset || style == BorderStyle::Outset) {
+                    // The whole edge is tinted, as the bitmap tints it: `inset`
+                    // makes the top and left dark (and bottom/right light),
+                    // `outset` the reverse; the heavy line keeps its weight.
+                    const bool tone_dark = (style == BorderStyle::Inset) == dark_side;
+                    cell.fg = over_opaque(tone_dark ? darken(color) : lighten(color), cell.bg);
+                } else {
+                    cell.fg = over_opaque(color, cell.bg);
+                }
             });
         } else if constexpr (std::is_same_v<T, DrawTextCommand>) {
             if (m_cols <= 0 || m_rows <= 0 || m_cell_w <= 0 || m_cell_h <= 0 ||

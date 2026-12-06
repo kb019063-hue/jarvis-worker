@@ -4,21 +4,19 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-computed-write` writes it from a run,
 # and a person reads what it wrote.
-# 200 cases, 2646 graded answers, 36 excluded, 80 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 2646 graded answers, 36 excluded, 71 disagreements, 0 unanswered, 0 refusals
 #
 case-0001 :: q7-e:text-decoration
 case-0006 :: q3-e:color
 case-0006 :: q3-e:display
 case-0012 :: q3-e:color
 case-0012 :: q3-e:display
-case-0018 :: q5-e:display
 case-0019 :: q5-e:margin-top
 case-0021 :: q7-e:margin-top
 case-0023 :: q1-e:transition-duration
 case-0023 :: q1-e:transition-property
 case-0034 :: q4-e:background-repeat
 case-0034 :: q5-e:background-repeat
-case-0039 :: q5-e:display
 case-0043 :: q1-e:align-items
 case-0043 :: q1-e:justify-items
 case-0046 :: q0-e:transition
@@ -30,19 +28,15 @@ case-0053 :: q3-e:background-repeat
 case-0060 :: q6-e:color
 case-0060 :: q6-e:display
 case-0060 :: q6-e:margin-top
-case-0067 :: q6-e:display
-case-0076 :: q1-e:display
 case-0076 :: q8-e:margin-top
 case-0082 :: q3-e:align-items
 case-0082 :: q3-e:justify-items
 case-0091 :: q1-e:margin-top
-case-0091 :: q2-e:display
 case-0097 :: q4-e:text-decoration
 case-0100 :: q1-e:color
 case-0100 :: q1-e:display
 case-0100 :: q1-e:margin-top
 case-0100 :: q6-e:text-decoration
-case-0103 :: q0-e:display
 case-0107 :: q4-e:background-repeat
 case-0110 :: q1-e:transition-duration
 case-0110 :: q1-e:transition-property
@@ -79,9 +73,6 @@ case-0163 :: q3-e:transition-property
 case-0165 :: q4-e:margin-top
 case-0168 :: q2-e:margin-top
 case-0173 :: q5-e:text-decoration
-case-0181 :: q5-e:display
-case-0183 :: q3-e:display
-case-0187 :: q2-e:display
 case-0191 :: q0-e:background-repeat
 case-0195 :: q1-e:text-decoration
 case-0199 :: q2-e:color

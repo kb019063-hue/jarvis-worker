@@ -9,6 +9,6 @@ engine put the resolved color and initial `solid` into both shorthands.
 
 Phase 838 follows the winning color declaration through inheritance, omits
 the semantic initial parts and preserves noninitial parts, including
-thickness. Seven computed ledger answers and three declaration API length
-answers now agree without new debt; see [phase 838](../phases/838-text-decoration-computed-serialization.md)
+thickness. Seven computed ledger answers, three declaration API length answers and 16
+declaration-list length answers now agree without new debt; see [phase 838](../phases/838-text-decoration-computed-serialization.md)
 for commands, coverage, and limits.

@@ -38,11 +38,16 @@ complete cascade rollback and is not changed here.
   reset, line order, thickness, and the original combinations.
 * `make diff-computed` grades 2,646 answers in 200 cases, with 36 excluded;
   disagreements went from 83 to 76, exactly the seven shorthand entries, with
-  zero unanswered and refusals. `make diff-computed-mutation` detected every
+  zero unanswered and refusals. After merging Phase 848 from main, the same
+  seven removals take its 74 disagreements to 67. `make diff-computed-mutation` detected every
   changed answer in 173 perturbed cases.
 * `make diff-style-api` grades 4,340 answers, 73 excluded; disagreements went
   from 69 to 66, exactly three stale length entries, with no regressions.
   `make diff-style-api-mutation` detected every changed answer in 200 cases.
+* The declaration-list lane added on main in Phase 847 has 5,937 graded
+  answers, 188 excluded. The merge reported exactly 16 stale length entries,
+  all for `text-decoration: underline dotted red`; its ledger went from 498
+  to 482, with no new disagreement, unanswered answer or refusal.
 * An outside-corpus comparison via `tools/conformance/compare_with_jsdom.py`
   gave 6/6 matching lines across stylesheet overrides, initial values, explicit
   color, thickness and inherited currentcolor. Chromium and jsdom were also

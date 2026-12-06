@@ -207,8 +207,8 @@ positives become contextual. Independently versioned Node/fontTools/HarfBuzz
 specify **303** contracts. Pristine CLI **168/303 → 303/303**, native baseline
 check **4239** at U+0E80; repaired **11000 normal + 11000 canonical
 ASan/UBSan checks**, no report, pass. Full **829-suite** regressions, strict
-**119-page** RGBA comparison and fuzzing pass. General ScriptExtensions and wider fallback/shaping remain
-open. See [phase](../phases/833-lao-script-identity.md) and
+**119-page** RGBA comparison, eighteen earlier font CLI checks and fuzzing
+pass. General ScriptExtensions and wider fallback/shaping remain open. See [phase](../phases/833-lao-script-identity.md) and
 [finding](../findings/833-lao-block-holes-selected-lao-features.md).
 
 **Still open:** platform font discovery beyond the current directories/cap.

@@ -14,8 +14,9 @@ shaping rows and configured unmodified CLI known-ink checks are used.
 Pristine CLI **168/303 → 303/303**, native baseline check **4239** at
 U+0E80; repaired **11000 normal + 11000 canonical ASan/UBSan checks**,
 no report, pass on `6c8b5b4a1`. Full **829-suite** regressions, strict
-**119-page** RGBA comparison and fuzzing pass. Earlier font CLI controls
-and isolated costs are pending.
+**119-page** RGBA comparison, all eighteen earlier font CLI checks and
+fuzzing pass. Isolated main/copy/current costs are recorded without a
+speedup or memory-saving claim.
 
 Reproduction and measurements: [Phase 833](../phases/833-lao-script-identity.md).
 General ScriptExtensions, wider matching, shaping completeness, reference

@@ -1934,6 +1934,15 @@ void install_object_builtins(JsIntrinsics& realm) {
     js_define_method(object_ctor, "freeze", 1, [&](Args args) {
         const JsValue& object = js_arg(args, 0);
         refuse_frozen_exotic(object);
+        // Phase 852: a typed array with elements cannot be frozen: SetIntegrityLevel
+        // makes each index non-writable, and a typed array refuses that. A
+        // zero-length, detached or out-of-bounds one has no index to refuse. The
+        // object is made non-extensible first, as SetIntegrityLevel does, so a
+        // refused freeze leaves it non-extensible (Node v22.22.3 measured).
+        if (typed_array_has_elements(object)) {
+            if (JsObject* cell = object.property_cell(object.is_function())) cell->extensible = false;
+            js_throw_type_error("Cannot freeze array buffer views with elements");
+        }
         if (JsObject* cell = object.property_cell(object.is_function())) {
             cell->frozen = true;
             cell->sealed = true;

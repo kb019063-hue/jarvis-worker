@@ -784,11 +784,7 @@ int TerminalRenderer::place_cluster(int col, int row, const std::string& cluster
 }
 
 void TerminalRenderer::render(const DisplayList& display_list, std::ostream& os) {
-    m_opacity_skip_stack.clear();
-    m_skip_depth = 0;
-    for (const auto& cmd : display_list.commands()) {
-        execute_command(cmd);
-    }
+    execute(display_list);
 
     // Render ANSI grid
     for (int r = 0; r < m_rows; ++r) {
@@ -813,13 +809,15 @@ void TerminalRenderer::render(const DisplayList& display_list, std::ostream& os)
     os << "\033[0m" << std::flush;
 }
 
-std::string TerminalRenderer::to_ansi_string(const DisplayList& display_list) {
+void TerminalRenderer::execute(const DisplayList& display_list) {
     m_opacity_skip_stack.clear();
     m_skip_depth = 0;
     for (const auto& cmd : display_list.commands()) {
         execute_command(cmd);
     }
+}
 
+std::string TerminalRenderer::to_ansi_string() {
     std::ostringstream ss;
     for (int r = 0; r < m_rows; ++r) {
         for (int c = 0; c < m_cols; ++c) {
@@ -835,6 +833,11 @@ std::string TerminalRenderer::to_ansi_string(const DisplayList& display_list) {
     }
     ss << "\033[0m";
     return ss.str();
+}
+
+std::string TerminalRenderer::to_ansi_string(const DisplayList& display_list) {
+    execute(display_list);
+    return to_ansi_string();
 }
 
 } // namespace litebird

@@ -511,6 +511,11 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `python3 tools/ci/run_report.py N --times` for several runs before you
   change anything.
 
+- **A test with a date written into it fails for everybody on the day the
+  clock passes it**: give the tool its "now" from the test.
+  `bash tools/ci/clock_test.sh` runs the tools' tests 400 days ahead, and so
+  does CI.
+
 **The turn, and what a merge does to it** (`docs/rules/gone-wrong-turn.md`)
 
 - **An agent works while its turn lasts, and not in between**: nothing wakes

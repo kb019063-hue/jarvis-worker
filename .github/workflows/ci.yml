@@ -442,6 +442,21 @@ jobs:
           sh tools/ci/enough_memory.sh --self-test
           python3 tools/ci/one_suite.py --self-test
           python3 tools/ci/annotate_failure.py --self-test
+          python3 tools/watch/carry_ledger.py --self-test
+      - name: The same tests of the tools, 400 days from now
+        # A test with a date written into it passes until the clock has gone
+        # far enough, and then fails in every run at once: on 6 December
+        # 2026, from 03:04 UTC, tools/watch/takeup_test.sh did (its board was
+        # dated 4 December, and the tool reads the board "since two days
+        # ago"), this job failed with it on every head commit, and nothing
+        # could be merged for 33 minutes. clock_test.sh runs every tool's own
+        # test that this file runs and that needs no build, with the clock
+        # moved by 400 days and 13 hours (libfaketime, built by pip). Where
+        # the library cannot be had it says so in a notice and passes: a
+        # download that failed is not a test that failed.
+        run: |
+          bash tools/ci/clock_test.sh --self-test
+          bash tools/ci/clock_test.sh
       - name: The documents keep their shape and stay under their budgets
         # ARCHITECTURE.md is 84% phase write-ups and AUDIT.md is 53 resolved
         # findings of 61. Both are frozen as append targets; new write-ups go

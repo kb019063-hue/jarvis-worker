@@ -10,8 +10,6 @@
 
 **Phase 812** ([phase](docs/phases/812-authored-button-border-styles.md), [finding](docs/findings/812-authored-button-border-styles.md)) keeps authored non-solid button borders out of the default native-theme shortcut. This does not fix H3 default-button pixel parity.
 
-**Text-only diagnostic** ([finding 517](docs/findings/517-chromium-native-control-pixels.md)) isolates label-like text from native button chrome and compares exact RGBA pixels against pinned Chromium. It finds a mismatch on matching block boxes but does not determine the cause or fix H3.
-
 **Still open:** strict full-RGBA H3 parity; the backdrop is a flat colour over the viewport (no image, border, shadow or filter is painted, and only the document's modal dialog has one)
 
 ## Files

@@ -844,3 +844,28 @@ runs, not CSS matching decisions; the host invokes unmodified `src/main.cpp`.
 Existing Lao preprocessing and mark handling are retained, not generalized.
 General ScriptExtensions, wider shaping/matching and discovery/loading
 remain open. See [Phase 833](../../docs/phases/833-lao-script-identity.md).
+
+## Exact Thaana script identity (Phase 854, finding 854)
+
+`tests/font/854-make-thaana-script-fixtures.py` exhausts Unicode 17
+Script=Thaana with independently versioned Node/fontTools inventories:
+**50** positives, one range and **14** unassigned block holes. HarfBuzz
+shapes **134** explicit font/script contracts in RTL for Thaana, LTR for
+other scripts. Every positive, negative in four contexts and named/installed
+matching control has exact glyph/advance/offset/font/UTF-8 rows.
+
+```sh
+PYTHONPATH=build/854-python-deps python3 tests/font/854-make-thaana-script-fixtures.py
+make suite SUITE=tests/suites/854-thaana-script-itemization.cpp
+python3 tests/font/854-build-cli-fixture.py
+python3 tests/font/854-check-thaana-script-render.py
+```
+
+The native shaping API's visual-RTL output and CSS paragraph bidi are not
+conflated: two independent bidi engines (python-bidi 0.6.7 Python/Rust)
+verify CLI visual cluster order before predicted solid ink is compared.
+No engine shaping/bidi output supplies the expectation. The host invokes
+unmodified `src/main.cpp`; HarfBuzz supplies explicit runs, not CSS matching
+decisions. General ScriptExtensions, wider matching/shaping, general bidi
+coverage and reference-browser parity remain open. See
+[Phase 854](../../docs/phases/854-thaana-script-identity.md).

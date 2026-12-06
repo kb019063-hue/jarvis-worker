@@ -335,11 +335,36 @@ bool normalize_color(const std::string& text, std::string& out) {
     return false;
 }
 
+std::vector<std::string> split_components(const std::string& value);
+
 bool one_of(const std::string& value, std::initializer_list<const char*> options) {
     for (const char* option : options) {
         if (value == option) return true;
     }
     return false;
+}
+
+bool normalize_text_decoration_line(const std::string& text, std::string& out) {
+    const std::vector<std::string> components = split_components(ascii_lower(trim(text)));
+    if (components.empty()) return false;
+    if (components.size() == 1 && components.front() == "none") {
+        out = "none";
+        return true;
+    }
+
+    std::vector<std::string> seen;
+    out.clear();
+    for (const std::string& component : components) {
+        if (!one_of(component, {"underline", "overline", "line-through", "blink", "spelling-error",
+                                "grammar-error"}) ||
+            std::find(seen.begin(), seen.end(), component) != seen.end()) {
+            return false;
+        }
+        if (!out.empty()) out += ' ';
+        out += component;
+        seen.push_back(component);
+    }
+    return true;
 }
 
 bool is_border_style(const std::string& lower) {
@@ -355,7 +380,7 @@ bool normalize_border_width(const std::string& text, std::string& out) {
     return normalize_length(text, out) && out.back() != '%' && !is_negative_length(out);
 }
 
-enum class ValueKind { Any, Length, LengthOrAuto, LengthOrNone, Color, BorderWidth, BorderStyle, Keyword, Number, Integer, FontSize, LineHeight };
+enum class ValueKind { Any, Length, LengthOrAuto, LengthOrNone, Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight };
 
 struct PropertyRule {
     ValueKind kind;
@@ -367,13 +392,21 @@ struct PropertyRule {
 const std::unordered_map<std::string, PropertyRule>& property_rules() {
     static const std::unordered_map<std::string, PropertyRule> s_rules = [] {
         std::unordered_map<std::string, PropertyRule> rules;
-        for (const char* name : {"width", "height", "top", "right", "bottom", "left", "margin-top", "margin-right",
-                                 "margin-bottom", "margin-left", "flex-basis"}) {
-            rules[name] = {ValueKind::LengthOrAuto, {"auto", "min-content", "max-content", "fit-content", "content"}};
+        for (const char* name : {"width", "height"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto", "min-content", "max-content", "fit-content"}};
         }
+        // Offsets and margins take <length-percentage> or `auto`, not the
+        // intrinsic-size keywords accepted by width, height and flex-basis.
+        for (const char* name : {"top", "right", "bottom", "left", "margin-top", "margin-right",
+                                 "margin-bottom", "margin-left"}) {
+            rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
+        }
+        // `content` is the special flex-basis keyword, not a width or height
+        // keyword (CSS Sizing 3 §2 and CSS Flexible Box 1 §7.1).
+        rules["flex-basis"] = {ValueKind::LengthOrAuto,
+                               {"auto", "min-content", "max-content", "fit-content", "content"}};
         // Logical margin longhands take the same length-percentage or `auto`
-        // grammar as the physical margins; unlike width and flex-basis, they
-        // do not take intrinsic-size keywords.
+        // grammar as physical margins; neither takes intrinsic-size keywords.
         for (const char* name : {"margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end"}) {
             rules[name] = {ValueKind::LengthOrAuto, {"auto"}};
         }
@@ -419,6 +452,7 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
                                  "text-decoration-color"}) {
             rules[name] = {ValueKind::Color, {}};
         }
+        rules["text-decoration-line"] = {ValueKind::DecorationLine, {}};
         // A column rule's width takes the same three keywords and the same
         // lengths as the other two (Phase 790): jsdom 31 and Chromium 158 both
         // refuse a negative length and a percentage for it, as they do for an
@@ -701,9 +735,6 @@ std::vector<std::string> split_top_level_commas(const std::string& value) {
     parts.push_back(trim(current));
     return parts;
 }
-
-// Defined further down with the shorthand machinery it serves.
-std::vector<std::string> split_components(const std::string& value);
 
 // A number, or a percentage. A calc()/var() is taken on trust.
 bool is_number_or_percentage(const std::string& text) {
@@ -1251,6 +1282,8 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             if (!is_border_style(lower)) return false;
             out = lower;
             return true;
+        case ValueKind::DecorationLine:
+            return normalize_text_decoration_line(value, out);
         case ValueKind::Keyword:
             return false;
         case ValueKind::Number: {
@@ -3785,6 +3818,13 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
             if (shrink.empty()) shrink = "1";
             if (basis.empty()) basis = "0%";
         }
+        // Parsing the shorthand identifies a candidate basis; the longhand's
+        // grammar still decides whether that token is accepted. Without this,
+        // an arbitrary final identifier (such as `display`) was stored as a
+        // flex-basis and made the invalid shorthand look valid.
+        std::string normalized_basis;
+        if (!normalize_value("flex-basis", basis, normalized_basis, true)) return false;
+        basis = std::move(normalized_basis);
         out.emplace_back("flex-grow", grow);
         out.emplace_back("flex-shrink", shrink);
         out.emplace_back("flex-basis", basis);

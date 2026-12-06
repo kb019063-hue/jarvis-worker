@@ -1215,6 +1215,12 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
     std::optional<ComputedStyle> html_style;
     if (root_node && root_node->is_document()) {
         document = std::static_pointer_cast<Document>(root_node);
+        // The document's viewport is what this layout was built against
+        // (Phase 832): background-attachment: fixed positions against it, and
+        // the display list reads it from the document. The shell has usually
+        // set the same values already; setting them here makes the subtree
+        // and suite paths carry them too.
+        document->set_viewport_size(viewport_width, viewport_height);
         auto element = document->document_element();
         if (element && !element->is_foreign() && element->tag_name() == "html") {
             html = element;

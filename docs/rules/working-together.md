@@ -289,7 +289,12 @@ within the hour, and the first lot was started again four times.
        is worse cannot wait for a row: a page that does not finish (#820,
        6 December: a nest of fourteen `div`s under one `@container` rule
        was not laid out in twenty seconds, where `main` takes 0.01 s), a
-       crash, another pull request's suite that fails with it;
+       crash, another pull request's suite that fails with it.
+     The first was #845 that day, #820's work again and fast now: the
+     rules of `@container` are applied, and a `not` or a container's name
+     in front of the condition is dropped, so that a rule applies in two
+     cases where `main`, which applied none, was right
+     (`docs/tasks/861-a-not-or-a-name-in-a-container-query-is-dropped.md`);
    - **a pull request that went back for a conflict in documents comes
      back with its run still going**, and is taken so (the next point).
      Its new head is `main` merged into the head that was green, pushed

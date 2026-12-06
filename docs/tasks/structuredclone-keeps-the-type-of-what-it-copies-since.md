@@ -6,7 +6,7 @@
 
 **Phase 635** ([notes](../phases/635-message-clone-array-holes.md), [finding](../findings/635-message-clone-array-holes.md)) preserves sparse array length, holes and own enumerable keys in the cross-agent message packet; the separate same-agent array defect is [tracked here](635-structured-clone-arrays-lose-length-and-properties.md).
 
-**Still open:** the message wording is the engine's, and a failed `structuredClone` still detaches its transfer sources before the value is read (Node keeps them attached — finding 640). The message path's own transfer list is Phase 640's
+**Still open:** a `MessagePort` in the transfer list — Node v22.22.3 accepts it (the endpoint moves to the returned clone, the far end follows it, the stale object answers nothing) where this engine still answers `Found invalid value in transferList.` — and the option-conversion TypeErrors, which Node words `Failed to execute 'structuredClone': Options cannot be converted to a dictionary`, `Failed to execute 'structuredClone': transfer in Options can not be converted to sequence.` and `Value is not an object`. (The detach-on-failure and the refusal-wording clauses this row used to name were closed by Phase 670; the message path's own transfer list is Phase 640's)
 
 ## Files
 

@@ -645,7 +645,7 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| **A value the property's grammar does not take is stored** ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
+| ~~**A value the property's grammar does not take is stored**~~ ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
 | | | | |
 | **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
 | | | | |

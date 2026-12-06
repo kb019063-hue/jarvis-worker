@@ -478,7 +478,19 @@ within the hour, and the first lot was started again four times.
    brought waited for the first message of a worker that sends four, and
    on a slow machine read the answer off the first. The line said "`main`
    is broken" for eight hours, GitHub allowed no rerun, and an agent's new
-   branch waited until the person said "watch".) A merge that should
+   branch waited until the person said "watch".) The line looks at the
+   runs since as well: a test that fails sometimes passes in some of
+   them. When runs on two other commits have failed in that job and none
+   has passed it, the line says that something outside the tree has
+   changed, a date that a test has passed, a download, a runner, and
+   that nothing can be merged: say it first in your reply. (On 6
+   December, an hour after the tool had learnt to say "not broken", a
+   test of the landing session's own failed in every run from 03:04 UTC
+   on: its board was dated 4 December and the tool it tests reads "since
+   two days ago". `main`'s own run on the merge of #829 was the first to
+   fail, the tree had passed seventeen minutes before, and "not broken,
+   go on" would have been the tool's answer. #831 mended the test at
+   03:37.) A merge that should
    not have happened is (#449 on 25 November, merged with no CI run: 7 of
    18 jobs failed on `main`, and with them the run of #450, which had
    changed none of it). Then:

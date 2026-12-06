@@ -59,5 +59,12 @@ and its comment says where the tones went.
 ## Checks
 
 ```
-make test    787 suites
+make test    829 suites (828 on main, and this one new)
 ```
+
+`make conformance` 1,973/1,973, `make js-conformance` 1,154/1,158, `make
+dom-conformance` 678/678, `make url-conformance` 1,188/1,188, `make
+xml-conformance` 1,718/1,718, `make wpt` 9,570/9,824 with the same 254
+listed failures as `main`, `make diff-trees` 1,500/1,500, `make diff-xml`
+3,000/3,000 — none moved: the change paints no page this corpus measures.
+`make fuzz` needs the sanitizer build and is CI's.

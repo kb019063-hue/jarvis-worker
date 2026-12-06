@@ -49,6 +49,15 @@ public:
 
     void render(const DisplayList& display_list, std::ostream& os = std::cout);
     std::string to_ansi_string(const DisplayList& display_list);
+    /// Runs the display list's commands into the grid without serializing,
+    /// resetting the opacity walk first -- the first half of what
+    /// `to_ansi_string(display_list)` does, so marks that belong on top of
+    /// the page's ink (the focus ring) can be painted between the two
+    /// halves instead of under it (Phase 866).
+    void execute(const DisplayList& display_list);
+    /// Serializes the grid as it stands -- the second half, with no commands
+    /// of its own.
+    std::string to_ansi_string();
 
     /// The terminal width of one grapheme cluster, in columns (0, 1 or 2).
     /// A paired regional-indicator flag is two columns even though either

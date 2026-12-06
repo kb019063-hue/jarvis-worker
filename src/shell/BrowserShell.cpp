@@ -1186,12 +1186,15 @@ std::string BrowserShell::render_terminal_frame(bool devtools) {
     TerminalRenderer renderer(m_term_cols, content_rows, 10.0f, 20.0f);
     renderer.set_scroll(m_scroll_x, m_scroll_y);
 
-    // If an element is focused, draw active highlight ring
+    // The page's commands paint first; the focus ring goes on top of the
+    // ink it rings. Painted before the content, any text or background on
+    // the focused element overwrote the ring's marks, and the ring showed
+    // only where the element had none (Phase 866).
+    renderer.execute(m_display_list);
     if (m_focused_index >= 0 && m_focused_index < static_cast<int>(m_interactive_elements.size())) {
         renderer.draw_focus_ring(m_interactive_elements[m_focused_index].bounds, Color(245, 158, 11)); // Amber
     }
-
-    out << renderer.to_ansi_string(m_display_list);
+    out << renderer.to_ansi_string();
 
     // 3. Status Bar
     int scroll_pct = (m_content_height > 0.0f) ?

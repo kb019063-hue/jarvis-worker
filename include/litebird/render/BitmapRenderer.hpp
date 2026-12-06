@@ -70,6 +70,15 @@ private:
         bool skipped{false};
     };
 
+    /// A `background-clip: text` group (Phase 849): the commands until the
+    /// matching pop rasterize into `saved_pixels`' place, which is composited
+    /// through the glyph coverage of `runs`.
+    struct TextClipLayer {
+        std::vector<DrawTextCommand> runs;
+        std::vector<Color> saved_pixels;
+        bool skipped{false};
+    };
+
     int m_width;
     int m_height;
     std::vector<Color> m_pixels;
@@ -77,6 +86,7 @@ private:
     std::vector<ClipRegion> m_clip_stack;
     RingMask m_ring_mask;
     std::vector<OpacityLayer> m_opacity_stack;
+    std::vector<TextClipLayer> m_textclip_stack;
     int m_skip_depth{0};
 };
 

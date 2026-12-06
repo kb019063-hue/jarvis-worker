@@ -3247,7 +3247,10 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 // The shorthand resets background-clip to its initial value unless a
                 // box keyword is given (CSS Backgrounds 3 §3.11).
                 // One box keyword sets both the origin and the clip; two set the origin, then the clip.
-                if (lower == "border-box" || lower == "padding-box" || lower == "content-box") {
+                // `text` (CSS Backgrounds 4 §2.2) is a clip value only: it never
+                // sets the origin, so the origin skips it when it is first.
+                if (lower == "border-box" || lower == "padding-box" || lower == "content-box" ||
+                    lower == "text") {
                     found_boxes.push_back(lower);
                     continue;
                 }
@@ -3326,7 +3329,13 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         if (any_attachment) emit_layer_list("background-attachment", found_attachments, "scroll");
         if (!found_boxes.empty()) {
             found_clip = found_boxes.back();
-            out.emplace_back("background-origin", found_boxes.front());
+            // `text` clips but does not originate: the origin is the first
+            // box keyword that is a real origin value.
+            std::string origin;
+            for (const std::string& box : found_boxes) {
+                if (box != "text") { origin = box; break; }
+            }
+            out.emplace_back("background-origin", origin.empty() ? "padding-box" : origin);
         } else {
             out.emplace_back("background-origin", "padding-box");
         }

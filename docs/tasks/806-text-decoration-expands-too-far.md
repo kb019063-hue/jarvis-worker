@@ -31,3 +31,13 @@ CSS Text Decoration 3 §2,
 
 `text-decoration: underline dotted red` agrees today, so the fix must keep the answer for
 a shorthand that did set every field.
+
+## Phase 838
+
+The computed shorthand now omits semantic initial components and includes
+noninitial thickness; the seven computed-ledger disagreements are gone. See
+[phase 838](../phases/838-text-decoration-computed-serialization.md) and
+[finding 838](../findings/838-text-decoration-initial-values.md) for measured
+cases, inheritance, and remaining limits. The claim that a longhand reads
+`solid` only when set above was not right: it reads its initial `solid` even
+when it was not set.

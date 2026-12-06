@@ -1473,7 +1473,7 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"flex-flow", {"flex-direction", "flex-wrap"}},
         {"font", {"font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"}},
         {"list-style", {"list-style-position", "list-style-image", "list-style-type"}},
-        {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color"}},
+        {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"}},
         {"outline", {"outline-width", "outline-style", "outline-color"}},
         {"transition",
          {"transition-property", "transition-duration", "transition-timing-function", "transition-delay"}},
@@ -1493,6 +1493,23 @@ const InlineShorthandDef* find_inline_shorthand(const std::string& name) {
 
 bool inline_covers(const InlineShorthandDef& def, const std::string& prop) {
     return std::find(def.longhands.begin(), def.longhands.end(), prop) != def.longhands.end();
+}
+
+// CSS Text Decoration serializes the line keywords in grammar order.
+std::string canonical_decoration_lines(const std::string& lines) {
+    if (lines.empty() || lines == "none") return "none";
+    const auto words = split_components(lines);
+    for (const auto& word : words) {
+        if (word != "underline" && word != "overline" && word != "line-through" && word != "blink")
+            return lines; // Do not discard a line keyword this parser does not yet understand.
+    }
+    std::string result;
+    for (const char* word : {"underline", "overline", "line-through", "blink"}) {
+        if (std::find(words.begin(), words.end(), word) == words.end()) continue;
+        if (!result.empty()) result += ' ';
+        result += word;
+    }
+    return result.empty() ? "none" : result;
 }
 
 bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& text,
@@ -1623,19 +1640,24 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
     }
 
     if (name == "text-decoration") {
-        std::string line, style = "solid", color = "currentcolor";
-        bool seen_style = false, seen_color = false;
+        std::string line, style = "solid", color = "currentcolor", thickness = "auto";
+        bool seen_style = false, seen_color = false, seen_thickness = false;
         for (const auto& part : parts) {
             const std::string pl = ascii_lower(part);
             std::string normalized;
             if (pl == "none" || pl == "underline" || pl == "overline" || pl == "line-through" || pl == "blink") {
-                if (pl == "none" && !line.empty()) return false;
-                if (line == "none") return false;
+                if ((pl == "none" && !line.empty()) || line == "none") return false;
+                const auto words = split_components(line);
+                if (std::find(words.begin(), words.end(), pl) != words.end()) return false;
                 if (!line.empty()) line += ' ';
                 line += pl;
             } else if (!seen_style && (pl == "solid" || pl == "double" || pl == "dotted" || pl == "dashed" || pl == "wavy")) {
                 style = pl;
                 seen_style = true;
+            } else if (!seen_thickness && (pl == "auto" || pl == "from-font" ||
+                       (normalize_length(part, normalized) && !is_negative_length(normalized) && !normalized.ends_with("fr")))) {
+                thickness = (pl == "auto" || pl == "from-font") ? pl : normalized;
+                seen_thickness = true;
             } else if (!seen_color && normalize_color(part, normalized)) {
                 color = normalized;
                 seen_color = true;
@@ -1643,9 +1665,10 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
                 return false;
             }
         }
-        out.emplace_back("text-decoration-line", line.empty() ? "none" : line);
+        out.emplace_back("text-decoration-line", canonical_decoration_lines(line));
         out.emplace_back("text-decoration-style", style);
         out.emplace_back("text-decoration-color", color);
+        out.emplace_back("text-decoration-thickness", thickness);
         return true;
     }
 
@@ -1993,10 +2016,11 @@ public:
             return out;
         }
         if (name == "text-decoration") {
-            if (values[0] == "none" && values[1] == "solid" && values[2] == "currentcolor") return "none";
-            return join_parts({values[0] == "none" ? std::string() : values[0],
+            const std::string result = join_parts({values[0] == "none" ? std::string() : values[0],
+                               values[3] == "auto" ? std::string() : values[3],
                                values[1] == "solid" ? std::string() : values[1],
                                values[2] == "currentcolor" ? std::string() : values[2]});
+            return result.empty() ? "none" : result;
         }
         if (name == "transition") {
             if (values[0] == "none" && values[1] == "0s" && values[2] == "ease" && values[3] == "0s") return "none";
@@ -3533,7 +3557,7 @@ const char* initial_value(const std::string& property) {
         {"stroke", "none"}, {"stroke-opacity", "1"}, {"stroke-width", "1px"},
         {"tab-size", "8"}, {"table-layout", "auto"}, {"text-align", "start"},
         {"text-decoration-color", "currentcolor"}, {"text-decoration-line", "none"},
-        {"text-decoration-style", "solid"}, {"text-indent", "0px"}, {"text-overflow", "clip"},
+        {"text-decoration-style", "solid"}, {"text-decoration-thickness", "auto"}, {"text-indent", "0px"}, {"text-overflow", "clip"},
         {"text-rendering", "auto"}, {"text-shadow", "none"}, {"text-transform", "none"}, {"top", "auto"},
         {"touch-action", "auto"}, {"transform", "none"}, {"transform-style", "flat"}, {"transition-delay", "0s"},
         {"transition-duration", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
@@ -3627,7 +3651,7 @@ const std::vector<std::string>* parts_of(const std::string& name) {
         {"flex-flow", {"flex-direction", "flex-wrap"}},
         {"font", {"font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"}},
         {"list-style", {"list-style-position", "list-style-image", "list-style-type"}},
-        {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color"}},
+        {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"}},
         {"outline", {"outline-color", "outline-style", "outline-width"}},
     };
     auto found = s_parts.find(name);
@@ -3805,7 +3829,14 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         out.emplace_back("list-style-image", image.empty() ? "none" : image);
         return true;
     }
-    if (name == "text-decoration" || name == "outline") {
+    if (name == "text-decoration") {
+        const InlineShorthandDef* def = find_inline_shorthand(name);
+        std::vector<std::pair<std::string, std::string>> expanded;
+        if (!def || !expand_inline_shorthand(*def, value, expanded)) return false;
+        out = std::move(expanded);
+        return true;
+    }
+    if (name == "outline") {
         const bool outline = name == "outline";
         std::string line, style = outline ? "none" : "solid", color = "currentcolor", width = "medium";
         for (const auto& part : parts) {
@@ -5196,6 +5227,10 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         from = &element;
         from_block = &block;
     }
+    // Inherited currentcolor remains the keyword, not the parent's resolved
+    // color; it resolves against the subject's color when read back.
+    if (name == "text-decoration-color" && ascii_lower(trim(value)) == "currentcolor")
+        return computed_value(realm, element, block, "color", depth + 1);
     return resolved(realm, element, *from, *from_block, name, value, depth);
 }
 
@@ -5255,6 +5290,34 @@ bool used_content_size(const Element& element, const Block& block, bool horizont
     return out >= 0.0f;
 }
 
+// The computed color value alone cannot tell an explicit color from the
+// currentcolor keyword: both can resolve to the same rgb() value. Follow
+// explicit inheritance to preserve that distinction for the shorthand.
+bool decoration_color_is_currentcolor(Realm& realm, const Element& element, const Block& block) {
+    const Element* at = &element;
+    const Block* current = &block;
+    Block above;
+    std::shared_ptr<Node> keep;
+    const Node* root = tree_root_of(element);
+    while (true) {
+        std::string value;
+        const Found found = declared_in(*current, "text-decoration-color", value);
+        if (found == Found::No) return true;
+        if (found == Found::Unknown) return false;
+        const std::string lower = ascii_lower(trim(value));
+        if (lower == "currentcolor" || lower == "initial" || lower == "unset" ||
+            lower == "revert" || lower == "revert-layer") return true;
+        if (lower != "inherit") return false;
+        if (current->orphan) return true;
+        std::shared_ptr<Node> next;
+        at = parent_element_of(*at, next);
+        if (!at) return true;
+        keep = next;
+        compute_block(realm, *at, above, root);
+        current = &above;
+    }
+}
+
 // What getComputedStyle answers for `name`.
 std::string computed_value(Realm& realm, const Element& element, const Block& block, const std::string& name,
                            int depth) {
@@ -5306,6 +5369,22 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
     if (const std::vector<std::string>* parts = parts_of(name)) {
         std::vector<std::string> values;
         for (const auto& part : *parts) values.push_back(computed_longhand(realm, element, block, part, depth + 1));
+        if (name == "text-decoration") {
+            for (const auto& value : values) if (value.empty()) return std::string();
+            const std::string line = canonical_decoration_lines(values[0]);
+            std::vector<std::string> components;
+            if (line != "none") components.push_back(line);
+            if (values[3] != "auto") components.push_back(values[3]);
+            if (values[1] != "solid") components.push_back(values[1]);
+            if (!decoration_color_is_currentcolor(realm, element, block)) components.push_back(values[2]);
+            if (components.empty()) return "none";
+            std::string result;
+            for (const auto& part : components) {
+                if (!result.empty()) result += ' ';
+                result += part;
+            }
+            return result;
+        }
         return put_together(name, values);
     }
     return computed_longhand(realm, element, block, name, depth);

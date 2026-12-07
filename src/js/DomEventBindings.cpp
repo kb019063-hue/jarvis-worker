@@ -1046,6 +1046,12 @@ bool report_exception(Realm& realm, const JsValue& thrown) {
     } else {
         message = js_describe_thrown(thrown);
     }
+    // An error, or an object with a `message`, gives that message alone; a
+    // thrown object with none of its own is given the report's own words
+    // instead of the empty string — no page can log a message that is never
+    // there (Phase 899, finding 899). `js_describe_uncaught` is what the
+    // `Uncaught …` line prints, so the two never disagree.
+    if (message.empty()) message = js_describe_uncaught(thrown);
     const std::string source = realm.document ? realm.document->url() : std::string();
     JsValue event = make_event(realm, "ErrorEvent", "error", false, true,
                                {{"message", str(message)}, {"filename", str(source)}, {"lineno", num(0)},

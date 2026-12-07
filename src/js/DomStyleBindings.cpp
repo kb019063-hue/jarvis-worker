@@ -5205,12 +5205,17 @@ bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& 
                 }
                 if (!named_ok) continue;
             }
-            // The nearest query container of that name decides this condition.
+            // The nearest query container of that name decides this condition;
+            // a farther one is not tried, but the next condition of the list
+            // may name another.
             if (!q.has_condition) return true;
             std::string width;
             double px = 0;
-            if (declared_in(block, "width", width) != Found::Yes || !length_px(realm, *at, ascii_lower(width), px)) return false;
-            return container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True;
+            if (declared_in(block, "width", width) == Found::Yes && length_px(realm, *at, ascii_lower(width), px)
+                && container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True) {
+                return true;
+            }
+            break;
         }
     }
     return false;

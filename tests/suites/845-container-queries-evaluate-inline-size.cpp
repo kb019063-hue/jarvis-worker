@@ -65,11 +65,15 @@ TEST(container_queries_evaluate_inline_size) {
                            "<style>@container (width >= 400px) { #target { color: rgb(1,2,3); } }</style>";
         assert(color_of(html, "target") == "rgb(1, 2, 3)");
     }
-    // 7. Named container is ignored (out of scope) but query still evaluates
+    // 7. A named query takes a container of that name (Phase 876; while a name
+    //    was dropped this asserted that the query applied to any container)
     {
         std::string html = "<!doctype html><div id=container style=\"container-type: inline-size; width: 500px\"><div id=target></div></div>"
                            "<style>@container sidebar (min-width: 400px) { #target { color: rgb(1,2,3); } }</style>";
-        assert(color_of(html, "target") == "rgb(1, 2, 3)");
+        assert(color_of(html, "target") == "rgb(34, 34, 34)");
+        std::string html2 = "<!doctype html><div id=container style=\"container-type: inline-size; width: 500px; container-name: sidebar\"><div id=target></div></div>"
+                            "<style>@container sidebar (min-width: 400px) { #target { color: rgb(1,2,3); } }</style>";
+        assert(color_of(html2, "target") == "rgb(1, 2, 3)");
     }
     // 8. Style query is out of scope => never matches
     {

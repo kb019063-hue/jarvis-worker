@@ -163,6 +163,9 @@ private:
     bool m_relative{false};     // the list of a :has()
 };
 
+/// Serialize attribute values for CSSStyleRule without changing the stored selector.
+std::string serialize_selector_attribute_values(std::string_view text);
+
 /// CSS.escape(): `text` written as a CSS identifier.
 std::string css_escape_identifier(std::string_view text);
 

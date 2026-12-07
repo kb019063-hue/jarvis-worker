@@ -15,7 +15,6 @@ in `<svg width=200 height=100 viewBox="0 0 100 50">` placed at 30, 400:
 | a `<rect>` in the inner one: `getCTM()` | `2, 0, 0, 2, 0, 0` | `5, 0, 0, 5, 10, 10` |
 | the same: `getScreenCTM()` | `2, 0, 0, 2, 30, 400` | `10, 0, 0, 10, 50, 420` |
 | `m.inverse()`, `m.multiply(m)`, `m.translate(1, 2)`, `m.scale(2)`, `m.rotate(90)` on the matrix | `TypeError` | a matrix each |
-| a `<rect>` that is in no document | `null`, `null` | `null`, `null` |
 
 A script that turns a pointer position into user space writes
 `pt.matrixTransform(el.getScreenCTM().inverse())`: both halves of that are

@@ -850,7 +850,7 @@ was when the last watch ended.
 | | | | |
 | **The tree-walker's per-iteration cost is measured since Phase 204** ([task](docs/tasks/the-tree-walkers-per-iteration-cost-is-measured-since-phase.md)) | | | |
 | | | | |
-| **A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion** ([task](docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md)) | | | |
+| ~~**A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion**~~ **Done in Phase 901** ([phase](docs/phases/901-tail-call-js-eval-and-sync-call-frames.md), [finding](docs/findings/901-sret-and-depth-guard-blocked-every-eval-tail-call.md)) ([task](docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md)) | | | |
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |

@@ -668,6 +668,10 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with `width: auto` is as wide as its containing block** ([task](docs/tasks/873-an-absolutely-positioned-box-with-width-auto-does-not-shrink-to-fit.md)) | | | |
 | | | | |
+| **A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`** ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
+| | | | |
+| **`text-indent` moves no line** ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
+| | | | |
 | ~~**A logical inset is also its physical one, and this engine stores only the logical one**~~ **Done in Phase 789** ([phase](docs/phases/789-logical-insets-compute-their-physical-partners.md), [finding](docs/findings/789-a-logical-inset-has-a-physical-computed-partner.md)) ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
 | | | | |
 | **A logical inset moves no box, and loses to a physical one written before it** ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |

@@ -14,6 +14,7 @@
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Generator.hpp"
 #include "litebird/js/Heap.hpp"
+#include "litebird/js/JsLexer.hpp"
 #include "litebird/js/Promise.hpp"
 #include <chrono>
 #include <cmath>
@@ -2029,6 +2030,59 @@ JsValue JsInterpreter::run_async_body(const std::shared_ptr<const FunctionNode>&
     auto frame = spawn_frame(node, env, /*is_coroutine=*/true);
     drive_coroutine(frame, promise, JsValue::make_undefined(), false);
     return Promise::create_promise_instance(promise);
+}
+
+JsValue JsInterpreter::instantiate_async_module(
+    const std::string& body_source,
+    const JsValue& imports_obj,
+    const JsValue& exports_obj,
+    const std::vector<std::pair<std::string, std::string>>& export_bindings) {
+    auto source_holder = std::make_shared<const std::string>(body_source);
+    JsLexer lexer(*source_holder);
+    JsParserContext parse_ctx;
+    parse_ctx.strict = true;
+    parse_ctx.is_module = true;
+    auto program = JsParser(lexer.tokenize_all(), source_holder, parse_ctx).parse_program();
+
+    auto fn = std::make_shared<FunctionNode>();
+    fn->is_async = true;
+    fn->is_strict = true;
+    fn->uses_await = program->has_top_level_await;
+    fn->var_names = std::move(program->var_names);
+    fn->body = std::shared_ptr<BlockStmt>(std::move(program));
+
+    auto with_env = JsEnvironment::make_with_scope(m_global_env, imports_obj);
+    auto body_var_env = acquire_env(with_env, /*is_var_scope=*/true, /*is_strict=*/true,
+                                    1 + fn->var_names.size() + fn->body->functions.size());
+    body_var_env->define("this", JsValue::make_undefined());
+    EnvScope var_scope(body_var_env);
+    EnvPtr exec_env = prepare_function_env(*fn, body_var_env, {});
+    EnvScope exec_scope(exec_env);
+
+    JsValue target_exports = exports_obj;
+    for (const auto& [exported_name, local_name] : export_bindings) {
+        auto getter_node = std::make_shared<FunctionNode>();
+        getter_node->is_strict = true;
+        getter_node->is_method = true;
+        getter_node->body = std::make_shared<BlockStmt>();
+        getter_node->body->statements.push_back(
+            std::make_unique<ReturnStmt>(std::make_unique<IdentifierExpr>(local_name)));
+        JsValue getter = make_function(getter_node, exec_env);
+        target_exports.define_accessor(exported_name, getter, JsValue::make_undefined(),
+                                       PropertyMap::Enumerable | PropertyMap::Configurable);
+    }
+
+    ScriptOrModuleRecord captured_record = active_script_or_module();
+    std::shared_ptr<std::atomic<bool>> alive = m_alive;
+    JsValue trigger = JsValue::make_native_function(
+        [this, alive, fn, exec_env, captured_record](const std::vector<JsValue>&) -> JsValue {
+            if (!alive->load()) return JsValue::make_undefined();
+            JsIntrinsics::set_current(m_realm.get());
+            ScriptOrModuleScope scope(*this, captured_record);
+            EnvScope run_scope(exec_env);
+            return run_async_body(fn, exec_env);
+        });
+    return trigger;
 }
 
 JsValue JsInterpreter::make_generator(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env,

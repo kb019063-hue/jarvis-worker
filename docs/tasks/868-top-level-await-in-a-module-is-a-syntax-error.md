@@ -1,13 +1,29 @@
 # Top-level `await` in a module is a SyntaxError
 
-**Still open.** A module may `await` at its top level since ES2022: the
-module's evaluation is then asynchronous, and the modules that import it
-wait for it. Here `await` at the top level of a module is not parsed, so
-the whole module fails, and with it every module that imports it. `await`
-inside an `async` function is right, and so is a dynamic `import()` in every
-place it was put but after a top-level `await`. Measured on 6 December 2026
-by the landing session on `main` at `dc6fe91`, each line the whole of a
-module loaded by `<script type="module" src>`, against Node v22.22.3:
+**Done in Phase 874** ([`docs/phases/874-top-level-await-in-modules.md`](docs/phases/874-top-level-await-in-modules.md),
+finding 874 [`docs/findings/874-module-await-is-both-a-grammar-goal-and-a-graph-state.md`](docs/findings/874-module-await-is-both-a-grammar-goal-and-a-graph-state.md)):
+added `JsParserContext::is_module` and `Program::has_top_level_await` so `await`
+and `for await` parse at module top level (while reserving `await` throughout
+module code per ECMA-262 §12.7.2, rejecting `for await` outside async contexts,
+and leaving classic scripts untouched), added
+`JsInterpreter::instantiate_async_module` so TLA modules hoist functions and
+bind live TDZ-checked export getters synchronously during linking and run their
+synchronous prefix immediately upon evaluation without an extra async-generator
+`yield` microtask, implemented ECMA-262 §16.2.1.5.3 asynchronous cyclic module
+graph evaluation in `ModuleGraphEngine` (`EvaluatingAsync`, `cycle_root`,
+`pending_async_dependencies`, `async_parent_modules`, `async_eval_order`,
+`top_level_capability`, GC-rooted `top_level_promise`), and wired
+`ModuleEvalStatus::Pending` through document and worker dynamic `import()`,
+`<script type="module">` (uncaught reporting once, delaying `window` `load` and
+external script `load`), and module `Worker` startup. Every case below and the
+multi-module ordering/cycle/rejection matrix match Node v22.22.3; the CLI repro
+prints `got 10`. Oracle: `tests/suites/874-top-level-await-in-modules.cpp` (in
+the 855/855 full engine suite, 114/114 cross-origin suite, and 1154/1158 JS
+conformance corpus).
+
+Originally reported as still open on 6 December 2026 on `main` at `dc6fe91`,
+each line the whole of a module loaded by `<script type="module" src>`, against
+Node v22.22.3:
 
 | the module | Node | here |
 | :--- | :--- | :--- |

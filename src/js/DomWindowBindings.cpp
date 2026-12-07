@@ -2382,6 +2382,21 @@ void reset_module_graph(Realm& realm, JsInterpreter* interpreter) {
 
                 if (res.status == ModuleEvalStatus::Completed) {
                     Promise::resolve(promise, res.module_namespace);
+                } else if (res.status == ModuleEvalStatus::Pending) {
+                    auto eval_data = Promise::state_of(res.evaluation_promise);
+                    if (!eval_data) {
+                        Promise::resolve(promise, res.module_namespace);
+                    } else {
+                        eval_data->handled = true;
+                        JsValue module_ns = res.module_namespace;
+                        Promise::subscribe(
+                            eval_data,
+                            [promise, module_ns](bool rejected, const JsValue& value) {
+                                if (rejected) Promise::reject(promise, value);
+                                else Promise::resolve(promise, module_ns);
+                            },
+                            js_roots({module_ns}));
+                    }
                 } else if (res.status == ModuleEvalStatus::AbruptCompletion) {
                     Promise::reject(promise, res.error);
                 } else {
@@ -2582,6 +2597,7 @@ void execute_module_script(Realm& realm, const std::shared_ptr<Element>& script,
 
     std::shared_ptr<Document> doc = realm.document;
     ModuleEvalResult result;
+    bool subscribed_pending = false;
     {
         JsScriptScope script_scope;
         if (!is_external && before) before(src_or_source);
@@ -2598,9 +2614,52 @@ void execute_module_script(Realm& realm, const std::shared_ptr<Element>& script,
         }
         if (result.status == ModuleEvalStatus::AbruptCompletion) {
             js_report_uncaught(result.error);
+        } else if (result.status == ModuleEvalStatus::Pending) {
+            auto eval_data = Promise::state_of(result.evaluation_promise);
+            if (eval_data) {
+                // Attach before script_scope exits and drains microtasks so an
+                // immediately-settled rejection is handled once via
+                // js_report_uncaught rather than also firing unhandledrejection.
+                eval_data->handled = true;
+                subscribed_pending = true;
+                const bool delayed_load = realm.alive && realm.document == doc && !part.load_fired;
+                if (delayed_load) ++part.delaying_load_count;
+                const uint64_t realm_id = realm.id;
+                std::weak_ptr<Document> weak_doc = doc;
+                Promise::subscribe(
+                    eval_data,
+                    [realm_id, weak_doc, script, is_external, delayed_load](bool rejected, const JsValue& value) {
+                        Realm* r = find_realm(realm_id);
+                        if (!r || !r->alive || !r->document) return;
+                        auto orig_doc = weak_doc.lock();
+                        if (!orig_doc || r->document != orig_doc) return;
+
+                        JsIntrinsics* prev = &JsIntrinsics::get();
+                        if (r->intrinsics) JsIntrinsics::set_current(r->intrinsics);
+                        struct Restore {
+                            JsIntrinsics* p;
+                            ~Restore() { JsIntrinsics::set_current(p); }
+                        } restore_guard{prev};
+
+                        if (rejected) {
+                            JsScriptScope err_scope;
+                            js_report_uncaught(value);
+                        }
+                        if (is_external && r->alive && r->document == orig_doc) {
+                            JsScriptScope event_scope;
+                            fire(*r, *script, "load");
+                        }
+                        if (delayed_load && r->alive && r->document == orig_doc) {
+                            WindowPart& p = r->part<WindowPart>();
+                            if (p.delaying_load_count > 0) --p.delaying_load_count;
+                            finish_window_load_if_ready(*r);
+                        }
+                    });
+            }
         }
     }
 
+    if (subscribed_pending) return;
     if (!realm.alive || realm.document != doc) return;
     if (result.status == ModuleEvalStatus::FetchFailed) {
         JsScriptScope event_scope;

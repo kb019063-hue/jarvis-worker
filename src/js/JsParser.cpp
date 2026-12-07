@@ -230,6 +230,11 @@ void JsParser::validate_identifier(const std::string& name, bool strict_ctx) con
     if (strict_ctx && is_strict_reserved_word(name)) {
         fail("Unexpected strict mode reserved word");
     }
+    // ECMA-262 §12.7.2: `await` is a reserved word throughout a Module goal
+    // (including nested non-async functions, arrows, methods, and class blocks).
+    if (m_context.is_module && name == "await") {
+        fail("Unexpected reserved word");
+    }
     if (!m_functions.empty()) {
         const auto& ctx = m_functions.back();
         if ((ctx.is_generator || ctx.forbid_yield) && name == "yield") {
@@ -348,9 +353,12 @@ static bool pattern_contains_expression(const Pattern& pat) {
 
 std::unique_ptr<Program> JsParser::parse_program() {
     auto program = std::make_unique<Program>();
+    m_has_top_level_await = false;
     FunctionContext ctx;
     ctx.var_names = &program->var_names;
-    ctx.strict = m_context.strict;
+    ctx.strict = m_context.strict || m_context.is_module;
+    ctx.is_async = m_context.is_module;
+    ctx.forbid_await = m_context.is_module;
     ctx.allow_super_property = m_context.allow_super_property;
     ctx.allow_super_call = m_context.allow_super_call;
     ctx.allow_new_target = m_context.allow_new_target;
@@ -363,6 +371,7 @@ std::unique_ptr<Program> JsParser::parse_program() {
     check_scope_bindings(*program, /*function_body=*/true, nullptr);
     m_scope_names.pop_back();
     program->is_strict = m_functions.back().strict;
+    program->has_top_level_await = m_has_top_level_await;
     m_blocks.pop_back();
     m_functions.pop_back();
     if (!m_pending_cover_errors.empty()) {
@@ -908,7 +917,16 @@ std::unique_ptr<Stmt> JsParser::parse_do_while_statement() {
 
 std::unique_ptr<Stmt> JsParser::parse_for_statement() {
     bool is_await = match(JsTokenType::Await);
-    if (is_await && !m_functions.empty() && m_functions.back().fn) m_functions.back().fn->uses_await = true;
+    if (is_await) {
+        if (m_functions.empty() || !m_functions.back().is_async) {
+            fail("await is only valid in async functions and the top level bodies of modules");
+        }
+        if (m_functions.back().fn) {
+            m_functions.back().fn->uses_await = true;
+        } else {
+            m_has_top_level_await = true;
+        }
+    }
     consume(JsTokenType::OpenParen, "Expected '(' after 'for'.");
 
     const int closures_before = m_closure_count;
@@ -1194,7 +1212,7 @@ std::shared_ptr<FunctionNode> JsParser::parse_function(bool is_async, bool is_de
                 fail("Unexpected strict mode reserved word");
             }
             if (fn->is_generator && fn->name == "yield") fail("Unexpected reserved word");
-            if (fn->is_async && fn->name == "await") fail("Unexpected reserved word");
+            if ((fn->is_async || m_context.is_module) && fn->name == "await") fail("Unexpected reserved word");
         }
     } else if (is_declaration) {
         fail("Function statements require a function name");
@@ -2047,8 +2065,12 @@ std::unique_ptr<Expr> JsParser::parse_unary() {
                 if (m_functions.back().is_async) {
                     advance();
                     // Unlike `arguments`, await belongs to the innermost function,
-                    // arrow or not.
-                    if (m_functions.back().fn) m_functions.back().fn->uses_await = true;
+                    // arrow or not. When `fn` is null we are at module top level.
+                    if (m_functions.back().fn) {
+                        m_functions.back().fn->uses_await = true;
+                    } else {
+                        m_has_top_level_await = true;
+                    }
                     auto operand = parse_unary();
                     return std::make_unique<AwaitExpr>(std::move(operand));
                 }

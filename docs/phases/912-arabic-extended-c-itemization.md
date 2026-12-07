@@ -14,10 +14,10 @@ three assigned ranges; it does not repair the whole Arabic repertoire.
 
 `tests/font/912-make-arabic-script-fixtures.py` generates deterministic CC0
 Ahem-derived fonts, Arabic-only `ccmp`, mark/mkmk anchors and physical-face
-sentinels. **211 contracts** cover all **21** positives, **12** named/installed
+sentinels. **213 contracts** cover all **21** positives, **12** named/installed
 matches for the six Extended-C marks, **43** negatives in four script
-contexts (Latin, Arabic, both mixed orders), and six ordinary/Inherited/
-matching controls. HarfBuzz 12.1.0 via uharfbuzz 0.52.0 specifies explicit
+contexts (Latin, Arabic, both mixed orders), six ordinary/Inherited/matching controls and two Arabic-digit policy
+controls. HarfBuzz 12.1.0 via uharfbuzz 0.52.0 specifies explicit
 font/script runs, **RTL for Arabic**. Native manifest calls retain default
 visual RTL; supplemental starter-inspection matching calls use logical order.
 
@@ -57,9 +57,19 @@ python3 tests/font/912-measure-arabic-script-cost.py --before build/912-cli-befo
 
 ## Verification status
 
-The generator passes **21** positives / **43** negatives / **211** contracts.
-Baseline native/CLI, repair, sanitizer, broad gates, earlier controls and
-isolated costs are pending; the pull request remains draft/WIP. No speedup
-or memory-saving claim. General Arabic repertoire/ScriptExtensions,
+Measured on production `5c838436d`, fixture head `b089c33b3`, against
+pristine main `08cf86841`:
+
+- Baseline native suite fails check **11**, first U+10EC2 feature contract
+  (same failure before the two appended digit controls).
+- Baseline CLI **180/213**; exactly **33** failures: all **21** Extended-C
+  scalars and **12** named/installed mark matches. All **172** hole-context
+  rows and eight ordinary/Inherited/digit controls pass before and after.
+- Corrected native **7752 checks**, corrected real CLI **213/213** pass.
+- Production changes only the Arabic predicate and its scoped comment.
+
+Canonical own-suite sanitizer, broad gates, earlier controls and isolated
+costs are pending; the pull request remains draft/WIP. No speedup or
+memory-saving claim. General Arabic repertoire/ScriptExtensions,
 joining/reordering, larger cluster matching, bidi/browser parity and font
 discovery/loading/cache resource policies remain open.

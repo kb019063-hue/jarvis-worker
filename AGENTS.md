@@ -694,6 +694,12 @@ was when the last watch ended.
 | | | | |
 | **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
+| **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
+| | | | |
+| **A selection has no `extend()`** ([task](docs/tasks/894-a-selection-has-no-extend.md)) | | | |
+| | | | |
+| **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
+| | | | |
 | **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |

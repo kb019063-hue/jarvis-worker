@@ -55,9 +55,14 @@ would have silently shifted right-anchored and auto-margined abspos boxes.
 
 **Measured.** The new corpus page `abspos-auto-width.html` (54 boxes) went from
 25 disagreements (worst `579.312px`) to `0` (`max_dev = 0.0`), with no tolerance
-asked. The existing 31 pages / 220 boxes stayed at `0`. A relayout-idempotency
-test — dirty every box, run `resolve_out_of_flow_positions` again, compare all
-21 content rects — passes, which is what proves margins are not counted twice on
+asked. The whole corpus is 32 pages / 274 boxes / `0` disagree. Three WPT
+reftest debts were paid at once (`css-backgrounds/css3-background-clip-{border,content,padding}-box.html`,
+336 → 339 of 502 pairs agreeing, `0` new): all three clip a yellow background to
+`content-box` on an abspos box with all four insets `0`, `15px` border and
+`15px` padding — the painter read a content rect patched after `layout()`
+until width and height were solved before it. A relayout-idempotency test —
+dirty every box, run `resolve_out_of_flow_positions` again, compare all 21
+content rects — passes, which is what proves margins are not counted twice on
 a second pass.
 
 **The rule it leaves.** *A box that computes its own width must compute it

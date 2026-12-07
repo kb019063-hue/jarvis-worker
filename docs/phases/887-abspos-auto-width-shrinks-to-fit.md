@@ -96,13 +96,23 @@ showed once abspos boxes actually asked `min_content_width()`:
 - **Whole corpus:** `make reference-diff` — 32 pages, 274 boxes, 0 disagree.
   `make reference-diff-write` records the new page at 0 debt without touching
   any existing entry.
-- **Unit suites:** `make test` — all 856 pre-existing suites passed (plus 114/114
-  cross-origin checks). New `tests/suites/887-abspos-auto-width-shrinks-to-fit.cpp`
-  pins 21 boxes by Chromium pixel values, checks that single-line text content
-  width equals its line width (`204.688px`), and re-runs
-  `resolve_out_of_flow_positions` over a dirty tree to prove intrinsic
-  measurement is idempotent once margins are populated. Also run under
-  `make -j2 asan-suite SUITE=tests/suites/887-abspos-auto-width-shrinks-to-fit.cpp`.
+- **WPT pixel reftests:** `make reftests-write` — **0 new** disagreements and
+  **3 debts paid** (336 → **339 of 502** pairs agree):
+  `css-backgrounds/css3-background-clip-{border,content,padding}-box.html`.
+  Their `#div3` states all four insets (`0`) with `15px` border + `15px`
+  padding and `background-clip: content-box`; solving both width and height
+  *before* `layout()` (with `apply_style_edges()` already run) gives
+  `dimensions.content` the true `140×140` box at `(30, 30)` that the painter
+  clips to. All three lines are deleted from `tests/wpt-reftests/ledger.txt`.
+- **Unit suites:** `make test` — all 858 suites passed after merging #875
+  (plus 114/114 cross-origin checks). New
+  `tests/suites/887-abspos-auto-width-shrinks-to-fit.cpp` pins 21 boxes by
+  Chromium pixel values, checks that single-line text content width equals
+  its line width (`204.688px`), and re-runs `resolve_out_of_flow_positions`
+  over a dirty tree to prove intrinsic measurement is idempotent once
+  margins are populated. Also passed under
+  `make -j2 asan-suite SUITE=tests/suites/887-abspos-auto-width-shrinks-to-fit.cpp`
+  with no ASan/UBSan findings.
 
 ## Scoped out
 

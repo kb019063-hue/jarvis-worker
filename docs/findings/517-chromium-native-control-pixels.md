@@ -266,3 +266,42 @@ regression in any row or outside the rows, even if the total improves;
 `--require-equal` additionally requires full-frame exact RGBA equality. Its
 negative controls include alpha, dimensions, outside pixels and a regression
 hidden by another row’s improvement. The experiment is not a parity claim.
+
+## Rejected horizontal subpixel positioning experiments (7 December)
+
+On baseline `9520cb803`, the text painter rounds each glyph's horizontal pen
+position to an integer before drawing. An experimental variant instead
+quantized each TrueType glyph's horizontal pen to 1/64px, moved its outline
+before scan conversion and put that phase in the shaped-glyph cache key. It
+left font-size rounding, baseline rounding, bitmap fallback behavior, Canvas,
+transforms and the existing four-subscanline rasterizer otherwise unchanged.
+This was an incomplete candidate, not a proposed general solution.
+
+At 800×600 against fresh Chromium 131, the six text-only row differences
+changed **629/279/313/1429/619/627 → 597/264/300/1397/591/595**, with zero
+outside the rows both times. But the independent nine-size sweep changed
+**725/716/792/790/751/778/857/856/827 →
+716/706/786/774/729/755/861/843/805**: the 13.5px row worsened **857→861**.
+H3 before/open/after changed **747/4609/747 → 723/4640/723**, with all six
+interaction observations passing. A smaller total cannot excuse an individual
+row or the open-frame regression. These counts are exact RGBA, not tolerances.
+
+A second experiment combined the same horizontal phase with the earlier
+fractional-size rasterization. The six text rows became **624/280/311/1395/
+605/623** (Cancel worsened 279→280); the nine size rows became **716/723/
+743/757/729/745/828/809/805** (12.25px worsened 716→723); H3 became
+**723/4644/723**, with six interactions passing. Both candidates were
+**reverted**, not shipped. This rejects those particular approximations, not
+fractional positioning or sizing in general. The remaining mismatch may
+involve hinting, line positioning, coverage or other effects; the experiments
+do not attribute the H3 difference to any single cause.
+
+The exact unvalidated candidates are in `rejected_fractional_position.patch`
+and `rejected_fractional_position_and_size.patch` under
+`tools/real_pages/holdout-01/`. Apply *one*, with `git apply --unidiff-zero`,
+only in a disposable copy of baseline `9520cb803`; never apply either as a
+production fix. Rebuild baseline and candidate separately, then use the H3,
+`button_text_compare.py` and `fractional_size_compare.py` recipes above. Both
+row gates reject their candidate even where total differences decrease;
+`--require-equal` additionally requires full-frame equality. Exact H3 parity
+remains unmet.

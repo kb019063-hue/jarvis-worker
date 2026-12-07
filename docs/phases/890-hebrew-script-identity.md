@@ -156,6 +156,52 @@ final lot’s cutoff). With no watch on, the merge helper required newer main
 **865 engine suites + 114 cross-origin checks**, the complete normal
 conformance/differential/render/Canvas gates, rebuilt **360/360 CLI**, native
 **13044** checks and canonical own ASan/UBSan **13044** checks pass without a
-report. Refreshed isolated fuzz, main/current strict pixels and costs remain
-pending. Earlier measurements above retain their original measured commits;
+report. Refreshed complete isolated fuzz passes with zero findings and
+all **4/4** planted network faults caught. Fresh main/current strict pixels
+pass over **119 pages**, zero changed pixels, tolerance zero. Isolated costs
+are recorded below. Earlier measurements above retain their original measured commits;
 no timing or pixel result is silently relabeled as a refreshed measurement.
+
+### Refreshed main controls and costs
+
+The original main binary predates incoming layout changes, so it is **not**
+used to assert pixel invariance after refresh. The reproducible test-only
+control builder compiles pinned main’s whole `FontRenderer.cpp` translation
+unit and links it with the unchanged common engine objects and main entry
+point. It rejects any other executable source/header difference and requires
+an up-to-date `make all`; it never alters the working source or another
+branch. Engine link order matches the Makefile; configured-host link order
+matches the CLI fixture builder.
+
+```sh
+python3 tests/font/890-build-main-control.py --main-ref bc10f0d1cd5491d826e8d7eed88c053d16fd1f64
+make diff-render BEFORE=build/litebird-main-refresh-890 AFTER=build/litebird
+make diff-render BEFORE=build/litebird-main-refresh-890 AFTER=build/litebird DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"
+python3 tests/font/890-measure-hebrew-script-cost.py --before build/890-cli-main-refresh --reps 31
+```
+
+Measured on merged implementation `b809e35ac` (documentation head
+`c4a104bd4`), against pinned main `bc10f0d1c`, same isolated **31** measured
+repetitions / one warmup / main-copy-current rotation / 200-block pages:
+
+| Case | Main ms | Copy ms | Current ms | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| system | 36.999 | 36.537 | 37.845 | 26932 |
+| ordinary | 40.248 | 39.641 | 39.715 | 26276 |
+| greek-control | 37.334 | 36.331 | 36.206 | 26464 |
+| inherited | 36.523 | 37.090 | 36.729 | 26480 |
+| hebrew-inherited | 39.562 | 39.224 | 38.662 | 26720 |
+| named-mark | 40.476 | 41.721 | 40.243 | 26736 |
+| unassigned-latin | 41.821 | 40.901 | 39.012 | 26776 |
+| unassigned-hebrew | 40.550 | 39.241 | 40.047 | 26428 |
+| mixed | 41.116 | 42.337 | 41.302 | 26636 |
+| installed | 37.923 | 38.925 | 38.455 | 26808 |
+
+Eight invariant cases again assert identical pixels; two intentionally
+changed boundary cases are not identical work. Invariant timing deltas
+**−3.0%..+2.3%**, identical-copy drift up to **3.2%**: no speedup claim.
+Refreshed main/current production binaries **17315208/17315192 bytes**;
+configured main/current hosts **17332704/17332704 bytes**. RSS remains
+about 25–27 MiB, no memory-saving claim. Prior twenty-two CLI controls retain
+their original explicitly named measured commit, not a refreshed label.
+All local work is finished again; CI and the merge helper decide landing.

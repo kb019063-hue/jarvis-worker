@@ -36,6 +36,10 @@ and `compile_object_binding`.
   including `tests/suites/908-the-vm-binds-an-object.cpp` and updated
   `tests/suites/613-bytecode-catch-array-binding.cpp`.
 - `make js-conformance`: **90/90** everyday probe and **1154/1158** full corpus.
+- `make verify-bytecode-terminal-safety`: **10/10** checks pass.
+- ASan/UBSan (`make -j2 asan-suite` on `908`, `613`, `421`, `650`, plus
+  `build-asan/bytecode_probe` under `verify_bytecode_agreement.py` and
+  `test_bytecode_probe.py --node`): all 4 suites and **859/859** agreement checks pass.
 
 ## Still open
 

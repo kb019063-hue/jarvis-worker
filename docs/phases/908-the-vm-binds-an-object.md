@@ -69,6 +69,11 @@ subsequent `m_locals` indices by `+1` and breaking local reads after any default
 - `make test`: **871/871 engine suites** and **114/114 cross-origin checks** passed.
 - `make js-conformance`: **90/90** everyday probe and **1154/1158** full JS
   conformance (`0` crashes, `0` timeouts).
+- `make verify-bytecode-terminal-safety`: **10/10** checks pass.
+- ASan/UBSan (`make -j2 asan-suite SUITE="tests/suites/908-the-vm-binds-an-object.cpp tests/suites/613-bytecode-catch-array-binding.cpp tests/suites/421-the-vm-binds-an-array.cpp tests/suites/650-bytecode-switch-lexicals.cpp"`,
+  plus `build-asan/bytecode_probe` across `verify_bytecode_agreement.py` and
+  `test_bytecode_probe.py --node`): all 4 suites pass; **859/859 agree and
+  56/56 still refused**, 0 failures.
 - `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base origin/main`,
   `make check-numbers`: passed.
 

@@ -108,6 +108,12 @@ public:
 
 private:
     void show_page(const std::string& html, const std::string& content_type = "text/html");
+    /// Reads the navigation response's `Referrer-Policy` header onto the
+    /// page's document (Phase 896): the policy a page's own fetch() and
+    /// XMLHttpRequest use when they carry no referrerPolicy of their own.
+    /// Called by every navigation site, after `show_page` has built the
+    /// document; the header's policy outranks the document's `<meta>`.
+    void apply_response_referrer_policy(const ResourceResponse& response);
     void rebuild_layout();
     /// Arms (or re-arms) the one timer that wakes the shell at the next
     /// frame boundary of any animated image on the page, so an animation

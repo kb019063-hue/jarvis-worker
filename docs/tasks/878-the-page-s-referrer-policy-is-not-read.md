@@ -22,6 +22,16 @@ Nothing is fixed yet. What is open:
 
 The first two are the ones that stop the leak above, and they should land before any other row here.
 
+**Phase 896** ([phase](../phases/896-the-page-s-referrer-policy-is-read.md), [finding](../findings/896-the-page-s-policy-was-never-read.md)) lands those two: the response's `Referrer-Policy` header is read onto the document at every navigation site, `<meta name="referrer">` is read as the parse inserts it (a later meta replacing an earlier one's answer), both through the Referrer Policy §6.6 parse — the last valid directive of the comma list wins, an unknown one ignored — with the header outranking the meta where both are present; and a `fetch()` or `XMLHttpRequest` with no `referrerPolicy` of its own works its `Referer` out from the document's policy instead of the default, the request's own `referrerPolicy` still winning. A page with neither a header nor a meta keeps Phase 878's default answers; `tests/suites/896-the-page-s-referrer-policy-is-read.cpp` holds the parse table, the meta and header precedence, and the wire over a loopback server, including a real `BrowserShell` navigation.
+
+**Still open:**
+
+- the element attribute `referrerpolicy` on `<a>`, `<area>`, `<link>`, `<img>`, `<iframe>`, `<script>`, and the
+  `noreferrer` keyword on `<a>` and `<area>` (which also drops `Referer` on the navigation);
+- `document.referrer`, which still answers `""` (it is the referrer of the page's own navigation, and the
+  navigation sends none today);
+- `Referer` on subresource loads (scripts, stylesheets, images, modules), which send none.
+
 ## Files
 
 `src/net/Fetch.cpp`, `src/net/ResourceLoader.cpp`, `include/litebird/net/ResourceLoader.hpp`,

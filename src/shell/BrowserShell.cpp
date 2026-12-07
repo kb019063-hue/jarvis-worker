@@ -166,6 +166,7 @@ bool BrowserShell::back() {
                         ? resp.url
                         : prev_url;
     show_page(resp.body, resp.content_type);
+    apply_response_referrer_policy(resp);
 
     m_scroll_y = 0.0f;
     m_scroll_x = 0.0f;
@@ -191,6 +192,7 @@ bool BrowserShell::forward() {
                         ? resp.url
                         : next_url;
     show_page(resp.body, resp.content_type);
+    apply_response_referrer_policy(resp);
 
     m_scroll_y = 0.0f;
     m_scroll_x = 0.0f;
@@ -213,6 +215,7 @@ bool BrowserShell::reload() {
         m_current_url = resp.url;
     }
     show_page(resp.body, resp.content_type);
+    apply_response_referrer_policy(resp);
 
     rebuild_layout();
     m_status_message = "Reloaded " + m_current_url;
@@ -247,6 +250,7 @@ bool BrowserShell::navigate_to(const std::string& url) {
     m_current_url = final_url;
 
     show_page(resp.body, resp.content_type);
+    apply_response_referrer_policy(resp);
 
     m_scroll_y = 0.0f;
     m_scroll_x = 0.0f;
@@ -271,6 +275,13 @@ void BrowserShell::set_viewport_size(float width, float height) {
     }
     rebuild_layout();
     m_dirty = true;
+}
+
+void BrowserShell::apply_response_referrer_policy(const ResourceResponse& response) {
+    if (!m_document) return;
+    const auto it = response.headers.find("referrer-policy");
+    if (it == response.headers.end()) return;
+    m_document->set_header_referrer_policy(Document::parse_referrer_policy(it->second));
 }
 
 void BrowserShell::rebuild_layout() {

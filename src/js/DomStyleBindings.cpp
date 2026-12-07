@@ -1556,6 +1556,7 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"background",
          {"background-image", "background-position", "background-size", "background-repeat",
           "background-attachment", "background-origin", "background-clip", "background-color"}},
+        {"place-items", {"align-items", "justify-items"}},
     };
     return s_table;
 }
@@ -1826,6 +1827,36 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         out.emplace_back("font-size", norm_size);
         out.emplace_back("line-height", norm_line);
         out.emplace_back("font-family", family);
+        return true;
+    }
+
+    if (name == "place-items") {
+        // CSS Box Alignment 3 §6: one value sets both axes; two set the block
+        // axis, then the inline axis. A group is a position keyword, `first` or
+        // `last` with `baseline`, or `safe` or `unsafe` with a position.
+        static const std::unordered_set<std::string> s_positions = {
+            "start", "end", "center", "baseline", "self-start", "self-end", "flex-start", "flex-end",
+            "left", "right", "anchor-center", "normal", "stretch"};
+        std::vector<std::string> groups;
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const std::string pl = ascii_lower(parts[i]);
+            if (i + 1 < parts.size() && (pl == "first" || pl == "last") &&
+                ascii_lower(parts[i + 1]) == "baseline") {
+                groups.push_back(pl + " baseline");
+                ++i;
+            } else if (i + 1 < parts.size() && (pl == "safe" || pl == "unsafe")) {
+                const std::string next = ascii_lower(parts[i + 1]);
+                if (next == "normal" || next == "stretch" || next == "baseline" || !s_positions.count(next)) return false;
+                groups.push_back(pl + " " + next);
+                ++i;
+            } else {
+                if (!s_positions.count(pl)) return false;
+                groups.push_back(pl);
+            }
+        }
+        if (groups.empty() || groups.size() > 2) return false;
+        out.emplace_back("align-items", groups[0]);
+        out.emplace_back("justify-items", groups.size() == 2 ? groups[1] : groups[0]);
         return true;
     }
 
@@ -2136,6 +2167,10 @@ public:
             }
             return out;
         }
+        if (name == "place-items") {
+            // The shortest form that reads back: one value when both axes agree.
+            return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
+        }
         return std::string();
     }
 
@@ -2434,8 +2469,10 @@ public:
         bool covered = false;
         for (const auto& shorthand : shorthands()) {
             if (covers(shorthand, name) && find(shorthand.name)) {
+                // The shorthand's own text is kept: a longhand written after it
+                // is found first by `declared_in`, and the rest of the shorthand
+                // still answers for the longhands it sets.
                 covered = true;
-                if (shorthand.kind == ShorthandKind::Background) find(shorthand.name)->value = value;
             }
         }
         if (inline_mode) {
@@ -5178,6 +5215,43 @@ std::string margin_padding_partner(const std::string& name, const std::string& w
     return std::string();
 }
 
+// The longhand `name` as the shorthand entry `entry` gives it, when the inline
+// table can take that shorthand apart. A shorthand sets every longhand it
+// covers, and the ones it leaves out take their initial values, which is what
+// `expand_inline_shorthand` writes. A `var()` cannot be taken apart here.
+bool expanded_longhand(const Entry& entry, const std::string& name, std::string& value) {
+    const InlineShorthandDef* def = find_inline_shorthand(entry.name);
+    if (!def || !inline_covers(*def, name)) return false;
+    if (ascii_lower(entry.value).find("var(") != std::string::npos) return false;
+    std::vector<std::pair<std::string, std::string>> expanded;
+    if (!expand_inline_shorthand(*def, entry.value, expanded)) return false;
+    for (const auto& [longhand, longhand_value] : expanded) {
+        if (longhand == name) {
+            value = longhand_value;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a `background-color` the block holds says a colour the shorthand's
+// text does not: a later colour longhand, which the text is not rewritten to
+// match. Both colours are compared in their canonical form.
+bool background_color_overrides(const Block& block, const Entry& declared) {
+    const Entry* color = block.find("background-color");
+    if (!color || color->value.empty()) return false;
+    const InlineShorthandDef* def = find_inline_shorthand("background");
+    std::vector<std::pair<std::string, std::string>> expanded;
+    if (!def || !expand_inline_shorthand(*def, declared.value, expanded)) return false;
+    for (const auto& [longhand, longhand_value] : expanded) {
+        if (longhand != "background-color") continue;
+        std::string text_color, block_color;
+        if (!normalize_color(longhand_value, text_color) || !normalize_color(color->value, block_color)) return false;
+        return text_color != block_color;
+    }
+    return false;
+}
+
 Found declared_in(const Block& block, const std::string& name, std::string& value) {
     // CSS Cascade 5 §2 `all`: it covers every property but `direction`,
     // `unicode-bidi` and the custom properties. The block's own entry comes
@@ -5200,7 +5274,11 @@ Found declared_in(const Block& block, const std::string& name, std::string& valu
         }
     }
     for (const auto& entry : block.entries) {
-        if (!entry.value.empty() && covered_by(entry.name, name)) return Found::Unknown;
+        if (entry.value.empty() || !covered_by(entry.name, name)) continue;
+        // A shorthand the table takes apart answers for its longhand, as the
+        // inline style does. One it does not take apart is unknown, as before.
+        if (expanded_longhand(entry, name, value)) return Found::Yes;
+        return Found::Unknown;
     }
     return Found::No;
 }
@@ -5855,7 +5933,9 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         if (shorthand->kind == ShorthandKind::Background) {
             // Only the colour of a background is known here.
             const Entry* declared = block.find(name);
-            if (declared && split_components(declared->value).size() > 1) return declared->value;
+            if (declared && split_components(declared->value).size() > 1 && !background_color_overrides(block, *declared)) {
+                return declared->value;
+            }
             return computed_longhand(realm, element, block, "background-color", depth + 1);
         }
         Block parts;

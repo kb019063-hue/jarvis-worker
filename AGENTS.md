@@ -710,7 +710,9 @@ was when the last watch ended.
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
-| **`transition`, `place-items` and `background` expand to nothing when they are read back** ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
+| ~~**`transition`, `place-items` and `background` expand to nothing when they are read back**~~ **Done in Phase 910** ([phase](docs/phases/910-a-shorthand-read-back-answers-for-its-longhands.md), [finding](docs/findings/910-a-shorthand-read-back-was-unknown-for-what-it-set.md)) ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
+| | | | |
+| **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | | | |
 | | | | |
 | **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
 | | | | |

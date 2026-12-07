@@ -11385,12 +11385,15 @@ TEST(computed_style_answers_for_every_property) {
     assert(cs("b", "border-spacing") == "2px 2px" && cs("a", "border-spacing") == "0px 0px");
     assert(cs("t", "display") == "inline-block");
 
-    // A shorthand nothing here takes apart keeps its text, and its parts are
-    // "" (not known) and not an initial value that would be wrong.
-    assert(cs("b", "transition") == "opacity 1s" && cs("b", "transition-duration") == "");
+    // A shorthand keeps its text, and its longhands answer for what it sets
+    // (Phase 910): `transition` and `background` are taken apart, so `#b`'s
+    // `transition-duration` is `1s` and its `background-image` is the url, and
+    // the initial values stand where a shorthand leaves a longhand out. A
+    // shorthand the table does not take apart still answers "" for its parts.
+    assert(cs("b", "transition") == "opacity 1s" && cs("b", "transition-duration") == "1s");
     assert(cs("a", "transition") == "all" && cs("a", "transition-duration") == "0s");
     assert(cs("b", "background") == "url(x.png) red" && cs("b", "background-color") == "rgb(255, 0, 0)");
-    assert(cs("b", "background-image") == "" && cs("a", "background-image") == "none");
+    assert(cs("b", "background-image") == "url(\"x.png\")" && cs("a", "background-image") == "none");
 
     // calc(): lengths are added up; a percentage needs layout and stays; a
     // unit nothing here knows (the viewport's) leaves the value as declared.

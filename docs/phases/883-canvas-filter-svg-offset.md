@@ -17,7 +17,12 @@ The existing single-`feGaussianBlur` path and CSS filter functions are unchanged
 - `make suite SUITE=tests/suites/883-canvas-filter-svg-offset.cpp`: **1/1 suite passed**, checking positive and negative translation, zero defaults, clipping, a source over one million pixels off-canvas, unsupported attributes and inputs, chains, missing references, fractional offsets, and int overflow.
 - `make suite SUITE=tests/suites/843-canvas-filter-url-reference.cpp`: **1/1 suite passed** after its unsupported-primitive case was updated; the newly supported `feOffset` is no longer incorrectly expected to fail.
 - `make suite SUITE=tests/suites/406-canvas-filter.cpp`: **1/1 suite passed**, preserving the existing CSS function filter path.
-- `make -j2 all && make -j2 test`: **855 engine suites passed**, plus **114/114** cross-origin Window/Location and MessageChannel checks.
+- `make -j2 all && make -j2 test`: **857 engine suites passed**, plus **114/114** cross-origin Window/Location and MessageChannel checks.
+- `make -j2 asan-suite SUITE=tests/suites/883-canvas-filter-svg-offset.cpp`: **1/1 suite passed** under AddressSanitizer and UndefinedBehaviorSanitizer.
+- `make conformance`: **1973/1973** HTML tree-construction cases passed. `make dom-conformance`: **678/678**; `make url-conformance`: **1188/1188**; `make xml-conformance`: **1718/1718** W3C XML cases.
+- `make js-conformance`: **1154/1158** (99.7%, 0 crashes/timeouts; the fixed everyday probe passed 90/90). `make wpt`: **9570/9824** subtests, with 254 listed failures and no unlisted failures.
+- `make diff-trees`: all four groups of 1500 random pages matched corrected parse5 trees. `make diff-xml`: 4000 inputs had 0 differences from the reference comparison; 3000/3000 round trips were unchanged.
+- `make fuzz`: all reported HTML, render, XML, media, color, Brotli and network fuzz runs completed with **0 findings**.
 - `python3 tools/ci/check_suites.py` and `python3 tools/ci/check_docs.py --base origin/main`: **0 documentation-shape failures**.
 
 ## What is still open

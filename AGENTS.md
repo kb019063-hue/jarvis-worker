@@ -684,6 +684,8 @@ was when the last watch ended.
 | | | | |
 | **A Range, named by two boundary points, by three implementations** ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
 | | | | |
+| **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
+| | | | |
 | **An `Attr` may be a range's boundary, and this engine refuses it** ([task](docs/tasks/859-an-attr-may-be-a-range-boundary.md)) | | | |
 | | | | |
 | **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |

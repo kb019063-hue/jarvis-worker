@@ -274,6 +274,18 @@ int main(int argc, char** argv) {
         TerminalRenderer terminal(4, 4);
         std::cout << terminal.to_ansi_string(commands);
         return 0;
+    } else if (test == "unicode_ambiguous_wide") {
+        // Phase 889: the same row with the terminal in the CJK ambiguous
+        // mode (LITEBIRD_TERMINAL_AMBIGUOUS=wide): U+00B1 takes two
+        // columns like 日, so the four-column row is exactly the two of
+        // them with no blank at the end. The renderer gets the mode from
+        // the environment, so this case is the same display list as
+        // unicode_ambiguous and a different setting around it.
+        DisplayList commands;
+        commands.add(text(0, 0, "\xC2\xB1\xE6\x97\xA5"));
+        TerminalRenderer terminal(4, 4);
+        std::cout << terminal.to_ansi_string(commands);
+        return 0;
     } else {
         std::cerr << "unknown case: " << test << '\n';
         return 2;

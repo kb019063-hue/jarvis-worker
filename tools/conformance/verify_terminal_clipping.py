@@ -22,10 +22,12 @@ indicators form one two-column flag, runs pair by parity, and a flag at the
 right edge is dropped whole. Phase 628 adds six more, one per UAX #29 class
 the full Grapheme_Cluster_Break table newly decides (ZWJ emoji, a ZWJ before a
 plain letter, Hangul jamo, Prepend, a Control format character) and one for
-East_Asian_Width ambiguous. Against the renderer before Phase 241 the original
-file scores 26/31: every one of its five Unicode cases fails, and the 26 Phase
-183 cases still pass, because geometry was never the defect. To reproduce that
-measurement:
+East_Asian_Width ambiguous. Phase 889 adds one more: the same ambiguous row
+with the terminal in the CJK ambiguous mode (LITEBIRD_TERMINAL_AMBIGUOUS=wide),
+where ± takes two columns like 日. Against the renderer before Phase 241 the
+original file scores 26/31: every one of its five Unicode cases fails, and the
+26 Phase 183 cases still pass, because geometry was never the defect. To
+reproduce that measurement:
 
     mkdir -p /tmp/baseline/include/litebird/render
     git show <pre-241-commit>:src/render/TerminalRenderer.cpp > /tmp/baseline/T.cpp
@@ -89,22 +91,29 @@ def is_regional_indicator(character: str) -> bool:
     return bool(character) and 0x1F1E6 <= ord(character[0]) <= 0x1F1FF
 
 
-def terminal_columns(text: str) -> int:
+def terminal_columns(text: str, ambiguous_wide: bool = False) -> int:
     """How many columns a cluster takes: UAX #11, as a terminal counts it.
 
     The width of the base character, except that a paired regional-indicator
     flag occupies two columns even though either indicator alone is narrow. A
     cluster of marks that starts with something invisible is one column rather
-    than none.
+    than none. With `ambiguous_wide` the terminal is in the CJK ambiguous mode
+    (Phase 889) and East_Asian_Width `A` takes two columns; the wide class and
+    what is not listed answer the same either way.
     """
     if not text:
         return 1
     if len(text) >= 2 and is_regional_indicator(text[0]) and is_regional_indicator(text[1]):
         return 2
     base = text[0]
-    if unicodedata.category(base) in ("Mn", "Me", "Cf"):
+    if unicodedata.category(base) in ("Mn", "Me"):
         return 1
-    return 2 if unicodedata.east_asian_width(base) in ("W", "F") else 1
+    east = unicodedata.east_asian_width(base)
+    if east in ("W", "F"):
+        return 2
+    if ambiguous_wide and east == "A":
+        return 2
+    return 1
 
 
 class TerminalModel:
@@ -190,7 +199,8 @@ YELLOW = (255, 255, 0)
 FOCUS = (245, 158, 11)
 
 
-def decode(stream: bytes, width: int, height: int, model: TerminalModel):
+def decode(stream: bytes, width: int, height: int, model: TerminalModel,
+           ambiguous_wide: bool = False):
     rows = stream.split(b"\x1b[0m\n")
     if len(rows) != height + 1 or rows[-1] != b"\x1b[0m":
         raise ValueError("wrong number of rows or missing final reset")
@@ -222,7 +232,7 @@ def decode(stream: bytes, width: int, height: int, model: TerminalModel):
             # grid. The ansi stream names it once and the terminal advances by
             # two; the second column is still a place in the row, and the cell
             # there is a blank in the same colours.
-            if text and terminal_columns(text) == 2:
+            if text and terminal_columns(text, ambiguous_wide) == 2:
                 cells.append((" ", fg, bg, bold))
         if len(cells) != width:
             # The width is counted in columns, and the fixture's viewport is
@@ -453,6 +463,17 @@ def unicode_expectations():
     write(g, 1, 0, ch="日", fg=black)
     write(g, 2, 0, ch=" ", fg=black)
     tests["unicode_ambiguous"] = g
+
+    g = [[(" ", DEFAULT, (30, 30, 30), False) for _ in range(4)] for _ in range(4)]
+    # Phase 889: the same row with the terminal in the CJK ambiguous mode
+    # (LITEBIRD_TERMINAL_AMBIGUOUS=wide). U+00B1 takes two columns like 日,
+    # so ± covers columns 0-1, 日 covers 2-3, and the row is exactly full —
+    # no blank at the end, which is the answer the narrow mode gives.
+    write(g, 0, 0, ch="±", fg=black)
+    write(g, 1, 0, ch=" ", fg=black)
+    write(g, 2, 0, ch="日", fg=black)
+    write(g, 3, 0, ch=" ", fg=black)
+    tests["unicode_ambiguous_wide"] = g
     return tests
 
 
@@ -508,7 +529,15 @@ def main():
         cases = expectations()
         cases.update(unicode_expectations())
         for name, expected in cases.items():
-            proc = subprocess.run([str(executable), name], capture_output=True, timeout=10)
+            # Hermetic per case: only unicode_ambiguous_wide runs with the
+            # terminal in the CJK ambiguous mode (Phase 889), and no ambient
+            # setting of LITEBIRD_TERMINAL_AMBIGUOUS can widen another case.
+            env = dict(os.environ)
+            env.pop("LITEBIRD_TERMINAL_AMBIGUOUS", None)
+            if name == "unicode_ambiguous_wide":
+                env["LITEBIRD_TERMINAL_AMBIGUOUS"] = "wide"
+            proc = subprocess.run([str(executable), name], capture_output=True,
+                                  timeout=10, env=env)
             if proc.returncode:
                 print(f"FAIL {name}: exited {proc.returncode}: {proc.stderr.decode(errors='replace').strip()}")
                 failures += 1
@@ -516,9 +545,10 @@ def main():
             try:
                 widths = {"empty_viewport": 0, "unicode_latin": 11,
                           "unicode_flags": 7, "unicode_flag_run": 3,
-                          "unicode_ambiguous": 4}
+                          "unicode_ambiguous": 4, "unicode_ambiguous_wide": 4}
                 actual = decode(proc.stdout, widths.get(name, 5),
-                                0 if name == "empty_viewport" else 4, model)
+                                0 if name == "empty_viewport" else 4, model,
+                                ambiguous_wide=(name == "unicode_ambiguous_wide"))
             except (ValueError, UnicodeDecodeError) as exc:
                 print(f"FAIL {name}: {exc}")
                 failures += 1

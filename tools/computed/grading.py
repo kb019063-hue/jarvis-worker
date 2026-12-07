@@ -118,6 +118,40 @@ def grade(cases: list[dict], engine: dict, jsdom: dict, chromium: dict, tally: T
     return tally
 
 
+def vacuous(cases: list[dict], engine: dict, jsdom: dict, chromium: dict,
+            exempt: tuple[str, ...] = ()) -> list[str]:
+    """The answers that are the same error in all three implementations.
+
+    A question whose body throws everywhere measures nothing: three
+    implementations answering `!ReferenceError` agree, the ledger stays empty, and
+    the lane reports a clean bill of health for a question it never asked. That is
+    how Phase 881's corpus hid a helper that named an undefined variable — the
+    mutation control caught it, because no perturbation could move an answer that
+    was the same exception on both pages.
+
+    A question that *is* about a throw is exempt by name (`exempt`), and so is any
+    key the corpus marks as an error question: the answer is then the name of the
+    error, which is what the question asked.
+    """
+    found: list[str] = []
+    for case in cases:
+        name = case["name"]
+        lines = {impl: table.get(name) for impl, table in
+                 (("engine", engine), ("jsdom", jsdom), ("chromium", chromium))}
+        if any(answer is None for answer in lines.values()):
+            continue
+        for key, value in lines["engine"].answers.items():
+            if not value.startswith("hits=!"):
+                continue
+            if key.split(" :: ", 1)[-1].split(":", 1)[-1].startswith("err:") or any(
+                    word and word in key for word in exempt):
+                continue
+            if all(lines[impl].answers.get(key, "").startswith("hits=!")
+                   for impl in ("jsdom", "chromium")):
+                found.append(f"{name} :: {key}")
+    return sorted(found)
+
+
 def summarise(tally: Tally) -> str:
     return (f"{tally.cases} cases, {tally.graded} graded answers, "
             f"{len(tally.excluded)} excluded, {len(tally.disagreements)} disagreements, "

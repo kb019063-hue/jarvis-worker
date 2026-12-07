@@ -100,39 +100,53 @@ TEST(the_terminal_shaded_borders_split_into_two_tones) {
 
     // 1. `groove`'s top edge (the dark side): the outer, upper half of each
     //    border cell is the dark tone in the background, the inner, lower
-    //    half the light tone in the foreground.
+    //    half the light tone in the foreground. Phase 850 splits the corners
+    //    along the diagonal: interior triangle at the left, half blocks along
+    //    the run, interior triangle at the right, the tones unchanged.
     {
         const std::vector<AnsiCell> row0 = cells_of_row(render(BorderStyle::Groove), 0);
         assert(row0.size() == 20);
-        for (int i = 0; i < 12; ++i) {
+        assert(row0[0].glyph == "\xE2\x97\xA3");  // ◢
+        color_is(row0[0], light, dark);
+        for (int i = 1; i < 11; ++i) {
             assert(row0[i].glyph == lower_half);
             color_is(row0[i], light, dark);
         }
+        assert(row0[11].glyph == "\xE2\x97\xA2");  // ◣
+        color_is(row0[11], light, dark);
     }
 
-    // 2. `ridge` draws the same half block with the tones the other way
-    //    round: outer light, inner dark. The pair is two tones apart now,
-    //    where Phase 646 drew both as one shade.
+    // 2. `ridge` draws the same glyphs with the tones the other way round:
+    //    outer light, inner dark. The pair is two tones apart now, where
+    //    Phase 646 drew both as one shade.
     {
         const std::vector<AnsiCell> row0 = cells_of_row(render(BorderStyle::Ridge), 0);
         assert(row0.size() == 20);
-        for (int i = 0; i < 12; ++i) {
+        assert(row0[0].glyph == "\xE2\x97\xA3");  // ◢
+        color_is(row0[0], dark, light);
+        for (int i = 1; i < 11; ++i) {
             assert(row0[i].glyph == lower_half);
             color_is(row0[i], dark, light);
         }
+        assert(row0[11].glyph == "\xE2\x97\xA2");  // ◣
+        color_is(row0[11], dark, light);
         assert(render(BorderStyle::Groove) != render(BorderStyle::Ridge));
     }
 
     // 3. `groove`'s bottom edge is not the dark side: outer light, inner
     //    dark, and the glyph flips so the foreground still carries the inner
-    //    (upper) half.
+    //    (upper) half. The corners are the interior triangles, same tones.
     {
         const std::vector<AnsiCell> row1 = cells_of_row(render(BorderStyle::Groove), 1);
         assert(row1.size() == 20);
-        for (int i = 0; i < 12; ++i) {
+        assert(row1[0].glyph == "\xE2\x97\xA5");  // ◥
+        color_is(row1[0], dark, light);
+        for (int i = 1; i < 11; ++i) {
             assert(row1[i].glyph == upper_half);
             color_is(row1[i], dark, light);
         }
+        assert(row1[11].glyph == "\xE2\x97\xA4");  // ◤
+        color_is(row1[11], dark, light);
     }
 
     // 4. The vertical edges, on a box tall enough to have interior rows: a
@@ -170,24 +184,28 @@ TEST(the_terminal_shaded_borders_split_into_two_tones) {
             assert(outset[i].glyph == "\xE2\x94\x81");  // ━
             color_is(outset[i], light, page);
         }
-        assert(inset.front().glyph == "\xE2\x94\x8F" && inset[11].glyph == "\xE2\x94\x93");  // ┏ ┓
+        assert(inset.front().glyph == "\xE2\x94\x8F");  // ┏: both its halves take the dark tone
         color_is(inset.front(), dark, page);
-        color_is(inset[11], dark, page);
-        assert(outset.front().glyph == "\xE2\x94\x8F" && outset[11].glyph == "\xE2\x94\x93");
+        assert(inset[11].glyph == "\xE2\x97\xA4");  // ◤: mixed corner, Phase 850
+        color_is(inset[11], dark, light);
+        assert(outset.front().glyph == "\xE2\x94\x8F");  // ┏: both its halves take the light tone
         color_is(outset.front(), light, page);
-        color_is(outset[11], light, page);
+        assert(outset[11].glyph == "\xE2\x97\xA4");  // ◤
+        color_is(outset[11], light, dark);
         assert(render(BorderStyle::Inset) != render(BorderStyle::Outset));
         // The glyphs alone are still the same: only the tone separates them.
         assert(plain_row(render(BorderStyle::Inset), 0) == plain_row(render(BorderStyle::Outset), 0));
     }
 
     // 6. A corner takes the horizontal edge that owns it: `groove`'s top-left
-    //    and top-right corners are the top edge's half block and its tones.
+    //    and top-right corners are the top edge's tones. Phase 850 splits
+    //    them along the diagonal, so the glyphs are the interior triangles;
+    //    suite 850 holds the whole corner map.
     {
         const std::vector<AnsiCell> row0 = cells_of_row(render(BorderStyle::Groove), 0);
-        assert(row0[0].glyph == lower_half);
+        assert(row0[0].glyph == "\xE2\x97\xA3");  // ◢
         color_is(row0[0], light, dark);
-        assert(row0[11].glyph == lower_half);
+        assert(row0[11].glyph == "\xE2\x97\xA2");  // ◣
         color_is(row0[11], light, dark);
     }
 

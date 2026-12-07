@@ -2567,6 +2567,16 @@ bool typed_array_iteration_length(const JsValue& value, std::size_t& length) {
     return true;
 }
 
+bool typed_array_has_elements(const JsValue& value) {
+    auto view = view_of(value);
+    if (!view || is_out_of_bounds(*view)) return false;
+    // An immutable buffer's elements are already non-writable and non-configurable,
+    // so SetIntegrityLevel's redefinition of them is the identical one and changes
+    // nothing (Phase 482 freezes such a view on purpose).
+    if (view->buffer->immutable) return false;
+    return effective_length(*view) > 0;
+}
+
 bool view_is_typed_array(const JsValue& value) {
     return value.is_object() && view_of(value) != nullptr;
 }

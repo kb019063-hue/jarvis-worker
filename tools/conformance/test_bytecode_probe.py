@@ -65,6 +65,36 @@ def main(probe: str, check_node: bool = False) -> int:
                 if json.loads(node.stdout) != [completion, type_name, text]:
                     raise AssertionError(f'{script!r}: unexpected Node result {node.stdout!r}')
 
+    # String(-0) and String(+0) are both "0"; Node's Object.is is an
+    # independent sign oracle, including on values that were thrown. Do not
+    # confuse the string "-0", a boxed number, or a negative nonzero with -0.
+    signed_numbers = [
+        ('0', 'number', '0', False), ('-0', 'number-negative-zero', '0', True),
+        ('-(-0)', 'number', '0', False), ('-1*0', 'number-negative-zero', '0', True),
+        ('0*(-1)', 'number-negative-zero', '0', True),
+        ('1/(-Infinity)', 'number-negative-zero', '0', True),
+        ('Math.round(-0.1)', 'number-negative-zero', '0', True),
+        ('-0.1', 'number', '-0.1', False), ('-Infinity', 'number', '-Infinity', False),
+        ('-NaN', 'number', 'NaN', False), ('1/Infinity', 'number', '0', False),
+        ('Object(-0)', 'object', '0', False), ('"-0"', 'string', '-0', False),
+    ]
+    for source, type_name, text, is_negative_zero in signed_numbers:
+        for completion, prefix in [('value', ''), ('threw', 'throw ')]:
+            script = prefix + source
+            expected = ('ok:' if completion == 'value' else 'err:') + type_name + ':' + text
+            actual = oracle.run_probe(probe, script)
+            if actual != {'ast': expected, 'vm': expected}:
+                raise AssertionError(f'{script!r}: expected {expected!r}, got {actual!r}')
+            if check_node:
+                code = ('let value,kind;try{value=(0,eval)(' + json.dumps(script) +
+                        ');kind="value"}catch(e){value=e;kind="threw"}'
+                        'console.log(JSON.stringify([kind,typeof value,String(value),Object.is(value,-0)]))')
+                node = subprocess.run(['node', '-e', code], capture_output=True,
+                                      text=True, timeout=10, check=True)
+                js_type = 'number' if type_name == 'number-negative-zero' else type_name
+                if json.loads(node.stdout) != [completion, js_type, text, is_negative_zero]:
+                    raise AssertionError(f'{script!r}: unexpected Node result {node.stdout!r}')
+
     # These values previously collided, split Python's lines, or could send
     # terminal controls. Test both completion kinds and the literal escape.
     payloads = [
@@ -135,6 +165,10 @@ def main(probe: str, check_node: bool = False) -> int:
                          (0, 'ast value 1\nvm value number 1\n'),
                          (0, 'ast value mystery 1\nvm value number 1\n'),
                          (0, 'ast value native 1\nvm value number 1\n'),
+                         (0, 'ast value number-negative-zero -0\nvm value number 0\n'),
+                         (0, 'ast threw number-negative-zero 1\nvm threw number 0\n'),
+                         (0, 'ast value number-negative-zero\nvm value number 0\n'),
+                         (0, 'ast value number-negative-zero \nvm value number 0\n'),
                          (0, 'ast threw string\nvm threw string x\n'),
                          (0, 'ast value string \\q\nvm value string ok\n'),
                          (0, 'ast value string \\x0A\nvm value string ok\n'),
@@ -251,6 +285,10 @@ def main(probe: str, check_node: bool = False) -> int:
         ('value', 'number', 'string', '42'),
         ('value', 'null', 'string', 'null'),
         ('threw', 'object', 'string', 'TypeError: boom'),
+        ('value', 'number-negative-zero', 'number', '0'),
+        ('value', 'number', 'number-negative-zero', '0'),
+        ('threw', 'number-negative-zero', 'number', '0'),
+        ('threw', 'number', 'number-negative-zero', '0'),
     ]:
         old_agrees, old_refuses = oracle.AGREES, oracle.REFUSES
         try:
@@ -298,6 +336,7 @@ def main(probe: str, check_node: bool = False) -> int:
         oracle.AGREES, oracle.REFUSES = old_agrees, old_refuses
 
     print(f'test_bytecode_probe: {len(cases)} completion cases, {len(typed_values) * 2} typed completions, '
+          f'{len(signed_numbers) * 2} numeric-sign completions, '
           f'{len(payloads) * 2} lossless payloads, {len(conversion_cases)} conversion failures, '
           f'compiler tag, checkpoint and refusal gate pass' +
           ('; Node checked' if check_node else ''))

@@ -689,18 +689,36 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
 /// whose `Symbol.iterator` is a function is the list, and anything else is
 /// refused with Node's other sentence. An ArrayBuffer is refused that way,
 /// because `ArrayBuffer.prototype.transfer` is a function.
+///
+/// Phase 851: a malformed iterator. Node's loop stops, and takes no list,
+/// where the engine's threw a TypeError: the method's result is not an object,
+/// `next` is not callable, or a step is not an object. Node then treats the
+/// value as one that is not iterable and reads its `transfer` all the same,
+/// so an argument whose iterator is malformed and which carries a `transfer`
+/// transfers that one; inside a `transfer`, where there is nothing to fall
+/// back to, the other sentence is the answer. `Symbol.iterator` is read once,
+/// here, and handed to the loop with the value it came from.
 std::vector<JsValue> message_port_transfer_list(const JsValue& transfer) {
     if (transfer.is_nullish()) return {};
     if (!transfer.is_object_like()) {
         js_throw_type_error("Optional transferList argument must be an iterable");
     }
-    if (transfer.get_property(kIteratorKey).is_function()) return js_iterable_to_vector(transfer);
+    const JsValue method = transfer.get_property(kIteratorKey);
+    if (method.is_function()) {
+        std::vector<JsValue> entries;
+        if (js_transfer_list_of(transfer, method, entries)) return entries;
+    }
     const JsValue list = transfer.get_property("transfer");
     if (list.is_undefined()) return {};
-    if (!list.is_object_like() || !list.get_property(kIteratorKey).is_function()) {
+    if (!list.is_object_like()) {
         js_throw_type_error("Optional options.transfer argument must be an iterable");
     }
-    return js_iterable_to_vector(list);
+    const JsValue inner = list.get_property(kIteratorKey);
+    std::vector<JsValue> entries;
+    if (!inner.is_function() || !js_transfer_list_of(list, inner, entries)) {
+        js_throw_type_error("Optional options.transfer argument must be an iterable");
+    }
+    return entries;
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(Realm& realm, const JsValue& value,
@@ -1005,32 +1023,6 @@ struct MediaQueryState : JsExotic {
     std::string media;
     bool matches{false};
 };
-
-// Enough of media queries for the questions scripts ask at start-up: the
-// window is a 1024x768 screen in light mode with a mouse.
-bool evaluate_media_query(const std::string& query) {
-    const std::string text = ascii_lower(strip_ascii_space(query));
-    if (text.empty() || text == "all" || text == "screen") return true;
-    if (text.find("print") != std::string::npos) return false;
-    auto feature = [&](const char* name, double& out) {
-        const auto at = text.find(name);
-        if (at == std::string::npos) return false;
-        const auto colon = text.find(':', at);
-        if (colon == std::string::npos) return false;
-        out = std::atof(text.c_str() + colon + 1);
-        return true;
-    };
-    double value = 0;
-    if (feature("min-width", value) && 1024 < value) return false;
-    if (feature("max-width", value) && 1024 > value) return false;
-    if (feature("min-height", value) && 768 < value) return false;
-    if (feature("max-height", value) && 768 > value) return false;
-    if (text.find("prefers-color-scheme: dark") != std::string::npos) return false;
-    if (text.find("prefers-reduced-motion: reduce") != std::string::npos) return false;
-    if (text.find("hover: none") != std::string::npos || text.find("pointer: coarse") != std::string::npos) return false;
-    if (text.find("orientation: portrait") != std::string::npos) return false;
-    return true;
-}
 
 void setup_media_query_list(Iface& I) {
     I.getter("media", [](Realm&) { return str(this_state<MediaQueryState>("MediaQueryList").media); });

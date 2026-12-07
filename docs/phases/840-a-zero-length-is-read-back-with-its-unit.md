@@ -88,3 +88,9 @@ answer, and was given its entry in the same block.
   value a grammar does not take, which is the row Fenralis holds
   (`docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md`), not a
   zero length.
+- Landing this phase on the merged tree tripped a defect that has nothing to do
+  with the zero length: a document whose computed style is read on thirty-five
+  elements leaves a later `postMessage` transfer's ArrayBuffer whole (suite 851
+  fails; the same repro fails on a clean `origin/main`). It is filed as its own
+  row, `docs/tasks/840-a-transferred-arraybuffer-stays-whole-after-thirty-five-computed-reads.md`;
+  this phase's suite keeps each of its two documents below the count.

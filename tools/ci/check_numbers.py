@@ -564,6 +564,88 @@ def check_denominators(problems: list[str]) -> list[tuple[Path, int, int]]:
     return found
 
 
+GRADED_ROW = re.compile(r"\*\*([\d,]+) answers graded, ([\d,]+) disagree\*\*")
+LEDGER_HEAD = re.compile(r"^# \d+ cases, (\d+) graded answers, .*?\b(\d+) disagreements\b", re.M)
+
+
+def answer_ledgers(directory: Path | None = None) -> dict[int, list[tuple[str, int]]]:
+    """The ledgers of answers under tests/, by how many answers each grades:
+    {graded: [(the file, its disagreements), ...]}, read from the head a lane
+    writes ("# 200 cases, 2646 graded answers, 36 excluded, 54 disagreements,
+    ...")."""
+    found: dict[int, list[tuple[str, int]]] = {}
+    base = directory if directory is not None else ROOT / "tests"
+    for path in sorted(base.glob("**/*ledger.txt")):
+        head = LEDGER_HEAD.search("".join(line for line in read(path).splitlines(True) if line.startswith("#")))
+        if head:
+            name = str(path.relative_to(ROOT)) if directory is None else path.name
+            found.setdefault(int(head.group(1)), []).append((name, int(head.group(2))))
+    return found
+
+
+def check_answer_rows(problems: list[str], text: str | None = None,
+                      ledgers: dict[int, list[tuple[str, int]]] | None = None) -> int:
+    """README.md's rows "**2,646 answers graded, 54 disagree**" against the
+    ledger that grades that many answers: the second number is the ledger's.
+    Returns how many rows were read.
+
+    Until 6 December 2026 nothing read these rows: they are prose, with no
+    `<!--metrics:...-->` mark, and the lane (`make diff-style-api` and its
+    like) reads the ledger and not README.md. That morning #837 took the
+    ledger of the declaration API from 69 disagreements to 28, with no watch
+    on, and its row went on saying 69 on `main` for seven hours; the same
+    day #838 conflicted with `main` in exactly these rows, and what its
+    numbers should become could be told from the ledgers alone.
+
+    The ledger is found by the first number, the answers graded, which the
+    lane writes into the ledger's head too. A row that no ledger grades so
+    many answers for, or that two do, is said and not guessed."""
+    text = visible(read(README)) if text is None else text
+    ledgers = answer_ledgers() if ledgers is None else ledgers
+    rows = 0
+    for match in GRADED_ROW.finditer(text):
+        rows += 1
+        graded, stated = first_number(match.group(1)), first_number(match.group(2))
+        owners = ledgers.get(graded, [])
+        if len(owners) != 1:
+            problems.append(f"README.md: \"{match.group(0).strip('*')}\": "
+                            + ("no ledger under tests/ grades" if not owners else
+                               f"{len(owners)} ledgers ({', '.join(name for name, _ in owners)}) each grade")
+                            + f" {graded:,} answers, so nothing says what the second number is")
+            continue
+        name, disagreements = owners[0]
+        if stated != disagreements:
+            problems.append(f"README.md: \"{match.group(0).strip('*')}\", and {name} has {disagreements:,} "
+                            f"disagreements: write {disagreements:,} (the lane wrote the ledger; nobody wrote the row)")
+    return rows
+
+
+def self_test_answer_rows() -> int:
+    ledgers = {2646: [("ledger.txt", 54)], 4340: [("style-ledger.txt", 28)], 100: [("a.txt", 1), ("b.txt", 2)]}
+    cases = (
+        ("a row that says what its ledger has", "| **2,646 answers graded, 54 disagree** - text |", 1, 0, ""),
+        ("a row that is behind its ledger (#837, 6 December)", "| **4,340 answers graded, 69 disagree** |", 1, 1,
+         "style-ledger.txt has 28 disagreements: write 28"),
+        ("two rows, one of them behind", "**2,646 answers graded, 54 disagree** and **4,340 answers graded, 30 disagree**",
+         2, 1, "write 28"),
+        ("a row no ledger grades so many answers for", "**999 answers graded, 5 disagree**", 1, 1, "no ledger under tests/ grades 999"),
+        ("a row two ledgers could be meant by", "**100 answers graded, 1 disagree**", 1, 1, "2 ledgers (a.txt, b.txt) each grade 100"),
+        ("no such row: nothing asked", "| Engine unit tests | 833 suites |", 0, 0, ""),
+    )
+    failures = 0
+    for what, text, want_rows, want_problems, words in cases:
+        problems: list[str] = []
+        rows = check_answer_rows(problems, text, ledgers)
+        if rows != want_rows or len(problems) != want_problems or words not in " ".join(problems):
+            print(f"  FAIL  answer rows: {what}: {rows} row(s), {problems!r}")
+            failures += 1
+    head = "# a ledger\n# 200 cases, 4340 graded answers, 73 excluded, 28 disagreements, 0 unanswered, 0 refusals\n#\ncase-0008 :: q0:length\n"
+    if LEDGER_HEAD.search(head) is None or LEDGER_HEAD.search(head).groups() != ("4340", "28"):
+        print("  FAIL  answer rows: the head of a ledger is not read")
+        failures += 1
+    return failures
+
+
 def check_suite_count(problems: list[str]) -> int:
     registered = suite_count()
     lines = visible(read(README)).split("\n")
@@ -724,7 +806,8 @@ def self_test() -> int:
         failures += 1
     failures += self_test_suite_count()
     failures += self_test_own_files()
-    total = len(SELF_TEST_CASES) + 4 + 1 + 4 + 1
+    failures += self_test_answer_rows()
+    total = len(SELF_TEST_CASES) + 4 + 1 + 4 + 1 + 7
     if failures:
         print(f"\ncheck_numbers --self-test: {failures} failure(s)")
         return 1
@@ -770,6 +853,9 @@ def main(argv: list[str]) -> int:
     floors: list[str] = []
     floor_count = check_floors(floors, values)
 
+    answers: list[str] = []
+    answer_rows = check_answer_rows(answers)
+
     print("check_numbers: the numbers the documents publish")
     if arithmetic:
         print(f"  FAIL  README.md, ROADMAP.md: {percentages} percentage claims")
@@ -803,7 +889,12 @@ def main(argv: list[str]) -> int:
     else:
         print(f"  ok    ci.yml and the Makefile: {floor_count} floor(s) match the ledger")
 
-    problems = arithmetic + denominators + suites + marked + floors
+    if answers:
+        print(f"  FAIL  README.md: {len(answers)} of {answer_rows} row(s) of graded answers disagree with their ledger")
+    else:
+        print(f"  ok    README.md: {answer_rows} row(s) of graded answers say what their ledgers have")
+
+    problems = arithmetic + denominators + suites + marked + floors + answers
     if problems:
         print()
         for problem in problems:

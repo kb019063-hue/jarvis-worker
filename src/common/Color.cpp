@@ -542,7 +542,7 @@ inline int hex_nibble(char c) {
 
 bool parse_func_call(std::string_view text, std::string& lower_name, std::string_view& args) {
     text = trim_ws(text);
-    if (text.size() < 3 || text.back() != ')') return false;
+    if (text.size() < 3) return false;
     const size_t open = text.find('(');
     if (open == std::string_view::npos || open == 0) return false;
     // Validate function name characters (ASCII letters, digits, '-')
@@ -550,17 +550,35 @@ bool parse_func_call(std::string_view text, std::string& lower_name, std::string
         const unsigned char ch = static_cast<unsigned char>(text[i]);
         if (!std::isalnum(ch) && ch != '-') return false;
     }
-    // Verify the opening '(' matches the final ')' at depth 0
+    // Verify the opening '(' matches the final ')' at depth 0. A function
+    // whose '(' is never closed is closed at the end of the input instead
+    // (CSS Syntax 3 §4.3.9: consume a function reaches EOF and returns what
+    // it holds) — `color: rgb(1,2,3` is the rgb() of `1,2,3`, and what it
+    // holds is the value (Phase 865, finding 865; finding 847's cause 4).
+    // Junk after the ')' that does close the function is still refused.
     int depth = 0;
+    bool closed = false;
     for (size_t i = open; i < text.size(); ++i) {
         if (text[i] == '(') ++depth;
         else if (text[i] == ')') {
             --depth;
             if (depth < 0) return false;
-            if (depth == 0 && i + 1 != text.size()) return false;
+            if (depth == 0) {
+                if (i + 1 != text.size()) return false;
+                closed = true;
+            }
         }
     }
-    if (depth != 0) return false;
+    if (depth < 0) return false;
+    if (depth > 0) {
+        // Open to the end: the rest of the text is the argument list, as if
+        // the missing ')' were written — no closing parenthesis is appended,
+        // the view simply runs to the end.
+        lower_name = ascii_lower(text.substr(0, open));
+        args = text.substr(open + 1);
+        return true;
+    }
+    if (!closed) return false;
     lower_name = ascii_lower(text.substr(0, open));
     args = text.substr(open + 1, text.size() - open - 2);
     return true;

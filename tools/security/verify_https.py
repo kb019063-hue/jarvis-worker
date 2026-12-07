@@ -81,8 +81,26 @@ def ca_config(root: Path, issuer: str, cert: Path, key: Path) -> Path:
     return config
 
 
-def extensions(san: str | None, is_ca: bool) -> str:
-    lines = ['basicConstraints = critical,' + ('CA:TRUE' if is_ca else 'CA:FALSE')]
+def revoke_and_bundle(root: Path, issuer: str, issuer_pair: tuple[Path, Path],
+                      certificate: Path) -> Path:
+    """Revoke one issued certificate and package its issuer's CRL with the trust anchor."""
+    config = ca_config(root, issuer, *issuer_pair)
+    openssl('ca', '-batch', '-config', str(config), '-revoke', str(certificate),
+            '-crl_reason', 'keyCompromise')
+    crl = root / f'{issuer}-revoked.crl.pem'
+    openssl('ca', '-batch', '-config', str(config), '-gencrl', '-crldays', '2', '-out', str(crl))
+    bundle = root / f'{issuer}-trust-with-crl.pem'
+    bundle.write_bytes(issuer_pair[0].read_bytes() + crl.read_bytes())
+    return bundle
+
+
+def extensions(san: str | None, is_ca: bool, path_length: int | None = None) -> str:
+    if path_length is not None and (not is_ca or path_length < 0):
+        raise ValueError('path length is only valid as a non-negative CA constraint')
+    constraints = 'CA:TRUE' if is_ca else 'CA:FALSE'
+    if path_length is not None:
+        constraints += f',pathlen:{path_length}'
+    lines = ['basicConstraints = critical,' + constraints]
     if is_ca:
         lines.append('keyUsage = critical,keyCertSign,cRLSign')
     else:
@@ -113,13 +131,14 @@ def root_certificate(root: Path, name: str) -> tuple[Path, Path]:
 
 def issued(root: Path, name: str, issuer: str,
            issuer_cert: Path, issuer_key: Path, *,
-           san: str | None = None, is_ca: bool = False, days: int = 2,
+           san: str | None = None, is_ca: bool = False,
+           path_length: int | None = None, days: int = 2,
            startdate: str | None = None, enddate: str | None = None) -> tuple[Path, Path]:
-    """A certificate signed by `issuer`, with dates when they are asked for."""
+    """A certificate signed by `issuer`, with dates or a CA path limit when asked for."""
     key, csr = keypair(root, name)
     cert = root / f'{name}.crt'
     outside = root / f'{name}.ext'
-    outside.write_text(extensions(san, is_ca))
+    outside.write_text(extensions(san, is_ca, path_length))
     config = ca_config(root, issuer, issuer_cert, issuer_key)
     dates = ['-startdate', startdate, '-enddate', enddate] if startdate and enddate else ['-days', str(days)]
     openssl('ca', '-batch', '-config', str(config), '-in', str(csr), '-out', str(cert),
@@ -240,7 +259,9 @@ _VERIFY_NAMES: dict[int, str] = {
     19: 'self-signed certificate in certificate chain',
     20: 'unable to get local issuer certificate',
     21: 'unable to verify the first certificate',
+    23: 'certificate revoked',
     24: 'invalid CA certificate',
+    25: 'path length constraint exceeded',
     27: 'certificate not trusted',
     62: 'hostname mismatch',
     64: 'IP address mismatch',
@@ -253,8 +274,8 @@ _NAMES_CONFIRMED = False
 def confirm_verify_names(root: Path) -> None:
     """Ask `openssl verify` to correct `_VERIFY_NAMES` before anything uses it.
 
-    Three fixtures are built — a name mismatch, an untrusted issuer, and a
-    certificate that is not yet valid — and the code-and-name line the tool
+    Fixtures are built for the name, issuer, date, CA path-length, and CRL
+    errors used by the differential. The code-and-name line `openssl verify`
     prints is read back over the table. If OpenSSL words a code differently
     from the table, the table takes OpenSSL's wording; that is the whole point
     of not trusting the table's author.
@@ -264,18 +285,33 @@ def confirm_verify_names(root: Path) -> None:
         return
     root_ca = root_certificate(root, 'names-root')
     other_ca = root_certificate(root, 'names-other')
+    path_limited_ca = issued(root, 'names-pathlen-ca', 'names-root', *root_ca,
+                             is_ca=True, path_length=0)
+    subordinate_ca = issued(root, 'names-subordinate-ca', 'names-pathlen-ca',
+                            *path_limited_ca, is_ca=True)
+    path_length_leaf = issued(root, 'names-pathlen-leaf', 'names-subordinate-ca',
+                              *subordinate_ca, san='DNS:localhost')
+    path_length_chain = chain_file(root, 'names-pathlen-untrusted',
+                                   [subordinate_ca[0], path_limited_ca[0]])
+    revoked = issued(root, 'names-revoked', 'names-root', *root_ca, san='DNS:localhost')
+    revoked_bundle = revoke_and_bundle(root, 'names-root', root_ca, revoked[0])
     fixtures = [
-        (issued(root, 'names-wrong', 'names-root', *root_ca, san='DNS:other.invalid'), root_ca[0], 'localhost'),
-        (issued(root, 'names-ut', 'names-root', *root_ca, san='DNS:localhost'), other_ca[0], 'localhost'),
+        (issued(root, 'names-wrong', 'names-root', *root_ca, san='DNS:other.invalid'), root_ca[0], 'localhost', None, []),
+        (issued(root, 'names-ut', 'names-root', *root_ca, san='DNS:localhost'), other_ca[0], 'localhost', None, []),
         (issued(root, 'names-future', 'names-root', *root_ca, san='DNS:localhost',
-                startdate='20990101000000Z', enddate='20990201000000Z'), root_ca[0], 'localhost'),
+                startdate='20990101000000Z', enddate='20990201000000Z'), root_ca[0], 'localhost', None, []),
         (issued(root, 'names-expired', 'names-root', *root_ca, san='DNS:localhost',
-                startdate='20200101000000Z', enddate='20200102000000Z'), root_ca[0], 'localhost'),
+                startdate='20200101000000Z', enddate='20200102000000Z'), root_ca[0], 'localhost', None, []),
+        (path_length_leaf, root_ca[0], 'localhost', path_length_chain, []),
+        (revoked, revoked_bundle, 'localhost', None, ['-crl_check']),
     ]
-    for (certificate, _), trust, host in fixtures:
-        result = subprocess.run(['openssl', 'verify', '-CAfile', str(trust),
-                                 '-verify_hostname', host, str(certificate)],
-                                capture_output=True, text=True)
+    for (certificate, _), trust, host, untrusted, verify_options in fixtures:
+        command = ['openssl', 'verify', '-CAfile', str(trust), '-verify_hostname', host]
+        command.extend(verify_options)
+        if untrusted is not None:
+            command.extend(['-untrusted', str(untrusted)])
+        command.append(str(certificate))
+        result = subprocess.run(command, capture_output=True, text=True)
         for line in (result.stdout + result.stderr).splitlines():
             match = re.match(r'error (\d+) at \d+ depth lookup: (.*?)\s*$', line)
             if match:
@@ -284,17 +320,19 @@ def confirm_verify_names(root: Path) -> None:
 
 
 # The X509_V_ERR number the engine will print for each name Python reports.
-# Two independent readers of the same decision: Python's ssl says what was
-# wrong with the certificate, the engine says which code it saved, and the
-# harness checks that they agree. A table rather than a shared string, because
-# the point is that the two were produced by different code.
+# Python's ssl and the engine exercise separate clients, though both use
+# OpenSSL here; the harness checks that they report the same verification
+# decision. A table rather than a shared string keeps the code assertion
+# explicit.
 CODE_FOR_REASON = {
     'certificate has expired': 10,
+    'certificate revoked': 23,
     'certificate is not yet valid': 9,
     'hostname mismatch': 62,
     'IP address mismatch': 64,
     'unable to get local issuer certificate': 20,
     'invalid CA certificate': 79,
+    'path length constraint exceeded': 25,
     'self-signed certificate': 18,
     'self-signed certificate in certificate chain': 19,
     'unable to verify the first certificate': 21,
@@ -311,7 +349,7 @@ def engine_reason(stderr: bytes) -> tuple[int, str] | None:
     return int(match.group(1)), (match.group(2) or '').strip()
 
 
-def reason(port: int, host: str, trust: Path) -> str:
+def reason(port: int, host: str, trust: Path, *, crl_check: bool = False) -> str:
     """Which X.509 verification code Python's ssl gives for this fixture.
 
     `oracle()` answers whether the fixture is accepted. This answers *why* it
@@ -322,6 +360,8 @@ def reason(port: int, host: str, trust: Path) -> str:
     ctx = ssl.create_default_context(cafile=str(trust))
     # A trusted certificate may terminate the chain even when not self-signed.
     ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    if crl_check:
+        ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_LEAF
     try:
         with socket.create_connection((host, port), timeout=3) as raw:
             with ctx.wrap_socket(raw, server_hostname=host) as tls:
@@ -336,8 +376,8 @@ def reason(port: int, host: str, trust: Path) -> str:
         return _VERIFY_NAMES.get(error.verify_code, f'CODE_{error.verify_code}')
 
 
-def oracle(port: int, host: str, trust: Path) -> bool:
-    return reason(port, host, trust) == 'OK'
+def oracle(port: int, host: str, trust: Path, *, crl_check: bool = False) -> bool:
+    return reason(port, host, trust, crl_check=crl_check) == 'OK'
 
 
 def url_for(host: str, port: int) -> str:
@@ -563,6 +603,10 @@ def main() -> int:
         confirm_verify_names(root)
         root_ca = root_certificate(root, 'root')
         intermediate = issued(root, 'inter', 'root', *root_ca, is_ca=True)
+        path_limited_intermediate = issued(root, 'path-limited-inter', 'root', *root_ca,
+                                           is_ca=True, path_length=0)
+        subordinate_intermediate = issued(root, 'subordinate-inter', 'path-limited-inter',
+                                          *path_limited_intermediate, is_ca=True)
         expired_intermediate = issued(root, 'expired-inter', 'root', *root_ca, is_ca=True,
                                       startdate='20200101000000Z', enddate='20200102000000Z')
         not_a_ca = issued(root, 'not-a-ca', 'root', *root_ca, is_ca=False, san='DNS:localhost')
@@ -579,6 +623,10 @@ def main() -> int:
             'v6-only': leaf('v6-only', 'inter', intermediate, san='DNS:localhost,IP:::1'),
             'chained': leaf('chained', 'inter', intermediate,
                             san='DNS:localhost,IP:127.0.0.1,IP:::1'),
+            'path-limited-leaf': leaf('path-limited-leaf', 'path-limited-inter',
+                                      path_limited_intermediate, san='DNS:localhost'),
+            'path-too-deep': leaf('path-too-deep', 'subordinate-inter',
+                                  subordinate_intermediate, san='DNS:localhost'),
             'expired': leaf('expired', 'inter', intermediate, san='DNS:localhost',
                             startdate='20200101000000Z', enddate='20200102000000Z'),
             'future': leaf('future', 'inter', intermediate, san='DNS:localhost',
@@ -587,13 +635,26 @@ def main() -> int:
                                    san='DNS:localhost'),
             'bad-issuer': leaf('bad-issuer', 'not-a-ca', not_a_ca, san='DNS:localhost'),
             'default': leaf('default', 'root', root_ca, san='DNS:other.invalid'),
+            'crl-revoked': leaf('crl-revoked', 'root', root_ca,
+                                san='DNS:localhost,IP:127.0.0.1'),
+            'crl-control': leaf('crl-control', 'root', root_ca,
+                                san='DNS:localhost,IP:127.0.0.1'),
         }
+        revocation_bundle = revoke_and_bundle(root, 'root', root_ca,
+                                              identities['crl-revoked'][0])
         proxy_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         proxy_tls.load_cert_chain(*identities['ip'])
         wrong_proxy_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         wrong_proxy_tls.load_cert_chain(*identities['dns'])
         served = {
             'chained': chain_file(root, 'chained', [identities['chained'][0], intermediate[0]]),
+            'path-limited-leaf': chain_file(
+                root, 'path-limited-leaf',
+                [identities['path-limited-leaf'][0], path_limited_intermediate[0]]),
+            'path-too-deep': chain_file(
+                root, 'path-too-deep',
+                [identities['path-too-deep'][0], subordinate_intermediate[0],
+                 path_limited_intermediate[0]]),
             'expired': chain_file(root, 'expired', [identities['expired'][0], intermediate[0]]),
             'future': chain_file(root, 'future', [identities['future'][0], intermediate[0]]),
             'expired-issuer': chain_file(root, 'expired-issuer',
@@ -601,6 +662,8 @@ def main() -> int:
             'bad-issuer': chain_file(root, 'bad-issuer', [identities['bad-issuer'][0], not_a_ca[0]]),
             'v4-only': chain_file(root, 'v4-only', [identities['v4-only'][0], intermediate[0]]),
             'v6-only': chain_file(root, 'v6-only', [identities['v6-only'][0], intermediate[0]]),
+            'crl-revoked': chain_file(root, 'crl-revoked', [identities['crl-revoked'][0]]),
+            'crl-control': chain_file(root, 'crl-control', [identities['crl-control'][0]]),
         }
         # A virtual host for the SNI cases: the name `localhost` is answered by the
         # chain above, and anything else — or no name at all — by this certificate.
@@ -634,6 +697,13 @@ def main() -> int:
              identities['chained'][1], 'localhost', root_ca[0], 'unable to get local issuer certificate', None, None),
             ('intermediate marked not a CA', served['bad-issuer'], identities['bad-issuer'][1],
              'localhost', root_ca[0], 'invalid CA certificate', None, None),
+            # A pathlen:0 intermediate can still issue leaves, but not another
+            # non-self-issued CA below it.
+            ('pathlen zero permits a directly issued leaf', served['path-limited-leaf'],
+             identities['path-limited-leaf'][1], 'localhost', root_ca[0], None, None, None),
+            ('subordinate CA exceeds intermediate path length', served['path-too-deep'],
+             identities['path-too-deep'][1], 'localhost', root_ca[0],
+             'path length constraint exceeded', None, None),
             # A local trust store may anchor at an intermediate or even the leaf;
             # trust still does not waive identity or validity checks.
             ('trusted intermediate without root', identities['chained'][0],
@@ -685,6 +755,7 @@ def main() -> int:
                 reference_reason = reason(port, host, trust)
             with server(certificates, key, address, virtual) as (port, requests, seen):
                 env = os.environ.copy()
+                env.pop('LITEBIRD_SSL_CRL_CHECK', None)
                 env['LITEBIRD_SSL_CA_FILE'] = str(trust)
                 result = subprocess.run([binary, '--dump-dom', url_for(host, port)],
                                         env=env, capture_output=True, timeout=15)
@@ -724,6 +795,50 @@ def main() -> int:
             if not ok:
                 print(result.stderr.decode(errors='replace')[:2000])
 
+        # CRL checking is opt-in because the default system trust store normally
+        # has no current CRLs. The same root+CRL bundle is loaded by Python and
+        # the engine, and the unrevoked sibling proves the CRL is usable rather
+        # than merely causing every certificate to fail closed.
+        crl_cases = [
+            ('unrevoked certificate passes CRL checking', served['crl-control'],
+             identities['crl-control'][1], None),
+            ('revoked certificate fails CRL checking', served['crl-revoked'],
+             identities['crl-revoked'][1], 'certificate revoked'),
+        ]
+        for label, certificates, key, expected in crl_cases:
+            with server(certificates, key, '127.0.0.1') as (port, _, _):
+                reference_reason = reason(port, '127.0.0.1', revocation_bundle, crl_check=True)
+            with server(certificates, key, '127.0.0.1') as (port, requests, _):
+                env = os.environ.copy()
+                env['LITEBIRD_SSL_CA_FILE'] = str(revocation_bundle)
+                env['LITEBIRD_SSL_CRL_CHECK'] = '1'
+                result = subprocess.run([binary, '--dump-dom', url_for('127.0.0.1', port)],
+                                        env=env, capture_output=True, timeout=15)
+            accepted = result.returncode == 0 and MARKER in result.stdout
+            reported = engine_reason(result.stderr)
+            rejected = result.returncode == 1 and not requests and reported is not None
+            if expected is None:
+                ok = accepted and reference_reason == 'OK'
+            else:
+                wanted = CODE_FOR_REASON.get(reference_reason)
+                ok = (rejected and reference_reason == expected and reported is not None and
+                      (wanted is None or reported[0] == wanted))
+            failures += not ok
+            if expected is not None and reference_reason != expected:
+                detail = f'FIXTURE IS WRONG: refused as {reference_reason!r}, built as {expected!r}'
+                failures += 1
+            else:
+                if accepted:
+                    verdict = 'Litebird loaded it'
+                elif reported is None:
+                    verdict = 'Litebird refused it without a reason'
+                else:
+                    verdict = f'Litebird refused it: code {reported[0]} {reported[1]}'.strip()
+                detail = f'Python={reference_reason}, {verdict}'
+            print(f'{"PASS" if ok else "FAIL"} {label}: {detail}')
+            if not ok:
+                print(result.stderr.decode(errors='replace')[:2000])
+
         # Proxy routing + CONNECT tunnel differential checks against Python stdlib
         proxy_cases = 0
 
@@ -735,6 +850,7 @@ def main() -> int:
 
         def base_proxy_env(trust: Path | None) -> dict[str, str]:
             env = os.environ.copy()
+            env.pop('LITEBIRD_SSL_CRL_CHECK', None)
             for key in ('HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy',
                         'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy'):
                 env[key] = ''
@@ -918,7 +1034,7 @@ def main() -> int:
                     ok,
                     f'engine={rep}, proxy_recs={len(proxy_recs)}, origin_reqs={len(requests)}')
 
-        print(f'{len(cases) + proxy_cases} HTTPS cases; {failures} failure(s).')
+        print(f'{len(cases) + len(crl_cases) + proxy_cases} HTTPS cases; {failures} failure(s).')
     return int(bool(failures))
 
 

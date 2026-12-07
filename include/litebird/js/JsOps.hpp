@@ -262,6 +262,21 @@ void js_append_code_point(std::string& out, uint32_t code_point);
 void js_iterate(const JsValue& iterable, const std::function<bool(const JsValue&)>& visit);
 std::vector<JsValue> js_iterable_to_vector(const JsValue& iterable);
 
+/// The read a transfer list gets in Node (v22.22.3, measured in Phase 851):
+/// `method` is what `iterable[Symbol.iterator]` answered, read once by the
+/// caller, and the iterator is walked with a native loop that *stops* where
+/// ECMA-262 7.4.3 would throw a TypeError — the method's result is not an
+/// object, `next` is not callable, or a step is not an object. False is
+/// returned then, and `out` is left as it was: nothing read so far is kept.
+/// What the method, `next`, `done` or `value` throws is thrown, and the
+/// iterator's `return` is never asked for. True, with the entries in `out`,
+/// when a step said `done`; `done` is read before `value`, and `value` is
+/// not read when `done` is truthy.
+///
+/// This is not js_iterable_to_vector(): that one is the language's rule, for
+/// `for…of`, spread and `Array.from`, and keeps its TypeErrors.
+bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::vector<JsValue>& out);
+
 /// What `array[index]` reads, which is what the standard's `Get` gives and
 /// what the iterator, `join`, `includes`, `at` and `JSON.stringify` are
 /// defined by: the element when there is one, and for a hole whatever the

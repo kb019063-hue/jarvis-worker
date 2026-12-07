@@ -1209,10 +1209,25 @@ private:
     }
 
     bool unsupported(const JsValue& value) {
+        // The refusal names the value, in the words the value gives about
+        // itself, and only falls back to "A <kind>" for a value that has no
+        // words of its own (finding 813, Phase 695's other half).
         if (value.is_function()) {
             const std::string description = value.to_string();
             m_error = (description.empty() ? "a function" : description) +
                       std::string(" could not be cloned.");
+        } else if (value.is_symbol()) {
+            // V8 and Node print `Symbol(s) could not be cloned.`: the symbol's
+            // own description, not "A symbol".
+            const std::string description = value.to_string();
+            m_error = (description.empty() ? "Symbol()" : description) + std::string(" could not be cloned.");
+        } else if (value.type == JsType::Object && value.object_val &&
+                   (value.object_val->klass == ObjectClass::WeakMap ||
+                    value.object_val->klass == ObjectClass::WeakSet ||
+                    value.object_val->klass == ObjectClass::Promise)) {
+            // Node prints the engine's inspection form for these -- `#<WeakMap>`,
+            // `#<Promise>` -- where the plain words would say "A WeakMap".
+            m_error = std::string("#<") + unsupported_clone_kind(value) + "> could not be cloned.";
         } else {
             m_error = std::string("A ") + unsupported_clone_kind(value) + " could not be cloned.";
         }
@@ -2044,6 +2059,45 @@ std::vector<JsValue> js_iterable_to_vector(const JsValue& iterable) {
         out = iterable.array_snapshot();
     }
     return out;
+}
+
+bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::vector<JsValue>& out) {
+    // Node's own loop, for a transfer list: what is not an object, or not
+    // callable, ends the walk with no list instead of a TypeError, and the
+    // entries read so far are dropped. `iterate_with` above stays the
+    // language's loop — `for…of`, spread and `Array.from` keep 7.4.3's
+    // TypeErrors — so this one is written out beside it, and only the two
+    // transfer-list readers call it.
+    if (method_is_installed(iterable, method)) {
+        // An array or a string the realm still iterates itself: its iterator
+        // would answer the same, so none is made.
+        std::vector<JsValue> entries;
+        if (iterable.type == JsType::String) {
+            auto collect = [&](const JsValue& v) {
+                entries.push_back(v);
+                return true;
+            };
+            visit_code_points(iterable, collect);
+            out = std::move(entries);
+        } else {
+            out = iterable.array_snapshot();
+        }
+        return true;
+    }
+    JsValue iterator = method.call_with_this(iterable, {});
+    if (!iterator.is_object_like()) return false;
+    // Read once, before the first step, as Node reads it.
+    JsValue next = iterator.get_property("next");
+    if (!next.is_function()) return false;
+    std::vector<JsValue> entries;
+    while (true) {
+        JsValue step = js_call(next, iterator, {});
+        if (!step.is_object_like()) return false;
+        if (step.get_property("done").is_truthy()) break;
+        entries.push_back(step.get_property("value"));
+    }
+    out = std::move(entries);
+    return true;
 }
 
 // ---------------------------------------------------------------------------

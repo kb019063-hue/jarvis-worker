@@ -41,6 +41,16 @@ bool is_buffer_source(const JsValue& value);
 /// throw on detached or out-of-bounds views. False for all other objects.
 bool typed_array_iteration_length(const JsValue& value, std::size_t& length);
 
+/// Phase 852: true for a typed array (not a DataView) that is in bounds, has one
+/// or more elements right now, and is not over an immutable buffer (whose elements
+/// already are non-writable and non-configurable, so freezing them changes
+/// nothing). A detached or out-of-bounds view has none, and so does a zero-length
+/// one; `Object.freeze` refuses only the first kind (Node
+/// v22.22.3: it refuses `new Uint8Array(4)` and a length-tracking view of length 4,
+/// and freezes a zero-length view, a view that has been resized to 0, and a view
+/// that is out of bounds).
+bool typed_array_has_elements(const JsValue& value);
+
 /// The bytes of an `ArrayBuffer`, any typed-array view, or a `DataView`, copied
 /// out: the whole buffer for a buffer, and the view's live window of it for a
 /// view. False when `value` is none of these, or when the buffer has been

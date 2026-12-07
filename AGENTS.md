@@ -147,7 +147,22 @@ own.
    - **what the landing session cannot land goes back**, with one line on
      the board and the same in #N:
      `Lander: #N is yours again (head abc1234): why`. #N is then left alone
-     until its head is another commit;
+     until its head is another commit. **One that GitHub would still merge
+     as it is becomes a draft with that line** (it went back for what it
+     does, not for a conflict): mend it, push, and `gh pr ready N` with
+     that push;
+   - **one that is right in what it is for, and worse than `main` in one
+     thing beside it, lands all the same** (the person, 6 December): with a
+     row in "Open tasks" for what it made worse, and a line in #N,
+     `Lander: #N made main worse in one thing: …`, that asks you why.
+     **Answer it in #N.** The report to the person names you and your
+     reason, and the person retires an agent that makes `main` worse
+     without one;
+   - **what the landing session writes of your pull requests is counted**
+     (`python3 tools/watch/record.py`, which the person reads): each time
+     one went back, each `made main worse in one thing`, and
+     `Lander: #N was merged against a rule: …`, which is a merge while a
+     watch was on or on the short run. Your answer in #N stands under it;
    - the landing session pushes nothing to anybody's branch, and closes no
      pull request but on the person's word. A finished pull request whose
      agent is gone, and whose conflict needs no judgement (the suite count,
@@ -653,11 +668,29 @@ was when the last watch ended.
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
+| **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
+| | | | |
+| **A sheet's `media` list is missing** ([task](docs/tasks/853-a-sheets-media-list-is-missing.md)) | | | |
+| | | | |
+| **`insertRule` refuses a rule both references take** ([task](docs/tasks/853-insert-rule-refuses-a-rule-both-references-take.md)) | | | |
+| | | | |
+| **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | | |
+| | | | |
+| **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
+| | | | |
+| **An empty declaration block gets two spaces** ([task](docs/tasks/853-an-empty-declaration-block-gets-two-spaces.md)) | | | |
+| | | | |
+| **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
+| | | | |
+| **A Range, named by two boundary points, by three implementations** ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
+| | | | |
+| **An `Attr` may be a range's boundary, and this engine refuses it** ([task](docs/tasks/859-an-attr-may-be-a-range-boundary.md)) | | | |
+| | | | |
 | **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
-| **A function left open at the end of a declaration list is refused** ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
+| ~~**A function left open at the end of a declaration list is refused**~~ **Done in Phase 865** ([phase](docs/phases/865-a-function-left-open-at-the-end-is-closed.md), [finding](docs/findings/865-closed-at-the-end-is-not-closed-with-the-arguments.md)) ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
 | | | | |
 | **`!important` loses to a later normal declaration in one block** ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
 | | | | |
@@ -666,8 +699,6 @@ was when the last watch ended.
 | **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
-| | | | |
-| **A value the property's grammar does not take is stored** ([task](docs/tasks/814-a-value-the-grammar-does-not-take-is-stored.md)) | | | |
 | | | | |
 | **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
 | | | | |
@@ -679,17 +710,19 @@ was when the last watch ended.
 | | | | |
 | **`transition`, `place-items` and `background` expand to nothing when they are read back** ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
 | | | | |
-| **`all` resets nothing** ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
+| **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
+| | | | |
+| **`all: revert` and `all: unset` leave an earlier `font-size`, `color` or `background-color` of the same rule drawn** ([task](docs/tasks/861-all-revert-and-all-unset-leave-an-earlier-declaration-drawn.md)) | | | |
+| | | | |
+| **`all: revert` drops what the user-agent sheet sets, except `display`** ([task](docs/tasks/861-all-revert-drops-what-the-user-agent-sheet-sets.md)) | | | |
 | | | | |
 | ~~**A zero length is read back `0`, where both references read `0px`**~~ **Done in Phase 840** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) ([phase](docs/phases/840-a-zero-length-is-read-back-with-its-unit.md), [finding](docs/findings/840-a-grammarless-length-was-echoed-as-written.md)) | | | |
 | | | | |
 | **A `border-spacing` read back writes two components where the references write one** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) | | | |
 | | | | |
+| **A transferred ArrayBuffer stays whole after a page that read thirty-five computed styles** ([task](docs/tasks/840-a-transferred-arraybuffer-stays-whole-after-thirty-five-computed-reads.md)) | | | |
+| | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
-| | | | |
-| ~~**`display`'s inline-`*` keywords read `block`**~~ **Done in Phase 848** ([phase](docs/phases/848-a-computed-display-is-the-pair.md), [finding](docs/findings/848-the-display-that-was-never-stored.md)) ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
-| | | | |
-| **`text-decoration` expands too far** ([task](docs/tasks/806-text-decoration-expands-too-far.md)) | | | |
 | | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
@@ -700,6 +733,8 @@ was when the last watch ended.
 | **`FormData` bodies reach the wire as `multipart/form-data` since Phase 488** ([task](docs/tasks/formdata-bodies-reach-the-wire-as-multipart-form-data-since.md)) | | | |
 | | | | |
 | **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
+| | | | |
+| **Top-level `await` in a module is a SyntaxError** ([task](docs/tasks/868-top-level-await-in-a-module-is-a-syntax-error.md)) | | | |
 | | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
@@ -773,11 +808,13 @@ was when the last watch ended.
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
-| **A terminal corner splits with its horizontal edge, not along the diagonal** ([task](docs/tasks/834-a-terminal-corner-splits-with-its-horizontal-edge.md)) | | | |
-| | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
+| | | | |
+| **`-webkit-background-clip: text` is not read, where `background-clip: text` is** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) | | | |
+| | | | |
+| **An elliptical radial gradient sized by a corner ends at the sides: the default `radial-gradient(a, b)` is too small by √2** ([task](docs/tasks/868-a-radial-gradient-ellipse-sized-by-a-corner-ends-at-the-sides.md)) | | | |
 | | | | |
 | **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |
@@ -825,20 +862,16 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
 | | | | |
+| **A `not` or a container's name in a container query is dropped, and the rule applies where it must not** ([task](docs/tasks/861-a-not-or-a-name-in-a-container-query-is-dropped.md)) | | | |
+| | | | |
+| **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
+| | | | |
+| **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
+| | | | |
+| **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
+| | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
-| | | | |
-| **A clone refusal describes a symbol and a WeakMap as Node does** ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
-| | | | |
-| **A malformed iterator in a transfer list is refused, where Node reads no list** ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
-| | | | |
-| ~~**The defineProperty and defineProperties cases in test262 are diagnosed**~~ **Done in Phase 841** ([phase](docs/phases/841-defineproperty-cases-are-diagnosed.md)) ([task](docs/tasks/841-the-defineproperty-cases-in-test262-are-diagnosed.md)) | | | |
-| | | | |
-| **`Object.freeze` of a typed array with elements throws a TypeError** ([task](docs/tasks/841-object-freeze-refuses-no-typed-array.md)) | | | |
-| | | | |
-| **`Reflect.apply` refuses a missing argument list** ([task](docs/tasks/841-reflect-apply-refuses-a-missing-argument-list.md)) | | | |
-| | | | |
-| **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |

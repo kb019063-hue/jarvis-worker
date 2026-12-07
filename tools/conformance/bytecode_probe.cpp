@@ -23,7 +23,8 @@
 //     vm value <type> <text>    the bytecode VM's answer
 //     ast threw <type> <text>   the tree-walker threw
 //     vm threw <type> <text>    the VM threw while running
-// `type` is a JavaScript value kind, or `native` for a C++ exception.
+// `type` is a JavaScript value kind, `number-negative-zero` for numeric -0,
+// or `native` for a C++ exception. Negative zero still stringifies as `0`.
 //     vm compile-error <message>   bytecode compilation failed
 //     ast/vm value-unprintable <message>   result conversion threw
 //     ast/vm threw-unprintable <message>   thrown-value conversion threw
@@ -35,6 +36,7 @@
 #include "litebird/js/JsOps.hpp"   // JsScriptScope, as in eval_ast
 #include "litebird/js/Heap.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -121,7 +123,9 @@ const char* completion_type(const JsValue& value) {
         case JsType::Undefined: return "undefined";
         case JsType::Null: return "null";
         case JsType::Boolean: return "boolean";
-        case JsType::Number: return "number";
+        case JsType::Number:
+            return value.number_val == 0.0 && std::signbit(value.number_val)
+                ? "number-negative-zero" : "number";
         case JsType::String: return "string";
         case JsType::Object: return "object";
         case JsType::Function:

@@ -513,6 +513,70 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 }
             }
             return;
+        } else if constexpr (std::is_same_v<T, PushTextClipCommand>) {
+            TextClipLayer layer;
+            layer.runs = arg.runs;
+            if (m_skip_depth > 0 || layer.runs.empty()) {
+                // An empty run list masks everything away: skip the group the
+                // way an opacity of zero is skipped.
+                layer.skipped = true;
+                ++m_skip_depth;
+            } else {
+                layer.saved_pixels = std::move(m_pixels);
+                m_pixels.assign(static_cast<std::size_t>(m_width) * static_cast<std::size_t>(m_height),
+                                Color::transparent());
+            }
+            m_textclip_stack.push_back(std::move(layer));
+            return;
+        } else if constexpr (std::is_same_v<T, PopTextClipCommand>) {
+            if (!m_textclip_stack.empty()) {
+                TextClipLayer layer = std::move(m_textclip_stack.back());
+                m_textclip_stack.pop_back();
+                if (layer.skipped) {
+                    if (m_skip_depth > 0) --m_skip_depth;
+                } else {
+                    // The mask: the runs' glyph coverage, max-merged, in device
+                    // space — the same rasterization DrawTextCommand uses, so a
+                    // glyph the text later paints is exactly a glyph the
+                    // background shows through.
+                    std::vector<uint8_t> mask(static_cast<std::size_t>(m_width) * static_cast<std::size_t>(m_height), 0);
+                    for (const DrawTextCommand& run : layer.runs) {
+                        Point tp = current_transform().map_point(run.position);
+                        FontRenderer::instance().draw_text(
+                            tp.x,
+                            tp.y,
+                            run.text,
+                            run.font_size,
+                            run.font_weight,
+                            [this, &mask](int px, int py, uint8_t coverage) {
+                                if (px < 0 || py < 0 || px >= m_width || py >= m_height) return;
+                                uint8_t& m = mask[static_cast<std::size_t>(py) * static_cast<std::size_t>(m_width) +
+                                                  static_cast<std::size_t>(px)];
+                                if (coverage > m) m = coverage;
+                            },
+                            run.font_family,
+                            run.font_italic,
+                            run.font_kerning,
+                            /*visual_rtl=*/true,
+                            /*pre_reversed=*/run.is_rtl_visual
+                        );
+                    }
+                    std::vector<Color> group = std::move(m_pixels);
+                    m_pixels = std::move(layer.saved_pixels);
+                    const std::size_t count = std::min(group.size(), m_pixels.size());
+                    for (std::size_t i = 0; i < count; ++i) {
+                        Color c = group[i];
+                        if (c.a == 0) continue;
+                        const uint8_t m = mask[i];
+                        if (m == 0) continue;
+                        c.a = static_cast<uint8_t>(std::clamp(
+                            static_cast<int>(std::lround(static_cast<float>(c.a) * static_cast<float>(m) / 255.0f)),
+                            0, 255));
+                        blend_over(m_pixels[i], c);
+                    }
+                }
+            }
+            return;
         } else if (m_skip_depth > 0) {
             return;
         } else if constexpr (std::is_same_v<T, DrawCanvasCommand>) {

@@ -1,0 +1,62 @@
+# `all: revert` drops what the user-agent sheet sets, except `display`
+
+**Still open, and a step back from `main` as it was before Phase 817.**
+`all: revert` gives a subtree its default look back: every property rolls
+back to what the user-agent sheet says of that element. Until Phase 817
+`all` was read by nobody, so the element kept that look. Since then
+`display` is rolled back to the sheet (Phase 817's last mend), and every
+other property lands where `all: unset` puts it. Measured on 6 December
+2026 by the landing session, `main` before #817 and #837 (`48e6d7a`)
+against `main` after (`ddf2c69`), each element with `class=r` under
+`.r { all: revert }`:
+
+| element | `getComputedStyle` before | after | a browser |
+| :--- | :--- | :--- | :--- |
+| `h1` | `32px`, weight `700`, margin-top `21.44px` | `16px`, `400`, `0px` | as before |
+| `p` | margin-top `16px` | `0px` | as before |
+| `ul` | margin-top `16px`, padding-left `40px` | `0px`, `0px` | as before |
+| `b`, `strong` | weight `700` | `400` | as before |
+| `i` | `italic` | `normal` | as before |
+| `a href` | `rgb(0, 0, 238)`, `underline` | `rgb(0, 0, 0)`, `none` | as before |
+| `pre` | `monospace`, `white-space: pre`, margin-top `16px` | `serif`, `normal`, `0px` | as before |
+| `blockquote` | margin-left `40px` | `0px` | as before |
+| `td` | padding-left `1px` | `0px` | as before |
+| `small` | `13.3333px` | `16px` | as before |
+| every one of them | its `display` | the same `display` | the same |
+
+Layout follows for the box properties: the `h1` of that page stood at y 16
+and stands at y 8, the `p` at 67 and now at 43, with their margins gone.
+Paint keeps the type and the colour it had (the link is still drawn
+`#0066cc`, the `b` at its bold width), so what is read back is also not what
+is drawn.
+
+A property written alone was no better before, and is the same now:
+`font-weight: revert` on an `h1` answers `400`, `font-size: revert` `16px`,
+and `margin: revert` on a `p` `0px`, where the sheet says `700`, `32px` and
+`16px`. `revert` is answered like `unset` for every property but `display`.
+What Phase 817 changed is that `all` now reaches every property with it,
+where before it reached none.
+
+How it was seen:
+
+```
+printf '<!doctype html><style>.r{all:revert}</style><h1 id=h class=r>h</h1><p id=p class=r>p</p><b id=b class=r>b</b>' > /tmp/rev.html
+printf 'for (const id of ["h","p","b"]) { const c = getComputedStyle(document.getElementById(id)); console.log(id, c.display, c.fontSize, c.fontWeight, c.marginTop); }' > /tmp/rev.js
+build/litebird --run-script /tmp/rev.js /tmp/rev.html
+# after:  h block 16px 400 0px | p block 16px 400 0px | b inline 16px 400 0px
+# before: h block 32px 700 21.44px | p block 16px 400 16px | b inline 16px 700 0px
+```
+
+## Files
+
+`src/css/StyleResolver.cpp` and `src/js/DomStyleBindings.cpp` (where `all`
+is expanded and `revert` is answered in each of the two cascades: what is
+done for `display` is what every property wants, the user-agent sheet's
+declaration applied again, for `all` and for a property written alone),
+a suite of its own with one element of each kind above.
+
+## Described in
+
+CSS Cascading and Inheritance 5 §7.3.1 (`revert` rolls the cascade back to
+the previous origin); the notes of 6 December in #817 (05:20 UTC, where
+`display` was named, and the one of this watch).

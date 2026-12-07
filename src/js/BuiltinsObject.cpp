@@ -1311,6 +1311,26 @@ struct CloneState {
     dom::throw_dom(dom::current_realm(), "DataCloneError", what);
 }
 
+// The words for a class of object `structuredClone` refuses, so its refusal
+// names the value the way `postMessage`'s does rather than saying "a host or
+// exotic object" for all of them (finding 813).
+const char* clone_kind_name(ObjectClass klass) {
+    switch (klass) {
+        case ObjectClass::Date: return "Date";
+        case ObjectClass::RegExp: return "RegExp";
+        case ObjectClass::Map: return "Map";
+        case ObjectClass::Set: return "Set";
+        case ObjectClass::WeakMap: return "WeakMap";
+        case ObjectClass::WeakSet: return "WeakSet";
+        case ObjectClass::Error: return "Error";
+        case ObjectClass::DOMException: return "DOMException";
+        case ObjectClass::Promise: return "Promise";
+        case ObjectClass::Generator: return "Generator";
+        case ObjectClass::Iterator: return "iterator";
+        default: return "host or exotic object";
+    }
+}
+
 /// EnumerableOwnProperties(array, key), without reading values. Array own
 /// string properties include author names that the general enumeration path
 /// hides as slot-like ("%x", "__x__", ...); clone must not drop those names.
@@ -1485,7 +1505,19 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         // A Promise, a generator, an iterator, a WeakMap, a host object with
         // computed properties: no clone of them is defined, and a plain object
         // that answered one of their methods would be worse than a refusal.
-        throw_data_clone("a host or exotic object");
+        // The refusal names the value, as Node's does -- `#<WeakMap>` for a
+        // weak container, `A Promise` for anything else with no words of its
+        // own (finding 813, and it is the same sentence `postMessage` uses).
+        // Node prints the inspection form for the objects that have one --
+        // `#<WeakMap>`, `#<Promise>` -- and "A Promise" only where the words
+        // are the plain kind's.
+        switch (cell->klass) {
+            case ObjectClass::WeakMap: throw_data_clone("#<WeakMap>");
+            case ObjectClass::WeakSet: throw_data_clone("#<WeakSet>");
+            case ObjectClass::Promise: throw_data_clone("#<Promise>");
+            default: break;
+        }
+        throw_data_clone(("A " + std::string(clone_kind_name(cell->klass))).c_str());
     }
     for (const auto& key : reflected_own_keys(value, cell->klass == ObjectClass::Error || cell->klass == ObjectClass::DOMException)) {
         copy.set_property(key, structured_clone(value.get_property(key), state));
@@ -1934,6 +1966,15 @@ void install_object_builtins(JsIntrinsics& realm) {
     js_define_method(object_ctor, "freeze", 1, [&](Args args) {
         const JsValue& object = js_arg(args, 0);
         refuse_frozen_exotic(object);
+        // Phase 852: a typed array with elements cannot be frozen: SetIntegrityLevel
+        // makes each index non-writable, and a typed array refuses that. A
+        // zero-length, detached or out-of-bounds one has no index to refuse. The
+        // object is made non-extensible first, as SetIntegrityLevel does, so a
+        // refused freeze leaves it non-extensible (Node v22.22.3 measured).
+        if (typed_array_has_elements(object)) {
+            if (JsObject* cell = object.property_cell(object.is_function())) cell->extensible = false;
+            js_throw_type_error("Cannot freeze array buffer views with elements");
+        }
         if (JsObject* cell = object.property_cell(object.is_function())) {
             cell->frozen = true;
             cell->sealed = true;
@@ -2479,7 +2520,24 @@ void install_object_builtins(JsIntrinsics& realm) {
         return JsValue::make_boolean(true);
     });
     js_define_method(reflect, "apply", 3, [](Args args) {
-        return js_call(js_arg(args, 0), js_arg(args, 1), array_like_to_vector(js_arg(args, 2)));
+        const JsValue& target = js_arg(args, 0);
+        // ECMA-262 §28.1.1: IsCallable is step 1 and CreateListFromArrayLike
+        // is step 3, so a non-callable target is refused before the list is
+        // read — in the same words `js_call` refuses it below, which is what
+        // `Reflect.apply(5, null, [1])` already answered. Node v22.22.3 runs
+        // no `length` getter for a non-callable target either.
+        if (!target.is_function())
+            js_throw_type_error(js_describe_thrown(target) + " is not a function");
+        // Step 3 with no nullish shortcut: `array_like_to_vector` gives null
+        // and undefined an empty list for `Function.prototype.apply`
+        // (§20.2.3.1 step 2.a), and that is why a missing third argument read
+        // as no list here. CreateListFromArrayLike has no such clause, and
+        // Node v22.22.3 throws `TypeError: CreateListFromArrayLike called on
+        // non-object` for a missing list, for null and for undefined alike.
+        const JsValue& list = js_arg(args, 2);
+        if (!list.is_object_like())
+            js_throw_type_error("CreateListFromArrayLike called on non-object");
+        return js_call(target, js_arg(args, 1), array_like_to_vector(list));
     });
     js_define_method(reflect, "construct", 2, [](Args args) {
         // The third argument is new.target: whose `prototype` the new object
@@ -2496,6 +2554,12 @@ void install_object_builtins(JsIntrinsics& realm) {
         }
         return js_construct(target, list, new_target);      // refuses what is not a constructor, in its own words
     });
+    // §28.1.14 / §20.1.3.6: `Reflect` is a namespace object, and the standard
+    // gives it an own @@toStringTag of "Reflect" with the attributes a
+    // namespace's name has -- not writable, not enumerable, configurable --
+    // which is the descriptor `Math` and `JSON` already carry. Without it
+    // `Object.prototype.toString.call(Reflect)` answered "[object Object]".
+    reflect.define_property("@@toStringTag", JsValue::make_string("Reflect"), PropertyMap::Configurable);
     realm.add_global("Reflect", reflect);
 
     // ---- Miscellaneous globals --------------------------------------------

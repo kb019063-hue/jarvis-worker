@@ -211,6 +211,30 @@ ASan/UBSan checks**, no report, pass. Full **829-suite** regressions, strict
 pass. General ScriptExtensions and wider fallback/shaping remain open. See [phase](../phases/833-lao-script-identity.md) and
 [finding](../findings/833-lao-block-holes-selected-lao-features.md).
 
+**Phase 854 (finding 854)** narrows Thaana block membership to exact Unicode
+17 Script=Thaana, preserving all **50** scalars and excluding **14** unassigned
+holes. Node/fontTools inventories and explicit RTL HarfBuzz runs define
+**134** contracts; independent Python/Rust bidi checks predict CLI visual
+cluster order. Pristine CLI **92/134 → 134/134**, native baseline check
+**2608** at U+07B2; repaired **4908 normal + 4908 canonical ASan/UBSan
+checks**, no report, pass. Full **834-suite** regressions, strict **119-page**
+RGBA comparison, nineteen earlier font CLI checks and fuzzing pass. General
+ScriptExtensions, bidi coverage and wider fallback/shaping
+remain open. See [phase](../phases/854-thaana-script-identity.md) and
+[finding](../findings/854-thaana-block-holes-selected-thaana-features.md).
+
+**Phase 863 (finding 863)** repairs exact Unicode 17 N’Ko
+identity: **62** N’Ko scalars and two unassigned block holes, **U+07FB and
+U+07FC**. Independently versioned Node/fontTools inventories and **96**
+HarfBuzz contracts include visual RTL native shaping and separate Python/Rust
+paragraph bidi witnesses for real CLI ink. Baseline CLI **90/96** improves
+to **96/96**, and **3540 normal + 3540 canonical ASan/UBSan checks** pass
+on `6244d3b`, no report. Full **849-suite** gates, strict **119-page** pixels,
+all **20** earlier font CLI controls, fuzzing and isolated costs pass. No general joining,
+ScriptExtensions, bidi or matching change is intended. See
+[phase](../phases/863-nko-script-identity.md) and
+[finding](../findings/863-nko-block-holes-selected-nko-features.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

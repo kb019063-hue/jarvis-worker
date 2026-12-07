@@ -1851,18 +1851,33 @@ std::vector<JsValue> message_transfer_list(const JsValue& transfer) {
 /// its `Symbol.iterator` is a function, and when it is not, its `transfer` is
 /// the list, which must itself be an object with a function there. The same
 /// read as a MessagePort's, which shares the measurement.
+///
+/// Phase 851: a malformed iterator — the method's result not an object, `next`
+/// not callable, a step not an object — stops Node's loop with no list, and
+/// the value is then read for its `transfer` as one that is not iterable; a
+/// malformed iterator inside a `transfer` is the other sentence. The same
+/// read as a MessagePort's.
 std::vector<JsValue> worker_transfer_list(const JsValue& transfer) {
     if (transfer.is_nullish()) return {};
     if (!transfer.is_object_like()) {
         js_throw_type_error("Optional transferList argument must be an iterable");
     }
-    if (transfer.get_property(kIteratorKey).is_function()) return js_iterable_to_vector(transfer);
+    const JsValue method = transfer.get_property(kIteratorKey);
+    if (method.is_function()) {
+        std::vector<JsValue> entries;
+        if (js_transfer_list_of(transfer, method, entries)) return entries;
+    }
     const JsValue list = transfer.get_property("transfer");
     if (list.is_undefined()) return {};
-    if (!list.is_object_like() || !list.get_property(kIteratorKey).is_function()) {
+    if (!list.is_object_like()) {
         js_throw_type_error("Optional options.transfer argument must be an iterable");
     }
-    return js_iterable_to_vector(list);
+    const JsValue inner = list.get_property(kIteratorKey);
+    std::vector<JsValue> entries;
+    if (!inner.is_function() || !js_transfer_list_of(list, inner, entries)) {
+        js_throw_type_error("Optional options.transfer argument must be an iterable");
+    }
+    return entries;
 }
 
 std::shared_ptr<JsStructuredClone> clone_message_or_throw(const JsValue& value,

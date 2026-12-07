@@ -707,3 +707,69 @@ regressions, eighteen earlier font CLI checks, strict 119-page RGBA
 comparison, fuzzing and isolated costs pass. General ScriptExtensions, wider
 matching, shaping completeness and reference-browser parity remain open.
 See [Phase 833](../../docs/phases/833-lao-script-identity.md).
+
+## Phase 854: Thaana identity excludes fourteen unassigned block holes
+
+`854-make-thaana-script-fixtures.py` independently exhausts all **50** Unicode
+17 Thaana scalars and **14** block holes. Node and fontTools 4.61.1 agree over
+the entire scalar space; Scripts-17.0.0 is asserted. Three deterministic
+Ahem-derived fonts (public-domain/CC0 source attributed above) supply
+Thaana-only `ccmp`, mark/mkmk anchors and physical-face sentinels. **134**
+explicit HarfBuzz contracts include 50 positives, 22 named/installed mark
+matches, each negative in four contexts and six ordinary/Inherited/matching
+controls. Native expected Thaana rows are visual **RTL**; supplemental
+starter-inspection controls request logical order explicitly.
+
+CSS paragraph bidi is separate: python-bidi 0.6.7's Python implementation
+preserves original source indices, and its independent Rust engine must
+agree on the display string of every contract. These visual clusters plus
+fontTools/HarfBuzz outlines predict PNG ink/area, not an engine rendering.
+The configured host invokes unmodified `src/main.cpp`.
+
+```sh
+python3 -m pip install --target build/854-python-deps fonttools==4.61.1 uharfbuzz==0.52.0 python-bidi==0.6.7
+PYTHONPATH=build/854-python-deps python3 tests/font/854-make-thaana-script-fixtures.py
+make suite SUITE=tests/suites/854-thaana-script-itemization.cpp
+python3 tests/font/854-build-cli-fixture.py
+python3 tests/font/854-check-thaana-script-render.py
+# After pushing, canonical own sanitizer only:
+make -j2 asan-suite SUITE=tests/suites/854-thaana-script-itemization.cpp
+# Alone with a preserved pristine-main configured host:
+python3 tests/font/854-measure-thaana-script-cost.py --before build/854-cli-before --reps 31
+```
+
+Pristine **92/134 → 134/134**, native baseline check **2608** at U+07B2;
+repaired **4908 normal + 4908 canonical ASan/UBSan checks**, no report,
+pass. Full 834-suite regressions, nineteen earlier font CLI checks, strict
+119-page RGBA comparison, fuzzing and isolated costs pass. General
+ScriptExtensions, wider matching/shaping, general bidi coverage and
+reference-browser parity remain open. See
+[Phase 854](../../docs/phases/854-thaana-script-identity.md).
+
+## Exact N’Ko identity (Phase 863, finding 863)
+
+The independent `tests/font/863-make-nko-script-fixtures.py` generator
+exhausts Unicode 17 Script=Nko with Node and fontTools 4.61.1, agreeing on
+**62** positives and two unassigned holes **U+07FB/U+07FC**. **96** explicit
+HarfBuzz contracts use RTL for N’Ko and LTR for Latin/Coptic. Python-bidi
+0.6.7 Python source-index tracking must agree with its separate Rust display
+engine for each CLI paragraph. Fixture glyph outlines and visual clusters,
+not this engine’s output, predict ink/area. Named/installed matching controls
+cover ranges, weight/slant, source order, ownership and bounds.
+
+```sh
+PYTHONPATH=build/863-python-deps python3 tests/font/863-make-nko-script-fixtures.py
+make suite SUITE=tests/suites/863-nko-script-itemization.cpp
+python3 tests/font/863-build-cli-fixture.py
+python3 tests/font/863-check-nko-script-render.py
+# After push, exclusively:
+make -j2 asan-suite SUITE=tests/suites/863-nko-script-itemization.cpp
+# Alone, preserved pristine configured CLI host:
+python3 tests/font/863-measure-nko-script-cost.py --before build/863-cli-before --reps 31
+```
+
+Generator passes and regenerates byte-identically. On `6244d3b`, CLI
+**90/96 → 96/96**, **3540 normal + 3540 canonical ASan/UBSan checks** pass
+with no report. Full **849-suite** gates, all **20** earlier font CLI controls,
+strict **119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, joining/shaping, bidi/browser parity,
+matching and discovery remain open. No speedup claim.

@@ -26,15 +26,19 @@
 
 **Phase 529** ([finding 529](docs/findings/529-xml-diagnostic-terminal-control.md)) filters document-controlled XML encoding-declaration text in both `--xml-canonical` and `--xml-events` CLI diagnostics via `terminal_safe`, without changing `XmlError`, parser behavior or canonical/event output; `make verify-xml-diagnostic-terminal-safety` captures the real CLI and passes 4/4 checks.
 
-**Still open:** ambiguous-width characters take one column (CJK ambiguous mode not modelled), and sequences needing the full UAX #29 class table are drawn as separate cells; the filter assumes a UTF-8 terminal, and tabs and newlines are retained, so log-line spoofing is not prevented; other direct terminal writes and terminal input/prompt echo, cell-origin rather than pixel clipping, rounded corners, shadow blur, and focus-ring marks being painted before later content can overwrite them
+**Phase 628** ([`docs/phases/628-the-terminal-takes-the-full-uax29-classes.md`](docs/phases/628-the-terminal-takes-the-full-uax29-classes.md)) took the full UAX #29 class table, so the old clause "sequences needing the full UAX #29 class table are drawn as separate cells" is closed and was only ever left here stale.
+
+**Phase 866** ([`docs/phases/866-the-focus-ring-survives-the-content-it-rings.md`](docs/phases/866-the-focus-ring-survives-the-content-it-rings.md), [finding 866](docs/findings/866-the-focus-ring-was-painted-under-the-page.md)) closes the focus-ring clause: the renderer's halves are split (`execute` then `to_ansi_string()`), and the shell's terminal frame now paints the ring *after* the page's commands, where the old order let the focused element's own ink overwrite the ring's marks — a text cell took its glyph back in the text's own colour, and the ring showed only where the element had no ink. The GUI path drew its overlay after content already; `tests/suites/866-the-focus-ring-survives-the-content-it-rings.cpp` holds both orders, and `verify_terminal_clipping.py` stays 40/40.
+
+**Still open:** ambiguous-width characters take one column (CJK ambiguous mode not modelled); the filter assumes a UTF-8 terminal, and tabs and newlines are retained, so log-line spoofing is not prevented; other direct terminal writes and terminal input/prompt echo; cell-origin rather than pixel clipping, rounded corners, and shadow blur.
 
 ## Files
 
-`src/render/TerminalRenderer.cpp`, `include/litebird/render/TerminalRenderer.hpp`, `src/render/TerminalWidthTables.cpp`, `tools/gen_terminal_width_tables.py`, `tools/conformance/verify_terminal_clipping.py`, `tools/conformance/terminal_clipping_fixture.cpp`, `tests/suites/598-terminal-flags-are-regional-indicator-pairs.cpp`
+`src/render/TerminalRenderer.cpp`, `include/litebird/render/TerminalRenderer.hpp`, `src/render/TerminalWidthTables.cpp`, `tools/gen_terminal_width_tables.py`, `tools/conformance/verify_terminal_clipping.py`, `tools/conformance/terminal_clipping_fixture.cpp`, `tests/suites/598-terminal-flags-are-regional-indicator-pairs.cpp`, `tests/suites/866-the-focus-ring-survives-the-content-it-rings.cpp`, `src/shell/BrowserShell.cpp`
 
 ## Described in
 
-`docs/phases/183-terminal-ink-stays-in-the-viewport.md`, `docs/findings/187-terminal-ink-crossed-the-clip.md`, `docs/phases/368-the-pages-text-is-not-an-instruction.md`, `docs/findings/368-page-text-could-command-the-terminal.md`, `docs/phases/598-terminal-flags-are-regional-indicator-pairs.md`, `docs/findings/598-the-flag-was-two-narrow-letters.md`
+`docs/phases/183-terminal-ink-stays-in-the-viewport.md`, `docs/findings/187-terminal-ink-crossed-the-clip.md`, `docs/phases/368-the-pages-text-is-not-an-instruction.md`, `docs/findings/368-page-text-could-command-the-terminal.md`, `docs/phases/598-terminal-flags-are-regional-indicator-pairs.md`, `docs/findings/598-the-flag-was-two-narrow-letters.md`; Phase 628: [`docs/phases/628-the-terminal-takes-the-full-uax29-classes.md`](docs/phases/628-the-terminal-takes-the-full-uax29-classes.md); Phase 866: [`docs/phases/866-the-focus-ring-survives-the-content-it-rings.md`](docs/phases/866-the-focus-ring-survives-the-content-it-rings.md), [finding 866](docs/findings/866-the-focus-ring-was-painted-under-the-page.md)
 
 ## Note
 

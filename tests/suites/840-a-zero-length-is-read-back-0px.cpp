@@ -4,8 +4,26 @@
 // the same defect are asked through three doors: a style rule, a style
 // attribute and el.style.setProperty. Number-typed zeroes (opacity, z-index)
 // are the control a blanket "0 becomes 0px" would break.
+//
+// The pins run over two documents. One document that reads the computed style
+// of thirty-five elements leaves a later transfer's ArrayBuffer whole (the
+// defect this suite dodges, filed as its own row in
+// docs/tasks/840-a-transferred-arraybuffer-stays-whole-after-thirty-five-computed-reads.md);
+// each half here reads fewer.
 TEST(a_zero_length_is_read_back_with_its_unit) {
     using namespace litebird;
+
+    auto cs = [](JsInterpreter& js, const char* id, const char* property) {
+        std::string script = "getComputedStyle(document.getElementById('";
+        script += id;
+        script += "')).getPropertyValue('";
+        script += property;
+        script += "')";
+        return js.eval(script).to_string();
+    };
+
+    // The row's own list, through a style rule: the zero of a length is `0px`.
+    {
     TestPage page(TestPage::WithUrl{});
     JsInterpreter& js = page.js;
     js.load_page(
@@ -25,6 +43,37 @@ TEST(a_zero_length_is_read_back_with_its_unit) {
         "<div id=i1 style='perspective:0'></div>"
         "<div id=i2 style='text-decoration-thickness:0'></div>"
         "<div id=i3 style='stroke-width:0'></div>"
+        "</body></html>");
+    js.notify_document_loaded();
+
+    assert(cs(js, "s0", "margin-top") == "0px");
+    assert(cs(js, "s1", "perspective") == "0px");
+    assert(cs(js, "s2", "margin-block-start") == "0px");
+    assert(cs(js, "s3", "padding-inline-start") == "0px");
+    assert(cs(js, "s4", "padding-block-end") == "0px");
+    assert(cs(js, "s5", "margin-inline-start") == "0px");
+    // The same defect the measurements found in four more grammars.
+    assert(cs(js, "s6", "column-width") == "0px");
+    assert(cs(js, "s7", "text-underline-offset") == "0px");
+    assert(cs(js, "s8", "text-decoration-thickness") == "0px");
+    assert(cs(js, "s9", "stroke-width") == "0px");
+    // A number-typed zero is not a length and keeps its `0`.
+    assert(cs(js, "n0", "opacity") == "0");
+    assert(cs(js, "n1", "z-index") == "0");
+
+    // The same answers through a style attribute and through el.style.
+    assert(cs(js, "i1", "perspective") == "0px");
+    assert(cs(js, "i2", "text-decoration-thickness") == "0px");
+    assert(cs(js, "i3", "stroke-width") == "0px");
+    }
+
+    // The grammar each rule carries, the initial values, and the read-backs
+    // that need declarations made after load.
+    {
+    TestPage page(TestPage::WithUrl{});
+    JsInterpreter& js = page.js;
+    js.load_page(
+        "<!DOCTYPE html><html><head><title>840</title></head><body>"
         "<div id=u1></div><div id=u2></div><div id=u3></div>"
         "<div id=g0 style='perspective:5px'></div>"
         "<div id=g1 style='perspective:5em'></div>"
@@ -45,79 +94,52 @@ TEST(a_zero_length_is_read_back_with_its_unit) {
         "<div id=g16 style='stroke-width:50%'></div>"
         "</body></html>");
     js.notify_document_loaded();
-    auto cs = [&](const char* id, const char* property) {
-        std::string script = "getComputedStyle(document.getElementById('";
-        script += id;
-        script += "')).getPropertyValue('";
-        script += property;
-        script += "')";
-        return js.eval(script).to_string();
-    };
 
-    // The row's own list, through a style rule: the zero of a length is `0px`.
-    assert(cs("s0", "margin-top") == "0px");
-    assert(cs("s1", "perspective") == "0px");
-    assert(cs("s2", "margin-block-start") == "0px");
-    assert(cs("s3", "padding-inline-start") == "0px");
-    assert(cs("s4", "padding-block-end") == "0px");
-    assert(cs("s5", "margin-inline-start") == "0px");
-    // The same defect the measurements found in four more grammars.
-    assert(cs("s6", "column-width") == "0px");
-    assert(cs("s7", "text-underline-offset") == "0px");
-    assert(cs("s8", "text-decoration-thickness") == "0px");
-    assert(cs("s9", "stroke-width") == "0px");
-    // A number-typed zero is not a length and keeps its `0`.
-    assert(cs("n0", "opacity") == "0");
-    assert(cs("n1", "z-index") == "0");
-
-    // The same answers through a style attribute and through el.style.
-    assert(cs("i1", "perspective") == "0px");
-    assert(cs("i2", "text-decoration-thickness") == "0px");
-    assert(cs("i3", "stroke-width") == "0px");
     js.eval("var w = document.getElementById('u1');"
             "w.style.setProperty('perspective', '0');"
             "var v = document.getElementById('u2');"
             "v.style.setProperty('text-decoration-thickness', '0');");
-    assert(cs("u1", "perspective") == "0px");
+    assert(cs(js, "u1", "perspective") == "0px");
     assert(js.eval("document.getElementById('u1').style.getPropertyValue('perspective')").to_string() == "0px");
-    assert(cs("u2", "text-decoration-thickness") == "0px");
+    assert(cs(js, "u2", "text-decoration-thickness") == "0px");
 
     // Nothing was declared for these: the initial values the two references
     // read back (the two text longhands had no entry at all before Phase 840).
-    assert(cs("u1", "text-decoration-thickness") == "auto");
-    assert(cs("u2", "text-underline-offset") == "auto");
-    assert(cs("u3", "stroke-width") == "1px");
-    assert(cs("u3", "perspective") == "none");
-    assert(cs("u3", "column-width") == "auto");
+    assert(cs(js, "u1", "text-decoration-thickness") == "auto");
+    assert(cs(js, "u2", "text-underline-offset") == "auto");
+    assert(cs(js, "u3", "stroke-width") == "1px");
+    assert(cs(js, "u3", "perspective") == "none");
+    assert(cs(js, "u3", "column-width") == "auto");
 
     // A length keeps its unit and resolves what needs resolving.
-    assert(cs("g0", "perspective") == "5px");
-    assert(cs("g1", "perspective") == "80px");
-    assert(cs("g2", "perspective") == "42px");
-    assert(cs("g3", "perspective") == "none");
+    assert(cs(js, "g0", "perspective") == "5px");
+    assert(cs(js, "g1", "perspective") == "80px");
+    assert(cs(js, "g2", "perspective") == "42px");
+    assert(cs(js, "g3", "perspective") == "none");
 
     // The grammar each rule carries, as both references read it: a percentage
     // and a negative length are refused for `perspective` (the declaration is
     // dropped and the computed value is the initial `none`, with nothing in
     // the style text), a negative length for `column-width` (`auto`), while
     // the two text longhands keep both.
-    assert(cs("g4", "perspective") == "none");
-    assert(cs("g5", "perspective") == "none");
+    assert(cs(js, "g4", "perspective") == "none");
+    assert(cs(js, "g5", "perspective") == "none");
     assert(js.eval("document.getElementById('g5').style.getPropertyValue('perspective')").to_string() == "");
-    assert(cs("g6", "perspective") == "none");
-    assert(cs("g7", "column-width") == "auto");
-    assert(cs("g8", "column-width") == "auto");
-    assert(cs("g9", "text-underline-offset") == "-5px");
-    assert(cs("g10", "text-underline-offset") == "50%");
-    assert(cs("g11", "text-underline-offset") == "auto");
-    assert(cs("g12", "text-decoration-thickness") == "from-font");
-    assert(cs("g13", "text-decoration-thickness") == "50%");
-    assert(cs("g14", "text-decoration-thickness") == "auto");
+    assert(cs(js, "g6", "perspective") == "none");
+    assert(cs(js, "g7", "column-width") == "auto");
+    assert(cs(js, "g8", "column-width") == "auto");
+    assert(cs(js, "g9", "text-underline-offset") == "-5px");
+    assert(cs(js, "g10", "text-underline-offset") == "50%");
+    assert(cs(js, "g11", "text-underline-offset") == "auto");
+    assert(cs(js, "g12", "text-decoration-thickness") == "from-font");
+    assert(cs(js, "g13", "text-decoration-thickness") == "50%");
+    assert(cs(js, "g14", "text-decoration-thickness") == "auto");
 
     // An SVG geometry property keeps a bare number as written: the two
     // references disagree on what a bare number reads back (jsdom 31 `10`,
     // Chromium 158 `10px`), so no reference answer exists for `10`; this
     // only pins what the paint path reads. Percentages and lengths agree.
-    assert(cs("g15", "stroke-width") == "80px");
-    assert(cs("g16", "stroke-width") == "50%");
+    assert(cs(js, "g15", "stroke-width") == "80px");
+    assert(cs(js, "g16", "stroke-width") == "50%");
+    }
 }

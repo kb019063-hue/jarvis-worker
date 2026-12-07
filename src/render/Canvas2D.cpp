@@ -1390,10 +1390,67 @@ bool parse_css_length_px(const std::string& text, float font_size_px, float x_he
     return false;
 }
 
-FilterParse parse_filter_list(const std::string& text, const FilterEnvironment& env) {
+bool parse_svg_filter_reference(const std::string& argument,
+                                const std::shared_ptr<const Node>& owner,
+                                FilterFunction& out) {
+    // This deliberately small local-reference subset avoids fetching external
+    // resources and resolves only against the connected canvas owner's document.
+    // Quoted URLs, external URLs and CSS escapes are not interpreted here.
+    if (argument.size() < 2 || argument.front() != '#') return false;
+    const std::string id = argument.substr(1);
+    if (id.empty() || id.find_first_of(" \t\r\n\f()'\"\\") != std::string::npos) return false;
+    if (!owner || !owner->is_connected()) return false;
+    const std::shared_ptr<Document> document = owner->owner_document();
+    if (!document) return false;
+    const std::shared_ptr<Element> filter = document->get_element_by_id(id);
+    if (!filter || !filter->is_connected() || filter->element_namespace() != ElementNamespace::SVG ||
+        filter->tag_name() != "filter") return false;
+
+    // Only a single feGaussianBlur whose input is SourceGraphic is implemented.
+    // Refuse rather than silently misrender any unimplemented filter attributes,
+    // primitive, chain, or input.
+    for (const Attribute& attribute : filter->attributes()) {
+        if (attribute.has_namespace() || attribute.name != "id") return false;
+    }
+    std::shared_ptr<Element> primitive;
+    for (const std::shared_ptr<Node>& child : filter->children()) {
+        if (!child || !child->is_element()) continue; // whitespace and comments
+        if (primitive) return false;
+        primitive = std::static_pointer_cast<Element>(child);
+    }
+    if (!primitive || !primitive->is_connected() ||
+        primitive->element_namespace() != ElementNamespace::SVG ||
+        primitive->tag_name() != "feGaussianBlur") return false;
+    for (const std::shared_ptr<Node>& child : primitive->children()) {
+        if (child && child->is_element()) return false;
+    }
+
+    bool has_deviation = false;
+    float deviation = 0.0f;
+    for (const Attribute& attribute : primitive->attributes()) {
+        if (attribute.has_namespace()) return false;
+        if (attribute.name == "stdDeviation") {
+            if (!parse_css_number(trim_ascii(attribute.value), deviation) ||
+                !std::isfinite(deviation) || deviation < 0.0f) return false;
+            has_deviation = true;
+        } else if (attribute.name == "in" && attribute.value == "SourceGraphic") {
+            // The only supported input; the default for the first primitive is
+            // equivalent, but no other input/result pipeline is implemented.
+        } else {
+            return false;
+        }
+    }
+    if (!has_deviation) return false;
+    out.type = FilterType::Blur;
+    out.amount = deviation;
+    return true;
+}
+
+FilterParse parse_filter_list(const std::string& text, const FilterEnvironment& env,
+                              const std::shared_ptr<const Node>& owner) {
     FilterParse out;
-    const std::string v = lower_ascii(trim_ascii(text));
-    if (v == "none") { out.ok = true; return out; }
+    const std::string v = trim_ascii(text);
+    if (lower_ascii(v) == "none") { out.ok = true; return out; }
     if (v.empty()) return out;
 
     std::size_t i = 0;
@@ -1403,7 +1460,7 @@ FilterParse parse_filter_list(const std::string& text, const FilterEnvironment& 
         if (i >= n) break;
         const std::size_t name_start = i;
         while (i < n && (std::isalpha(static_cast<unsigned char>(v[i])) || v[i] == '-' || v[i] == '_')) ++i;
-        const std::string name = v.substr(name_start, i - name_start);
+        const std::string name = lower_ascii(v.substr(name_start, i - name_start));
         if (name.empty()) return out;  // a bare word or punctuation
         if (i >= n || v[i] != '(') return out;
         ++i;
@@ -1417,7 +1474,8 @@ FilterParse parse_filter_list(const std::string& text, const FilterEnvironment& 
             if (depth > 0) ++i;
         }
         if (depth != 0) return out;  // unbalanced
-        const std::string arg = trim_ascii(v.substr(arg_start, i - arg_start));
+        const std::string raw_arg = trim_ascii(v.substr(arg_start, i - arg_start));
+        const std::string arg = lower_ascii(raw_arg);
         ++i;  // past the `)`
 
         FilterFunction f;
@@ -1451,8 +1509,10 @@ FilterParse parse_filter_list(const std::string& text, const FilterEnvironment& 
             f.amount = degrees;
         } else if (name == "drop-shadow") {
             if (!parse_drop_shadow(arg, env, f)) return out;
+        } else if (name == "url") {
+            if (!parse_svg_filter_reference(raw_arg, owner, f)) return out;
         } else {
-            return out;  // `url()` and anything else this engine cannot do
+            return out;  // anything else this engine cannot do
         }
         out.list.push_back(f);
     }
@@ -4331,7 +4391,7 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
             // to themselves; only the parts that depend on the element look at
             // it, and only here.
             const FilterEnvironment env = filter_environment();
-            FilterParse parsed = parse_filter_list(asked, env);
+            FilterParse parsed = parse_filter_list(asked, env, get_ctx()->m_owner_element.lock());
             // An invalid value is ignored, per the specification, so the
             // previous source and list both stay. A valid one, including
             // `"none"`, replaces both.

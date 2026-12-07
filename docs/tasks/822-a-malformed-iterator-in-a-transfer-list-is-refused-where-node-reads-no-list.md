@@ -1,38 +1,48 @@
 # A malformed iterator in a transfer list is refused, where Node reads no list
 
-**Still open.** Node v22.22.3 reads a transfer list with a native loop that
-stops, and takes no list, where this engine's one loop over an iterator throws
-a `TypeError`:
+**A malformed iterator in a transfer list is refused, where Node reads no
+list** — done in Phase 851 ([phase](../phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md),
+[finding](../findings/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)).
+Node v22.22.3 walks a transfer list's iterator with a native loop that stops
+where ECMA-262 7.4.3 would throw a `TypeError` — the `Symbol.iterator` method
+answers a non-object, `next` is not callable, or a step answers a non-object —
+and then reads the value's `transfer`, as it does for a value that is not
+iterable; inside a `transfer` it answers `Optional options.transfer argument
+must be an iterable`. The engine's one loop over an iterator threw its own
+`TypeError` in each of those. `js_transfer_list_of` in `src/js/JsOps.cpp` is
+Node's loop for the two transfer-list readers, `message_port_transfer_list`
+(`src/js/DomWindowBindings.cpp`) and `worker_transfer_list`
+(`src/js/Worker.cpp`), which now read `Symbol.iterator` once and hand it on;
+what the method, `next`, `done` or `value` throws is still thrown, what was
+read of a malformed iterator is dropped without being validated, and
+`return` is never asked for.
 
-- `next()` answering a value that is not an object — Node: no list; engine:
-  `Iterator result 5 is not an object`.
-- a `Symbol.iterator` answering a value that is not an object — Node: no list;
-  engine: `Result of the Symbol.iterator method is not an object`.
-- a `next` that is not a function — Node: no list; engine: `5 is not a
-  function`.
-
-Inside a `transfer` property Node refuses with `Optional options.transfer
-argument must be an iterable` and the engine with its own sentence. Six of the
-94 answers of Phase 822's measurement differ for this reason, three in a list
-and three in a `transfer`.
-
-Measured in Phase 822, which fixed the argument itself and left the loop alone.
+**Still open:** nothing in this task. The window's own `postMessage` shares
+the plain sequence read and was left as Phase 822 left it, and
+`structuredClone(v, { transfer })` reads its list in `reserve_transfer_buffers`
+(`src/js/BuiltinsObject.cpp`), where a step that is not an object is still the
+language's `TypeError`; the language's loops keep 7.4.3's `TypeError`, which is
+the standard's answer and Node's.
 
 ## Files
 
-`src/js/JsOps.cpp` (`iterate_with`, `js_iterable_to_vector`,
-`js_iterator_method`)
+`src/js/JsOps.cpp` (`js_transfer_list_of`, beside `iterate_with` and
+`js_iterable_to_vector`), `include/litebird/js/JsOps.hpp`,
+`src/js/DomWindowBindings.cpp` (`message_port_transfer_list`),
+`src/js/Worker.cpp` (`worker_transfer_list`),
+`tests/suites/851-a-malformed-iterator-in-a-transfer-list-is-refused.cpp`
 
 ## Described in
 
-Node v22.22.3 (measured on 5 December 2026),
+Node v22.22.3 (measured on 5 and 6 December 2026),
 [`docs/phases/822-postmessage-takes-null-and-an-object-as-a-transfer-list.md`](../phases/822-postmessage-takes-null-and-an-object-as-a-transfer-list.md)
-§4
+§4, [`docs/phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md`](../phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)
+§2; ECMA-262 7.4.3
 
 ## Note
 
-ECMA-262 7.4.3 makes a non-object iterator result a `TypeError`, so this is a
-place where Node is lenient and the engine is strict. The same loop reads
-`for…of`, spread and `Array.from`: a change here is the whole language's, not
-the transfer list's, and it wants the standard's answer and Node's measured
-side by side.
+ECMA-262 7.4.3 makes a non-object iterator result a `TypeError`, so this was a
+place where Node is lenient and the engine strict. The same loop reads
+`for…of`, spread and `Array.from`, and they keep the standard's answer: the
+change is a function beside `iterate_with`, which only the transfer-list
+readers call.

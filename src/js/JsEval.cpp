@@ -1183,131 +1183,210 @@ void JsInterpreter::bind_parameters(const FunctionNode& node, const EnvPtr& env,
     }
 }
 
-JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& closure,
-                                       const JsValue& callee, const JsValue& this_val, bool is_construct,
-                                       const std::vector<JsValue>& args, const JsValue* new_target) {
+JsInterpreter::EnvPtr JsInterpreter::acquire_env(EnvPtr parent, bool is_var_scope, bool is_strict,
+                                                 std::size_t reserve_cap) {
+    const uint32_t current_agent = Heap::current_agent();
+    while (!m_env_pool.empty()) {
+        EnvPtr env = std::move(m_env_pool.back());
+        m_env_pool.pop_back();
+        if (env && env->agent() == current_agent && env.use_count() == 1) {
+            env->reset_for_reuse(std::move(parent), is_var_scope, is_strict);
+            if (reserve_cap > 1 && reserve_cap <= kMaxPooledCapacity) env->reserve_bindings(reserve_cap);
+            return env;
+        }
+    }
+    auto env = std::make_shared<JsEnvironment>(std::move(parent));
+    if (reserve_cap > 1 && reserve_cap <= kMaxPooledCapacity) env->reserve_bindings(reserve_cap);
+    if (is_var_scope) env->mark_var_scope();
+    env->strict_mode = is_strict ? 1 : 0;
+    return env;
+}
+
+void JsInterpreter::release_env(EnvPtr& env) {
+    if (!env) return;
+    if (env.use_count() == 1 && m_alive && m_alive->load(std::memory_order_relaxed) &&
+        m_env_pool.size() < kMaxPooledEnvs && env->agent() == Heap::current_agent() &&
+        env->is_recyclable(kMaxPooledCapacity)) {
+        env->clear_for_pool();
+        m_env_pool.push_back(std::move(env));
+        return;
+    }
+    env.reset();
+}
+
+std::vector<JsValue> JsInterpreter::acquire_args(std::size_t count) {
+    if (!m_args_pool.empty()) {
+        std::vector<JsValue> values = std::move(m_args_pool.back());
+        m_args_pool.pop_back();
+        values.clear();
+        if (count > values.capacity()) values.reserve(count);
+        return values;
+    }
+    std::vector<JsValue> values;
+    values.reserve(count);
+    return values;
+}
+
+void JsInterpreter::release_args(std::vector<JsValue>& args) {
+    const std::size_t cap = args.capacity();
+    if (cap == 0) return;
+    args.clear();
+    if (cap <= kMaxPooledCapacity && m_args_pool.size() < kMaxPooledArgs &&
+        m_alive && m_alive->load(std::memory_order_relaxed)) {
+        m_args_pool.push_back(std::move(args));
+    }
+}
+
+JsInterpreter::EnvPtr JsInterpreter::prepare_function_env(const FunctionNode& node, const EnvPtr& env,
+                                                          const std::vector<JsValue>& args) {
+    EnvPtr param_env = env;
+    if (node.has_parameter_expressions) {
+        param_env = acquire_env(env, /*is_var_scope=*/false, node.is_strict, node.params.size());
+    }
+    {
+        EnvScope param_scope(param_env != env ? param_env : nullptr);
+        bind_parameters(node, param_env, args);
+    }
+    EnvPtr body_var_env = env;
+    if (node.has_parameter_expressions) {
+        body_var_env = acquire_env(param_env, /*is_var_scope=*/true, node.is_strict,
+                                   param_env->bindings().size() + node.var_names.size());
+        for (const auto& b : param_env->bindings()) {
+            body_var_env->define(b.name, b.value);
+        }
+    }
+    for (const auto& name : node.var_names) {
+        if (!body_var_env->has_own(name)) body_var_env->define_fresh(name, JsValue::make_undefined());
+    }
+    EnvPtr exec_env = body_var_env;
+    if (node.body) {
+        if (!node.body->lexical_decls.empty()) {
+            auto body_lex_env = acquire_env(body_var_env, /*is_var_scope=*/false, node.is_strict,
+                                            node.body->lexical_decls.size());
+            declare_lexicals(node.body->lexical_decls, body_lex_env);
+            exec_env = std::move(body_lex_env);
+        }
+        for (const auto* decl : node.body->functions) {
+            body_var_env->define(decl->fn->name, make_function(decl->fn, exec_env));
+        }
+    }
+    return exec_env;
+}
+
+JsValue JsInterpreter::invoke_sync_function(const FunctionNode& node, const EnvPtr& closure,
+                                            const JsValue& callee, const JsValue& this_val, bool is_construct,
+                                            const std::vector<JsValue>& args, const JsValue* new_target) {
     CallDepthGuard depth_guard(*this);
     JsIntrinsics::set_current(m_realm.get());
+    static const ScriptOrModuleRecord kEmptyScriptRecord{};
     const auto* callee_fd = callee.function_data();
-    ScriptOrModuleScope script_scope(*this, callee_fd ? callee_fd->script_or_module : ScriptOrModuleRecord{});
+    ScriptOrModuleScope script_scope(*this, callee_fd ? callee_fd->script_or_module : kEmptyScriptRecord);
 
-    if (node->is_class_constructor && !is_construct) {
-        js_throw_type_error("Class constructor " + node->name + " cannot be invoked without 'new'");
+    if (node.is_class_constructor && !is_construct) {
+        js_throw_type_error("Class constructor " + node.name + " cannot be invoked without 'new'");
     }
 
-    auto env = std::make_shared<JsEnvironment>(closure ? closure : m_global_env);
     // The statically known bindings of a simple function are available before
-    // it runs. Reserve the bounded common frame so its `this`, parameters,
-    // `var` names and hoisted functions do not grow the vector one at a time.
-    // Dynamic declarations (for example, through eval) can still grow it later;
-    // a large estimate or complex parameters do not help the hot small-call case.
-    if (node->simple_params && !node->has_parameter_expressions) {
-        std::size_t capacity = node->params.size() + node->var_names.size();
-        if (!node->is_arrow) {
+    // it runs. Reserve the bounded common frame (and reuse a pooled frame when
+    // available) so small non-escaping calls avoid per-call `make_shared`,
+    // vector growth, and scope-registry lock churn.
+    std::size_t capacity = 0;
+    if (node.simple_params && !node.has_parameter_expressions) {
+        capacity = node.params.size() + node.var_names.size();
+        if (!node.is_arrow) {
             ++capacity; // `this`
-            if (node->uses_arguments) ++capacity;
-            if (node->is_class_constructor || node->uses_new_target) capacity += 2;
-            if (node->uses_super) ++capacity;
+            if (node.uses_arguments) ++capacity;
+            if (node.is_class_constructor || node.uses_new_target) capacity += 2;
+            if (node.uses_super) ++capacity;
         }
-        if (node->body) capacity += node->body->functions.size();
-        if (capacity > 1 && capacity <= 16) env->reserve_bindings(capacity);
+        if (node.body) capacity += node.body->functions.size();
     }
-    env->mark_var_scope();
-    env->strict_mode = node->is_strict ? 1 : 0;
-    if (!node->is_arrow) {
+    struct EnvRecycleGuard {
+        JsInterpreter& interp;
+        EnvPtr env;
+        ~EnvRecycleGuard() { interp.release_env(env); }
+    } env_guard{*this, acquire_env(closure ? closure : m_global_env, /*is_var_scope=*/true,
+                                   node.is_strict, capacity)};
+    const EnvPtr& env = env_guard.env;
+
+    if (!node.is_arrow) {
         // Arrow functions bind none of these; lookups fall through to the
         // enclosing function's scope, which is exactly lexical `this`.
-        if (node->is_strict || this_val.is_object_like()) {
-            env->define("this", this_val);
+        if (node.is_strict || this_val.is_object_like()) {
+            env->define_fresh("this", this_val);
         } else if (this_val.is_nullish()) {
-            env->define("this", m_global_object);       // sloppy mode: no receiver means the global object
+            env->define_fresh("this", m_global_object);       // sloppy mode: no receiver means the global object
         } else {
-            env->define("this", js_to_object(this_val)); // sloppy mode: a primitive receiver is wrapped
+            env->define_fresh("this", js_to_object(this_val)); // sloppy mode: a primitive receiver is wrapped
         }
-        if (node->uses_arguments) {
-            // Out of `invoke_function` itself: the block carried the
+        if (node.uses_arguments) {
+            // Out of `invoke_sync_function` itself: the block carried the
             // mapped-arguments vector and the parameter-name copy that only a
             // function which reads `arguments` needs, and every ordinary call
             // level paid for their locals all the same (Phase 728's precedent
             // on `eval_call`'s `super.m()` arm).
-            env->define("arguments", make_arguments_object(*node, callee, args, env));
+            env->define_fresh("arguments", make_arguments_object(node, callee, args, env));
         }
-        if (node->is_class_constructor || node->uses_new_target) {
-            env->define("%fn", callee);
+        if (node.is_class_constructor || node.uses_new_target) {
+            env->define_fresh("%fn", callee);
             // The function `new` was applied to: this one, unless this call is
             // a `super(...)` further down, or a Reflect.construct that names
             // another. Undefined in a plain call.
-            env->define("%new.target", !is_construct ? JsValue::make_undefined() : new_target ? *new_target : callee);
+            env->define_fresh("%new.target", !is_construct ? JsValue::make_undefined() : new_target ? *new_target : callee);
         }
-        if (node->is_derived_constructor) {
+        if (node.is_derived_constructor) {
             env->this_binding = JsEnvironment::ThisBinding::Unbound;
             env->mark_uninitialized("this");
         }
-        if (node->uses_super && callee.is_function()) {
+        if (node.uses_super && callee.is_function()) {
             JsObject* home_cell = callee.property_cell();
             const JsValue* home_slot = home_cell ? home_cell->find_slot("home") : nullptr;
-            env->define("%home", home_slot ? *home_slot : JsValue::make_undefined());
+            env->define_fresh("%home", home_slot ? *home_slot : JsValue::make_undefined());
         }
     }
 
     EnvScope env_scope(env);
 
-    // Everything an async function does wrong, including a throwing parameter
-    // default, comes back as a rejected promise rather than a thrown error.
-    EnvPtr exec_env = env;
-    auto prepare = [&] {
-        EnvPtr param_env = env;
-        if (node->has_parameter_expressions) {
-            param_env = std::make_shared<JsEnvironment>(env);
-            param_env->strict_mode = node->is_strict ? 1 : 0;
-        }
-        {
-            EnvScope param_scope(param_env != env ? param_env : nullptr);
-            bind_parameters(*node, param_env, args);
-        }
-        EnvPtr body_var_env = env;
-        if (node->has_parameter_expressions) {
-            body_var_env = std::make_shared<JsEnvironment>(param_env);
-            body_var_env->mark_var_scope();
-            body_var_env->strict_mode = node->is_strict ? 1 : 0;
-            for (const auto& b : param_env->bindings()) {
-                body_var_env->define(b.name, b.value);
-            }
-        }
-        for (const auto& name : node->var_names) {
-            if (!body_var_env->has_own(name)) body_var_env->define(name, JsValue::make_undefined());
-        }
-        if (node->body) {
-            if (!node->body->lexical_decls.empty()) {
-                auto body_lex_env = std::make_shared<JsEnvironment>(body_var_env);
-                body_lex_env->strict_mode = node->is_strict ? 1 : 0;
-                declare_lexicals(node->body->lexical_decls, body_lex_env);
-                exec_env = body_lex_env;
-            } else {
-                exec_env = body_var_env;
-            }
-            for (const auto* decl : node->body->functions) {
-                body_var_env->define(decl->fn->name, make_function(decl->fn, exec_env));
+    JsValue result;
+    const bool simple_sync = node.simple_params && !node.has_parameter_expressions &&
+                             (!node.body || (node.body->lexical_decls.empty() && node.body->functions.empty()));
+    if (simple_sync) {
+        const size_t param_count = node.params.size();
+        if (!node.uses_arguments && param_count > 0) {
+            const std::string& p0 = node.params[0].target->name;
+            env->define_fresh(p0, !args.empty() ? args[0] : JsValue::make_undefined());
+            if (param_count > 1) {
+                const std::string& p1 = node.params[1].target->name;
+                if (p1 != p0) {
+                    env->define_fresh(p1, args.size() > 1 ? args[1] : JsValue::make_undefined());
+                } else {
+                    env->define(p1, args.size() > 1 ? args[1] : JsValue::make_undefined());
+                }
+                for (size_t i = 2; i < param_count; ++i) {
+                    env->define(node.params[i].target->name, i < args.size() ? args[i] : JsValue::make_undefined());
+                }
             }
         } else {
-            exec_env = body_var_env;
+            for (size_t i = 0; i < param_count; ++i) {
+                env->define(node.params[i].target->name, i < args.size() ? args[i] : JsValue::make_undefined());
+            }
         }
-    };
-    if (node->is_async && !node->is_generator) {
-        JsValue thrown;
-        if (!js_capture_throw(prepare, thrown)) return Promise::make_rejected(thrown);
-        return run_async_body(node, exec_env);
+        for (const auto& name : node.var_names) {
+            if (!env->has_own(name)) env->define_fresh(name, JsValue::make_undefined());
+        }
+        // A base class runs its field initialisers before the constructor body; a
+        // derived class runs them when super() returns.
+        if (node.is_class_constructor && !node.is_derived_constructor) {
+            initialize_fields(callee, this_val);
+        }
+        result = run_function_body(node, env);
+    } else {
+        EnvRecycleGuard exec_guard{*this, prepare_function_env(node, env, args)};
+        if (node.is_class_constructor && !node.is_derived_constructor) {
+            initialize_fields(callee, this_val);
+        }
+        result = run_function_body(node, exec_guard.env);
     }
-    prepare();
-
-    if (node->is_generator) return make_generator(node, exec_env, callee);
-
-    // A base class runs its field initialisers before the constructor body; a
-    // derived class runs them when super() returns.
-    if (node->is_class_constructor && !node->is_derived_constructor) {
-        initialize_fields(callee, this_val);
-    }
-    JsValue result = run_function_body(*node, exec_env);
     // What a derived constructor made is its `this` as `super(...)` left it,
     // which need not be the object it was entered with: a parent's
     // constructor can return another (eval_super_call), and then that one
@@ -1315,7 +1394,7 @@ JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>
     // comes back in preference to its own. The constructor may return an
     // object of its choice instead, or nothing; and if it returns nothing,
     // `super(...)` has to have run.
-    if (is_construct && node->is_derived_constructor && !result.is_object_like()) {
+    if (is_construct && node.is_derived_constructor && !result.is_object_like()) {
         if (!result.is_undefined()) {
             js_throw_type_error("Derived constructors may only return object or undefined");
         }
@@ -1329,6 +1408,64 @@ JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>
         }
     }
     return result;
+}
+
+JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& closure,
+                                       const JsValue& callee, const JsValue& this_val, bool is_construct,
+                                       const std::vector<JsValue>& args, const JsValue* new_target) {
+    if (!node->is_async && !node->is_generator) {
+        return invoke_sync_function(*node, closure, callee, this_val, is_construct, args, new_target);
+    }
+    CallDepthGuard depth_guard(*this);
+    JsIntrinsics::set_current(m_realm.get());
+    static const ScriptOrModuleRecord kEmptyScriptRecord{};
+    const auto* callee_fd = callee.function_data();
+    ScriptOrModuleScope script_scope(*this, callee_fd ? callee_fd->script_or_module : kEmptyScriptRecord);
+
+    struct EnvRecycleGuard {
+        JsInterpreter& interp;
+        EnvPtr env;
+        ~EnvRecycleGuard() { interp.release_env(env); }
+    } env_guard{*this, acquire_env(closure ? closure : m_global_env, /*is_var_scope=*/true,
+                                   node->is_strict, 0)};
+    const EnvPtr& env = env_guard.env;
+
+    if (!node->is_arrow) {
+        if (node->is_strict || this_val.is_object_like()) {
+            env->define_fresh("this", this_val);
+        } else if (this_val.is_nullish()) {
+            env->define_fresh("this", m_global_object);
+        } else {
+            env->define_fresh("this", js_to_object(this_val));
+        }
+        if (node->uses_arguments) {
+            env->define_fresh("arguments", make_arguments_object(*node, callee, args, env));
+        }
+        if (node->uses_new_target) {
+            env->define_fresh("%fn", callee);
+            env->define_fresh("%new.target", !is_construct ? JsValue::make_undefined() : new_target ? *new_target : callee);
+        }
+        if (node->uses_super && callee.is_function()) {
+            JsObject* home_cell = callee.property_cell();
+            const JsValue* home_slot = home_cell ? home_cell->find_slot("home") : nullptr;
+            env->define_fresh("%home", home_slot ? *home_slot : JsValue::make_undefined());
+        }
+    }
+
+    EnvScope env_scope(env);
+
+    if (node->is_async && !node->is_generator) {
+        // Everything an async function does wrong, including a throwing parameter
+        // default, comes back as a rejected promise rather than a thrown error.
+        EnvPtr exec_env;
+        JsValue thrown;
+        if (!js_capture_throw([&] { exec_env = prepare_function_env(*node, env, args); }, thrown)) {
+            return Promise::make_rejected(thrown);
+        }
+        return run_async_body(node, exec_env);
+    }
+    EnvPtr exec_env = prepare_function_env(*node, env, args);
+    return make_generator(node, exec_env, callee);
 }
 
 /// The §10.4.4 `arguments` object, out of `invoke_function` so the frame
@@ -3929,10 +4066,9 @@ JsValue JsInterpreter::evaluate_named(const Expr* expr, const EnvPtr& env, const
     return evaluate(expr, env);
 }
 
-std::vector<JsValue> JsInterpreter::eval_arguments(const std::vector<std::unique_ptr<Expr>>& args,
-                                                   const EnvPtr& env) {
-    std::vector<JsValue> values;
-    values.reserve(args.size());
+void JsInterpreter::eval_arguments_into(const std::vector<std::unique_ptr<Expr>>& args,
+                                        const EnvPtr& env, std::vector<JsValue>& values) {
+    if (args.size() > values.capacity()) values.reserve(args.size());
     for (const auto& arg : args) {
         if (arg->kind == NodeKind::Spread) {
             const auto* spread = static_cast<const SpreadExpr*>(arg.get());
@@ -3956,6 +4092,12 @@ std::vector<JsValue> JsInterpreter::eval_arguments(const std::vector<std::unique
             values.push_back(evaluate(arg.get(), env));
         }
     }
+}
+
+std::vector<JsValue> JsInterpreter::eval_arguments(const std::vector<std::unique_ptr<Expr>>& args,
+                                                   const EnvPtr& env) {
+    std::vector<JsValue> values;
+    eval_arguments_into(args, env, values);
     return values;
 }
 
@@ -4462,7 +4604,13 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
         return JsValue::make_undefined();
     }
 
-    std::vector<JsValue> args = eval_arguments(expr->args, env);
+    struct ArgsGuard {
+        JsInterpreter& interp;
+        std::vector<JsValue> values;
+        ~ArgsGuard() { interp.release_args(values); }
+    } args_guard{*this, expr->args.empty() ? std::vector<JsValue>{} : acquire_args(expr->args.size())};
+    if (!expr->args.empty()) eval_arguments_into(expr->args, env, args_guard.values);
+    const std::vector<JsValue>& args = args_guard.values;
     if (!fn.is_function()) throw_not_a_function(callee_name);
     // Whether `eval` is the direct one is decided here, not inside it: the
     // standard asks whether the callee reference is the identifier `eval`,
@@ -4483,6 +4631,10 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
     // other call too, so that an indirect eval farther in can mask the direct
     // one it runs inside. Outside any eval the stack stays empty and a call
     // expression costs nothing.
+    struct EvalFramePop {
+        std::vector<EvalFrame>* stack{nullptr};
+        ~EvalFramePop() { if (stack) stack->pop_back(); }
+    } eval_pop;
     std::vector<EvalFrame>& stack = eval_call_stack();
     if (direct || !stack.empty()) {
         stack.push_back(EvalFrame{env.get(), direct,
@@ -4490,11 +4642,14 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
                                   direct && expr->direct_eval_allows_super_call,
                                   direct && expr->direct_eval_allows_new_target,
                                   direct && expr->direct_eval_forbid_arguments});
-        struct Pop {
-            std::vector<EvalFrame>& stack;
-            ~Pop() { stack.pop_back(); }
-        } pop{stack};
-        return fn.call_with_this(this_val, args);
+        eval_pop.stack = &stack;
+    }
+    if (const auto* fd = fn.function_data();
+        fd && fd->node && fd->native_fn && !fd->is_async && !fd->is_generator &&
+        owns_env(fd->closure.get())) {
+        if (!m_alive->load(std::memory_order_relaxed)) return JsValue::make_undefined();
+        return invoke_sync_function(*static_cast<const FunctionNode*>(fd->node.get()), fd->closure,
+                                    fn, this_val, /*is_construct=*/false, args, /*new_target=*/nullptr);
     }
     return fn.call_with_this(this_val, args);
 }

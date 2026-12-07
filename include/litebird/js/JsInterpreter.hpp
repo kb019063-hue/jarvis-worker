@@ -141,6 +141,50 @@ public:
         add(name, std::move(value), false, false, true);
     }
 
+    /// Declares `name` when the caller has already verified it is not yet own.
+    void define_fresh(const std::string& name, JsValue value) {
+        add(name, std::move(value), false, false, true);
+    }
+
+    /// Re-initialises a recycled empty scope for a new call or lexical block.
+    void reset_for_reuse(std::shared_ptr<JsEnvironment> parent, bool is_var_scope, bool is_strict) {
+        m_parent = std::move(parent);
+        m_is_var_scope = is_var_scope;
+        m_is_with_scope = false;
+        m_has_with_ancestor = m_parent ? m_parent->m_has_with_ancestor : false;
+        is_simple_catch = false;
+        gc_epoch = 0;
+        strict_mode = is_strict ? 1 : 0;
+        this_binding = ThisBinding::NotDerived;
+    }
+
+    /// Releases every binding and parent pointer while keeping `m_bindings`'s
+    /// heap capacity so the next small call reuses the buffer without malloc
+    /// or touching the global scope registry lock.
+    void clear_for_pool() {
+        m_bindings.clear();
+        m_with_object = JsValue::make_undefined();
+        m_global_object_value = JsValue::make_undefined();
+        m_is_var_scope = false;
+        m_is_with_scope = false;
+        m_has_with_ancestor = false;
+        is_simple_catch = false;
+        gc_epoch = 0;
+        strict_mode = -1;
+        this_binding = ThisBinding::NotDerived;
+        std::shared_ptr<JsEnvironment> parent = std::move(m_parent);
+        while (parent && parent.use_count() == 1) {
+            std::shared_ptr<JsEnvironment> next = std::move(parent->m_parent);
+            parent = std::move(next);
+        }
+    }
+
+    uint32_t agent() const { return m_agent; }
+    bool is_recyclable(std::size_t max_capacity) const {
+        return !m_is_with_scope && m_bindings.capacity() <= max_capacity && m_index.empty() &&
+               m_masked.empty() && simple_catch_name.empty();
+    }
+
     /// Declares a name a running script created, as opposed to one the engine
     /// declared before any script ran. A sloppy assignment to an undeclared
     /// name (`zz = 3`) makes such a property, and §9.1.1.4 has it
@@ -573,14 +617,33 @@ public:
 
     /// RAII guard pushing a ScriptOrModuleRecord for the duration of a classic
     /// script, module body, function call, or resumed generator/coroutine step.
+    /// Elides the push (and `base_url` string copy) when the top of the stack
+    /// already carries the identical record, or when pushing an empty record on
+    /// an empty stack — preserving both `active_script_or_module()` and `.back()`.
     class ScriptOrModuleScope {
     public:
-        ScriptOrModuleScope(JsInterpreter& interp, ScriptOrModuleRecord record)
+        ScriptOrModuleScope(JsInterpreter& interp, const ScriptOrModuleRecord& record)
             : m_interp(interp) {
-            m_interp.m_script_or_module_stack.push_back(std::move(record));
+            auto& stack = m_interp.m_script_or_module_stack;
+            if (stack.empty()) {
+                if (!record.has_script && record.base_url.empty() &&
+                    !record.include_credentials && !record.omit_credentials) {
+                    return;
+                }
+            } else {
+                const auto& top = stack.back();
+                if (top.has_script == record.has_script &&
+                    top.include_credentials == record.include_credentials &&
+                    top.omit_credentials == record.omit_credentials &&
+                    top.base_url == record.base_url) {
+                    return;
+                }
+            }
+            stack.push_back(record);
+            m_pushed = true;
         }
         ~ScriptOrModuleScope() {
-            if (!m_interp.m_script_or_module_stack.empty()) {
+            if (m_pushed && !m_interp.m_script_or_module_stack.empty()) {
                 m_interp.m_script_or_module_stack.pop_back();
             }
         }
@@ -588,6 +651,7 @@ public:
         ScriptOrModuleScope& operator=(const ScriptOrModuleScope&) = delete;
     private:
         JsInterpreter& m_interp;
+        bool m_pushed{false};
     };
 
     /// `eval(...)`, direct and indirect (ECMA-262 §19.2.1). A direct eval --
@@ -789,6 +853,30 @@ private:
     JsValue invoke_function(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& closure,
                             const JsValue& callee, const JsValue& this_val, bool is_construct,
                             const std::vector<JsValue>& args, const JsValue* new_target);
+    /// Synchronous, non-generator function entry point. `eval_call` calls this
+    /// directly for functions owned by this interpreter, avoiding the
+    /// thread-local `CallContextScope` copy, `std::function` trampoline, and
+    /// `shared_from_this()` / `node` refcount churn.
+    JsValue invoke_sync_function(const FunctionNode& node, const EnvPtr& closure,
+                                 const JsValue& callee, const JsValue& this_val, bool is_construct,
+                                 const std::vector<JsValue>& args, const JsValue* new_target);
+    bool owns_env(const JsEnvironment* env) const {
+        const JsEnvironment* global = m_global_env.get();
+        for (int hops = 0; env && hops < 8; ++hops) {
+            if (env == global) return true;
+            env = env->parent_raw();
+        }
+        return false;
+    }
+    /// Out-of-line parameter/var/lexical/function setup for async functions,
+    /// non-simple parameters, parameter expressions, lexical body declarations,
+    /// or hoisted inner functions. Keeps `invoke_function`'s common frame small.
+    [[gnu::noinline]] EnvPtr prepare_function_env(const FunctionNode& node, const EnvPtr& env,
+                                                  const std::vector<JsValue>& args);
+    EnvPtr acquire_env(EnvPtr parent, bool is_var_scope, bool is_strict, std::size_t reserve_cap);
+    void release_env(EnvPtr& env);
+    std::vector<JsValue> acquire_args(std::size_t count);
+    void release_args(std::vector<JsValue>& args);
     /// The §10.4.4 `arguments` object, out of `invoke_function` so the frame
     /// every ordinary call level pays for stays small: the block it replaces
     /// carried the mapped-arguments vector and the parameter-name copy that
@@ -905,6 +993,8 @@ private:
     [[gnu::noinline]] void await_return_value(Frame& frame);
     JsValue eval_tagged_template(const TaggedTemplateExpr* expr, const EnvPtr& env);
     std::vector<JsValue> eval_arguments(const std::vector<std::unique_ptr<Expr>>& args, const EnvPtr& env);
+    void eval_arguments_into(const std::vector<std::unique_ptr<Expr>>& args, const EnvPtr& env,
+                             std::vector<JsValue>& values);
 
     // --- Variables and properties -------------------------------------------
     bool try_lookup_global_property(const std::string& name, JsValue& out_value) const;
@@ -944,7 +1034,16 @@ private:
     /// process-wide event loop) becomes a no-op instead of a dangling call.
     std::shared_ptr<std::atomic<bool>> m_alive;
 
+    static constexpr std::size_t kMaxPooledEnvs = 64;
+    static constexpr std::size_t kMaxPooledArgs = 64;
+    static constexpr std::size_t kMaxPooledCapacity = 16;
+
     std::shared_ptr<JsEnvironment> m_global_env;
+    /// Bounded free lists for small non-escaping call/lexical environments and
+    /// call argument vectors. Only sole-owner (`use_count() == 1`) empty scopes
+    /// for the current agent reside here, holding zero GC references.
+    std::vector<EnvPtr> m_env_pool;
+    std::vector<std::vector<JsValue>> m_args_pool;
     JsValue m_global_object;
     /// The page document's script object, held so the collector sees the
     /// wrapper after the `document` binding left the environment record

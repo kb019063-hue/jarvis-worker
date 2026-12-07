@@ -41,7 +41,9 @@ inside attributes, and CSS newline preprocessing remain open.
   unanswered answers or refusals. On this branch's starting main the 870
   disagreements fell to 858: exactly 12 healed selectorText/cssText answers,
   no new disagreements. The original task's 14 includes two unrelated
-  group-rule formatting answers. The ledger was updated from the measured run.
+  group-rule formatting answers. After merging Phase 882, its 812 fell to
+  800, the same 12 answers, with no new debt. The ledger was written from
+  the measured merged-tree run.
 * An outside-corpus `tools/conformance/compare_with_jsdom.py` comparison of
   six stylesheet rules, a selectorText write, and the computed color gave
   2/8 lines equal before and 8/8 after. Identifiers are intentionally excluded

@@ -21,6 +21,7 @@ struct WorkerOwnerJsState;
 
 enum class ModuleEvalStatus {
     Completed,
+    Pending,
     FetchFailed,
     AbruptCompletion
 };
@@ -30,6 +31,9 @@ struct ModuleEvalResult {
     JsValue error{JsValue::make_undefined()};
     std::string fetch_error;
     JsValue module_namespace{JsValue::make_undefined()};
+    /// When `status == Pending` (a module with top-level `await` in its graph),
+    /// the Promise settled when ECMA-262 §16.2.1.5.3 evaluation completes.
+    JsValue evaluation_promise{JsValue::make_undefined()};
 };
 
 /// Resolves an ES module specifier (`https://...`, `/...`, `./...`, `../...`)

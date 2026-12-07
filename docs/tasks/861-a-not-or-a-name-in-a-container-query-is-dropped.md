@@ -1,5 +1,17 @@
 # A `not` or a container's name in a container query is dropped, and the rule applies where it must not
 
+**Done in Phase 876** ([phase](../phases/876-a-container-query-prelude-is-read-whole.md),
+[finding](../findings/876-a-not-and-a-name-were-dropped-from-a-container-query.md)):
+the prelude is read whole by one parser, `parse_container_prelude`, which
+both readers call. A `not`, a name, `and`, `or`, parentheses and a list of
+conditions are read; a condition with a feature the engine cannot evaluate is
+unknown as a whole and does not apply, as CSS Conditional 5 §5.4 says; a name
+with no condition asks any ancestor of that name; a prelude that does not
+parse drops the at-rule. The five rows of the table below are right in
+painting and in `getComputedStyle`; what is left of the size features is the
+row "A feature of the block size in a container query is not evaluated, even
+on a `size` container" ([task](876-a-block-size-feature-in-a-container-query.md)).
+
 **Still open, and a step back from `main` as it was before Phase 845** in
 the two cases where applying no container rule at all, which is what `main`
 did, was the right answer. Phase 845 (#845, Heron) applies the rules of

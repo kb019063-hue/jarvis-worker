@@ -498,6 +498,88 @@ bool SelectorList::parse(std::string_view text, SelectorList& out) {
     return parser.parse_list(out, false, '\0') && !out.m_selectors.empty();
 }
 
+// Serialize just attribute value tokens. The original selector remains the
+// matcher input: other selector serialization is deliberately not attempted.
+std::string serialize_selector_attribute_values(std::string_view text) {
+    std::string out;
+    std::size_t copied = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            auto end = text.find("*/", i + 2);
+            i = end == std::string_view::npos ? text.size() : end + 2;
+            continue;
+        }
+        if (text[i] == '"' || text[i] == '\'') {
+            SelectorParser p{text, i};
+            std::string ignored;
+            if (!p.read_string(ignored)) break;
+            i = p.pos;
+            continue;
+        }
+        if (text[i] == '\\') {
+            SelectorParser p{text, i};
+            std::string ignored;
+            if (!p.read_escape(ignored)) break;
+            i = p.pos;
+            continue;
+        }
+        if (text[i] != '[') { ++i; continue; }
+
+        SelectorParser p{text, i + 1};
+        p.skip_space();
+        std::string name;
+        if (p.peek() == '*' && p.peek(1) == '|') {
+            p.pos += 2;
+            if (!p.read_identifier(name)) { ++i; continue; }
+        } else if (p.peek() == '|' && p.peek(1) != '=') {
+            ++p.pos;
+            if (!p.read_identifier(name)) { ++i; continue; }
+        } else {
+            if (!p.read_identifier(name)) { ++i; continue; }
+            if (p.peek() == '|' && p.peek(1) != '=') {
+                ++p.pos;
+                name.clear();
+                if (!p.read_identifier(name)) { ++i; continue; }
+            }
+        }
+        p.skip_space();
+        if (p.peek() == '=') ++p.pos;
+        else if ((p.peek() == '~' || p.peek() == '|' || p.peek() == '^' ||
+                  p.peek() == '$' || p.peek() == '*') && p.peek(1) == '=') p.pos += 2;
+        else { ++i; continue; }
+        p.skip_space();
+        const std::size_t start = p.pos;
+        std::string value;
+        bool ok = (p.peek() == '"' || p.peek() == '\'') ? p.read_string(value) : p.read_identifier(value);
+        if (!ok) { ++i; continue; }
+        const std::size_t end = p.pos;
+        p.skip_space();
+        if ((p.peek() | 0x20) == 'i' || (p.peek() | 0x20) == 's') { ++p.pos; p.skip_space(); }
+        if (p.peek() != ']') { ++i; continue; }
+
+        out.append(text.substr(copied, start - copied));
+        out += '"';
+        static const char hex[] = "0123456789abcdef";
+        for (unsigned char c : value) {
+            if (c == 0) out += "\xef\xbf\xbd";
+            else if (c < 0x20 || c == 0x7f) {
+                out += '\\';
+                if (c >= 16) out += hex[c >> 4];
+                out += hex[c & 15];
+                out += ' ';
+            } else {
+                if (c == '"' || c == '\\') out += '\\';
+                out += static_cast<char>(c);
+            }
+        }
+        out += '"';
+        copied = end;
+        i = p.pos + 1;
+    }
+    out.append(text.substr(copied));
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // Matching
 // ---------------------------------------------------------------------------

@@ -382,6 +382,14 @@ history, and is left alone. The suite count is the landing session's
 (`make metrics-suites`). `XML_FLOOR` and the two ASan floors are a person's
 to correct, and `docs/metrics.json` says why.
 
+A figure that is derived stays derived. `unit_suites` is in the ledger with a
+`"derived"` marker, not a number, because `tools/ci/check_numbers.py` counts it
+from the tree and lists it in `LANDING_SESSIONS`. It is tempting to replace
+that marker with the count you just measured -- it reads like a gap being
+filled -- but the number is stale the moment another pull request adds a suite,
+and the ledger is then claiming a measurement nobody made. Phase 884 did this
+and the tree had already moved from 855 to 874 by the time it landed.
+
 ## What "done" means
 
 At length: `docs/rules/done.md`.
@@ -854,7 +862,7 @@ was when the last watch ended.
 | | | | |
 | **The tree-walker's per-iteration cost is measured since Phase 204** ([task](docs/tasks/the-tree-walkers-per-iteration-cost-is-measured-since-phase.md)) | | | |
 | | | | |
-| **A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion** ([task](docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md)) | | | |
+| ~~**A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion**~~ **Done in Phase 901** ([phase](docs/phases/901-tail-call-js-eval-and-sync-call-frames.md), [finding](docs/findings/901-sret-and-depth-guard-blocked-every-eval-tail-call.md)) ([task](docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md)) | | | |
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |

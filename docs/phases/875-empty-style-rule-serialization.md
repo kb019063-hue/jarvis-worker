@@ -32,6 +32,8 @@ fixed here. A group rule's own serialization remains a separate open task.
   870: exactly 38 stale `ruleN:cssText` entries, no new disagreements. They
   include genuinely empty blocks and blocks whose invalid declaration was
   discarded. `tests/computed/rules-ledger.txt` was written from the run.
+  `make diff-rules-mutation` perturbed 193 cases and reported every changed
+  answer and no others.
 * An outside-corpus `tools/conformance/compare_with_jsdom.py` comparison gave
   4/12 lines equal before and 12/12 after. The same 12 cases were separately
   run in Chromium 158 and jsdom 31, which agreed on each line.

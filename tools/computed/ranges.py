@@ -36,6 +36,11 @@ HELPERS = (
     " : String(v); } catch (x) { return '!' + x.name; } }",
     "function el(i) { return document.getElementById(i); }",
     "function R() { return document.createRange(); }",
+    # A shape may put an element where another puts a text node, so a question that
+    # needs text finds it: `t('a')` is the first text node inside `#a`, whatever the
+    # tree's first child happens to be.
+    "function t(i) { var n = el(i); while (n && n.nodeType !== 3) n = n.firstChild;"
+    " return n; }",
     "function spot(r) { return r.startContainer.nodeName + '@' + r.startOffset"
     " + '-' + r.endContainer.nodeName + '@' + r.endOffset; }",
 )
@@ -60,24 +65,24 @@ HOSTS = ('<div id="m0">alpha</div><div id="m1">alpha</div>'
 
 # Read-only questions: each returns a string from a `Range` of its own.
 READS: list[tuple[str, str]] = [
-    ("text", "var r = R(); r.setStart(el('a').firstChild, 1);"
-             " r.setEnd(el('b').firstChild, 2); return r.toString();"),
+    ("text", "var r = R(); r.setStart(t('a'), 1);"
+             " r.setEnd(t('b'), 2); return r.toString();"),
     ("tree", "var r = R(); r.selectNodeContents(el('r')); return r.toString();"),
-    ("collapsed", "var r = R(); r.setStart(el('a').firstChild, 1);"
-                  " r.setEnd(el('a').firstChild, 1); return String(r.collapsed);"),
-    ("not-collapsed", "var r = R(); r.setStart(el('a').firstChild, 1);"
-                      " r.setEnd(el('b').firstChild, 2); return String(r.collapsed);"),
-    ("start", "var r = R(); r.setStart(el('a').firstChild, 1);"
+    ("collapsed", "var r = R(); r.setStart(t('a'), 1);"
+                  " r.setEnd(t('a'), 1); return String(r.collapsed);"),
+    ("not-collapsed", "var r = R(); r.setStart(t('a'), 1);"
+                      " r.setEnd(t('b'), 2); return String(r.collapsed);"),
+    ("start", "var r = R(); r.setStart(t('a'), 1);"
               " return spot(r).split('-')[0];"),
-    ("end", "var r = R(); r.setEnd(el('b').firstChild, 2); return spot(r).split('-')[1];"),
-    ("span", "var r = R(); r.setStart(el('a').firstChild, 1);"
-             " r.setEnd(el('b').firstChild, 1); return spot(r);"),
-    ("common-ancestor", "var r = R(); r.setStart(el('a').firstChild, 1);"
-                        " r.setEnd(el('b').firstChild, 1);"
+    ("end", "var r = R(); r.setEnd(t('b'), 2); return spot(r).split('-')[1];"),
+    ("span", "var r = R(); r.setStart(t('a'), 1);"
+             " r.setEnd(t('b'), 1); return spot(r);"),
+    ("common-ancestor", "var r = R(); r.setStart(t('a'), 1);"
+                        " r.setEnd(t('b'), 1);"
                         " return r.commonAncestorContainer.nodeName + '#'"
                         " + (r.commonAncestorContainer.id || '-');"),
-    ("clone-count", "var r = R(); r.setStart(el('a').firstChild, 1);"
-                    " r.setEnd(el('b').firstChild, 2); var f = r.cloneContents();"
+    ("clone-count", "var r = R(); r.setStart(t('a'), 1);"
+                    " r.setEnd(t('b'), 2); var f = r.cloneContents();"
                     " return f.childNodes.length + ' ' + f.textContent;"),
     ("clone-shape", "var r = R(); r.selectNodeContents(el('r')); var f = r.cloneContents();"
                     " return f.childNodes.length + ' ' + f.firstChild.nodeName + ' '"
@@ -97,35 +102,35 @@ READS: list[tuple[str, str]] = [
                        " return spot(r);"),
     ("set-end-after", "var r = R(); r.setStart(el('a'), 0); r.setEndAfter(el('b'));"
                       " return spot(r);"),
-    ("backwards", "var r = R(); r.setStart(el('b').firstChild, 1);"
-                  " r.setEnd(el('a').firstChild, 1);"
+    ("backwards", "var r = R(); r.setStart(t('b'), 1);"
+                  " r.setEnd(t('a'), 1);"
                   " return String(r.collapsed) + ' ' + r.toString();"),
-    ("cmp-start-to-start", "var a = R(); a.setStart(el('a').firstChild, 1);"
-                           " var b = R(); b.setStart(el('a').firstChild, 2);"
+    ("cmp-start-to-start", "var a = R(); a.setStart(t('a'), 1);"
+                           " var b = R(); b.setStart(t('a'), 2);"
                            " return String(a.compareBoundaryPoints(Range.START_TO_START, b));"),
-    ("cmp-end-to-end", "var a = R(); a.setEnd(el('b').firstChild, 1);"
-                       " var b = R(); b.setEnd(el('b').firstChild, 2);"
+    ("cmp-end-to-end", "var a = R(); a.setEnd(t('b'), 1);"
+                       " var b = R(); b.setEnd(t('b'), 2);"
                        " return String(a.compareBoundaryPoints(Range.END_TO_END, b));"),
-    ("cmp-start-to-end", "var a = R(); a.setStart(el('a').firstChild, 1);"
-                         " var b = R(); b.setEnd(el('b').firstChild, 1);"
+    ("cmp-start-to-end", "var a = R(); a.setStart(t('a'), 1);"
+                         " var b = R(); b.setEnd(t('b'), 1);"
                          " return String(a.compareBoundaryPoints(Range.START_TO_END, b));"),
-    ("cmp-end-to-start", "var a = R(); a.setEnd(el('b').firstChild, 1);"
-                         " var b = R(); b.setStart(el('a').firstChild, 1);"
+    ("cmp-end-to-start", "var a = R(); a.setEnd(t('b'), 1);"
+                         " var b = R(); b.setStart(t('a'), 1);"
                          " return String(a.compareBoundaryPoints(Range.END_TO_START, b));"),
-    ("compare-point", "var r = R(); r.setStart(el('a').firstChild, 1);"
-                      " r.setEnd(el('a').firstChild, 2);"
-                      " return [r.comparePoint(el('a').firstChild, 0),"
-                      " r.comparePoint(el('a').firstChild, 1),"
-                      " r.comparePoint(el('a').firstChild, 3)].join(',');"),
-    ("is-point-in", "var r = R(); r.setStart(el('a').firstChild, 1);"
-                    " r.setEnd(el('a').firstChild, 2);"
-                    " return [r.isPointInRange(el('a').firstChild, 0),"
-                    " r.isPointInRange(el('a').firstChild, 1),"
-                    " r.isPointInRange(el('a').firstChild, 3)].join(',');"),
-    ("intersects", "var r = R(); r.setStart(el('a').firstChild, 1);"
-                   " r.setEnd(el('a').firstChild, 2);"
+    ("compare-point", "var r = R(); r.setStart(t('a'), 1);"
+                      " r.setEnd(t('a'), 2);"
+                      " return [r.comparePoint(t('a'), 0),"
+                      " r.comparePoint(t('a'), 1),"
+                      " r.comparePoint(t('a'), 3)].join(',');"),
+    ("is-point-in", "var r = R(); r.setStart(t('a'), 1);"
+                    " r.setEnd(t('a'), 2);"
+                    " return [r.isPointInRange(t('a'), 0),"
+                    " r.isPointInRange(t('a'), 1),"
+                    " r.isPointInRange(t('a'), 3)].join(',');"),
+    ("intersects", "var r = R(); r.setStart(t('a'), 1);"
+                   " r.setEnd(t('a'), 2);"
                    " return [r.intersectsNode(el('a')), r.intersectsNode(el('b')),"
-                   " r.intersectsNode(el('a').firstChild)].join(',');"),
+                   " r.intersectsNode(t('a'))].join(',');"),
     ("constructor", "var r = new Range(); r.selectNodeContents(el('a'));"
                     " return r.toString() + ' ' + spot(r);"),
     ("detach", "var r = R(); r.detach(); return String(r.collapsed);"),
@@ -136,8 +141,8 @@ READS: list[tuple[str, str]] = [
     ("static-constants", "return [Range.START_TO_START, Range.START_TO_END,"
                          " Range.END_TO_START, Range.END_TO_END].join(',');"),
     # -- a copy of a range is a range: the two do not move together
-    ("clone-range", "var a = R(); a.setStart(el('a').firstChild, 1);"
-                    " a.setEnd(el('b').firstChild, 1); var b = a.cloneRange();"
+    ("clone-range", "var a = R(); a.setStart(t('a'), 1);"
+                    " a.setEnd(t('b'), 1); var b = a.cloneRange();"
                     " b.collapse(true); return spot(a) + ' | ' + spot(b);"),
     ("clone-range-text", "var a = R(); a.selectNodeContents(el('r'));"
                          " var b = a.cloneRange(); return b.toString() + ' '"
@@ -154,14 +159,14 @@ READS: list[tuple[str, str]] = [
                       " return spot(r) + ' ' + String(r.collapsed) + ' '"
                       " + String(r.startContainer.nodeType);"),
     ("attr-to-text", "var r = R(); r.setStart(el('a').attributes.getNamedItem('id'), 0);"
-                     " r.setEnd(el('b').firstChild, 1); return r.toString() + ' ' + spot(r);"),
+                     " r.setEnd(t('b'), 1); return r.toString() + ' ' + spot(r);"),
     ("attr-common", "var r = R(); r.setStart(el('a').attributes.getNamedItem('id'), 0);"
                     " r.setEnd(el('b'), 1);"
                     " return r.commonAncestorContainer.nodeName + '#'"
                     " + (r.commonAncestorContainer.id || '-');"),
     # -- a range whose ends are of different kinds
     ("mixed-ends", "var r = R(); r.setStart(el('a'), 0);"
-                   " r.setEnd(el('b').firstChild, 2); return r.toString() + ' ' + spot(r);"),
+                   " r.setEnd(t('b'), 2); return r.toString() + ' ' + spot(r);"),
     ("detached-intersects", "var n = el('x0').cloneNode(true);"
                             " var r = R(); r.selectNodeContents(el('r'));"
                             " return String(r.intersectsNode(n));"),
@@ -178,7 +183,7 @@ MUTATIONS: list[tuple[str, str]] = [
     ("surround", "var r = R(); r.selectNodeContents(el('m0').firstChild);"
                  " r.surroundContents(document.createElement('i'));"
                  " return el('m0').innerHTML;"),
-    ("surround-partial", "var r = R(); r.setStart(el('m3').firstChild.firstChild, 1);"
+    ("surround-partial-throws", "var r = R(); r.setStart(el('m3').firstChild.firstChild, 1);"
                          " r.setEnd(el('m3').childNodes[2].firstChild, 1);"
                          " return safe(function () {"
                          " r.surroundContents(document.createElement('b')); return 'ok'; });"),
@@ -208,7 +213,7 @@ MUTATIONS: list[tuple[str, str]] = [
 ERRORS: list[tuple[str, str]] = [
     ("set-start-past-end", "var r = R(); r.setStart(el('a'), 99); return 'ok';"),
     ("set-start-document", "var r = R(); r.setStart(document, 0); return 'ok';"),
-    ("set-start-negative", "var r = R(); r.setStart(el('a').firstChild, -1); return 'ok';"),
+    ("set-start-negative", "var r = R(); r.setStart(t('a'), -1); return 'ok';"),
     ("compare-bad-mode", "var r = R(); r.compareBoundaryPoints(99, R()); return 'ok';"),
     ("compare-point-doc", "var r = R(); r.comparePoint(document, 0); return 'ok';"),
     ("set-end-doctype", "var r = R(); r.setEnd(el('a'), 99); return 'ok';"),

@@ -1155,7 +1155,10 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         return kTagArab;
     }
     if ((cp >= 0x0590u && cp <= 0x05FFu) || (cp >= 0xFB1Du && cp <= 0xFB4Fu)) return kTagHebr;
-    if (cp >= 0x0700u && cp <= 0x074Fu) return kTagSyrc;
+    // Exact Unicode 17 Script=Syriac includes the Supplement letters;
+    // U+070E/074B/074C are unassigned, not strong Syriac. Keep them contextual.
+    if ((cp >= 0x0700u && cp <= 0x070Du) || (cp >= 0x070Fu && cp <= 0x074Au) ||
+        (cp >= 0x074Du && cp <= 0x074Fu) || (cp >= 0x0860u && cp <= 0x086Au)) return kTagSyrc;
     // Exact Unicode 17 Script=Thaana; U+07B2..07BF are unassigned,
     // not strong Thaana. Keep those values contextual.
     if (cp >= 0x0780u && cp <= 0x07B1u) return kTagThaa;

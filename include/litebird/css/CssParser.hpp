@@ -11,6 +11,15 @@ namespace litebird {
 /// var() are accepted for resolution by the cascade.
 bool css_keyword_value_is_valid(std::string_view property, std::string_view value);
 
+/// The prelude of an `@container` at-rule, read whole (CSS Containment 3
+/// §4.4): an optional `<container-name>` and a `<container-condition>` of
+/// `not`, `and` and `or` over size features, or a list of such conditions of
+/// which any one makes the at-rule apply. `valid` is false when the prelude
+/// does not parse; such an at-rule is dropped. Both readers of a container
+/// query -- the cascade of layout and paint, and `getComputedStyle` -- use
+/// this, so that they cannot answer differently.
+ContainerPrelude parse_container_prelude(std::string_view prelude);
+
 class CssParser {
 public:
     static StyleSheet parse(std::string_view css);

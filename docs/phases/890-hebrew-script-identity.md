@@ -147,3 +147,15 @@ This repairs exactly 29 false positives, not all Script/ScriptExtensions.
 General Hebrew shaping/reordering, script-specific cluster matching, general
 bidi coverage, reference-browser parity, font discovery, loading and
 cache/resource policies remain open as described in task 656.
+
+## Main refresh after the watch cutoff
+
+The watch ended without taking this pull request (it became ready after the
+final lot’s cutoff). With no watch on, the merge helper required newer main
+`bc10f0d1c`, merged as `b809e35ac` after returning to draft/WIP. On that tree,
+**865 engine suites + 114 cross-origin checks**, the complete normal
+conformance/differential/render/Canvas gates, rebuilt **360/360 CLI**, native
+**13044** checks and canonical own ASan/UBSan **13044** checks pass without a
+report. Refreshed isolated fuzz, main/current strict pixels and costs remain
+pending. Earlier measurements above retain their original measured commits;
+no timing or pixel result is silently relabeled as a refreshed measurement.

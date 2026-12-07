@@ -19,7 +19,8 @@ digit and Inherited policies. Pristine CLI **180/213 → 213/213** on production
 head `b089c33b3`: exactly 21 feature and 12 mark-match failures repaired.
 Baseline native check **11** fails at U+10EC2; corrected **7752 checks** pass.
 All 172 hole-context rows and eight ordinary/Inherited/digit controls are
-preserved. Further verification is pending; this is not finished work. See
+preserved. Canonical own ASan/UBSan **7752 checks** pass without a report, exclusively
+after push. Further verification is pending; this is not finished work. See
 [Phase 912](../phases/912-arabic-extended-c-itemization.md) for reproducible
 commands, dependencies, oracle limits and status.
 

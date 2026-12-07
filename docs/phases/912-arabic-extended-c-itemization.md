@@ -68,8 +68,12 @@ pristine main `08cf86841`:
 - Corrected native **7752 checks**, corrected real CLI **213/213** pass.
 - Production changes only the Arabic predicate and its scoped comment.
 
-Canonical own-suite sanitizer, broad gates, earlier controls and isolated
-costs are pending; the pull request remains draft/WIP. No speedup or
+**Canonical own-suite ASan/UBSan: 7752 checks pass**, no report, on
+production `5c838436d`, fixture `b089c33b3`, metadata/provenance head
+`bd6fa10e8`. The exact `make -j2 asan-suite
+SUITE=tests/suites/912-arabic-script-itemization.cpp` ran exclusively after
+the production/fixture pushes. Broad gates, earlier CLI controls and costs
+are pending; the pull request remains draft/WIP. No speedup or
 memory-saving claim. General Arabic repertoire/ScriptExtensions,
 joining/reordering, larger cluster matching, bidi/browser parity and font
 discovery/loading/cache resource policies remain open.

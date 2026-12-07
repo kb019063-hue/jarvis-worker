@@ -1812,6 +1812,29 @@ jobs:
         # answer whose value moved must be reported, and nothing else may change its
         # report.
         run: make diff-selection-mutation
+      - name: The collections' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the token to rename is on it once, every page
+        # carries its ten hosts and its tree, and a page whose three answers agree
+        # is clean.
+        run: python3 tools/computed/diff_collections.py --self-test
+      - name: The objects a tree hands out, by three implementations
+        # 200 pages of ten hosts, a small tree and a link, ten to fourteen questions
+        # each: `classList` (add, remove, toggle with and without its force, replace,
+        # value as a getter and a setter, the index, the iterators, and the two
+        # errors a bad token throws), `relList` and its `supports`, `attributes` (its
+        # order, `getNamedItem`, `setAttributeNode`, `ownerElement`, `removeAttribute`)
+        # and `dataset` (its camelCase mirror, its `delete`), the live collections
+        # (`children`, `childNodes`, `getElementsByClassName`) against the static one
+        # `querySelectorAll` returns: 4,412 graded answers, graded only where jsdom
+        # and Blink agree. The ledger is empty and stays there.
+        run: make diff-collections
+      - name: The collections' perturbed-page control
+        # One token on one host changes on the page the engine alone reads: every
+        # answer whose value moved must be reported, and nothing else may change its
+        # report.
+        run: make diff-collections-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

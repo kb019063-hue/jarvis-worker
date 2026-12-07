@@ -584,25 +584,36 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     // worth. Adding rather than assigning keeps this idempotent: layout runs
     // more than once over the same box, and the share is recomputed from the
     // style every time, never from the last answer.
-    auto apply = [](float& pixels, float percent, float calc_static, float basis) {
-        if (percent < 0.0f) return;
-        pixels = (basis >= 0.0f) ? basis * percent / 100.0f + calc_static : -1.0f;
+    // A negative percentage is a share like any other, and a margin may be
+    // negative. A width, a height and a padding are not: a `calc()` whose share
+    // is larger than its length comes out below zero, and is clamped to 0 where
+    // it is used (CSS Values 4 §10.1), so `non_negative` clamps the result. An
+    // unknown basis still answers -1, which is "no size" and not a length.
+    auto apply = [](float& pixels, float percent, float calc_static, float basis, bool non_negative) {
+        if (percent == kNoPercent) return;
+        if (basis < 0.0f) {
+            pixels = -1.0f;
+            return;
+        }
+        pixels = basis * percent / 100.0f + calc_static;
+        if (non_negative && pixels < 0.0f) pixels = 0.0f;
     };
-    auto apply_edges = [&](EdgeSizes& pixels, const EdgeSizes& percent, const EdgeSizes& calc_static, float basis) {
-        apply(pixels.top, percent.top, calc_static.top, basis);
-        apply(pixels.right, percent.right, calc_static.right, basis);
-        apply(pixels.bottom, percent.bottom, calc_static.bottom, basis);
-        apply(pixels.left, percent.left, calc_static.left, basis);
+    auto apply_edges = [&](EdgeSizes& pixels, const EdgeSizes& percent, const EdgeSizes& calc_static, float basis,
+                           bool non_negative) {
+        apply(pixels.top, percent.top, calc_static.top, basis, non_negative);
+        apply(pixels.right, percent.right, calc_static.right, basis, non_negative);
+        apply(pixels.bottom, percent.bottom, calc_static.bottom, basis, non_negative);
+        apply(pixels.left, percent.left, calc_static.left, basis, non_negative);
     };
 
-    apply(updated.width, updated.width_percent, updated.calc_parts.width, width_basis);
-    apply(updated.min_width, updated.min_width_percent, updated.calc_parts.min_width, width_basis);
-    apply(updated.max_width, updated.max_width_percent, updated.calc_parts.max_width, width_basis);
-    apply(updated.height, updated.height_percent, updated.calc_parts.height, height_basis);
-    apply(updated.min_height, updated.min_height_percent, updated.calc_parts.min_height, height_basis);
-    apply(updated.max_height, updated.max_height_percent, updated.calc_parts.max_height, height_basis);
-    apply_edges(updated.margin, updated.margin_percent, updated.calc_parts.margin, width_basis);
-    apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis);
+    apply(updated.width, updated.width_percent, updated.calc_parts.width, width_basis, true);
+    apply(updated.min_width, updated.min_width_percent, updated.calc_parts.min_width, width_basis, true);
+    apply(updated.max_width, updated.max_width_percent, updated.calc_parts.max_width, width_basis, true);
+    apply(updated.height, updated.height_percent, updated.calc_parts.height, height_basis, true);
+    apply(updated.min_height, updated.min_height_percent, updated.calc_parts.min_height, height_basis, true);
+    apply(updated.max_height, updated.max_height_percent, updated.calc_parts.max_height, height_basis, true);
+    apply_edges(updated.margin, updated.margin_percent, updated.calc_parts.margin, width_basis, false);
+    apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis, true);
 
     if (!(updated == *style)) {
         style = std::make_shared<const ComputedStyle>(std::move(updated));

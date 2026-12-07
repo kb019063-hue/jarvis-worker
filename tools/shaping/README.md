@@ -927,7 +927,7 @@ report. Full **854-suite** gates, all **21** earlier font CLI controls, strict
 **119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, Syriac joining/shaping, bidi/browser
 parity, matching and discovery remain open. No speedup claim.
 
-## Exact Hebrew identity (Phase 890, finding 890; in progress)
+## Exact Hebrew identity (Phase 890, finding 890)
 
 `tests/font/890-make-hebrew-script-fixtures.py` exhausts Unicode 17
 Script=Hebrew with independent Node/fontTools inventories: **134** positives
@@ -950,6 +950,7 @@ python3 tests/font/890-measure-hebrew-script-cost.py --before build/890-cli-befo
 ```
 
 Generator regenerates byte-identically. On `7870ba8f4`, CLI **273/360 →
-360/360** and **13044 native checks** pass. Sanitizer, broad gates and costs
-are pending. General ScriptExtensions, Hebrew shaping/reordering, bidi/browser
+360/360**, **13044 normal + 13044 canonical ASan/UBSan checks** pass with
+no report. Full **858-suite** gates, all **22** earlier font CLI controls,
+strict **119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, Hebrew shaping/reordering, bidi/browser
 parity, matching and discovery remain open. No speedup claim.

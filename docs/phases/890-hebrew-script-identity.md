@@ -69,8 +69,8 @@ Measured on production `7870ba8f4`, against pristine main `0c8089e42`:
 **Canonical own-suite ASan/UBSan: 13044 checks pass**, no report, on
 production `7870ba8f4` (documentation head `bd2cdf239`). The exact
 `make -j2 asan-suite SUITE=tests/suites/890-hebrew-script-itemization.cpp`
-command ran exclusively after the production push. Full gates pass below;
-earlier font CLI controls and isolated costs are pending. The pull request remains draft/WIP. No performance or
+command ran exclusively after the production push. Full gates, earlier font CLI controls and isolated costs pass below.
+All local work is finished; CI and landing remain. No performance or
 memory-saving claim.
 
 ## Broad regression gates
@@ -103,3 +103,47 @@ url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
 Python lxml is installed in excluded `build/890-python-deps`; no runtime
 package or generated build artifact is committed.
+
+## Earlier CLI controls and isolated costs
+
+All **22** earlier font CLI checks pass on production `7870ba8f4` with rebuilt
+configured hosts: 661 **12/12**, 669 **3/3**, 684 **11/11**, 686 **14/14**,
+693 **14/14**, 707 **14/14**, 718 **15/15**, 721 **20/20**, 734 **26/26**,
+742 **26/26**, 753 **83/83**, 768 **194/194**, 777 **153/153**, 788
+**672/672**, 796 **732/732**, 807 **255/255**, 821 **122/122**, 825
+**292/292**, 833 **303/303**, 854 **134/134**, 863 **96/96**, 871 **162/162**.
+Each has its own committed `tests/font/N-check-*.py` runner. No expected
+result was changed.
+
+Isolated costs on production `7870ba8f4`, documentation head `e43637f43`,
+against pristine main `0c8089e42`: 200-block pages, one warmup, **31 measured
+repetitions**, rotating main / identical copied host / current. Native child
+median wall milliseconds and current peak RSS KiB:
+
+| Case | Main ms | Copy ms | Current ms | Current RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| system | 38.591 | 37.128 | 38.038 | 26696 |
+| ordinary | 35.547 | 35.526 | 35.921 | 25940 |
+| greek-control | 34.342 | 34.837 | 33.925 | 26136 |
+| inherited | 34.847 | 34.582 | 34.789 | 26148 |
+| hebrew-inherited | 36.794 | 36.709 | 36.945 | 26356 |
+| named-mark | 39.129 | 39.390 | 38.579 | 26364 |
+| unassigned-latin | 40.725 | 41.122 | 40.232 | 26328 |
+| unassigned-hebrew | 37.493 | 37.601 | 38.282 | 26024 |
+| mixed | 38.943 | 38.714 | 39.466 | 26220 |
+| installed | 36.777 | 36.448 | 36.884 | 26384 |
+
+Eight invariant cases assert identical decoded pixels. Unassigned-Latin and
+mixed cases intentionally differ and are **not** identical-work comparisons.
+Invariant deltas span **−1.4%..+2.1%**, identical-copy drift reaches **3.8%**.
+No speedup is claimed; these process/layout timings are observations, not
+performance floors. RSS is about 25–27 MiB, no memory-saving claim.
+Production binary **17212424 bytes** and configured host **17225840 bytes**
+are both unchanged in size. No allocation or cache is added.
+
+## Remaining scope
+
+This repairs exactly 29 false positives, not all Script/ScriptExtensions.
+General Hebrew shaping/reordering, script-specific cluster matching, general
+bidi coverage, reference-browser parity, font discovery, loading and
+cache/resource policies remain open as described in task 656.

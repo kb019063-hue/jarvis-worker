@@ -425,6 +425,10 @@ open_ones() {  # "N FULLSHA fin|WIP|WIP-no-draft|draft MERGEABLE..." of every op
     --jq '.[] | select((.title | test("^(BOARD|WATCH):")) | not) | "\(.number) \(.headRefOid) \(if (.title | test("^WIP")) then (if .isDraft then "WIP" else "WIP-no-draft" end) elif .isDraft then "draft" else "fin" end) \(.mergeable)"' | sort -n
 }
 fetch_pr() { timeout 60 git fetch -q origin "+refs/pull/$1/head:refs/remotes/origin/pr$1"; }
+sent_back_at() {  # sent_back_at N FULLSHA: 0 when the landing session sent #N back at this head: this watch's list, or its own line on #N from a watch before (a new /tmp has no list)
+  grep -qx "$1 ${2:0:7}" "$STATE/sentback" 2>/dev/null && return 0
+  [ "$(timeout 30 gh api "repos/$R/issues/$1/comments?per_page=100" --jq "[.[] | select(.body | startswith(\"$NAME: #$1 is yours again (head ${2:0:7})\"))] | length" 2>/dev/null)" -gt 0 ] 2>/dev/null
+}
 pushed_after_ready() {  # pushed_after_ready N FULLSHA -> "made ready HH:MM and pushed to at HH:MM" when #N's head was pushed after #N was last made ready; nothing otherwise
   # The push is the one that put FULLSHA on the branch (GitHub's activity of
   # the branch; a commit's own date is when it was made, not when it came).
@@ -622,6 +626,15 @@ cands)
           *in_progress*|*queued*|*pending*)
             echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC; its own run is still going ($runs). Look again when it has ended: \`tools/watch/watch.sh ready $n\` when it has passed and \`gh pr ready\` still did not happen" >&2 ;;
           *)
+            # And one the landing session itself made a draft, by sending it
+            # back at this head, is its agent's: on 7 December 2026 #893 went
+            # back at 10:40 UTC, and from 10:45 on this said "finished and
+            # not made ready" of it, with the command that would have taken
+            # it into the next lot.
+            if sent_back_at "$n" "$full"; then
+              echo "#$n ${full:0:7}: NOT taken: the landing session sent it back at this head and made it a draft then. It is its agent's until its head moves; \`ready\` is not for it" >&2
+              continue
+            fi
             echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC ($runs): finished and not made ready. \`tools/watch/watch.sh ready $n\` makes it ready and says so on it; it is taken at the next look" >&2 ;;
         esac
       else
@@ -792,6 +805,7 @@ full)
     fi
   fi
   carried=""
+  : > "$STATE/lot.carried"   # lines "N SHORTSHA": what this lot carries, for `taken` and `endcheck`
   if [ -s "$STATE/carry" ]; then
     while read -r n want; do
       [ -n "$n" ] || continue
@@ -904,6 +918,7 @@ Agent: $NAME"
         echo "carried #$n $h: $(tail -1 "$STATE/land/carry$n.txt")"
       fi
       carried="$carried$n,"
+      echo "$n $h" >> "$STATE/lot.carried"
     done < "$STATE/carry"
   fi
   # What holds no row any more: the pull requests this branch carried, whose
@@ -1211,6 +1226,10 @@ endcheck)
   waiting=""; back=""
   while read -r m full what _; do
     [ "$what" = "fin" ] && [ "$m" != "$n" ] || continue
+    # One that this lot carries is not waiting: it is in the head that is
+    # asked about here. On 7 December 2026 this said NO of #894 with the
+    # lot that carried it in test.
+    if grep -q "^$m ${full:0:7}$" "$STATE/lot.carried" 2>/dev/null; then continue; fi
     if grep -q "^$m ${full:0:7}$" "$STATE/sentback" 2>/dev/null; then back="$back#$m "; else waiting="$waiting#$m "; fi
   done < <(open_ones)
   if [ -n "$waiting" ]; then no "finished and not taken: $waiting"
@@ -1337,7 +1356,12 @@ taken)
   # A lot of the watch's own commits alone has nobody to tell. On 30
   # November it was told all the same, twice: "lot of 13:26 UTC:  with
   # `main` ...", a line on the board with no pull request in it.
-  [ -n "${nums// /}" ] || { echo "taken: no pull request is in this lot: nobody is told"; exit 0; }
+  # A carried one is in the lot too, and its agent is told the same thing in
+  # other words. On 7 December 2026 the lot of 11:03 UTC held #894 carried
+  # and nothing else, this said "nobody is told", and Lapwing was told by
+  # hand.
+  carriednums="$(cut -d' ' -f1 "$STATE/lot.carried" 2>/dev/null | tr '\n' ' ')"
+  [ -n "${nums// /}${carriednums// /}" ] || { echo "taken: no pull request is in this lot: nobody is told"; exit 0; }
   # Only for a lot that is in test: every one of its pull requests open, at
   # the head it was taken at. On 25 November at 20:50 `full` had refused a
   # pull request and built nothing, the next command of the same line was
@@ -1353,7 +1377,20 @@ taken)
     note "$n" "$STATE/land/taken$n.md"
     list="$list#$n (\`$sha\`), "
   done < "$STATE/lot.heads"
-  printf '%s: lot of %s UTC: %s with `main` `%s`, one CI run. Each lands as it is when the run has passed.\n' "$NAME" "$at" "$(echo "$list" | sed 's/, $//')" "$main7" > "$STATE/land/taken.board.md"
+  clist=""
+  while read -r n sha; do
+    [ -n "$n" ] || continue
+    printf '%s: #%s is carried, at head `%s`. It does not merge with `main` as it is, and what stood in the way is done on the landing session'"'"'s own branch, where it is being tested with `main` `%s` in one CI run (begun %s UTC). Push nothing more to it and do not merge `main` into it. It reaches `main` when the watch'"'"'s own pull request is merged, at the end of this watch, and shows as merged then.\n' "$NAME" "$n" "$sha" "$main7" "$at" > "$STATE/land/carried$n.md"
+    note "$n" "$STATE/land/carried$n.md"
+    clist="$clist#$n (\`$sha\`), "
+  done < <(cat "$STATE/lot.carried" 2>/dev/null)
+  {
+    printf '%s: lot of %s UTC: ' "$NAME" "$at"
+    [ -z "$list" ] || printf '%s with `main` `%s`, one CI run. Each lands as it is when the run has passed.' "$(echo "$list" | sed 's/, $//')" "$main7"
+    [ -z "$list" ] || [ -z "$clist" ] || printf ' '
+    [ -z "$clist" ] || printf 'Carried in it, on the landing session'"'"'s own branch, with `main` `%s`: %s. A carried one reaches `main` with the watch'"'"'s own pull request.' "$main7" "$(echo "$clist" | sed 's/, $//')"
+    printf '\n'
+  } > "$STATE/land/taken.board.md"
   [ -n "$BOARD" ] && note "$BOARD" "$STATE/land/taken.board.md" ;;
 
 landed)

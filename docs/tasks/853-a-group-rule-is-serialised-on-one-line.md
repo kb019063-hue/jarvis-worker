@@ -18,7 +18,7 @@ an `@media` rule and over the rule an `insertRule` of one creates.
 **Phase 882** ([phase](docs/phases/882-group-rule-serialization.md),
 [finding](docs/findings/882-group-rule-serialization.md)) fixes `@media` and
 `@container` text, including empty and nested groups. The 200-sheet differential
-fell from 908 to 850 disagreements, 58 fewer on the current baseline. The earlier
+fell from 908 to 850 disagreements, 58 fewer on the current baseline; after Phase 875 landed it fell from 870 to 812. The earlier
 claim that both references serialize keyframes alike was incorrect: jsdom 31 and
 Chromium 158 disagree even for an empty keyframes rule.
 

@@ -6347,7 +6347,7 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
     if (!state.rule->is_media() && !state.rule->is_container()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
-        return rule_selector_text(state) + " { " + block + " }";
+        return rule_selector_text(state) + (block.empty() ? " { }" : " { " + block + " }");
     }
     std::string inner;
     for (const auto& child : state.rule->children) {

@@ -28,7 +28,8 @@ are flattened by this engine and are not fixed here.
 
 `make diff-rules` grades 7,718 answers across 200 sheets with 0 excluded,
 0 unanswered, 0 refusals, and 850 disagreements, down from 908 on this branch's
-baseline. The exact ledger removes 58 answers and adds none. `make rules-selftest`
+baseline. After merging Phase 875, the same run has 812 disagreements, down
+from its 870-answer main baseline; 58 lines are removed and none added. `make rules-selftest`
 passes and `make diff-rules-mutation` reports 193 cases perturbed, 179 moved,
 and no unreported or spurious differences. The focused suite exercises empty,
 multiple and nested groups, inserted rules, and a child declaration edit.

@@ -2870,10 +2870,36 @@ void filter_invalid_keyword_declarations(std::vector<RawDeclaration>& declaratio
     }), declarations.end());
 }
 
+// Parsing a declaration block (a `style` attribute, a `cssText` write, a rule's
+// own block): a normal declaration does not replace an `!important` one that the
+// block already holds, however late it comes. CSS Cascade 4 §6.1 decides the
+// winner by importance before order, and jsdom 31 and Chromium 158 both keep
+// `color: red !important` for `color: red !important; color: blue` (Phase 879,
+// finding 879). A script's own write (`setProperty`) is not a parse and still
+// replaces, as CSSOM says. Restores each important entry the normal declaration
+// displaced, at the place it held.
+bool set_while_parsing(Block& block, const std::string& name, const std::string& value, bool important,
+                       bool inline_mode) {
+    if (important) return block.set(name, value, important, inline_mode);
+    const std::vector<Entry> before = block.entries;
+    if (!block.set(name, value, important, inline_mode)) return false;
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        const Entry& old = before[i];
+        if (!old.important) continue;
+        if (Entry* now = block.find(old.name)) {
+            if (!now->important) *now = old;
+        } else {
+            const std::size_t at = std::min(i, block.entries.size());
+            block.entries.insert(block.entries.begin() + static_cast<std::ptrdiff_t>(at), old);
+        }
+    }
+    return true;
+}
+
 void apply_declarations(Block& block, const std::string& text, bool inline_mode = false) {
     for (const auto& declaration : parse_declarations(text)) {
         if (!is_css_property(declaration.name)) continue;
-        block.set(declaration.name, declaration.value, declaration.important, inline_mode);
+        set_while_parsing(block, declaration.name, declaration.value, declaration.important, inline_mode);
     }
 }
 
@@ -5987,7 +6013,7 @@ struct StyleState : JsExotic {
                     }
                 } else {
                     if (!is_css_property(declaration.name)) continue;
-                    block.set(declaration.name, declaration.value, declaration.important, true);
+                    set_while_parsing(block, declaration.name, declaration.value, declaration.important, true);
                 }
             }
             source = block_text();

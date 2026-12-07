@@ -1193,9 +1193,13 @@ void perform(Realm& r, const RequestState& state, RequestResponse& out) {
     context.mode = RequestMode::Cors;
     context.include_credentials = state.with_credentials;
     context.allow_local_files = false;
-    // XMLHttpRequest's referrer is the document, under its default policy.
+    // XMLHttpRequest's referrer is the document, under the document's own
+    // policy — the response header, else the meta of the parse (Phase 896):
+    // an XHR has no referrerPolicy of its own, so its request's policy is
+    // the policy container's.
     context.send_referrer = true;
     context.referrer_url = context.document_url;
+    context.referrer_policy = r.document ? r.document->effective_referrer_policy() : "";
 
     std::unordered_map<std::string, std::string> combined_headers;
     for (const auto& [name, val] : state.request_headers) {

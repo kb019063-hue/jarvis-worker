@@ -200,6 +200,42 @@ void HtmlTreeBuilder::process_in_head(const HtmlToken& token) {
             // the "b" outside the paragraph.
             if (name == "base" || name == "basefont" || name == "bgsound" || name == "link" || name == "meta") {
                 insert_html_element(token);
+                if (name == "meta") {
+                    // HTML §6.5: a <meta name="referrer" content="…"> updates
+                    // the document's referrer policy. Every meta is read in
+                    // the document order it is inserted in, each one's list
+                    // parsed the Referrer Policy's way (the last valid
+                    // directive wins, an unknown one ignored), and a later
+                    // meta replaces an earlier one's answer.
+                    std::string meta_name;
+                    std::string content;
+                    for (const auto& [key, value] : token.attributes) {
+                        std::string lower;
+                        lower.reserve(key.size());
+                        for (const char ch : key) {
+                            lower.push_back((ch >= 'A' && ch <= 'Z')
+                                                ? static_cast<char>(ch - 'A' + 'a')
+                                                : ch);
+                        }
+                        if (lower == "name") meta_name = value;
+                        else if (lower == "content") content = value;
+                    }
+                    for (char& ch : meta_name) {
+                        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                    }
+                    if (meta_name == "referrer") {
+                        // HTML §4.2.5: the meta's list takes the legacy
+                        // keywords too (never, default, always), and a list
+                        // with no valid directive leaves the policy an
+                        // earlier meta set — an invalid meta is not an
+                        // update of the policy container.
+                        const std::string policy =
+                            Document::parse_referrer_policy(content, /*legacy=*/true);
+                        if (!policy.empty()) {
+                            m_document->set_meta_referrer_policy(policy);
+                        }
+                    }
+                }
                 pop_current_node();
                 return;
             }

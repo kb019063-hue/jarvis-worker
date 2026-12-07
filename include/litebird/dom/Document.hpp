@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -143,6 +144,38 @@ public:
     const std::string& fallback_base_url() const { return m_fallback_base_url; }
     void set_fallback_base_url(std::string url) { m_fallback_base_url = std::move(url); }
 
+    /// The document's referrer policy (Referrer Policy §6, HTML §6.5): the
+    /// `<meta name="referrer">` directives of the parse, and the response's
+    /// `Referrer-Policy` header. Each is stored already parsed —
+    /// `parse_referrer_policy` — so an unknown or absent one is the empty
+    /// string, which leaves the default policy
+    /// (`strict-origin-when-cross-origin`, the empty answer of
+    /// `ResourceRequestContext::referrer_policy`).
+    ///
+    /// The parse is the one the Referrer Policy gives a policy list: split on
+    /// commas, trim the ASCII whitespace around each piece, and keep the last
+    /// piece that names a policy — an unknown name is ignored, not kept, and
+    /// a list with no known name answers "". `legacy` adds HTML §4.2.5's
+    /// meta-only keywords: `never` is `no-referrer`, `default` is
+    /// `no-referrer-when-downgrade`, `always` is `unsafe-url` (Chromium 158
+    /// maps them; the header does not take them).
+    static std::string parse_referrer_policy(std::string_view text, bool legacy = false);
+    const std::string& meta_referrer_policy() const { return m_meta_referrer_policy; }
+    void set_meta_referrer_policy(std::string policy) { m_meta_referrer_policy = std::move(policy); }
+    const std::string& header_referrer_policy() const { return m_header_referrer_policy; }
+    void set_header_referrer_policy(std::string policy) { m_header_referrer_policy = std::move(policy); }
+    /// What the document's own requests use when they carry no
+    /// `referrerPolicy` of their own: the meta's policy when the parse gave
+    /// one, else the header's. The meta wins where both are present, in
+    /// whatever order the page wrote them — the policy container is the
+    /// response header's first and the meta updates it as the parse goes,
+    /// which is what Chromium 158 answers (measured by the landing watch on
+    /// 7 December 2026, both orders; the row's "the header takes
+    /// precedence" was wrong there).
+    std::string effective_referrer_policy() const {
+        return m_meta_referrer_policy.empty() ? m_header_referrer_policy : m_meta_referrer_policy;
+    }
+
     /// "text/html" for a document the HTML parser made and for one made by
     /// createHTMLDocument(); an XML type ("application/xml",
     /// "application/xhtml+xml", "image/svg+xml", ...) for one the XML parser
@@ -278,6 +311,10 @@ private:
     bool m_opaque_origin{false};
     std::string m_inherited_origin_url;
     std::string m_fallback_base_url;
+    /// The document's referrer policy, from `<meta name="referrer">` and from
+    /// the response's `Referrer-Policy` header (Document's comment above).
+    std::string m_meta_referrer_policy;
+    std::string m_header_referrer_policy;
     std::string m_content_type{"text/html"};
     bool m_scripting_enabled{false};
     std::string m_character_set{"UTF-8"};

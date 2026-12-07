@@ -93,6 +93,12 @@ struct ResourceRequestContext {
     bool send_referrer{false};
     std::string referrer_url;
     std::string referrer_policy;
+    /// The loading document's own policy (HTML §6.5: the response's
+    /// `Referrer-Policy` header, else `<meta name="referrer">`). What a
+    /// request uses when its own `referrer_policy` is empty — the host
+    /// fills this in from the document; a worker or an empty context
+    /// leaves it "", which is the default policy.
+    std::string document_referrer_policy;
 };
 
 class ResourceLoader {

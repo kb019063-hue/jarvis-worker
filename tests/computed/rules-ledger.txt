@@ -4,25 +4,22 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-rules-write` writes it from a
 # run, and a person reads what it wrote.
-# 200 cases, 7718 graded answers, 0 excluded, 870 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 7718 graded answers, 0 excluded, 812 disagreements, 0 unanswered, 0 refusals
 #
 case-0001 :: sheet:bad:import
 case-0001 :: sheet:bad:length
 case-0001 :: sheet:bad:media-no-query
 case-0001 :: sheet:bad:unclosed
-case-0001 :: sheet:w:at0
 case-0002 :: sheet:bad:import
 case-0002 :: sheet:bad:length
 case-0002 :: sheet:bad:media-no-query
 case-0002 :: sheet:bad:unclosed
 case-0002 :: sheet:rule0:cssText
 case-0002 :: sheet:rule0:selectorText
-case-0002 :: sheet:w:at0
 case-0003 :: sheet:bad:import
 case-0003 :: sheet:bad:length
 case-0003 :: sheet:bad:media-no-query
 case-0003 :: sheet:bad:unclosed
-case-0003 :: sheet:rule1:cssText
 case-0004 :: sheet:bad:import
 case-0004 :: sheet:bad:length
 case-0004 :: sheet:bad:media-no-query
@@ -31,7 +28,6 @@ case-0005 :: sheet:bad:import
 case-0005 :: sheet:bad:length
 case-0005 :: sheet:bad:media-no-query
 case-0005 :: sheet:bad:unclosed
-case-0005 :: sheet:rule0:cssText
 case-0006 :: sheet:bad:import
 case-0006 :: sheet:bad:length
 case-0006 :: sheet:bad:media-no-query
@@ -52,7 +48,6 @@ case-0010 :: sheet:bad:import
 case-0010 :: sheet:bad:length
 case-0010 :: sheet:bad:media-no-query
 case-0010 :: sheet:bad:unclosed
-case-0010 :: sheet:w:at0
 case-0011 :: sheet:bad:import
 case-0011 :: sheet:bad:length
 case-0011 :: sheet:bad:media-no-query
@@ -77,7 +72,6 @@ case-0016 :: sheet:bad:import
 case-0016 :: sheet:bad:length
 case-0016 :: sheet:bad:media-no-query
 case-0016 :: sheet:bad:unclosed
-case-0016 :: sheet:w:at0
 case-0017 :: sheet:bad:import
 case-0017 :: sheet:bad:length
 case-0017 :: sheet:bad:media-no-query
@@ -92,7 +86,6 @@ case-0019 :: sheet:bad:import
 case-0019 :: sheet:bad:length
 case-0019 :: sheet:bad:media-no-query
 case-0019 :: sheet:bad:unclosed
-case-0019 :: sheet:rule0:cssText
 case-0020 :: sheet:bad:import
 case-0020 :: sheet:bad:length
 case-0020 :: sheet:bad:media-no-query
@@ -101,7 +94,6 @@ case-0021 :: sheet:bad:import
 case-0021 :: sheet:bad:length
 case-0021 :: sheet:bad:media-no-query
 case-0021 :: sheet:bad:unclosed
-case-0021 :: sheet:rule0:cssText
 case-0022 :: sheet:bad:import
 case-0022 :: sheet:bad:length
 case-0022 :: sheet:bad:media-no-query
@@ -110,7 +102,6 @@ case-0023 :: sheet:bad:import
 case-0023 :: sheet:bad:length
 case-0023 :: sheet:bad:media-no-query
 case-0023 :: sheet:bad:unclosed
-case-0023 :: sheet:w:at0
 case-0024 :: sheet:bad:import
 case-0024 :: sheet:bad:length
 case-0024 :: sheet:bad:media-no-query
@@ -119,7 +110,6 @@ case-0025 :: sheet:bad:import
 case-0025 :: sheet:bad:length
 case-0025 :: sheet:bad:media-no-query
 case-0025 :: sheet:bad:unclosed
-case-0025 :: sheet:rule1:cssText
 case-0026 :: sheet:bad:import
 case-0026 :: sheet:bad:length
 case-0026 :: sheet:bad:media-no-query
@@ -148,7 +138,6 @@ case-0032 :: sheet:bad:import
 case-0032 :: sheet:bad:length
 case-0032 :: sheet:bad:media-no-query
 case-0032 :: sheet:bad:unclosed
-case-0032 :: sheet:rule0:cssText
 case-0033 :: sheet:bad:import
 case-0033 :: sheet:bad:length
 case-0033 :: sheet:bad:media-no-query
@@ -169,7 +158,6 @@ case-0037 :: sheet:bad:import
 case-0037 :: sheet:bad:length
 case-0037 :: sheet:bad:media-no-query
 case-0037 :: sheet:bad:unclosed
-case-0037 :: sheet:w:at0
 case-0038 :: sheet:bad:import
 case-0038 :: sheet:bad:length
 case-0038 :: sheet:bad:media-no-query
@@ -182,7 +170,6 @@ case-0040 :: sheet:bad:import
 case-0040 :: sheet:bad:length
 case-0040 :: sheet:bad:media-no-query
 case-0040 :: sheet:bad:unclosed
-case-0040 :: sheet:rule0:cssText
 case-0041 :: sheet:bad:import
 case-0041 :: sheet:bad:length
 case-0041 :: sheet:bad:media-no-query
@@ -229,7 +216,6 @@ case-0051 :: sheet:bad:import
 case-0051 :: sheet:bad:length
 case-0051 :: sheet:bad:media-no-query
 case-0051 :: sheet:bad:unclosed
-case-0051 :: sheet:rule1:cssText
 case-0052 :: sheet:bad:import
 case-0052 :: sheet:bad:length
 case-0052 :: sheet:bad:media-no-query
@@ -246,12 +232,10 @@ case-0055 :: sheet:bad:import
 case-0055 :: sheet:bad:length
 case-0055 :: sheet:bad:media-no-query
 case-0055 :: sheet:bad:unclosed
-case-0055 :: sheet:rule0:cssText
 case-0056 :: sheet:bad:import
 case-0056 :: sheet:bad:length
 case-0056 :: sheet:bad:media-no-query
 case-0056 :: sheet:bad:unclosed
-case-0056 :: sheet:rule1:cssText
 case-0057 :: sheet:bad:import
 case-0057 :: sheet:bad:length
 case-0057 :: sheet:bad:media-no-query
@@ -268,12 +252,10 @@ case-0060 :: sheet:bad:import
 case-0060 :: sheet:bad:length
 case-0060 :: sheet:bad:media-no-query
 case-0060 :: sheet:bad:unclosed
-case-0060 :: sheet:rule0:cssText
 case-0061 :: sheet:bad:import
 case-0061 :: sheet:bad:length
 case-0061 :: sheet:bad:media-no-query
 case-0061 :: sheet:bad:unclosed
-case-0061 :: sheet:rule0:cssText
 case-0062 :: sheet:bad:import
 case-0062 :: sheet:bad:length
 case-0062 :: sheet:bad:media-no-query
@@ -298,8 +280,6 @@ case-0067 :: sheet:bad:import
 case-0067 :: sheet:bad:length
 case-0067 :: sheet:bad:media-no-query
 case-0067 :: sheet:bad:unclosed
-case-0067 :: sheet:rule0:cssText
-case-0067 :: sheet:w:at0
 case-0068 :: sheet:bad:import
 case-0068 :: sheet:bad:length
 case-0068 :: sheet:bad:media-no-query
@@ -312,7 +292,6 @@ case-0070 :: sheet:bad:import
 case-0070 :: sheet:bad:length
 case-0070 :: sheet:bad:media-no-query
 case-0070 :: sheet:bad:unclosed
-case-0070 :: sheet:rule1:cssText
 case-0071 :: sheet:bad:import
 case-0071 :: sheet:bad:length
 case-0071 :: sheet:bad:media-no-query
@@ -329,8 +308,6 @@ case-0074 :: sheet:bad:import
 case-0074 :: sheet:bad:length
 case-0074 :: sheet:bad:media-no-query
 case-0074 :: sheet:bad:unclosed
-case-0074 :: sheet:rule0:cssText
-case-0074 :: sheet:w:at0
 case-0075 :: sheet:bad:import
 case-0075 :: sheet:bad:length
 case-0075 :: sheet:bad:media-no-query
@@ -367,7 +344,6 @@ case-0083 :: sheet:bad:import
 case-0083 :: sheet:bad:length
 case-0083 :: sheet:bad:media-no-query
 case-0083 :: sheet:bad:unclosed
-case-0083 :: sheet:rule1:cssText
 case-0084 :: sheet:bad:import
 case-0084 :: sheet:bad:length
 case-0084 :: sheet:bad:media-no-query
@@ -384,8 +360,6 @@ case-0087 :: sheet:bad:import
 case-0087 :: sheet:bad:length
 case-0087 :: sheet:bad:media-no-query
 case-0087 :: sheet:bad:unclosed
-case-0087 :: sheet:rule1:cssText
-case-0087 :: sheet:w:at0
 case-0088 :: sheet:bad:import
 case-0088 :: sheet:bad:length
 case-0088 :: sheet:bad:media-no-query
@@ -410,7 +384,6 @@ case-0093 :: sheet:bad:import
 case-0093 :: sheet:bad:length
 case-0093 :: sheet:bad:media-no-query
 case-0093 :: sheet:bad:unclosed
-case-0093 :: sheet:rule0:cssText
 case-0094 :: sheet:bad:import
 case-0094 :: sheet:bad:length
 case-0094 :: sheet:bad:media-no-query
@@ -427,12 +400,10 @@ case-0097 :: sheet:bad:import
 case-0097 :: sheet:bad:length
 case-0097 :: sheet:bad:media-no-query
 case-0097 :: sheet:bad:unclosed
-case-0097 :: sheet:rule0:cssText
 case-0098 :: sheet:bad:import
 case-0098 :: sheet:bad:length
 case-0098 :: sheet:bad:media-no-query
 case-0098 :: sheet:bad:unclosed
-case-0098 :: sheet:rule1:cssText
 case-0099 :: sheet:bad:import
 case-0099 :: sheet:bad:length
 case-0099 :: sheet:bad:media-no-query
@@ -445,7 +416,6 @@ case-0101 :: sheet:bad:import
 case-0101 :: sheet:bad:length
 case-0101 :: sheet:bad:media-no-query
 case-0101 :: sheet:bad:unclosed
-case-0101 :: sheet:rule0:cssText
 case-0102 :: sheet:bad:import
 case-0102 :: sheet:bad:length
 case-0102 :: sheet:bad:media-no-query
@@ -494,7 +464,6 @@ case-0113 :: sheet:bad:import
 case-0113 :: sheet:bad:length
 case-0113 :: sheet:bad:media-no-query
 case-0113 :: sheet:bad:unclosed
-case-0113 :: sheet:rule0:cssText
 case-0114 :: sheet:bad:import
 case-0114 :: sheet:bad:length
 case-0114 :: sheet:bad:media-no-query
@@ -507,7 +476,6 @@ case-0116 :: sheet:bad:import
 case-0116 :: sheet:bad:length
 case-0116 :: sheet:bad:media-no-query
 case-0116 :: sheet:bad:unclosed
-case-0116 :: sheet:rule0:cssText
 case-0117 :: sheet:bad:import
 case-0117 :: sheet:bad:length
 case-0117 :: sheet:bad:media-no-query
@@ -520,7 +488,6 @@ case-0119 :: sheet:bad:import
 case-0119 :: sheet:bad:length
 case-0119 :: sheet:bad:media-no-query
 case-0119 :: sheet:bad:unclosed
-case-0119 :: sheet:rule0:cssText
 case-0120 :: sheet:bad:import
 case-0120 :: sheet:bad:length
 case-0120 :: sheet:bad:media-no-query
@@ -533,18 +500,14 @@ case-0122 :: sheet:bad:import
 case-0122 :: sheet:bad:length
 case-0122 :: sheet:bad:media-no-query
 case-0122 :: sheet:bad:unclosed
-case-0122 :: sheet:w:at0
 case-0123 :: sheet:bad:import
 case-0123 :: sheet:bad:length
 case-0123 :: sheet:bad:media-no-query
 case-0123 :: sheet:bad:unclosed
-case-0123 :: sheet:rule0:cssText
 case-0124 :: sheet:bad:import
 case-0124 :: sheet:bad:length
 case-0124 :: sheet:bad:media-no-query
 case-0124 :: sheet:bad:unclosed
-case-0124 :: sheet:rule0:cssText
-case-0124 :: sheet:w:at0
 case-0125 :: sheet:bad:import
 case-0125 :: sheet:bad:length
 case-0125 :: sheet:bad:media-no-query
@@ -557,7 +520,6 @@ case-0127 :: sheet:bad:import
 case-0127 :: sheet:bad:length
 case-0127 :: sheet:bad:media-no-query
 case-0127 :: sheet:bad:unclosed
-case-0127 :: sheet:rule0:cssText
 case-0128 :: sheet:bad:import
 case-0128 :: sheet:bad:length
 case-0128 :: sheet:bad:media-no-query
@@ -570,12 +532,10 @@ case-0130 :: sheet:bad:import
 case-0130 :: sheet:bad:length
 case-0130 :: sheet:bad:media-no-query
 case-0130 :: sheet:bad:unclosed
-case-0130 :: sheet:rule0:cssText
 case-0131 :: sheet:bad:import
 case-0131 :: sheet:bad:length
 case-0131 :: sheet:bad:media-no-query
 case-0131 :: sheet:bad:unclosed
-case-0131 :: sheet:rule1:cssText
 case-0132 :: sheet:bad:import
 case-0132 :: sheet:bad:length
 case-0132 :: sheet:bad:media-no-query
@@ -588,7 +548,6 @@ case-0134 :: sheet:bad:import
 case-0134 :: sheet:bad:length
 case-0134 :: sheet:bad:media-no-query
 case-0134 :: sheet:bad:unclosed
-case-0134 :: sheet:rule1:cssText
 case-0135 :: sheet:bad:import
 case-0135 :: sheet:bad:length
 case-0135 :: sheet:bad:media-no-query
@@ -599,7 +558,6 @@ case-0136 :: sheet:bad:import
 case-0136 :: sheet:bad:length
 case-0136 :: sheet:bad:media-no-query
 case-0136 :: sheet:bad:unclosed
-case-0136 :: sheet:rule0:cssText
 case-0137 :: sheet:bad:import
 case-0137 :: sheet:bad:length
 case-0137 :: sheet:bad:media-no-query
@@ -644,7 +602,6 @@ case-0147 :: sheet:bad:import
 case-0147 :: sheet:bad:length
 case-0147 :: sheet:bad:media-no-query
 case-0147 :: sheet:bad:unclosed
-case-0147 :: sheet:w:at0
 case-0148 :: sheet:bad:import
 case-0148 :: sheet:bad:length
 case-0148 :: sheet:bad:media-no-query
@@ -669,13 +626,10 @@ case-0153 :: sheet:bad:import
 case-0153 :: sheet:bad:length
 case-0153 :: sheet:bad:media-no-query
 case-0153 :: sheet:bad:unclosed
-case-0153 :: sheet:rule0:cssText
 case-0154 :: sheet:bad:import
 case-0154 :: sheet:bad:length
 case-0154 :: sheet:bad:media-no-query
 case-0154 :: sheet:bad:unclosed
-case-0154 :: sheet:rule0:cssText
-case-0154 :: sheet:w:at0
 case-0155 :: sheet:bad:import
 case-0155 :: sheet:bad:length
 case-0155 :: sheet:bad:media-no-query
@@ -692,7 +646,6 @@ case-0158 :: sheet:bad:import
 case-0158 :: sheet:bad:length
 case-0158 :: sheet:bad:media-no-query
 case-0158 :: sheet:bad:unclosed
-case-0158 :: sheet:w:at0
 case-0159 :: sheet:bad:import
 case-0159 :: sheet:bad:length
 case-0159 :: sheet:bad:media-no-query
@@ -705,7 +658,6 @@ case-0161 :: sheet:bad:import
 case-0161 :: sheet:bad:length
 case-0161 :: sheet:bad:media-no-query
 case-0161 :: sheet:bad:unclosed
-case-0161 :: sheet:rule0:cssText
 case-0162 :: sheet:bad:import
 case-0162 :: sheet:bad:length
 case-0162 :: sheet:bad:media-no-query
@@ -718,7 +670,6 @@ case-0164 :: sheet:bad:import
 case-0164 :: sheet:bad:length
 case-0164 :: sheet:bad:media-no-query
 case-0164 :: sheet:bad:unclosed
-case-0164 :: sheet:w:at0
 case-0165 :: sheet:bad:import
 case-0165 :: sheet:bad:length
 case-0165 :: sheet:bad:media-no-query
@@ -733,12 +684,10 @@ case-0167 :: sheet:bad:import
 case-0167 :: sheet:bad:length
 case-0167 :: sheet:bad:media-no-query
 case-0167 :: sheet:bad:unclosed
-case-0167 :: sheet:rule0:cssText
 case-0168 :: sheet:bad:import
 case-0168 :: sheet:bad:length
 case-0168 :: sheet:bad:media-no-query
 case-0168 :: sheet:bad:unclosed
-case-0168 :: sheet:rule0:cssText
 case-0169 :: sheet:bad:import
 case-0169 :: sheet:bad:length
 case-0169 :: sheet:bad:media-no-query
@@ -763,7 +712,6 @@ case-0174 :: sheet:bad:import
 case-0174 :: sheet:bad:length
 case-0174 :: sheet:bad:media-no-query
 case-0174 :: sheet:bad:unclosed
-case-0174 :: sheet:rule0:cssText
 case-0175 :: sheet:bad:import
 case-0175 :: sheet:bad:length
 case-0175 :: sheet:bad:media-no-query
@@ -774,7 +722,6 @@ case-0176 :: sheet:bad:media-no-query
 case-0176 :: sheet:bad:unclosed
 case-0176 :: sheet:rule0:cssText
 case-0176 :: sheet:rule0:selectorText
-case-0176 :: sheet:w:at0
 case-0177 :: sheet:bad:import
 case-0177 :: sheet:bad:length
 case-0177 :: sheet:bad:media-no-query
@@ -787,7 +734,6 @@ case-0179 :: sheet:bad:import
 case-0179 :: sheet:bad:length
 case-0179 :: sheet:bad:media-no-query
 case-0179 :: sheet:bad:unclosed
-case-0179 :: sheet:rule0:cssText
 case-0180 :: sheet:bad:import
 case-0180 :: sheet:bad:length
 case-0180 :: sheet:bad:media-no-query
@@ -804,7 +750,6 @@ case-0183 :: sheet:bad:import
 case-0183 :: sheet:bad:length
 case-0183 :: sheet:bad:media-no-query
 case-0183 :: sheet:bad:unclosed
-case-0183 :: sheet:rule1:cssText
 case-0184 :: sheet:bad:import
 case-0184 :: sheet:bad:length
 case-0184 :: sheet:bad:media-no-query
@@ -821,7 +766,6 @@ case-0187 :: sheet:bad:import
 case-0187 :: sheet:bad:length
 case-0187 :: sheet:bad:media-no-query
 case-0187 :: sheet:bad:unclosed
-case-0187 :: sheet:w:at0
 case-0188 :: sheet:bad:import
 case-0188 :: sheet:bad:length
 case-0188 :: sheet:bad:media-no-query
@@ -842,7 +786,6 @@ case-0192 :: sheet:bad:import
 case-0192 :: sheet:bad:length
 case-0192 :: sheet:bad:media-no-query
 case-0192 :: sheet:bad:unclosed
-case-0192 :: sheet:rule1:cssText
 case-0193 :: sheet:bad:import
 case-0193 :: sheet:bad:length
 case-0193 :: sheet:bad:media-no-query
@@ -859,7 +802,6 @@ case-0196 :: sheet:bad:import
 case-0196 :: sheet:bad:length
 case-0196 :: sheet:bad:media-no-query
 case-0196 :: sheet:bad:unclosed
-case-0196 :: sheet:w:at0
 case-0197 :: sheet:bad:import
 case-0197 :: sheet:bad:length
 case-0197 :: sheet:bad:media-no-query

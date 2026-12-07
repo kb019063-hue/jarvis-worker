@@ -874,6 +874,14 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds** ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
 | | | | |
+| **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
+| | | | |
+| **A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
+| | | | |
+| **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
+| | | | |
+| **`getCTM()` of a nested `<svg>`, and of what is in it, is the outer one's; the matrix has no `inverse()`** ([task](docs/tasks/915-getctm-of-a-nested-svg-is-the-outer-ones.md)) | | | |
+| | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
@@ -881,8 +889,6 @@ was when the last watch ended.
 | **A flex item's percentage margin and padding are shares of its own width** ([task](docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md)) | | | |
 | | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
-| | | | |
-| **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |

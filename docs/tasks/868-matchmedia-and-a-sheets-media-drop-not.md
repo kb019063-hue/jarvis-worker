@@ -1,9 +1,15 @@
 # `matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches
 
-**Still open.** One evaluator answers `window.matchMedia()` and, since Phase
-857, whether a `<style media="…">` sheet applies for `getComputedStyle`. It
-reads `not` as nothing, and takes a media type or a feature it does not
-know as matching. The parser's `@media` rules and what is painted are right.
+**Done in Phase 870**
+([phase](docs/phases/870-matchmedia-and-a-sheets-media-take-the-parsers-answer.md),
+[finding](docs/findings/870-the-unknown-feature-is-not-negatable.md)),
+measured first: the one evaluator is now the parser's — it parses the query
+list and asks `MediaQuery::matches`, so `not` negates its query, an unknown
+type is false and negated true, an unknown or malformed feature makes the
+whole query false even under `not`, one `not`/`only` prefix is allowed, and
+the comma list is any-of. Both `matchMedia` and a sheet's `media` follow it;
+the parser's `@media` rules and what is painted were already right. The
+measurement's tables stand below as they were taken.
 Measured on 6 December 2026 by the landing session on `main` at `e145cf2`
 (the same with #864), against jsdom 31.0.0, a screen 800 px wide:
 

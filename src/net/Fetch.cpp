@@ -1358,7 +1358,12 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
         req_context.send_referrer = true;
         req_context.referrer_url = req->referrer;
     }
-    req_context.referrer_policy = req->referrer_policy;
+    // A request with no `referrerPolicy` of its own uses the document's:
+    // its `Referrer-Policy` response header, else the `<meta
+    // name="referrer">` of the parse (Phase 896). An explicit one wins.
+    req_context.referrer_policy = !req->referrer_policy.empty()
+                                      ? req->referrer_policy
+                                      : context.document_referrer_policy;
 
     if (req->cache == "default") req_context.cache_mode = CacheMode::Default;
     else if (req->cache == "no-store") req_context.cache_mode = CacheMode::NoStore;

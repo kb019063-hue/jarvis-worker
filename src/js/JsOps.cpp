@@ -144,6 +144,42 @@ std::string js_describe_uncaught(const JsValue& value) {
     }
 }
 
+namespace {
+
+/// What a native walk holds while it can run script beside it (finding 897).
+/// The addresses are taken when the collector asks, so a vector that grew
+/// since the registration is rooted as it stands then; nothing reallocates it
+/// during a collection. An iterator, its `next` and the entries read so far
+/// live only in the walk's own locals, and a collection at a statement inside
+/// `next()` frees them: the walk then walks on over freed values, ends with
+/// no list, and a transfer over it leaves its ArrayBuffer whole — the defect
+/// row 34 was filed for. `js_describe_uncaught`'s Root is this for one
+/// value; this is the same for a walk's few values and its lists.
+struct WalkRoots {
+    WalkRoots(std::initializer_list<const JsValue*> values,
+              std::initializer_list<std::vector<JsValue>*> lists = {})
+        : m_values(values), m_lists(lists) {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            for (const JsValue* value : m_values) {
+                if (value) roots.push_back(const_cast<JsValue*>(value));
+            }
+            for (std::vector<JsValue>* list : m_lists) {
+                if (!list) continue;
+                for (JsValue& value : *list) roots.push_back(&value);
+            }
+        });
+    }
+    ~WalkRoots() { Heap::default_heap().remove_root_provider(this); }
+    WalkRoots(const WalkRoots&) = delete;
+    WalkRoots& operator=(const WalkRoots&) = delete;
+
+private:
+    std::vector<const JsValue*> m_values;
+    std::vector<std::vector<JsValue>*> m_lists;
+};
+
+} // namespace
+
 JsThrow::JsThrow(JsValue thrown) : value(std::move(thrown)), m_description(js_describe_thrown(value)) {}
 
 JsValue js_make_bare_error(JsErrorKind kind) {
@@ -1464,6 +1500,13 @@ bool clone_index_valid(const JsStructuredClone& clone, std::size_t index) {
 
 void MessagePortState::trace(Heap& heap) {
     heap.mark_value(object);
+    // The pair keeps the pair (finding 897): a script that holds one
+    // endpoint still has the other end of the line, even though the channel
+    // object that made them two is a temporary and collectible. Without this
+    // a collection beside a transfer walk frees the peer, the peer check
+    // finds no endpoint, and postMessage sends nothing — its transfer list
+    // undetached, which is what row 34 was filed for.
+    if (auto other = peer.lock()) heap.mark_value(other->object);
 }
 
 bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std::string& error) {
@@ -1547,6 +1590,12 @@ bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>&
         }
         sources.push_back(item);
     }
+    // The writer reads the value through its getters, and those run script:
+    // a collection between two of them must still see the value, the sources
+    // and the ports the loops below walk. `array_buffer_transfer` over
+    // sources whose objects only these locals held resolves to nothing, and
+    // the transfer leaves its ArrayBuffer whole (finding 897, row 34).
+    WalkRoots walk_roots({&value}, {&sources, &port_sources});
     StructuredCloneWriter writer(out, error, &listed_ports);
     if (!writer.write(value, out.root)) {
         // The value refused: nothing has detached, and the sources stay
@@ -1831,9 +1880,15 @@ void iterate_with(const JsValue& iterable, const JsValue& method, const std::fun
     // written out again by hand. The caller that has to know whether the source
     // is iterable before it builds the result goes through the same function
     // now.
-    JsValue iterator = method.call_with_this(iterable, {});
+    // The method's body, every `next()` and `visit` can run script, and a
+    // collection at a statement inside one of them must still see the
+    // iterator and `next`: they live only in these locals (finding 897).
+    JsValue iterator = JsValue::make_undefined();
+    JsValue next = JsValue::make_undefined();
+    WalkRoots roots({&iterable, &method, &iterator, &next});
+    iterator = method.call_with_this(iterable, {});
     if (!iterator.is_object_like()) js_throw_type_error("Result of the Symbol.iterator method is not an object");
-    JsValue next = iterator.get_property("next");
+    next = iterator.get_property("next");
 
     while (true) {
         JsValue step = js_call(next, iterator, {});
@@ -2038,7 +2093,11 @@ std::vector<JsValue> js_iterable_to_vector(const JsValue& iterable) {
     };
     const bool is_string = iterable.type == JsType::String;
     bool direct = js_iterates_as_builtin(iterable);
-    JsValue method;
+    // The lookup, the loop and the snapshot can each run script (a getter, a
+    // proxy), and a collection there must see the iterable, the method and
+    // the entries read so far — none of them is on a stack the heap scans.
+    JsValue method = JsValue::make_undefined();
+    WalkRoots roots({&iterable, &method}, {&out});
     if (!direct) {
         if (!js_iterator_method(iterable, method)) throw_not_iterable(iterable);
         direct = method_is_installed(iterable, method);
@@ -2067,6 +2126,10 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
         // An array or a string the realm still iterates itself: its iterator
         // would answer the same, so none is made.
         std::vector<JsValue> entries;
+        // The snapshot reads each place as `a[i]` reads it, and a getter
+        // there runs script; the entries read so far are rooted while it does
+        // (finding 897).
+        WalkRoots snapshot_roots({&iterable, &method}, {&entries});
         if (iterable.type == JsType::String) {
             auto collect = [&](const JsValue& v) {
                 entries.push_back(v);
@@ -2079,12 +2142,18 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
         }
         return true;
     }
-    JsValue iterator = method.call_with_this(iterable, {});
+    // The method's body and every `next()` run script, and a collection at a
+    // statement inside one of them must still see the iterator, `next` and
+    // the entries read so far: they live only in these locals (finding 897).
+    JsValue iterator = JsValue::make_undefined();
+    JsValue next = JsValue::make_undefined();
+    std::vector<JsValue> entries;
+    WalkRoots roots({&iterable, &method, &iterator, &next}, {&entries});
+    iterator = method.call_with_this(iterable, {});
     if (!iterator.is_object_like()) return false;
     // Read once, before the first step, as Node reads it.
-    JsValue next = iterator.get_property("next");
+    next = iterator.get_property("next");
     if (!next.is_function()) return false;
-    std::vector<JsValue> entries;
     while (true) {
         JsValue step = js_call(next, iterator, {});
         if (!step.is_object_like()) return false;

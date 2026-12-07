@@ -24,7 +24,9 @@ Latin/mixed hole-context failures repaired. All **134** assigned positives,
 **104** mark matches, same-Hebrew hole contexts and six controls are
 preserved. Corrected native **13044 checks** and canonical own ASan/UBSan
 **13044 checks** pass, no report, sanitizer exclusively after push. Further
-verification is pending; work remains draft/WIP.
+verification: full **858-suite** gates, strict **119-page** pixels and
+isolated fuzzing pass. Earlier CLI controls and isolated costs are pending;
+work remains draft/WIP.
 See [Phase 890](../phases/890-hebrew-script-identity.md) for commands,
 dependencies, inventory and status.
 

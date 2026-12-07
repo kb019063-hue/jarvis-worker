@@ -329,7 +329,10 @@ def make_case(seed: int, index: int) -> dict:
 
     return {"name": f"case-{index:04d}", "html": html, "code": "\n".join(lines) + "\n",
             "asks": asks, "decl": decl, "perturb": perturb, "sheet": sheet["text"],
-            "write": write["name"]}
+            # The tag the page was built with (Phase 870): the sheet and, when
+            # the corpus asks a `media` attribute, the attribute with it — what
+            # "the sheet a case says it holds" means, once on the page.
+            "sheet_tag": open_tag, "write": write["name"]}
 
 
 def make_cases(count: int, seed: int = 1) -> list[dict]:

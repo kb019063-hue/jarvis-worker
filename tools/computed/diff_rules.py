@@ -238,7 +238,7 @@ def self_test() -> int:
           and all(case[case["perturb"].get("field", "html")].count(case["perturb"]["old"]) == 1
                   for case in perturbed))
     check(4, "the sheet a case says it holds is the sheet on its page, once",
-          all(case["html"].count(f"<style>{case['sheet']}</style>") == 1 for case in cases))
+          all(case["html"].count(case["sheet_tag"]) == 1 for case in cases))
     canaries = {"canary:cssText": "margin-top: 7px;", "canary-off:cssText": "",
                 "canary-off:length": "0"}
     case = {"name": "case-0001", "asks": [["sheet", "rules:length"]],

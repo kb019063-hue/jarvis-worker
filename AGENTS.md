@@ -720,7 +720,11 @@ was when the last watch ended.
 | | | | |
 | **Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing** ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
 | | | | |
-| **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
+| ~~**A zero length is read back `0`, where both references read `0px`**~~ **Done in Phase 840** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) ([phase](docs/phases/840-a-zero-length-is-read-back-with-its-unit.md), [finding](docs/findings/840-a-grammarless-length-was-echoed-as-written.md)) | | | |
+| | | | |
+| **A `border-spacing` read back writes two components where the references write one** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) | | | |
+| | | | |
+| **A transferred ArrayBuffer stays whole after a page that read thirty-five computed styles** ([task](docs/tasks/840-a-transferred-arraybuffer-stays-whole-after-thirty-five-computed-reads.md)) | | | |
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |

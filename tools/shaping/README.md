@@ -898,7 +898,7 @@ with no report. Full **849-suite** gates, all **20** earlier font CLI controls,
 strict **119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, joining/shaping, bidi/browser parity,
 matching and discovery remain open. No speedup claim.
 
-## Complete Syriac identity (Phase 871, finding 871; in progress)
+## Complete Syriac identity (Phase 871, finding 871)
 
 `tests/font/871-make-syriac-script-fixtures.py` exhausts Unicode 17
 Script=Syriac with independently versioned Node/fontTools inventories:
@@ -922,6 +922,7 @@ python3 tests/font/871-measure-syriac-script-cost.py --before build/871-cli-befo
 ```
 
 Generator regenerates byte-identically. On `e757884b`, CLI **142/162 →
-162/162** and **5916 native checks** pass. Sanitizer, broad gates and costs
-are pending. General ScriptExtensions, Syriac joining/shaping, bidi/browser
+162/162**, **5916 normal + 5916 canonical ASan/UBSan checks** pass with no
+report. Full **854-suite** gates, all **21** earlier font CLI controls, strict
+**119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, Syriac joining/shaping, bidi/browser
 parity, matching and discovery remain open. No speedup claim.

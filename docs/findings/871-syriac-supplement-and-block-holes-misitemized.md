@@ -24,9 +24,8 @@ failures repaired (11 supplement letters, nine Latin/mixed hole contexts).
 All **77** old positives, **56** mark matches and controls are preserved.
 Corrected native **5916 checks** and canonical own ASan/UBSan **5916 checks**
 pass, no report, sanitizer exclusively after push. Full **854-suite** gates,
-strict **119-page** pixels and isolated fuzzing pass. Earlier CLI controls
-and isolated costs are pending;
-work remains draft/WIP.
+strict **119-page** pixels, isolated fuzzing, all **21** earlier font CLI
+checks and isolated costs pass. No speedup or memory saving is claimed.
 See [Phase 871](../phases/871-syriac-script-identity.md) for commands,
 dependencies, contracts and current status.
 

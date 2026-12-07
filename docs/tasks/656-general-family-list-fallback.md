@@ -235,13 +235,15 @@ ScriptExtensions, bidi or matching change is intended. See
 [phase](../phases/863-nko-script-identity.md) and
 [finding](../findings/863-nko-block-holes-selected-nko-features.md).
 
-**Phase 871 (finding 871, in progress)** specifies complete Unicode 17
+**Phase 871 (finding 871)** repairs complete Unicode 17
 Syriac identity: **88** scalars including **11** previously omitted supplement
 letters, excluding three unassigned block holes **U+070E/U+074B/U+074C**.
 Independent Node/fontTools inventories and **162** HarfBuzz contracts include
 visual RTL native shaping and separate Python/Rust paragraph-bidi witnesses
 for real CLI ink. CLI **142/162 → 162/162** and **5916 native checks** pass
-on `e757884b`. Further gates are pending; this is not finished work. No general joining, ScriptExtensions, bidi or matching
+on `e757884b`, plus **5916 canonical ASan/UBSan checks**, no report. Full
+**854-suite** gates, strict **119-page** pixels, all **21** earlier font CLI
+controls, fuzzing and isolated costs pass. No general joining, ScriptExtensions, bidi or matching
 change is intended. See [phase](../phases/871-syriac-script-identity.md) and
 [finding](../findings/871-syriac-supplement-and-block-holes-misitemized.md).
 

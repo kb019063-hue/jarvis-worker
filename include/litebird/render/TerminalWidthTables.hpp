@@ -20,7 +20,11 @@ struct TerminalWidthRange {
 extern const TerminalWidthRange kTerminalWidthRanges[];
 extern const unsigned kTerminalWidthRangeCount;
 
-/// How many columns `cp` occupies on its own: 0, 1 or 2.
-int terminal_width_of(uint32_t cp);
+/// How many columns `cp` occupies on its own: 0, 1 or 2. With
+/// `ambiguous_wide` the terminal is in the CJK ambiguous mode (Phase 889)
+/// and the ambiguous class — a listed run of width one — takes two columns
+/// like the wide class; the wide and zero runs and what is not listed
+/// answer the same either way.
+int terminal_width_of(uint32_t cp, bool ambiguous_wide = false);
 
 } // namespace litebird

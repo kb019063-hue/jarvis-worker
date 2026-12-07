@@ -1106,11 +1106,13 @@ public:
                 roots.push_back(&record->exports);
                 roots.push_back(&record->execution);
                 roots.push_back(&record->error_value);
+                roots.push_back(&record->top_level_promise);
             }
         });
     }
 
     ~ModuleGraphEngine() {
+        *m_alive = false;
         if (m_heap) {
             m_heap->remove_root_provider(this);
         }
@@ -1221,6 +1223,7 @@ private:
             Discovered,
             Instantiated,
             Evaluating,
+            EvaluatingAsync,
             Evaluated,
             ParseFailed,
             EvaluationFailed
@@ -1231,6 +1234,14 @@ private:
         std::string source;
         bool include_credentials{false};
         bool omit_credentials{false};
+        bool has_tla{false};
+        bool async_evaluation{false};
+        std::uint64_t async_eval_order{0};
+        std::size_t pending_async_dependencies{0};
+        std::vector<std::string> async_parent_modules;
+        std::string cycle_root;
+        std::size_t dfs_index{0};
+        std::size_t dfs_ancestor_index{0};
         ModuleTransform transform;
         // Resolved keys rather than owning record pointers keep cyclic graphs
         // out of a C++ shared_ptr cycle. The module map owns every record.
@@ -1241,11 +1252,14 @@ private:
         JsValue exports{JsValue::make_undefined()};
         JsValue execution{JsValue::make_undefined()};
         JsValue error_value{JsValue::make_undefined()};
+        std::shared_ptr<PromiseData> top_level_capability;
+        JsValue top_level_promise{JsValue::make_undefined()};
     };
 
-    static void validate_transformed_module(const ModuleTransform& transform) {
+    static bool validate_transformed_module(const ModuleTransform& transform) {
         JsLexer lexer(transform.body);
-        JsParser parser(lexer.tokenize_all(), nullptr, JsParserContext{.strict = true});
+        JsParser parser(lexer.tokenize_all(), nullptr,
+                        JsParserContext{.strict = true, .is_module = true});
         auto parsed = parser.parse_program();
 
         std::unordered_set<std::string> local_decls;
@@ -1274,6 +1288,7 @@ private:
                                "Export '" + exp.local_name + "' is not defined in module");
             }
         }
+        return parsed->has_top_level_await;
     }
 
     std::shared_ptr<ModuleRecord> discover_external(
@@ -1441,7 +1456,7 @@ private:
         JsValue parse_thrown;
         const bool parsed_ok = js_capture_throw([&] {
             record->transform = transform_module_source(record->source, m_name_serial);
-            validate_transformed_module(record->transform);
+            record->has_tla = validate_transformed_module(record->transform);
         }, parse_thrown);
         if (!parsed_ok) {
             record->state = ModuleRecord::State::ParseFailed;
@@ -1550,15 +1565,7 @@ private:
             }
         }
 
-        JsValue eval_thrown;
-        JsValue module_ns = JsValue::make_undefined();
-        const bool evaluated = js_capture_throw([&] {
-            module_ns = evaluate_record(entry);
-        }, eval_thrown);
-        if (!evaluated) {
-            return ModuleEvalResult{ModuleEvalStatus::AbruptCompletion, eval_thrown, {}};
-        }
-        return ModuleEvalResult{ModuleEvalStatus::Completed, JsValue::make_undefined(), {}, module_ns};
+        return evaluate_entry(entry);
     }
 
     std::shared_ptr<ModuleRecord> dependency_record(const ModuleRecord& record,
@@ -1697,6 +1704,23 @@ private:
 
     void instantiate_record(const std::shared_ptr<ModuleRecord>& record) {
         record->imports = make_import_environment(record);
+        JsInterpreter::ScriptOrModuleScope module_scope(
+            m_interpreter,
+            JsInterpreter::ScriptOrModuleRecord{true, record->base_url,
+                                                record->include_credentials,
+                                                record->omit_credentials});
+        if (record->has_tla) {
+            std::vector<std::pair<std::string, std::string>> export_bindings;
+            export_bindings.reserve(record->transform.exports.size());
+            for (const ModuleExportBinding& binding : record->transform.exports) {
+                export_bindings.emplace_back(binding.exported_name, binding.local_name);
+            }
+            record->execution = m_interpreter.instantiate_async_module(
+                record->transform.body, record->imports, record->own_exports, export_bindings);
+            record->state = ModuleRecord::State::Instantiated;
+            return;
+        }
+
         const std::string imports_name = module_fresh_identifier(record->source, m_name_serial, "imports");
         const std::string exports_name = module_fresh_identifier(record->source, m_name_serial, "exports");
         std::string wrapper;
@@ -1717,11 +1741,6 @@ private:
         wrapper += record->transform.body;
         wrapper += "\nreturn " + exports_name + ";\n})();\n}\n});";
 
-        JsInterpreter::ScriptOrModuleScope module_scope(
-            m_interpreter,
-            JsInterpreter::ScriptOrModuleRecord{true, record->base_url,
-                                                record->include_credentials,
-                                                record->omit_credentials});
         JsValue factory = m_interpreter.run(wrapper);
         if (!factory.is_function()) {
             js_throw_error(JsErrorKind::Error,
@@ -1752,12 +1771,189 @@ private:
         }
     }
 
-    JsValue evaluate_record(const std::shared_ptr<ModuleRecord>& record) {
-        if (record->state == ModuleRecord::State::Evaluated) return record->exports;
-        if (record->state == ModuleRecord::State::Evaluating) return record->exports;
+    std::shared_ptr<ModuleRecord> find_record(const std::string& key) const {
+        if (key.empty()) return nullptr;
+        auto it = m_records.find(key);
+        return it == m_records.end() ? nullptr : it->second;
+    }
+
+    static void ensure_top_level_capability(const std::shared_ptr<ModuleRecord>& root) {
+        if (root->top_level_capability) return;
+        root->top_level_capability = std::make_shared<PromiseData>();
+        root->top_level_promise = Promise::create_promise_instance(root->top_level_capability);
+    }
+
+    static void add_async_dependency(const std::shared_ptr<ModuleRecord>& parent,
+                                     const std::shared_ptr<ModuleRecord>& required) {
+        if (std::find(required->async_parent_modules.begin(),
+                      required->async_parent_modules.end(),
+                      parent->key) != required->async_parent_modules.end()) {
+            return;
+        }
+        ++parent->pending_async_dependencies;
+        required->async_parent_modules.push_back(parent->key);
+    }
+
+    void execute_sync_module(const std::shared_ptr<ModuleRecord>& record) {
+        JsValue execution = record->execution;
+        record->execution = JsValue::make_undefined();
+        const JsValue next = execution.get_property("next");
+        const JsValue result = js_call(next, execution, {});
+        if (!result.is_object_like() || !result.get_property("done").is_truthy()) {
+            js_throw_error(JsErrorKind::SyntaxError,
+                           "Unsupported ES module syntax: top-level yield is not supported");
+        }
+    }
+
+    void subscribe_async_module(const std::shared_ptr<ModuleRecord>& record,
+                                const std::shared_ptr<PromiseData>& data) {
+        std::shared_ptr<bool> alive = m_alive;
+        std::string key = record->key;
+        Promise::subscribe(
+            data,
+            [this, alive, key = std::move(key)](bool rejected, const JsValue& value) {
+                if (!*alive) return;
+                auto rec = find_record(key);
+                if (!rec) return;
+                JsIntrinsics* prev = &JsIntrinsics::get();
+                JsIntrinsics::set_current(&m_interpreter.intrinsics());
+                struct Restore {
+                    JsIntrinsics* prev;
+                    ~Restore() { JsIntrinsics::set_current(prev); }
+                } guard{prev};
+                if (rejected) {
+                    async_module_execution_rejected(rec, value);
+                } else {
+                    async_module_execution_fulfilled(rec);
+                }
+            });
+    }
+
+    // ECMA-262 §16.2.1.5.3.1 ExecuteAsyncModule
+    void execute_async_module(const std::shared_ptr<ModuleRecord>& record) {
+        JsValue trigger = record->execution;
+        record->execution = JsValue::make_undefined();
+        JsValue thrown;
+        JsValue promise_val;
+        const bool ok = js_capture_throw([&] {
+            promise_val = js_call(trigger, JsValue::make_undefined(), {});
+        }, thrown);
+        if (!ok) {
+            auto rejected = std::make_shared<PromiseData>();
+            Promise::reject(rejected, thrown);
+            rejected->handled = true;
+            subscribe_async_module(record, rejected);
+            return;
+        }
+        auto data = Promise::state_of(promise_val);
+        if (!data) data = Promise::to_promise(promise_val);
+        data->handled = true;
+        subscribe_async_module(record, data);
+    }
+
+    // ECMA-262 §16.2.1.5.3.2 GatherAvailableAncestors
+    void gather_available_ancestors(const std::shared_ptr<ModuleRecord>& module,
+                                    std::vector<std::shared_ptr<ModuleRecord>>& exec_list,
+                                    std::unordered_set<std::string>& seen) {
+        for (const std::string& parent_key : module->async_parent_modules) {
+            if (seen.count(parent_key) != 0) continue;
+            auto m = find_record(parent_key);
+            if (!m || m->state != ModuleRecord::State::EvaluatingAsync) continue;
+            auto root = m->cycle_root.empty() ? m : find_record(m->cycle_root);
+            if (root && root->state == ModuleRecord::State::EvaluationFailed) continue;
+            if (m->pending_async_dependencies == 0) continue;
+            --m->pending_async_dependencies;
+            if (m->pending_async_dependencies == 0) {
+                seen.insert(m->key);
+                exec_list.push_back(m);
+                if (!m->has_tla) {
+                    gather_available_ancestors(m, exec_list, seen);
+                }
+            }
+        }
+    }
+
+    // ECMA-262 §16.2.1.5.3.3 AsyncModuleExecutionFulfilled
+    void async_module_execution_fulfilled(const std::shared_ptr<ModuleRecord>& module) {
+        if (module->state == ModuleRecord::State::Evaluated ||
+            module->state == ModuleRecord::State::EvaluationFailed) {
+            return;
+        }
+        module->async_evaluation = false;
+        module->state = ModuleRecord::State::Evaluated;
+        if (module->top_level_capability) {
+            Promise::resolve(module->top_level_capability, JsValue::make_undefined());
+        }
+        std::vector<std::shared_ptr<ModuleRecord>> ancestors;
+        std::unordered_set<std::string> seen;
+        gather_available_ancestors(module, ancestors, seen);
+        std::sort(ancestors.begin(), ancestors.end(),
+                  [](const auto& lhs, const auto& rhs) {
+                      return lhs->async_eval_order < rhs->async_eval_order;
+                  });
+        for (const auto& m : ancestors) {
+            if (m->state == ModuleRecord::State::Evaluated ||
+                m->state == ModuleRecord::State::EvaluationFailed) {
+                continue;
+            }
+            auto root = m->cycle_root.empty() ? m : find_record(m->cycle_root);
+            if (root && root->state == ModuleRecord::State::EvaluationFailed) {
+                continue;
+            }
+            if (m->has_tla) {
+                execute_async_module(m);
+            } else {
+                JsValue thrown;
+                const bool ok = js_capture_throw([&] { execute_sync_module(m); }, thrown);
+                if (!ok) {
+                    async_module_execution_rejected(m, thrown);
+                } else {
+                    m->async_evaluation = false;
+                    m->state = ModuleRecord::State::Evaluated;
+                    if (m->top_level_capability) {
+                        Promise::resolve(m->top_level_capability, JsValue::make_undefined());
+                    }
+                }
+            }
+        }
+    }
+
+    // ECMA-262 §16.2.1.5.3.4 AsyncModuleExecutionRejected
+    void async_module_execution_rejected(const std::shared_ptr<ModuleRecord>& module,
+                                         const JsValue& error) {
+        if (module->state == ModuleRecord::State::Evaluated ||
+            module->state == ModuleRecord::State::EvaluationFailed) {
+            return;
+        }
+        module->async_evaluation = false;
+        module->state = ModuleRecord::State::EvaluationFailed;
+        module->error_value = error;
+        module->execution = JsValue::make_undefined();
+        if (module->top_level_capability) {
+            Promise::reject(module->top_level_capability, error);
+        }
+        std::vector<std::string> parents = module->async_parent_modules;
+        for (const std::string& parent_key : parents) {
+            if (auto parent = find_record(parent_key)) {
+                async_module_execution_rejected(parent, error);
+            }
+        }
+    }
+
+    // ECMA-262 §16.2.1.5.2.1 InnerModuleEvaluation
+    std::size_t inner_module_evaluation(const std::shared_ptr<ModuleRecord>& record,
+                                        std::vector<std::shared_ptr<ModuleRecord>>& stack,
+                                        std::size_t index) {
+        if (record->state == ModuleRecord::State::EvaluatingAsync ||
+            record->state == ModuleRecord::State::Evaluated) {
+            return index;
+        }
         if (record->state == ModuleRecord::State::ParseFailed ||
             record->state == ModuleRecord::State::EvaluationFailed) {
             throw JsThrow{record->error_value};
+        }
+        if (record->state == ModuleRecord::State::Evaluating) {
+            return index;
         }
         if (record->state != ModuleRecord::State::Instantiated) {
             js_throw_error(JsErrorKind::Error,
@@ -1765,37 +1961,131 @@ private:
         }
 
         record->state = ModuleRecord::State::Evaluating;
+        record->dfs_index = index;
+        record->dfs_ancestor_index = index;
+        record->pending_async_dependencies = 0;
+        ++index;
+        stack.push_back(record);
+
+        for (const ModuleDependency& dependency : record->transform.dependencies) {
+            auto required = dependency_record(*record, dependency.specifier);
+            index = inner_module_evaluation(required, stack, index);
+            if (required->state == ModuleRecord::State::Evaluating) {
+                record->dfs_ancestor_index =
+                    std::min(record->dfs_ancestor_index, required->dfs_ancestor_index);
+            } else {
+                if (!required->cycle_root.empty()) {
+                    if (auto root = find_record(required->cycle_root)) required = root;
+                }
+                if (required->state == ModuleRecord::State::ParseFailed ||
+                    required->state == ModuleRecord::State::EvaluationFailed) {
+                    throw JsThrow{required->error_value};
+                }
+            }
+            // Deliberately outside the `else` branch (ECMA-262 §16.2.1.5.2.1
+            // step 12.d): an in-progress cycle member that already began async
+            // evaluation still gates its dependent cycle member.
+            if (required->async_evaluation) {
+                add_async_dependency(record, required);
+            }
+        }
+
+        if (record->pending_async_dependencies > 0 || record->has_tla) {
+            record->async_evaluation = true;
+            record->async_eval_order = ++m_async_eval_serial;
+            if (record->pending_async_dependencies == 0) {
+                execute_async_module(record);
+            }
+        } else {
+            execute_sync_module(record);
+        }
+
+        if (record->dfs_ancestor_index == record->dfs_index) {
+            while (!stack.empty()) {
+                auto member = stack.back();
+                stack.pop_back();
+                if (!member->async_evaluation) {
+                    member->state = ModuleRecord::State::Evaluated;
+                } else {
+                    member->state = ModuleRecord::State::EvaluatingAsync;
+                }
+                member->cycle_root = record->key;
+                if (member == record) break;
+            }
+        }
+        return index;
+    }
+
+    // ECMA-262 §16.2.1.5.2 Evaluate
+    ModuleEvalResult evaluate_entry(const std::shared_ptr<ModuleRecord>& entry) {
+        if (entry->state == ModuleRecord::State::ParseFailed ||
+            entry->state == ModuleRecord::State::EvaluationFailed) {
+            return ModuleEvalResult{ModuleEvalStatus::AbruptCompletion, entry->error_value, {}};
+        }
+        if (entry->state == ModuleRecord::State::Evaluated ||
+            entry->state == ModuleRecord::State::EvaluatingAsync) {
+            auto root = entry->cycle_root.empty() ? entry : find_record(entry->cycle_root);
+            if (!root) root = entry;
+            if (root->state == ModuleRecord::State::ParseFailed ||
+                root->state == ModuleRecord::State::EvaluationFailed) {
+                return ModuleEvalResult{ModuleEvalStatus::AbruptCompletion, root->error_value, {}};
+            }
+            if (root->state == ModuleRecord::State::EvaluatingAsync) {
+                ensure_top_level_capability(root);
+                return ModuleEvalResult{ModuleEvalStatus::Pending, JsValue::make_undefined(), {},
+                                        entry->exports, root->top_level_promise};
+            }
+            return ModuleEvalResult{ModuleEvalStatus::Completed, JsValue::make_undefined(), {},
+                                    entry->exports};
+        }
+        if (entry->state == ModuleRecord::State::Evaluating) {
+            return ModuleEvalResult{ModuleEvalStatus::Completed, JsValue::make_undefined(), {},
+                                    entry->exports};
+        }
+
+        std::vector<std::shared_ptr<ModuleRecord>> stack;
+        std::size_t index = 0;
         JsValue thrown;
         const bool ok = js_capture_throw([&] {
-            for (const ModuleDependency& dependency : record->transform.dependencies) {
-                (void)evaluate_record(dependency_record(*record, dependency.specifier));
-            }
-            const JsValue next = record->execution.get_property("next");
-            const JsValue result = js_call(next, record->execution, {});
-            if (!result.is_object_like() || !result.get_property("done").is_truthy()) {
-                js_throw_error(JsErrorKind::SyntaxError,
-                               "Unsupported ES module syntax: top-level yield is not supported");
-            }
+            (void)inner_module_evaluation(entry, stack, index);
         }, thrown);
-        record->execution = JsValue::make_undefined();
         if (!ok) {
-            record->state = ModuleRecord::State::EvaluationFailed;
-            record->error_value = thrown;
-            throw JsThrow{thrown};
+            for (const auto& member : stack) {
+                member->async_evaluation = false;
+                member->state = ModuleRecord::State::EvaluationFailed;
+                member->error_value = thrown;
+                member->execution = JsValue::make_undefined();
+                if (member->cycle_root.empty()) member->cycle_root = entry->key;
+            }
+            if (entry->state != ModuleRecord::State::EvaluationFailed) {
+                entry->async_evaluation = false;
+                entry->state = ModuleRecord::State::EvaluationFailed;
+                entry->error_value = thrown;
+                entry->execution = JsValue::make_undefined();
+            }
+            return ModuleEvalResult{ModuleEvalStatus::AbruptCompletion, thrown, {}};
         }
-        record->state = ModuleRecord::State::Evaluated;
-        return record->exports;
+
+        if (!entry->async_evaluation) {
+            return ModuleEvalResult{ModuleEvalStatus::Completed, JsValue::make_undefined(), {},
+                                    entry->exports};
+        }
+        ensure_top_level_capability(entry);
+        return ModuleEvalResult{ModuleEvalStatus::Pending, JsValue::make_undefined(), {},
+                                entry->exports, entry->top_level_promise};
     }
 
     static constexpr std::size_t kMaxModuleRecords = 256;
     JsInterpreter& m_interpreter;
     Heap* m_heap{nullptr};
+    std::shared_ptr<bool> m_alive{std::make_shared<bool>(true)};
     std::unordered_map<std::string, std::shared_ptr<ModuleRecord>> m_records;
     std::unordered_map<std::string, std::string> m_aliases;
     std::unordered_set<std::string> m_failed_fetches;
     std::size_t m_fetch_count{0};
     std::size_t m_inline_serial{0};
     std::size_t m_name_serial{0};
+    std::uint64_t m_async_eval_serial{0};
 };
 
 WorkerOptions parse_worker_options(const std::vector<JsValue>& args) {
@@ -2854,6 +3144,21 @@ void WorkerObject::worker_thread_main(std::string script_source) {
                 ModuleEvalResult res = worker_modules->import_resolved(resolved_url, req_ctx, attributes);
                 if (res.status == ModuleEvalStatus::Completed) {
                     Promise::resolve(promise, res.module_namespace);
+                } else if (res.status == ModuleEvalStatus::Pending) {
+                    auto eval_data = Promise::state_of(res.evaluation_promise);
+                    if (!eval_data) {
+                        Promise::resolve(promise, res.module_namespace);
+                    } else {
+                        eval_data->handled = true;
+                        JsValue module_ns = res.module_namespace;
+                        Promise::subscribe(
+                            eval_data,
+                            [promise, module_ns](bool rejected, const JsValue& value) {
+                                if (rejected) Promise::reject(promise, value);
+                                else Promise::resolve(promise, module_ns);
+                            },
+                            js_roots({module_ns}));
+                    }
                 } else if (res.status == ModuleEvalStatus::AbruptCompletion) {
                     Promise::reject(promise, res.error);
                 } else {
@@ -2883,6 +3188,21 @@ void WorkerObject::worker_thread_main(std::string script_source) {
                                                            : res.fetch_error);
                 } else if (res.status == ModuleEvalStatus::AbruptCompletion) {
                     throw JsThrow{res.error};
+                } else if (res.status == ModuleEvalStatus::Pending) {
+                    auto eval_data = Promise::state_of(res.evaluation_promise);
+                    if (eval_data) {
+                        eval_data->handled = true;
+                        Promise::subscribe(
+                            eval_data,
+                            [this, worker_alive, &report_error](bool rejected, const JsValue& value) {
+                                if (!rejected) return;
+                                if (!*worker_alive || m_terminated.load(std::memory_order_acquire) ||
+                                    g_process_shutting_down.load(std::memory_order_acquire)) {
+                                    return;
+                                }
+                                report_error(js_describe_thrown(value));
+                            });
+                    }
                 }
             } else {
                 JsInterpreter::ScriptOrModuleScope classic_worker_scope(

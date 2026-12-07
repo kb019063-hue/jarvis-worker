@@ -39,7 +39,20 @@ struct TerminalCell {
 
 class TerminalRenderer {
 public:
-    TerminalRenderer(int cols = 80, int rows = 30, float cell_w = 10.0f, float cell_h = 20.0f);
+    /// Whether the terminal is in the CJK ambiguous-width mode, read from
+    /// the environment (Phase 889): `LITEBIRD_TERMINAL_AMBIGUOUS=wide` says
+    /// the terminal gives East_Asian_Width `A` two columns, which is a
+    /// terminal setting rather than a page property (Phase 241). Any other
+    /// value, or none, is the default most terminals use: one column.
+    static bool ambiguous_wide_from_env();
+
+    /// `ambiguous_wide` selects the CJK ambiguous-width mode for this
+    /// renderer; it defaults to what the environment says, so the shell
+    /// picks the setting up without being told. Phase 241 called the mode
+    /// "a terminal setting ... this renderer does not model"; Phase 889
+    /// models it here.
+    TerminalRenderer(int cols = 80, int rows = 30, float cell_w = 10.0f, float cell_h = 20.0f,
+                     bool ambiguous_wide = ambiguous_wide_from_env());
 
     void set_scroll(float x, float y) { m_scroll_x = x; m_scroll_y = y; }
     float scroll_x() const { return m_scroll_x; }
@@ -61,9 +74,11 @@ public:
 
     /// The terminal width of one grapheme cluster, in columns (0, 1 or 2).
     /// A paired regional-indicator flag is two columns even though either
-    /// indicator alone is narrow. Exposed because a page's text is the caller's
-    /// business and this is the rule the renderer applies to it.
-    static int cluster_width(const std::string& cluster);
+    /// indicator alone is narrow. With `ambiguous_wide` the terminal is in
+    /// the CJK ambiguous mode and East_Asian_Width `A` takes two columns
+    /// (Phase 889). Exposed because a page's text is the caller's business
+    /// and this is the rule the renderer applies to it.
+    static int cluster_width(const std::string& cluster, bool ambiguous_wide = false);
 
 private:
     void execute_command(const PaintCommand& cmd);
@@ -81,6 +96,9 @@ private:
     int m_rows;
     float m_cell_w;
     float m_cell_h;
+    /// The terminal's CJK ambiguous-width mode for this renderer (Phase 889),
+    /// passed to `cluster_width` wherever the grid is written.
+    bool m_ambiguous_wide{false};
     float m_scroll_x{0.0f};
     float m_scroll_y{0.0f};
     std::vector<TerminalCell> m_grid;

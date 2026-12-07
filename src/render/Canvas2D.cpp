@@ -2116,6 +2116,41 @@ std::shared_ptr<CanvasGradient> CanvasRenderingContext2D::create_conic_gradient(
     return grad;
 }
 
+/// The tile's colour at a tile pixel, through the repetition rule — the one
+/// rule `CanvasPattern::sample_at` has always applied, now shared with the
+/// mip walk (Phase 885), which reads it against a halved level's own size.
+static Color tile_color(const std::string& repetition, int width, int height,
+                        const std::vector<uint32_t>& pixels, int px, int py) {
+    if (width <= 0 || height <= 0 ||
+        pixels.size() < static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {
+        return Color(0, 0, 0, 0);
+    }
+    // "repeat" tiles in both directions, "repeat-x" only across, and
+    // "repeat-y" only down; the axis that does not repeat takes the nearest
+    // edge of the tile, which is what the specification's figures show. A
+    // negative coordinate must wrap rather than clamp, or the tile would
+    // start at the origin instead of continuing backwards through it.
+    auto wrap = [](int v, int n) {
+        if (v >= 0) return v % n;
+        return ((v % n) + n) % n;
+    };
+    auto clamp = [](int v, int n) {
+        if (v < 0) return 0;
+        if (v >= n) return n - 1;
+        return v;
+    };
+    // Which axis repeats. `no-repeat` repeats **neither**, so it clamps on
+    // both — "not repeat-y" was written here first and made it wrap on both,
+    // which no assertion could see until the pattern could paint at all.
+    const bool rx = (repetition == "repeat" || repetition == "repeat-x");
+    const bool ry = (repetition == "repeat" || repetition == "repeat-y");
+    const int tx = rx ? wrap(px, width) : clamp(px, width);
+    const int ty = ry ? wrap(py, height) : clamp(py, height);
+    const std::uint32_t argb = pixels[static_cast<std::size_t>(ty) * static_cast<std::size_t>(width) +
+                                     static_cast<std::size_t>(tx)];
+    return Color::from_argb(argb);
+}
+
 Color CanvasPattern::sample_at_device(float x, float y,
                                       const TransformMatrix2D& inverse_placement,
                                       bool smooth, const std::string& quality) const {
@@ -2201,14 +2236,118 @@ Color CanvasPattern::sample_bilinear(float x, float y) const {
                  mix(c00.b, c10.b, c01.b, c11.b), mix(c00.a, c10.a, c01.a, c11.a));
 }
 
+/// The smallest mip level whose footprint is inside a two-pixel window —
+/// the size at which the pattern sampler takes the window unclamped, the
+/// whole footprint averaged over the level with no 64-pixel cut (Phase
+/// 885). `level_count` is how many halved levels exist; the walk stops
+/// there if even the smallest level is wider, and its one-texel window is
+/// the level's own mean.
+static int mip_level_for(float fx, float fy, int level_count) {
+    int level = 0;
+    while (level < level_count && (fx > 2.0f || fy > 2.0f)) {
+        fx *= 0.5f;
+        fy *= 0.5f;
+        ++level;
+    }
+    return level;
+}
+
 Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
     // The mean of the tile pixels under the footprint centred at (x, y) —
     // `fw` by `fh` tile pixels across, each weighted by the area of it that
-    // falls inside, and read through `sample_at` so a repeating axis takes
-    // the neighbour tile's pixels at an edge. The footprint is bounded the
-    // way `drawImage`'s area walk is (Phase 701): a footprint wider than 64
-    // tile pixels on an axis clamps, and what lies beyond that bound is the
-    // row's still-open mip level, not a wrong average of what is read.
+    // falls inside, and read through the repetition rule so a repeating axis
+    // takes the neighbour tile's pixels at an edge. A footprint wider than
+    // 64 tile pixels on an axis — the walk's bound, Phase 701's and Phase
+    // 752's — took the clamped window from here down, a mean of *part* of
+    // the footprint; it takes a mip level now (Phase 885), the whole
+    // footprint averaged over the halved tile, so the mean no longer
+    // depends on where the clamp cut it. Footprints inside the bound keep
+    // the clamped walk verbatim; its recorded answers stay.
+    if (m_mips.empty() && !m_mips_started && (fw > 64.0f || fh > 64.0f)) {
+        // The chain goes down to 1x1, so any later, wider footprint is
+        // covered too; a one-pixel tile has no levels and needs none.
+        m_mips_started = true;
+        int w = width;
+        int h = height;
+        std::vector<uint32_t> cur = pixels;
+        std::vector<ImageMip> built;
+        while (w > 1 || h > 1) {
+            ImageMip next;
+            next.width = std::max(1, (w + 1) / 2);
+            next.height = std::max(1, (h + 1) / 2);
+            next.pixels.assign(static_cast<size_t>(next.width) * static_cast<size_t>(next.height), 0);
+            for (int y = 0; y < next.height; ++y) {
+                for (int x = 0; x < next.width; ++x) {
+                    const int x0 = 2 * x;
+                    const int x1 = std::min(2 * x + 2, w);
+                    const int y0 = 2 * y;
+                    const int y1 = std::min(2 * y + 2, h);
+                    double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
+                    int n = 0;
+                    for (int sy = y0; sy < y1; ++sy) {
+                        for (int sx = x0; sx < x1; ++sx) {
+                            const Color c = Color::from_argb(cur[static_cast<size_t>(sy) * w + sx]);
+                            r += c.r;
+                            g += c.g;
+                            b += c.b;
+                            a += c.a;
+                            ++n;
+                        }
+                    }
+                    auto channel = [n](double v) {
+                        return static_cast<uint8_t>(std::clamp(std::lround(v / n), 0L, 255L));
+                    };
+                    const Color c(channel(r), channel(g), channel(b), channel(a));
+                    next.pixels[static_cast<size_t>(y) * next.width + x] = c.to_argb();
+                }
+            }
+            w = next.width;
+            h = next.height;
+            built.push_back(std::move(next));
+            cur = built.back().pixels;
+        }
+        m_mips = std::move(built);
+    }
+    if (!m_mips.empty() && (fw > 64.0f || fh > 64.0f)) {
+        const int level = mip_level_for(fw, fh, static_cast<int>(m_mips.size()));
+        const ImageMip& mip = m_mips[std::max(0, level - 1)];
+        const float kx = static_cast<float>(mip.width) / static_cast<float>(width);
+        const float ky = static_cast<float>(mip.height) / static_cast<float>(height);
+        const float hw = fw * kx * 0.5f;
+        const float hh = fh * ky * 0.5f;
+        const float mx = x * kx;
+        const float my = y * ky;
+        const float x0 = mx - hw;
+        const float x1 = mx + hw;
+        const float y0 = my - hh;
+        const float y1 = my + hh;
+        double r = 0.0, g = 0.0, b = 0.0, a = 0.0, total = 0.0;
+        const int ix0 = static_cast<int>(std::floor(x0));
+        const int ix1 = static_cast<int>(std::ceil(x1));
+        const int iy0 = static_cast<int>(std::floor(y0));
+        const int iy1 = static_cast<int>(std::ceil(y1));
+        for (int py = iy0; py < iy1; ++py) {
+            const float oy = std::min(static_cast<float>(py) + 1.0f, y1) - std::max(static_cast<float>(py), y0);
+            if (oy <= 0.0f) continue;
+            for (int px = ix0; px < ix1; ++px) {
+                const float ox = std::min(static_cast<float>(px) + 1.0f, x1) - std::max(static_cast<float>(px), x0);
+                if (ox <= 0.0f) continue;
+                const Color c = tile_color(repetition, mip.width, mip.height, mip.pixels, px, py);
+                const double weight = static_cast<double>(ox) * static_cast<double>(oy);
+                r += static_cast<double>(c.r) * weight;
+                g += static_cast<double>(c.g) * weight;
+                b += static_cast<double>(c.b) * weight;
+                a += static_cast<double>(c.a) * weight;
+                total += weight;
+            }
+        }
+        if (total <= 0.0) return tile_color(repetition, mip.width, mip.height, mip.pixels,
+                                            static_cast<int>(std::floor(mx)), static_cast<int>(std::floor(my)));
+        auto channel = [](double v) {
+            return static_cast<unsigned char>(std::clamp(std::lround(v), 0L, 255L));
+        };
+        return Color(channel(r / total), channel(g / total), channel(b / total), channel(a / total));
+    }
     const float hw = std::min(fw, 64.0f) * 0.5f;
     const float hh = std::min(fh, 64.0f) * 0.5f;
     const float x0 = x - hw;
@@ -2275,34 +2414,7 @@ Color CanvasPattern::sample_bicubic(float x, float y) const {
 }
 
 Color CanvasPattern::sample_at(int px, int py) const {
-    if (width <= 0 || height <= 0 ||
-        pixels.size() < static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {
-        return Color(0, 0, 0, 0);
-    }
-    // "repeat" tiles in both directions, "repeat-x" only across, and
-    // "repeat-y" only down; the axis that does not repeat takes the nearest
-    // edge of the tile, which is what the specification's figures show. A
-    // negative coordinate must wrap rather than clamp, or the tile would
-    // start at the origin instead of continuing backwards through it.
-    auto wrap = [](int v, int n) {
-        if (v >= 0) return v % n;
-        return ((v % n) + n) % n;
-    };
-    auto clamp = [](int v, int n) {
-        if (v < 0) return 0;
-        if (v >= n) return n - 1;
-        return v;
-    };
-    // Which axis repeats. `no-repeat` repeats **neither**, so it clamps on
-    // both — "not repeat-y" was written here first and made it wrap on both,
-    // which no assertion could see until the pattern could paint at all.
-    const bool rx = (repetition == "repeat" || repetition == "repeat-x");
-    const bool ry = (repetition == "repeat" || repetition == "repeat-y");
-    const int tx = rx ? wrap(px, width) : clamp(px, width);
-    const int ty = ry ? wrap(py, height) : clamp(py, height);
-    const std::uint32_t argb = pixels[static_cast<std::size_t>(ty) * static_cast<std::size_t>(width) +
-                                     static_cast<std::size_t>(tx)];
-    return Color::from_argb(argb);
+    return tile_color(repetition, width, height, pixels, px, py);
 }
 
 std::shared_ptr<CanvasPattern> CanvasRenderingContext2D::create_pattern(
@@ -3598,6 +3710,90 @@ static Color sample_image_bilinear(const ImageData& img, float x, float y, bool 
 /// instead of aliasing into a few of its cells, which is what bilinear does
 /// there. At a scale of 1 the rectangle is one pixel and the sample is that
 /// pixel, so a 1:1 draw is exact.
+/// The halved levels of a bitmap, first half first, built down to the level
+/// whose footprint is inside the bound — or to 1x1, where the walk has one
+/// texel to read and the footprint's mean is that texel.
+static std::vector<ImageMip> build_image_mips(int width, int height,
+                                              const std::vector<uint32_t>& pixels,
+                                              float fx, float fy) {
+    std::vector<ImageMip> mips;
+    int w = width;
+    int h = height;
+    std::vector<uint32_t> cur = pixels;
+    while ((fx > 64.0f || fy > 64.0f) && (w > 1 || h > 1)) {
+        ImageMip next;
+        next.width = std::max(1, (w + 1) / 2);
+        next.height = std::max(1, (h + 1) / 2);
+        next.pixels.assign(static_cast<size_t>(next.width) * static_cast<size_t>(next.height), 0);
+        for (int y = 0; y < next.height; ++y) {
+            for (int x = 0; x < next.width; ++x) {
+                const int x0 = 2 * x;
+                const int x1 = std::min(2 * x + 2, w);
+                const int y0 = 2 * y;
+                const int y1 = std::min(2 * y + 2, h);
+                double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
+                int n = 0;
+                for (int sy = y0; sy < y1; ++sy) {
+                    for (int sx = x0; sx < x1; ++sx) {
+                        const Color c = Color::from_argb(cur[static_cast<size_t>(sy) * w + sx]);
+                        r += c.r;
+                        g += c.g;
+                        b += c.b;
+                        a += c.a;
+                        ++n;
+                    }
+                }
+                auto channel = [n](double v) {
+                    return static_cast<uint8_t>(std::clamp(std::lround(v / n), 0L, 255L));
+                };
+                const Color c(channel(r), channel(g), channel(b), channel(a));
+                next.pixels[static_cast<size_t>(y) * next.width + x] = c.to_argb();
+            }
+        }
+        w = next.width;
+        h = next.height;
+        fx *= 0.5f;
+        fy *= 0.5f;
+        mips.push_back(std::move(next));
+        cur = mips.back().pixels;
+    }
+    return mips;
+}
+
+/// The box walk over one mip level — `sample_image_box`'s area mean with the
+/// level's own pixels, which the caller's coordinates are already scaled to.
+static Color sample_mip_box(const ImageMip& mip, float cx, float cy, float scalex, float scaley) {
+    const float x0 = cx - scalex * 0.5f;
+    const float x1 = cx + scalex * 0.5f;
+    const float y0 = cy - scaley * 0.5f;
+    const float y1 = cy + scaley * 0.5f;
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0, total = 0.0;
+    const int ix0 = static_cast<int>(std::floor(x0));
+    const int ix1 = static_cast<int>(std::ceil(x1));
+    const int iy0 = static_cast<int>(std::floor(y0));
+    const int iy1 = static_cast<int>(std::ceil(y1));
+    for (int py = iy0; py < iy1; ++py) {
+        const float oy = std::min(static_cast<float>(py) + 1.0f, y1) - std::max(static_cast<float>(py), y0);
+        if (oy <= 0.0f) continue;
+        for (int px = ix0; px < ix1; ++px) {
+            const float ox = std::min(static_cast<float>(px) + 1.0f, x1) - std::max(static_cast<float>(px), x0);
+            if (ox <= 0.0f) continue;
+            const Color c = mip.at(px, py);
+            const double weight = static_cast<double>(ox) * static_cast<double>(oy);
+            r += static_cast<double>(c.r) * weight;
+            g += static_cast<double>(c.g) * weight;
+            b += static_cast<double>(c.b) * weight;
+            a += static_cast<double>(c.a) * weight;
+            total += weight;
+        }
+    }
+    if (total <= 0.0) return mip.at(static_cast<int>(std::floor(cx)), static_cast<int>(std::floor(cy)));
+    auto channel = [](double v) {
+        return static_cast<unsigned char>(std::clamp(std::lround(v), 0L, 255L));
+    };
+    return Color(channel(r / total), channel(g / total), channel(b / total), channel(a / total));
+}
+
 static Color sample_image_box(const ImageData& img, float cx, float cy, float scalex, float scaley) {
     const int w = img.width;
     const int h = img.height;
@@ -3702,6 +3898,14 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
         const bool downscaling = sx_scale > 1.0f || sy_scale > 1.0f;
         const bool use_box = image_smoothing_enabled && image_smoothing_quality != "low" && downscaling;
         const bool use_bicubic = image_smoothing_enabled && image_smoothing_quality == "high" && !downscaling;
+        // A footprint wider than the walk's 64-pixel bound takes a mip level
+        // (Phase 885): the whole footprint is still averaged, at the cost of
+        // the level's build. Footprints inside the bound keep the walk over
+        // the source bit for bit (Phase 701's recorded answers).
+        std::vector<ImageMip> draw_mips;
+        if (use_box && (sx_scale > 64.0f || sy_scale > 64.0f)) {
+            draw_mips = build_image_mips(img->width, img->height, img->pixels, sx_scale, sy_scale);
+        }
         // Phase 693: destination pixels that miss the canvas are still capture
         // sources — with an offset, even the part of the image drawn a hundred
         // thousand pixels away casts its shadow back inside, and a filter
@@ -3733,7 +3937,13 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                         const long long sx = px - base_xll;
                         const float ix = (static_cast<float>(sx) + 0.5f) * sx_scale;
                         Color c;
-                        if (use_box) c = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                        if (!draw_mips.empty()) {
+                            const ImageMip& mip = draw_mips.back();
+                            const float kx = static_cast<float>(mip.width) / static_cast<float>(img->width);
+                            const float ky = static_cast<float>(mip.height) / static_cast<float>(img->height);
+                            c = sample_mip_box(mip, ix * kx, iy * ky, sx_scale * kx, sy_scale * ky);
+                        }
+                        else if (use_box) c = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
                         else if (use_bicubic) c = sample_image_bicubic(*img, ix, iy);
                         else c = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
                         set_pixel_safe(px, py, c);
@@ -3780,10 +3990,19 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
     const bool bounded_footprint = std::isfinite(sx_scale) && std::isfinite(sy_scale) &&
                                    sx_scale <= 64.0f && sy_scale <= 64.0f;
     const bool downscaling = sx_scale > 1.0f || sy_scale > 1.0f;
-    const bool use_box = bounded_footprint && image_smoothing_enabled &&
-                         image_smoothing_quality != "low" && downscaling;
+    const bool box_wanted = image_smoothing_enabled &&
+                            image_smoothing_quality != "low" && downscaling;
+    const bool use_box = bounded_footprint && box_wanted;
+    // A footprint wider than the bound was the bilinear path — aliased,
+    // whatever the quality said. It takes a mip level now (Phase 885), the
+    // same level chain the axis-aligned branch and the pattern sampler use.
+    const bool use_mip_box = box_wanted && !bounded_footprint;
     const bool use_bicubic = bounded_footprint && image_smoothing_enabled &&
                              image_smoothing_quality == "high" && !downscaling;
+    std::vector<ImageMip> draw_mips;
+    if (use_mip_box) {
+        draw_mips = build_image_mips(img->width, img->height, img->pixels, sx_scale, sy_scale);
+    }
     // Same Phase 693 extension as the identity branch: the destination's own
     // extent, walked over the canvas — and, during a capture, every source
     // band — as merged bounded intervals, so a transformed draw of enormous
@@ -3812,7 +4031,13 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                     const float ix = u * static_cast<float>(img->width);
                     const float iy = v * static_cast<float>(img->height);
                     Color color;
-                    if (use_box) color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                    if (!draw_mips.empty()) {
+                        const ImageMip& mip = draw_mips.back();
+                        const float kx = static_cast<float>(mip.width) / static_cast<float>(img->width);
+                        const float ky = static_cast<float>(mip.height) / static_cast<float>(img->height);
+                        color = sample_mip_box(mip, ix * kx, iy * ky, sx_scale * kx, sy_scale * ky);
+                    }
+                    else if (use_box) color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
                     else if (use_bicubic) color = sample_image_bicubic(*img, ix, iy);
                     else color = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
                     set_pixel_safe(px, py, color);

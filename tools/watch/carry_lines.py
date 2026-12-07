@@ -125,8 +125,97 @@ def self_test() -> int:
         failed += 1
     except Refused:
         pass
-    print(f"carry_lines --self-test: {len(cases) + 1} case(s), {failed} failure(s)")
+    in_git = in_a_repository(base, ours, theirs)
+    for what, got, want in in_git:
+        if got != want:
+            print(f"  FAIL  {what}: {got!r}, not {want!r}")
+            failed += 1
+    print(f"carry_lines --self-test: {len(cases) + 1 + len(in_git)} case(s), {failed} failure(s)")
     return 1 if failed else 0
+
+
+def in_a_repository(base: list[str], ours: list[str], theirs: list[str]) -> list[tuple]:
+    """The same three texts as a real conflict in a real repository: what
+    git leaves in the index is what `stage` reads, and the file is written
+    as this script is run from a command line. Until 7 December 2026 only
+    `merge_lines` had cases, and the one run against an index was by hand
+    (#838's head of 6 December, in the sandbox)."""
+    import atexit
+    import os
+    import shutil
+    import tempfile
+
+    script = os.path.abspath(__file__)
+    quiet = {"capture_output": True, "text": True}
+
+    def world(their_readme: list[str], code: bool = False):
+        root = tempfile.mkdtemp(prefix="carry_lines.")
+        atexit.register(shutil.rmtree, root, ignore_errors=True)
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+
+        def git(*args: str):
+            return subprocess.run(["git", "-C", root, *args], env=env, **quiet)
+
+        def write(name: str, lines: list[str]):
+            os.makedirs(os.path.dirname(os.path.join(root, name)) or root, exist_ok=True)
+            with open(os.path.join(root, name), "w") as file:
+                file.write("\n".join(lines) + "\n")
+
+        git("init", "-q", "-b", "main")
+        write("README.md", base)
+        write("src/a.cpp", base)
+        git("add", "-A"); git("commit", "-q", "-m", "base")
+        git("checkout", "-q", "-b", "pr")
+        write("README.md", their_readme)
+        if code:
+            write("src/a.cpp", theirs)
+        git("add", "-A"); git("commit", "-q", "-m", "the pull request")
+        git("checkout", "-q", "main")
+        write("README.md", ours)
+        if code:
+            write("src/a.cpp", ours)
+        git("add", "-A"); git("commit", "-q", "-m", "main moved")
+        merged = git("merge", "--no-ff", "--no-commit", "pr")
+        return root, merged.returncode, git
+
+    def run(root: str, *names: str):
+        done = subprocess.run([sys.executable, "-B", script, *names], cwd=root, **quiet)
+        return done.returncode, (done.stdout + done.stderr).strip()
+
+    def read(root: str, name: str) -> str:
+        with open(os.path.join(root, name)) as file:
+            return file.read()
+
+    out = []
+    root, rc, git = world(theirs)
+    out.append(("in a repository: neighbouring lines are a conflict to git", rc != 0 and "<<<<<<<" in read(root, "README.md"), True))
+    code, said = run(root, "README.md")
+    out.append(("...and are carried: status 0, and what was done is said",
+                (code, said), (0, "README.md: 2 line(s) taken from the pull request, 2 kept as they are here; "
+                                  "no line was changed by both to different texts")))
+    out.append(("...the file has each line from the side that changed it, and its last newline",
+                read(root, "README.md"), "a\nrow one 67\nrow two 28\nrow three 482\nrow four 908\nz\n"))
+    git("add", "README.md")
+    out.append(("...and git commits the merge", git("commit", "-q", "-m", "carried").returncode, 0))
+
+    root, rc, git = world(theirs[:2] + ["row two 66"] + theirs[3:])
+    before = read(root, "README.md")
+    code, said = run(root, "README.md")
+    out.append(("a line both changed, in a repository: status 1, the reason, and the file as git left it",
+                (code, said.startswith("carry_lines: refused, nothing written: line 3 was changed by both sides"), read(root, "README.md") == before),
+                (1, True, True)))
+
+    root, rc, git = world(theirs, code=True)
+    before = read(root, "README.md")
+    code, said = run(root, "README.md", "src/a.cpp")
+    out.append(("a document and a file of code together: refused, and the document is not written either",
+                (code, "src/a.cpp is not one of README.md, ROADMAP.md" in said, read(root, "README.md") == before), (1, True, True)))
+
+    root, rc, git = world(theirs)
+    run(root, "README.md"); git("add", "README.md"); git("commit", "-q", "-m", "carried")
+    code, said = run(root, "README.md")
+    out.append(("a file that is not in conflict: refused", (code, "is not in conflict here" in said), (1, True)))
+    return out
 
 
 def main(argv: list[str]) -> int:

@@ -597,6 +597,17 @@ public:
     /// Runs a script and lets exceptions propagate to the caller as JsThrow.
     JsValue run(std::string_view source);
 
+    /// Parses and instantiates a transformed ES module body that uses top-level
+    /// `await` (ECMA-262 §16.2.1.6.4–5). Hoists `var` and `function` bindings,
+    /// creates lexical TDZ slots, installs live getter accessors on
+    /// `exports_obj`, and returns a zero-argument callable whose invocation runs
+    /// the body synchronously up to its first `await` and returns a Promise.
+    JsValue instantiate_async_module(
+        const std::string& body_source,
+        const JsValue& imports_obj,
+        const JsValue& exports_obj,
+        const std::vector<std::pair<std::string, std::string>>& export_bindings);
+
     using ScriptOrModuleRecord = JsValue::ScriptOrModuleRecord;
     /// The import attributes of a dynamic `import()` call (namespace-scope
     /// `litebird::ImportAttributes`, declared in JsOps.hpp).

@@ -235,6 +235,30 @@ ScriptExtensions, bidi or matching change is intended. See
 [phase](../phases/863-nko-script-identity.md) and
 [finding](../findings/863-nko-block-holes-selected-nko-features.md).
 
+**Phase 871 (finding 871)** repairs complete Unicode 17
+Syriac identity: **88** scalars including **11** previously omitted supplement
+letters, excluding three unassigned block holes **U+070E/U+074B/U+074C**.
+Independent Node/fontTools inventories and **162** HarfBuzz contracts include
+visual RTL native shaping and separate Python/Rust paragraph-bidi witnesses
+for real CLI ink. CLI **142/162 → 162/162** and **5916 native checks** pass
+on `e757884b`, plus **5916 canonical ASan/UBSan checks**, no report. Full
+**854-suite** gates, strict **119-page** pixels, all **21** earlier font CLI
+controls, fuzzing and isolated costs pass. No general joining, ScriptExtensions, bidi or matching
+change is intended. See [phase](../phases/871-syriac-script-identity.md) and
+[finding](../findings/871-syriac-supplement-and-block-holes-misitemized.md).
+
+**Phase 890 (finding 890)** repairs exact Unicode 17 Hebrew
+identity: **134** scalars and **29** unassigned block false positives.
+Independent Node/fontTools inventories and **360** HarfBuzz contracts include
+visual RTL native shaping and separate Python/Rust paragraph-bidi witnesses
+for real CLI ink. CLI **273/360 → 360/360** and **13044 native checks** pass
+on `7870ba8f4`, plus **13044 canonical ASan/UBSan checks**, no report. Full
+**858-suite** gates, strict **119-page** pixels, all **22** earlier font CLI
+controls, fuzzing and isolated costs pass. No general Hebrew shaping/reordering, ScriptExtensions,
+bidi or matching change is intended. See
+[phase](../phases/890-hebrew-script-identity.md) and
+[finding](../findings/890-hebrew-block-holes-selected-hebrew-features.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

@@ -13,10 +13,19 @@ the six causes behind the 1,119 that disagree. Nothing is fixed yet.
 red; }` here, keeping the character the page wrote. The selector's `selectorText` differs the same way,
 which is what a script that compares or re-inserts a rule's text sees: 14 answers.
 
-**Still open:** The attribute selector's serialiser: the quotes, and the cases around them — an identifier value
-(`[data-x=one]` reads back `[data-x="one"]` in both references, since CSSOM quotes an attribute value
-either way), an escape inside the value, and a namespace prefix. The corpus holds the single-quoted
-value; the rest want measuring before they are claimed.
+Phase 891 serializes recognized attribute values as double-quoted CSS strings
+in `selectorText` and `cssText`, without changing matching. It measured that
+Chromium quotes unquoted identifier values but jsdom 31 retains them, correcting
+the earlier conjecture that both quoted them. Twelve rule-list answers healed;
+the other two of the 14 were group-rule formatting. See
+[phase 891](docs/phases/891-attribute-value-serialization.md).
+
+**Still open:** General selector canonicalization, including attribute name
+case and spacing, empty namespace prefix normalization, comments within an
+attribute selector, CSS newline preprocessing, and namespace resolution.
+The value pass is deliberately not a complete selector serializer. The
+references disagree on unquoted values and on the tested `s` flag; investigate
+these separately before changing the chosen Chromium/CSSOM behavior.
 
 ## Files
 

@@ -2448,6 +2448,13 @@ static bool is_percentage_value(std::string_view val) {
     return false;
 }
 
+/// The share a box length of a property that cannot be negative keeps: a
+/// negative percentage is not a share, so the declaration answers as if that
+/// part were not written, as a negative length of the same property does.
+static float non_negative_share(float share) {
+    return share >= 0.0f ? share : kNoPercent;
+}
+
 /// The properties whose percentage is a share of the containing block -- which
 /// CSS 2.1 §10.3.7 and following name and the cascade is not told what is. A
 /// `calc()` in one of them keeps its percentage rather than being made a share
@@ -2527,9 +2534,9 @@ EdgeSizes StyleResolver::parse_box_edges(std::string_view val, EdgeSizes* percen
         while (raw_ss >> token) {
             float number = 0.0f;
             try { number = std::stof(token); } catch (...) { number = 0.0f; }
-            raw.push_back(is_percentage_value(token) ? number : -1.0f);
+            raw.push_back(is_percentage_value(token) ? number : kNoPercent);
         }
-        const auto edges = to_edges(raw, is_pct, -1.0f);
+        const auto edges = to_edges(raw, is_pct, kNoPercent);
         *percent_out = EdgeSizes(edges[0], edges[1], edges[2], edges[3]);
     }
 
@@ -4673,11 +4680,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             const bool pct = is_percentage_value(val);
             const float length = parse_length(val, -1.0f);
             if (pct) {
-                *percent = length;
+                *percent = non_negative_share(length);
                 *pixels = -1.0f;
             } else {
                 *pixels = length;
-                *percent = -1.0f;
+                *percent = kNoPercent;
             }
         }
         // `width: fit-content` is a width the cascade cannot compute on its own;
@@ -4757,10 +4764,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *pixels = 0.0f;
         } else {
             *pixels = parse_length(val, 0.0f);
-            *percent = -1.0f;
+            *percent = kNoPercent;
         }
     } else if (prop == "padding") {
         style.padding = parse_box_edges(val, &style.padding_percent);
+        style.padding_percent = EdgeSizes(non_negative_share(style.padding_percent.top),
+                                          non_negative_share(style.padding_percent.right),
+                                          non_negative_share(style.padding_percent.bottom),
+                                          non_negative_share(style.padding_percent.left));
     } else if (prop == "padding-top" || prop == "padding-right" ||
                prop == "padding-bottom" || prop == "padding-left") {
         float* pixels = nullptr;
@@ -4776,11 +4787,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *pixels = 0.0f;
             *calc_static = deferred_pixels;
         } else if (is_percentage_value(val)) {
-            *percent = parse_length(val, 0.0f);   // resolved by layout
+            *percent = non_negative_share(parse_length(val, 0.0f));   // resolved by layout
             *pixels = 0.0f;
         } else {
             *pixels = parse_length(val, 0.0f);
-            *percent = -1.0f;
+            *percent = kNoPercent;
         }
     } else if (prop == "border-radius") {
         if (is_percentage_value(val)) {
@@ -6045,38 +6056,151 @@ float StyleResolver::fast_width_px(const Element& el) const {
     return -1;
 }
 
-float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>& element) const {
+std::vector<std::string> StyleResolver::fast_container_names(const Element& el) const {
+    // The names of a query container, read the way `fast_container_type`
+    // reads its type: the element's own `container-name` or `container`
+    // shorthand first, then the author sheets, last match wins.
+    const auto names_of = [](std::string_view value, bool shorthand) {
+        std::vector<std::string> names;
+        if (shorthand) {
+            // `container: <name> / <type>`; without the slash it is a type alone.
+            const size_t slash = value.find('/');
+            if (slash == std::string_view::npos) return names;
+            value = value.substr(0, slash);
+        }
+        for (size_t i = 0; i < value.size();) {
+            while (i < value.size() && (css_is_space(value[i]) || value[i] == ',')) ++i;
+            const size_t start = i;
+            while (i < value.size() && !css_is_space(value[i]) && value[i] != ',') ++i;
+            if (i == start) break;
+            std::string name(value.substr(start, i - start));
+            std::string lower = name;
+            for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (lower != "none") names.push_back(std::move(name));
+        }
+        return names;
+    };
+    std::string inline_val;
+    if (get_inline_property(el, "container-name", inline_val)) return names_of(inline_val, false);
+    if (get_inline_property(el, "container", inline_val)) return names_of(inline_val, true);
+    std::vector<std::string> result;
+    for (const auto& sheet : m_author_sheets) {
+        for (const auto& rule : sheet.rules) {
+            if (!rule.container_queries.empty()) continue;
+            if (!rule.media_queries.empty()) {
+                bool media_ok = true;
+                for (const auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height)) { media_ok = false; break; }
+                if (!media_ok) continue;
+            }
+            bool has_name_decl = false;
+            for (const auto& d : rule.declarations) {
+                if (d.property == "container-name" || d.property == "container") { has_name_decl = true; break; }
+            }
+            if (!has_name_decl) continue;
+            // The same approximation `fast_container_type` makes: a selector
+            // that names the element's id is taken to match it.
+            for (const auto& sel : rule.selectors) {
+                for (const auto& part : sel.parts) {
+                    if (!part.id.empty() && part.id == el.get_attribute("id")) {
+                        for (const auto& d : rule.declarations) {
+                            if (d.property == "container-name") result = names_of(d.value, false);
+                            else if (d.property == "container") result = names_of(d.value, true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return result;
+}
+
+float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>& element, const std::string& name) const {
     if (!element) return -1.0f;
-    auto it = m_container_inline_cache.find(element.get());
-    if (it != m_container_inline_cache.end()) return it->second;
+    const Element* key = element.get();
+    std::unordered_map<std::string, float>* named = nullptr;
+    if (name.empty()) {
+        auto it = m_container_inline_cache.find(key);
+        if (it != m_container_inline_cache.end()) return it->second;
+    } else {
+        named = &m_named_container_inline_cache[key];
+        auto it = named->find(name);
+        if (it != named->end()) return it->second;
+    }
     auto parent = element->parent();
     while (parent) {
         if (parent->is_element()) {
             auto* raw = static_cast<Element*>(parent.get());
             ContainerType ct = fast_container_type(*raw);
             if (ct == ContainerType::InlineSize || ct == ContainerType::Size) {
-                float w = fast_width_px(*raw);
-                float res = (w >= 0 ? w : -1.0f);
-                m_container_inline_cache[element.get()] = res;
-                return res;
+                // A name filters the query containers to those of that name
+                // (CSS Containment 3 §4.4); an unnamed query takes the nearest.
+                bool named_ok = name.empty();
+                if (!named_ok) {
+                    for (const auto& candidate : fast_container_names(*raw)) {
+                        if (candidate == name) { named_ok = true; break; }
+                    }
+                }
+                if (named_ok) {
+                    float w = fast_width_px(*raw);
+                    float res = (w >= 0 ? w : -1.0f);
+                    if (named) (*named)[name] = res;
+                    else m_container_inline_cache[key] = res;
+                    return res;
+                }
             }
         }
         parent = parent->parent();
     }
-    m_container_inline_cache[element.get()] = -1.0f;
+    if (named) (*named)[name] = -1.0f;
+    else m_container_inline_cache[key] = -1.0f;
     return -1.0f;
 }
 
-bool StyleResolver::container_queries_match(const std::shared_ptr<Element>& element, const std::vector<MediaQuery>& queries) const {
-    if (queries.empty()) return true;
-    float container_inline = query_container_inline_size(element);
-    if (container_inline < 0.0f) return false;
-    for (const auto& q : queries) {
-        // Empty query (bare container name without condition) matches any container
-        if (q.always_false) return false;
-        bool empty = q.max_width < 0 && q.min_width < 0 && q.max_height < 0 && q.min_height < 0 && q.media_type == "all" && q.orientation == 0 && q.alternatives.empty() && !q.negated;
-        if (empty) continue;
-        if (!q.matches(container_inline, 0.0f)) return false;
+bool StyleResolver::has_named_container_ancestor(const std::shared_ptr<Element>& element, const std::string& name) const {
+    if (!element || name.empty()) return false;
+    auto parent = element->parent();
+    while (parent) {
+        if (parent->is_element()) {
+            auto* raw = static_cast<Element*>(parent.get());
+            for (const auto& candidate : fast_container_names(*raw)) {
+                if (candidate == name) return true;
+            }
+        }
+        parent = parent->parent();
+    }
+    return false;
+}
+
+bool StyleResolver::container_queries_match(const std::shared_ptr<Element>& element, const std::vector<ContainerPrelude>& queries) const {
+    for (const auto& prelude : queries) {
+        if (!prelude.valid) return false;
+        bool any = false;
+        for (const auto& q : prelude.conditions) {
+            // A condition with no query is a name alone: any ancestor that
+            // has the name answers it, whatever its `container-type`. One
+            // with a query asks for a query container that is valid for every
+            // feature in it: the nearest of that name, and none at all when
+            // a feature is one this engine cannot evaluate. Either way what
+            // is unknown is not true, and a `not` or an `or` does not make
+            // it so (CSS Conditional 5 §5.4).
+            if (!q.has_condition) {
+                if (has_named_container_ancestor(element, q.name)) {
+                    any = true;
+                    break;
+                }
+                continue;
+            }
+            if (!container_condition_known(q.condition)) continue;
+            // The nearest query container of that name decides the condition;
+            // no such container makes it unknown.
+            const float container_inline = query_container_inline_size(element, q.name);
+            if (container_inline < 0.0f) continue;
+            if (container_condition_result(q.condition, container_inline) == ContainerResult::True) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) return false;
     }
     return true;
 }

@@ -1,0 +1,42 @@
+<!doctype html><title>an absolutely positioned box with width:auto shrinks to fit</title><style>
+html,body{margin:0;padding:0}
+.rel{position:relative;width:300px;height:40px;margin-bottom:4px}
+.a{position:absolute;padding:5px;border:3px solid #000}
+.blk{width:80px;height:10px}
+.fx{display:flex;gap:0}
+</style>
+<!-- static position, left only, right only: shrink-to-fit around an 80px child -->
+<div id="c1" class="rel"><div id="a1" class="a"><div class="blk"></div></div></div>
+<div id="c2" class="rel"><div id="a2" class="a" style="left:20px"><div class="blk"></div></div></div>
+<div id="c3" class="rel"><div id="a3" class="a" style="right:20px"><div class="blk"></div></div></div>
+<!-- left and right both stated: solve width (234) and lay percentage children out in it (117) -->
+<div id="c4" class="rel"><div id="a4" class="a" style="left:20px;right:30px"><div id="p4" style="width:50%;height:10px"></div></div></div>
+<!-- unbreakable content wider than the room left beside an inset floors at min-content (400) -->
+<div id="c5" class="rel"><div id="a5" class="a" style="left:0"><div class="blk" style="width:400px"></div></div></div>
+<div id="c6" class="rel"><div id="a6" class="a"><div class="blk" style="width:400px"></div></div></div>
+<div id="c7" class="rel"><div id="a7" class="a" style="left:100px"><div class="blk" style="width:400px"></div></div></div>
+<div id="c8" class="rel"><div id="a8" class="a" style="left:250px"><div class="blk" style="width:30px"></div><div class="blk" style="width:40px"></div></div></div>
+<!-- min/max-width and border-box still clamp the shrink-to-fit answer -->
+<div id="c9" class="rel"><div id="a9" class="a" style="max-width:60px"><div class="blk"></div></div></div>
+<div id="c10" class="rel"><div id="a10" class="a" style="min-width:150px"><div class="blk"></div></div></div>
+<div id="c11" class="rel"><div id="a11" class="a" style="box-sizing:border-box;min-width:100px"><div class="blk" style="width:40px"></div></div></div>
+<div id="c12" class="rel"><div id="a12" class="a" style="min-width:50%"><div class="blk"></div></div></div>
+<!-- empty, and an out-of-flow child contributes nothing to its parent's intrinsic width -->
+<div id="c13" class="rel"><div id="a13" class="a"></div></div>
+<div id="c14" class="rel"><div id="a14" class="a"><div id="b14" style="position:absolute;padding:2px"><div class="blk" style="width:55px"></div></div></div></div>
+<!-- margins: stated margins take room; auto margins are 0 unless left, right and width all have values -->
+<div id="c15" class="rel"><div id="a15" class="a" style="left:10px;margin-left:7px;margin-right:9px"><div class="blk"></div></div></div>
+<div id="c16" class="rel"><div id="a16" class="a" style="left:10px;margin-left:auto;margin-right:auto"><div class="blk"></div></div></div>
+<div id="c17" class="rel"><div id="a17" class="a" style="left:10px;width:80px;margin-left:auto"><div class="blk" style="width:20px"></div></div></div>
+<div id="c18" class="rel"><div id="a18" class="a" style="left:10px;right:20px;width:80px;margin-left:auto"><div class="blk" style="width:20px"></div></div></div>
+<div id="c19" class="rel"><div id="a19" class="a" style="left:10px;right:20px;width:80px;margin-right:auto"><div class="blk" style="width:20px"></div></div></div>
+<div id="c20" class="rel"><div id="a20" class="a" style="right:0;margin-left:25px"><div class="blk"></div></div></div>
+<!-- the box's own percentages are of the containing block, not of its shrink-to-fit width -->
+<div id="c21" class="rel"><div id="a21" style="position:absolute;padding:5%;border:3px solid #000"><div class="blk"></div></div></div>
+<div id="c22" class="rel"><div id="a22" class="a" style="width:50%"><div class="blk"></div></div></div>
+<!-- horizontal flex rows: nowrap floors at the sum (100); wrap takes the 184px available and wraps to 20px -->
+<div id="c23" class="rel"><div id="a23" class="a fx" style="left:260px"><div style="width:50px;height:10px;flex:none"></div><div style="width:50px;height:10px;flex:none"></div></div></div>
+<div id="c24" class="rel"><div id="a24" class="a fx" style="left:100px;flex-wrap:wrap"><div style="width:120px;height:10px;flex:none"></div><div style="width:120px;height:10px;flex:none"></div></div></div>
+<!-- Phase 774's text repro, height pinned so only the horizontal shrink-to-fit is asked -->
+<div id="c25" class="rel" style="width:784px"><div id="a25" style="position:absolute;height:20px;left:0">wide content here indeed</div></div>
+<div id="c26" class="rel" style="width:784px"><div id="a26" style="position:absolute;height:20px">wide content here indeed</div></div>

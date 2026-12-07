@@ -72,8 +72,8 @@ pristine main `08cf86841`:
 production `5c838436d`, fixture `b089c33b3`, metadata/provenance head
 `bd6fa10e8`. The exact `make -j2 asan-suite
 SUITE=tests/suites/912-arabic-script-itemization.cpp` ran exclusively after
-the production/fixture pushes. Broad gates, earlier CLI controls and costs
-are pending; the pull request remains draft/WIP. No speedup or
+the production/fixture pushes. Broad gates pass below; earlier CLI controls
+and costs are pending; the pull request remains draft/WIP. No speedup or
 memory-saving claim. General Arabic repertoire/ScriptExtensions,
 joining/reordering, larger cluster matching, bidi/browser parity and font
 discovery/loading/cache resource policies remain open.
@@ -86,3 +86,33 @@ fixture scalars. Source revision:
 `unicodetools/data/ucd/17.0.0/extracted/DerivedBidiClass.txt`. Original header
 and Unicode License V3 are retained (`912-Unicode-LICENSE.txt`). Thus the
 AL default is checked from upstream data, not assumed from engine behavior.
+
+## Broad regression gates
+
+Measured on production `5c838436d`, fixture `b089c33b3`, provenance/
+documentation head `91c5613eb`, against preserved pristine main `08cf86841`:
+
+- All **871 engine suites + 114 cross-origin checks** pass, including every
+  earlier script-identity suite and matching/resource-bound controls.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 + 261 canonical forms / 2585 documents**; WPT **9570/9824**,
+  **254** listed failures, **zero unlisted**. No expectation/floor change.
+- parse5 **6000** generated pages: **zero corrected differences**. XML
+  differential **4000 documents**, **3958** agree with both references,
+  **zero DIFFER**, 13 reference disagreements, 29 invalid versions refused;
+  **3000** unchanged round trips.
+- Render **77/78 + 1 recorded failure**, body-origin **41/41**, Canvas PNG
+  **45016/45016**. Strict pristine/current RGBA comparisons: **78 + 41 = 119
+  pages**, **zero changed pixels**, tolerance zero.
+- Complete isolated `make -j1 fuzz` passes: **400** parser mutations,
+  **400** pipeline runs, XML **600 mutations / 3074-document pool**,
+  **2400** media cases, **5009** color cases, Brotli **53 valid / 49 cap /
+  6 invalid / 2000 mutations**, network **57 curated + 150 mutations**,
+  all **4/4** planted faults caught. **Zero findings.**
+
+Commands: `make -j2 test`; `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-912 AFTER=build/litebird`;
+repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+Python lxml is installed in excluded `build/912-python-deps`; no runtime
+package or generated build artifact is committed.

@@ -36,7 +36,10 @@ def visual_indices(text, negatives):
         else:assert cp in negatives and kind=='AL' and 0x10ec0<=cp<=0x10eff
         assert kind in ('AL','NSM','L','ON','R','AN') and not ucd.mirrored(row['ch'])
         row['source_index']=i;row['type']=row['orig']=kind
-        representatives.append(chr({'AL':0x627,'NSM':0x301,'L':0x41,'ON':0x2600,'R':0x5d0,'AN':0x660}[kind]+i))
+        representative=chr({'AL':0x627,'NSM':0x301,'L':0x41,'ON':0x2600,'R':0x5d0,'AN':0x660}[kind]+i)
+        assert ucd.bidirectional(representative)==kind and not ucd.mirrored(representative)
+        representatives.append(representative)
+    assert len(set(representatives))==len(text)
     for name in ['explicit_embed_and_overrides','resolve_weak_types',
                  'resolve_neutral_types','resolve_implicit_levels',
                  'reorder_resolved_levels','apply_mirroring']:

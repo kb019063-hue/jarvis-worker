@@ -696,7 +696,7 @@ was when the last watch ended.
 | | | | |
 | **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
-| **An `Attr` may be a range's boundary, and this engine refuses it** ([task](docs/tasks/859-an-attr-may-be-a-range-boundary.md)) | | | |
+| ~~**An `Attr` may be a range's boundary, and this engine refuses it**~~ **Done in Phase 877** ([phase](docs/phases/877-attr-boundary-points-in-range.md), [finding](docs/findings/877-attr-boundary-points-in-range.md)) ([task](docs/tasks/859-an-attr-may-be-a-range-boundary.md)) | | | |
 | | | | |
 | **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |

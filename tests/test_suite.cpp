@@ -11374,13 +11374,12 @@ TEST(computed_style_answers_for_every_property) {
     assert(cs("k", "column-rule-width") == "7px" && cs("l", "column-rule-width") == "7px");
     assert(cs("m", "column-rule-width") == "1px");
 
-    // Shorthands are given whole, the way browsers write them (jsdom leaves
-    // the `none` and the `solid` out, and has `currentcolor none` for a
-    // box-shadow nobody declared).
+    // Shorthands are given whole. The decoration omits its initial parts
+    // (Phase 838); jsdom has `currentcolor none` for an undeclared box-shadow.
     assert(cs("a", "border-top") == "1px solid rgb(0, 0, 0)");
     assert(cs("a", "border") == "1px solid rgb(0, 0, 0)" && cs("b", "border") == "0px none rgb(0, 0, 0)");
     assert(cs("a", "outline") == "rgb(0, 128, 0) dotted 2px");
-    assert(cs("b", "text-decoration") == "none solid rgb(0, 0, 0)" && cs("b", "box-shadow") == "none");
+    assert(cs("b", "text-decoration") == "none" && cs("b", "box-shadow") == "none");
     assert(cs("b", "list-style") == "outside none disc" && cs("b", "flex-flow") == "row nowrap");
     assert(cs("a", "word-spacing") == "10px" && cs("b", "word-spacing") == "0px");
     assert(cs("b", "border-spacing") == "2px 2px" && cs("a", "border-spacing") == "0px 0px");

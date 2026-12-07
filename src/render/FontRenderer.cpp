@@ -1159,7 +1159,9 @@ uint32_t classify_codepoint_script(uint32_t cp) {
     // Exact Unicode 17 Script=Thaana; U+07B2..07BF are unassigned,
     // not strong Thaana. Keep those values contextual.
     if (cp >= 0x0780u && cp <= 0x07B1u) return kTagThaa;
-    if (cp >= 0x07C0u && cp <= 0x07FFu) return kTagNko;
+    // Exact Unicode 17 Script=Nko; U+07FB/07FC are unassigned,
+    // not strong N’Ko. Keep those values contextual.
+    if ((cp >= 0x07C0u && cp <= 0x07FAu) || (cp >= 0x07FDu && cp <= 0x07FFu)) return kTagNko;
     // Unicode 17 Script=Cyrillic includes phonetic letters, Extended-C/D,
     // and FE2E/FE2F half marks (not Inherited like FE20..FE2D above).
     if ((cp >= 0x0400u && cp <= 0x052Fu) || (cp >= 0x1C80u && cp <= 0x1C8Au) ||

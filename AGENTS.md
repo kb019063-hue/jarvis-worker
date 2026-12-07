@@ -717,7 +717,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`display`'s inline-`*` keywords read `block`**~~ **Done in Phase 848** ([phase](docs/phases/848-a-computed-display-is-the-pair.md), [finding](docs/findings/848-the-display-that-was-never-stored.md)) ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
 | | | | |
-| **`text-decoration` expands too far** ([task](docs/tasks/806-text-decoration-expands-too-far.md)) | | | |
+| ~~**`text-decoration` expands too far**~~ since Phase 838 ([phase](docs/phases/838-text-decoration-computed-serialization.md)) ([task](docs/tasks/806-text-decoration-expands-too-far.md)) | | | |
 | | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
@@ -867,4 +867,4 @@ was when the last watch ended.
 | | | | |
 | ~~**A malformed iterator in a transfer list is refused, where Node reads no list**~~ **Done in Phase 851** ([phase](docs/phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md), [finding](docs/findings/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)) ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
 | | | | |
-| **`Reflect` has an own `Symbol.toStringTag` of `Reflect`** ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)) | | | |
+| ~~**`Reflect` has an own `Symbol.toStringTag` of `Reflect`**~~ **Done in Phase 855** ([phase](docs/phases/855-a-namespace-names-itself.md), [finding](docs/findings/855-three-namespaces-and-the-third-one-unnamed.md)) ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)); the row was left open, #869 measured it done on `main` and struck it through | | | |

@@ -3966,19 +3966,30 @@ void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& p
         style.custom_properties[prop] = raw_val;
         return;
     }
+    // `-webkit-background-clip` is the name pages write for `background-clip`
+    // (CSS Backgrounds 4; the Compatibility Standard lists it as an alias), and
+    // every browser reads it as one property with the plain name. Read here,
+    // before the shorthands and the cascade's order decide anything, so that a
+    // prefixed and a plain declaration of the same element compete in one
+    // property rather than the prefixed one being dropped as unknown -- which
+    // is what left `-webkit-background-clip: text` filling the whole box while
+    // the `color: transparent` beside it made the headline unreadable.
+    static const std::string kPrefixedBackgroundClip = "-webkit-background-clip";
+    static const std::string kBackgroundClip = "background-clip";
+    const std::string& name = prop == kPrefixedBackgroundClip ? kBackgroundClip : prop;
     std::string resolved_val = raw_val;
     if (resolved_val.find("var(") != std::string::npos) {
         resolved_val = resolve_var_functions(resolved_val, style.custom_properties);
     }
     // CSS custom properties are not shorthands.
     std::vector<std::pair<std::string, std::string>> longhands;
-    if (expand_shorthand(prop, resolved_val, longhands)) {
+    if (expand_shorthand(name, resolved_val, longhands)) {
         for (const auto& [longhand, longhand_value] : longhands) {
             apply_longhand(style, longhand, longhand_value);
         }
         return;
     }
-    apply_longhand(style, prop, resolved_val);
+    apply_longhand(style, name, resolved_val);
 }
 
 bool StyleResolver::parse_underline_offset(std::string_view val, UnderlineOffset& kind, float& value) const {

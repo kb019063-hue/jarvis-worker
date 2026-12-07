@@ -3685,16 +3685,14 @@ const char* default_display(const Element& element) {
     return found == s_table.end() ? "inline" : found->second;
 }
 
-// What the user-agent sheet says about an element, for the properties `revert`
-// has to answer with it. It mirrors `StyleResolver::default_user_agent_stylesheet`
-// -- the layout engine's sheet is the authority, and this table is the same
-// declarations written in the shape the read-back cascade can ask about one
-// element at a time (finding 893).
+// The user-agent layer's answer for a property this reader's own sheet does
+// not spell out. The sheet itself (`kElementDefaults`) is cascaded into
+// `Block::user_agent`, and that is what `revert` reads; this is the fallback
+// for the answers no rule carries -- `display` above all, which is
+// `default_display` and has never been in the sheet.
 //
 // Phase 817 answered `revert` with `display` alone here and the initial value
-// for everything else, so an `h1` under `.r { all: revert }` read 16px/400 and
-// kept 400 where the sheet says 28px/700. A fix that answers one property is
-// how this was missed the first time.
+// for everything else, so an `h1` under `.r { all: revert }` read 16px/400.
 std::string user_agent_value(const Element& element, const std::string& name) {
     // Only what the sheet actually says about this element. The element
     // defaults are cascaded first (see `Block::user_agent`), so this is the
@@ -4821,11 +4819,11 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         const RawDeclaration& declaration = *entry.declaration;
         if (!is_css_property(declaration.name)) continue;
         // Layer 0 is the element defaults (`collect(*part.defaults, 0)`): what
-        // `revert` rolls back to. Kept as written -- shorthands stay whole --
-        // and taken apart only when asked, in `user_agent_declaration`.
+        // `revert` rolls back to. Recorded as its longhands, because `revert`
+        // is asked for one, and *also* applied below -- the defaults are the
+        // element's own style when nothing else speaks, so a `continue` here
+        // would strip every plain element of them.
         if (entry.layer == 0) {
-            // Recorded *and* applied: the defaults are the element's own style
-            // when nothing else speaks, so this must not skip the block.
             // Recorded as its longhands, because `revert` is asked for one:
             // `td, th { padding: 1px }` has to answer `padding-top`.
             Parts ua_parts;
@@ -5181,7 +5179,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             // `unset` on an inherited property is the parent's, answered below
             // by leaving the chain entry empty; `revert` is the user-agent
             // sheet's own answer for this element, which is where an `h1`
-            // gets its 28px (finding 893 -- Phase 817 said "no user sheet to
+            // gets its 32px (finding 893 -- Phase 817 said "no user sheet to
             // revert to" here and meant it, which is the defect).
             if (all_keyword == "initial") {
                 size = 16;

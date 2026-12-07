@@ -32,3 +32,24 @@ made separately, because the two files do not share the answer. Each had its
 own sub-paths that re-read the block (`font_size_px`, `font_weight_of`), and
 each of those read a `revert` as a literal value. Three places to fix for one
 rule, and a fix in one of them passes whichever test was written for it.
+
+**A table beside the thing it describes is a second answer.** The read-back
+resolver cascades the element defaults themselves (`kElementDefaults`), and
+beside that cascade it kept `user_agent_value`, a hand-written table of what
+the sheet "says": 28px for an `h1`, `#0066cc` for a link, `0px` for a `td`'s
+padding. The cascade and the table disagreed from the day the table was
+written — `2em` against 16px is 32px, `rgb(0, 0, 238)` against `#0066cc`, and
+`td, th { padding: 1px }` which the table did not mention at all — and because
+`revert` was answered from the table, an element with `all: revert` read back
+as numbers the same page never painted. The landing session found it by asking
+the plain element beside it. The table is now the fallback only for what no
+rule spells out, and `revert` asks the cascade.
+
+**An empty answer is not the initial value.** CSS Cascade 5 §7.3.1: where the
+earlier origin says nothing, `revert` is `unset`; `unset` on an inherited
+property is the parent's value. The read-back resolver answered the initial
+value whenever the sheet was silent, which is the same mistake `main` had made
+in the layout resolver, and it read a reverting span as black and 400 under a
+parent that set its colour and weight — worse than `main`, which at least
+inherited. `font_size_px` had it too and stopped its walk at 16px, so a
+reverting span under a 72px `line-height` read 48px.

@@ -12,14 +12,23 @@ the loop, so `all` never reached those three at all; `reapply_after` only puts
 back declarations written *after* the `all`, and under `.r { all: revert }`
 there are none. An `h1` therefore kept nothing of the sheet:
 
+The numbers are **this reader's own sheet**, `kElementDefaults` in
+`src/js/DomStyleBindings.cpp`, which is where the plain element of the same page
+gets them: an `h1` is `2em` = 32px, a link is `rgb(0, 0, 238)`. The layout
+resolver has a sheet of its own (`StyleResolver.cpp`) with 28px and `#0066cc`
+in it, and an earlier draft of this phase took *its* numbers for what a script
+is told -- which is the landing session's second point: a reverting `h1` read
+back as 28px while the plain `h1` beside it read 32px.
+
 | element | the sheet says | read back, before | now |
 | :--- | :--- | :--- | :--- |
-| `h1` | 28px, weight 700, margin 16px | 16px, 400, 16px | 28px, 700, 16px |
+| `h1` | 32px, weight 700, margin 21.44px | 16px, 400, 16px | 32px, 700, 21.44px |
 | `p` | margin 16px | 0px | 16px |
 | `ul` | margin 16px, padding-left 40px | 0px, 0px | 16px, 40px |
 | `b`, `strong` | weight 700 | 400 | 700 |
 | `i` | italic | normal | italic |
-| `a` | `#0066cc`, underline | black, none | `rgb(0, 102, 204)`, underline |
+| `a` | `rgb(0, 0, 238)`, underline | black, none | `rgb(0, 0, 238)`, underline |
+| `td` | padding 1px | 0px | 1px |
 | `pre` | monospace, `white-space: pre` | serif, normal | monospace, pre |
 
 **The second.** In one block, `font-size: 30px; all: revert` was undone for
@@ -51,7 +60,7 @@ properties the two cascades share.
 **Three paths that re-read the block were taught about `all`.** `font_size_px`,
 `font_weight_of` and the `all` entry in `declared_in` each walked the block
 themselves and read a `revert` as a literal value. Each now takes the `all`
-that wins over its property and asks the sheet, which is how an `h1` gets 28px
+that wins over its property and asks the sheet, which is how an `h1` gets 32px
 and 700 back in the read-back path.
 
 ## Verification
@@ -62,11 +71,60 @@ and 700 back in the read-back path.
   **Its page had a bug worth keeping noted**: a rule `#i { … }` and an element
   `<i>` with `id=i` are the same id, and the collision hid a `font-style`
   failure behind a rule that was not about the element at all.
-- `./build/test_suite`: **855/855**.
-- `make diff-computed`: **47** disagreements, ledger exact, and **the ledger is
-  byte-identical to `main`'s** — this phase changes no graded answer.
+- `./build/test_suite`: **871/871** (after `main` came in; 855/855 before).
+- `make diff-computed`: **44** disagreements, ledger exact, and **the ledger is
+  byte-identical to `main`'s** -- this phase changes no graded answer. (An
+  earlier draft of this file said 47, and 47 was right on its own base; the
+  three that went were `perspective` disagreements `main` mended, not this
+  phase's.)
 - `make conformance`: 1973/1973 on 62 files.
-- `make reftests`: 333 agree, no regression.
+- `make reftests`: 336 agree, no regression, and the reftest ledger is
+  unchanged from `main`'s.
+
+## The landing session's four points
+
+The 10:40 review took this back as a draft with four faults, all of them real
+and all of them reproduced on `main` (`79f3e55`) before they were mended:
+
+1. **Margins were read back and not laid out.** `user_agent_value` answered
+   `margin-top: 16px` for an `h1`, and the resolver's sheet holds only
+   `margin: 16px 0` — a shorthand its `ua_values` map never took apart, so
+   `revert` on `margin-top` missed it. The map now expands the sheet's
+   shorthands into longhands (`expand_shorthand` in `ua_values`). An `h1` is at
+   y16 and a `p` at y67, the row's own numbers.
+2. **The read-back used the wrong sheet.** `user_agent_value` carried its own
+   copy of the numbers (28px, `#0066cc`), so a reverting element and the plain
+   element beside it were two different pages. The reader now answers `revert`
+   from the sheet it cascaded -- the winning layer-0 declaration for the
+   property, kept on the `Block` -- and `user_agent_value` is only the fallback
+   for what no rule spells out (`display`, `default_display`). The numbers in
+   the table above are that sheet's.
+3. **`font-size: 30px; all: unset` was still 30px.** `apply_longhand`'s answer
+   for `inherit` is "leave what is there", and what was there was the block's
+   own 30px. Worse, `font_decls` is applied *before* the copies of the
+   inherited values were taken, so the copy was 30px too. The copies are taken
+   before that pass now, and the `all` loop restores `font-size` and `color`
+   from them. It is a 20px line, as a plain `div` is. (`background-color` under
+   `all: initial` was equally broken and had been all along: the property had no
+   CSS-wide keyword handling at all, so 3a was not a `revert` fault.)
+4. **Inherited properties under `all: revert` became initial** -- a step back
+   from `main`, and the worst of the four. CSS Cascade 5 §7.3.1 makes `revert`
+   `unset` where the earlier origin says nothing, and `unset` on an inherited
+   property is the parent's. `user_agent_value` answered the *initial* value
+   for `font-weight` and `font-style` on every element, which is not what the
+   sheet says, so `revert` never fell through. A span under a parent that sets
+   its colour, size, weight, style, alignment and line-height now reads exactly
+   what the plain span beside it reads.
+
+## The pair page
+
+The suite's section 4 is the landing session's shape: each `all` case beside
+the plain element it must equal, inside a parent that sets every inheritable
+property. The first suite had every element directly under `body`, where
+nothing is inherited, and so could not have caught point 4. On that page
+`all: revert` and `all: unset` now agree with the plain element on all six
+properties; `all: initial` does not, and must not -- it is the initial value,
+not the parent's.
 
 ## What is left, and what it is not
 

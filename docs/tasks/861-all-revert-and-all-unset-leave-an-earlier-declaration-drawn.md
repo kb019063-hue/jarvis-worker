@@ -1,6 +1,6 @@
 # `all: revert` and `all: unset` leave an earlier `font-size`, `color` or `background-color` of the same rule drawn
 
-**Done in Phase 893.** The `all` now reaches the three properties the cascade loop skips, so what is read back and what is drawn agree. See [the phase](../phases/893-all-revert-reaches-the-user-agent-sheet.md). In one rule, a declaration that is followed by `all: revert`
+**Still open.** Phase 893 fixed the three cases this file measures -- the `all` reaches `font-size`, `color` and `background-color`, so what is read back and what is drawn agree, and `font-size: 30px; all: unset` is now a 20px line like a plain `div`. See [the phase](../phases/893-all-revert-reaches-the-user-agent-sheet.md). What is left is the rest of the row's own table: the landing session's pair page has not been run over every property, and `background-color` under `all: initial` was equally wrong (not a `revert` fault) and wants the same care. In one rule, a declaration that is followed by `all: revert`
 or `all: unset` is undone for `getComputedStyle` and not for layout and
 paint: the two read different cascades (`src/js/DomStyleBindings.cpp` and
 `src/css/StyleResolver.cpp`), and since Phase 817 only the first undoes it.

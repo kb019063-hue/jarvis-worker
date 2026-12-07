@@ -14,7 +14,7 @@ sheet's `media` attribute and in an `@media` rule alike. Measured on
 | `screen screen` | `true` | `false` | `screen screen` | `not all` |
 | `screen or print` | `true` since Phase 870, `false` before | `false` | `screen or print` | `not all` |
 | `(min-width: 100xx)` | `true` | `false` | as written | as written |
-| `not`, `only`, `(min-width: )`, for comparison | `false` since Phase 870 | `false` | as written | `not all` |
+| `not`, `only`, for comparison | `false` since Phase 870 | `false` | as written | `not all` |
 | `screen, , print` | `true` | `true` | `screen, , print` | `screen, not all, print` |
 
 `<style media="screen and">` applies, as `getComputedStyle` reads it and as

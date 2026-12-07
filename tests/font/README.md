@@ -773,3 +773,32 @@ Generator passes and regenerates byte-identically. On `6244d3b`, CLI
 with no report. Full **849-suite** gates, all **20** earlier font CLI controls,
 strict **119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, joining/shaping, bidi/browser parity,
 matching and discovery remain open. No speedup claim.
+
+## Complete Syriac identity (Phase 871, finding 871)
+
+`tests/font/871-make-syriac-script-fixtures.py` exhausts Unicode 17
+Script=Syriac with independently versioned Node/fontTools inventories:
+**88** positives, **11** previously omitted supplement letters and three
+unassigned block holes **U+070E/U+074B/U+074C**. **162** explicit HarfBuzz
+contracts use RTL for Syriac and LTR for Latin/Coptic. Python-bidi 0.6.7
+Python source-index tracking must agree with its separate Rust display
+engine for each CLI paragraph. Fixture outlines and visual clusters, not
+this engine’s output, predict ink/area. Matching controls cover range,
+weight/slant, source order, ownership and bounds.
+
+```sh
+PYTHONPATH=build/871-python-deps python3 tests/font/871-make-syriac-script-fixtures.py
+make suite SUITE=tests/suites/871-syriac-script-itemization.cpp
+python3 tests/font/871-build-cli-fixture.py
+python3 tests/font/871-check-syriac-script-render.py
+# After push, exclusively:
+make -j2 asan-suite SUITE=tests/suites/871-syriac-script-itemization.cpp
+# Alone, preserved pristine configured CLI host:
+python3 tests/font/871-measure-syriac-script-cost.py --before build/871-cli-before --reps 31
+```
+
+Generator regenerates byte-identically. On `e757884b`, CLI **142/162 →
+162/162**, **5916 normal + 5916 canonical ASan/UBSan checks** pass with no
+report. Full **854-suite** gates, all **21** earlier font CLI controls, strict
+**119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, Syriac joining/shaping, bidi/browser
+parity, matching and discovery remain open. No speedup claim.

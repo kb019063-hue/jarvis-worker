@@ -619,6 +619,19 @@ struct ComputedStyle {
     /// `text-align: start` is the initial value (CSS Text 3 §2.1) and what a
     /// `dir`-aware line resolves: `Start` follows `direction`, `Left` does not.
     TextAlign text_align{TextAlign::Start};
+    /// `text-indent` (CSS Text 3 §2.1): the first line of a block starts this
+    /// far in from the content edge, and later lines start at the edge again.
+    /// Inherited. `text_indent` is the used pixels; a share of the containing
+    /// block's width is kept apart in `text_indent_percent` with
+    /// `text_indent_calc` the length a `calc()` carried beside it, and
+    /// `LayoutBox::resolve_percentages` adds the two once the block is named
+    /// (the way `width_percent` and `calc_parts.width` do). The share has its
+    /// own flag rather than the `-1` sentinel the box lengths use, because
+    /// `text-indent: -10%` is a share that hangs the line out, not "none".
+    float text_indent{0.0f};
+    float text_indent_percent{0.0f};
+    float text_indent_calc{0.0f};
+    bool text_indent_has_percent{false};
     TextDecoration text_decoration{TextDecoration::None};
     TextDecorationStyle text_decoration_style{TextDecorationStyle::Solid};
     /// `text-decoration-color: currentcolor` (the initial value) is "not set":
@@ -716,6 +729,7 @@ struct ComputedStyle {
         float max_width{0.0f};
         float min_height{0.0f};
         float max_height{0.0f};
+        float text_indent{0.0f};
         EdgeSizes margin{};
         EdgeSizes padding{};
         EdgeSizes inset{};
@@ -734,7 +748,8 @@ struct ComputedStyle {
                margin_percent.top >= 0.0f || margin_percent.right >= 0.0f ||
                margin_percent.bottom >= 0.0f || margin_percent.left >= 0.0f ||
                padding_percent.top >= 0.0f || padding_percent.right >= 0.0f ||
-               padding_percent.bottom >= 0.0f || padding_percent.left >= 0.0f;
+               padding_percent.bottom >= 0.0f || padding_percent.left >= 0.0f ||
+               text_indent_has_percent;
     }
 
     // Floats and clearance (CSS 2.1, sections 9.5 and 9.5.2)

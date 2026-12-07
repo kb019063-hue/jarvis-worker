@@ -603,6 +603,13 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     apply(updated.max_height, updated.max_height_percent, updated.calc_parts.max_height, height_basis);
     apply_edges(updated.margin, updated.margin_percent, updated.calc_parts.margin, width_basis);
     apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis);
+    // `text-indent` keeps its own flag rather than the `-1` sentinel: a share
+    // below zero hangs the line out and is a share all the same (CSS Text 3
+    // §2.1), so the recomputation here reads the flag and never the sign.
+    if (updated.text_indent_has_percent) {
+        updated.text_indent = width_basis * updated.text_indent_percent / 100.0f +
+                              updated.text_indent_calc;
+    }
 
     if (!(updated == *style)) {
         style = std::make_shared<const ComputedStyle>(std::move(updated));
@@ -2785,7 +2792,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     };
 
     LineBox current_line;
-    float current_x = 0.0f;
+    // The first line starts at the block's `text-indent` (CSS Text 3 §2.1,
+    // resolved against the containing block by `resolve_percentages` above);
+    // every later line starts at the content edge again, which is what the
+    // two `current_x = 0.0f` resets below are for. A negative indent hangs
+    // the line out, so this start may be below zero and the wrap check
+    // `current_x + item.width > line_capacity` gives the first line the
+    // room a negative indent lends it.
+    float current_x = s.text_indent;
     float line_top = 0.0f;              // running y used for band queries
     float line_left = 0.0f;
     float line_right = 0.0f;

@@ -11,10 +11,11 @@ rgb(164, 0, 91), where it read rgb(126, 0, 129). The circle keywords needed
 nothing; the pinned pins of Phase 797's suite were all circles, sides or
 explicit radii and none moved; the terminal painter takes a gradient's first
 stop only and samples no shape, so it was untouched. Suite 797's block 8
-pins the standard's pairs, and the task's file was renamed from `868-` to
-this phase's number as the #728 precedent has it.
+pins the standard's pairs.
 
-**Still open:** nothing from this row. Since Phase 797 a `radial-gradient()` background is painted.
+**Still open:** nothing from this row.
+
+As the row stood: since Phase 797 a `radial-gradient()` background is painted.
 A circle of any size and an ellipse sized by a side or by two lengths are
 exact. An ellipse sized by a corner is not, and that is the default:
 `radial-gradient(red, blue)` is `ellipse farthest-corner`. CSS Images 3

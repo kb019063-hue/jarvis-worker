@@ -7,8 +7,8 @@ with the corners flat colour.
 
 **Found by:** the landing session, 6 December, measuring `--render-png`
 pixels against the standard's arithmetic and leaving the row with the table
-(the task's file, renamed from `868-` to this phase's number as #728's
-precedent has it).
+(the task's file, which keeps the number of the pull request that wrote
+the row).
 
 **What changed:** `sample_radial_gradient` scales a corner-keyword ellipse
 through its corner — the side keyword's aspect ratio, rx² = px² + py²·r²,

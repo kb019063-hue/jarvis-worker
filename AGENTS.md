@@ -678,7 +678,7 @@ was when the last watch ended.
 | | | | |
 | **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
 | | | | |
-| **An empty declaration block gets two spaces** ([task](docs/tasks/853-an-empty-declaration-block-gets-two-spaces.md)) | | | |
+| ~~**An empty declaration block gets two spaces**~~ since Phase 875 ([phase](docs/phases/875-empty-style-rule-serialization.md)) ([task](docs/tasks/853-an-empty-declaration-block-gets-two-spaces.md)) | | | |
 | | | | |
 | **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |

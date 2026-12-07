@@ -6321,7 +6321,7 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
     if (!state.rule->is_media()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
-        return rule_selector_text(state) + " { " + block + " }";
+        return rule_selector_text(state) + (block.empty() ? " { }" : " { " + block + " }");
     }
     std::string inner;
     for (const auto& child : state.rule->children) {
@@ -6706,8 +6706,7 @@ void setup_style_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSStyleRule");
-        const std::string block = rule_block_text(realm, state);
-        return str(rule_selector_text(state) + " { " + block + " }");
+        return str(rule_css_text(realm, state));
     });
 }
 

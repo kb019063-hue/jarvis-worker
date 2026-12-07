@@ -1,0 +1,38 @@
+diff --git a/include/litebird/render/FontRenderer.hpp b/include/litebird/render/FontRenderer.hpp
+index 0ecb2edd4..4b30fff52 100644
+--- a/include/litebird/render/FontRenderer.hpp
++++ b/include/litebird/render/FontRenderer.hpp
+@@ -127 +127 @@ public:
+-    GlyphBitmap rasterize_glyph_index(uint16_t glyph, int pixel_size) const;
++    GlyphBitmap rasterize_glyph_index(uint16_t glyph, int pixel_size, int phase = 0) const;
+@@ -870 +870 @@ public:
+-    const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size, int font_weight);
++    const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size, int font_weight, int phase = 0);
+diff --git a/src/render/FontRenderer.cpp b/src/render/FontRenderer.cpp
+index ca3cc6821..a2e6b1252 100644
+--- a/src/render/FontRenderer.cpp
++++ b/src/render/FontRenderer.cpp
+@@ -4796 +4796 @@ GlyphBitmap TrueTypeFont::rasterize_glyph(uint32_t codepoint, int pixel_size) co
+-GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, int pixel_size) const {
++GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, int pixel_size, int phase) const {
+@@ -4809,0 +4810 @@ GlyphBitmap TrueTypeFont::rasterize_glyph_index(uint16_t gid, int pixel_size) co
++    for (auto& edge : edges) { edge.x0 += phase / 64.0f; edge.x1 += phase / 64.0f; }
+@@ -6035 +6036 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int
+-                                                  int font_weight) {
++                                                  int font_weight, int phase) {
+@@ -6041 +6042 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int
+-    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, glyph.shear, true};
++    const GlyphCacheKey key{glyph.face, glyph.glyph, phase, px, weight, glyph.shear, true};
+@@ -6048 +6049 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int
+-        bmp = glyph.face->rasterize_glyph_index(glyph.glyph, px);
++        bmp = glyph.face->rasterize_glyph_index(glyph.glyph, px, phase);
+@@ -6160 +6161,5 @@ void FontRenderer::draw_text(
+-        const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
++        const float pos = pen_x + shaped[i].x_offset;
++        int origin = static_cast<int>(std::floor(pos));
++        int phase = static_cast<int>(std::lround((pos - origin) * 64));
++        if (phase == 64) { ++origin; phase = 0; }
++        const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight, phase);
+@@ -6162 +6167 @@ void FontRenderer::draw_text(
+-            const int gx0 = static_cast<int>(std::lround(pen_x + shaped[i].x_offset)) + g.bearing_x;
++            const int gx0 = origin + g.bearing_x;

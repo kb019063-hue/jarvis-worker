@@ -1114,6 +1114,10 @@ void JsInterpreter::init_builtins() {
             Url base;
             if (dom::document_base_url(dom::realm_of(*realm), *document, base))
                 context.base_url = base.href();
+            // The document's own referrer policy: the response header, else
+            // the meta of the parse. A request with no referrerPolicy of its
+            // own uses it (Phase 896).
+            context.document_referrer_policy = document->effective_referrer_policy();
         }
         return context;
     };

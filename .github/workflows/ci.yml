@@ -1764,6 +1764,29 @@ jobs:
         # answer whose value moved must be reported, and nothing else may change its
         # report.
         run: make diff-ranges-mutation
+      - name: The walkers' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the text to change is on it once, every page
+        # carries its hosts and its tree, and a page whose three answers agree is
+        # clean.
+        run: python3 tools/computed/diff_walkers.py --self-test
+      - name: A walk of a tree, two objects, by three implementations
+        # 200 pages of a small tree and two hosts, each answering ten to fourteen
+        # walker questions of its own: both `TreeWalker` and `NodeIterator` over
+        # every `whatToShow` the constants define and several nobody writes, a
+        # filter that accepts, skips, rejects, counts its calls or throws, a filter
+        # returning 1.5, '1', true or nothing, the cursor and the pointer, every
+        # navigation each object defines, walks that remove or insert while they
+        # walk, and the errors the two factories throw: 4,387 graded answers, graded
+        # only where jsdom and Blink agree. The ledger is empty and stays there.
+        run: make diff-walkers
+      - name: The walkers' perturbed-page control
+        # One text node's content changes on the page the engine alone reads: every
+        # answer whose value moved must be reported, and nothing else may change its
+        # report. A question that is the same exception on both pages moves nothing,
+        # which is how the corpus's own dead questions are found.
+        run: make diff-walkers-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

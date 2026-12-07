@@ -874,6 +874,12 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds** ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
 | | | | |
+| **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
+| | | | |
+| **A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
+| | | | |
+| **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
+| | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |

@@ -680,7 +680,7 @@ was when the last watch ended.
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |
-| **`insertRule` refuses a rule both references take** ([task](docs/tasks/853-insert-rule-refuses-a-rule-both-references-take.md)) | | | |
+| ~~**`insertRule` refuses a rule both references take**~~ **Done in Phase 905** ([task](docs/tasks/853-insert-rule-refuses-a-rule-both-references-take.md)) | | | |
 | | | | |
 | **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | | |
 | | | | |

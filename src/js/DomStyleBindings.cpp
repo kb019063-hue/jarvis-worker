@@ -3197,11 +3197,31 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         }
         std::string body;
         int depth = 1;
+        char quote = 0;
         while (at < css.size()) {
             const char c = css[at++];
-            if (c == '{') ++depth;
-            else if (c == '}' && --depth == 0) break;
-            body += c;
+            if (quote) {
+                body += c;
+                if (c == '\\' && at < css.size()) body += css[at++];
+                else if (c == quote) quote = 0;
+            } else if (c == '/' && at < css.size() && css[at] == '*') {
+                const auto end = css.find("*/", at + 1);
+                body += ' ';
+                if (end == std::string::npos) { at = css.size(); break; }
+                at = end + 2;
+            } else if (c == '\"' || c == '\'') {
+                quote = c;
+                body += c;
+            } else if (c == '\\' && at < css.size()) {
+                body += c;
+                body += css[at++];
+            } else if (c == '{') {
+                ++depth;
+                body += c;
+            } else if (c == '}') {
+                if (--depth == 0) break;
+                body += c;
+            } else body += c;
         }
         auto rule = std::make_shared<SheetRule>();
         if (!SelectorList::parse(prelude, rule->selector)) continue;
@@ -6470,56 +6490,75 @@ std::string serialize_declarations(const std::vector<RawDeclaration>& declaratio
     return out;
 }
 
-// `insertRule(text)`: "selector { declarations }" or "@media <query> { … }",
-// and nothing after the closing brace but whitespace.
+// `insertRule` consumes one complete rule, including an EOF-closed block.
+// Comments and strings are tokens, so their braces are not block delimiters.
 bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
     const std::string trimmed = trim(text);
-    // A rule ends with its block: "a {" is not one.
-    if (trimmed.empty() || trimmed.back() != '}') return false;
-    // The at-rule a sheet holds is `@media`; the rest are not rules it can
-    // put a block in yet (a `@supports` block is flattened when the text is
-    // read, and `insertRule` does not take that as one rule).
-    if (trimmed.front() == '@') {
-        const std::string lower = ascii_lower(trimmed);
-        const bool keyframes = lower.compare(0, 10, "@keyframes") == 0 ||
-                               lower.compare(0, 18, "@-webkit-keyframes") == 0;
-        if (!keyframes && lower.compare(0, 6, "@media") != 0 &&
-            lower.compare(0, 10, "@font-face") != 0) return false;
+    if (trimmed.empty()) return false;
+
+    auto skip_trivia = [&](std::size_t& i) {
+        for (;;) {
+            while (i < trimmed.size() && is_ascii_space(trimmed[i])) ++i;
+            if (i + 1 >= trimmed.size() || trimmed[i] != '/' || trimmed[i + 1] != '*') break;
+            const auto end = trimmed.find("*/", i + 2);
+            i = end == std::string::npos ? trimmed.size() : end + 2;
+        }
+    };
+    std::size_t first = 0;
+    skip_trivia(first);
+    if (first == trimmed.size()) return false;
+    if (trimmed[first] == '@') {
+        const std::string lower = ascii_lower(trimmed.substr(first));
+        auto at_keyword = [&](const char* name) {
+            const std::string keyword(name);
+            if (lower.compare(0, keyword.size(), keyword) != 0) return false;
+            const std::size_t n = keyword.size();
+            return n == lower.size() || is_ascii_space(lower[n]) || lower[n] == '{' ||
+                   (lower[n] == '/' && n + 1 < lower.size() && lower[n + 1] == '*');
+        };
+        if (!at_keyword("@media") && !at_keyword("@keyframes") &&
+            !at_keyword("@-webkit-keyframes") && !at_keyword("@font-face")) return false;
     }
-    // One block, and nothing after it: "a { b { c {} } }" is not a style rule.
+
     int depth = 0;
-    std::size_t closed_at = std::string::npos;
+    bool opened = false;
     char quote = 0;
-    for (std::size_t i = 0; i < trimmed.size(); ++i) {
+    std::size_t i = first;
+    for (; i < trimmed.size(); ++i) {
         const char c = trimmed[i];
         if (quote) {
-            if (c == '\\' && i + 1 < trimmed.size()) { ++i; continue; }
-            if (c == quote) quote = 0;
+            if (c == '\\' && i + 1 < trimmed.size()) ++i;
+            else if (c == quote) quote = 0;
             continue;
         }
-        if (c == '"' || c == '\'') { quote = c; continue; }
-        if (c == '{') ++depth;
-        else if (c == '}' && --depth == 0) { closed_at = i; break; }
+        if (c == '/' && i + 1 < trimmed.size() && trimmed[i + 1] == '*') {
+            const auto end = trimmed.find("*/", i + 2);
+            if (end == std::string::npos) { i = trimmed.size(); break; }
+            i = end + 1;
+        } else if (c == '"' || c == '\'') quote = c;
+        else if (c == '\\' && i + 1 < trimmed.size()) ++i;
+        else if (c == ';' && depth == 0) return false;
+        else if (c == '{') { ++depth; opened = true; }
+        else if (c == '}') {
+            if (depth == 0) return false;
+            if (--depth == 0) { ++i; break; }
+        }
     }
-    if (closed_at == std::string::npos) return false;
-    for (std::size_t i = closed_at + 1; i < trimmed.size(); ++i) {
-        if (!is_ascii_space(trimmed[i])) return false;
-    }
+    if (!opened) return false;
+    skip_trivia(i);
+    if (i != trimmed.size()) return false;
+
     std::size_t at = 0;
     std::vector<SheetRulePtr> rules;
-    parse_rules(text, at, rules, false);
-    while (at < text.size() && is_ascii_space(text[at])) ++at;
-    if (rules.size() != 1 || at != text.size()) return false;
+    parse_rules(trimmed, at, rules, false);
+    while (at < trimmed.size() && is_ascii_space(trimmed[at])) ++at;
+    if (rules.size() != 1 || at != trimmed.size()) return false;
     const SheetRulePtr& rule = rules.front();
     if (!rule) return false;
-    // A style rule needs a selector; an `@media` rule needs a query.
     if (rule->is_keyframes()) {
-        // A `@keyframes` rule with no name declares nothing, and one with no
-        // frames is still the rule a script asked for.
         if (rule->keyframes_name.empty()) return false;
-    } else if (rule->is_media()) {
-        if (rule->media_text.empty()) return false;
-    } else if (!rule->is_font_face() && (rule->selector.empty() || rule->selector_text.empty())) {
+    } else if (!rule->is_media() && !rule->is_font_face() &&
+               (rule->selector.empty() || rule->selector_text.empty())) {
         return false;
     }
     out = std::move(rules.front());

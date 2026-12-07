@@ -65,7 +65,14 @@ the engine able to expand these shorthands. The read path was not updated to mat
   holds 24 table cases (the three shorthands inline and from a rule, the
   precedence cases in `#r4`, `#r5` and `#r6`) and the `style.length` of `place-items`.
   The expected values are the CSS values written in the file, not the engine's output.
-- `make -j2 test`: all engine suites pass (the count is in the summary below).
+- `make -j2 test`: all 871 engine suites pass, with this phase's suite among them.
+- `make conformance`, `js-conformance`, `dom-conformance`, `url-conformance`,
+  `xml-conformance`, `wpt`, `diff-trees`, `diff-xml`: exit 0. `diff-xml` needs
+  `lxml`, which the sandbox's system Python refuses to install (PEP 668); it ran in
+  a virtual environment in `/tmp` on `PATH`. `make fuzz` needs the sanitizer build
+  and was not run here.
+- `make -j2 asan-suite SUITE=tests/suites/910-a-shorthand-read-back-answers-for-its-longhands.cpp`,
+  after the push: PASSED, with no sanitizer report.
 - `make diff-computed`: exit 0. Its ledger went from 44 to 13 disagreements. The 31
   lines removed are answers that now agree with both references; none was added.
 - `make diff-declarations`: exit 0. Its ledger went from 392 to 381 lines, the 11
@@ -74,6 +81,7 @@ the engine able to expand these shorthands. The read path was not updated to mat
   longhands and `getPropertyValue('place-items')` read `""`); `serialize_inline`
   now composes `place-items`, and the regressions are gone.
 - `make diff-style-api`: exit 0, 25 disagreements, unchanged.
+- `python3 tools/ci/check_docs.py --base origin/main` and `check_suites.py`: exit 0.
 
 ## 4. Not covered
 

@@ -1074,6 +1074,10 @@ private:
     /// names `name` (empty: any container): the nearest ancestor container of
     /// that name, or -1 when there is none or its width is not definite.
     float query_container_inline_size(const std::shared_ptr<Element>& element, const std::string& name = {}) const;
+    /// Whether an ancestor of `element` is a query container of the name
+    /// `name`, whatever its `container-type`: what a `@container` with a name
+    /// and no condition asks for.
+    bool has_named_container_ancestor(const std::shared_ptr<Element>& element, const std::string& name) const;
     ContainerType fast_container_type(const Element& el) const;
     /// The `container-name` of `element`, read as `fast_container_type` reads
     /// its type: its own declarations first, then the author sheets.

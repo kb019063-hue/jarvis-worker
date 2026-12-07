@@ -6130,16 +6130,46 @@ float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>&
     return -1.0f;
 }
 
+bool StyleResolver::has_named_container_ancestor(const std::shared_ptr<Element>& element, const std::string& name) const {
+    if (!element || name.empty()) return false;
+    auto parent = element->parent();
+    while (parent) {
+        if (parent->is_element()) {
+            auto* raw = static_cast<Element*>(parent.get());
+            for (const auto& candidate : fast_container_names(*raw)) {
+                if (candidate == name) return true;
+            }
+        }
+        parent = parent->parent();
+    }
+    return false;
+}
+
 bool StyleResolver::container_queries_match(const std::shared_ptr<Element>& element, const std::vector<ContainerPrelude>& queries) const {
     for (const auto& prelude : queries) {
         if (!prelude.valid) return false;
         bool any = false;
         for (const auto& q : prelude.conditions) {
+            // A condition with no query is a name alone: any ancestor that
+            // has the name answers it, whatever its `container-type`. One
+            // with a query asks for a query container that is valid for every
+            // feature in it: the nearest of that name, and none at all when
+            // a feature is one this engine cannot evaluate. Either way what
+            // is unknown is not true, and a `not` or an `or` does not make
+            // it so (CSS Conditional 5 §5.4).
+            if (!q.has_condition) {
+                if (has_named_container_ancestor(element, q.name)) {
+                    any = true;
+                    break;
+                }
+                continue;
+            }
+            if (!container_condition_known(q.condition)) continue;
             // The nearest query container of that name decides the condition;
-            // no such container makes it unknown, which is not true.
+            // no such container makes it unknown.
             const float container_inline = query_container_inline_size(element, q.name);
             if (container_inline < 0.0f) continue;
-            if (!q.has_condition || container_condition_result(q.condition, container_inline) == ContainerResult::True) {
+            if (container_condition_result(q.condition, container_inline) == ContainerResult::True) {
                 any = true;
                 break;
             }

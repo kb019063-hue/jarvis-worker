@@ -230,9 +230,9 @@ struct ContainerCondition {
 };
 
 /// `[ <container-name> ]? <container-condition>`. The name filters the query
-/// containers to those of that name; a condition-less query is not valid CSS,
-/// and is read here as one that any container of the name satisfies, which is
-/// what this engine answered before it could read a condition.
+/// containers to those of that name. A condition with no query is a name
+/// alone, which any ancestor that has the name satisfies whatever its
+/// `container-type` (CSS Conditional 5 §5.4; WPT `query-container-name.html`).
 struct ContainerQuery {
     std::string name;
     bool has_condition{false};
@@ -265,9 +265,35 @@ inline ContainerResult container_or(ContainerResult a, ContainerResult b) {
     return ContainerResult::Unknown;
 }
 
+/// Whether every feature of `condition` is one a reader can evaluate against
+/// a query container: none unknown, and none of the block size unless the
+/// reader has it. CSS Conditional 5 §5.4 selects no query container for a
+/// condition whose query has an unknown or unsupported feature, so such a
+/// condition is unknown as a whole: an `or` beside an operand that is true
+/// and a `not` around it do not make it true.
+inline bool container_condition_known(const ContainerCondition& condition, bool block_known = false) {
+    switch (condition.kind) {
+    case ContainerCondition::Kind::Feature:
+        return !condition.block_axis || block_known;
+    case ContainerCondition::Kind::Not:
+        return container_condition_known(condition.children.front(), block_known);
+    case ContainerCondition::Kind::And:
+    case ContainerCondition::Kind::Or:
+        for (const auto& child : condition.children) {
+            if (!container_condition_known(child, block_known)) return false;
+        }
+        return true;
+    case ContainerCondition::Kind::Unknown:
+        break;
+    }
+    return false;
+}
+
 /// What `condition` answers for a query container whose inline size is
 /// `inline_size`. `block_known` is false until a reader has the container's
-/// block size: a feature of that axis is then unknown, not false.
+/// block size: a feature of that axis is then unknown, not false. A reader
+/// asks `container_condition_known` first, so what comes back here is true or
+/// false.
 inline ContainerResult container_condition_result(const ContainerCondition& condition, float inline_size,
                                                   bool block_known = false, float block_size = 0.0f) {
     switch (condition.kind) {

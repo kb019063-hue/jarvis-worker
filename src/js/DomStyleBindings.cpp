@@ -5222,15 +5222,25 @@ bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& 
     const Node* top = tree_root_of(element);
     std::shared_ptr<Node> keep;
     for (const auto& q : prelude.conditions) {
+        // A condition with a query asks for a query container that is valid
+        // for every feature in it, and none is selected when a feature is
+        // one this engine cannot evaluate: the condition is unknown, and an
+        // `or` beside an operand that is true does not make it true.
+        if (q.has_condition && !container_condition_known(q.condition)) continue;
         for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
             Block block;
             compute_block(realm, *at, block, top);
+            if (!q.has_condition) {
+                // A name alone: any ancestor that has the name answers it,
+                // whatever its `container-type`.
+                if (!q.name.empty() && query_container_has_name(block, q.name)) return true;
+                continue;
+            }
             if (!inline_query_container(block)) continue;
             if (!q.name.empty() && !query_container_has_name(block, q.name)) continue;
             // The nearest query container of that name decides this condition;
             // a farther one is not tried, but the next condition of the list
             // may name another.
-            if (!q.has_condition) return true;
             std::string width;
             double px = 0;
             if (declared_in(block, "width", width) == Found::Yes && length_px(realm, *at, ascii_lower(width), px)

@@ -99,11 +99,14 @@ TEST(container_queries_evaluate_inline_size) {
                             "<style>@container (min-width: 400px) { @container (min-width: 600px) { #target { color: rgb(1,2,3); } } }</style>";
         assert(color_of(html2, "target") == "rgb(34, 34, 34)");
     }
-    // 11. Bare @container without query matches any container
+    // 11. Bare @container, with neither a name nor a query, is not valid CSS
+    //     (`[ <container-name>? <container-query>? ]!`) and is dropped (Phase
+    //     876; while the prelude was cut at its first `(`, this read it as
+    //     any query container)
     {
         std::string html = "<!doctype html><div id=container style=\"container-type: inline-size; width: 10px\"><div id=target></div></div>"
                            "<style>@container { #target { color: rgb(1,2,3); } }</style>";
-        assert(color_of(html, "target") == "rgb(1, 2, 3)");
+        assert(color_of(html, "target") == "rgb(34, 34, 34)");
         std::string htmlNo = "<!doctype html><div id=target></div><style>@container { #target { color: rgb(1,2,3); } }</style>";
         assert(color_of(htmlNo, "target") == "rgb(34, 34, 34)");
     }

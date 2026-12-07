@@ -1059,9 +1059,11 @@ ContainerPrelude parse_container_prelude(std::string_view prelude) {
     ContainerPrelude out;
     const std::string cleaned = strip_css_comments(prelude);
     if (css_trim_view(cleaned).empty()) {
-        // `@container { … }`: no name and no condition, which this engine has
-        // always read as any query container.
-        out.conditions.push_back(ContainerQuery{});
+        // `@container { … }`: neither a name nor a condition. The grammar
+        // asks for one of them (`[ <container-name>? <container-query>? ]!`,
+        // CSS Conditional 5 §5.4), so the at-rule is invalid and is dropped.
+        // Phase 845 read it as any query container.
+        out.valid = false;
         return out;
     }
     // A list of conditions, any of which makes the at-rule apply.

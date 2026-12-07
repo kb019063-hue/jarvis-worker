@@ -6,10 +6,10 @@
 // a rule applied where the page said it must not.
 //
 // Both readers answer the same here: the cascade that layout and paint use,
-// and the one behind `getComputedStyle`. `applies` is what CSS Containment 3
-// §4.4 says of the page; `rgb(34, 34, 34)` is the colour a rule that does not
-// apply leaves on the text, `rgb(0, 0, 0)` what `getComputedStyle` answers
-// then.
+// and the one behind `getComputedStyle`. `applies` is what CSS Conditional 5
+// §5.4 says of the page (CSS Containment 3 §4.4 until the rule moved there);
+// `rgb(34, 34, 34)` is the colour a rule that does not apply leaves on the
+// text, `rgb(0, 0, 0)` what `getComputedStyle` answers then.
 TEST(a_not_or_a_name_in_a_container_query_is_read) {
     using namespace litebird;
 
@@ -44,16 +44,28 @@ TEST(a_not_or_a_name_in_a_container_query_is_read) {
          "@container not ((min-width: 400px) and (max-width: 600px))", true},
         {"a list of conditions, the second true", WIDE, "", "@container (min-width: 9000px), (min-width: 400px)", true},
         {"a list of conditions, none true", NARROW, "", "@container (min-width: 9000px), (min-width: 400px)", false},
-        // What cannot be evaluated is unknown, and unknown never applies --
-        // not under `not`, not beside a feature that is true.
+        // What cannot be evaluated makes the whole condition unknown, and
+        // unknown never applies -- not under `not`, not beside an operand
+        // that is true (CSS Conditional 5 §5.4: no query container is
+        // selected for such a condition; WPT container-selection-unknown-
+        // features.html). A list is different: each condition is its own.
         {"an unknown feature beside a true one", WIDE, "", "@container (min-width: 400px) and (foo: bar)", false},
+        {"a true operand beside an unknown feature", WIDE, "", "@container (min-width: 400px) or (foo: bar)", false},
+        {"not of a true operand beside an unknown feature", WIDE, "", "@container not ((min-width: 400px) or (foo: bar))", false},
+        {"a true operand beside style()", WIDE, "", "@container (min-width: 400px) or style(--x: y)", false},
         {"not of an unknown feature", NARROW, "", "@container not (foo: bar)", false},
-        {"a feature of the block size", "container-type: size; width: 500px; height: 500px", "", "@container (min-height: 100px)", false},
-        {"not of a feature of the block size", "container-type: size; width: 500px; height: 500px", "", "@container not (min-height: 100px)", false},
+        {"a list whose first condition is unknown", WIDE, "", "@container (foo: bar), (min-width: 400px)", true},
         {"style()", WIDE, "", "@container style(--x: y)", false},
         {"not style()", WIDE, "", "@container not style(--x: y)", false},
         {"a value that is not a length", WIDE, "", "@container (min-width: 50%)", false},
+        {"a true operand beside a value that is not a length", WIDE, "", "@container (min-width: 400px) or (min-width: 50%)", false},
         {"a negative length", WIDE, "", "@container (min-width: -5px)", false},
+        // A feature of the block size. An `inline-size` container is not a
+        // valid query container for it, so none is selected. On a `size`
+        // container the standard evaluates it against the block size; this
+        // engine does not yet, and answers the same "unknown".
+        {"a feature of the block size, an inline-size container", WIDE, "", "@container (min-height: 100px)", false},
+        {"a true operand beside a feature of the block size", WIDE, "", "@container (min-width: 400px) or (min-height: 100px)", false},
         // What does not parse makes the at-rule invalid, and it is dropped.
         {"and and or at one level", WIDE, "", "@container (min-width: 1px) and (min-width: 1px) or (min-width: 1px)", false},
         {"and after not", NARROW, "", "@container not (min-width: 400px) and (max-width: 600px)", false},
@@ -80,11 +92,16 @@ TEST(a_not_or_a_name_in_a_container_query_is_read) {
          "@container side (min-width: 400px)", true},
         {"an unnamed query takes the nearest container", WIDE, "container-type: inline-size; width: 200px",
          "@container (min-width: 400px)", false},
-        // A condition-less query is not valid CSS; this engine has always read
-        // it as any container, and a name with it as any container of the name.
+        // A name with no condition is true of any ancestor that has the
+        // name, whatever its `container-type` (WPT query-container-name.html).
+        // Neither a name nor a condition is not valid CSS, and the at-rule is
+        // dropped.
         {"a bare name", WIDE_SIDE, "", "@container side", true},
+        {"a bare name, a container with no type", "container-name: side", "", "@container side", true},
+        {"a bare name, a named ancestor behind the nearest container", "container-name: side", "container-type: inline-size; width: 200px",
+         "@container side", true},
         {"a bare name no container has", WIDE, "", "@container side", false},
-        {"a bare @container", WIDE, "", "@container", true},
+        {"a bare @container", WIDE, "", "@container", false},
         // Keywords are case-insensitive; the range syntax is read as it is in
         // a media query; comments are skipped.
         {"NOT in capitals", WIDE, "", "@container NOT (min-width: 400px)", false},

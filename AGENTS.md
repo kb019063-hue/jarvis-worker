@@ -876,6 +876,8 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds** ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
 | | | | |
+| **In a container query, true `or` unknown is true, and since Phase 876 the rule does not apply** ([task](docs/tasks/895-true-or-unknown-in-a-container-query-is-true.md)) | | | |
+| | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |

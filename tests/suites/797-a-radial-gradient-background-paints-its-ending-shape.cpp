@@ -201,4 +201,51 @@ TEST(a_radial_gradient_background_paints_its_ending_shape) {
     // this phase's repair; Phase 798 painted it, and its sweep is that
     // suite's to pin.)
     (void)kWhite;
+
+    // ----------------------------------------------------------------
+    // 8. Phase 872: a corner-sized *ellipse* passes through its corner
+    //    (CSS Images 3 §3.2.1 — the side keyword's aspect ratio, scaled so
+    //    the ellipse meets the corner), where this phase's sampler took the
+    //    side radii as they are and the default `radial-gradient(red,
+    //    blue)` — `ellipse farthest-corner` — ended at the sides, √2 too
+    //    small in a box whose centre is the gradient's. The pairs below are
+    //    the standard's arithmetic on the pixel centres: in a 200x100 box
+    //    the ending shape is 141.42 x 70.71 (not 100 x 50), so (150, 50)
+    //    sits 35.7% along the ramp, where the old sampler put 50.5%; and
+    //    the last stop is reached only at the corner, (199, 99), not at the
+    //    side, (199, 50). `closest-corner at 50px 25px` ends at 70.71 x
+    //    35.36 (not 50 x 25) and (75, 37) reads half the ramp. The circles
+    //    pinned above needed nothing: a corner-sized circle was already the
+    //    corner's distance.
+    // ----------------------------------------------------------------
+    auto default_ellipse = render_html(
+        "<!doctype html><body style=\"margin:0\">"
+        "<div style=\"width:200px;height:100px;"
+        "background-image:radial-gradient(rgb(255,0,0), rgb(0,0,255))\"></div>", 200, 100);
+    const std::pair<int, int> want_13{164, 91};
+    const bool ok_13 = rb_is(default_ellipse.get_pixel(150, 50), want_13);
+    if (!ok_13) std::cerr << "rb mismatch at line " << __LINE__ << "\n";
+    assert(ok_13);
+    const std::pair<int, int> want_14{76, 179};
+    const bool ok_14 = rb_is(default_ellipse.get_pixel(199, 50), want_14);
+    if (!ok_14) std::cerr << "rb mismatch at line " << __LINE__ << "\n";
+    assert(ok_14);
+    const std::pair<int, int> want_15{2, 253};
+    const bool ok_15 = rb_is(default_ellipse.get_pixel(199, 99), want_15);
+    if (!ok_15) std::cerr << "rb mismatch at line " << __LINE__ << "\n";
+    assert(ok_15);
+
+    auto closest_corner = render_html(
+        "<!doctype html><body style=\"margin:0\">"
+        "<div style=\"width:200px;height:100px;"
+        "background-image:radial-gradient(ellipse closest-corner at 50px 25px,"
+        "rgb(255,0,0), rgb(0,0,255))\"></div>", 200, 100);
+    const std::pair<int, int> want_16{126, 129};
+    const bool ok_16 = rb_is(closest_corner.get_pixel(75, 37), want_16);
+    if (!ok_16) std::cerr << "rb mismatch at line " << __LINE__ << "\n";
+    assert(ok_16);
+    const std::pair<int, int> want_17{0, 255};
+    const bool ok_17 = rb_is(closest_corner.get_pixel(120, 60), want_17);
+    if (!ok_17) std::cerr << "rb mismatch at line " << __LINE__ << "\n";
+    assert(ok_17);
 }

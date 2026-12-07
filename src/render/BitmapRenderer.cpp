@@ -266,19 +266,40 @@ static Color sample_radial_gradient(const RadialGradient& grad, float px, float 
             if (grad.shape == RadialShape::Circle) rx = ry = std::max({left, right, top, bottom});
             break;
         case RadialSize::ClosestCorner:
-            // The closest corner's edges name the ellipse's radii; the
-            // circle's radius is the distance to that corner's point.
+            // CSS Images 3 §3.2.1: the corner keywords give the ellipse the
+            // aspect ratio it would have under the corresponding side
+            // keyword, sized so that it exactly meets that corner. With
+            // r = rx₀/ry₀ the side radii's ratio, an ellipse of that ratio
+            // through (px, py) has rx² = px² + py²r² and ry = rx/r. The
+            // closest corner's sides are the minima; a circle's radius is
+            // the distance to that corner's point.
             rx = std::min(left, right);
             ry = std::min(top, bottom);
             if (grad.shape == RadialShape::Circle) {
                 rx = ry = std::sqrt(rx * rx + ry * ry);
+            } else if (rx > 0.0f && ry > 0.0f) {
+                const float px = std::min(left, right);
+                const float py = std::min(top, bottom);
+                const float ratio = rx / ry;
+                rx = std::sqrt(px * px + py * py * ratio * ratio);
+                ry = rx / ratio;
             }
             break;
         case RadialSize::FarthestCorner:
+            // As above with the farthest side radii and the farthest
+            // corner's sides. The grammar's default is `ellipse
+            // farthest-corner`, so this is the ending shape a bare
+            // `radial-gradient(red, blue)` gets.
             rx = std::max(left, right);
             ry = std::max(top, bottom);
             if (grad.shape == RadialShape::Circle) {
                 rx = ry = std::sqrt(rx * rx + ry * ry);
+            } else if (rx > 0.0f && ry > 0.0f) {
+                const float px = std::max(left, right);
+                const float py = std::max(top, bottom);
+                const float ratio = rx / ry;
+                rx = std::sqrt(px * px + py * py * ratio * ratio);
+                ry = rx / ratio;
             }
             break;
     }

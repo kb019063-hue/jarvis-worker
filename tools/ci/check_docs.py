@@ -316,6 +316,22 @@ def own_cases() -> int:
          [problem[:44] for problem in task_rows(twice.replace(" ([task](docs/tasks/task-7.md))", " is open").split("\n"), twice.split("\n"),
                                                 lambda task: True)[0]],
          ['the row "Task 7" has lost the link to its fi']),
+        ("a file that says its task is done", says_done("# T\n\nThe task.\n\n**Done in Phase 9** ([phase](a.md)): it is.\n\n## Files\n"), True),
+        ("...done under the heading of a part is not the task done",
+         says_done("# T\n\nFour parts.\n\n## 1. One\n\n**Done in Phase 9**: the first.\n\n## 2. Two\n\nOpen.\n"), False),
+        ("...nor is done with something left", says_done("# T\n\n**Done in Phase 9**: most.\n\n**Still open:** the rest.\n"), False),
+        ("...and done with nothing left is done", says_done("# T\n\n**Done in Phase 9**: all.\n\n**Still open:** nothing from this row.\n"), True),
+        ("...a file that says nothing of it is open", says_done("# T\n\nThe task, done in part since Phase 9.\n"), False),
+        ("an open row whose file this pull request calls done: said",
+         [problem[:75] for problem in task_rows(filed.split("\n"), filed.split("\n"), lambda task: True, lambda task: "here")[0]],
+         ['the row "Task 7" is open and docs/tasks/task-7.md says its task is done ("*']),
+        ("...one that was so on the base fails nobody, and is noted",
+         (lambda notes: (task_rows(filed.split("\n"), filed.split("\n"), lambda task: True, lambda task: "base", notes)[0],
+                         [note[:45] for note in notes]))([]),
+         ([], ['the row "Task 7" is open and docs/tasks/task-'])),
+        ("...and a struck row whose file says done is in order",
+         task_rows(filed.replace("| **Task 7** (", "| ~~**Task 7**~~ **Done in Phase 9** (").split("\n"), filed.split("\n"),
+                   lambda task: True, lambda task: "here")[0], []),
     ]
     failed = 0
     for name, got, wanted in cases:
@@ -430,7 +446,37 @@ def check_size(base: str | None) -> int:
     return failures
 
 
-def task_rows(here: list[str], base: list[str] | None, there) -> tuple[list[str], int, int]:
+def says_done(text: str) -> bool:
+    """Whether a task's file says its task is finished: a line that begins
+    `**Done in` above the first `## ` heading, and no `**Still open:**` that
+    names something.
+
+    Until 7 December 2026 nothing held a row against its file. #774, #789
+    and #857 each wrote "**Done in Phase N**" at the top of its task's file
+    and left the row of the table as it was, open, where the rule is to
+    strike it through; the landing session landed the third itself and saw
+    it no more than their agents did. The three rows stood open for three
+    days, two days and ten hours, and an agent looking for work was offered
+    three tasks that were done.
+
+    A file whose parts are numbered says "Done in" under the heading of a
+    part (`## 1. ...`), and its task is open while a part is: that is not
+    this.
+    """
+    lines = text.split("\n")
+    if any(line.startswith("**Still open:**") and not re.match(r"\*\*Still open:\*\*\s*nothing\b", line, re.I)
+           for line in lines):
+        return False
+    for line in lines:
+        if line.startswith("## "):
+            return False
+        if line.startswith("**Done in"):
+            return True
+    return False
+
+
+def task_rows(here: list[str], base: list[str] | None, there, done=None,
+              notes: list[str] | None = None) -> tuple[list[str], int, int]:
     """What is wrong with the rows of "Open tasks" whose text is in a file,
     how many rows still have their text in the table, and how many bytes
     those rows are. `there(path)` says whether a file is in the tree.
@@ -438,6 +484,11 @@ def task_rows(here: list[str], base: list[str] | None, there) -> tuple[list[str]
     A row that has its file is its title and the link, and stays that: the
     text is the file's. A row that has none yet is nobody's failure: the
     landing session moves it at the end of a watch.
+
+    `done(path)` says whether the file of an open row calls its task
+    finished (says_done): "here" when this pull request wrote that, which is
+    wrong with it; "base" when the base says it already, which goes to
+    `notes` for the landing session and fails nobody.
     """
     problems: list[str] = []
     span = check_rows.table_span(check_rows.mended(here)[0])
@@ -485,6 +536,15 @@ def task_rows(here: list[str], base: list[str] | None, there) -> tuple[list[str]
             problems.append(f"the row \"{title}\" is {len(line.encode()):,} bytes, and a row whose text is in a file is "
                             f"its title and the link, {check_rows.ROW_LIMIT} at most: what the task did and what is "
                             f"open is written in {path}")
+        elif done is not None and not check_rows.is_done_row(line):
+            whose = done(path)
+            if whose == "here":
+                problems.append(f"the row \"{title}\" is open and {path} says its task is done (\"**Done in ...\"): "
+                                f"strike the row's title through (AGENTS.md, \"The files every pull request changes\", "
+                                f"point 5), or say in the file what is left (`**Still open:** ...`)")
+            elif whose == "base" and notes is not None:
+                notes.append(f"the row \"{title}\" is open and {path} says its task is done: it was so on the base, and "
+                             f"the landing session strikes it")
     return problems, waiting, weight
 
 
@@ -495,9 +555,23 @@ def check_tasks(base: str | None) -> int:
     here = path.read_text(encoding="utf-8").split("\n")
     old = _git("show", f"{base}:{name}") if base else None
     base_lines = old.stdout.split("\n") if old is not None and old.returncode == 0 else None
-    problems, waiting, weight = task_rows(here, base_lines, lambda task: (ROOT / task).is_file())
+    def done(task: str) -> str | None:
+        """Whether the file of an open row says its task is done, and since when."""
+        try:
+            text = (ROOT / task).read_text(encoding="utf-8")
+        except OSError:
+            return None
+        if not says_done(text):
+            return None
+        before = _git("show", f"{base}:{task}") if base else None
+        return "base" if before is None or (before.returncode == 0 and says_done(before.stdout)) else "here"
+
+    notes: list[str] = []
+    problems, waiting, weight = task_rows(here, base_lines, lambda task: (ROOT / task).is_file(), done, notes)
     for problem in problems:
         print(f"  FAIL  {name}: {problem}")
+    for note in notes:
+        print(f"  WARN  {name}: {note}")
     verdict, words = rules_weight(here, base_lines)
     print(f"  {verdict:<4}  {name}: {words}")
     if verdict == "FAIL":

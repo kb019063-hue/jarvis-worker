@@ -33,10 +33,16 @@ zero". While the phase was in the sandbox Phase 892 (#892, merged the same
 day) replaced the `-1` sentinel across the box lengths with `kNoPercent`
 (minus infinity, which no parsed percentage can be) and made
 `resolve_percentages` ask each property whether its result may go below
-zero; the three `text-indent` fields ride that scheme now, `non_negative`
-false like a margin. The suite's `-5%` case (−20 in the 400px block) is the
-assertion the design point is load-bearing either way: the `-1` scheme
-fails it.
+zero; the three `text-indent` fields ride that scheme now. The share is
+not resolved in `resolve_percentages` at all: a percentage of `text-indent`
+is of the block's own inline-axis inner size (CSS Text 3, `text-indent`),
+which is not named until the block breaks its lines, so
+`layout_inline_formatting_context` resolves it there — the landing
+session's reference run against Chromium 158 caught the first version
+using the containing block's width, where `10%` of a 400px block in an
+800px body is 40 and that version laid 80. The suite's `-5%` case (−20 in
+the 400px block) is the assertion the design point is load-bearing either
+way: the `-1` scheme fails it.
 
 **What the fix does not touch.** The read-back still answers `10%` and
 `calc(10% + 4px)` as written — that path reads declarations, not
@@ -47,4 +53,8 @@ the other one (the phase write-up's "Still open" keeps that list).
 
 Verified: `make suite SUITE=tests/suites/900-text-indent-moves-the-first-line.cpp`
 → `1 suite(s) passed`; the same suite against the one line reverted ends on
-signal 6 at its first assertion; `make -j2 test` → all 868 suites pass.
+signal 6 at its first assertion; `make -j2 test` → all 871 suites pass; and
+the landing session's reference run against Chromium 158 — 30 measures on
+one page, 22 wrong on `main` — put the mended version at the numbers the
+references paint (18 of the 22 right as first written, the share's basis
+and the later anonymous block mended from that run).

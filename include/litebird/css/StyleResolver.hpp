@@ -629,13 +629,14 @@ struct ComputedStyle {
     TextAlign text_align{TextAlign::Start};
     /// `text-indent` (CSS Text 3 §2.1): the first line of a block starts this
     /// far in from the content edge, and later lines start at the edge again.
-    /// Inherited. `text_indent` is the used pixels; a share of the containing
-    /// block's width is kept apart in `text_indent_percent` (`kNoPercent`
-    /// when there is none — and a negative share is a share, since
-    /// `text-indent: -10%` hangs the line out) with `text_indent_calc` the
-    /// length a `calc()` carried beside it, and
-    /// `LayoutBox::resolve_percentages` adds the two once the block is named
-    /// (the way `width_percent` and `calc_parts.width` do).
+    /// Inherited. `text_indent` is the used pixels; a share of the block's
+    /// own inline-axis inner size is kept apart in `text_indent_percent`
+    /// (`kNoPercent` when there is none — and a negative share is a share,
+    /// since `text-indent: -10%` hangs the line out) with `text_indent_calc`
+    /// the length a `calc()` carried beside it. The share is resolved where
+    /// the lines are broken, `layout_inline_formatting_context`, because
+    /// that inner size is not named until then — not in
+    /// `resolve_percentages`, whose basis is the containing block's width.
     float text_indent{0.0f};
     float text_indent_percent{kNoPercent};
     float text_indent_calc{0.0f};
@@ -754,8 +755,7 @@ struct ComputedStyle {
                margin_percent.top != kNoPercent || margin_percent.right != kNoPercent ||
                margin_percent.bottom != kNoPercent || margin_percent.left != kNoPercent ||
                padding_percent.top != kNoPercent || padding_percent.right != kNoPercent ||
-               padding_percent.bottom != kNoPercent || padding_percent.left != kNoPercent ||
-               text_indent_percent != kNoPercent;
+               padding_percent.bottom != kNoPercent || padding_percent.left != kNoPercent;
     }
 
     // Floats and clearance (CSS 2.1, sections 9.5 and 9.5.2)

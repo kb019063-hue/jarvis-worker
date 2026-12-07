@@ -14,30 +14,34 @@ out. Measured on 7 December 2026 by the landing session, `main` at
 **Done in Phase 900** ([phase](../phases/900-text-indent-moves-the-first-line.md),
 [finding](../findings/900-text-indent-was-read-and-never-laid.md)): all four
 of the rows the task named — the first line of a block is indented by the
-length, a percentage is of the containing block's width, a value below zero
-hangs the line out (a length and a share alike: `calc(10% + 4px)` lays 44,
-`-5%` lays −20), and the property is inherited, through an anonymous block's
-copy as well as a child's. `make suite
+length, a percentage is of the block's own inline-axis inner size (the
+row's own table says so: 40 is 10% of the 400px block, measured in a page
+800 wide; CSS Text 3, `text-indent`), a value below zero hangs the line
+out (a length and a share alike: `calc(10% + 4px)` lays 44, `-5%` lays
+−20), and the property is inherited, through an anonymous block's copy as
+well as a child's — and an anonymous block takes it only as its parent's
+first child, so a later run after a block child starts at the edge (CSS 2.1
+§16.1). `make suite
 SUITE=tests/suites/900-text-indent-moves-the-first-line.cpp` → `1 suite(s)
 passed`, and the same suite against the one layout line reverted fails at
-its first assertion.
+its first assertion. The landing session's reference run against Chromium
+158 (30 measures on one page) mended the share's basis and that
+first-child rule into this phase.
 
 **Still open:** what Phase 900 found beside the four rows, none of it
 measured: which way the indent hangs in an `rtl` container (the fix adds to
-the x this engine accumulates from, which is the LTR content edge);
-intrinsic sizing (`min_content_width` / `max_content_width`) ignores the
-indent; and whether an inline-block's or table cell's own first line should
-carry the inherited indent was applied as the block-container rule reads it,
-without a Chrome or Firefox run beside it.
+the x this engine accumulates from, which is the LTR content edge — the
+reference run saw the same); and intrinsic sizing
+(`min_content_width` / `max_content_width`) ignores the indent.
 
 ## Files
 
 - `include/litebird/css/StyleResolver.hpp`: the three `ComputedStyle`
-  members and `has_percent_lengths()`.
+  members.
 - `src/css/StyleResolver.cpp`: the `apply_longhand` branch, the parent copy,
   `inherited_only`'s copy, `defers_its_percentage`, `hash()`.
-- `src/layout/LayoutBox.cpp`: `resolve_percentages` and the first line's
-  start in `layout_inline_formatting_context`.
+- `src/layout/LayoutBox.cpp`: the first line's start and the share's
+  resolution in `layout_inline_formatting_context`.
 - `tests/suites/900-text-indent-moves-the-first-line.cpp`.
 
 ## Described in

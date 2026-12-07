@@ -1197,11 +1197,16 @@ bool normalize_quotes(const std::string& value, std::string& out) {
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
     const std::string value = trim(text);
-    if (value.empty()) return false;
+    // CSS Variables 1 §2: any token sequence is a custom property's value,
+    // including none — `--x: ` is the declaration the references write back
+    // as `--x: ;` (Phase 888, finding 888; finding 847's cause 7). The empty
+    // value invalidates every other property, so the custom branch comes
+    // first and the empty check below applies to the rest.
     if (is_custom_property(property)) {
         out = value;
         return true;
     }
+    if (value.empty()) return false;
     const std::string lower = ascii_lower(value);
     if (is_grid_property(property)) {
         if (is_global_keyword(lower)) {
@@ -2827,7 +2832,13 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
             }
-            if (!declaration.name.empty() && !declaration.value.empty()) out.push_back(std::move(declaration));
+            // An empty value is invalid for every property but a custom one:
+            // CSS Variables 1 §2 allows any token sequence, including none,
+            // so `--x: ` is a declaration (Phase 888).
+            if (!declaration.name.empty() &&
+                (!declaration.value.empty() || is_custom_property(declaration.name))) {
+                out.push_back(std::move(declaration));
+            }
         }
         current.clear();
     };

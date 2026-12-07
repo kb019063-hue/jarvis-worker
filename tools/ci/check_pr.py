@@ -878,7 +878,21 @@ class Report:
 
 
 def file_on_main(path: str) -> bool:
-    """Is this file on `main`, as the clone has it from origin? (A name that ends in `/`: this directory.)"""
+    """Is this file on `main`, as the clone has it from origin? (A name that
+    ends in `/`: this directory. A pattern, `docs/tasks/861-*.md`: a file of
+    `main` that it fits.)
+
+    The pattern was not asked until 7 December 2026. #876 named the file of
+    the task it had taken as `docs/tasks/861-*.md`; #861 was a watch's own
+    pull request, which wrote task files and no phase, so "is a phase of that
+    number written" said no, and `claim 876` told its agent to rename a file
+    of `main`: "rename it (`docs/tasks/876-...`)". Three hours earlier #872
+    had renamed the file of its task that way and was sent back for it."""
+    if re.search(r"[*?\[]", path):
+        import fnmatch
+        directory, _, tail = path.rpartition("/")
+        listed = git("ls-tree", "--name-only", f"origin/main:{directory}" if directory else "origin/main")
+        return listed.returncode == 0 and any(fnmatch.fnmatchcase(name, tail) for name in listed.stdout.split("\n") if name)
     return git("cat-file", "-e", f"origin/main:{path.rstrip('/')}").returncode == 0
 
 
@@ -3451,6 +3465,17 @@ def self_test() -> int:
              Main({1}, {1}, {1}, {1}, 1, 1), on_main_file=lambda name: name.startswith("src/"))],
          [(True, "#387 had tools/new.py first, and `main` has no such file: tw"),
           (False, "#387, opened first, changes src/js/JsInterpreter.cpp too. It")]),
+        ("the file of the task it takes, named by a pattern that fits a file of main, is its own to change",
+         claim_problems(
+             dict(claim("Task: a row\nFiles: `src/a.cpp`, `docs/tasks/861-*.md`, `docs/tasks/876-*.md`\nPhase and finding: this pull request's number\nAgent: Vega\n"),
+                  number=876, phase=876, finding=876),
+             [], Main({1}, {1}, {1}, {1}, 1, 1), on_main_file=lambda name: name in ("src/a.cpp", "docs/tasks/861-*.md")), []),
+        ("...and a pattern under another number that fits nothing on main is still to be renamed",
+         [text[:58] for blocking, text in claim_problems(
+             dict(claim("Task: a row\nFiles: `src/a.cpp`, `docs/tasks/861-*.md`\nPhase and finding: this pull request's number\nAgent: Vega\n"),
+                  number=876, phase=876, finding=876),
+             [], Main({1}, {1}, {1}, {1}, 1, 1), on_main_file=lambda name: name == "src/a.cpp")],
+         ["`docs/tasks/861-*.md` is called by 861, and this pull requ"]),
         ("...nor do two pull requests that both name it bare share it",
          same_files({"docs/phases/", "docs/findings/"}, {"docs/phases/", "docs/findings/"}), []),
         ("...a file in it that two name is still shared",

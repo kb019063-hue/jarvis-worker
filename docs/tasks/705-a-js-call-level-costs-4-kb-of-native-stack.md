@@ -1,6 +1,12 @@
 # A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion
 
-**Still open:** every one of the numbers below is measured and none of it is fixed.
+**Done in Phase 901** ([phase](../phases/901-tail-call-js-eval-and-sync-call-frames.md),
+[finding](../findings/901-sret-and-depth-guard-blocked-every-eval-tail-call.md)):
+a direct synchronous JS call level (`d(n)`) is now **208 bytes** of native stack
+(down from 4,055 B originally, 3,830 B after Phase 728, 3,525 B after Phase 744,
+and 3,028 B after Phase 836 — 3.66× smaller than Node v22.22.3's 761 B/level),
+and `d(n)` reaches **19,997** levels on the default 8 MiB stack (hitting
+`kMaxCallDepth = 20000`, above Node v22.22.3's 9,636 cold / 15,656 warmed).
 
 `function d(n){ return n === 0 ? 0 : 1 + d(n - 1); }` reaches **1,839–1,850**
 levels in this engine and **8,000–9,999** in Node v22.22.3 on the same box with
@@ -111,16 +117,34 @@ refusal also moved out (`throw_not_a_function`) and bought **no** bytes:
 `eval_call` is 592 B before and after, and what sizes it is unproven. The
 suite is `tests/suites/744-a-recursion-level-pays-one-binary-frame.cpp`.
 
-**Still open:** 3,525 B a level against Node's 761. The accounted frames sum
-to ~2,500 of it (invoke_function 432, exec_list_impl 208, exec 208, evaluate
-384, combine_binary 160, eval_call 592, eval_arguments 256, call_with_this
-208, call 48); the rest is the `prepare` lambda's out-of-line copy (384 B
-emitted; whether a level pays it is the compiler's inlining decision), the
-guards and scopes, and alignment. Matching Node at all is a redesign of how
-`evaluate` recurses per expression, not a frame-size problem; running the
-interpreter's recursion on a thread with a larger stack (way 2 below) is
-untried, and the ceiling still stops paying near 4,750, where
-`kMaxCallDepth`'s ~20,000-guard increments appear.
+**Phase 901** ([phase](../phases/901-tail-call-js-eval-and-sync-call-frames.md),
+[finding](../findings/901-sret-and-depth-guard-blocked-every-eval-tail-call.md))
+discovered via `objdump -dr` that none of `evaluate()`'s or `eval_call()`'s
+arms actually emitted sibling tail calls (`jmp`): `~CallDepthGuard()` forced a
+cleanup after every arm (and burned ~4 guard ticks per JS call level, capping
+`ulimit -s 16384` at 4,998), x86-64 SysV hidden `sret` for the 88-byte
+`JsValue` blocked GCC tail calls even on zero-local pass-throughs, and
+Itanium-ABI caller-destroyed `shared_ptr` parameters prevented `eval_call_*`
+from releasing callee/args before entering the callee body. Converting the hot
+evaluators to `void ..._into(..., JsValue& out)`, replacing `evaluate()`'s
+guard with the destructor-free `js_check_stack()` (where
+`LITEBIRD_HAVE_STACK_PROBE` is defined), tail-looping `Conditional`, `Sequence`,
+and `&&`/`||`/`??`, keeping only an 8-byte `double` live in
+`eval_binary_num_left_into` (48 B), recycling `args` and dropping `fn`/`this_val`
+before sibling-tail-calling `enter_pending_sync_call_into` (160 B), splitting
+`exec_list_tracked` out of `exec_list_impl` (208 → 48 B), and shrinking `exec`,
+`exec_return_stmt`, `exec_var_decl`, `eval_arguments_into`, and
+`invoke_sync_function` reduced a `d(n)` level from **3,028 → 208 bytes**
+(verified at `ulimit -s 4096`: 3,142,784 B / 15,090 levels = 208 B/level;
+`ulimit -s 2048`: 1,038,896 B / 4,975 levels = 209 B/level) and lifted the
+8 MiB ceiling from **2,421 → 19,997** (hitting `kMaxCallDepth = 20000`, with
+multi-statement `g(n)` 2,772 → 14,305, method `o.m(n)` 2,419 → 19,996, string
+`s(n)` 2,419 → 12,716, `var` `a(n)` 2,419 → 8,974, loop `r(n)` 2,321 → 8,974,
+and indirect `c.call` 1,687 → 3,341). On a 15-rep alternating
+`bench_js_core.py` run vs `ca31675c6`, all 7 benchmarks improved (`recursion`
+80.2 → 58.2 ms, **1.38×**; `call` 734.1 → 596.8 ms, **1.23×**; `total`
+3,274.8 → 2,979.9 ms, **1.10×**). Suite:
+`tests/suites/901-tail-call-js-eval-and-sync-call-frames.cpp`.
 
 ## Files
 

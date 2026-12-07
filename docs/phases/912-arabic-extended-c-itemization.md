@@ -166,3 +166,54 @@ binary bytes remain **17328680 → 17328680**, configured CLI bytes
 Generator reruns preserve all three font and oracle SHA256s; Python
 compilation, documentation/suite shape, number and whitespace checks pass.
 The bounded repair is complete; CI and watch-aware landing follow.
+
+## First main refresh after the watch ended
+
+The first handoff head `707dd6abd` passed all eleven plain-build CI jobs;
+the watch ended before landing it. Main advanced to `f6d5bcee7`; merged
+cleanly in `7bdc89a5e`. Verification below is on pushed head `4ea32871b`.
+No script/matching production edit was needed. `912-build-main-control.py`
+asserts **only FontRenderer.cpp differs in all executable sources/headers**,
+compiles main's exact version and relinks against the same other objects.
+This creates same-main normal/configured references without a second branch.
+
+- Full gates rerun: **875 engine suites +114 cross-origin checks**, all
+  conformance/WPT/tree/XML/render gates above retain their results. Same-main
+  strict **119-page** comparison: **zero differences**, tolerance zero.
+- Same-main configured CLI **180/213 → 213/213**, the same33 repaired rows.
+- Exact canonical own ASan/UBSan rerun exclusively after push: **7752**
+  checks, no report. Complete exclusive `make -j1 fuzz` rerun: **zero findings**.
+- Another exclusive **31-repetition** rotating cost run, one warmup, same
+  200-line workloads; each cell is **main / main-copy / current** milliseconds:
+
+| Workload | Refreshed cost ms |
+| --- | --- |
+| System | 49.247 / 48.676 / 47.974 |
+| Ordinary | 49.949 / 48.901 / 48.466 |
+| Greek control | 45.960 / 44.890 / 44.907 |
+| Inherited | 45.212 / 44.660 / 44.626 |
+| Arabic Inherited | 48.916 / 48.432 / 49.830 |
+| Named ordinary mark | 48.516 / 48.543 / 48.908 |
+| Supplement | 50.310 / 50.080 / 51.019 |
+| Latin holes | 50.032 / 52.007 / 49.586 |
+| Arabic holes | 52.884 / 49.469 / 50.860 |
+| Mixed holes | 57.171 / 54.371 / 53.734 |
+| Extended-C named mark | 49.259 / 51.495 / 48.904 |
+| Extended-C installed mark | 48.407 / 48.690 / 48.236 |
+| Installed ordinary mark | 50.157 / 50.962 / 50.165 |
+
+All ten invariant rows retain exact pixels; three intended rows differ.
+The earlier Greek slowdown does **not** reproduce on this main/build, but
+is retained above. Arabic Inherited is **0.914 ms / 1.9% slower** in this
+run; no claim of speedup or zero overhead. Peak RSS median ranges are
+**26332–27152 / 26292–27216 / 25968–26840 KiB**, not a memory-saving claim.
+Normal file bytes **17353792 → 17353776** and configured bytes
+**17367192 → 17367192** (layout/build-size noise, not an optimization).
+
+Reproduce after `make all` and `912-build-cli-fixture.py`:
+`python3 tests/font/912-build-main-control.py --main-ref f6d5bcee74688562cc1dc8faadb46a7ae21d797b`;
+use `build/litebird-main-refresh-912` as strict diff BEFORE, and
+`build/912-cli-main-refresh` as CLI/cost `--binary`/`--before`. No build
+artifacts committed. The original23 earlier CLI checks remain historical
+results on the pre-refresh production head; refreshed full native gates
+cover all their suites again.

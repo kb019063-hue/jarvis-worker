@@ -24,7 +24,11 @@ after push. Full **871-suite** gates, strict **119-page** pixels and
 isolated fuzzing pass. All **23** earlier CLI checks pass. Two isolated
 31-repetition cost runs preserve every invariant pixel row; Greek control
 measures **2.0% / 7.6%** slower, with no speedup/zero-overhead or memory-saving
-claim. Binary size is unchanged. The bounded repair is complete. See
+claim. The first main refresh reruns **875 suites**, same-main **180/213 → 213/213**,
+canonical **7752** sanitizer checks, isolated fuzz and strict **119-page**
+pixels successfully. A third isolated31-repetition run does not reproduce
+the Greek slowdown; Arabic Inherited is **1.9%** slower. All costs and build
+sizes remain recorded in the phase. The bounded repair is complete. See
 [Phase 912](../phases/912-arabic-extended-c-itemization.md) for reproducible
 commands, dependencies, oracle limits and status.
 

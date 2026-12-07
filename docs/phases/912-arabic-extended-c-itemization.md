@@ -217,3 +217,47 @@ use `build/litebird-main-refresh-912` as strict diff BEFORE, and
 artifacts committed. The original23 earlier CLI checks remain historical
 results on the pre-refresh production head; refreshed full native gates
 cover all their suites again.
+
+## Second (last) main refresh
+
+Head `8f7b59329` passed all eleven plain-build CI jobs, but main advanced
+again with #901's JS evaluator work. Merged `1f3da1e62` cleanly and pushed
+`4172ec0ad`. This is the second main refresh; no further main chase.
+The same normal gates rerun successfully: **876 engine suites +114
+cross-origin checks**, conformance/corpus/tree/XML/render results unchanged,
+strict **119-page** same-main pixels unchanged, configured same-main CLI
+**180/213 → 213/213**. Canonical own ASan/UBSan **7752 checks** rerun
+exclusively after push, no report, followed by another exclusive complete
+`make -j1 fuzz`: **zero findings**. No production edit beyond the original
+three assigned Arabic ranges.
+
+Fourth exclusive **31-repetition** cost run, same methodology, medians
+**main / main-copy / current** milliseconds:
+
+| Workload | Final refreshed cost ms |
+| --- | --- |
+| system | 47.425 / 46.800 / 48.992 |
+| ordinary | 49.554 / 46.553 / 47.406 |
+| greek-control | 46.879 / 44.718 / 44.165 |
+| inherited | 43.618 / 43.031 / 42.526 |
+| arabic-inherited | 46.703 / 45.878 / 45.325 |
+| named-mark | 46.934 / 45.320 / 46.569 |
+| supplement | 50.196 / 48.549 / 50.211 |
+| unassigned-latin | 45.366 / 44.794 / 45.059 |
+| unassigned-arabic | 47.330 / 44.774 / 46.848 |
+| mixed | 47.522 / 47.021 / 46.318 |
+| extended-mark | 45.738 / 44.868 / 45.541 |
+| extended-installed | 45.230 / 44.991 / 44.807 |
+| installed | 45.068 / 45.181 / 45.310 |
+
+All ten invariant pixel rows remain exactly equal; only the three intended
+rows change. System control is **1.567 ms /3.3% slower** in this run;
+installed ordinary mark **0.242 ms /0.5% slower**. The prior Greek and Arabic
+Inherited slowdowns do not reproduce here, but remain in the record. These
+are full child-process render/PNG costs: no speedup or zero-overhead claim.
+Peak-RSS median ranges **26308–27060 / 26312–27064 / 26188–27004 KiB**, no memory-saving claim.
+Normal file bytes **17380856 →17380840**; configured **17394256 →17394256**.
+Use the guarded main-control builder above with
+`--main-ref 1f3da1e621ad0f53ba1088ccf91e2b5496860915` to reproduce final
+same-main controls. Documentation/suite shape, number, Python compilation
+and whitespace checks pass before the last push.

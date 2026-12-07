@@ -28,7 +28,10 @@ claim. The first main refresh reruns **875 suites**, same-main **180/213 → 213
 canonical **7752** sanitizer checks, isolated fuzz and strict **119-page**
 pixels successfully. A third isolated31-repetition run does not reproduce
 the Greek slowdown; Arabic Inherited is **1.9%** slower. All costs and build
-sizes remain recorded in the phase. The bounded repair is complete. See
+sizes remain recorded in the phase. Second/last main refresh passes
+**876 suites**, same-main CLI and strict pixels, own7752 sanitizer checks
+and isolated fuzz; fourth31-repetition costs record a **3.3%** slower system
+control, with no zero-overhead claim. The bounded repair is complete. See
 [Phase 912](../phases/912-arabic-extended-c-itemization.md) for reproducible
 commands, dependencies, oracle limits and status.
 

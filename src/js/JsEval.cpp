@@ -1274,128 +1274,246 @@ JsInterpreter::EnvPtr JsInterpreter::prepare_function_env(const FunctionNode& no
     return exec_env;
 }
 
-JsValue JsInterpreter::invoke_sync_function(const FunctionNode& node, const EnvPtr& closure,
-                                            const JsValue& callee, const JsValue& this_val, bool is_construct,
-                                            const std::vector<JsValue>& args, const JsValue* new_target) {
-    CallDepthGuard depth_guard(*this);
-    JsIntrinsics::set_current(m_realm.get());
-    static const ScriptOrModuleRecord kEmptyScriptRecord{};
-    const auto* callee_fd = callee.function_data();
-    ScriptOrModuleScope script_scope(*this, callee_fd ? callee_fd->script_or_module : kEmptyScriptRecord);
+namespace {
 
-    if (node.is_class_constructor && !is_construct) {
-        js_throw_type_error("Class constructor " + node.name + " cannot be invoked without 'new'");
+const JsValue& undefined_value() {
+    static const JsValue kUndefined;
+    return kUndefined;
+}
+
+[[gnu::noinline]] [[noreturn]] void throw_class_constructor_without_new(const std::string& name) {
+    js_throw_type_error("Class constructor " + name + " cannot be invoked without 'new'");
+}
+
+std::size_t sync_env_capacity(const FunctionNode& node) {
+    if (!node.simple_params || node.has_parameter_expressions) return 0;
+    std::size_t capacity = node.params.size() + node.var_names.size();
+    if (!node.is_arrow) {
+        ++capacity; // `this`
+        if (node.uses_arguments) ++capacity;
+        if (node.is_class_constructor || node.uses_new_target) capacity += 2;
+        if (node.uses_super) ++capacity;
     }
+    if (node.body) capacity += node.body->functions.size();
+    return capacity;
+}
 
-    // The statically known bindings of a simple function are available before
-    // it runs. Reserve the bounded common frame (and reuse a pooled frame when
-    // available) so small non-escaping calls avoid per-call `make_shared`,
-    // vector growth, and scope-registry lock churn.
-    std::size_t capacity = 0;
-    if (node.simple_params && !node.has_parameter_expressions) {
-        capacity = node.params.size() + node.var_names.size();
-        if (!node.is_arrow) {
-            ++capacity; // `this`
-            if (node.uses_arguments) ++capacity;
-            if (node.is_class_constructor || node.uses_new_target) capacity += 2;
-            if (node.uses_super) ++capacity;
+bool script_record_needs_push(const std::vector<JsValue::ScriptOrModuleRecord>& stack,
+                              const JsValue::ScriptOrModuleRecord& record) {
+    if (stack.empty()) {
+        return record.has_script || !record.base_url.empty() ||
+               record.include_credentials || record.omit_credentials;
+    }
+    const auto& top = stack.back();
+    return top.has_script != record.has_script ||
+           top.include_credentials != record.include_credentials ||
+           top.omit_credentials != record.omit_credentials ||
+           top.base_url != record.base_url;
+}
+
+/// Transfers ownership of an already-prepared synchronous JS call across a
+/// sibling tail call from `eval_call_*` into `enter_pending_sync_call()`.
+/// On the Itanium C++ ABI, passing a `shared_ptr` by value forces the caller
+/// to destroy the argument after the call, blocking `jmp` tail calls and
+/// pinning `eval_call`'s `JsValue` callee/receiver locals on the native stack
+/// for the entire recursion depth. `prepare_sync_call` writes this slot only
+/// on its final non-throwing move, and `enter_pending_sync_call` drains it
+/// into local RAII guards on entry before executing any throwing check or JS.
+struct PendingSyncCall {
+    std::shared_ptr<const AstNode> node;
+    std::shared_ptr<JsEnvironment> env;
+    JsValue::ScriptOrModuleRecord script;
+    bool has_script_record{false};
+};
+
+PendingSyncCall& pending_sync_call() {
+    static thread_local PendingSyncCall slot;
+    return slot;
+}
+
+void bind_simple_sync_params(const FunctionNode& node, const std::shared_ptr<JsEnvironment>& env,
+                             const std::vector<JsValue>& args) {
+    const JsValue& undef = undefined_value();
+    const size_t param_count = node.params.size();
+    if (!node.uses_arguments && param_count > 0) {
+        const std::string& p0 = node.params[0].target->name;
+        env->define_fresh(p0, !args.empty() ? args[0] : undef);
+        if (param_count > 1) {
+            const std::string& p1 = node.params[1].target->name;
+            if (p1 != p0) {
+                env->define_fresh(p1, args.size() > 1 ? args[1] : undef);
+            } else {
+                env->define(p1, args.size() > 1 ? args[1] : undef);
+            }
+            for (size_t i = 2; i < param_count; ++i) {
+                env->define(node.params[i].target->name, i < args.size() ? args[i] : undef);
+            }
         }
-        if (node.body) capacity += node.body->functions.size();
+    } else {
+        for (size_t i = 0; i < param_count; ++i) {
+            env->define(node.params[i].target->name, i < args.size() ? args[i] : undef);
+        }
     }
+    for (const auto& name : node.var_names) {
+        if (!env->has_own(name)) env->define_fresh(name, undef);
+    }
+}
+
+[[gnu::noinline]] void push_script_record(std::vector<JsValue::ScriptOrModuleRecord>& stack,
+                                          JsValue::ScriptOrModuleRecord& pending_record,
+                                          bool& has_pending, bool& pushed) {
+    JsValue::ScriptOrModuleRecord record = std::move(pending_record);
+    pending_record = JsValue::ScriptOrModuleRecord{};
+    has_pending = false;
+    stack.push_back(std::move(record));
+    pushed = true;
+}
+
+} // namespace
+
+void JsInterpreter::bind_non_arrow_special_slots(const FunctionNode& node, const EnvPtr& env,
+                                                 const JsValue& callee, const JsValue& this_val,
+                                                 bool is_construct, const std::vector<JsValue>& args,
+                                                 const JsValue* new_target) {
+    if (!node.is_strict && !this_val.is_object_like() && !this_val.is_nullish()) {
+        env->define_fresh("this", js_to_object(this_val));
+    }
+    if (node.uses_arguments) {
+        env->define_fresh("arguments", make_arguments_object(node, callee, args, env));
+    }
+    if (node.is_class_constructor || node.uses_new_target) {
+        env->define_fresh("%fn", callee);
+        env->define_fresh("%new.target", !is_construct ? undefined_value() : new_target ? *new_target : callee);
+    }
+    if (node.is_derived_constructor) {
+        env->this_binding = JsEnvironment::ThisBinding::Unbound;
+        env->mark_uninitialized("this");
+    }
+    if (node.uses_super && callee.is_function()) {
+        JsObject* home_cell = callee.property_cell();
+        const JsValue* home_slot = home_cell ? home_cell->find_slot("home") : nullptr;
+        env->define_fresh("%home", home_slot ? *home_slot : undefined_value());
+    }
+}
+
+void JsInterpreter::prepare_sync_call(const std::shared_ptr<const AstNode>& node_holder,
+                                      const EnvPtr& closure, const JsValue& callee,
+                                      const JsValue& this_val, const std::vector<JsValue>& args) {
+    JsIntrinsics::set_current(m_realm.get());
+    const auto& node = *static_cast<const FunctionNode*>(node_holder.get());
+    if (node.is_class_constructor) throw_class_constructor_without_new(node.name);
+
+    const bool simple_sync = node.simple_params && !node.has_parameter_expressions &&
+                             (!node.body || (node.body->lexical_decls.empty() && node.body->functions.empty()));
+
     struct EnvRecycleGuard {
         JsInterpreter& interp;
         EnvPtr env;
         ~EnvRecycleGuard() { interp.release_env(env); }
     } env_guard{*this, acquire_env(closure ? closure : m_global_env, /*is_var_scope=*/true,
-                                   node.is_strict, capacity)};
+                                   node.is_strict, sync_env_capacity(node))};
     const EnvPtr& env = env_guard.env;
 
     if (!node.is_arrow) {
-        // Arrow functions bind none of these; lookups fall through to the
-        // enclosing function's scope, which is exactly lexical `this`.
         if (node.is_strict || this_val.is_object_like()) {
             env->define_fresh("this", this_val);
         } else if (this_val.is_nullish()) {
-            env->define_fresh("this", m_global_object);       // sloppy mode: no receiver means the global object
-        } else {
-            env->define_fresh("this", js_to_object(this_val)); // sloppy mode: a primitive receiver is wrapped
+            env->define_fresh("this", m_global_object);
         }
-        if (node.uses_arguments) {
-            // Out of `invoke_sync_function` itself: the block carried the
-            // mapped-arguments vector and the parameter-name copy that only a
-            // function which reads `arguments` needs, and every ordinary call
-            // level paid for their locals all the same (Phase 728's precedent
-            // on `eval_call`'s `super.m()` arm).
-            env->define_fresh("arguments", make_arguments_object(node, callee, args, env));
-        }
-        if (node.is_class_constructor || node.uses_new_target) {
-            env->define_fresh("%fn", callee);
-            // The function `new` was applied to: this one, unless this call is
-            // a `super(...)` further down, or a Reflect.construct that names
-            // another. Undefined in a plain call.
-            env->define_fresh("%new.target", !is_construct ? JsValue::make_undefined() : new_target ? *new_target : callee);
-        }
-        if (node.is_derived_constructor) {
-            env->this_binding = JsEnvironment::ThisBinding::Unbound;
-            env->mark_uninitialized("this");
-        }
-        if (node.uses_super && callee.is_function()) {
-            JsObject* home_cell = callee.property_cell();
-            const JsValue* home_slot = home_cell ? home_cell->find_slot("home") : nullptr;
-            env->define_fresh("%home", home_slot ? *home_slot : JsValue::make_undefined());
+        if ((!node.is_strict && !this_val.is_object_like() && !this_val.is_nullish()) ||
+            node.uses_arguments || node.uses_new_target || node.uses_super) {
+            EnvScope special_scope(env);
+            bind_non_arrow_special_slots(node, env, callee, this_val, /*is_construct=*/false, args, nullptr);
         }
     }
 
-    EnvScope env_scope(env);
-
-    JsValue result;
-    const bool simple_sync = node.simple_params && !node.has_parameter_expressions &&
-                             (!node.body || (node.body->lexical_decls.empty() && node.body->functions.empty()));
+    const auto* callee_fd = callee.function_data();
+    EnvPtr exec_env;
     if (simple_sync) {
-        const size_t param_count = node.params.size();
-        if (!node.uses_arguments && param_count > 0) {
-            const std::string& p0 = node.params[0].target->name;
-            env->define_fresh(p0, !args.empty() ? args[0] : JsValue::make_undefined());
-            if (param_count > 1) {
-                const std::string& p1 = node.params[1].target->name;
-                if (p1 != p0) {
-                    env->define_fresh(p1, args.size() > 1 ? args[1] : JsValue::make_undefined());
-                } else {
-                    env->define(p1, args.size() > 1 ? args[1] : JsValue::make_undefined());
-                }
-                for (size_t i = 2; i < param_count; ++i) {
-                    env->define(node.params[i].target->name, i < args.size() ? args[i] : JsValue::make_undefined());
-                }
-            }
-        } else {
-            for (size_t i = 0; i < param_count; ++i) {
-                env->define(node.params[i].target->name, i < args.size() ? args[i] : JsValue::make_undefined());
-            }
-        }
-        for (const auto& name : node.var_names) {
-            if (!env->has_own(name)) env->define_fresh(name, JsValue::make_undefined());
-        }
-        // A base class runs its field initialisers before the constructor body; a
-        // derived class runs them when super() returns.
-        if (node.is_class_constructor && !node.is_derived_constructor) {
-            initialize_fields(callee, this_val);
-        }
-        result = run_function_body(node, env);
+        bind_simple_sync_params(node, env, args);
+        exec_env = std::move(env_guard.env);
     } else {
-        EnvRecycleGuard exec_guard{*this, prepare_function_env(node, env, args)};
-        if (node.is_class_constructor && !node.is_derived_constructor) {
-            initialize_fields(callee, this_val);
-        }
-        result = run_function_body(node, exec_guard.env);
+        // Non-simple calls can evaluate parameter default expressions (which
+        // may recurse) before `enter_pending_sync_call_into` takes the guard.
+        CallDepthGuard depth_guard(*this);
+        static const ScriptOrModuleRecord kEmptyScriptRecord{};
+        ScriptOrModuleScope script_scope(*this, callee_fd ? callee_fd->script_or_module : kEmptyScriptRecord);
+        EnvScope env_scope(env);
+        exec_env = prepare_function_env(node, env, args);
     }
-    // What a derived constructor made is its `this` as `super(...)` left it,
-    // which need not be the object it was entered with: a parent's
-    // constructor can return another (eval_super_call), and then that one
-    // comes back from here. Whoever called construct() uses an object that
-    // comes back in preference to its own. The constructor may return an
-    // object of its choice instead, or nothing; and if it returns nothing,
-    // `super(...)` has to have run.
-    if (is_construct && node.is_derived_constructor && !result.is_object_like()) {
+
+    const bool need_script = callee_fd && script_record_needs_push(m_script_or_module_stack,
+                                                                   callee_fd->script_or_module);
+    JsValue::ScriptOrModuleRecord script_copy;
+    if (need_script) script_copy = callee_fd->script_or_module;
+
+    // Publish only after every potentially-throwing step has finished.
+    PendingSyncCall& slot = pending_sync_call();
+    slot.node = node_holder;
+    slot.env = std::move(exec_env);
+    slot.script = std::move(script_copy);
+    slot.has_script_record = need_script;
+}
+
+void JsInterpreter::enter_pending_sync_call_into(JsValue& out) {
+    PendingSyncCall& slot = pending_sync_call();
+    std::shared_ptr<const AstNode> node_holder = std::move(slot.node);
+    struct EnvRecycleGuard {
+        JsInterpreter& interp;
+        EnvPtr env;
+        ~EnvRecycleGuard() { interp.release_env(env); }
+    } env_guard{*this, std::move(slot.env)};
+    struct ScriptPopGuard {
+        std::vector<ScriptOrModuleRecord>& stack;
+        bool pushed{false};
+        ~ScriptPopGuard() {
+            if (pushed && !stack.empty()) stack.pop_back();
+        }
+    } script_guard{m_script_or_module_stack};
+    if (slot.has_script_record) [[unlikely]] {
+        push_script_record(m_script_or_module_stack, slot.script, slot.has_script_record, script_guard.pushed);
+    }
+
+    CallDepthGuard depth_guard(*this);
+    EnvScope env_scope(env_guard.env);
+    const auto& node = *static_cast<const FunctionNode*>(node_holder.get());
+    if (!node.body) {
+        out = undefined_value();
+        return;
+    }
+    const auto& stmts = node.body->statements;
+    if (stmts.size() == 1 && stmts[0]->kind == NodeKind::Return) {
+        gc_stress_point();
+        const auto* ret = static_cast<const ReturnStmt*>(stmts[0].get());
+        if (ret->value) {
+            eval_into(ret->value.get(), env_guard.env, out);
+        } else {
+            out = undefined_value();
+        }
+        return;
+    }
+    run_function_body_into(node, env_guard.env, out);
+}
+
+JsValue JsInterpreter::invoke_sync_function_slow(const FunctionNode& node, const EnvPtr& env,
+                                                 const JsValue& callee, const JsValue& this_val,
+                                                 bool is_construct, const std::vector<JsValue>& args) {
+    struct EnvRecycleGuard {
+        JsInterpreter& interp;
+        EnvPtr env;
+        ~EnvRecycleGuard() { interp.release_env(env); }
+    } exec_guard{*this, prepare_function_env(node, env, args)};
+    if (node.is_class_constructor && !node.is_derived_constructor) {
+        initialize_fields(callee, this_val);
+    }
+    if (is_construct && node.is_derived_constructor) {
+        return finalize_derived_constructor(env, run_function_body(node, exec_guard.env));
+    }
+    return run_function_body(node, exec_guard.env);
+}
+
+JsValue JsInterpreter::finalize_derived_constructor(const EnvPtr& env, JsValue result) {
+    if (!result.is_object_like()) {
         if (!result.is_undefined()) {
             js_throw_type_error("Derived constructors may only return object or undefined");
         }
@@ -1409,6 +1527,64 @@ JsValue JsInterpreter::invoke_sync_function(const FunctionNode& node, const EnvP
         }
     }
     return result;
+}
+
+JsValue JsInterpreter::invoke_sync_function(const FunctionNode& node, const EnvPtr& closure,
+                                            const JsValue& callee, const JsValue& this_val, bool is_construct,
+                                            const std::vector<JsValue>& args, const JsValue* new_target) {
+    CallDepthGuard depth_guard(*this);
+    JsIntrinsics::set_current(m_realm.get());
+    static const ScriptOrModuleRecord kEmptyScriptRecord{};
+    const auto* callee_fd = callee.function_data();
+    ScriptOrModuleScope script_scope(*this, callee_fd ? callee_fd->script_or_module : kEmptyScriptRecord);
+
+    if (node.is_class_constructor && !is_construct) {
+        throw_class_constructor_without_new(node.name);
+    }
+
+    struct EnvRecycleGuard {
+        JsInterpreter& interp;
+        EnvPtr env;
+        ~EnvRecycleGuard() { interp.release_env(env); }
+    } env_guard{*this, acquire_env(closure ? closure : m_global_env, /*is_var_scope=*/true,
+                                   node.is_strict, sync_env_capacity(node))};
+    const EnvPtr& env = env_guard.env;
+
+    if (!node.is_arrow) {
+        if (node.is_strict || this_val.is_object_like()) {
+            env->define_fresh("this", this_val);
+        } else if (this_val.is_nullish()) {
+            env->define_fresh("this", m_global_object);
+        }
+        if ((!node.is_strict && !this_val.is_object_like() && !this_val.is_nullish()) ||
+            node.uses_arguments || node.is_class_constructor || node.uses_new_target ||
+            node.is_derived_constructor || node.uses_super) {
+            EnvScope special_scope(env);
+            bind_non_arrow_special_slots(node, env, callee, this_val, is_construct, args, new_target);
+        }
+    }
+
+    EnvScope env_scope(env);
+
+    const bool simple_sync = node.simple_params && !node.has_parameter_expressions &&
+                             (!node.body || (node.body->lexical_decls.empty() && node.body->functions.empty()));
+    if (!simple_sync) {
+        return invoke_sync_function_slow(node, env, callee, this_val, is_construct, args);
+    }
+    bind_simple_sync_params(node, env, args);
+    if (node.is_class_constructor && !node.is_derived_constructor) {
+        initialize_fields(callee, this_val);
+    }
+    if (is_construct && node.is_derived_constructor) {
+        return finalize_derived_constructor(env, run_function_body(node, env));
+    }
+    if (node.body && node.body->statements.size() == 1 &&
+        node.body->statements[0]->kind == NodeKind::Return) {
+        gc_stress_point();
+        const auto* ret = static_cast<const ReturnStmt*>(node.body->statements[0].get());
+        return ret->value ? evaluate(ret->value.get(), env) : JsValue::make_undefined();
+    }
+    return run_function_body(node, env);
 }
 
 JsValue JsInterpreter::invoke_function(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& closure,
@@ -1533,6 +1709,17 @@ JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsV
         }
     }
     return arguments;
+}
+
+void JsInterpreter::run_function_body_into(const FunctionNode& node, const EnvPtr& env, JsValue& out) {
+    Frame frame;
+    frame.is_async_generator_body = node.is_async && node.is_generator;
+    Flow flow = exec_list(node.body->statements, env, frame);
+    if (flow == Flow::Return) {
+        out = std::move(frame.return_value);
+    } else {
+        out = undefined_value();
+    }
 }
 
 JsValue JsInterpreter::run_function_body(const FunctionNode& node, const EnvPtr& env) {
@@ -3391,8 +3578,8 @@ JsInterpreter::Flow JsInterpreter::exec_list(const std::vector<std::unique_ptr<S
     return exec_list_impl(list, env, frame, /*is_clause=*/false);
 }
 
-JsInterpreter::Flow JsInterpreter::exec_list_impl(const std::vector<std::unique_ptr<Stmt>>& list, const EnvPtr& env,
-                                   Frame& frame, bool is_clause) {
+JsInterpreter::Flow JsInterpreter::exec_list_tracked(const std::vector<std::unique_ptr<Stmt>>& list,
+                                                     const EnvPtr& env, Frame& frame, bool is_clause) {
     for (const auto& stmt : list) {
         // ECMA-262 §13.2.2: each statement's completion is UpdateEmpty(result,
         // sl), where sl is what the statements before it left. An empty
@@ -3411,10 +3598,23 @@ JsInterpreter::Flow JsInterpreter::exec_list_impl(const std::vector<std::unique_
         // because the switch wrote `undefined` and a `break` here would carry
         // that out, not the 2 the block left.
         const bool owns_slot = stmt_owns_completion(stmt.get());
-        if (!is_clause && frame.track_completion && frame.completion_empty && !owns_slot) {
+        if (!is_clause && frame.completion_empty && !owns_slot) {
             frame.completion_empty = before_empty;
             frame.completion = before_value;
         }
+        if (flow != Flow::Normal) return flow;
+    }
+    return Flow::Normal;
+}
+
+JsInterpreter::Flow JsInterpreter::exec_list_impl(const std::vector<std::unique_ptr<Stmt>>& list,
+                                                  const EnvPtr& env, Frame& frame, bool is_clause) {
+    if (frame.track_completion) return exec_list_tracked(list, env, frame, is_clause);
+    // Function bodies do not track statement completion values: keeping the
+    // 88-byte `before_value` local in `exec_list_tracked` avoids reserving and
+    // copying a `JsValue` on every statement of every function call.
+    for (const auto& stmt : list) {
+        Flow flow = exec(stmt.get(), env, frame);
         if (flow != Flow::Normal) return flow;
     }
     return Flow::Normal;
@@ -3430,34 +3630,35 @@ JsInterpreter::Flow JsInterpreter::exec_block(const BlockStmt* block, const EnvP
     return exec_list(block->statements, scope, frame);
 }
 
+void JsInterpreter::exec_var_decl_with(const std::string& name, const Pattern& target,
+                                       const Expr* init, const EnvPtr& env) {
+    // ECMA-262 §14.3.2.1: ResolveBinding(bindingId) runs before the initializer.
+    Reference lhs = resolve_identifier_reference(name, env);
+    JsValue value = evaluate_named(init, env, name);
+    if (lhs.is_with) {
+        write_reference(lhs, value, env);
+    } else {
+        bind_pattern(target, value, env, BindMode::Var);
+    }
+}
+
 void JsInterpreter::exec_var_decl(const VarDeclStmt* stmt, const EnvPtr& env) {
+    const BindMode mode = stmt->kind == JsDeclKind::Var
+        ? BindMode::Var
+        : (stmt->kind == JsDeclKind::Const ? BindMode::Const : BindMode::Let);
     for (const auto& decl : stmt->decls) {
+        if (mode == BindMode::Var && !decl.init) continue; // `var x;` was hoisted and has no effect here
         const bool is_name = decl.target->kind == Pattern::Kind::Identifier;
-        if (stmt->kind == JsDeclKind::Var) {
-            if (!decl.init) continue;        // `var x;` was hoisted and has no effect here
-            if (is_name && env->has_with_ancestor()) {
-                // ECMA-262 §14.3.2.1: ResolveBinding(bindingId) runs before the initializer.
-                Reference lhs = resolve_identifier_reference(decl.target->name, env);
-                JsValue value = evaluate_named(decl.init.get(), env, decl.target->name);
-                if (lhs.is_with) {
-                    write_reference(lhs, value, env);
-                } else {
-                    bind_pattern(*decl.target, value, env, BindMode::Var);
-                }
-                continue;
-            }
-            JsValue value = is_name ? evaluate_named(decl.init.get(), env, decl.target->name)
-                                    : evaluate(decl.init.get(), env);
-            bind_pattern(*decl.target, value, env, BindMode::Var);
-        } else {
-            JsValue value;
-            if (decl.init) {
-                value = is_name ? evaluate_named(decl.init.get(), env, decl.target->name)
-                                : evaluate(decl.init.get(), env);
-            }
-            bind_pattern(*decl.target, value, env,
-                         stmt->kind == JsDeclKind::Const ? BindMode::Const : BindMode::Let);
+        if (mode == BindMode::Var && is_name && env->has_with_ancestor()) {
+            exec_var_decl_with(decl.target->name, *decl.target, decl.init.get(), env);
+            continue;
         }
+        JsValue value;
+        if (decl.init) {
+            value = is_name ? evaluate_named(decl.init.get(), env, decl.target->name)
+                            : evaluate(decl.init.get(), env);
+        }
+        bind_pattern(*decl.target, value, env, mode);
     }
 }
 
@@ -3488,94 +3689,126 @@ void JsInterpreter::settle_construct_completion(Frame& frame, bool wrote_a_value
     frame.completion = JsValue::make_undefined();
 }
 
+JsInterpreter::Flow JsInterpreter::exec_expr_stmt(const ExprStmt* stmt, const EnvPtr& env, Frame& frame) {
+    if (frame.track_completion) {
+        eval_into(stmt->expression.get(), env, frame.completion);
+        frame.completion_empty = false;
+    } else {
+        JsValue value;
+        eval_into(stmt->expression.get(), env, value);
+    }
+    return Flow::Normal;
+}
+
+JsInterpreter::Flow JsInterpreter::exec_if_tracked(const IfStmt* if_stmt, const EnvPtr& env, Frame& frame) {
+    // ECMA-262 §14.6.2: the arm's Completion, then UpdateEmpty(C, undefined).
+    frame.completion_empty = true;
+    if (eval_truthy(if_stmt->condition.get(), env)) {
+        Flow flow = exec(if_stmt->then_branch.get(), env, frame);
+        if (flow == Flow::Normal) settle_construct_completion(frame, !frame.completion_empty);
+        return flow;
+    }
+    if (if_stmt->else_branch) {
+        Flow flow = exec(if_stmt->else_branch.get(), env, frame);
+        if (flow == Flow::Normal) settle_construct_completion(frame, !frame.completion_empty);
+        return flow;
+    }
+    settle_construct_completion(frame, false);
+    return Flow::Normal;
+}
+
+JsInterpreter::Flow JsInterpreter::exec_return_stmt(const ReturnStmt* ret, const EnvPtr& env, Frame& frame) {
+    if (ret->value) {
+        eval_into(ret->value.get(), env, frame.return_value);
+        if (frame.is_async_generator_body) [[unlikely]] await_return_value(frame);
+    } else {
+        frame.return_value = undefined_value();
+    }
+    return Flow::Return;
+}
+
+JsInterpreter::Flow JsInterpreter::exec_throw_stmt(const ThrowStmt* stmt, const EnvPtr& env) {
+    js_throw(evaluate(stmt->argument.get(), env));
+}
+
+JsInterpreter::Flow JsInterpreter::exec_labeled_entry(const Stmt* stmt, const EnvPtr& env, Frame& frame) {
+    std::vector<const std::string*> labels;
+    return exec_labeled(stmt, env, frame, labels);
+}
+
+JsInterpreter::Flow JsInterpreter::exec_class_decl(const ClassDeclStmt* decl, const EnvPtr& env) {
+    env->initialize_lexical(decl->cls->name, define_class(decl->cls, env), false);
+    return Flow::Normal;
+}
+
 JsInterpreter::Flow JsInterpreter::exec(const Stmt* stmt, const EnvPtr& env, Frame& frame) {
     // Statements nest too (`if (a) if (b) ...`, an `else if` ladder, blocks in
     // blocks), with no expression in between for evaluate()'s guard to catch.
-    js_check_stack();
-    gc_stress_point();
-    switch (stmt->kind) {
-        case NodeKind::ExprStmt: {
-            JsValue value = evaluate(static_cast<const ExprStmt*>(stmt)->expression.get(), env);
-            if (frame.track_completion) {
-                frame.completion = std::move(value);
-                frame.completion_empty = false;
+    for (;;) {
+        js_check_stack();
+        gc_stress_point();
+        switch (stmt->kind) {
+            case NodeKind::ExprStmt:
+                return exec_expr_stmt(static_cast<const ExprStmt*>(stmt), env, frame);
+            case NodeKind::VarDecl:
+                exec_var_decl(static_cast<const VarDeclStmt*>(stmt), env);
+                // `var x = 2` binds 2 and its statement answers `undefined` —
+                // `1; var x = 2` is `undefined` (§14.3.2), not the 1 before it.
+                if (frame.track_completion) frame.completion_empty = true;
+                return Flow::Normal;
+            case NodeKind::Block: {
+                auto* block = static_cast<const BlockStmt*>(stmt);
+                if (!block->has_lexical && block->statements.size() == 1 && !frame.track_completion) {
+                    stmt = block->statements[0].get();
+                    continue;
+                }
+                return exec_block(block, env, frame);
             }
-            return Flow::Normal;
-        }
-        case NodeKind::VarDecl:
-            exec_var_decl(static_cast<const VarDeclStmt*>(stmt), env);
-            // `var x = 2` binds 2 and its statement answers `undefined` —
-            // `1; var x = 2` is `undefined` (§14.3.2), not the 1 before it.
-            if (frame.track_completion) frame.completion_empty = true;
-            return Flow::Normal;
-        case NodeKind::Block:
-            return exec_block(static_cast<const BlockStmt*>(stmt), env, frame);
-        case NodeKind::If: {
-            // ECMA-262 §14.6.2: the arm's Completion, then
-            // UpdateEmpty(C, undefined) — an arm that wrote no value, or no
-            // arm at all, answers `undefined` where a block would keep the
-            // earlier one. `1; if (true) { }` is `undefined`; `1; if (true) 2`
-            // is 2.
-            auto* if_stmt = static_cast<const IfStmt*>(stmt);
-            frame.completion_empty = true;
-            if (evaluate(if_stmt->condition.get(), env).is_truthy()) {
-                Flow flow = exec(if_stmt->then_branch.get(), env, frame);
-                if (flow == Flow::Normal) settle_construct_completion(frame, !frame.completion_empty);
-                return flow;
+            case NodeKind::If: {
+                auto* if_stmt = static_cast<const IfStmt*>(stmt);
+                if (frame.track_completion) return exec_if_tracked(if_stmt, env, frame);
+                stmt = eval_truthy(if_stmt->condition.get(), env) ? if_stmt->then_branch.get()
+                                                                  : if_stmt->else_branch.get();
+                if (!stmt) return Flow::Normal;
+                continue;
             }
-            if (if_stmt->else_branch) {
-                Flow flow = exec(if_stmt->else_branch.get(), env, frame);
-                if (flow == Flow::Normal) settle_construct_completion(frame, !frame.completion_empty);
-                return flow;
+            case NodeKind::While:
+                return exec_while(static_cast<const WhileStmt*>(stmt), env, frame, kNoLabels);
+            case NodeKind::DoWhile:
+                return exec_do_while(static_cast<const DoWhileStmt*>(stmt), env, frame, kNoLabels);
+            case NodeKind::For:
+                return exec_for(static_cast<const ForStmt*>(stmt), env, frame, kNoLabels);
+            case NodeKind::ForEach:
+                return exec_for_each(static_cast<const ForEachStmt*>(stmt), env, frame, kNoLabels);
+            case NodeKind::Return:
+                return exec_return_stmt(static_cast<const ReturnStmt*>(stmt), env, frame);
+            case NodeKind::Break: {
+                auto* brk = static_cast<const BreakStmt*>(stmt);
+                frame.label = brk->label.empty() ? nullptr : &brk->label;
+                return Flow::Break;
             }
-            settle_construct_completion(frame, false);
-            return Flow::Normal;
+            case NodeKind::Continue: {
+                auto* cont = static_cast<const ContinueStmt*>(stmt);
+                frame.label = cont->label.empty() ? nullptr : &cont->label;
+                return Flow::Continue;
+            }
+            case NodeKind::Throw:
+                return exec_throw_stmt(static_cast<const ThrowStmt*>(stmt), env);
+            case NodeKind::Try:
+                return exec_try(static_cast<const TryStmt*>(stmt), env, frame);
+            case NodeKind::Switch:
+                return exec_switch(static_cast<const SwitchStmt*>(stmt), env, frame);
+            case NodeKind::With:
+                return exec_with(static_cast<const WithStmt*>(stmt), env, frame);
+            case NodeKind::Labeled:
+                return exec_labeled_entry(stmt, env, frame);
+            case NodeKind::ClassDecl:
+                return exec_class_decl(static_cast<const ClassDeclStmt*>(stmt), env);
+            case NodeKind::FunctionDecl:    // hoisted when the enclosing block was entered
+            case NodeKind::Empty:
+            default:
+                return Flow::Normal;
         }
-        case NodeKind::While:
-            return exec_while(static_cast<const WhileStmt*>(stmt), env, frame, kNoLabels);
-        case NodeKind::DoWhile:
-            return exec_do_while(static_cast<const DoWhileStmt*>(stmt), env, frame, kNoLabels);
-        case NodeKind::For:
-            return exec_for(static_cast<const ForStmt*>(stmt), env, frame, kNoLabels);
-        case NodeKind::ForEach:
-            return exec_for_each(static_cast<const ForEachStmt*>(stmt), env, frame, kNoLabels);
-        case NodeKind::Return: {
-            auto* ret = static_cast<const ReturnStmt*>(stmt);
-            frame.return_value = ret->value ? evaluate(ret->value.get(), env) : JsValue::make_undefined();
-            if (ret->value && frame.is_async_generator_body) [[unlikely]] await_return_value(frame);
-            return Flow::Return;
-        }
-        case NodeKind::Break: {
-            auto* brk = static_cast<const BreakStmt*>(stmt);
-            frame.label = brk->label.empty() ? nullptr : &brk->label;
-            return Flow::Break;
-        }
-        case NodeKind::Continue: {
-            auto* cont = static_cast<const ContinueStmt*>(stmt);
-            frame.label = cont->label.empty() ? nullptr : &cont->label;
-            return Flow::Continue;
-        }
-        case NodeKind::Throw:
-            js_throw(evaluate(static_cast<const ThrowStmt*>(stmt)->argument.get(), env));
-        case NodeKind::Try:
-            return exec_try(static_cast<const TryStmt*>(stmt), env, frame);
-        case NodeKind::Switch:
-            return exec_switch(static_cast<const SwitchStmt*>(stmt), env, frame);
-        case NodeKind::With:
-            return exec_with(static_cast<const WithStmt*>(stmt), env, frame);
-        case NodeKind::Labeled: {
-            std::vector<const std::string*> labels;
-            return exec_labeled(stmt, env, frame, labels);
-        }
-        case NodeKind::ClassDecl: {
-            auto* decl = static_cast<const ClassDeclStmt*>(stmt);
-            env->initialize_lexical(decl->cls->name, define_class(decl->cls, env), false);
-            return Flow::Normal;
-        }
-        case NodeKind::FunctionDecl:    // hoisted when the enclosing block was entered
-        case NodeKind::Empty:
-        default:
-            return Flow::Normal;
     }
 }
 
@@ -4120,30 +4353,32 @@ JsValue JsInterpreter::evaluate_named(const Expr* expr, const EnvPtr& env, const
     return evaluate(expr, env);
 }
 
+void JsInterpreter::eval_spread_argument(const SpreadExpr* spread, const EnvPtr& env,
+                                         std::vector<JsValue>& values) {
+    JsValue iterable = evaluate(spread->argument.get(), env);
+    if (spread->synthesised && iterable.is_array()) {
+        // The implicit `constructor(...args) { super(...args); }` of a derived
+        // class forwards the arguments list; the language does not iterate it
+        // (ECMA-262 15.7.14), so a script that patched
+        // `Array.prototype[Symbol.iterator]` is not called by `new Derived(1, 2)`.
+        for (const JsValue& item : iterable.array_elements()) values.push_back(item);
+    } else {
+        js_iterate(iterable, [&](const JsValue& item) {
+            values.push_back(item);
+            return true;
+        });
+    }
+}
+
 void JsInterpreter::eval_arguments_into(const std::vector<std::unique_ptr<Expr>>& args,
                                         const EnvPtr& env, std::vector<JsValue>& values) {
     if (args.size() > values.capacity()) values.reserve(args.size());
     for (const auto& arg : args) {
         if (arg->kind == NodeKind::Spread) {
-            const auto* spread = static_cast<const SpreadExpr*>(arg.get());
-            JsValue iterable = evaluate(spread->argument.get(), env);
-            if (spread->synthesised && iterable.is_array()) {
-                // The implicit `constructor(...args) { super(...args); }` of a
-                // derived class forwards the arguments list; the language does
-                // not iterate it (ECMA-262 15.7.14), so a script that patched
-                // `Array.prototype[Symbol.iterator]` is not called by `new
-                // Derived(1, 2)`. Copying the elements is what the arguments
-                // list already holds. A spread a script wrote keeps the
-                // js_iterate path below, whatever the constructor looks like.
-                for (const JsValue& item : iterable.array_elements()) values.push_back(item);
-            } else {
-                js_iterate(iterable, [&](const JsValue& item) {
-                    values.push_back(item);
-                    return true;
-                });
-            }
+            eval_spread_argument(static_cast<const SpreadExpr*>(arg.get()), env, values);
         } else {
-            values.push_back(evaluate(arg.get(), env));
+            values.emplace_back();
+            eval_into(arg.get(), env, values.back());
         }
     }
 }
@@ -4249,12 +4484,119 @@ JsValue JsInterpreter::eval_binary_chain(const BinaryExpr* expr, const EnvPtr& e
     return acc;
 }
 
-/// Finishes one binary operator whose left operand is already evaluated.
-/// `evaluate`'s Binary arm tail-calls this after evaluating the left operand,
-/// so one operator on a recursion level costs one native frame; it used to go
-/// through `eval_binary`, whose own frame every level nested once more
-/// (docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md, the fold
-/// Phase 728 gave `eval_call`'s `super.m()` arm the shape of).
+namespace {
+
+inline bool apply_fast_number_binary_in_place(JsTokenType op, double a, double b, JsValue& out) {
+    switch (op) {
+        case JsTokenType::Plus: out.type = JsType::Number; out.number_val = a + b; return true;
+        case JsTokenType::Minus: out.type = JsType::Number; out.number_val = a - b; return true;
+        case JsTokenType::Star: out.type = JsType::Number; out.number_val = a * b; return true;
+        case JsTokenType::Slash: out.type = JsType::Number; out.number_val = a / b; return true;
+        case JsTokenType::Percent: out.type = JsType::Number; out.number_val = std::fmod(a, b); return true;
+        case JsTokenType::Amp: out.type = JsType::Number; out.number_val = js_to_int32(a) & js_to_int32(b); return true;
+        case JsTokenType::Pipe: out.type = JsType::Number; out.number_val = js_to_int32(a) | js_to_int32(b); return true;
+        case JsTokenType::Caret: out.type = JsType::Number; out.number_val = js_to_int32(a) ^ js_to_int32(b); return true;
+        case JsTokenType::Less: out.type = JsType::Boolean; out.number_val = 0.0; out.bool_val = (a < b); return true;
+        case JsTokenType::Greater: out.type = JsType::Boolean; out.number_val = 0.0; out.bool_val = (a > b); return true;
+        case JsTokenType::LessEqual: out.type = JsType::Boolean; out.number_val = 0.0; out.bool_val = (a <= b); return true;
+        case JsTokenType::GreaterEqual: out.type = JsType::Boolean; out.number_val = 0.0; out.bool_val = (a >= b); return true;
+        case JsTokenType::StrictEqual:
+        case JsTokenType::EqualEqual: out.type = JsType::Boolean; out.number_val = 0.0; out.bool_val = (a == b); return true;
+        case JsTokenType::StrictNotEqual:
+        case JsTokenType::NotEqual: out.type = JsType::Boolean; out.number_val = 0.0; out.bool_val = (a != b); return true;
+        default: return false;
+    }
+}
+
+} // namespace
+
+void JsInterpreter::apply_binary_num_left_in_place(JsTokenType op, double left_num, JsValue& right) {
+    right = apply_binary(op, JsValue::make_number(left_num), right);
+}
+
+void JsInterpreter::eval_binary_num_left_into(JsTokenType op, double a, const Expr* right_expr,
+                                              const EnvPtr& env, JsValue& out) {
+    // Only the 8-byte `double a` stays live across evaluating `right_expr`;
+    // `out` receives the right operand directly instead of keeping two 88-byte
+    // `JsValue` locals on the native stack per level.
+    eval_into(right_expr, env, out);
+    if (out.type == JsType::Number && apply_fast_number_binary_in_place(op, a, out.number_val, out)) [[likely]] {
+        return;
+    }
+    apply_binary_num_left_in_place(op, a, out);
+}
+
+void JsInterpreter::combine_binary_non_number_into(JsTokenType op, const JsValue& left,
+                                                   const Expr* right_expr, const EnvPtr& env,
+                                                   JsValue& out) {
+    JsValue right;
+    eval_into(right_expr, env, right);
+    out = apply_binary(op, left, right);
+}
+
+void JsInterpreter::eval_binary_short_circuit_into(const BinaryExpr* expr, const EnvPtr& env,
+                                                   JsValue& out) {
+    const Expr* cur = expr;
+    for (;;) {
+        auto* bin = static_cast<const BinaryExpr*>(cur);
+        if (bin->left_chain >= 8) {
+            out = eval_binary_chain(bin, env);
+            return;
+        }
+        eval_into(bin->left.get(), env, out);
+        if ((bin->op == JsTokenType::PipePipe && out.is_truthy()) ||
+            (bin->op == JsTokenType::AmpAmp && !out.is_truthy()) ||
+            (bin->op == JsTokenType::Nullish && !out.is_nullish())) {
+            return;
+        }
+        cur = bin->right.get();
+        if (cur->kind != NodeKind::Binary) break;
+        const JsTokenType next_op = static_cast<const BinaryExpr*>(cur)->op;
+        if (next_op != JsTokenType::PipePipe && next_op != JsTokenType::AmpAmp &&
+            next_op != JsTokenType::Nullish) {
+            break;
+        }
+    }
+    eval_into(cur, env, out);
+}
+
+void JsInterpreter::eval_binary_expr_into(const BinaryExpr* expr, const EnvPtr& env, JsValue& out) {
+    if (expr->left->kind == NodeKind::Literal) {
+        const JsValue& lv = static_cast<const LiteralExpr*>(expr->left.get())->value;
+        if (lv.type == JsType::Number) {
+            eval_binary_num_left_into(expr->op, lv.number_val, expr->right.get(), env, out);
+            return;
+        }
+    }
+    if (expr->right->kind == NodeKind::Literal) {
+        const JsValue& rv = static_cast<const LiteralExpr*>(expr->right.get())->value;
+        if (rv.type == JsType::Number) {
+            eval_into(expr->left.get(), env, out);
+            if (out.type == JsType::Number &&
+                apply_fast_number_binary_in_place(expr->op, out.number_val, rv.number_val, out)) [[likely]] {
+                return;
+            }
+            out = apply_binary(expr->op, out, rv);
+            return;
+        }
+    }
+    double left_num = 0.0;
+    {
+        JsValue left;
+        eval_into(expr->left.get(), env, left);
+        if (left.type != JsType::Number) {
+            combine_binary_non_number_into(expr->op, left, expr->right.get(), env, out);
+            return;
+        }
+        left_num = left.number_val;
+    }
+    // `left` is destroyed above and the return type is `void`, so the compiler
+    // emits a genuine sibling tail call (`jmp`) before descending into `right`.
+    eval_binary_num_left_into(expr->op, left_num, expr->right.get(), env, out);
+}
+
+/// Finishes one binary operator whose left operand is already evaluated
+/// (used by `eval_binary_chain` for long left-nested chains).
 JsValue JsInterpreter::combine_binary(const BinaryExpr* expr, JsValue left, const EnvPtr& env) {
     // Short-circuit operators evaluate their right side only when needed and
     // yield an operand, not a boolean.
@@ -4585,127 +4927,247 @@ JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr
     return Promise::make_rejected(error);
 }
 
-JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
-    const Expr* callee = expr->callee.get();
-    JsValue this_val;
-    JsValue fn;
-    const std::string* callee_name = nullptr;
-    std::string computed_name;
+void JsInterpreter::eval_call_identifier_into(const CallExpr* expr, const EnvPtr& env, JsValue& out) {
+    const std::string& name = static_cast<const IdentifierExpr*>(expr->callee.get())->name;
+    if (name == "eval" || !eval_call_stack().empty()) {
+        eval_call_general_into(expr, env, out);
+        return;
+    }
+    {
+        JsValue fn;
+        lookup_identifier_into(name, env, fn);
+        struct ArgsGuard {
+            JsInterpreter& interp;
+            std::vector<JsValue> values;
+            ~ArgsGuard() { interp.release_args(values); }
+        } args_guard{*this, {}};
+        if (!expr->args.empty()) {
+            args_guard.values = acquire_args(expr->args.size());
+            eval_arguments_into(expr->args, env, args_guard.values);
+        }
+        if (!fn.is_function()) throw_not_a_function(&name);
+        if (const auto* fd = fn.function_data();
+            fd && fd->node && fd->native_fn && !fd->is_async && !fd->is_generator &&
+            owns_env(fd->closure.get())) {
+            if (!m_alive->load(std::memory_order_relaxed)) {
+                out = undefined_value();
+                return;
+            }
+            prepare_sync_call(fd->node, fd->closure, fn, undefined_value(), args_guard.values);
+        } else {
+            out = fn.call_with_this(undefined_value(), args_guard.values);
+            return;
+        }
+    }
+    // `fn` is released, `args_guard.values` is recycled back into `m_args_pool`,
+    // and `void` return avoids hidden `sret`, so the compiler sibling-tail-calls
+    // (`jmp`) into `enter_pending_sync_call_into` with zero frame left behind.
+    enter_pending_sync_call_into(out);
+}
 
-    switch (callee->kind) {
-        case NodeKind::Member: {
-            auto* member = static_cast<const MemberExpr*>(callee);
-            JsValue base = evaluate(member->object.get(), env);
-            if (m_chain_short_circuit) return JsValue::make_undefined();
-            if (member->optional && base.is_nullish()) {
-                m_chain_short_circuit = true;
-                return JsValue::make_undefined();
-            }
-            fn = member->private_name ? read_private_member(base, member->property, env)
-                                      : get_member(base, member->property);
-            this_val = std::move(base);
-            callee_name = &member->property;
-            break;
+void JsInterpreter::eval_call_member_into(const CallExpr* expr, const EnvPtr& env, JsValue& out) {
+    if (!eval_call_stack().empty()) {
+        eval_call_general_into(expr, env, out);
+        return;
+    }
+    {
+        auto* member = static_cast<const MemberExpr*>(expr->callee.get());
+        JsValue base;
+        eval_into(member->object.get(), env, base);
+        if (m_chain_short_circuit) {
+            out = undefined_value();
+            return;
         }
-        case NodeKind::Index: {
-            auto* index = static_cast<const IndexExpr*>(callee);
-            JsValue base = evaluate(index->object.get(), env);
-            if (m_chain_short_circuit) return JsValue::make_undefined();
-            if (index->optional && base.is_nullish()) {
-                m_chain_short_circuit = true;
-                return JsValue::make_undefined();
-            }
-            // Reuse the receiver slot for the evaluated key until the read
-            // succeeds; a further JsValue local enlarges every recursive call
-            // frame, even calls with no computed member.
-            this_val = evaluate(index->index.get(), env);
-            computed_name = computed_read_key(base, this_val);
-            fn = get_member(base, computed_name);
-            this_val = std::move(base);
-            callee_name = &computed_name;
-            break;
+        if (member->optional && base.is_nullish()) {
+            m_chain_short_circuit = true;
+            out = undefined_value();
+            return;
         }
-        case NodeKind::SuperMember:
-            // The arm with the most locals and no business in a hot frame:
-            // `eval_call` is 696 B and a `super.m()` call pays for the
-            // message strings every ordinary `f()` level does not need.
-            eval_super_member_callee(static_cast<const SuperMemberExpr*>(callee), env, fn, this_val,
-                                     computed_name);
-            callee_name = &computed_name;
-            break;
-        case NodeKind::Identifier: {
-            const std::string& name = static_cast<const IdentifierExpr*>(callee)->name;
-            callee_name = &name;
-            if (env->has_with_ancestor()) {
-                // ECMA-262 §13.3.6.1 step 4.b: calling a binding resolved on a
-                // `with` object environment record passes `WithBaseObject()` as `this`.
-                if (!try_lookup_identifier(name, env, fn, &this_val)) {
-                    js_throw_error(JsErrorKind::ReferenceError, name + " is not defined");
+        JsValue fn = member->private_name ? read_private_member(base, member->property, env)
+                                          : get_member(base, member->property);
+        struct ArgsGuard {
+            JsInterpreter& interp;
+            std::vector<JsValue> values;
+            ~ArgsGuard() { interp.release_args(values); }
+        } args_guard{*this, {}};
+        if (!expr->args.empty()) {
+            args_guard.values = acquire_args(expr->args.size());
+            eval_arguments_into(expr->args, env, args_guard.values);
+        }
+        if (!fn.is_function()) throw_not_a_function(&member->property);
+        if (const auto* fd = fn.function_data();
+            fd && fd->node && fd->native_fn && !fd->is_async && !fd->is_generator &&
+            owns_env(fd->closure.get())) {
+            if (!m_alive->load(std::memory_order_relaxed)) {
+                out = undefined_value();
+                return;
+            }
+            prepare_sync_call(fd->node, fd->closure, fn, base, args_guard.values);
+        } else {
+            out = fn.call_with_this(base, args_guard.values);
+            return;
+        }
+    }
+    enter_pending_sync_call_into(out);
+}
+
+void JsInterpreter::eval_call_general_into(const CallExpr* expr, const EnvPtr& env, JsValue& out) {
+    {
+        const Expr* callee = expr->callee.get();
+        JsValue this_val;
+        JsValue fn;
+        const std::string* callee_name = nullptr;
+        std::string computed_name;
+
+        switch (callee->kind) {
+            case NodeKind::Member: {
+                auto* member = static_cast<const MemberExpr*>(callee);
+                JsValue base = evaluate(member->object.get(), env);
+                if (m_chain_short_circuit) {
+                    out = undefined_value();
+                    return;
                 }
-            } else {
-                fn = lookup_identifier(name, env);
+                if (member->optional && base.is_nullish()) {
+                    m_chain_short_circuit = true;
+                    out = undefined_value();
+                    return;
+                }
+                fn = member->private_name ? read_private_member(base, member->property, env)
+                                          : get_member(base, member->property);
+                this_val = std::move(base);
+                callee_name = &member->property;
+                break;
             }
-            break;
+            case NodeKind::Index: {
+                auto* index = static_cast<const IndexExpr*>(callee);
+                JsValue base = evaluate(index->object.get(), env);
+                if (m_chain_short_circuit) {
+                    out = undefined_value();
+                    return;
+                }
+                if (index->optional && base.is_nullish()) {
+                    m_chain_short_circuit = true;
+                    out = undefined_value();
+                    return;
+                }
+                this_val = evaluate(index->index.get(), env);
+                computed_name = computed_read_key(base, this_val);
+                fn = get_member(base, computed_name);
+                this_val = std::move(base);
+                callee_name = &computed_name;
+                break;
+            }
+            case NodeKind::SuperMember:
+                eval_super_member_callee(static_cast<const SuperMemberExpr*>(callee), env, fn, this_val,
+                                         computed_name);
+                callee_name = &computed_name;
+                break;
+            case NodeKind::Identifier: {
+                const std::string& name = static_cast<const IdentifierExpr*>(callee)->name;
+                callee_name = &name;
+                if (env->has_with_ancestor()) {
+                    // ECMA-262 §13.3.6.1 step 4.b: calling a binding resolved on a
+                    // `with` object environment record passes `WithBaseObject()` as `this`.
+                    if (!try_lookup_identifier(name, env, fn, &this_val)) {
+                        js_throw_error(JsErrorKind::ReferenceError, name + " is not defined");
+                    }
+                } else {
+                    fn = lookup_identifier(name, env);
+                }
+                break;
+            }
+            default:
+                fn = evaluate(callee, env);
+                if (m_chain_short_circuit) {
+                    out = undefined_value();
+                    return;
+                }
+                break;
         }
-        default:
-            fn = evaluate(callee, env);
-            if (m_chain_short_circuit) return JsValue::make_undefined();
-            break;
-    }
 
-    if (expr->optional && fn.is_nullish()) {
-        m_chain_short_circuit = true;
-        return JsValue::make_undefined();
-    }
+        if (expr->optional && fn.is_nullish()) {
+            m_chain_short_circuit = true;
+            out = undefined_value();
+            return;
+        }
 
-    struct ArgsGuard {
-        JsInterpreter& interp;
-        std::vector<JsValue> values;
-        ~ArgsGuard() { interp.release_args(values); }
-    } args_guard{*this, expr->args.empty() ? std::vector<JsValue>{} : acquire_args(expr->args.size())};
-    if (!expr->args.empty()) eval_arguments_into(expr->args, env, args_guard.values);
-    const std::vector<JsValue>& args = args_guard.values;
-    if (!fn.is_function()) throw_not_a_function(callee_name);
-    // Whether `eval` is the direct one is decided here, not inside it: the
-    // standard asks whether the callee reference is the identifier `eval`,
-    // bound to the function the realm installed, and that is exactly a callee
-    // written as a plain identifier named `eval`. `(0, eval)(x)`,
-    // `window.eval(x)` and `var e = eval; e(x)` arrive by another kind of
-    // expression -- or, for the alias, by a callee that is an identifier of
-    // another name -- and are indirect: global code. A function of its own
-    // that a script calls `eval` is compared by identity, so shadowing the
-    // name does not make its calls direct, and reassigning the global one
-    // does not either.
-    const bool is_eval = callee->kind == NodeKind::Identifier &&
-                         static_cast<const IdentifierExpr*>(callee)->name == "eval";
-    const bool direct = !expr->optional && is_eval && m_eval_function.is_function() &&
-                        strict_equals(m_eval_function, fn);
-    // A frame is pushed only where one can matter: for the direct call itself,
-    // and -- inside an eval's extent, where the stack is not empty -- for every
-    // other call too, so that an indirect eval farther in can mask the direct
-    // one it runs inside. Outside any eval the stack stays empty and a call
-    // expression costs nothing.
-    struct EvalFramePop {
-        std::vector<EvalFrame>* stack{nullptr};
-        ~EvalFramePop() { if (stack) stack->pop_back(); }
-    } eval_pop;
-    std::vector<EvalFrame>& stack = eval_call_stack();
-    if (direct || !stack.empty()) {
-        stack.push_back(EvalFrame{env.get(), direct,
-                                  direct && expr->direct_eval_allows_super_property,
-                                  direct && expr->direct_eval_allows_super_call,
-                                  direct && expr->direct_eval_allows_new_target,
-                                  direct && expr->direct_eval_forbid_arguments});
-        eval_pop.stack = &stack;
+        struct ArgsGuard {
+            JsInterpreter& interp;
+            std::vector<JsValue> values;
+            ~ArgsGuard() { interp.release_args(values); }
+        } args_guard{*this, {}};
+        if (!expr->args.empty()) {
+            args_guard.values = acquire_args(expr->args.size());
+            eval_arguments_into(expr->args, env, args_guard.values);
+        }
+        const std::vector<JsValue>& args = args_guard.values;
+        if (!fn.is_function()) throw_not_a_function(callee_name);
+        const bool is_eval = callee->kind == NodeKind::Identifier &&
+                             static_cast<const IdentifierExpr*>(callee)->name == "eval";
+        const bool direct = !expr->optional && is_eval && m_eval_function.is_function() &&
+                            strict_equals(m_eval_function, fn);
+        std::vector<EvalFrame>& stack = eval_call_stack();
+        const bool need_eval_frame = direct || !stack.empty();
+        if (!need_eval_frame) {
+            if (const auto* fd = fn.function_data();
+                fd && fd->node && fd->native_fn && !fd->is_async && !fd->is_generator &&
+                owns_env(fd->closure.get())) {
+                if (!m_alive->load(std::memory_order_relaxed)) {
+                    out = undefined_value();
+                    return;
+                }
+                prepare_sync_call(fd->node, fd->closure, fn, this_val, args);
+            } else {
+                out = fn.call_with_this(this_val, args);
+                return;
+            }
+        } else {
+            struct EvalFramePop {
+                std::vector<EvalFrame>* stack{nullptr};
+                ~EvalFramePop() { if (stack) stack->pop_back(); }
+            } eval_pop{&stack};
+            stack.push_back(EvalFrame{env.get(), direct,
+                                      direct && expr->direct_eval_allows_super_property,
+                                      direct && expr->direct_eval_allows_super_call,
+                                      direct && expr->direct_eval_allows_new_target,
+                                      direct && expr->direct_eval_forbid_arguments});
+            if (const auto* fd = fn.function_data();
+                fd && fd->node && fd->native_fn && !fd->is_async && !fd->is_generator &&
+                owns_env(fd->closure.get())) {
+                if (!m_alive->load(std::memory_order_relaxed)) {
+                    out = undefined_value();
+                    return;
+                }
+                out = invoke_sync_function(*static_cast<const FunctionNode*>(fd->node.get()), fd->closure,
+                                           fn, this_val, /*is_construct=*/false, args, /*new_target=*/nullptr);
+                return;
+            }
+            out = fn.call_with_this(this_val, args);
+            return;
+        }
     }
-    if (const auto* fd = fn.function_data();
-        fd && fd->node && fd->native_fn && !fd->is_async && !fd->is_generator &&
-        owns_env(fd->closure.get())) {
-        if (!m_alive->load(std::memory_order_relaxed)) return JsValue::make_undefined();
-        return invoke_sync_function(*static_cast<const FunctionNode*>(fd->node.get()), fd->closure,
-                                    fn, this_val, /*is_construct=*/false, args, /*new_target=*/nullptr);
+    enter_pending_sync_call_into(out);
+}
+
+void JsInterpreter::eval_call_into(const CallExpr* expr, const EnvPtr& env, JsValue& out) {
+    const Expr* callee = expr->callee.get();
+    if (!expr->optional) {
+        if (callee->kind == NodeKind::Identifier && !env->has_with_ancestor()) {
+            eval_call_identifier_into(expr, env, out);
+            return;
+        }
+        if (callee->kind == NodeKind::Member) {
+            eval_call_member_into(expr, env, out);
+            return;
+        }
     }
-    return fn.call_with_this(this_val, args);
+    eval_call_general_into(expr, env, out);
+}
+
+JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
+    JsValue out;
+    eval_call_into(expr, env, out);
+    return out;
 }
 
 JsValue JsInterpreter::eval_new(const NewExpr* expr, const EnvPtr& env) {
@@ -5241,138 +5703,227 @@ JsValue JsInterpreter::eval_super_member(const SuperMemberExpr* super_member, co
     return get_with_receiver(base.property_cell(), key, receiver);
 }
 
-JsValue JsInterpreter::evaluate(const Expr* expr, const EnvPtr& env) {
-    // Expression evaluation is itself recursive: `1 + (1 + (1 + ...))` and
-    // `return 1 + f(n - 1)` both nest evaluate() once per level, so the stack
-    // guard has to live here and not only at call sites.
-    CallDepthGuard depth_guard(*this);
+bool JsInterpreter::eval_truthy(const Expr* expr, const EnvPtr& env) {
+    JsValue v;
+    eval_into(expr, env, v);
+    return v.is_truthy();
+}
 
+void JsInterpreter::eval_discard(const Expr* expr, const EnvPtr& env) {
+    JsValue v;
+    eval_into(expr, env, v);
+}
+
+JsValue JsInterpreter::eval_optional_chain(const OptionalChainExpr* expr, const EnvPtr& env) {
+    // A short-circuit inside the chain ends the whole chain here.
+    FlagScope scope(m_chain_short_circuit, false);
+    JsValue value = evaluate(expr->expression.get(), env);
+    return m_chain_short_circuit ? JsValue::make_undefined() : value;
+}
+
+JsValue JsInterpreter::eval_function_expr(const FunctionExpr* fn_expr, const EnvPtr& env) {
+    const auto& node = fn_expr->fn;
+    if (!node->name.empty() && !node->is_arrow && !node->is_method) {
+        // A named function expression can call itself by name even if nothing
+        // outside binds that name.
+        auto scope = std::make_shared<JsEnvironment>(env);
+        JsValue fn = make_function(node, scope);
+        // The inner name of a named function expression is an immutable
+        // binding: sloppy writes are ignored and strict writes throw,
+        // including writes made by direct eval.
+        scope->define_readonly(node->name, fn);
+        return fn;
+    }
+    return make_function(node, env);
+}
+
+JsValue JsInterpreter::eval_await_expr(const AwaitExpr* expr, const EnvPtr& env) {
+    return eval_await(evaluate(expr->expression.get(), env));
+}
+
+JsValue JsInterpreter::eval_regex_expr(const RegexLiteralExpr* regex) {
+    return js_regexp_create(regex->pattern, regex->flags);
+}
+
+JsValue JsInterpreter::eval_spread_error() {
+    js_throw_error(JsErrorKind::SyntaxError, "Unexpected spread element");
+}
+
+void JsInterpreter::lookup_identifier_into(const std::string& name, const EnvPtr& env, JsValue& out) {
+    if (!try_lookup_identifier(name, env, out, nullptr)) {
+        js_throw_error(JsErrorKind::ReferenceError, name + " is not defined");
+    }
+}
+
+void JsInterpreter::eval_other_into(const Expr* expr, const EnvPtr& env, JsValue& out) {
     switch (expr->kind) {
-        case NodeKind::Literal:
-            return static_cast<const LiteralExpr*>(expr)->value;
-
-        case NodeKind::Identifier: {
-            auto* id = static_cast<const IdentifierExpr*>(expr);
-            if (id->is_undefined && !JsEnvironment::undefined_shadowed() && !env->has_with_ancestor()) {
-                return JsValue::make_undefined();
-            }
-            return lookup_identifier(id->name, env);
-        }
-
-        case NodeKind::Binary: {
-            // Short chains recurse (no allocation); long ones are walked in a
-            // loop. The check lives in the arm so the short path is one tail
-            // call into `combine_binary` — the fold that `eval_binary`'s
-            // pass-through frame used to stand in the way of.
-            auto* binary = static_cast<const BinaryExpr*>(expr);
-            if (binary->left_chain >= 8) return eval_binary_chain(binary, env);
-            return combine_binary(binary, evaluate(binary->left.get(), env), env);
-        }
-
-        case NodeKind::Unary:
-            return eval_unary(static_cast<const UnaryExpr*>(expr), env);
-
-        case NodeKind::Assign:
-            return eval_assign(static_cast<const AssignExpr*>(expr), env);
-
-        case NodeKind::Update:
-            return eval_update(static_cast<const UpdateExpr*>(expr), env);
-
-        case NodeKind::Conditional: {
-            auto* cond = static_cast<const ConditionalExpr*>(expr);
-            return evaluate(cond->test.get(), env).is_truthy() ? evaluate(cond->consequent.get(), env)
-                                                               : evaluate(cond->alternate.get(), env);
-        }
-
-        case NodeKind::Sequence:
-            return eval_sequence(static_cast<const SequenceExpr*>(expr), env);
-
-        case NodeKind::Member:
-            return eval_member(static_cast<const MemberExpr*>(expr), env);
-
         case NodeKind::PrivateIn:
-            return eval_private_in(static_cast<const PrivateInExpr*>(expr), env);
-
-        case NodeKind::Index:
-            return eval_index(static_cast<const IndexExpr*>(expr), env);
-
-        case NodeKind::OptionalChain: {
-            // A short-circuit inside the chain ends the whole chain here.
-            FlagScope scope(m_chain_short_circuit, false);
-            JsValue value = evaluate(static_cast<const OptionalChainExpr*>(expr)->expression.get(), env);
-            return m_chain_short_circuit ? JsValue::make_undefined() : value;
-        }
-
-        case NodeKind::Call:
-            return eval_call(static_cast<const CallExpr*>(expr), env);
-
+            out = eval_private_in(static_cast<const PrivateInExpr*>(expr), env);
+            return;
+        case NodeKind::OptionalChain:
+            out = eval_optional_chain(static_cast<const OptionalChainExpr*>(expr), env);
+            return;
         case NodeKind::New:
-            return eval_new(static_cast<const NewExpr*>(expr), env);
-
+            out = eval_new(static_cast<const NewExpr*>(expr), env);
+            return;
         case NodeKind::ImportCall:
-            return eval_import_call(static_cast<const ImportCallExpr*>(expr), env);
-
+            out = eval_import_call(static_cast<const ImportCallExpr*>(expr), env);
+            return;
         case NodeKind::ObjectLiteral:
-            return eval_object_literal(static_cast<const ObjectLiteralExpr*>(expr), env);
-
+            out = eval_object_literal(static_cast<const ObjectLiteralExpr*>(expr), env);
+            return;
         case NodeKind::ArrayLiteral:
-            return eval_array_literal(static_cast<const ArrayLiteralExpr*>(expr), env);
-
+            out = eval_array_literal(static_cast<const ArrayLiteralExpr*>(expr), env);
+            return;
         case NodeKind::TemplateLiteral:
-            return eval_template_literal(static_cast<const TemplateLiteralExpr*>(expr), env);
-
+            out = eval_template_literal(static_cast<const TemplateLiteralExpr*>(expr), env);
+            return;
         case NodeKind::TaggedTemplate:
-            return eval_tagged_template(static_cast<const TaggedTemplateExpr*>(expr), env);
-
-        case NodeKind::Function: {
-            auto* fn_expr = static_cast<const FunctionExpr*>(expr);
-            const auto& node = fn_expr->fn;
-            if (!node->name.empty() && !node->is_arrow && !node->is_method) {
-                // A named function expression can call itself by name even if
-                // nothing outside binds that name.
-                auto scope = std::make_shared<JsEnvironment>(env);
-                JsValue fn = make_function(node, scope);
-                // The inner name of a named function expression is an
-                // immutable binding: sloppy writes are ignored and strict
-                // writes throw, including writes made by direct eval.
-                scope->define_readonly(node->name, fn);
-                return fn;
-            }
-            return make_function(node, env);
-        }
-
+            out = eval_tagged_template(static_cast<const TaggedTemplateExpr*>(expr), env);
+            return;
+        case NodeKind::Function:
+            out = eval_function_expr(static_cast<const FunctionExpr*>(expr), env);
+            return;
         case NodeKind::Class:
-            return define_class(static_cast<const ClassExpr*>(expr)->cls, env);
-
-        case NodeKind::Regex: {
-            auto* regex = static_cast<const RegexLiteralExpr*>(expr);
-            return js_regexp_create(regex->pattern, regex->flags);
-        }
-
+            out = define_class(static_cast<const ClassExpr*>(expr)->cls, env);
+            return;
+        case NodeKind::Regex:
+            out = eval_regex_expr(static_cast<const RegexLiteralExpr*>(expr));
+            return;
         case NodeKind::Yield:
-            return eval_yield(static_cast<const YieldExpr*>(expr), env);
-
+            out = eval_yield(static_cast<const YieldExpr*>(expr), env);
+            return;
         case NodeKind::Await:
-            return eval_await(evaluate(static_cast<const AwaitExpr*>(expr)->expression.get(), env));
-
+            out = eval_await_expr(static_cast<const AwaitExpr*>(expr), env);
+            return;
         case NodeKind::SuperCall:
-            return eval_super_call(static_cast<const SuperCallExpr*>(expr), env);
-
+            out = eval_super_call(static_cast<const SuperCallExpr*>(expr), env);
+            return;
         case NodeKind::SuperMember:
-            return eval_super_member(static_cast<const SuperMemberExpr*>(expr), env);
-
+            out = eval_super_member(static_cast<const SuperMemberExpr*>(expr), env);
+            return;
         case NodeKind::NewTarget: {
             auto* binding = env->lookup("%new.target");
-            return binding ? binding->value : JsValue::make_undefined();
+            out = binding ? binding->value : undefined_value();
+            return;
         }
-
         case NodeKind::Spread:
-            js_throw_error(JsErrorKind::SyntaxError, "Unexpected spread element");
-
+            out = eval_spread_error();
+            return;
         default:
-            break;
+            out = undefined_value();
+            return;
     }
-    return JsValue::make_undefined();
+}
+
+void JsInterpreter::eval_into(const Expr* expr, const EnvPtr& env, JsValue& out) {
+    // Returning `void` (writing into `out`) and using the destructor-free stack
+    // probe where native stack bounds are available lets GCC/Clang emit genuine
+    // sibling tail calls (`jmp`) for every hot arm instead of pinning frames
+    // behind x86-64 hidden `sret` pointers and `~CallDepthGuard()`.
+#if !defined(LITEBIRD_HAVE_STACK_PROBE)
+    CallDepthGuard depth_guard(*this);
+#endif
+    for (;;) {
+#if defined(LITEBIRD_HAVE_STACK_PROBE)
+        js_check_stack();
+#endif
+        switch (expr->kind) {
+            case NodeKind::Literal: {
+                const JsValue& lv = static_cast<const LiteralExpr*>(expr)->value;
+                if (out.type <= JsType::Number && lv.type == JsType::Number) [[likely]] {
+                    out.type = JsType::Number;
+                    out.number_val = lv.number_val;
+                    return;
+                }
+                out = lv;
+                return;
+            }
+
+            case NodeKind::Identifier: {
+                auto* id = static_cast<const IdentifierExpr*>(expr);
+                if (id->is_undefined && !JsEnvironment::undefined_shadowed() && !env->has_with_ancestor()) {
+                    if (out.type <= JsType::Number) {
+                        out.type = JsType::Undefined;
+                        return;
+                    }
+                    out = undefined_value();
+                    return;
+                }
+                lookup_identifier_into(id->name, env, out);
+                return;
+            }
+
+            case NodeKind::Binary: {
+                auto* binary = static_cast<const BinaryExpr*>(expr);
+                if (binary->left_chain >= 8) {
+                    out = eval_binary_chain(binary, env);
+                    return;
+                }
+                if (binary->op == JsTokenType::PipePipe || binary->op == JsTokenType::AmpAmp ||
+                    binary->op == JsTokenType::Nullish) {
+                    eval_binary_short_circuit_into(binary, env, out);
+                    return;
+                }
+                eval_binary_expr_into(binary, env, out);
+                return;
+            }
+
+            case NodeKind::Unary:
+                out = eval_unary(static_cast<const UnaryExpr*>(expr), env);
+                return;
+
+            case NodeKind::Assign:
+                out = eval_assign(static_cast<const AssignExpr*>(expr), env);
+                return;
+
+            case NodeKind::Update:
+                out = eval_update(static_cast<const UpdateExpr*>(expr), env);
+                return;
+
+            case NodeKind::Member:
+                out = eval_member(static_cast<const MemberExpr*>(expr), env);
+                return;
+
+            case NodeKind::Index:
+                out = eval_index(static_cast<const IndexExpr*>(expr), env);
+                return;
+
+            case NodeKind::Conditional: {
+                auto* cond = static_cast<const ConditionalExpr*>(expr);
+                expr = eval_truthy(cond->test.get(), env) ? cond->consequent.get() : cond->alternate.get();
+                continue;
+            }
+
+            case NodeKind::Sequence: {
+                auto* seq = static_cast<const SequenceExpr*>(expr);
+                if (seq->expressions.empty()) {
+                    out = undefined_value();
+                    return;
+                }
+                const size_t last = seq->expressions.size() - 1;
+                for (size_t i = 0; i < last; ++i) {
+                    eval_discard(seq->expressions[i].get(), env);
+                }
+                expr = seq->expressions[last].get();
+                continue;
+            }
+
+            case NodeKind::Call:
+                eval_call_into(static_cast<const CallExpr*>(expr), env, out);
+                return;
+
+            default:
+                eval_other_into(expr, env, out);
+                return;
+        }
+    }
+}
+
+JsValue JsInterpreter::evaluate(const Expr* expr, const EnvPtr& env) {
+    JsValue out;
+    eval_into(expr, env, out);
+    return out;
 }
 
 // ---------------------------------------------------------------------------

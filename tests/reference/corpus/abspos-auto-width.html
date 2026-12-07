@@ -37,6 +37,9 @@ html,body{margin:0;padding:0}
 <!-- horizontal flex rows: nowrap floors at the sum (100); wrap takes the 184px available and wraps to 20px -->
 <div id="c23" class="rel"><div id="a23" class="a fx" style="left:260px"><div style="width:50px;height:10px;flex:none"></div><div style="width:50px;height:10px;flex:none"></div></div></div>
 <div id="c24" class="rel"><div id="a24" class="a fx" style="left:100px;flex-wrap:wrap"><div style="width:120px;height:10px;flex:none"></div><div style="width:120px;height:10px;flex:none"></div></div></div>
-<!-- Phase 774's text repro, height pinned so only the horizontal shrink-to-fit is asked -->
-<div id="c25" class="rel" style="width:784px"><div id="a25" style="position:absolute;height:20px;left:0">wide content here indeed</div></div>
-<div id="c26" class="rel" style="width:784px"><div id="a26" style="position:absolute;height:20px">wide content here indeed</div></div>
+<!-- IFC shrink-to-fit without glyphs (corpus rule: no text where the point is not text):
+     two 120px inline-blocks take the 184px available beside left:100px and wrap;
+     beside left:230px only 54px is available, so min-content floors the width at 120px.
+     Height is stated so no strut metric is asked. -->
+<div id="c25" class="rel"><div id="a25" class="a" style="left:100px;height:40px"><div style="display:inline-block;width:120px;height:10px"></div><div style="display:inline-block;width:120px;height:10px"></div></div></div>
+<div id="c26" class="rel"><div id="a26" class="a" style="left:230px;height:40px"><div style="display:inline-block;width:120px;height:10px"></div><div style="display:inline-block;width:120px;height:10px"></div></div></div>

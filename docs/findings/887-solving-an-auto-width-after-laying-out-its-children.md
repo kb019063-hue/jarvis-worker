@@ -54,16 +54,21 @@ Passing a pre-solved width into `layout_block` without gating `!s.is_out_of_flow
 would have silently shifted right-anchored and auto-margined abspos boxes.
 
 **Measured.** The new corpus page `abspos-auto-width.html` (54 boxes) went from
-25 disagreements (worst `579.312px`) to `0` (`max_dev = 0.0`), with no tolerance
+25 disagreements (worst `284.000px`) to `0` (`max_dev = 0.0`), with no tolerance
 asked. The whole corpus is 32 pages / 274 boxes / `0` disagree. Three WPT
 reftest debts were paid at once (`css-backgrounds/css3-background-clip-{border,content,padding}-box.html`,
-336 → 339 of 502 pairs agreeing, `0` new): all three clip a yellow background to
+333 → 336 of 502 pairs agreeing, `0` new): all three clip a yellow background to
 `content-box` on an abspos box with all four insets `0`, `15px` border and
 `15px` padding — the painter read a content rect patched after `layout()`
 until width and height were solved before it. A relayout-idempotency test —
 dirty every box, run `resolve_out_of_flow_positions` again, compare all 21
 content rects — passes, which is what proves margins are not counted twice on
-a second pass.
+a second pass. CI also caught two live-text boxes on the
+first push of the corpus page: every fixed-pixel box agreed at `0.000px` on
+GitHub's runner, while unstyled text differed by `44.313px` of font advances
+between hosts — which is why the corpus rule says *no text where the point is
+not text*, and why text shrink-to-fit belongs in a unit invariant
+(`content.width == line.width`) rather than a cross-host pixel ledger.
 
 **The rule it leaves.** *A box that computes its own width must compute it
 before laying out its children, with percentages based on its containing block —

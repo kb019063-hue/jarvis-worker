@@ -33,7 +33,7 @@ boxes. `FloatTableLayout.cpp` skips out-of-flow children in `min_content_width`,
 takes `max` rather than `+` for adjacent atomic inlines, and measures
 horizontal flex rows across their items (nowrap sum / wrap largest item).
 `tests/reference/corpus/abspos-auto-width.html` went from 25 of 54 boxes
-disagreeing (worst 579.312px) to 0 of 54 (`max_dev: 0.0`); the whole corpus is
+disagreeing (worst 284.000px) to 0 of 54 (`max_dev: 0.0`); the whole corpus is
 32 pages, 274 boxes, 0 disagree.
 
 **Still open:** replaced absolutely positioned boxes (§10.3.8) keep their own

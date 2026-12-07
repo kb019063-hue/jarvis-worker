@@ -90,14 +90,19 @@ showed once abspos boxes actually asked `min_content_width()`:
   (54 graded boxes: static/left/right/stretch, 50% child inside solved width,
   min-content overflow, wrapping inline-blocks, min/max/border-box clamps,
   percentage min-width/padding/width, empty & nested abspos, stated and auto
-  margins, flex nowrap/wrap, and Phase 774's text repro). On `main` (`112d2156`)
-  **25 of 54 boxes disagree** with Chromium 158, worst deviation **579.312px**.
+  margins, flex nowrap/wrap, and font-free IFC
+  wrap/floor cases). On `main` (`112d2156`) **25 of 54 boxes disagree** with
+  Chromium 158, worst deviation **284.000px**.
   With this phase: **0 of 54 disagree, `max_dev = 0.0`**, no tolerance entry.
 - **Whole corpus:** `make reference-diff` — 32 pages, 274 boxes, 0 disagree.
   `make reference-diff-write` records the new page at 0 debt without touching
-  any existing entry.
+  any existing entry. Live text was tried first on `#a25`/`#a26` and CI's runner
+  disagreed on those two alone (`44.313px` of glyph advances; all 52 fixed-px
+  boxes agreed at `0.000px`), per `tests/reference/README.md` ("No text, where
+  the point is not text"): the page now asks IFC wrap/floor with inline-blocks,
+  and text shrink-to-fit is pinned host-font-independently in suite 887.
 - **WPT pixel reftests:** `make reftests-write` — **0 new** disagreements and
-  **3 debts paid** (336 → **339 of 502** pairs agree):
+  **3 debts paid** (333 → **336 of 502** pairs agree):
   `css-backgrounds/css3-background-clip-{border,content,padding}-box.html`.
   Their `#div3` states all four insets (`0`) with `15px` border + `15px`
   padding and `background-clip: content-box`; solving both width and height

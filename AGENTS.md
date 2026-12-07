@@ -874,6 +874,8 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
+| **`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds** ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
+| | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |

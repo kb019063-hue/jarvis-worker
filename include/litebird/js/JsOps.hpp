@@ -80,6 +80,15 @@ JsValue js_value_from_exception(const std::exception& ex);
 /// value's String conversion instead, with this as a safe fallback.
 std::string js_describe_thrown(const JsValue& value);
 
+/// The words an uncaught value is reported with, and the `error` event's
+/// `message` falls back to when the thrown object has no `message` of its
+/// own: an object's String value (rooted while a user-defined toString
+/// runs), the inert description if that conversion throws, and a symbol's
+/// own `Symbol(sym)` text (Phase 899, finding 899). The report and the event
+/// read the same words, so a page cannot be told nothing where the console
+/// says something.
+std::string js_describe_uncaught(const JsValue& value);
+
 /// Reports an exception that reached the host with nothing left to catch it.
 /// Prints "Uncaught <description>" to stderr and counts it; the CLI uses the
 /// count to decide its exit status.

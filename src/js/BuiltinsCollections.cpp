@@ -306,8 +306,42 @@ JsValue make_collection(ObjectClass klass, JsObject* proto, const JsValue* deriv
     return JsValue::make_object(cell);
 }
 
-void require_object_key(const JsValue& key, const char* what) {
-    if (!key.is_object_like()) js_throw_type_error(std::string("Invalid value used ") + what);
+/// CanBeHeldWeakly (§6.1.5 / §24.3.3, symbols since ES2023): an object or
+/// function, or a symbol that is not in the GlobalSymbolRegistry. `Symbol.for`
+/// keys carry the "@@for:" prefix while `Symbol()` mints "@@sym:N" and
+/// well-known symbols carry their own "@@..." names (see BuiltinsObject.cpp);
+/// `string_val` is the symbol's unique key, so two `Symbol('a')` never meet.
+bool can_be_held_weakly(const JsValue& key) {
+    if (key.type == JsType::Symbol) {
+        return key.string_val.view().substr(0, 6) != "@@for:";
+    }
+    return key.is_object_like();
+}
+
+void require_weak_key(const JsValue& key, const char* what) {
+    if (!can_be_held_weakly(key)) js_throw_type_error(std::string("Invalid value used ") + what);
+}
+
+/// §24.1.3.10 and its Set/WeakMap/WeakSet siblings: `@@toStringTag` is
+/// non-writable, non-enumerable and configurable (`js_define_hidden` sets
+/// Writable through PropertyMap::Hidden).
+void define_collection_tag(JsObject* proto, const char* tag) {
+    auto& entry = proto->properties.entry("@@toStringTag");
+    entry.second = JsValue::make_string(tag);
+    entry.flags = PropertyMap::Configurable;
+}
+
+/// Like `js_define_getter`, with the accessor's own `name` ("get size"),
+/// which `Object.getOwnPropertyDescriptor(P, "size").get.name` exposes.
+void define_named_getter(JsObject* proto, const char* name, const char* getter_name,
+                         JsValue::NativeFn getter) {
+    JsValue getter_fn = js_make_native(getter_name, 0, std::move(getter));
+    getter_fn.mark_not_constructor();
+    auto& entry = proto->properties.entry(name);
+    entry.second = std::move(getter_fn);
+    entry.setter.reset();
+    entry.flags = PropertyMap::Configurable | PropertyMap::Accessor;
+    proto->has_accessors = true;
 }
 
 enum class IterKind { Keys, Values, Entries };
@@ -460,7 +494,7 @@ void install_collection_builtins(JsIntrinsics& realm) {
     });
     map_ctor.define_property("prototype", js_object_value(mp), 0);
     js_define_hidden(mp, "constructor", map_ctor);
-    js_define_hidden(mp, "@@toStringTag", JsValue::make_string("Map"));
+    define_collection_tag(mp, "Map");
     {
         // Map_ctor[Symbol.species] (§24.1.2.5, §24.2.2.5): the constructor itself.
         JsValue species_getter = js_make_native("get [Symbol.species]", 0, [](Args) { return JsValue::current_this(); });
@@ -499,15 +533,19 @@ void install_collection_builtins(JsIntrinsics& realm) {
     });
     js_define_method(mp, "getOrInsertComputed", 2, [](Args args) {
         auto data = data_of(self(), ObjectClass::Map, "Map.prototype.getOrInsertComputed");
-        JsValue key = js_arg(args, 0);
-        if (auto* entry = data->find(key)) return entry->value;
-        JsValue callback = js_arg(args, 1);
+        // IsCallable is asked before the key lookup: a present key does not
+        // excuse a non-callable callbackfn. The callback receives the
+        // canonical key (+0, never -0), and set() overwrites any same-key
+        // write the callback itself made.
+        const JsValue callback = js_arg(args, 1);
         if (!callback.is_function()) js_throw_type_error("Map.prototype.getOrInsertComputed: callback is not a function");
+        JsValue key = canonicalize_key(js_arg(args, 0));
+        if (auto* entry = data->find(key)) return entry->value;
         JsValue computed = callback.call_with_this(JsValue::make_undefined(), {key});
         data->set(key, computed);
         return computed;
     });
-    js_define_getter(mp, "size", [](Args) {
+    define_named_getter(mp, "size", "get size", [](Args) {
         return JsValue::make_number(static_cast<double>(data_of(self(), ObjectClass::Map, "get Map.prototype.size")->live));
     });
     js_define_method(mp, "forEach", 1, [](Args args) {
@@ -545,14 +583,20 @@ void install_collection_builtins(JsIntrinsics& realm) {
     // and the @@iterator method are one function in the language, not two that
     // iterate alike.
     JsValue map_entries = js_make_native("entries", 0, map_iter(IterKind::Entries, "Map.prototype.entries"));
+    map_entries.mark_not_constructor();
     js_define_hidden(mp, "entries", map_entries);
     js_define_hidden(mp, kIteratorKey, map_entries);
     js_define_hidden(mp, "Symbol.iterator", map_entries);
     js_install_iterator_prototype(JsIntrinsics::get().map_iterator_proto, "Map Iterator");
     js_define_method(map_ctor, "groupBy", 2, [](Args args) {
+        // GroupBy (§7.3.27) steps 1-2: RequireObjectCoercible(items) and
+        // IsCallable(callbackfn) run before GetIterator, so an empty source
+        // still refuses a null or non-callable callback.
+        if (js_arg(args, 0).is_nullish()) js_throw_type_error("Map.groupBy: items is null or undefined");
+        const JsValue callback = js_arg(args, 1);
+        if (!callback.is_function()) js_throw_type_error("Map.groupBy: callback is not a function");
         JsValue map = make_collection(ObjectClass::Map, JsIntrinsics::get().map_proto);
         auto data = data_of(map, ObjectClass::Map, "Map.groupBy");
-        const JsValue callback = js_arg(args, 1);
         double index = 0;
         js_iterate(js_arg(args, 0), [&](const JsValue& item) {
             JsValue key = js_call(callback, JsValue(), {item, JsValue::make_number(index++)});
@@ -592,7 +636,7 @@ void install_collection_builtins(JsIntrinsics& realm) {
     });
     set_ctor.define_property("prototype", js_object_value(sp), 0);
     js_define_hidden(sp, "constructor", set_ctor);
-    js_define_hidden(sp, "@@toStringTag", JsValue::make_string("Set"));
+    define_collection_tag(sp, "Set");
     {
         // Set_ctor[Symbol.species] (§24.1.2.5, §24.2.2.5): the constructor itself.
         JsValue species_getter = js_make_native("get [Symbol.species]", 0, [](Args) { return JsValue::current_this(); });
@@ -617,7 +661,7 @@ void install_collection_builtins(JsIntrinsics& realm) {
         data_of(self(), ObjectClass::Set, "Set.prototype.clear")->clear();
         return JsValue::make_undefined();
     });
-    js_define_getter(sp, "size", [](Args) {
+    define_named_getter(sp, "size", "get size", [](Args) {
         return JsValue::make_number(static_cast<double>(data_of(self(), ObjectClass::Set, "get Set.prototype.size")->live));
     });
     js_define_method(sp, "forEach", 1, [](Args args) {
@@ -650,6 +694,7 @@ void install_collection_builtins(JsIntrinsics& realm) {
     // `values`, `keys` and `Symbol.iterator` are one function object, named
     // "values"; only `entries` is another.
     JsValue set_values = js_make_native("values", 0, set_iter(IterKind::Keys, "Set.prototype.values"));
+    set_values.mark_not_constructor();
     js_define_hidden(sp, "values", set_values);
     js_define_hidden(sp, "keys", set_values);
     js_define_hidden(sp, kIteratorKey, set_values);
@@ -809,20 +854,35 @@ void install_collection_builtins(JsIntrinsics& realm) {
 
     // ---- WeakMap and WeakSet ----------------------------------------------
     //
-    // Keyed by object identity. Entries are held strongly: nothing is reclaimed
-    // early, which is safe, just not memory-optimal.
+    // Keyed by object or non-registered symbol identity. Entries are held
+    // strongly: nothing is reclaimed early, which is safe, just not
+    // memory-optimal.
     JsObject* wmp = realm.weakmap_proto;
     JsValue weakmap_ctor = js_make_native("WeakMap", 0, [](Args args) {
         require_new("WeakMap");
-        JsValue map = make_collection(ObjectClass::WeakMap, JsIntrinsics::get().weakmap_proto);
+        // As for Map and Set: keep new.target's object and its prototype
+        // lookup ahead of any getter or iterator user code can run.
+        const JsValue* derived_ptr = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
+        JsValue derived_holder;
+        if (derived_ptr) derived_holder = *derived_ptr;
+        JsValue map = make_collection(ObjectClass::WeakMap, JsIntrinsics::get().weakmap_proto,
+                                      derived_ptr ? &derived_holder : nullptr);
         const JsValue& source = js_arg(args, 0);
         if (!source.is_nullish()) {
-            auto data = data_of(map, ObjectClass::WeakMap, "WeakMap");
+            // §24.3.1.1 steps 5-7 and AddEntriesFromIterable (§7.4.14): read
+            // `map.set` once, before asking the source for its iterator, and
+            // refuse a non-callable one. Each entry is read "0" then "1" and
+            // handed to `adder`: weak-key validation belongs to `set`, not to
+            // this loop, so an override runs, "1" is read before any key
+            // check, and a throw from either read or the call closes the
+            // iterator in `js_iterate`.
+            JsValue adder = map.get_property("set");
+            if (!adder.is_function()) js_throw_type_error("WeakMap constructor: set is not a function");
             js_iterate(source, [&](const JsValue& entry) {
                 if (!entry.is_object_like()) js_throw_type_error("Iterator value is not an entry object");
-                JsValue key = entry.get_property("0");
-                require_object_key(key, "as weak map key");
-                data->set(key, entry.get_property("1"));
+                const JsValue key = entry.get_property("0");
+                const JsValue value = entry.get_property("1");
+                js_call(adder, map, {key, value});
                 return true;
             });
         }
@@ -830,27 +890,34 @@ void install_collection_builtins(JsIntrinsics& realm) {
     });
     weakmap_ctor.define_property("prototype", js_object_value(wmp), 0);
     js_define_hidden(wmp, "constructor", weakmap_ctor);
-    js_define_hidden(wmp, "@@toStringTag", JsValue::make_string("WeakMap"));
+    define_collection_tag(wmp, "WeakMap");
     js_define_method(wmp, "get", 1, [](Args args) {
-        auto* entry = data_of(self(), ObjectClass::WeakMap, "WeakMap.prototype.get")->find(js_arg(args, 0));
+        auto data = data_of(self(), ObjectClass::WeakMap, "WeakMap.prototype.get");
+        if (!can_be_held_weakly(js_arg(args, 0))) return JsValue::make_undefined();
+        auto* entry = data->find(js_arg(args, 0));
         return entry ? entry->value : JsValue::make_undefined();
     });
     js_define_method(wmp, "set", 2, [](Args args) {
         JsValue map = self();
-        require_object_key(js_arg(args, 0), "as weak map key");
-        data_of(map, ObjectClass::WeakMap, "WeakMap.prototype.set")->set(js_arg(args, 0), js_arg(args, 1));
+        auto data = data_of(map, ObjectClass::WeakMap, "WeakMap.prototype.set");
+        require_weak_key(js_arg(args, 0), "as weak map key");
+        data->set(js_arg(args, 0), js_arg(args, 1));
         return map;
     });
     js_define_method(wmp, "has", 1, [](Args args) {
-        return JsValue::make_boolean(data_of(self(), ObjectClass::WeakMap, "WeakMap.prototype.has")->find(js_arg(args, 0)) != nullptr);
+        auto data = data_of(self(), ObjectClass::WeakMap, "WeakMap.prototype.has");
+        if (!can_be_held_weakly(js_arg(args, 0))) return JsValue::make_boolean(false);
+        return JsValue::make_boolean(data->find(js_arg(args, 0)) != nullptr);
     });
     js_define_method(wmp, "delete", 1, [](Args args) {
-        return JsValue::make_boolean(data_of(self(), ObjectClass::WeakMap, "WeakMap.prototype.delete")->remove(js_arg(args, 0)));
+        auto data = data_of(self(), ObjectClass::WeakMap, "WeakMap.prototype.delete");
+        if (!can_be_held_weakly(js_arg(args, 0))) return JsValue::make_boolean(false);
+        return JsValue::make_boolean(data->remove(js_arg(args, 0)));
     });
     js_define_method(wmp, "getOrInsert", 2, [](Args args) {
         auto data = data_of(self(), ObjectClass::WeakMap, "WeakMap.prototype.getOrInsert");
         JsValue key = js_arg(args, 0);
-        require_object_key(key, "as weak map key");
+        require_weak_key(key, "as weak map key");
         if (auto* entry = data->find(key)) return entry->value;
         JsValue defaultValue = js_arg(args, 1);
         data->set(key, defaultValue);
@@ -859,10 +926,10 @@ void install_collection_builtins(JsIntrinsics& realm) {
     js_define_method(wmp, "getOrInsertComputed", 2, [](Args args) {
         auto data = data_of(self(), ObjectClass::WeakMap, "WeakMap.prototype.getOrInsertComputed");
         JsValue key = js_arg(args, 0);
-        require_object_key(key, "as weak map key");
-        if (auto* entry = data->find(key)) return entry->value;
-        JsValue callback = js_arg(args, 1);
+        require_weak_key(key, "as weak map key");
+        const JsValue callback = js_arg(args, 1);
         if (!callback.is_function()) js_throw_type_error("WeakMap.prototype.getOrInsertComputed: callback is not a function");
+        if (auto* entry = data->find(key)) return entry->value;
         JsValue computed = callback.call_with_this(JsValue::make_undefined(), {key});
         data->set(key, computed);
         return computed;
@@ -872,13 +939,21 @@ void install_collection_builtins(JsIntrinsics& realm) {
     JsObject* wsp = realm.weakset_proto;
     JsValue weakset_ctor = js_make_native("WeakSet", 0, [](Args args) {
         require_new("WeakSet");
-        JsValue set = make_collection(ObjectClass::WeakSet, JsIntrinsics::get().weakset_proto);
+        const JsValue* derived_ptr = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
+        JsValue derived_holder;
+        if (derived_ptr) derived_holder = *derived_ptr;
+        JsValue set = make_collection(ObjectClass::WeakSet, JsIntrinsics::get().weakset_proto,
+                                      derived_ptr ? &derived_holder : nullptr);
         const JsValue& source = js_arg(args, 0);
         if (!source.is_nullish()) {
-            auto data = data_of(set, ObjectClass::WeakSet, "WeakSet");
+            // §24.4.1.1: read `set.add` once, check IsCallable, then hand each
+            // value to it; `WeakSet.prototype.add` itself checks the key, and
+            // an override is called even for a primitive (and closes the
+            // iterator when it throws).
+            JsValue adder = set.get_property("add");
+            if (!adder.is_function()) js_throw_type_error("WeakSet constructor: add is not a function");
             js_iterate(source, [&](const JsValue& item) {
-                require_object_key(item, "in weak set");
-                data->set(item, item);
+                js_call(adder, set, {item});
                 return true;
             });
         }
@@ -886,18 +961,23 @@ void install_collection_builtins(JsIntrinsics& realm) {
     });
     weakset_ctor.define_property("prototype", js_object_value(wsp), 0);
     js_define_hidden(wsp, "constructor", weakset_ctor);
-    js_define_hidden(wsp, "@@toStringTag", JsValue::make_string("WeakSet"));
+    define_collection_tag(wsp, "WeakSet");
     js_define_method(wsp, "add", 1, [](Args args) {
         JsValue set = self();
-        require_object_key(js_arg(args, 0), "in weak set");
-        data_of(set, ObjectClass::WeakSet, "WeakSet.prototype.add")->set(js_arg(args, 0), js_arg(args, 0));
+        auto data = data_of(set, ObjectClass::WeakSet, "WeakSet.prototype.add");
+        require_weak_key(js_arg(args, 0), "in weak set");
+        data->set(js_arg(args, 0), js_arg(args, 0));
         return set;
     });
     js_define_method(wsp, "has", 1, [](Args args) {
-        return JsValue::make_boolean(data_of(self(), ObjectClass::WeakSet, "WeakSet.prototype.has")->find(js_arg(args, 0)) != nullptr);
+        auto data = data_of(self(), ObjectClass::WeakSet, "WeakSet.prototype.has");
+        if (!can_be_held_weakly(js_arg(args, 0))) return JsValue::make_boolean(false);
+        return JsValue::make_boolean(data->find(js_arg(args, 0)) != nullptr);
     });
     js_define_method(wsp, "delete", 1, [](Args args) {
-        return JsValue::make_boolean(data_of(self(), ObjectClass::WeakSet, "WeakSet.prototype.delete")->remove(js_arg(args, 0)));
+        auto data = data_of(self(), ObjectClass::WeakSet, "WeakSet.prototype.delete");
+        if (!can_be_held_weakly(js_arg(args, 0))) return JsValue::make_boolean(false);
+        return JsValue::make_boolean(data->remove(js_arg(args, 0)));
     });
     realm.add_global("WeakSet", weakset_ctor);
 }

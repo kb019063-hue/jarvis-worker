@@ -247,6 +247,16 @@ controls, fuzzing and isolated costs pass. No general joining, ScriptExtensions,
 change is intended. See [phase](../phases/871-syriac-script-identity.md) and
 [finding](../findings/871-syriac-supplement-and-block-holes-misitemized.md).
 
+**Phase 890 (finding 890, in progress)** specifies exact Unicode 17 Hebrew
+identity: **134** scalars and **29** unassigned block false positives.
+Independent Node/fontTools inventories and **360** HarfBuzz contracts include
+visual RTL native shaping and separate Python/Rust paragraph-bidi witnesses
+for real CLI ink. Baseline, repaired checks and full gates are pending; this
+is not finished work. No general Hebrew shaping/reordering, ScriptExtensions,
+bidi or matching change is intended. See
+[phase](../phases/890-hebrew-script-identity.md) and
+[finding](../findings/890-hebrew-block-holes-selected-hebrew-features.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

@@ -802,3 +802,29 @@ Generator regenerates byte-identically. On `e757884b`, CLI **142/162 →
 report. Full **854-suite** gates, all **21** earlier font CLI controls, strict
 **119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, Syriac joining/shaping, bidi/browser
 parity, matching and discovery remain open. No speedup claim.
+
+## Exact Hebrew identity (Phase 890, finding 890; in progress)
+
+`tests/font/890-make-hebrew-script-fixtures.py` exhausts Unicode 17
+Script=Hebrew with independent Node/fontTools inventories: **134** positives
+and **29** unassigned holes from the two old block spans. **360** explicit
+HarfBuzz contracts use RTL for Hebrew and LTR for Latin/Coptic. Python-bidi
+0.6.7 Python source-index tracking must agree with its separate Rust display
+engine for every CLI paragraph. Font outlines and visual clusters, not this
+engine’s output, predict ink/area. Matching controls cover ranges,
+weight/slant, source order, ownership and bounds.
+
+```sh
+PYTHONPATH=build/890-python-deps python3 tests/font/890-make-hebrew-script-fixtures.py
+make suite SUITE=tests/suites/890-hebrew-script-itemization.cpp
+python3 tests/font/890-build-cli-fixture.py
+python3 tests/font/890-check-hebrew-script-render.py
+# After push, exclusively:
+make -j2 asan-suite SUITE=tests/suites/890-hebrew-script-itemization.cpp
+# Alone, preserved pristine configured CLI host:
+python3 tests/font/890-measure-hebrew-script-cost.py --before build/890-cli-before --reps 31
+```
+
+Generator passes; baseline/red/green, sanitizer, broad gates and costs are
+pending. General ScriptExtensions, Hebrew shaping/reordering, bidi/browser
+parity, matching and discovery remain open. No speedup claim.

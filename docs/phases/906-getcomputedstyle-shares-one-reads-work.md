@@ -123,11 +123,15 @@ own `<style>`.
 - `make -j2 suite SUITE=tests/suites/906-getcomputedstyle-with-many-container-rules.cpp`:
   PASSED, exit 0.
 - The suite was made to fail first: with `src/js/DomStyleBindings.cpp` taken
-  back to `main` and the engine rebuilt, it prints a `container rules:` line
-  for every wrong answer and for every timing over the limit and stops at its
-  `assert(wrong == 0)`; the "before" numbers of §1 are from that build.
+  back to `main` (`e08f7918`) and the engine rebuilt, a copy of the suite with
+  4 rules where the suite has 16 and 32 — `main` takes more than ten minutes
+  on the nested pages with 16 and 32 rules — gives every answer of sections 1
+  to 5 as the fixed engine does, and fails in section 6: `32 calls with 16
+  rules took 1728.62 ms, more than 900 ms`, `Assertion 'taken <= allowed'
+  failed`, signal 6, exit 2. The "before" numbers of §1 are from that build.
 - The answers of the fixed engine are the answers of `main` wherever `main`
-  finishes: nine page probes run on both builds agree on every answer.
+  finishes: nine page probes run on both builds agree on every answer (the
+  probe of 16 nested rules printed nothing on `main` in ten minutes).
 - The ten gates on the head of this pull request: `make test`, `make
   conformance`, `make js-conformance`, `make dom-conformance`, `make
   url-conformance`, `make wpt`, `make diff-trees`, `make reftests`, `make

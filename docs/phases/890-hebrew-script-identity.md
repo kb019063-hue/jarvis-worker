@@ -56,7 +56,16 @@ python3 tests/font/890-measure-hebrew-script-cost.py --before build/890-cli-befo
 
 ## Verification status
 
-The independent generator passes: **134** Unicode 17 characters and **360**
-explicit expected contracts. Baseline native/CLI, repaired checks, sanitizer,
-full gates, earlier controls and isolated costs are pending. The pull request
-remains draft/WIP. No performance or memory-saving claim.
+Measured on production `7870ba8f4`, against pristine main `0c8089e42`:
+
+- Baseline native suite fails check **8584**, `latin-590` (U+0590).
+- Baseline CLI **273/360**; exactly **87** failures: all **29** holes in
+  Latin/Hebrew→Latin/Latin→Hebrew contexts. All **134** positives, **104**
+  mark matches, **29** same-Hebrew hole contexts and six controls pass.
+- Corrected native **13044 checks**, corrected CLI **360/360** pass.
+- Font/manifest regeneration is byte-identical (SHA256 checked).
+- Production changes only the Hebrew predicate and its scoped comment.
+
+Canonical own-suite sanitizer, full gates, earlier controls and isolated costs
+are pending. The pull request remains draft/WIP. No performance or
+memory-saving claim.

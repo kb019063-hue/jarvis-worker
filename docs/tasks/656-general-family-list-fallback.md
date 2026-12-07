@@ -251,8 +251,8 @@ change is intended. See [phase](../phases/871-syriac-script-identity.md) and
 identity: **134** scalars and **29** unassigned block false positives.
 Independent Node/fontTools inventories and **360** HarfBuzz contracts include
 visual RTL native shaping and separate Python/Rust paragraph-bidi witnesses
-for real CLI ink. Baseline, repaired checks and full gates are pending; this
-is not finished work. No general Hebrew shaping/reordering, ScriptExtensions,
+for real CLI ink. CLI **273/360 → 360/360** and **13044 native checks** pass
+on `7870ba8f4`. Further gates are pending; this is not finished work. No general Hebrew shaping/reordering, ScriptExtensions,
 bidi or matching change is intended. See
 [phase](../phases/890-hebrew-script-identity.md) and
 [finding](../findings/890-hebrew-block-holes-selected-hebrew-features.md).

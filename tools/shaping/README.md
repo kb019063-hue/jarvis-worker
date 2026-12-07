@@ -949,6 +949,7 @@ make -j2 asan-suite SUITE=tests/suites/890-hebrew-script-itemization.cpp
 python3 tests/font/890-measure-hebrew-script-cost.py --before build/890-cli-before --reps 31
 ```
 
-Generator passes; baseline/red/green, sanitizer, broad gates and costs are
-pending. General ScriptExtensions, Hebrew shaping/reordering, bidi/browser
+Generator regenerates byte-identically. On `7870ba8f4`, CLI **273/360 →
+360/360** and **13044 native checks** pass. Sanitizer, broad gates and costs
+are pending. General ScriptExtensions, Hebrew shaping/reordering, bidi/browser
 parity, matching and discovery remain open. No speedup claim.

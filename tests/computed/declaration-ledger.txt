@@ -4,7 +4,7 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-declarations-write` writes it from a
 # run, and a person reads what it wrote.
-# 200 cases, 5937 graded answers, 188 excluded, 412 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 5937 graded answers, 188 excluded, 392 disagreements, 0 unanswered, 0 refusals
 #
 case-0005 :: q3:length
 case-0006 :: q4:computed
@@ -41,8 +41,6 @@ case-0023 :: q2:length
 case-0024 :: q3:computed
 case-0024 :: q3:cssText
 case-0024 :: q3:value
-case-0025 :: q0:cssText
-case-0025 :: q0:length
 case-0025 :: q1:computed
 case-0025 :: q1:cssText
 case-0025 :: q1:value
@@ -59,8 +57,6 @@ case-0035 :: q4:computed
 case-0035 :: q4:cssText
 case-0035 :: q4:length
 case-0035 :: q4:value
-case-0036 :: q0:cssText
-case-0036 :: q0:length
 case-0037 :: q3:cssText
 case-0037 :: q3:length
 case-0039 :: q3:computed
@@ -107,8 +103,6 @@ case-0064 :: q0:length
 case-0064 :: q1:cssText
 case-0064 :: q1:length
 case-0064 :: q1:value
-case-0065 :: q0:cssText
-case-0065 :: q0:length
 case-0065 :: q4:computed
 case-0065 :: q4:cssText
 case-0065 :: q4:value
@@ -163,8 +157,6 @@ case-0090 :: q1:value
 case-0091 :: q1:computed
 case-0091 :: q1:cssText
 case-0091 :: q1:value
-case-0092 :: q3:cssText
-case-0092 :: q3:length
 case-0093 :: q1:computed
 case-0093 :: q1:cssText
 case-0093 :: q1:length
@@ -183,15 +175,11 @@ case-0098 :: q3:length
 case-0099 :: q2:computed
 case-0099 :: q2:cssText
 case-0099 :: q2:value
-case-0099 :: q4:cssText
-case-0099 :: q4:length
 case-0100 :: q1:computed
 case-0100 :: q1:cssText
 case-0100 :: q1:value
 case-0100 :: q5:cssText
 case-0100 :: q5:length
-case-0101 :: q1:cssText
-case-0101 :: q1:length
 case-0103 :: q3:length
 case-0104 :: q1:cssText
 case-0104 :: q1:value
@@ -313,8 +301,6 @@ case-0151 :: q0:length
 case-0152 :: q2:cssText
 case-0152 :: q2:length
 case-0152 :: q2:value
-case-0154 :: q4:cssText
-case-0154 :: q4:length
 case-0156 :: q1:length
 case-0156 :: q3:computed
 case-0156 :: q3:cssText
@@ -342,8 +328,6 @@ case-0162 :: q2:computed
 case-0162 :: q2:cssText
 case-0162 :: q2:length
 case-0162 :: q2:value
-case-0162 :: q3:cssText
-case-0162 :: q3:length
 case-0165 :: q4:computed
 case-0165 :: q4:cssText
 case-0165 :: q4:value
@@ -378,8 +362,6 @@ case-0181 :: q1:length
 case-0181 :: q3:computed
 case-0181 :: q3:cssText
 case-0181 :: q3:value
-case-0184 :: q2:cssText
-case-0184 :: q2:length
 case-0184 :: q3:computed
 case-0184 :: q3:cssText
 case-0184 :: q3:value
@@ -397,8 +379,6 @@ case-0193 :: q3:length
 case-0194 :: q1:length
 case-0194 :: q2:cssText
 case-0194 :: q2:length
-case-0194 :: q3:cssText
-case-0194 :: q3:length
 case-0195 :: q4:computed
 case-0195 :: q4:cssText
 case-0195 :: q4:value

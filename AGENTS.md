@@ -662,15 +662,23 @@ was when the last watch ended.
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
-| **An absolutely positioned box with no offsets is at the origin, not its static position** ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
+| ~~**An absolutely positioned box with no offsets is at the origin, not its static position**~~ **Done in Phase 774** ([phase](docs/phases/774-an-absolutely-positioned-box-with-no-offsets-takes-its-static-position.md), [finding](docs/findings/774-an-absolutely-positioned-box-was-placed-at-the-corner-of-its-containing-block.md)) ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
 | | | | |
-| **A logical inset is also its physical one, and this engine stores only the logical one** ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
+| **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
+| | | | |
+| **An absolutely positioned box with `width: auto` is as wide as its containing block** ([task](docs/tasks/873-an-absolutely-positioned-box-with-width-auto-does-not-shrink-to-fit.md)) | | | |
+| | | | |
+| **A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`** ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
+| | | | |
+| **`text-indent` moves no line** ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
+| | | | |
+| **A logical inset moves no box, and loses to a physical one written before it** ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
+| | | | |
+| **In an `rtl` container a narrower block stands at the left, and a table's columns run left to right** ([task](docs/tasks/873-in-an-rtl-container-a-narrower-block-stands-at-the-left.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
-| | | | |
-| **A sheet's `media` list is missing** ([task](docs/tasks/853-a-sheets-media-list-is-missing.md)) | | | |
 | | | | |
 | **`insertRule` refuses a rule both references take** ([task](docs/tasks/853-insert-rule-refuses-a-rule-both-references-take.md)) | | | |
 | | | | |
@@ -684,15 +692,13 @@ was when the last watch ended.
 | | | | |
 | **A Range, named by two boundary points, by three implementations** ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
 | | | | |
+| **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
+| | | | |
 | **An `Attr` may be a range's boundary, and this engine refuses it** ([task](docs/tasks/859-an-attr-may-be-a-range-boundary.md)) | | | |
 | | | | |
 | **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
-| | | | |
-| ~~**A function left open at the end of a declaration list is refused**~~ **Done in Phase 865** ([phase](docs/phases/865-a-function-left-open-at-the-end-is-closed.md), [finding](docs/findings/865-closed-at-the-end-is-not-closed-with-the-arguments.md)) ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
-| | | | |
-| **`!important` loses to a later normal declaration in one block** ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
 | | | | |
 | **An empty custom property is dropped** ([task](docs/tasks/847-an-empty-custom-property-is-dropped.md)) | | | |
 | | | | |
@@ -715,6 +721,8 @@ was when the last watch ended.
 | **`all: revert` and `all: unset` leave an earlier `font-size`, `color` or `background-color` of the same rule drawn** ([task](docs/tasks/861-all-revert-and-all-unset-leave-an-earlier-declaration-drawn.md)) | | | |
 | | | | |
 | **`all: revert` drops what the user-agent sheet sets, except `display`** ([task](docs/tasks/861-all-revert-drops-what-the-user-agent-sheet-sets.md)) | | | |
+| | | | |
+| **Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing** ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
 | | | | |
 | **A zero length is read back `0`, where both references read `0px`** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) | | | |
 | | | | |
@@ -745,6 +753,8 @@ was when the last watch ended.
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
+| | | | |
+| **An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object** ([task](docs/tasks/873-an-uncaught-symbol-is-reported-without-its-description.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -809,8 +819,6 @@ was when the last watch ended.
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
 | | | | |
 | **`-webkit-background-clip: text` is not read, where `background-clip: text` is** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) | | | |
-| | | | |
-| ~~**An elliptical radial gradient sized by a corner ends at the sides: the default `radial-gradient(a, b)` is too small by √2**~~ **Done in Phase 872** ([phase](docs/phases/872-a-corner-sized-radial-ellipse-passes-through-its-corner.md), [finding](docs/findings/872-the-corner-sized-ellipse-took-the-sides-radii.md)) ([task](docs/tasks/868-a-radial-gradient-ellipse-sized-by-a-corner-ends-at-the-sides.md)) | | | |
 | | | | |
 | **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |

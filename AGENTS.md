@@ -836,7 +836,7 @@ was when the last watch ended.
 | | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
-| **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
+| **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |

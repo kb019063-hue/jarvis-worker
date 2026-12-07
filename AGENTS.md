@@ -724,7 +724,7 @@ was when the last watch ended.
 | | | | |
 | **A `border-spacing` read back writes two components where the references write one** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) | | | |
 | | | | |
-| **A transferred ArrayBuffer stays whole after a page that read thirty-five computed styles** ([task](docs/tasks/840-a-transferred-arraybuffer-stays-whole-after-thirty-five-computed-reads.md)) | | | |
+| ~~**A transferred ArrayBuffer stays whole after a page that read thirty-five computed styles**~~ **Done in Phase 897** ([phase](docs/phases/897-a-transfer-walk-roots-what-only-it-held.md), [finding](docs/findings/897-a-collection-inside-a-transfer-walk-freed-what-only-it-held.md)) ([task](docs/tasks/840-a-transferred-arraybuffer-stays-whole-after-thirty-five-computed-reads.md)) | | | |
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |

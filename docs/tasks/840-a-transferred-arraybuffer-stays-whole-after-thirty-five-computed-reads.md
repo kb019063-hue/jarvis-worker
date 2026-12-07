@@ -5,49 +5,40 @@ nothing to do with the zero length — a page that calls `getComputedStyle(…)`
 on **thirty-five elements of one document** leaves a later suite's
 `postMessage` transfer silently not detaching its ArrayBuffer.
 
-## What is seen
+**Done in Phase 897** ([phase](docs/phases/897-a-transfer-walk-roots-what-only-it-held.md),
+[finding](docs/findings/897-a-collection-inside-a-transfer-walk-freed-what-only-it-held.md)):
+the trip was a collection served inside the transfer list's walk, freeing
+what only the walk held — its iterator, `next` and entries, and the peer
+endpoint of the `MessageChannel` the port check asks for. The trace now marks
+the peer, and `WalkRoots` roots the walks' locals (`src/js/JsOps.cpp`). The
+pin is `tests/suites/897-a-collection-inside-a-transfer-walk-keeps-the-list.cpp`:
+thirty-five computed reads, then a `MessagePort` transfer whose iterator arms
+a collection mid-walk — it answered `no throw byteLength=8` before the fix
+and `byteLength=0` after. Suite 851 is an ordinary suite again.
 
-Suite 851 (`a_malformed_iterator_in_a_transfer_list_is_refused`) passes on a
-whole run of `make test` — until some earlier suite reads the computed style
-of thirty-five distinct elements of one document. Then one of 851's checks
-answers wrong (`ab.byteLength` stays 8 where the transfer should have emptied
-it; on one run the iterator-receiver check failed instead). Thirty-four
-elements are safe; the count is per document, not per run.
+**The repro, corrected:** the scratch below must *load* the document —
+`js.eval(html)` parses the markup as JavaScript (a SyntaxError), so the
+"reads" throw TypeErrors and touch no style. Use `js.load_page(html)` (and
+`js.notify_document_loaded()`), then one eval per element. The count is per
+document, not per run: 35 reads over 20 elements pass; 35 reads of one value
+over fewer elements pass; a second document in the same process resets it.
 
-## A minimal repro (temporary suite file, sorts before `851-`)
+## Files
 
-```cpp
-TEST(a_scratch_snapshot_threshold_probe) {
-    using namespace litebird;
-    TestPage page;
-    JsInterpreter& js = page.js;
-    std::string html = "<!DOCTYPE html><html><body>";
-    for (int i = 0; i < 35; ++i) html += "<div></div>";
-    html += "</body></html>";
-    js.eval(html);
-    js.notify_document_loaded();
-    for (int i = 0; i < 35; ++i) {
-        std::string script = "getComputedStyle(document.querySelectorAll('div')[" + std::to_string(i) + "]).width";
-        assert(!js.eval(script).to_string().empty());
-    }
-}
-```
+`src/js/JsOps.cpp`, `tests/suites/897-a-collection-inside-a-transfer-walk-keeps-the-list.cpp`,
+`docs/phases/897-a-transfer-walk-roots-what-only-it-held.md`,
+`docs/findings/897-a-collection-inside-a-transfer-walk-freed-what-only-it-held.md`
 
-Save as `tests/suites/844-scratch-snapshot-threshold.cpp` (any name sorting
-before `851-`), run `make test`, watch 851 fail. Delete the file afterwards.
-This fails on a clean `origin/main` checkout — the repro carries no Phase 840
-code. 20 elements, or 35 reads over 20 elements, or 35 reads of one value over
-fewer elements, all pass.
+## Described in
 
-## What is left
+`docs/phases/897-a-transfer-walk-roots-what-only-it-held.md`,
+`docs/findings/897-a-collection-inside-a-transfer-walk-freed-what-only-it-held.md`
 
-Find what a computed-style read leaves behind that a later
-`postMessage` transfer walk then trips over (the transfer's ArrayBuffer is
-never detached — `array_buffer_transfer` in `src/js/JsOps.cpp` runs over
-`sources` whose items no longer resolve to the live buffer, or the walk sees
-an aliased `item.identity()`), fix it, and pin it: a suite that reads
-thirty-five computed styles in one page and then transfers an ArrayBuffer on
-a `MessagePort` in the same process. Suite 851 is the canary until then.
+## Note
 
-Phase 840's own suite dodges the trip point by keeping each of its two
-documents below thirty-five reads (`tests/suites/840-a-zero-length-is-read-back-0px.cpp`).
+Reproduce with a scratch suite of your own that sorts before `851-`: at least
+35 divs via `js.load_page`, 35 `getComputedStyle` reads (one eval each,
+reading `.width`), then in a separate eval what suite 851's `outcomeOn` does —
+`p.postMessage({}, list(ab))` — and assert the transfer itself. Before Phase
+897 the iterator-shaped list answered `byteLength=8`; after it, `0`. Run
+`make test` and watch 851 either way; it is no longer the canary.

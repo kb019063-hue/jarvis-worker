@@ -1,0 +1,49 @@
+# An image takes no margin, and a percentage in its width is dropped
+
+An `<img>` is laid out with the width and the height it is given in pixels and
+nothing else of its box: no margin on any side, no percentage, no `max-width`.
+Measured on 7 December 2026 by the landing session, `main` at `79f3e55`, in a
+block 400px wide, with a 96px black PNG rendered by `--render-png` and the
+same boxes read by `getBoundingClientRect`:
+
+| on the `<img>` | here | by the standard |
+| :--- | :--- | :--- |
+| `margin-left: 20px; width: 20px` | drawn from x 0 | from 20 |
+| the same after two letters | right after the letters | 20 further |
+| `margin-left: -10px` | from 0 | from -10 |
+| `margin-left: 5%` | from 0 | from 20 |
+| `display: block; margin-left: 20px` | from 0 | from 20 |
+| `width: 50%` | nothing drawn, 0 wide | 200 wide |
+| `display: block; width: 50%` | 0 wide | 200 |
+| `width: calc(100px + 25%)` | 100 | 200 |
+| the attribute `width="50%"` | 50 | 200 |
+| `width: 300px; max-width: 50%` | 300 | 200 |
+| `width: 200px`, for comparison | 200 | 200 |
+
+`img { max-width: 100% }` is the line nearly every page has, and
+`width: 50%` on a picture is how two stand side by side. An `inline-block`
+with the same declarations is right in every row.
+
+**Still open:** the first ten rows. Since Phase 892 a negative share is kept
+in the cascade, and here it is dropped the same way: `width: calc(300px - 25%)`
+is 300.
+
+How it was seen:
+
+```
+printf '<!doctype html><body style="margin:0"><div style="width:400px"><img id=a src="%s/tests/wpt-reftests/css-backgrounds/support/black96x96.png" style="margin-left:20px;width:20px;height:20px"><br><img id=b src="%s/tests/wpt-reftests/css-backgrounds/support/black96x96.png" style="width:50%%;height:20px"></div>' "$PWD" "$PWD" > /tmp/img.html
+printf 'for (const id of ["a","b"]) { const r = document.getElementById(id).getBoundingClientRect(); console.log(id, r.left, r.width); }' > /tmp/img.js
+build/litebird --run-script /tmp/img.js /tmp/img.html     # a 0 20 | b 0 0, where a 20 20 | b 0 200
+```
+
+## Files
+
+`src/layout/LayoutTree.cpp` (where a replaced box takes its size: the test
+`computed.width < 0.0f && computed.width_percent < 0.0f` near line 308),
+`src/layout/LayoutBox.cpp` (`resolve_percentages`), the inline layout that
+places an image on its line, a suite of its own.
+
+## Described in
+
+CSS 2.1 §10.3.2 and §10.6.2 (inline replaced elements), §8.3 (margins);
+the trial of #892 in the watch of 7 December (#898).

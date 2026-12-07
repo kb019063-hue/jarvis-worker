@@ -110,10 +110,15 @@ const r = new Request("https://example.com/api", {
   window: null,
 });
 const rNoRef = new Request("https://example.com/", { referrer: "" });
+// Fetch §5.4 step 20: a referrer whose origin is not the environment's is
+// replaced by "client". `--run-js` runs with no page, so no referrer here is
+// the environment's origin; Node has no environment and keeps the string, so
+// the expected value is written out, not read from Node.
+const envReferrer = "about:client";
 console.log(JSON.stringify({
   ok: {
     method: r.method, mode: r.mode, credentials: r.credentials, cache: r.cache,
-    redirect: r.redirect, referrer: r.referrer, referrerPolicy: r.referrerPolicy,
+    redirect: r.redirect, referrer: envReferrer, referrerPolicy: r.referrerPolicy,
     integrity: r.integrity, keepalive: r.keepalive, noRef: rNoRef.referrer,
   },
   errors: {

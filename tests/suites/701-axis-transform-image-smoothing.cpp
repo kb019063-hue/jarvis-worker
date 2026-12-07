@@ -44,10 +44,17 @@ TEST(canvas_image_quality_survives_axis_aligned_transforms) {
       g.imageSmoothingQuality=q;if(mode===0){g.translate(4,0);g.rotate(Math.PI/2)}else{g.transform(1,0,0.25,1,0,0)}
       g.drawImage(src,0,0,6,6);return Array.from(g.getImageData(0,0,8,8).data).join(',')}
       return draw('low',0)!==draw('high',0)&&draw('low',1)!==draw('high',1)})())JS")=="true");
+    // The 129-pixel checker into a 1-pixel destination has a 129-pixel
+    // footprint, past the bound: `low` keeps the bilinear tent (255, the
+    // aliased cell it lands on), and since Phase 885 `medium`/`high` take a
+    // mip level and average the whole footprint on it — the checker's mean,
+    // 128. This used to assert `high` equal to `low`, the deliberate
+    // fallback Phase 701 recorded ("deliberately bounded rather than walked
+    // unboundedly"); the sampling row's mip clause moves it.
     assert(S(R"JS((function(){var c=document.createElement('canvas');c.width=129;c.height=129;var g=c.getContext('2d');
       for(var y=0;y<129;y++)for(var x=0;x<129;x++){g.fillStyle=(x+y)%2?'black':'white';g.fillRect(x,y,1,1)}
       function draw(q){var d=document.createElement('canvas');d.width=3;d.height=3;var h=d.getContext('2d');
         h.translate(1,1);h.imageSmoothingQuality=q;h.drawImage(c,0,0,1,1);return h.getImageData(1,1,1,1).data[0]}
-      return draw('low')===255&&draw('high')===draw('low')})())JS")=="true");
+      return draw('low')===255&&draw('high')===128&&draw('medium')===128})())JS")=="true");
 
 }

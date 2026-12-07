@@ -158,11 +158,24 @@ TEST(a_rotated_or_sheared_drawimage_samples_at_the_quality_its_footprint_asks_fo
     }
 
     // ----------------------------------------------------------------
-    // 4. The 64-pixel bound holds under rotation: a 129-pixel checker drawn
-    //    into a 2-pixel turned destination has a 64.5-pixel footprint, past
-    //    the bound, and every quality keeps the bilinear path — the answers
-    //    agree, as they did before this phase.
+    // 4. The 64-pixel bound under rotation: a 129-pixel checker drawn into
+    //    a 2-pixel turned destination has a 64.5-pixel footprint, past the
+    //    bound. This used to assert every quality on the same bilinear
+    //    path (`low` equal to `high`, the deliberate fallback this suite
+    //    recorded); since Phase 885 the footprint takes a mip level, and
+    //    `medium`/`high` average the whole footprint on it — the level's
+    //    texels read 128 everywhere this draw lands — while `low` keeps
+    //    the bilinear tent's 159 (the tent's 0.625 white weight on the
+    //    checker). With smoothing off both qualities still take the same
+    //    nearest path.
     // ----------------------------------------------------------------
-    assert(S("drawbound('low',true)===drawbound('high',true)") == "true");
+    assert(pixel(S("drawbound('high',true)"), 0, 1) == 128);
+    assert(pixel(S("drawbound('high',true)"), 0, 2) == 128);
+    assert(pixel(S("drawbound('medium',true)"), 0, 1) == 128);
+    assert(pixel(S("drawbound('medium',true)"), 0, 2) == 128);
+    assert(pixel(S("drawbound('low',true)"), 0, 1) == 159);
+    assert(pixel(S("drawbound('low',true)"), 0, 2) == 159);
+    assert(S("drawbound('low',true)!==drawbound('high',true)") == "true");
     assert(S("drawbound('low',false)===drawbound('high',false)") == "true");
+
 }

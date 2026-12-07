@@ -1,5 +1,10 @@
 {
   "pages": {
+    "abspos-auto-width": {
+      "boxes": 54,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
     "abspos-shrink": {
       "boxes": 2,
       "disagree": 0,
@@ -177,6 +182,6 @@
     "version": "158.0.8127.0"
   },
   "font_probe_px": 138.109,
-  "measured": "2026-12-05",
+  "measured": "2026-12-07",
   "refused": {}
 }

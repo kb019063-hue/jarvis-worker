@@ -62,7 +62,7 @@ const std::unordered_set<std::string>& known_properties() {
         "bottom", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side",
         "caret-color", "clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill",
         "column-gap", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
-        "column-width", "columns", "contain", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
+        "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
         "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
         "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
         "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
@@ -295,7 +295,7 @@ bool may_be_negative(const std::string& property) {
         "row-gap", "column-gap", "outline-width", "border-top-width", "border-right-width", "border-bottom-width",
         "border-left-width", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius", "column-width", "column-rule-width", "scroll-padding-top",
-        "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
+        "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left", "perspective",
     };
     return s_never.count(property) == 0;
 }
@@ -380,7 +380,15 @@ bool normalize_border_width(const std::string& text, std::string& out) {
     return normalize_length(text, out) && out.back() != '%' && !is_negative_length(out);
 }
 
-enum class ValueKind { Any, Length, LengthOrAuto, LengthOrNone, Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight };
+enum class ValueKind {
+    Any, Length, LengthOrAuto, LengthOrNone,
+    /// A `<length>` and nothing else: a percentage is refused as a border
+    /// width's is (`perspective`, CSS Transforms 1 §9).
+    LengthNoPercent,
+    /// SVG geometry: `<length-percentage> | <number>` (`stroke-width`).
+    LengthOrNumber,
+    Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
+};
 
 struct PropertyRule {
     ValueKind kind;
@@ -425,6 +433,19 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         for (const char* name : {"letter-spacing", "word-spacing", "column-gap", "row-gap"}) {
             rules[name] = {ValueKind::Length, {"normal"}};
         }
+        // A zero length reads back `0px` wherever a length is the grammar, and
+        // these five had no grammar at all, so their `0` was echoed as written
+        // (Phase 840). Each rule is the property's own grammar as jsdom 31 and
+        // Chromium 158 read it: `perspective` refuses a percentage and a
+        // negative length (both answer the initial `none`), `column-width`
+        // refuses a negative one (both answer `auto`), the two text-decoration
+        // longhands keep negatives and percentages, and an SVG geometry
+        // property keeps a bare number (`stroke-width: 10` is ten user units).
+        rules["perspective"] = {ValueKind::LengthNoPercent, {"none"}};
+        rules["column-width"] = {ValueKind::LengthOrAuto, {"auto"}};
+        rules["text-underline-offset"] = {ValueKind::LengthOrAuto, {"auto"}};
+        rules["text-decoration-thickness"] = {ValueKind::Length, {"auto", "from-font"}};
+        rules["stroke-width"] = {ValueKind::LengthOrNumber, {}};
         // The logical insets are `<length-percentage> | auto`, as the physical
         // four are, and a writing mode is not needed to know what one is: this
         // longhand's computed value is the declaration's own, whether the page
@@ -1197,11 +1218,16 @@ bool normalize_quotes(const std::string& value, std::string& out) {
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
     const std::string value = trim(text);
-    if (value.empty()) return false;
+    // CSS Variables 1 §2: any token sequence is a custom property's value,
+    // including none — `--x: ` is the declaration the references write back
+    // as `--x: ;` (Phase 888, finding 888; finding 847's cause 7). The empty
+    // value invalidates every other property, so the custom branch comes
+    // first and the empty check below applies to the rest.
     if (is_custom_property(property)) {
         out = value;
         return true;
     }
+    if (value.empty()) return false;
     const std::string lower = ascii_lower(value);
     if (is_grid_property(property)) {
         if (is_global_keyword(lower)) {
@@ -1264,6 +1290,23 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         case ValueKind::LengthOrNone:
         case ValueKind::FontSize:
             return normalize_length(value, out) && (may_be_negative(property) || !is_negative_length(out));
+        case ValueKind::LengthNoPercent:
+            return normalize_length(value, out) && out.back() != '%' &&
+                   (may_be_negative(property) || !is_negative_length(out));
+        case ValueKind::LengthOrNumber: {
+            // A bare number is a user-unit count (SVG 2 §11.13): a zero one is
+            // the zero length every length property reads back `0px`, and a
+            // nonzero one stays written — jsdom 31 reads `10` and Chromium 158
+            // `10px`, so the two disagree and nothing here is graded, but the
+            // paint path reads what is written.
+            std::size_t at = 0;
+            double number = 0;
+            if (parse_css_number(lower, at, number) && at == lower.size()) {
+                out = number == 0 ? std::string("0px") : format_number(number);
+                return true;
+            }
+            return normalize_length(value, out) && (may_be_negative(property) || !is_negative_length(out));
+        }
         case ValueKind::LineHeight: {
             std::size_t at = 0;
             double number = 0;
@@ -2827,7 +2870,13 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
             }
-            if (!declaration.name.empty() && !declaration.value.empty()) out.push_back(std::move(declaration));
+            // An empty value is invalid for every property but a custom one:
+            // CSS Variables 1 §2 allows any token sequence, including none,
+            // so `--x: ` is a declaration (Phase 888).
+            if (!declaration.name.empty() &&
+                (!declaration.value.empty() || is_custom_property(declaration.name))) {
+                out.push_back(std::move(declaration));
+            }
         }
         current.clear();
     };
@@ -3699,8 +3748,10 @@ const char* initial_value(const std::string& property) {
         {"stroke", "none"}, {"stroke-opacity", "1"}, {"stroke-width", "1px"},
         {"tab-size", "8"}, {"table-layout", "auto"}, {"text-align", "start"},
         {"text-decoration-color", "currentcolor"}, {"text-decoration-line", "none"},
-        {"text-decoration-style", "solid"}, {"text-decoration-thickness", "auto"}, {"text-indent", "0px"}, {"text-overflow", "clip"},
-        {"text-rendering", "auto"}, {"text-shadow", "none"}, {"text-transform", "none"}, {"top", "auto"},
+        {"text-decoration-style", "solid"}, {"text-decoration-thickness", "auto"},
+        {"text-indent", "0px"}, {"text-overflow", "clip"},
+        {"text-rendering", "auto"}, {"text-shadow", "none"}, {"text-transform", "none"},
+        {"text-underline-offset", "auto"}, {"text-underline-position", "auto"}, {"top", "auto"},
         {"touch-action", "auto"}, {"transform", "none"}, {"transform-style", "flat"}, {"transition-delay", "0s"},
         {"transition-duration", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
         {"unicode-bidi", "normal"}, {"user-select", "auto"}, {"vertical-align", "baseline"},
@@ -4499,7 +4550,6 @@ bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewp
     return rule.cached_match == 1;
 }
 
-static std::string extract_container_query(const std::string& text);
 bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element);
 
 // What the cascade gives one element: the declarations that apply to it, the
@@ -5200,36 +5250,82 @@ litebird::CalcContext make_calc_context(Realm& realm, const Element& subject, do
     return ctx;
 }
 
-static std::string extract_container_query(const std::string& text) {
-    size_t first = text.find('(');
-    size_t last = text.rfind(')');
-    if (first != std::string::npos && last != std::string::npos && last > first) return text.substr(first, last - first + 1);
-    if (text.find("style(") != std::string::npos || text.find("style (") != std::string::npos) return "style";
-    return "";
+// Whether `block` declares a query container for the inline axis: the
+// `container-type` longhand, or, where there is none, the `container`
+// shorthand, which the cascade reads for its type the same way (Phase 845).
+bool inline_query_container(const Block& block) {
+    std::string value;
+    if (declared_in(block, "container-type", value) == Found::Yes) {
+        const std::string lower = ascii_lower(value);
+        return lower == "inline-size" || lower == "size";
+    }
+    if (declared_in(block, "container", value) != Found::Yes) return false;
+    const std::string lower = ascii_lower(value);
+    return lower.find("inline-size") != std::string::npos || lower.find("size") != std::string::npos;
+}
+
+// Whether the query container `block` has the name `name`: `container-name`,
+// or, where there is none, the part of the `container` shorthand before its
+// `/`. Names are case-sensitive and a list may hold several.
+bool query_container_has_name(const Block& block, std::string_view name) {
+    std::string names;
+    bool shorthand = false;
+    if (declared_in(block, "container-name", names) != Found::Yes) {
+        if (declared_in(block, "container", names) != Found::Yes) return false;
+        shorthand = true;
+    }
+    std::string_view value = names;
+    if (shorthand) {
+        const size_t slash = value.find('/');
+        if (slash == std::string_view::npos) return false;
+        value = value.substr(0, slash);
+    }
+    for (size_t i = 0; i < value.size();) {
+        while (i < value.size() && (std::isspace(static_cast<unsigned char>(value[i])) || value[i] == ',')) ++i;
+        const size_t start = i;
+        while (i < value.size() && !std::isspace(static_cast<unsigned char>(value[i])) && value[i] != ',') ++i;
+        if (i > start && value.substr(start, i - start) == name) return true;
+    }
+    return false;
 }
 
 bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element) {
-    std::string q = extract_container_query(rule.container_text);
-    if (q == "style") return false;
+    // The prelude is read by the same parser the cascade uses, so that the
+    // two readers of a container query cannot answer differently: a name
+    // filters the query containers, `not`, `and` and `or` are all read, and
+    // what cannot be evaluated never applies.
+    const ContainerPrelude prelude = parse_container_prelude(rule.container_text);
+    if (!prelude.valid) return false;
     const Node* top = tree_root_of(element);
     std::shared_ptr<Node> keep;
-    for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
-        Block block;
-        compute_block(realm, *at, block, top);
-        std::string ct;
-        if (declared_in(block, "container-type", ct) != Found::Yes) continue;
-        std::string lower = ascii_lower(ct);
-        if (lower != "inline-size" && lower != "size") continue;
-        std::string width;
-        double px = 0;
-        bool has_width = false;
-        if (declared_in(block, "width", width) == Found::Yes) {
-            if (length_px(realm, *at, ascii_lower(width), px)) has_width = true;
+    for (const auto& q : prelude.conditions) {
+        // A condition with a query asks for a query container that is valid
+        // for every feature in it, and none is selected when a feature is
+        // one this engine cannot evaluate: the condition is unknown, and an
+        // `or` beside an operand that is true does not make it true.
+        if (q.has_condition && !container_condition_known(q.condition)) continue;
+        for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
+            Block block;
+            compute_block(realm, *at, block, top);
+            if (!q.has_condition) {
+                // A name alone: any ancestor that has the name answers it,
+                // whatever its `container-type`.
+                if (!q.name.empty() && query_container_has_name(block, q.name)) return true;
+                continue;
+            }
+            if (!inline_query_container(block)) continue;
+            if (!q.name.empty() && !query_container_has_name(block, q.name)) continue;
+            // The nearest query container of that name decides this condition;
+            // a farther one is not tried, but the next condition of the list
+            // may name another.
+            std::string width;
+            double px = 0;
+            if (declared_in(block, "width", width) == Found::Yes && length_px(realm, *at, ascii_lower(width), px)
+                && container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True) {
+                return true;
+            }
+            break;
         }
-        if (q.empty()) return true;
-        float container_w = has_width ? static_cast<float>(px) : -1.0f;
-        if (container_w < 0) return false;
-        return media_query_matches(q, container_w, 0.0f);
     }
     return false;
 }
@@ -6344,7 +6440,7 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
         return state.rule->key_text + " { " + block + " }";
     }
-    if (!state.rule->is_media()) {
+    if (!state.rule->is_media() && !state.rule->is_container()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
         return rule_selector_text(state) + (block.empty() ? " { }" : " { " + block + " }");
@@ -6356,10 +6452,13 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         child_state.sheet = state.sheet;
         child_state.rule = child;
         child_state.parent = state.rule;
-        if (!inner.empty()) inner += ' ';
-        inner += rule_css_text(realm, child_state);
+        // Each child receives a prefix, not a recursive indentation of its
+        // subsequent lines: nested groups serialize identically on their own.
+        inner += "  " + rule_css_text(realm, child_state) + "\n";
     }
-    return "@media " + state.rule->media_text + " { " + inner + " }";
+    const std::string prelude = state.rule->is_media() ? "@media " + state.rule->media_text
+                                                        : "@container " + state.rule->container_text;
+    return prelude + " {\n" + inner + "}";
 }
 
 std::string serialize_declarations(const std::vector<RawDeclaration>& declarations) {

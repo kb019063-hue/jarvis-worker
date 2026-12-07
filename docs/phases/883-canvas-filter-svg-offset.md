@@ -14,7 +14,7 @@ The existing single-`feGaussianBlur` path and CSS filter functions are unchanged
 
 ## Verification
 
-- `make suite SUITE=tests/suites/883-canvas-filter-svg-offset.cpp`: **1/1 suite passed**, checking positive and negative translation, zero defaults, clipping, unsupported attributes and inputs, chains, missing references, fractional offsets, and int overflow.
+- `make suite SUITE=tests/suites/883-canvas-filter-svg-offset.cpp`: **1/1 suite passed**, checking positive and negative translation, zero defaults, clipping, a source over one million pixels off-canvas, unsupported attributes and inputs, chains, missing references, fractional offsets, and int overflow.
 - `make suite SUITE=tests/suites/843-canvas-filter-url-reference.cpp`: **1/1 suite passed** after its unsupported-primitive case was updated; the newly supported `feOffset` is no longer incorrectly expected to fail.
 - `make suite SUITE=tests/suites/406-canvas-filter.cpp`: **1/1 suite passed**, preserving the existing CSS function filter path.
 - `make -j2 all && make -j2 test`: **855 engine suites passed**, plus **114/114** cross-origin Window/Location and MessageChannel checks.

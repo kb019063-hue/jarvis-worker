@@ -16,6 +16,7 @@ TEST(canvas_filter_svg_offset_shifts_pixels_and_rejects_unsupported_forms) {
             svg.appendChild(filter);
         }
         makeFilter('positive', 'feOffset', {dx: '3', dy: '2', in: 'SourceGraphic'});
+        makeFilter('longShift', 'feOffset', {dx: '1048575', dy: '2'});
         makeFilter('negative', 'feOffset', {dx: '-2', dy: '-1'});
         makeFilter('zero', 'feOffset', {});
         makeFilter('fractional', 'feOffset', {dx: '1.5'});
@@ -49,6 +50,12 @@ TEST(canvas_filter_svg_offset_shifts_pixels_and_rejects_unsupported_forms) {
     assert(js.eval("ctx.getImageData(5, 5, 1, 1).data[3]").to_string() == "255");
     assert(js.eval("ctx.getImageData(7, 6, 1, 1).data[3]").to_string() == "255");
     assert(js.eval("ctx.getImageData(8, 6, 1, 1).data[3]").to_string() == "0");
+
+    // A source more than a million pixels off-canvas still lands exactly,
+    // without allocating a million-pixel-wide intermediate plane.
+    js.eval("ctx.filter = 'url(#longShift)'; ctx.clearRect(0, 0, 20, 16); "
+            "ctx.fillRect(-1048575, 1, 1, 1);");
+    assert(js.eval("ctx.getImageData(0, 3, 1, 1).data[3]").to_string() == "255");
 
     js.eval("ctx.filter = 'url(#negative)'; ctx.clearRect(0, 0, 20, 16); "
             "ctx.fillRect(5, 5, 2, 2);");

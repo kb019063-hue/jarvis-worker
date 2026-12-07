@@ -1590,45 +1590,76 @@ void CanvasRenderingContext2D::replay_captured() {
     long long plane_w = static_cast<long long>(m_width);
     long long plane_h = static_cast<long long>(m_height);
     if (filter_is_active() && m_captured_coverage.size() == size) {
-        std::vector<SourceBand> bands;
-        capture_source_bands(bands);
-        long long x_lo = 0, x_hi = static_cast<long long>(m_width);
-        long long y_lo = 0, y_hi = static_cast<long long>(m_height);
-        for (const SourceBand& b : bands) {
-            x_lo = std::min(x_lo, b.x_lo);
-            x_hi = std::max(x_hi, b.x_hi);
-            y_lo = std::min(y_lo, b.y_lo);
-            y_hi = std::max(y_hi, b.y_hi);
-        }
-        plane_x0 = x_lo;
-        plane_y0 = y_lo;
-        plane_w = x_hi - x_lo;
-        plane_h = y_hi - y_lo;
-        const long long cap = static_cast<long long>(kMaxImageDataPixels);
-        if (plane_w <= 0 || plane_h <= 0 || plane_w > cap || plane_h > cap ||
-            plane_w > cap / plane_h) {
+        const bool direct_offset = filter_list.size() == 1 && filter_list.front().type == FilterType::Offset;
+        if (direct_offset) {
+            // An offset is a one-to-one pixel translation, so route the
+            // captured source directly to its canvas destinations. This keeps
+            // arbitrarily distant (but in-range integer) sources exact without
+            // allocating the empty space between source and destination.
+            const FilterFunction& offset = filter_list.front();
             plane_x0 = 0;
             plane_y0 = 0;
             plane_w = static_cast<long long>(m_width);
             plane_h = static_cast<long long>(m_height);
+            pixels.assign(size, Color::transparent());
+            const auto move_to_canvas = [&](long long source_x, long long source_y, Color color) {
+                const long long target_x = source_x + static_cast<long long>(offset.offset_x);
+                const long long target_y = source_y + static_cast<long long>(offset.offset_y);
+                if (target_x < 0 || target_x >= m_width || target_y < 0 || target_y >= m_height ||
+                    color.a == 0) return;
+                pixels[static_cast<std::size_t>(target_y) * static_cast<std::size_t>(m_width) +
+                       static_cast<std::size_t>(target_x)] = color;
+            };
+            for (std::size_t i = 0; i < size; ++i) {
+                move_to_canvas(static_cast<long long>(i % static_cast<std::size_t>(m_width)),
+                               static_cast<long long>(i / static_cast<std::size_t>(m_width)),
+                               Color::from_argb(m_captured_pixels[i]));
+            }
+            for (const auto& [key, off] : m_captured_off_pixels) {
+                (void)key;
+                move_to_canvas(off.x, off.y, Color::from_argb(off.pixel));
+            }
+        } else {
+            std::vector<SourceBand> bands;
+            capture_source_bands(bands);
+            long long x_lo = 0, x_hi = static_cast<long long>(m_width);
+            long long y_lo = 0, y_hi = static_cast<long long>(m_height);
+            for (const SourceBand& b : bands) {
+                x_lo = std::min(x_lo, b.x_lo);
+                x_hi = std::max(x_hi, b.x_hi);
+                y_lo = std::min(y_lo, b.y_lo);
+                y_hi = std::max(y_hi, b.y_hi);
+            }
+            plane_x0 = x_lo;
+            plane_y0 = y_lo;
+            plane_w = x_hi - x_lo;
+            plane_h = y_hi - y_lo;
+            const long long cap = static_cast<long long>(kMaxImageDataPixels);
+            if (plane_w <= 0 || plane_h <= 0 || plane_w > cap || plane_h > cap ||
+                plane_w > cap / plane_h) {
+                plane_x0 = 0;
+                plane_y0 = 0;
+                plane_w = static_cast<long long>(m_width);
+                plane_h = static_cast<long long>(m_height);
+            }
+            const std::size_t psize = static_cast<std::size_t>(plane_w) * static_cast<std::size_t>(plane_h);
+            pixels.assign(psize, Color::transparent());
+            for (std::size_t i = 0; i < size; ++i) {
+                const int x = static_cast<int>(i % static_cast<std::size_t>(m_width));
+                const int y = static_cast<int>(i / static_cast<std::size_t>(m_width));
+                pixels[static_cast<std::size_t>(y - plane_y0) * static_cast<std::size_t>(plane_w) +
+                       static_cast<std::size_t>(x - plane_x0)] = Color::from_argb(m_captured_pixels[i]);
+            }
+            for (const auto& [key, off] : m_captured_off_pixels) {
+                (void)key;
+                if (off.x < plane_x0 || off.x >= plane_x0 + plane_w || off.y < plane_y0 ||
+                    off.y >= plane_y0 + plane_h) continue;
+                pixels[static_cast<std::size_t>(off.y - plane_y0) * static_cast<std::size_t>(plane_w) +
+                       static_cast<std::size_t>(off.x - plane_x0)] = Color::from_argb(off.pixel);
+            }
+            ImageFilter::apply_filters(pixels, static_cast<int>(plane_w), static_cast<int>(plane_h),
+                                       filter_list);
         }
-        const std::size_t psize = static_cast<std::size_t>(plane_w) * static_cast<std::size_t>(plane_h);
-        pixels.assign(psize, Color::transparent());
-        for (std::size_t i = 0; i < size; ++i) {
-            const int x = static_cast<int>(i % static_cast<std::size_t>(m_width));
-            const int y = static_cast<int>(i / static_cast<std::size_t>(m_width));
-            pixels[static_cast<std::size_t>(y - plane_y0) * static_cast<std::size_t>(plane_w) +
-                   static_cast<std::size_t>(x - plane_x0)] = Color::from_argb(m_captured_pixels[i]);
-        }
-        for (const auto& [key, off] : m_captured_off_pixels) {
-            (void)key;
-            if (off.x < plane_x0 || off.x >= plane_x0 + plane_w || off.y < plane_y0 ||
-                off.y >= plane_y0 + plane_h) continue;
-            pixels[static_cast<std::size_t>(off.y - plane_y0) * static_cast<std::size_t>(plane_w) +
-                   static_cast<std::size_t>(off.x - plane_x0)] = Color::from_argb(off.pixel);
-        }
-        ImageFilter::apply_filters(pixels, static_cast<int>(plane_w), static_cast<int>(plane_h),
-                                   filter_list);
     }
     for (std::size_t i = 0; i < m_captured_coverage.size(); ++i) {
         // The coverage gate is right for a shadow — an untouched pixel must not

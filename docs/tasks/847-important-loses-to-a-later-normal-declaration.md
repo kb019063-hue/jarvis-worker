@@ -1,27 +1,17 @@
 # `!important` loses to a later normal declaration in one block
 
-**`!important` loses to a later normal declaration in one block** since Phase 847 ([phase](docs/phases/847-a-declaration-list-parsed-and-serialised.md),
-[finding](docs/findings/847-what-a-declaration-list-parses-to.md)): Phase 847 built the
-declaration-list differential — the text a `style` attribute holds, read back as `cssText`, `length`,
-the attribute, the declared value and the computed value by this engine, by jsdom 31.0.0's cssstyle
-and by Chromium 158.0.0, graded only where the two references agree — and this is one of the six new
-causes behind the 498 answers both references refuse. Nothing is fixed yet.
+**Done in Phase 879** ([phase](docs/phases/879-important-is-not-replaced-by-a-later-normal-declaration.md),
+[finding](docs/findings/879-a-block-parse-let-a-normal-declaration-replace-an-important-one.md)): a later normal
+declaration no longer replaces an `!important` one of the same property in a block that is parsed (a `style`
+attribute, a `cssText` write, a sheet rule's own block). `setProperty` still replaces, as CSSOM says.
 
-`style="color: red !important; color: blue"` keeps `color: red !important;` in jsdom 31 and in
-Chromium 158 and keeps `color: blue;` here. CSS Cascade 4 §6.1 compares importance before
-specificity and before order, so within one declaration block a normal declaration cannot override an
-important one however late it comes. This is not a parsing defect: the block decides its winner in the
-order the declarations arrived, so the last one wins whatever its priority. 26 answers of Phase 847's
-differential.
-
-**Still open:** The declaration block's winner: importance first, then what the block already does. The lane
-asks it through a `style` attribute because that is where one block is visible on its own; a
-stylesheet with the same two declarations in one rule is the same question and should be probed with
-it.
+It was: `style="color: red !important; color: blue"` read back as `color: blue;` here, against
+`color: red !important;` in jsdom 31 and in Chromium 158 (Phase 847's differential, 26 answers). The cascade
+was right all along (the computed colour was red); the block that the read-back reports was not.
 
 ## Files
 
-`src/css/StyleResolver.cpp` (the cascade), `src/css/CssParser.cpp` (the declaration block)
+`src/js/DomStyleBindings.cpp` (`set_while_parsing`, `apply_declarations`, the rule block's load)
 
 ## Described in
 

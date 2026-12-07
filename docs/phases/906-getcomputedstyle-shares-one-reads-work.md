@@ -132,26 +132,33 @@ own `<style>`.
 - The answers of the fixed engine are the answers of `main` wherever `main`
   finishes: nine page probes run on both builds agree on every answer (the
   probe of 16 nested rules printed nothing on `main` in ten minutes).
-- The ten gates, on the merge of `main` `9b02e430` into this pull request's
-  head (the engine and the suite as they are here): `make test` — all 871
-  engine test suites, and the cross-origin suite's 114 checks with 0 failures;
-  `make conformance` — DOM tree construction 1973/1973; `make js-conformance` — 1154/1158,
-  0 crashes and 0 timeouts; `make dom-conformance` — 678/678; `make
-  url-conformance` — 1188/1188; `make wpt` — 9570/9824 subtests in 190 files, 254 failing as listed; `make diff-trees` — 1500/1500, 0 differ; `make
-  reftests` — 502 pairs from 808 pages, 336 agree, 166 disagree, 0 ungraded; `make security-websocket` — 66 checks, 0 failures; `make diff-selectors` —
-  18/18 controls, 5542 questions, 0 disagree. Every one of them exits 0.
-- The ten gates were run first on the head with `main` `e08f7918` in it, with
-  the same numbers; `main` then moved by two merges (#898 and #913) and a
-  watch, none of which touches `src/` or `include/`, and was merged in.
-- The lanes `main` gained on 7 December, from #894 and #913: `make
-  diff-selection` — 200 cases, 4239 graded answers, the ledger's 632 lines
-  exact; `make diff-selection-mutation`; `make diff-collections` — 200 cases,
-  4412 graded answers, the ledger empty; `make diff-collections-mutation`.
-  All four exit 0.
+- The ten gates, on the head with `main` `f6d5bcee` in it: `make test` — all
+  875 engine test suites, and the cross-origin suite's 114 checks with 0
+  failures; `make conformance` — DOM tree construction 1973/1973; `make
+  js-conformance` — 1154/1158, 0 crashes and 0 timeouts; `make
+  dom-conformance` — 678/678; `make url-conformance` — 1188/1188; `make wpt`
+  — 9570/9824 subtests in 190 files, 254 failing as listed; `make diff-trees`
+  — 1500/1500, 0 differ; `make reftests` — 502 pairs from 808 pages, 336
+  agree, 166 disagree, 0 ungraded; `make security-websocket` — 66 checks, 0
+  failures; `make diff-selectors` — 18/18 controls, 5542 questions, 0
+  disagree. Every one of them exits 0.
+- They were run twice before, on the head with `main` `e08f7918` in it and on
+  the head with `main` `9b02e430` in it, with the same numbers. Between the
+  two, `main` moved by two merges (#898 and #913) and a watch; between the
+  second and the third, by five merges (#883, #884, #899, #904, #915) and a
+  carry of #870, which do change the engine — `src/js/DomStyleBindings.cpp`
+  among them, away from this phase's lines.
+- The lanes `main` gained on 7 December, all exit 0: `make diff-selection` —
+  200 cases, 4239 graded answers, the ledger's 632 lines exact; `make
+  diff-selection-mutation`; `make diff-collections` — 200 cases, 4412 graded
+  answers, the ledger empty; `make diff-collections-mutation`; `make
+  verify-svg-ctm` — SVG getCTM: 43/43 match Chromium.
 - `python3 tools/ci/check_docs.py --base origin/main` and
   `python3 tools/ci/check_suites.py`: 0 failures.
 - `make -j2 asan-suite SUITE=tests/suites/906-getcomputedstyle-with-many-container-rules.cpp`:
-  PASSED, exit 0.
+  PASSED, exit 0 — on the engine and the suite as they were before `main`
+  `f6d5bcee` was merged in. CI's sanitizer jobs run on the head this pull
+  request lands with.
 
 ## 5. What is still open
 

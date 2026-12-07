@@ -62,10 +62,17 @@ private:
     void init_builtins();
     JsValue run(size_t stop_depth = 0);
 
+    struct ObjectPatternState {
+        JsValue source;
+        std::vector<std::string> used;
+        bool track_used{false};
+    };
+
     struct Handler {
         size_t frame_depth;
         size_t stack_size;
         size_t iterator_count;
+        size_t object_pattern_count;
         const uint8_t* target;
     };
     std::vector<Handler> m_handlers;
@@ -76,6 +83,9 @@ private:
     /// default expression that destructures again opens its own cursor on
     /// top of the one being served.
     std::vector<std::unique_ptr<IterationCursor>> m_iterators;
+    /// Active object-destructuring states, keeping each coerced source and its
+    /// picked property keys off the operand stack while patterns bind locals.
+    std::vector<ObjectPatternState> m_object_patterns;
     std::unordered_map<std::string, JsValue> m_globals;
     std::shared_ptr<Document> m_document;
 };

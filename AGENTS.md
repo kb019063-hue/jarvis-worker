@@ -752,7 +752,7 @@ was when the last watch ended.
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
-| **An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object** ([task](docs/tasks/873-an-uncaught-symbol-is-reported-without-its-description.md)) | | | |
+| ~~**An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object**~~ **Done in Phase 899** ([phase](docs/phases/899-the-report-keeps-the-symbols-description.md), [finding](docs/findings/899-the-report-hid-the-symbol-and-the-event-said-nothing.md)) ([task](docs/tasks/873-an-uncaught-symbol-is-reported-without-its-description.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |

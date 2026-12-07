@@ -722,7 +722,9 @@ was when the last watch ended.
 | | | | |
 | ~~**A zero length is read back `0`, where both references read `0px`**~~ **Done in Phase 840** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) ([phase](docs/phases/840-a-zero-length-is-read-back-with-its-unit.md), [finding](docs/findings/840-a-grammarless-length-was-echoed-as-written.md)) | | | |
 | | | | |
-| **A `border-spacing` read back writes two components where the references write one** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) | | | |
+| ~~**A `border-spacing` read back writes two components where the references write one**~~ **Done in Phase 907** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) ([phase](docs/phases/907-a-one-component-border-spacing-reads-back-one-component.md), [finding](docs/findings/907-the-read-back-doubled-a-single-component.md)) | | | |
+| | | | |
+| **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
 | | | | |
 | **A transferred ArrayBuffer stays whole after a page that read thirty-five computed styles** ([task](docs/tasks/840-a-transferred-arraybuffer-stays-whole-after-thirty-five-computed-reads.md)) | | | |
 | | | | |

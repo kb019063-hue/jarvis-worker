@@ -275,8 +275,9 @@ bool normalize_length(const std::string& text, std::string& out) {
     }
     if (!is_length_unit(unit)) return false;
     // The number the way a number is written: 1.50px is 1.5px, .5em is
-    // 0.5em, 2e1px is 20px.
-    out = format_number(number) + unit;
+    // 0.5em, 2e1px is 20px, and -0px is 0px (px_text draws the same line,
+    // and both references read `0px` of a declaration of `-0px`).
+    out = format_number(number == 0 ? 0.0 : number) + unit;
     return true;
 }
 
@@ -296,6 +297,7 @@ bool may_be_negative(const std::string& property) {
         "border-left-width", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius", "column-width", "column-rule-width", "scroll-padding-top",
         "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left", "perspective",
+        "border-spacing",
     };
     return s_never.count(property) == 0;
 }
@@ -387,6 +389,10 @@ enum class ValueKind {
     LengthNoPercent,
     /// SVG geometry: `<length-percentage> | <number>` (`stroke-width`).
     LengthOrNumber,
+    /// `<length> <length>?` (`border-spacing`): one or two plain lengths,
+    /// each canonicalised as a length, the two written back as one when the
+    /// canonical texts agree (Phase 907).
+    LengthPair,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -446,6 +452,11 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["text-underline-offset"] = {ValueKind::LengthOrAuto, {"auto"}};
         rules["text-decoration-thickness"] = {ValueKind::Length, {"auto", "from-font"}};
         rules["stroke-width"] = {ValueKind::LengthOrNumber, {}};
+        // `border-spacing: <length> <length>?` (CSS Table 1 §15): a negative
+        // length is refused, and one component reads back one — both
+        // references answer `5px` of `5px` and `0px` of `0 0`, where this
+        // engine wrote both components of one (Phase 907).
+        rules["border-spacing"] = {ValueKind::LengthPair, {}};
         // The logical insets are `<length-percentage> | auto`, as the physical
         // four are, and a writing mode is not needed to know what one is: this
         // longhand's computed value is the declaration's own, whether the page
@@ -1306,6 +1317,39 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 return true;
             }
             return normalize_length(value, out) && (may_be_negative(property) || !is_negative_length(out));
+        }
+        case ValueKind::LengthPair: {
+            // `<length> <length>?`, one or two components (Phase 907). Each
+            // is canonicalised as a length — a bare `0` is `0px`, `5.0px` is
+            // `5px`, `-0px` is `0px` — and the pair is written back as one
+            // component when the two canonical texts agree (`3px 3px` is
+            // `3px`, `0 0px` is `0px`), which is what jsdom 31 and Chromium
+            // 158 both answer of a declaration. A percentage, a bare number,
+            // a negative length or a third component refuses the whole
+            // declaration; a negative term inside a `calc()` does not (the
+            // computed value clamps it to zero in both references).
+            std::vector<std::string> parts = split_components(lower);
+            if (parts.empty() || parts.size() > 2) return false;
+            const auto component = [&](const std::string& part, std::string& out_part) {
+                const std::string part_lower = ascii_lower(trim(part));
+                if (is_function_value(part_lower, "calc") || is_function_value(part_lower, "var") ||
+                    is_function_value(part_lower, "min") || is_function_value(part_lower, "max") ||
+                    is_function_value(part_lower, "clamp") || is_function_value(part_lower, "env")) {
+                    out_part = canonicalize_css_value(property, part);
+                    return out_part.find('%') == std::string::npos;
+                }
+                return normalize_length(part, out_part) && out_part.find('%') == std::string::npos &&
+                       !is_negative_length(out_part);
+            };
+            std::string first, second;
+            if (!component(parts[0], first)) return false;
+            if (parts.size() == 2) {
+                if (!component(parts[1], second)) return false;
+                out = first == second ? first : first + " " + second;
+                return true;
+            }
+            out = first;
+            return true;
         }
         case ValueKind::LineHeight: {
             std::size_t at = 0;
@@ -3709,7 +3753,7 @@ const char* initial_value(const std::string& property) {
         {"border-bottom-width", "medium"}, {"border-left-width", "medium"}, {"border-right-width", "medium"},
         {"border-top-width", "medium"}, {"border-bottom-left-radius", "0px"}, {"border-bottom-right-radius", "0px"},
         {"border-top-left-radius", "0px"}, {"border-top-right-radius", "0px"}, {"border-collapse", "separate"},
-        {"border-spacing", "0px 0px"}, {"bottom", "auto"}, {"box-shadow", "none"}, {"box-sizing", "content-box"},
+        {"border-spacing", "0px"}, {"bottom", "auto"}, {"box-shadow", "none"}, {"box-sizing", "content-box"},
         {"break-after", "auto"}, {"break-before", "auto"}, {"break-inside", "auto"}, {"caption-side", "top"},
         {"caret-color", "currentcolor"}, {"clear", "none"}, {"clip", "auto"}, {"clip-path", "none"},
         {"color", "rgb(0, 0, 0)"}, {"column-count", "auto"}, {"column-gap", "normal"},
@@ -5353,6 +5397,35 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     };
     if (is_custom_property(name)) return value;
     const std::string lower = ascii_lower(value);
+    if (name == "border-spacing") {
+        // One component reads back one, two read back two — and the two
+        // read back one when they resolve to the same number of pixels
+        // (`1em 16px` is `16px`), which is what jsdom 31 and Chromium 158
+        // both answer; before Phase 907 one component was written twice
+        // here (`5px` read `5px 5px`). A resolution below zero is clamped:
+        // both references read `0px` of a stored `calc(10px - 2em)`.
+        const auto component_px = [&](const std::string& part, double& out_px) {
+            if (length_px(realm, from, part, out_px, &block)) return true;
+            if (!litebird::grid_calc_family(part).empty()) {
+                litebird::CalcTriple triple;
+                if (litebird::calc_eval_text(part, ensure_calc_ctx(), triple) && triple.percent == 0) {
+                    out_px = triple.px;
+                    return true;
+                }
+            }
+            return false;
+        };
+        const std::vector<std::string> parts = split_components(lower);
+        if (parts.empty() || parts.size() > 2) return value;
+        double across = 0, down = 0;
+        if (!component_px(parts[0], across)) return value;
+        if (parts.size() == 2 && !component_px(parts[1], down)) return value;
+        across = std::max(0.0, across);
+        if (parts.size() == 1) return px_text(across);
+        down = std::max(0.0, down);
+        if (across == down) return px_text(across);
+        return px_text(across) + " " + px_text(down);
+    }
     // A flex grow or shrink factor computes to a plain number. A negative
     // one clamps to zero, like any number whose grammar has a zero floor
     // (CSS Values §10.4.1).
@@ -5522,17 +5595,6 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             if (length >= 0.0) return px_text(length);
             return value;  // an expression nothing here can evaluate keeps its text
         }
-    }
-    if (name == "border-spacing") {
-        // Two lengths, also when one was written.
-        std::vector<std::string> parts = split_components(text);
-        if (parts.size() == 1) parts.push_back(parts[0]);
-        if (parts.size() != 2) return value;
-        double across = 0, down = 0;
-        if (!length_px(realm, from, parts[0], across, &block) || !length_px(realm, from, parts[1], down, &block)) {
-            return value;
-        }
-        return px_text(across) + " " + px_text(down);
     }
     double px = 0;
     const bool is_length = length_px(realm, from, text, px, &block);

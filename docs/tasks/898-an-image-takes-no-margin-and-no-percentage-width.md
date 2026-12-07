@@ -18,13 +18,19 @@ same boxes read by `getBoundingClientRect`:
 | `width: calc(100px + 25%)` | 100 | 200 |
 | the attribute `width="50%"` | 50 | 200 |
 | `width: 300px; max-width: 50%` | 300 | 200 |
+| `width: 300px; max-width: 100px` | 300 | 100 |
+| `width: 20px; min-width: 100px` | 20 | 100 |
+| `margin-top: 20px`, inline and `display: block` | at the top of its line | 20 lower |
+| `margin-right: 20px`: the next image | right after it | 20 further |
+| `display: block; margin-bottom: 20px`: its block's height | 20 | 40 |
+| `padding-left: 20px`, `border-left: 20px solid`, for comparison | 40 wide | 40 |
 | `width: 200px`, for comparison | 200 | 200 |
 
 `img { max-width: 100% }` is the line nearly every page has, and
 `width: 50%` on a picture is how two stand side by side. An `inline-block`
 with the same declarations is right in every row.
 
-**Still open:** the first ten rows. Since Phase 892 a negative share is kept
+**Still open:** every row but the two for comparison (the five from `max-width: 100px` on were measured in the watch after, #915). Since Phase 892 a negative share is kept
 in the cascade, and here it is dropped the same way: `width: calc(300px - 25%)`
 is 300.
 

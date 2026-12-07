@@ -14,31 +14,42 @@ namespace litebird {
 Document::Document() : Node(NodeType::Document) {}
 Document::~Document() = default;
 
-std::string Document::parse_referrer_policy(std::string_view text) {
+std::string Document::parse_referrer_policy(std::string_view text, bool legacy) {
     // Referrer Policy §6.6's parse of a policy list, which HTML §6.5 gives
     // `<meta name="referrer">` too: split on commas, trim the ASCII
     // whitespace around each piece, and keep the last one that names a
     // policy. An unknown name is ignored — not kept — so a list with no
-    // known name answers "" and the default policy stands.
-    static constexpr std::string_view policies[] = {
-        "no-referrer", "no-referrer-when-downgrade", "origin",
-        "origin-when-cross-origin", "same-origin", "strict-origin", "unsafe-url"};
-    auto names_a_policy = [](std::string_view piece) {
-        for (const std::string_view known : policies) {
-            if (piece.size() != known.size()) continue;
-            bool equal = true;
-            for (std::size_t i = 0; i < known.size(); ++i) {
-                const char a = (piece[i] >= 'A' && piece[i] <= 'Z')
-                                   ? static_cast<char>(piece[i] - 'A' + 'a')
-                                   : piece[i];
-                if (a != known[i]) {
-                    equal = false;
-                    break;
-                }
-            }
-            if (equal) return true;
+    // known name answers "" and the default policy stands. `legacy` adds
+    // HTML §4.2.5's meta-only keywords, which Chromium maps: `never` is
+    // `no-referrer`, `default` is `no-referrer-when-downgrade`, `always` is
+    // `unsafe-url`. The header does not take them.
+    auto lower_char = [](char ch) {
+        return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
+    };
+    auto is_word = [](std::string_view piece, std::string_view word) {
+        if (piece.size() != word.size()) return false;
+        for (std::size_t i = 0; i < word.size(); ++i) {
+            char a = piece[i];
+            char b = word[i];
+            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+            if (a != b) return false;
         }
-        return false;
+        return true;
+    };
+    // The canonical name a piece names, or nothing.
+    auto names_a_policy = [legacy, &is_word](std::string_view piece) -> std::string_view {
+        static constexpr std::string_view policies[] = {
+            "no-referrer", "no-referrer-when-downgrade", "origin",
+            "origin-when-cross-origin", "same-origin", "strict-origin", "unsafe-url"};
+        if (legacy) {
+            if (is_word(piece, "never")) return "no-referrer";
+            if (is_word(piece, "default")) return "no-referrer-when-downgrade";
+            if (is_word(piece, "always")) return "unsafe-url";
+        }
+        for (const std::string_view known : policies) {
+            if (is_word(piece, known)) return known;
+        }
+        return {};
     };
     auto is_space = [](char ch) {
         return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f';
@@ -52,14 +63,12 @@ std::string Document::parse_referrer_policy(std::string_view text) {
                                                      : comma - at);
         while (!piece.empty() && is_space(piece.front())) piece.remove_prefix(1);
         while (!piece.empty() && is_space(piece.back())) piece.remove_suffix(1);
-        if (names_a_policy(piece)) best = piece;
+        if (const std::string_view named = names_a_policy(piece); !named.empty()) best = named;
         if (comma == std::string_view::npos) break;
         at = comma + 1;
     }
     std::string policy(best);
-    for (char& ch : policy) {
-        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-    }
+    for (char& ch : policy) ch = lower_char(ch);
     return policy;
 }
 

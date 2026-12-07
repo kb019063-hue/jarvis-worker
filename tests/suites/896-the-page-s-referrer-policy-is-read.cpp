@@ -3,7 +3,7 @@
 // Referrer Policy, but always under the default policy, because nothing read
 // the page's own: a page that sends `Referrer-Policy: no-referrer` had its
 // URL sent on its requests anyway. Now the response's `Referrer-Policy`
-// header is read onto the document at navigation, `<meta name="referrer">`
+// header is read onto the document at navigation, `<meta name="\"referrer\"">`
 // is read as the parse inserts it, the header wins where both are present,
 // and a fetch or an XHR with no `referrerPolicy` of its own works it out
 // from the document's policy. A request's own `referrerPolicy` still wins,
@@ -44,7 +44,7 @@ TEST(the_page_s_referrer_policy_is_read) {
     assert(Document::parse_referrer_policy("bogus, junk") == "");
 
     // ----------------------------------------------------------------
-    // 2. `<meta name="referrer">` is read as the parse inserts it, and
+    // 2. `<meta name="\"referrer\"">` is read as the parse inserts it, and
     //    a later meta replaces an earlier one's answer. A meta whose
     //    content names no policy leaves the document without one.
     // ----------------------------------------------------------------
@@ -92,19 +92,58 @@ TEST(the_page_s_referrer_policy_is_read) {
     }
 
     // ----------------------------------------------------------------
-    // 3. The response header outranks the meta, as HTML §6.5 builds
-    //    the policy container: the navigation stores the header's
-    //    policy apart from the meta's, and the effective answer is the
-    //    header's when it has one, else the meta's.
+    // 3. The meta outranks the header where both are present, in
+    //    whatever order the page wrote them: the policy container is
+    //    the response header's first and the meta updates it as the
+    //    parse goes, which is what Chromium 158 answers (the landing
+    //    watch measured both orders on 7 December 2026 — the row's
+    //    "the header takes precedence" was wrong there). With no meta
+    //    the header stands; with neither, the default.
     // ----------------------------------------------------------------
     {
         auto doc = std::make_shared<Document>();
         doc->set_meta_referrer_policy("no-referrer");
         assert(doc->effective_referrer_policy() == "no-referrer");
         doc->set_header_referrer_policy(Document::parse_referrer_policy("origin, bogus"));
+        assert(doc->effective_referrer_policy() == "no-referrer");
+        doc->set_meta_referrer_policy("origin");
+        assert(doc->effective_referrer_policy() == "origin");
+        doc->set_meta_referrer_policy("");
         assert(doc->effective_referrer_policy() == "origin");
         doc->set_header_referrer_policy("");
-        assert(doc->effective_referrer_policy() == "no-referrer");
+        assert(doc->effective_referrer_policy() == "");
+    }
+
+    // ----------------------------------------------------------------
+    // 3b. HTML §4.2.5's legacy meta keywords, which Chromium maps:
+    //     `never` is `no-referrer`, `default` is
+    //     `no-referrer-when-downgrade`, `always` is `unsafe-url`. The
+    //     header parse does not take them. And a meta whose list
+    //     names no policy leaves the policy an earlier meta set — an
+    //     invalid meta is not an update of the policy container.
+    // ----------------------------------------------------------------
+    assert(Document::parse_referrer_policy("never") == "");
+    assert(Document::parse_referrer_policy("never", true) == "no-referrer");
+    assert(Document::parse_referrer_policy("default", true) == "no-referrer-when-downgrade");
+    assert(Document::parse_referrer_policy("always", true) == "unsafe-url");
+    assert(Document::parse_referrer_policy("ALWAYS", true) == "unsafe-url");
+    assert(Document::parse_referrer_policy("never, origin", true) == "origin");
+    {
+        auto doc = std::make_shared<Document>();
+        JsInterpreter js(doc);
+        js.load_page("<!DOCTYPE html><html><head>"
+                     "<meta name=\"referrer\" content=\"never\">"
+                     "</head><body></body></html>");
+        assert(doc->meta_referrer_policy() == "no-referrer");
+    }
+    {
+        auto doc = std::make_shared<Document>();
+        JsInterpreter js(doc);
+        js.load_page("<!DOCTYPE html><html><head>"
+                     "<meta name=\"referrer\" content=\"origin\">"
+                     "<meta name=\"referrer\" content=\"bogus\">"
+                     "</head><body></body></html>");
+        assert(doc->meta_referrer_policy() == "origin");
     }
 
     CookieJar::default_jar().clear();
@@ -265,9 +304,14 @@ TEST(the_page_s_referrer_policy_is_read) {
         });
         const std::string base = "http://127.0.0.1:" + std::to_string(server.port);
         BrowserShell shell(200.0f, 150.0f, 20, 10);
+        // The page carries meta no-referrer; the response header's list
+        // answers origin, and the meta wins where both are present.
         assert(shell.navigate_to(base + "/with-header"));
-        assert(shell.document()->effective_referrer_policy() == "origin");
+        assert(shell.document()->header_referrer_policy() == "origin");
+        assert(shell.document()->effective_referrer_policy() == "no-referrer");
+        // Without a header the meta stands alone.
         assert(shell.navigate_to(base + "/headerless"));
+        assert(shell.document()->header_referrer_policy() == "");
         assert(shell.document()->effective_referrer_policy() == "no-referrer");
     }
 

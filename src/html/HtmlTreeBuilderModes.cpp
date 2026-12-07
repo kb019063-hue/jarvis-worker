@@ -224,8 +224,16 @@ void HtmlTreeBuilder::process_in_head(const HtmlToken& token) {
                         if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
                     }
                     if (meta_name == "referrer") {
-                        m_document->set_meta_referrer_policy(
-                            Document::parse_referrer_policy(content));
+                        // HTML §4.2.5: the meta's list takes the legacy
+                        // keywords too (never, default, always), and a list
+                        // with no valid directive leaves the policy an
+                        // earlier meta set — an invalid meta is not an
+                        // update of the policy container.
+                        const std::string policy =
+                            Document::parse_referrer_policy(content, /*legacy=*/true);
+                        if (!policy.empty()) {
+                            m_document->set_meta_referrer_policy(policy);
+                        }
                     }
                 }
                 pop_current_node();

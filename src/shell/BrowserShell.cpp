@@ -282,6 +282,9 @@ void BrowserShell::apply_response_referrer_policy(const ResourceResponse& respon
     const auto it = response.headers.find("referrer-policy");
     if (it == response.headers.end()) return;
     m_document->set_header_referrer_policy(Document::parse_referrer_policy(it->second));
+    // A `<meta name="referrer">` of the parse outranks the header, which is
+    // the meta tree builder stored first and `effective_referrer_policy()`
+    // answers.
 }
 
 void BrowserShell::rebuild_layout() {

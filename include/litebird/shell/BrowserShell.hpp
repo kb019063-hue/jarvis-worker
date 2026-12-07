@@ -112,7 +112,7 @@ private:
     /// page's document (Phase 896): the policy a page's own fetch() and
     /// XMLHttpRequest use when they carry no referrerPolicy of their own.
     /// Called by every navigation site, after `show_page` has built the
-    /// document; the header's policy outranks the document's `<meta>`.
+    /// document; a `<meta name="referrer">` the page wrote outranks it.
     void apply_response_referrer_policy(const ResourceResponse& response);
     void rebuild_layout();
     /// Arms (or re-arms) the one timer that wakes the shell at the next

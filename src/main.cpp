@@ -390,6 +390,11 @@ int main(int argc, char* argv[]) {
     std::string html_content;
     std::string nav_content_type = cli_content_type.empty() ? std::string("text/html") : cli_content_type;
     std::string effective_url;
+    // The navigation response's `Referrer-Policy` header, read onto the
+    // page's document where one is built from this load (Phase 896): it is
+    // what the page's own fetch() and XMLHttpRequest work their Referer out
+    // from when they carry no referrerPolicy of their own.
+    std::string nav_referrer_policy;
     const bool is_remote_or_scheme =
         input_file.rfind("http://", 0) == 0 ||
         input_file.rfind("https://", 0) == 0 ||
@@ -407,6 +412,9 @@ int main(int argc, char* argv[]) {
         html_content = std::move(nav.body);
         nav_content_type = nav.content_type;
         effective_url = nav.url.empty() ? litebird::ResourceLoader::address_of(input_file) : nav.url;
+        if (const auto it = nav.headers.find("referrer-policy"); it != nav.headers.end()) {
+            nav_referrer_policy = litebird::Document::parse_referrer_policy(it->second);
+        }
     } else {
         if (!read_file(input_file, html_content)) return 1;
         effective_url = litebird::ResourceLoader::address_of(input_file);
@@ -481,6 +489,9 @@ int main(int argc, char* argv[]) {
     auto doc = std::make_shared<litebird::Document>();
     doc->set_url(page_url.empty() ? effective_url : page_url);
     doc->set_viewport_size(viewport_w, viewport_h);
+    if (!nav_referrer_policy.empty()) {
+        doc->set_header_referrer_policy(nav_referrer_policy);
+    }
 
     litebird::MimeType nav_mime;
     const bool parsed_nav_mime = litebird::MimeType::parse(nav_content_type, nav_mime);

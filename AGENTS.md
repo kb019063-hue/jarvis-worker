@@ -888,5 +888,5 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **The page's own referrer policy is not read; since Phase 896 the response's `Referrer-Policy` header and `<meta name="referrer">` are read onto the document and its fetch/XHR use them — the `referrerpolicy` attribute, `noreferrer`, `document.referrer` and subresource `Referer` remain open.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
+| **The page's own referrer policy is not read; since Phase 896 the response's `Referrer-Policy` header and `<meta name="referrer">` are read onto the document — the meta outranking the header, as Chromium answers — and its fetch/XHR use them; the `referrerpolicy` attribute, `noreferrer`, `document.referrer` and subresource `Referer` remain open.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
 | | | | |

@@ -18,16 +18,31 @@ the leak and said they should land first; this phase lands exactly those.
   names one of the seven policies, an unknown name ignored, no known name
   answering "" — with the meta's directives from the parse on one side and
   the response header's on the other, and `effective_referrer_policy()`
-  answering the header's when it has one, else the meta's (HTML §6.5: the
-  header outranks the meta where both are present).
+  answering the meta's when the parse gave one, else the header's. The meta
+  wins where both are present, in whatever order the page wrote them: the
+  policy container is the response header's first and the meta updates it
+  as the parse goes, which is what Chromium 158 answers — the landing watch
+  measured both orders on 7 December 2026, and the row's "the header takes
+  precedence" was wrong there. `legacy` adds HTML §4.2.5's meta-only
+  keywords, which Chromium maps: `never` is `no-referrer`, `default` is
+  `no-referrer-when-downgrade`, `always` is `unsafe-url`; the header does
+  not take them.
 - The HTML tree builder (src/html/HtmlTreeBuilderModes.cpp) reads every
   `<meta name="referrer">` it inserts, in document order, and stores its
   parsed list on the document — a later meta replaces an earlier one's
-  answer.
-- `BrowserShell` (src/shell/BrowserShell.cpp) reads the navigation
-  response's `Referrer-Policy` header onto the page's document after the
-  document is built, at all four navigation sites (navigate, back, forward,
-  reload), which is where the header policy outranks the meta.
+  answer, and a meta whose list names no policy leaves the policy an
+  earlier meta set (an invalid meta is not an update of the policy
+  container).
+- The response header is read onto the page's document everywhere a
+  document is built from a navigation response: `BrowserShell`
+  (src/shell/BrowserShell.cpp) does it at its four navigation sites
+  (navigate, back, forward, reload), and the command-line one-run mode
+  (src/main.cpp) at the document it builds from
+  `ResourceLoader::load_navigation` — that is the `--run-script` path the
+  row's leak was measured through, which the first push missed and the
+  landing watch caught (its two-origin, 24-page, 168-request matrix: 38
+  differing from Chromium after the first push, 12 of them mended where the
+  header now reaches the page, none lost).
 - `ResourceRequestContext` carries the document's effective policy beside
   the request's own (`document_referrer_policy`), and `fetch()`'s request
   build (src/net/Fetch.cpp) uses the request's own `referrerPolicy` when it
@@ -43,15 +58,17 @@ policy is the default, `strict-origin-when-cross-origin`.
 
 `tests/suites/896-the-page-s-referrer-policy-is-read.cpp` pins the parse (a
 table over all seven policies, case and whitespace, comma lists, unknown
-names), the meta read as the parse inserts it (a later meta winning, an
-unknown content leaving the default), the header over the meta, and the wire
-over a loopback server: a `no-referrer` document sends no `Referer`, an
+names, the legacy keywords and where they do not apply), the meta read as
+the parse inserts it (a later meta winning, an invalid one leaving an
+earlier meta's answer), the meta over the header in both orders, and the
+wire over a loopback server: a `no-referrer` document sends no `Referer`, an
 `origin` document sends its origin alone, the request's own
 `referrerPolicy` beats the document's in both directions, the meta alone
 reaches the wire, a page with neither keeps the full stripped URL, an XHR
 under a `no-referrer` document sends nothing, and a real `BrowserShell`
-navigation carries the header onto the document (the header's `origin, bogus`
-answering `origin`) with the meta standing where the response has none.
+navigation carries the header onto the document (its `origin, bogus`
+answering `origin` on the header policy) with the page's meta outranking it
+where both are present.
 
 ## Checks
 

@@ -23,7 +23,7 @@
   ],
   "measured": {
     "unit_suites": {
-      "derived": "RUN_TEST lines of tests/test_suite.cpp"
+      "derived": "the suite files of tests/test_suite.cpp and tests/suites/, counted by tools/ci/check_numbers.py; not a pull request's to keep right (see LANDING_SESSIONS there)"
     },
     "js_conformance": {
       "pass": 1154,

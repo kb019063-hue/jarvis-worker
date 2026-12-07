@@ -690,7 +690,7 @@ was when the last watch ended.
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
-| **A function left open at the end of a declaration list is refused** ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
+| ~~**A function left open at the end of a declaration list is refused**~~ **Done in Phase 865** ([phase](docs/phases/865-a-function-left-open-at-the-end-is-closed.md), [finding](docs/findings/865-closed-at-the-end-is-not-closed-with-the-arguments.md)) ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
 | | | | |
 | **`!important` loses to a later normal declaration in one block** ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
 | | | | |

@@ -35,7 +35,7 @@ text by UAX #9 (`make bidi-conformance` 861,948/861,948 of Unicode's own
 suites) with `direction` and `unicode-bidi` as cascade properties since
 Phase 468; JavaScript
 interpreted on a tree-walking evaluator (plus a half-finished bytecode VM),
-1,154<!--metrics:js.pass/num-->/1,158<!--metrics:js.total/num--> on its recorded corpus and 37,991<!--metrics:t262.full.pass/num-->/47,967<!--metrics:t262.full.total/num--> of test262; TrueType
+1,154<!--metrics:js.pass/num-->/1,158<!--metrics:js.total/num--> on its recorded corpus and 37,992<!--metrics:t262.full.pass/num-->/47,967<!--metrics:t262.full.total/num--> of test262; TrueType
 rasterization with an 8×8 bitmap fallback when no `.ttf` exists on the host;
 a terminal/ANSI renderer; `http://` **and `https://`** (OpenSSL loaded at run
 time, certificate and hostname verified); `fetch()` and `XMLHttpRequest` over
@@ -180,7 +180,7 @@ because the last third of it has no oracle to converge on.
 
 | # | Phase | Size |
 | :--- | :--- | :--- |
-| 33 | **Security story** — mixed content (Phase 73) and iframe `sandbox` (Phase 42) are done; **still open:** CSP, `Referrer-Policy` (no `Referer` header is emitted yet; `document.referrer` answers `""`), `X-Content-Type-Options` — then **multi-process isolation / renderer sandbox** (Linux seccomp at minimum). | XL |
+| 33 | **Security story** — mixed content (Phase 73) and iframe `sandbox` (Phase 42) are done; **`Referer` for `fetch()` and XHR done (Phase 878): the Referrer Policy table is applied per hop, with the default policy and the request's own `referrerPolicy`. **Still open:** the page's own `Referrer-Policy` (header, `<meta>`, element attribute; every page uses the default today), `document.referrer` (still empty), `Referer` on navigations and subresources, CSP, `X-Content-Type-Options` — then **multi-process isolation / renderer sandbox** (Linux seccomp at minimum). | XL |
 | 34 | **Accessibility** — a11y tree, ARIA reflection, focus order, roles; screen-reader smoke tests. Today, approximately zero. | L |
 | 35 | **Performance engineering** — incremental layout/paint, parsed-stylesheet and image caches; a frozen benchmark set in CI. (RFC 9111 HTTP cache — `Cache-Control`/`ETag`/`304`/`Vary` — done since Phases 36/73/85.) | L |
 | 36 | **Media** — `<video>/<audio>` demux + decode (adopt a libav-class stack), a/v sync, controls. Oracle: `make verify-media-webgl-codecs` (Phase 229, finding 233; 25 spec checks across `HTMLMediaElement`/MSE/Web Audio, WebCodecs, and WebGL 1/2 — **currently 25/25 since Phase 287**: `audio_video` 12/12, `webcodecs` 5/5, `webgl` 8/8). | XL |

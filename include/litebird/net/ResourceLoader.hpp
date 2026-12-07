@@ -86,6 +86,13 @@ struct ResourceRequestContext {
     /// `omit_credentials` are false, Fetch `"same-origin"` credentials apply.
     bool omit_credentials{false};
     CacheMode cache_mode{CacheMode::Default};
+    /// When true, every hop carries a `Referer` worked out by the Referrer
+    /// Policy (§8.1, §8.3) from `referrer_url` and the hop's own URL, under
+    /// `referrer_policy` (empty = strict-origin-when-cross-origin). Only
+    /// fetch() and XMLHttpRequest set it; other page loads send no Referer.
+    bool send_referrer{false};
+    std::string referrer_url;
+    std::string referrer_policy;
 };
 
 class ResourceLoader {
@@ -131,6 +138,13 @@ public:
     static constexpr int MaxRedirects = 10;
 
     static std::string resolve_url(std::string_view base_url, std::string_view relative_url);
+
+    /// The `Referer` value a request to `request_url` carries when the
+    /// referrer is `referrer_url` under `policy` (Referrer Policy §8.1 and
+    /// §8.4). Empty when no referrer is sent. Only http(s) referrers count.
+    static std::string referrer_for_request(std::string_view referrer_url,
+                                            std::string_view request_url,
+                                            std::string_view policy);
     /// The address a page loaded from `location` has, as its scripts see it
     /// (location.href): the URL itself when it is one, and the file: URL of
     /// the absolute path when it is a path on disk.

@@ -1193,6 +1193,9 @@ void perform(Realm& r, const RequestState& state, RequestResponse& out) {
     context.mode = RequestMode::Cors;
     context.include_credentials = state.with_credentials;
     context.allow_local_files = false;
+    // XMLHttpRequest's referrer is the document, under its default policy.
+    context.send_referrer = true;
+    context.referrer_url = context.document_url;
 
     std::unordered_map<std::string, std::string> combined_headers;
     for (const auto& [name, val] : state.request_headers) {

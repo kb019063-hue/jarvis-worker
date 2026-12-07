@@ -1338,6 +1338,18 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
         req_context.omit_credentials = false;
     }
 
+    // Referrer Policy §8.1: a request's referrer is the document unless one was
+    // given, and "" (`referrer: ""`) is no-referrer. The policy is the
+    // request's own, or the default when it has none.
+    if (req->referrer == "about:client") {
+        req_context.send_referrer = true;
+        req_context.referrer_url = context.document_url;
+    } else if (!req->referrer.empty()) {
+        req_context.send_referrer = true;
+        req_context.referrer_url = req->referrer;
+    }
+    req_context.referrer_policy = req->referrer_policy;
+
     if (req->cache == "default") req_context.cache_mode = CacheMode::Default;
     else if (req->cache == "no-store") req_context.cache_mode = CacheMode::NoStore;
     else if (req->cache == "reload") req_context.cache_mode = CacheMode::Reload;

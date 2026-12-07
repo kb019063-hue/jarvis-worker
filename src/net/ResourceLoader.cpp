@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <list>
 #include <mutex>
 #include <sstream>
@@ -3692,6 +3693,44 @@ std::string ResourceLoader::resolve_url(std::string_view base_url, std::string_v
     return res.empty() ? "." : res;
 }
 
+std::string ResourceLoader::referrer_for_request(std::string_view referrer_url,
+                                                 std::string_view request_url,
+                                                 std::string_view policy) {
+    Url referrer;
+    Url request;
+    if (!Url::parse(referrer_url, nullptr, referrer) || !Url::parse(request_url, nullptr, request)) {
+        return {};
+    }
+    if (referrer.scheme != "http" && referrer.scheme != "https") return {};
+    const std::string referrer_origin = referrer.origin();
+    if (referrer_origin == "null") return {};
+
+    const bool same_origin = referrer_origin == request.origin();
+    // A downgrade is an https referrer sent to a request that is not https.
+    const bool downgrade = referrer.scheme == "https" && request.scheme != "https";
+    const std::string origin_only = referrer_origin + "/";
+
+    // strip-url-for-referrer: no userinfo, no fragment.
+    Url stripped = referrer;
+    stripped.username.clear();
+    stripped.password.clear();
+    stripped.has_fragment = false;
+    stripped.fragment.clear();
+    const std::string full = stripped.href(true);
+
+    if (policy == "no-referrer") return {};
+    if (policy == "no-referrer-when-downgrade") return downgrade ? std::string() : full;
+    if (policy == "same-origin") return same_origin ? full : std::string();
+    if (policy == "origin") return origin_only;
+    if (policy == "strict-origin") return downgrade ? std::string() : origin_only;
+    if (policy == "origin-when-cross-origin") return same_origin ? full : origin_only;
+    if (policy == "unsafe-url") return full;
+    // strict-origin-when-cross-origin: the default, and what "" means.
+    if (same_origin) return full;
+    if (downgrade) return {};
+    return origin_only;
+}
+
 ResourceResponse ResourceLoader::load_for_page(
     const std::string& url,
     const ResourceRequestContext& context,
@@ -3825,6 +3864,16 @@ ResourceResponse ResourceLoader::load_for_page(
             if (!same_origin && context.mode == RequestMode::Cors &&
                 !has_header_ci(hop_headers, "origin")) {
                 hop_headers["Origin"] = effective_origin;
+            }
+            if (context.send_referrer) {
+                // Recomputed for every hop from the same referrer, so a redirect
+                // to another origin never carries the first hop's Referer.
+                for (auto it = hop_headers.begin(); it != hop_headers.end();) {
+                    it = ascii_lower(it->first) == "referer" ? hop_headers.erase(it) : std::next(it);
+                }
+                const std::string referer = referrer_for_request(
+                    context.referrer_url, hop_address, context.referrer_policy);
+                if (!referer.empty()) hop_headers["Referer"] = referer;
             }
             if (send_credentials && !has_header_ci(hop_headers, "cookie")) {
                 const std::string cookie_val = CookieJar::default_jar().get_cookie_header(

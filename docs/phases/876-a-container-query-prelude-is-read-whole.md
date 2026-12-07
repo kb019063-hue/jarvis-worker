@@ -176,6 +176,11 @@ Four things follow, and they are the model this phase implements:
 - `main` moved on to `112d2156` (three merges, no file under `src/` or
   `include/` among them) and was merged in. All ten gates were run again on
   that merge, with the same numbers, and the two suites pass on it.
+- `main` moved again, to `0c8089e4` (#875, which changes
+  `src/js/DomStyleBindings.cpp` at lines 6347 and 6732, far from this phase's
+  65 and 5176-5260), and was merged in. All ten gates were run a third time
+  on that merge — `make test` now 858 engine test suites, the rest with the
+  same numbers — the two suites pass, and so does the sanitizer suite.
 - `python3 tools/ci/check_docs.py --base origin/main` and
   `python3 tools/ci/check_suites.py`: 0 failures.
 - `make -j2 asan-suite SUITE=tests/suites/876-a-not-or-a-name-in-a-container-query-is-read.cpp`:

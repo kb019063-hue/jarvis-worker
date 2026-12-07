@@ -64,6 +64,9 @@ Measured on production `e757884b`, against pristine main `966c74d9`:
 - Font and manifest regeneration is byte-identical (SHA256 checked).
 - Production changes only the Syriac predicate and its scoped comment.
 
-Canonical own-suite sanitizer, full gates, earlier controls and isolated costs
-are pending. The pull request remains draft/WIP. No performance or
+**Canonical own-suite ASan/UBSan: 5916 checks pass**, no report, on
+production `e757884b` (documentation/cost-probe head `f5e7c099`). The exact
+`make -j2 asan-suite SUITE=tests/suites/871-syriac-script-itemization.cpp`
+command ran exclusively after the production push. Full gates, earlier
+controls and isolated costs are pending. The pull request remains draft/WIP. No performance or
 memory-saving claim.

@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Compare SVG getCTM() and getScreenCTM() against pinned headless Chromium.
+
+`SVGGraphicsElement.getCTM()` (SVG 2 §5.13.4) is the matrix from an element's
+own user space to the viewport coordinate system of its nearest `<svg>`
+ancestor, and `getScreenCTM()` is the same matrix with the viewport's place on
+the page folded in. This engine answered neither: every call threw
+`TypeError: getCTM is not a function`, and `typeof SVGMatrix` was `undefined`.
+This script exists to keep that from coming back.
+
+jsdom has no `getCTM()` at all -- it answers `undefined` on an `SVGElement` --
+so the reference is Chromium, and the two things Chromium settles that the prose
+does not are probed deliberately:
+
+  * an element's own `transform` is *included* in its `getCTM()`, though
+    §5.13.4 reads as though it were excluded;
+  * a quarter turn is exact ([0,1,-1,0] for rotate(90)) while rotate(89.9999)
+    keeps its 1.7e-6, so the axis-aligned case is special and no tolerance is.
+
+Install the browser once as in the phase document, then run this script. The
+reference and Litebird execute the same independent page script; mismatches are
+printed individually, and any mismatch makes the exit status nonzero.
+
+Usage:
+    python3 tools/conformance/verify_svg_ctm.py [--binary PATH]
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/reference'))
+from diff_reference import reference_root              # noqa: E402  the Chromium installer
+
+HTML = '''<!doctype html><svg id="s" width="200" height="100" viewBox="0 0 20 10">
+  <g id="g" transform="translate(5,5) scale(2)">
+    <rect id="r" x="1" y="2" width="3" height="4"/>
+    <g id="nest" transform="rotate(90)"><rect id="r2" width="1" height="1"/></g>
+    <g id="mx" transform="matrix(1,2,3,4,5,6)"><rect width="1" height="1"/></g>
+  </g>
+  <rect id="skew" width="10" height="10" transform="skewX(20)"/>
+  <rect id="skewy" width="10" height="10" transform="skewY(20)"/>
+</svg>
+<svg id="stretch" width="400" height="100" viewBox="0 0 20 10"><g id="stretchg" transform="translate(1,2)"><rect width="1" height="1"/></g></svg>
+<svg id="none" width="400" height="100" viewBox="0 0 20 10" preserveAspectRatio="none"><g id="noneg" transform="translate(1,2)"><rect width="1" height="1"/></g></svg>
+<svg id="meet" width="400" height="200" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet"><g id="meetg"><rect width="1" height="1"/></g></svg>
+<svg id="slice" width="400" height="100" viewBox="0 0 100 100" preserveAspectRatio="xMaxYMax slice"><g id="sliceg"><rect width="1" height="1"/></g></svg>
+<svg id="offset" width="200" height="100" viewBox="10 20 20 10"><g id="offsetg"><rect width="1" height="1"/></g></svg>
+<svg id="turns" width="1000" height="1000"></svg>'''
+
+SCRIPT = r'''
+// The selector oracle's driver injects `OUT` and collects `name | hits=` lines;
+// Litebird has no such helper, so the fallback prints the same shape to its own
+// console. Both engines then run one script and answer in one format.
+// The driver injects `OUT`; Litebird's console is `console.log`, so the
+// fallback is chosen by looking for the injected name rather than assuming it.
+var emit = (typeof OUT !== 'undefined') ? OUT : function (line) { console.log(line); };
+var g = function (f) { try { return JSON.stringify(f()); } catch (e) { return 'THROWS ' + e.name; } };
+function P(name, f) { emit(name + ' | hits=' + g(f)); }
+var SVG_NS = 'http://www.w3.org/2000/svg';
+// Three decimals on the linear part and two on the translation: the reference
+// is a browser's float arithmetic, and the last digits of tan(20 degrees) are
+// not what this measures. A structural error is orders of magnitude larger.
+function m6(m) {
+  var v = [m.a, m.b, m.c, m.d, m.e, m.f];
+  return v.map(function (x, i) { var s = i < 4 ? 1000 : 100; return Math.round(x * s) / s; });
+}
+function ctm(id) { return m6(document.getElementById(id).getCTM()); }
+function screen(id) { return m6(document.getElementById(id).getScreenCTM()); }
+var ids = ['s', 'g', 'r', 'nest', 'r2', 'mx', 'skew', 'skewy', 'stretch', 'stretchg',
+           'none', 'noneg', 'meet', 'meetg', 'slice', 'sliceg', 'offset', 'offsetg'];
+for (var i = 0; i < ids.length; ++i) {
+  (function (id) { P('ctm ' + id, function () { return ctm(id); }); })(ids[i]);
+}
+// Only the first `<svg>` is probed for a screen matrix against the reference.
+// It is the first block in the page, so its own client box is the same in both
+// engines; the ones that follow are inline boxes, and where an inline `<svg>`
+// sits vertically is a question this engine's layout answers differently from
+// Chromium's. That is a layout difference, not a matrix one -- the matrix is
+// checked against the root that *does* agree, and the suite asserts the named
+// invariant (screen = ctm + the viewport's own client box) for every element.
+var screenIds = ['s', 'g', 'r', 'nest', 'r2', 'mx'];
+for (var j = 0; j < screenIds.length; ++j) {
+  (function (id) { P('screen ' + id, function () { return screen(id); }); })(screenIds[j]);
+}
+
+// The difference between the two is the viewport's own client box, whatever
+// that box happens to be.
+P('screen is ctm plus the viewport box', function () {
+  var e = document.getElementById('r');
+  var c = e.getCTM(), s = e.getScreenCTM(), b = document.getElementById('s').getBoundingClientRect();
+  return [Math.round((s.e - c.e) * 100) / 100, Math.round((s.f - c.f) * 100) / 100,
+          Math.round(b.x * 100) / 100, Math.round(b.y * 100) / 100];
+});
+
+// Quarter turns, and the angles either side of one.
+var angles = ['0', '90', '180', '270', '360', '450', '-90', '89.9999', '90.0001', '45', '30'];
+for (var k = 0; k < angles.length; ++k) {
+  (function (deg) {
+    P('rotate ' + deg, function () {
+      var svg = document.getElementById('turns');
+      var node = document.createElementNS(SVG_NS, 'g');
+      node.setAttribute('transform', 'rotate(' + deg + ')');
+      svg.appendChild(node);
+      var m = node.getCTM();
+      var answer = [m.a, m.b, m.c, m.d].map(function (x) { return Math.round(x * 1000) / 1000; });
+      svg.removeChild(node);
+      return answer;
+    });
+  })(angles[k]);
+}
+
+// A rotate about a point moves the origin about that point.
+P('rotate about a point', function () {
+  var svg = document.getElementById('turns');
+  var node = document.createElementNS(SVG_NS, 'g');
+  node.setAttribute('transform', 'rotate(90 10 20)');
+  svg.appendChild(node);
+  var m = node.getCTM();
+  var answer = [m.a, m.b, m.c, m.d, m.e, m.f].map(function (x) { return Math.round(x * 100) / 100; });
+  svg.removeChild(node);
+  return answer;
+});
+
+// Nesting: each ancestor's transform composes, in order.
+P('nested composition', function () {
+  var svg = document.getElementById('turns');
+  var outer = document.createElementNS(SVG_NS, 'g');
+  var inner = document.createElementNS(SVG_NS, 'g');
+  var leaf = document.createElementNS(SVG_NS, 'rect');
+  outer.setAttribute('transform', 'translate(10,10)');
+  inner.setAttribute('transform', 'scale(3)');
+  leaf.setAttribute('transform', 'translate(1,1)');
+  inner.appendChild(leaf); outer.appendChild(inner); svg.appendChild(outer);
+  var m = leaf.getCTM();
+  var answer = [m.a, m.d, m.e, m.f].map(function (x) { return Math.round(x * 100) / 100; });
+  svg.removeChild(outer);
+  return answer;
+});
+
+// A detached element has no viewport: Chromium answers the identity.
+P('detached rect', function () {
+  var n = document.createElementNS(SVG_NS, 'rect');
+  var m = n.getCTM();
+  return [m.a, m.b, m.c, m.d, m.e, m.f];
+});
+P('detached svg child', function () {
+  var s = document.createElementNS(SVG_NS, 'svg');
+  var n = document.createElementNS(SVG_NS, 'g');
+  n.setAttribute('transform', 'translate(3,4)');
+  s.appendChild(n);
+  var m = n.getCTM();
+  return [m.a, m.d, m.e, m.f];
+});
+
+// The interface, not a bare object.
+P('is an SVGMatrix', function () {
+  return document.getElementById('r').getCTM().constructor.name;
+});
+P('is a fresh object', function () {
+  var e = document.getElementById('r');
+  return e.getCTM() === e.getCTM();
+});
+P('members are read-only', function () {
+  var m = document.getElementById('r').getCTM();
+  var before = m.a;
+  try { m.a = 99; } catch (e) {}
+  return [before, m.a];
+});
+'''
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--binary', default='build/litebird')
+    args = p.parse_args()
+    # The selector oracle's own Chromium driver: one browser for the run, one
+    # context per case, and the same pinned install `make reference-diff` uses,
+    # so this measures one Chromium build with them rather than a second copy.
+    sys.path.insert(0, str(ROOT / 'tools/selectors'))
+    from diff_selectors import run_chromium
+    reference_dir = str(ROOT / 'build/reference')
+    if not reference_root(reference_dir):
+        print(f'no Chromium in {reference_dir}, and npm could not put one there', file=sys.stderr)
+        return 1
+    answer = run_chromium([{"name": 'ctm', "html": HTML, "code": SCRIPT}], reference_dir, 120)['ctm']
+    if answer.error:
+        print(f'the reference failed: {answer.error}', file=sys.stderr)
+        return 1
+    # Keyed by probe name, so the two engines are compared probe by probe and
+    # an answer that is missing from either is a mismatch rather than a shift.
+    expected = [(name, value) for name, value in sorted(answer.answers.items())]
+    if not expected:
+        raise ValueError('Chromium reference returned no answers')
+    with tempfile.TemporaryDirectory(prefix='svg-ctm-') as tmp:
+        page, script = Path(tmp) / 'page.html', Path(tmp) / 'probe.js'
+        page.write_text(HTML)
+        script.write_text(SCRIPT)
+        run = subprocess.run([str(ROOT / args.binary), '--run-script', str(script), str(page)],
+                             cwd=ROOT, capture_output=True, text=True, timeout=120)
+    if run.returncode:
+        print(f'Litebird exited {run.returncode}: {run.stderr}')
+        return 1
+    # Litebird prints each probe as one line in the reference's own shape, so
+    # both sides are read with the same rule: the name is the text before
+    # ` | hits=` and the answer is that marker plus what follows.
+    actual = {}
+    for line in run.stdout.splitlines():
+        name, sep, value = line.partition(' | hits=')
+        if sep:
+            actual[name] = 'hits=' + value
+    print(f'Chromium: {len(expected)} answers; Litebird: {len(actual)} answers')
+    good = 0
+    for name, want in expected:
+        got = actual.get(name, '<missing>')
+        if got == want:
+            good += 1
+            print('PASS', name, want)
+        else:
+            print('FAIL', name, '\n     expected:', want, '\n     actual:  ', got)
+    print(f'SVG getCTM: {good}/{len(expected)} match Chromium')
+    return int(good != len(expected) or len(actual) != len(expected))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

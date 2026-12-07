@@ -197,7 +197,7 @@ DEEP_RANDOM ?= 300
 DEEP_ASAN_RANDOM ?= 150
 DEEP_ASAN_DEPTH ?= 10000
 
-.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
+.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-svg-ctm verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
 
 all: $(TARGET)
 
@@ -1249,6 +1249,13 @@ fuzz-media: $(MEDIA_CHECK_TARGET)
 ## and upstream WPT CSS Color 4/5 valid/invalid computed vectors.
 verify-color: $(COLOR_CHECK_TARGET)
 	@python3 tools/verify_color.py --binary $(COLOR_CHECK_TARGET)
+
+## SVG getCTM()/getScreenCTM() against pinned headless Chromium. jsdom has no
+## getCTM, so Chromium is the only reference; the script measures the quarter
+## turns, the preserveAspectRatio modes, the nesting order and the screen
+## offset, and every mismatch is nonzero.
+verify-svg-ctm: $(TARGET)
+	@python3 tools/conformance/verify_svg_ctm.py --binary $(BUILD_DIR)/litebird
 
 ## Adversarial grammar + mutation fuzzing of the CSS Color 4/5 parser, math
 ## evaluator, color-mix(), relative colors, and space conversions.

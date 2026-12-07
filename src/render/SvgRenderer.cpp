@@ -2462,7 +2462,12 @@ SvgCtm svg_element_ctm(const std::shared_ptr<Element>& element) {
         chain.push_back(el);
         if (to_lower_ascii(el->tag_name()) == "svg") root = el;
     }
-    if (!root) return answer;
+    // An element in no `<svg>`, or in an `<svg>` that is not on the page, has
+    // no viewport to be measured against. Chromium answers the identity matrix
+    // for both rather than `null` -- a detached `rect` and a `g` inside a
+    // detached `svg` both answer [1,0,0,1,0,0] -- so the identity is what an
+    // unanchored element reports.
+    if (!root || !root->is_connected()) return answer;
     std::reverse(chain.begin(), chain.end());
 
     // The root's own view box scaling: user units to viewport pixels.
@@ -2505,6 +2510,7 @@ SvgCtm svg_element_ctm(const std::shared_ptr<Element>& element) {
     answer.valid = true;
     answer.viewport_width = vw;
     answer.viewport_height = vh;
+    answer.viewport_root = root;
     return answer;
 }
 

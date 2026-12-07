@@ -49,6 +49,10 @@ struct SvgCtm {
     bool valid{false};
     float viewport_width{0.0f};
     float viewport_height{0.0f};
+    /// The `<svg>` whose coordinate system this is. `getScreenCTM()` offsets by
+    /// that element's position on the page; an element inside an SVG has no
+    /// layout box of its own for the offset to come from, but the root does.
+    std::shared_ptr<Element> viewport_root;
 };
 
 SvgCtm svg_element_ctm(const std::shared_ptr<Element>& element);

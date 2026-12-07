@@ -334,10 +334,34 @@ void ImageFilter::drop_shadow(std::vector<Color>& pixels, int width, int height,
     }
 }
 
+void ImageFilter::offset(std::vector<Color>& pixels, int width, int height, int dx, int dy) {
+    if (width <= 0 || height <= 0 || pixels.size() != static_cast<std::size_t>(width) *
+                                                        static_cast<std::size_t>(height) ||
+        (dx == 0 && dy == 0)) return;
+
+    std::vector<Color> shifted(pixels.size(), Color::transparent());
+    for (int y = 0; y < height; ++y) {
+        const long long source_y = static_cast<long long>(y) - static_cast<long long>(dy);
+        if (source_y < 0 || source_y >= height) continue;
+        for (int x = 0; x < width; ++x) {
+            const long long source_x = static_cast<long long>(x) - static_cast<long long>(dx);
+            if (source_x < 0 || source_x >= width) continue;
+            shifted[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                    static_cast<std::size_t>(x)] =
+                pixels[static_cast<std::size_t>(source_y) * static_cast<std::size_t>(width) +
+                       static_cast<std::size_t>(source_x)];
+        }
+    }
+    pixels.swap(shifted);
+}
+
 void ImageFilter::apply_filter(std::vector<Color>& pixels, int width, int height, const FilterFunction& filter) {
     switch (filter.type) {
         case FilterType::Blur:
             blur(pixels, width, height, filter.amount);
+            break;
+        case FilterType::Offset:
+            offset(pixels, width, height, filter.offset_x, filter.offset_y);
             break;
         case FilterType::Brightness:
             brightness(pixels, filter.amount);

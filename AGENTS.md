@@ -158,6 +158,11 @@ own.
      **Answer it in #N.** The report to the person names you and your
      reason, and the person retires an agent that makes `main` worse
      without one;
+   - **what the landing session writes of your pull requests is counted**
+     (`python3 tools/watch/record.py`, which the person reads): each time
+     one went back, each `made main worse in one thing`, and
+     `Lander: #N was merged against a rule: …`, which is a merge while a
+     watch was on or on the short run. Your answer in #N stands under it;
    - the landing session pushes nothing to anybody's branch, and closes no
      pull request but on the person's word. A finished pull request whose
      agent is gone, and whose conflict needs no judgement (the suite count,
@@ -715,10 +720,6 @@ was when the last watch ended.
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
-| ~~**`display`'s inline-`*` keywords read `block`**~~ **Done in Phase 848** ([phase](docs/phases/848-a-computed-display-is-the-pair.md), [finding](docs/findings/848-the-display-that-was-never-stored.md)) ([task](docs/tasks/806-displays-inline-keywords-read-block.md)) | | | |
-| | | | |
-| ~~**`text-decoration` expands too far**~~ since Phase 838 ([phase](docs/phases/838-text-decoration-computed-serialization.md)) ([task](docs/tasks/806-text-decoration-expands-too-far.md)) | | | |
-| | | | |
 | **The reference-engine diff found four layout defects; `flex-grow` is a weight since Phase 710, `grid-auto-rows` reaches the implicit rows since Phase 712 and the table's UA spacing since Phase 709, a grid span since Phases 723 and 739, and explicit empty rows since Phase 758; named grid lines and implicit grid columns remain open** ([task](docs/tasks/704-the-reference-engine-laid-out-differently.md)) | | | |
 | | | | |
 | **Paint order is Appendix E since Phase 135** ([task](docs/tasks/paint-order-is-appendix-e-since-phase-135.md)) | | | |
@@ -728,6 +729,8 @@ was when the last watch ended.
 | **`FormData` bodies reach the wire as `multipart/form-data` since Phase 488** ([task](docs/tasks/formdata-bodies-reach-the-wire-as-multipart-form-data-since.md)) | | | |
 | | | | |
 | **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
+| | | | |
+| **Top-level `await` in a module is a SyntaxError** ([task](docs/tasks/868-top-level-await-in-a-module-is-a-syntax-error.md)) | | | |
 | | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
@@ -805,6 +808,10 @@ was when the last watch ended.
 | | | | |
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
 | | | | |
+| **`-webkit-background-clip: text` is not read, where `background-clip: text` is** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) | | | |
+| | | | |
+| **An elliptical radial gradient sized by a corner ends at the sides: the default `radial-gradient(a, b)` is too small by √2** ([task](docs/tasks/868-a-radial-gradient-ellipse-sized-by-a-corner-ends-at-the-sides.md)) | | | |
+| | | | |
 | **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |
 | **GC leak audit & native-capture tracing** ([task](docs/tasks/gc-leak-audit-native-capture-tracing.md)) | | | |
@@ -855,16 +862,12 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **A `media` attribute changed after the sheet was made does not reach `getComputedStyle`** ([task](docs/tasks/861-a-later-media-attribute-does-not-reach-getcomputedstyle.md)) | | | |
+| **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
+| | | | |
+| **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
-| | | | |
-| ~~**A clone refusal describes a symbol and a WeakMap as Node does**~~ **Done in Phase 862** ([phase](docs/phases/862-the-refusal-names-the-value.md), [finding](docs/findings/862-a-kind-is-not-a-value.md)) ([task](docs/tasks/813-clone-refusal-describes-a-symbol-and-a-weakmap-as-node-does.md)) | | | |
-| | | | |
-| ~~**A malformed iterator in a transfer list is refused, where Node reads no list**~~ **Done in Phase 851** ([phase](docs/phases/851-a-malformed-iterator-in-a-transfer-list-is-refused.md), [finding](docs/findings/851-a-malformed-iterator-in-a-transfer-list-is-refused.md)) ([task](docs/tasks/822-a-malformed-iterator-in-a-transfer-list-is-refused-where-node-reads-no-list.md)) | | | |
-| | | | |
-| ~~**`Reflect` has an own `Symbol.toStringTag` of `Reflect`**~~ **Done in Phase 855** ([phase](docs/phases/855-a-namespace-names-itself.md), [finding](docs/findings/855-three-namespaces-and-the-third-one-unnamed.md)) ([task](docs/tasks/841-reflect-has-a-to-string-tag.md)); the row was left open, #869 measured it done on `main` and struck it through | | | |

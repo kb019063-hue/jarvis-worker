@@ -98,6 +98,42 @@ if struck:
 # `build/bytecode_probe`, the suite's own text and `node -e` each said
 # otherwise, and that was read while its lot was in test: a run thrown away,
 # and the other pull request of the lot told twice that it was taken.
+# A pull request that strikes no row: is there a row all the same? On 6
+# December 2026 #855 gave `Reflect` its `Symbol.toStringTag`, and its claim
+# said "Task: No row". The row "`Reflect` has an own `Symbol.toStringTag` of
+# `Reflect`" had been on main for half an hour when #855 was opened. It
+# landed with the row open, and eight hours later #869 claimed that row for
+# work that was done. The words below are a hint and no more: the names in
+# the title and the `Task:` line (a word with a capital inside it, a dot or
+# a hyphen in it, or between backticks), and the open rows of main's table
+# that have two of them.
+if ! git diff "origin/main...$h" -- AGENTS.md | grep -q '^+| ~~'; then
+  timeout 30 gh pr view "$n" --json title,body --jq '.title + "\n" + ((.body // "") | split("\n") | map(select(test("^Task:"))) | join("\n"))' 2>/dev/null \
+    | python3 -c '
+import re, subprocess, sys
+said = sys.stdin.read()
+words = set()
+for span in re.findall(r"`([^`]+)`", said):
+    words.update(w for w in re.split(r"[^A-Za-z0-9_@$-]+", span) if len(w) >= 4)
+for w in re.findall(r"[A-Za-z_$@][A-Za-z0-9_$@.-]{3,}", re.sub(r"`[^`]+`", " ", said)):
+    for part in w.strip(".-").split("."):
+        if len(part) >= 4 and (re.search(r"[a-z][A-Z]|[A-Z]{2}|-", part) or (part[0].isupper() and part not in ("Task", "Phase", "Files", "Agent", "This", "That", "When", "Done", "Open"))):
+            words.add(part)
+table = subprocess.run(["git", "show", "origin/main:AGENTS.md"], capture_output=True, text=True).stdout.split("## Open tasks", 1)[-1]
+found = []
+for row in table.splitlines():
+    if not row.startswith("| **"):
+        continue
+    title = row.split("([task]", 1)[0]
+    shared = sorted(w for w in words if re.search(r"(?<![A-Za-z0-9])" + re.escape(w) + r"(?![a-z0-9])", title))
+    if len(shared) >= 2:
+        found.append((len(shared), shared, title.strip("| *")[:150]))
+if found:
+    print("-- it strikes no row of \"Open tasks\". Open rows of main that share two names with its title or its Task line (is one of them its task?):")
+    for _, shared, title in sorted(found, reverse=True)[:4]:
+        print("  [" + ", ".join(shared) + "] " + title)
+'
+fi
 echo "-- commands its write-up names (run them in a trial before it is taken):"
 git diff --name-only "origin/main...$h" -- docs/phases docs/findings | while read -r f; do git show "$h:$f" 2>/dev/null; done | python3 -c '
 import re, sys

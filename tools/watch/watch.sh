@@ -87,6 +87,14 @@
 #                                        that was fetched here (origin/prN), was not read
 #                                        (tools/watch/readpr.sh N), or `why N` was not asked at
 #                                        it; `anyway` as a third word posts all the same
+#   tools/watch/watch.sh worse N FILE [board]   #N landed, or was merged by its agent, and made main
+#                                        worse in one thing: FILE (its first line "Lander: #N made main
+#                                        worse in one thing: what") in #N, that line on the board.
+#                                        `board`: the board alone
+#   tools/watch/watch.sh rule N FILE [board]    the same for "Lander: #N was merged against a rule:
+#                                        which" (while a watch was on, on the short run: `between`
+#                                        says `!!` of both). tools/watch/record.py reads the board for
+#                                        these two and for `sendback`'s line, agent by agent
 #   tools/watch/watch.sh note N FILE     comment FILE on #N, print the comment's id. Status 3 and
 #                                        nothing posted when #N is open and was not read at its head
 #                                        (tools/watch/readpr.sh N)
@@ -516,6 +524,7 @@ hour)
   old="$(cat "$STATE/end" 2>/dev/null)"
   if [ -z "$old" ]; then
     : > "$STATE/end.moves"   # a watch begins: `off` took the hour away, or the sandbox is new
+    date +%s > "$STATE/began"   # for `between`: what is merged from now on is merged while a watch is on
   elif [ "$old" != "$new" ]; then
     if [ -s "$STATE/end.moves" ] && [ "${2:-}" != "anyway" ]; then
       echo "hour: not moved, it stays $old UTC. It was moved once already ($(tail -1 "$STATE/end.moves")), and a watch moves its hour one time: the lot in test at $old is the last (\`land last\`, then the end), and what is finished behind it is left to its agent or to the next watch. (\`start \"$new\" anyway\` moves it, and the report says why.)"
@@ -797,12 +806,26 @@ Agent: $NAME" || echo "full: #$n: nothing to commit"
         # #818 landed, #817 went back for the ledger at 13:51 UTC, and its
         # agent's turn had ended. Until then anything but AGENTS.md was
         # "left out" here.
-        ledgers=""; rest=""
+        # A third, since 6 December 2026: lines of README.md or ROADMAP.md
+        # that each side changed in place and none of them both, which git
+        # calls a conflict when the lines are neighbours (the rows of the
+        # five lanes: #838 waited through three watches for them).
+        # tools/watch/carry_lines.py takes each line from the side that
+        # changed it, and refuses anything else.
+        ledgers=""; lines=""; rest=""
         for f in $u; do
-          case "$f" in tests/*ledger.txt) ledgers="$ledgers$f " ;; *) rest="$rest$f " ;; esac
+          case "$f" in tests/*ledger.txt) ledgers="$ledgers$f " ;; README.md|ROADMAP.md) lines="$lines$f " ;; *) rest="$rest$f " ;; esac
         done
         if [ -n "$rest" ] && [ "$rest" != "AGENTS.md " ]; then echo "full: #$n conflicts in: $u; left out"; git merge --abort; continue; fi
         : > "$STATE/land/carry$n.txt"
+        if [ -n "$lines" ]; then
+          # shellcheck disable=SC2086
+          if ! python3 tools/watch/carry_lines.py $lines >> "$STATE/land/carry$n.txt" 2>&1; then
+            echo "full: #$n: carry_lines refused: $(tail -1 "$STATE/land/carry$n.txt")"; git merge --abort; continue
+          fi
+          # shellcheck disable=SC2086
+          git add $lines
+        fi
         if [ -n "$ledgers" ]; then
           # shellcheck disable=SC2086
           if ! python3 tools/watch/carry_ledger.py "origin/pr$n" $ledgers >> "$STATE/land/carry$n.txt" 2>&1; then
@@ -825,7 +848,8 @@ Every other file is its own, as it is at $h. What it did to the table
 is here (tools/watch/carry_rows.py); what it took out of a ledger of
 answers was taken out of the ledger as it is here, and the count in its
 head written again (tools/watch/carry_ledger.py, which does not run the
-engine: the lane says whether the ledger is exact):
+engine: the lane says whether the ledger is exact); a line of README.md or
+ROADMAP.md that one side changed is that side's (tools/watch/carry_lines.py):
 
 $(fold -s -w 74 "$STATE/land/carry$n.txt" | sed 's/^/  /' | head -40)
 
@@ -882,7 +906,7 @@ Agent: $NAME"
   python3 tools/ci/check_docs.py --base origin/main > "$STATE/land/docs.log" 2>&1 || { bad=1; echo "check_docs failed"; grep -i 'fail' "$STATE/land/docs.log" | head -5; }
   python3 tools/ci/check_numbers.py > "$STATE/land/numbers.log" 2>&1 || { bad=1; echo "check_numbers failed"; tail -3 "$STATE/land/numbers.log"; }
   python3 tools/ci/check_suites.py > "$STATE/land/suites.log" 2>&1 || { bad=1; echo "check_suites failed"; tail -3 "$STATE/land/suites.log"; }
-  for t in tools/ci/check_rows.py tools/ci/check_pr.py tools/ci/check_numbers.py tools/ci/check_suites.py tools/ci/check_ci_parts.py tools/watch/carry_rows.py tools/watch/carry_ledger.py tools/ci/run_stretches.py; do
+  for t in tools/ci/check_rows.py tools/ci/check_pr.py tools/ci/check_numbers.py tools/ci/check_suites.py tools/ci/check_ci_parts.py tools/watch/carry_rows.py tools/watch/carry_ledger.py tools/watch/carry_lines.py tools/ci/run_stretches.py; do
     python3 "$t" --self-test > "$STATE/land/self.log" 2>&1 || { bad=1; echo "$t --self-test failed"; tail -2 "$STATE/land/self.log"; }
   done
   [ "$(git log -1 --format=%B | grep -c 'skip ci')" = "0" ] || { bad=1; echo "the head commit's message holds the mark: no run would start"; }
@@ -1053,6 +1077,26 @@ between)
     # said once, by the line above or by `meant`.
     [ -n "$meant" ] || [ "$(git rev-parse "$m^{tree}")" = "$(git rev-parse "$p2^{tree}")" ] || why="${why:+$why; }the merge's tree is not the head's"
     case "$runs" in *failure*|*timed_out*|*cancelled*|*in_progress*|*queued*|"") why="${why:+$why; }on the head: ${runs:-no check runs}" ;; esac
+    # Two more that are not the landing session's own merges (those say
+    # "Landed by the landing session" in their text, and a member of a lot is
+    # taken on its short run by design: the lot's run had every job). On 6
+    # December 2026, at 15:05:58 UTC, #859 was merged by its agent five and a
+    # half minutes after its last push, on the eleven jobs of the short run,
+    # while a watch was on and 27 seconds after the run of a lot of nine had
+    # passed: main moved under the lot, which was built and run again. This
+    # command said "ok #859" of it: main was in its head and nothing had
+    # failed. `merge N` starts every job and says "not ready" until they have
+    # passed, and says "do not merge" while a watch is on.
+    if ! git log -1 --format=%B "$m" | grep -q "Landed by the landing session"; then
+      case "$runs" in *skipped*)
+        quick_only "$(git merge-base "$p1" "$p2")" "$p2" \
+          || why="${why:+$why; }merged on the short run, which \`merge N\` never calls ready: jobs were skipped on the head ($runs), and it changes more than documents" ;;
+      esac
+      began="$(cat "$STATE/began" 2>/dev/null)"
+      if [ -n "$began" ] && [ -f "$STATE/end" ] && [ "$(git log -1 --format=%ct "$m")" -ge "$began" ]; then
+        why="${why:+$why; }merged at $(git log -1 --format=%cd --date=format:'%H:%M:%S' "$m") UTC while this watch was on, and not by the landing session"
+      fi
+    fi
     own=""; [ -z "$why$meant" ] || own="$(runs_of "$m")"
     case "$meant:$own" in ?*:*failure*|?*:*timed_out*|?*:*cancelled*) why="$meant, and main's own run, the first on that tree, did not pass" ;; esac
     if [ -n "$why" ]; then
@@ -1433,10 +1477,38 @@ sendback)
   echo "$n ${full:0:7}" >> "$STATE/sentback"
   echo "$n ${full:0:7} $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$STATE/sentback.when" ;;
 
+worse|rule)
+  # The two lines beside `sendback`'s that say something was wrong with a
+  # pull request, each in #N and on the board, where tools/watch/record.py
+  # reads all three for the person (6 December 2026: "look out on the other
+  # agent which messes up on your side"):
+  #
+  #   Lander: #N made main worse in one thing: what          (worse)
+  #   Lander: #N was merged against a rule: which            (rule)
+  #
+  # FILE is the note for #N: its first line is that line, whole, and says
+  # the thing in one sentence; the pages, the answers and the question to
+  # the agent come under it. #N gets the file and the board its first line.
+  # `board` as a third word: the board alone, #N has its note already. On 6
+  # December the first three such notes (#845, #857, #817) were written by
+  # hand into the pull requests only: the board had one sentence about all
+  # three at the end of the watch, and nothing could count them.
+  n="${1:?$cmd N FILE [board]}"; file="${2:?$cmd N FILE [board]}"
+  [ -f "$file" ] || { echo "$cmd: no file $file"; exit 9; }
+  if [ "$cmd" = worse ]; then form="made main worse in one thing"; else form="was merged against a rule"; fi
+  first="$(head -1 "$file")"
+  case "$first" in
+    "$NAME: #$n $form: "?*) ;;
+    *) echo "$cmd: nothing is posted. The first line of $file has to begin \"$NAME: #$n $form: \" and say it in that line: tools/watch/record.py reads the board for it"; exit 3 ;;
+  esac
+  if [ "${3:-}" != board ]; then "$0" note "$n" "$file" || exit 3; fi
+  mkdir -p "$STATE/land"; printf '%s\n' "$first" > "$STATE/land/$cmd$n.md"
+  [ -z "$BOARD" ] || note "$BOARD" "$STATE/land/$cmd$n.md" ;;
+
 off)
   # The end of a watch. The hour is taken away first: a `cands` or a `lot`
   # after this would otherwise write "WATCH ON" again.
-  rm -f "$STATE/end" "$STATE/end.moves" "$STATE/beat.at"
+  rm -f "$STATE/end" "$STATE/end.moves" "$STATE/beat.at" "$STATE/began"
   timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" ;;
 
 notits)

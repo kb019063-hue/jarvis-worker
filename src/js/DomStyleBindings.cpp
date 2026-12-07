@@ -3601,6 +3601,86 @@ const char* default_display(const Element& element) {
     return found == s_table.end() ? "inline" : found->second;
 }
 
+// What the user-agent sheet says about an element, for the properties `revert`
+// has to answer with it. It mirrors `StyleResolver::default_user_agent_stylesheet`
+// -- the layout engine's sheet is the authority, and this table is the same
+// declarations written in the shape the read-back cascade can ask about one
+// element at a time (finding 893).
+//
+// Phase 817 answered `revert` with `display` alone here and the initial value
+// for everything else, so an `h1` under `.r { all: revert }` read 16px/400 and
+// kept 400 where the sheet says 28px/700. A fix that answers one property is
+// how this was missed the first time.
+std::string user_agent_value(const Element& element, const std::string& name) {
+    const std::string tag = element.is_foreign() ? std::string() : element.tag_name();
+    auto one_of = [&](std::initializer_list<const char*> tags) {
+        for (const char* t : tags) {
+            if (tag == t) return true;
+        }
+        return false;
+    };
+    if (name == "display") return default_display(element);
+    if (name == "font-weight") {
+        // HTML §Rendering: headings and the two elements that are bold.
+        if (one_of({"h1", "h2", "h3", "h4", "h5", "h6", "b", "strong", "th"})) return "700";
+        return "400";
+    }
+    if (name == "font-style") {
+        if (one_of({"i", "em", "cite", "dfn", "var", "address"})) return "italic";
+        return "normal";
+    }
+    if (name == "font-family") {
+        if (one_of({"pre", "code", "kbd", "samp", "tt"})) return "monospace";
+        return std::string();
+    }
+    if (name == "white-space") {
+        if (one_of({"pre", "listing", "xmp", "plaintext"})) return "pre";
+        if (one_of({"code", "kbd", "samp", "tt"})) return "normal";
+        return "normal";
+    }
+    if (name == "font-size") {
+        // The sheet's heading sizes; `medium` (16px) is the initial value and
+        // what every element without a size of its own gets.
+        if (tag == "h1") return "28px";
+        if (tag == "h2") return "22px";
+        if (tag == "h3") return "18px";
+        if (tag == "h4") return "16px";
+        if (tag == "h5") return "13.3333px";
+        if (tag == "h6") return "10.6667px";
+        if (tag == "small") return "13.3333px";
+        if (tag == "big") return "18.6667px";
+        return std::string();
+    }
+    if (name == "margin-top" || name == "margin-bottom") {
+        // `h1 { margin: 16px 0 }` and the others in the sheet's block; every
+        // other element's vertical margin is 0.
+        if (tag == "h1") return "16px";
+        if (tag == "h2") return "12px";
+        if (tag == "h3") return "10px";
+        if (tag == "h4" || tag == "h5" || tag == "h6") return "8px";
+        if (one_of({"p", "ul", "ol", "dl", "pre", "blockquote", "figure", "fieldset"})) return "16px";
+        return "0px";
+    }
+    if (name == "margin-left" || name == "margin-right") {
+        if (name == "margin-left" && one_of({"blockquote", "ul", "ol", "dl"})) return "40px";
+        return "0px";
+    }
+    if (name == "padding-left") {
+        if (one_of({"ul", "ol"})) return "40px";
+        return "0px";
+    }
+    if (name == "color") {
+        if (tag == "a") return "rgb(0, 102, 204)";
+        return std::string();
+    }
+    if (name == "text-decoration-line") {
+        if (tag == "a") return "underline";
+        return "none";
+    }
+    // The layer says nothing about this property for this element.
+    return std::string();
+}
+
 bool is_inherited(const std::string& property) {
     static const std::unordered_set<std::string> s_inherited = {
         "visibility", "color", "cursor", "direction", "font", "font-family", "font-size", "font-style",
@@ -4974,15 +5054,23 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
         const std::string all_keyword = covering_all ? ascii_lower(covering_all->value) : std::string();
         std::string lower;
         if (!all_keyword.empty() && (!entry || covering_all->cascade_order > entry->cascade_order)) {
-            // The `all` is the winner for `font-size`. `initial` is 16px, and
-            // this engine has no user sheet to `revert` to, so that is 16px
-            // too; `unset` and `inherit` are the parent's, answered below by
-            // leaving the chain entry empty.
-            if (all_keyword == "initial" || all_keyword == "revert" || all_keyword == "revert-layer") {
+            // The `all` is the winner for `font-size`. `initial` is 16px and
+            // `unset` on an inherited property is the parent's, answered below
+            // by leaving the chain entry empty; `revert` is the user-agent
+            // sheet's own answer for this element, which is where an `h1`
+            // gets its 28px (finding 893 -- Phase 817 said "no user sheet to
+            // revert to" here and meant it, which is the defect).
+            if (all_keyword == "initial") {
                 size = 16;
                 break;
             }
-            lower = all_keyword == "unset" || all_keyword == "inherit" ? std::string() : std::string();
+            if (all_keyword == "revert" || all_keyword == "revert-layer") {
+                const std::string from_sheet = user_agent_value(*at, "font-size");
+                if (!from_sheet.empty() && absolute_font_size(ascii_lower(from_sheet), size)) break;
+                size = 16;
+                break;
+            }
+            lower = std::string();
         } else {
             lower = entry ? ascii_lower(entry->value) : std::string();
         }
@@ -5020,7 +5108,27 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     for (const Element* at = &element; at; at = parent_element_of(*at, next), keep = next) {
         compute_block(realm, *at, scratch, top);
         const Entry* entry = scratch.find("font-weight");
-        const std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        // An `all` written after a `font-weight` wins over it, and `revert`
+        // asks the user-agent sheet -- where an `h1` is 700 -- rather than
+        // stepping to the parent (finding 893: this path had no `all` in it
+        // at all, so the block's `revert` was read as a weight of 400).
+        const Entry* covering_all = nullptr;
+        for (const auto& kept : scratch.entries) {
+            if (kept.name != "all") continue;
+            if (!covering_all || kept.cascade_order > covering_all->cascade_order) covering_all = &kept;
+        }
+        if (covering_all && (!entry || covering_all->cascade_order > entry->cascade_order)) {
+            const std::string keyword = ascii_lower(covering_all->value);
+            if (keyword == "revert" || keyword == "revert-layer") {
+                const std::string from_sheet = user_agent_value(*at, "font-weight");
+                if (!from_sheet.empty()) lower = from_sheet;
+            } else if (keyword == "initial") {
+                lower = "400";
+            } else if (keyword == "inherit" || keyword == "unset") {
+                lower = std::string();  // the parent's, by the walk
+            }
+        }
         if (lower == "bolder") { steps.push_back(1); continue; }
         if (lower == "lighter") { steps.push_back(-1); continue; }
         if (lower == "normal" || lower == "initial") break;
@@ -5590,21 +5698,14 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         }
     }
     if (kind == 3) {
-        // The user-agent layer. Where this resolver has an element default --
-        // `display` per tag, above -- that is the answer; everywhere else the
-        // layer has no declaration and `revert` lands on the initial value,
-        // which is what CSS Cascade 5 §7.1 says to do.
-        if (name == "display") {
-            if (element.is_foreign()) {
-                value = "inline";
-            } else if (const char* fallback = default_display(element)) {
-                value = fallback;
-            } else {
-                value = initial_value(name);
-            }
-        } else {
-            value = initial_value(name);
-        }
+        // The user-agent layer: what the sheet says about *this* element, and
+        // the initial value only where it says nothing. Answering `display`
+        // alone and the initial value for the rest is what made `all: revert`
+        // strip an `h1` of its size and weight (finding 893).
+        value = user_agent_value(element, name);
+        if (value.empty()) value = initial_value(name);
+        from = &element;
+        from_block = &block;
     } else if (kind == 2) {
         value = initial_value(name);
         if (value.empty()) return value;

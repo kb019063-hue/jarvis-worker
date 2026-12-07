@@ -1,6 +1,6 @@
 # `all: revert` drops what the user-agent sheet sets, except `display`
 
-**Still open, and a step back from `main` as it was before Phase 817.**
+**Done in Phase 893.** `all` and a property written alone both answer from the user-agent layer now, in both cascades. See [the phase](../phases/893-all-revert-reaches-the-user-agent-sheet.md).
 `all: revert` gives a subtree its default look back: every property rolls
 back to what the user-agent sheet says of that element. Until Phase 817
 `all` was read by nobody, so the element kept that look. Since then

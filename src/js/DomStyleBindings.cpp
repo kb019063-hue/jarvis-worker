@@ -31,6 +31,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace litebird {
@@ -4552,6 +4553,74 @@ bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewp
 
 bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element);
 
+// ---------------------------------------------------------------------------
+// One read of the computed styles of a tree
+// ---------------------------------------------------------------------------
+//
+// A container query is asked for every `@container` rule of every sheet for
+// every element whose block is computed, and each ask walks the element's
+// ancestors and computes their blocks -- which asks every rule again, for the
+// ancestor. With R container rules on the page and D ancestors above the
+// element that is R x D x R x D ... block computations for one
+// `getComputedStyle` call: the time one call takes grows steeply with the
+// number of rules, and a page with thirty of them stops for half a minute.
+//
+// Nothing changes in the tree while a style is being read, so within one read
+// each block, and each answer of a container query for an element, is
+// computed once and shared by every rule that asks for it. The outermost
+// `compute_block` (or `container_rule_matches`) makes the read; the ones
+// inside it share it, and it ends when the outermost call returns.
+struct StyleRead {
+    struct BlockKey {
+        const Element* element;
+        const Node* root;
+        std::string pseudo_element;
+        bool operator==(const BlockKey& other) const {
+            return element == other.element && root == other.root && pseudo_element == other.pseudo_element;
+        }
+    };
+    struct BlockKeyHash {
+        std::size_t operator()(const BlockKey& key) const {
+            std::size_t hash = std::hash<const void*>{}(key.element);
+            hash ^= std::hash<const void*>{}(key.root) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+            hash ^= std::hash<std::string>{}(key.pseudo_element) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+            return hash;
+        }
+    };
+    struct QueryKey {
+        const SheetRule* rule;
+        const Element* element;
+        bool operator==(const QueryKey& other) const { return rule == other.rule && element == other.element; }
+    };
+    struct QueryKeyHash {
+        std::size_t operator()(const QueryKey& key) const {
+            std::size_t hash = std::hash<const void*>{}(key.rule);
+            hash ^= std::hash<const void*>{}(key.element) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+            return hash;
+        }
+    };
+    std::unordered_map<BlockKey, Block, BlockKeyHash> blocks;
+    std::unordered_map<QueryKey, bool, QueryKeyHash> queries;
+};
+
+thread_local StyleRead* active_read = nullptr;
+
+class ReadScope {
+public:
+    ReadScope() : previous_(active_read) {
+        if (!previous_) active_read = &owned_;
+    }
+    ~ReadScope() {
+        if (!previous_) active_read = nullptr;
+    }
+    ReadScope(const ReadScope&) = delete;
+    ReadScope& operator=(const ReadScope&) = delete;
+
+private:
+    StyleRead owned_;
+    StyleRead* previous_;
+};
+
 // What the cascade gives one element: the declarations that apply to it, the
 // last word on each property. In order of weight: the element's defaults,
 // the rules of the document's style elements, the style attribute, and then
@@ -4564,6 +4633,17 @@ bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& 
 /// while the element is in the top layer.
 void compute_block(Realm& realm, const Element& element, Block& block, const Node* root = nullptr,
                    std::string_view pseudo_element = {}) {
+    ReadScope scope;
+    if (!root) root = tree_root_of(element);
+    StyleRead* read = active_read;
+    const StyleRead::BlockKey key{&element, root, std::string(pseudo_element)};
+    if (read) {
+        const auto found = read->blocks.find(key);
+        if (found != read->blocks.end()) {
+            block = found->second;
+            return;
+        }
+    }
     block.clear();
     block.orphan = !pseudo_element.empty();
     float viewport_width = 1024.0f;
@@ -4656,7 +4736,6 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     }
 
     // The tree the element is in decides which style elements apply.
-    if (!root) root = tree_root_of(element);
     if (root->is_document() || root->is_document_fragment()) {
         style_elements_of(realm, *root);
         for (std::size_t i = 0; i < part.style_sheets.size(); ++i) {
@@ -4773,6 +4852,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                            [&](const Entry& kept) { return !kept.implicit && covered_by(declaration.name, kept.name); }),
                             block.entries.end());
     }
+    if (read) read->blocks.emplace(key, block);
 }
 
 // ---------------------------------------------------------------------------
@@ -5289,7 +5369,7 @@ bool query_container_has_name(const Block& block, std::string_view name) {
     return false;
 }
 
-bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element) {
+bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element& element) {
     // The prelude is read by the same parser the cascade uses, so that the
     // two readers of a container query cannot answer differently: a name
     // filters the query containers, `not`, `and` and `or` are all read, and
@@ -5328,6 +5408,19 @@ bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& 
         }
     }
     return false;
+}
+
+bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element) {
+    ReadScope scope;
+    StyleRead* read = active_read;
+    const StyleRead::QueryKey key{&rule, &element};
+    if (read) {
+        const auto found = read->queries.find(key);
+        if (found != read->queries.end()) return found->second;
+    }
+    const bool result = container_rule_evaluates(realm, rule, element);
+    if (read) read->queries.emplace(key, result);
+    return result;
 }
 
 std::string computed_value(Realm& realm, const Element& element, const Block& block, const std::string& name,

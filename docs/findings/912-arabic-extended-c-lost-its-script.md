@@ -21,8 +21,10 @@ Baseline native check **11** fails at U+10EC2; corrected **7752 checks** pass.
 All 172 hole-context rows and eight ordinary/Inherited/digit controls are
 preserved. Canonical own ASan/UBSan **7752 checks** pass without a report, exclusively
 after push. Full **871-suite** gates, strict **119-page** pixels and
-isolated fuzzing pass. Prior CLI controls and costs remain pending; this is
-not finished work. See
+isolated fuzzing pass. All **23** earlier CLI checks pass. Two isolated
+31-repetition cost runs preserve every invariant pixel row; Greek control
+measures **2.0% / 7.6%** slower, with no speedup/zero-overhead or memory-saving
+claim. Binary size is unchanged. The bounded repair is complete. See
 [Phase 912](../phases/912-arabic-extended-c-itemization.md) for reproducible
 commands, dependencies, oracle limits and status.
 

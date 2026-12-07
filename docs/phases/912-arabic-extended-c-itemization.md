@@ -24,8 +24,8 @@ visual RTL; supplemental starter-inspection matching calls use logical order.
 ## Separate paragraph-bidi oracle
 
 CSS paragraph bidi is distinct from script-run shaping. Python-bidi 0.6.7's
-Python UAX9 algorithm uses **unicodedata2 17.0.0** classes, with scoped **AL**
-DerivedBidiClass defaults for the 43 unassigned Extended-C values. Its source
+Python UAX9 algorithm uses pinned Unicode17 DerivedBidiClass explicit/default
+classes, checked against **unicodedata2 17.0.0** on assigned scalars. Its source
 indices must agree with python-bidi's separate Rust UAX9 implementation on
 **distinct class-equivalent older representatives**. Rust is not claimed to
 know every Unicode 17 assignment. All fixture paragraphs exclude paired
@@ -72,8 +72,8 @@ pristine main `08cf86841`:
 production `5c838436d`, fixture `b089c33b3`, metadata/provenance head
 `bd6fa10e8`. The exact `make -j2 asan-suite
 SUITE=tests/suites/912-arabic-script-itemization.cpp` ran exclusively after
-the production/fixture pushes. Broad gates pass below; earlier CLI controls
-and costs are pending; the pull request remains draft/WIP. No speedup or
+the production/fixture pushes. Broad gates, earlier CLI controls and costs
+are complete below. No speedup or
 memory-saving claim. General Arabic repertoire/ScriptExtensions,
 joining/reordering, larger cluster matching, bidi/browser parity and font
 discovery/loading/cache resource policies remain open.
@@ -116,3 +116,53 @@ url-conformance xml-conformance wpt diff-trees diff-xml render-conformance`;
 repeat with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
 Python lxml is installed in excluded `build/912-python-deps`; no runtime
 package or generated build artifact is committed.
+
+## Earlier CLI controls and isolated costs
+
+All **23** earlier CLI checks pass after rebuilding **18** configured hosts:
+661 12/12; 669 3/3; 684 11/11; 686 14/14; 693 14/14; 707 14/14;
+718 15/15; 721 20/20; 734 26/26; 742 26/26; 753 83/83; 768 194/194;
+777 153/153; 788 672/672; 796 732/732; 807 255/255; 821 122/122;
+825 292/292; 833 303/303; 854 134/134; 863 96/96; 871 162/162;
+890 360/360. Run each numbered `tests/font/*-build-cli-fixture.py` where
+present, then its `*-check-*-render.py` (669 uses `*-check-failed-font-loading.py`).
+
+Two exclusive cost runs on `e69597ca6`: **31 repetitions each**, one warmup,
+rotating pristine/copied-pristine/current native child process order, **200
+lines** each. Median wall milliseconds are below; each cell is
+**pristine / pristine-copy / current**. The copy checks process noise.
+
+| Workload | Run 1 ms | Run 2 ms |
+| --- | --- | --- |
+| System control | 49.946 / 49.316 / 49.555 | 46.162 / 44.992 / 45.423 |
+| Ordinary | 47.919 / 47.405 / 47.309 | 46.764 / 46.311 / 47.007 |
+| Greek control | 44.254 / 44.439 / 45.124 | 43.500 / 43.175 / 46.810 |
+| Inherited | 47.071 / 45.852 / 44.308 | 43.149 / 42.862 / 43.301 |
+| Arabic Inherited | 45.948 / 46.409 / 46.906 | 45.533 / 45.322 / 45.655 |
+| Named ordinary mark | 44.997 / 45.012 / 44.645 | 47.132 / 45.635 / 45.839 |
+| Extended-C supplement | 47.511 / 46.371 / 47.306 | 49.236 / 46.852 / 49.048 |
+| Latin holes | 46.575 / 47.622 / 47.989 | 46.784 / 46.984 / 46.917 |
+| Arabic holes | 45.258 / 45.396 / 45.693 | 46.400 / 45.952 / 46.819 |
+| Mixed holes | 49.775 / 50.845 / 50.388 | 46.386 / 46.750 / 46.879 |
+| Extended-C named mark | 46.482 / 47.480 / 46.170 | 46.157 / 46.422 / 45.983 |
+| Extended-C installed mark | 45.799 / 46.656 / 45.117 | 46.459 / 45.784 / 45.282 |
+| Installed ordinary mark | 44.715 / 45.071 / 45.965 | 51.994 / 50.622 / 49.482 |
+
+All ten invariant-work rows retain **exactly identical pixels**. Only the
+three intended Extended-C rows change pixels; those are **different work**,
+not speedups. Greek control is slower by **0.870 ms / 2.0%** and
+**3.310 ms / 7.6%** versus pristine in these runs; this includes full process
+startup/render/PNG, not isolated shaping. It is a measured cost, not hidden
+by the much smaller pristine-copy spread in that second run. No speedup,
+no zero-overhead claim, and no performance floor is changed.
+
+Median peak RSS across rows: run1 pristine **26264–27128 KiB**, copy
+**26232–27116**, current **26008–26728**; run2 pristine **26248–27152**,
+copy **26260–27140**, current **25964–26796**. Process/layout variation is not
+an attributable memory saving. No production allocation was added. Normal
+binary bytes remain **17328680 → 17328680**, configured CLI bytes
+**17342096 → 17342096**. These are this build's file sizes, not resident size.
+
+Generator reruns preserve all three font and oracle SHA256s; Python
+compilation, documentation/suite shape, number and whitespace checks pass.
+The bounded repair is complete; CI and watch-aware landing follow.

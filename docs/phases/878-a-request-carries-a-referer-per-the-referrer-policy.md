@@ -22,6 +22,10 @@ each hop.
 - In `fetch()`, a request's referrer is the document (`about:client`), or the URL
   it was given, and `""` is no referrer. It is passed with the request's
   `referrerPolicy`.
+- In the `Request` constructor, a `referrer` whose origin is not the page's is
+  replaced by `about:client` (Fetch §5.4 step 20). Without this a script could
+  name another origin as the Referer of its request, which the landing session
+  found: `fetch(url, {referrer: 'http://other/'})` sent `Referer: http://other/`.
 - In the redirect loop of `load_for_page`, the `Referer` is removed from the
   hop's headers and worked out again for that hop's URL, from the same referrer.
   So a redirect to another origin carries that origin, not the first hop's URL.
@@ -34,6 +38,9 @@ each hop.
   same-origin (full URL), cross-origin by host (origin with a trailing slash),
   `no-referrer` (no header), `send_referrer` off (no header), and a redirect
   that crosses origin (the first hop's full URL, then the origin).
+- **The forged referrer.** A `Request` whose referrer names another origin is
+  checked by the suite (`about:client`, the page's own URL kept when same origin,
+  `http` against `https`, `""`). With the check disabled the suite fails.
 - **End to end.** A page served from one loopback port fetches from another
   and makes an XHR there. The server logged: `fetch()` cross-origin
   `http://127.0.0.1:8781/`; `fetch()` same-origin `http://127.0.0.1:8781/page.html`;
@@ -50,10 +57,18 @@ The suite is `tests/suites/878-a-request-carries-a-referer-per-the-referrer-poli
 
 ## What is not in it
 
-- **The document's own policy.** A page's `Referrer-Policy` header, its
-  `<meta name="referrer">`, and an element's `referrerpolicy` attribute are not
-  read. Every page uses the default, so a page that asked for `no-referrer` by
-  header still gets the origin. This is the largest gap left in this area.
+- **The page's own policy.** A page's `Referrer-Policy` header, its
+  `<meta name="referrer">` and an element's `referrerpolicy` attribute are not
+  read, so every page uses the default policy. **This makes one thing worse, and
+  the change is not safe to land as a fix for pages that ask for privacy.** A
+  page that sends `Referrer-Policy: no-referrer` now has its origin sent on its
+  cross-origin `fetch()`. Measured here: a page served with that header, fetching
+  `http://127.0.0.1:8792/` from `http://127.0.0.1:8791/`, makes the server log
+  `Referer: http://127.0.0.1:8791/`; on `main` the same request carried no
+  Referer. The landing session measured it on the branch as 12 of 31 requests
+  under that header carrying the page's URL. The row in AGENTS.md ("The page's
+  own referrer policy is not read", `docs/tasks/878-the-page-s-referrer-policy-is-not-read.md`)
+  holds the fix, which is the next thing to do in this area.
 - **`document.referrer`** still answers `""`.
 - **Page navigation** (a link or a form) sends no `Referer`.
 - **Subresource loads** (scripts, stylesheets, images, modules) send none.

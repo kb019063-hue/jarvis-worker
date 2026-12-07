@@ -220,4 +220,22 @@ TEST(a_request_carries_a_referer_per_the_referrer_policy) {
         assert(redirector.referers[0] == redirector.origin() + "/page?q=1");
         assert(target.referers[0] == redirector.origin() + "/");
     }
+
+    // ---- a script names its Request's referrer, and another origin is refused --
+    // Fetch §5.4 step 20: a referrer whose origin is not the environment's is
+    // replaced by "client", so the request carries the page's own URL and not
+    // a forged Referer. The page here is https://example.test/ (TestPage).
+    {
+        TestPage page;
+        const std::string out = page.js.eval(R"JS(
+            [
+                new Request('https://example.test/x', { referrer: 'https://other.test/a' }).referrer,
+                new Request('https://example.test/x', { referrer: 'https://example.test/p?q' }).referrer,
+                new Request('https://example.test/x', { referrer: 'http://example.test/a' }).referrer,
+                new Request('https://example.test/x', { referrer: '' }).referrer === '',
+                new Request('https://example.test/x', { referrer: 'about:client' }).referrer
+            ].join('|')
+        )JS").to_string();
+        assert(out == "about:client|https://example.test/p?q|about:client|true|about:client");
+    }
 }

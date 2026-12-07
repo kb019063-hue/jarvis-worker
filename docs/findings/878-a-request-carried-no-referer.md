@@ -23,6 +23,22 @@ other policies it was asked about matched the table, but since Node is not
 right on that case, this finding does not treat it as the reference. The 22-row
 table and the wire tests in the suite are written from the standard.
 
+## A script could forge the Referer
+
+The landing session found that `new Request(url, {referrer: other})` kept any
+referrer it was given, so a page could send `Referer: http://other/` from its
+own origin. Fetch §5.4 step 20 replaces a referrer from another origin with
+`client`. The constructor now does that (`src/net/Fetch.cpp`), and the suite
+checks it.
+
+## A page that asks for privacy now has its origin sent
+
+Before this change nothing was sent. After it, the default policy sends the
+origin for a cross-origin request even when the page's response says
+`Referrer-Policy: no-referrer`, because the page's own policy is not read. This
+is measured in the phase document. It is a regression in what a page that asked
+for privacy gets, and the reason the page's policy is the next task.
+
 ## What is still open
 
 The page's own policy is not read (its header, its `<meta name="referrer">`,

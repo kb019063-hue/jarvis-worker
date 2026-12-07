@@ -6238,6 +6238,8 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
             for (const auto& pc : part.pseudo_classes) {
                 // `:where()` adds nothing, and the static count already says so.
                 if (!pc.compiled_arg || pc.name == "where") continue;
+                // `:host()`'s argument is in part.specificity() already (Shadow 1 §3.1).
+                if (pc.name == "host") continue;
                 const long packed = pc.compiled_arg->most_specific();
                 if (packed < 0) continue;
                 // The class the static count gave the pseudo-class goes for

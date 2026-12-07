@@ -15,6 +15,7 @@ TEST(backwards_selection_keeps_its_anchor) {
     assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset + ':' + s.direction").to_string() == "5:1:backward");
     assert(page.js.eval("var r = s.getRangeAt(0); r.startOffset + ':' + r.endOffset + ':' + s.toString()").to_string() == "1:5:bcde");
     page.js.eval("r.setStart(a, 2); r.setEnd(a, 4)");
+    assert(page.js.eval("s.getRangeAt(0) === r").to_string() == "true");
     assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset").to_string() == "4:2");
     page.js.eval("r.collapse(true)");
     assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset + ':' + s.direction").to_string() == "2:2:none");
@@ -39,4 +40,13 @@ TEST(backwards_selection_keeps_its_anchor) {
     assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset + ':' + s.direction").to_string() == "2:4:forward");
     page.js.eval("s.setBaseAndExtent(a, 5, a, 1); s.removeAllRanges(); s.addRange(n)");
     assert(page.js.eval("s.anchorOffset + ':' + s.focusOffset + ':' + s.direction").to_string() == "1:4:forward");
+
+    // DOM mutations move the live Range's points without swapping selection ends.
+    TestPage changed;
+    changed.load("<!doctype html><html><body><p id='p'>abcdef</p><p id='q'>ghijkl</p></body></html>");
+    changed.js.eval("var s = getSelection(), p = document.getElementById('p'), q = document.getElementById('q');"
+                    "var a = p.firstChild, b = q.firstChild; s.setBaseAndExtent(b, 4, a, 2); a.deleteData(0, 1)");
+    assert(changed.js.eval("s.anchorOffset + ':' + s.focusOffset + ':' + (s.anchorNode === b) + ':' + (s.focusNode === a)").to_string() == "4:1:true:true");
+    changed.js.eval("q.remove()");
+    assert(changed.js.eval("s.anchorNode.nodeName + ':' + s.anchorOffset + ':' + (s.focusNode === a) + ':' + s.focusOffset").to_string() == "BODY:1:true:1");
 }

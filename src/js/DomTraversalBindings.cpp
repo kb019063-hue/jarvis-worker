@@ -1145,6 +1145,7 @@ bool edit_selected_text(Element& host, const std::string& inserted, bool backspa
     }
     Boundary caret{node ? node : host.shared_from_this(), *start+addition.size()};
     selection->range = new_range(*r, caret, caret);
+    selection->backwards = false;
     send("input", false);
     return true;
 }

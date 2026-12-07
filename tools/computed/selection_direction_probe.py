@@ -44,11 +44,23 @@ s.setBaseAndExtent(a, 2, a, 1); s.addRange(n); snap('add-when-present');
 s.collapse(a, 1); s.getRangeAt(0).setEnd(a, 2); snap('collapse-then-expand');
 s.setBaseAndExtent(b, 4, a, 1); s.collapseToEnd(); s.getRangeAt(0).setStart(b, 1); snap('end-then-expand');
 '''
-case = [{'name': 'selection-direction', 'html': HTML, 'code': CODE}]
+MUTATION = """function OUT(s) { console.log(s); }
+var s = getSelection(), p = document.getElementById('p'), q = document.getElementById('q');
+var a = p.firstChild, b = q.firstChild;
+s.setBaseAndExtent(b, 4, a, 2); a.deleteData(0, 1);
+OUT('delete-data | hits=' + s.anchorOffset + ':' + s.focusOffset + ':' + (s.anchorNode === b) + ':' + (s.focusNode === a));
+q.remove();
+OUT('remove-node | hits=' + s.anchorNode.nodeName + ':' + s.anchorOffset + ':' + (s.focusNode === a) + ':' + s.focusOffset);
+"""
+case = [{'name': 'selection-direction', 'html': HTML, 'code': CODE},
+        {'name': 'tree-mutations', 'html': HTML, 'code': MUTATION}]
 jsdom = reference.run_jsdom(case, ROOT / 'build/jsdom', 2, 40)
 chromium = reference.run_chromium(case, str(ROOT / 'build/reference'), 40)
 for label, result in [('jsdom', jsdom), ('chromium', chromium)]:
-    answer = result['selection-direction']
-    print(label, 'error:', answer.error)
-    for key, value in answer.answers.items():
-        print(' ', key, value)
+    for item in case:
+        answer = result[item['name']]
+        print(label, item['name'], 'error:', answer.error)
+        for key, value in answer.answers.items():
+            print(' ', key, value)
+        if answer.error or not answer.answers:
+            sys.exit(1)

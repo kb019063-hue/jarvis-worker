@@ -98,7 +98,10 @@ std::string primitive_text(const JsValue& value) {
 
 std::string js_describe_thrown(const JsValue& value) {
     if (!value.is_object_like()) {
-        if (value.type == JsType::Symbol) return "Symbol()";
+        // A symbol keeps its description, as `String(symbol)` does:
+        // `Symbol(sym)`, and `Symbol()` for one with none (Phase 899,
+        // finding 899). The inert "Symbol()" hid what was thrown.
+        if (value.type == JsType::Symbol) return value.to_string();
         return primitive_text(value);
     }
     if (value.type == JsType::Object && value.object_val) {
@@ -120,13 +123,7 @@ std::string js_describe_thrown(const JsValue& value) {
     return "[object Object]";
 }
 
-namespace {
-
-/// Uncaught output can afford the observable conversion that contextual error
-/// messages cannot: a thrown object is described by its String value. Keep it
-/// rooted while a user-defined toString runs, and fall back to the inert
-/// description if that conversion itself throws.
-std::string describe_uncaught_value(const JsValue& value) {
+std::string js_describe_uncaught(const JsValue& value) {
     if (!value.is_object_like() || value.type == JsType::Symbol) return js_describe_thrown(value);
 
     JsValue rooted = value;
@@ -146,8 +143,6 @@ std::string describe_uncaught_value(const JsValue& value) {
         return js_describe_thrown(rooted);
     }
 }
-
-} // namespace
 
 JsThrow::JsThrow(JsValue thrown) : value(std::move(thrown)), m_description(js_describe_thrown(value)) {}
 
@@ -221,7 +216,7 @@ bool (*js_uncaught_handler)(const JsValue& value) = nullptr;
 void js_report_uncaught(const JsValue& value) {
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
-    std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(describe_uncaught_value(value))) << std::endl;
+    std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_uncaught(value))) << std::endl;
 }
 
 void js_report_uncaught(const std::exception& ex) {
@@ -241,7 +236,7 @@ void js_report_uncaught(const std::exception& ex) {
 
 void js_report_unhandled_rejection(const JsValue& reason) {
     g_uncaught_errors.fetch_add(1);
-    std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(describe_uncaught_value(reason))) << std::endl;
+    std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(js_describe_uncaught(reason))) << std::endl;
 }
 
 JsScriptScope::JsScriptScope() : m_loop(EventLoop::default_loop()) {

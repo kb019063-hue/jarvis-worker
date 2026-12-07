@@ -694,6 +694,8 @@ was when the last watch ended.
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
+| **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
+| | | | |
 | **A selection has no `extend()`** ([task](docs/tasks/894-a-selection-has-no-extend.md)) | | | |
 | | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
@@ -754,7 +756,7 @@ was when the last watch ended.
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
-| **An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object** ([task](docs/tasks/873-an-uncaught-symbol-is-reported-without-its-description.md)) | | | |
+| ~~**An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object**~~ **Done in Phase 899** ([phase](docs/phases/899-the-report-keeps-the-symbols-description.md), [finding](docs/findings/899-the-report-hid-the-symbol-and-the-event-said-nothing.md)) ([task](docs/tasks/873-an-uncaught-symbol-is-reported-without-its-description.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -818,7 +820,7 @@ was when the last watch ended.
 | | | | |
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
 | | | | |
-| **`-webkit-background-clip: text` is not read, where `background-clip: text` is** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) | | | |
+| ~~**`-webkit-background-clip: text` is not read, where `background-clip: text` is**~~ **Read as the same property in Phase 904** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) ([phase](docs/phases/904-webkit-background-clip-is-the-plain-name.md), [finding](docs/findings/904-the-prefixed-name-was-not-the-property.md)) | | | |
 | | | | |
 | **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |
@@ -874,6 +876,14 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds** ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
 | | | | |
+| **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
+| | | | |
+| **A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
+| | | | |
+| **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
+| | | | |
+| **`getCTM()` of a nested `<svg>`, and of what is in it, is the outer one's; the matrix has no `inverse()`** ([task](docs/tasks/915-getctm-of-a-nested-svg-is-the-outer-ones.md)) | | | |
+| | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
@@ -881,8 +891,6 @@ was when the last watch ended.
 | **A flex item's percentage margin and padding are shares of its own width** ([task](docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md)) | | | |
 | | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
-| | | | |
-| **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |

@@ -23,7 +23,10 @@
   ],
   "measured": {
     "unit_suites": {
-      "derived": "RUN_TEST lines of tests/test_suite.cpp"
+      "pass": 855,
+      "command": "make test",
+      "date": "2026-11-20",
+      "note": "854 before Phase 884 and 855 after, the one added suite being ctm_maps_user_space_to_the_viewport; every suite passed on both sides, so this is a +1 -0 account of one new file"
     },
     "js_conformance": {
       "pass": 1154,

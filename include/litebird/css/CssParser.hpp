@@ -15,6 +15,13 @@ class CssParser {
 public:
     static StyleSheet parse(std::string_view css);
 
+    /// A media query list, parsed (Phase 870): the one evaluator
+    /// `window.matchMedia` and a sheet's `media` list share, with `not`,
+    /// `only`, the alternatives' any-of, an unknown type negatable and an
+    /// unknown or malformed feature false even negated (Media Queries 4 §2.1,
+    /// §3). Ask `MediaQuery::matches` with the window for the answer.
+    static MediaQuery parse_media_query_list(std::string_view str);
+
 private:
     explicit CssParser(std::string_view css);
     StyleSheet parse_stylesheet();
@@ -44,8 +51,8 @@ private:
     bool m_backdrop_invalid{false};
     Declaration parse_declaration();
     Rule parse_rule();
-    MediaQuery parse_media_query(std::string_view str);
-    MediaQuery parse_single_media_query(std::string_view str);
+    static MediaQuery parse_media_query(std::string_view str);
+    static MediaQuery parse_single_media_query(std::string_view str);
     KeyframesRule parse_keyframes();
     FontFaceRule parse_font_face();
 

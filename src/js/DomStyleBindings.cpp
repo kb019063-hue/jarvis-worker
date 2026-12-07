@@ -4222,16 +4222,11 @@ std::string serialise_media_text(const std::string& raw) {
     return out;
 }
 
-/// Whether the list's text matches at all: a media query list matches when
-/// ANY of its alternatives matches (both references apply a sheet whose list
-/// is `screen, print` on this engine's screen).
+/// Whether the list's text matches at all. The parser's query answers the
+/// comma list itself — any alternative that matches applies (Phase 870) — so
+/// this is the parse-and-ask, the same call `matchMedia` makes.
 bool media_text_matches(const std::string& text) {
-    const std::vector<std::string> alternatives = media_alternatives(text);
-    if (alternatives.empty()) return evaluate_media_query(text);
-    for (const std::string& alternative : alternatives) {
-        if (evaluate_media_query(alternative)) return true;
-    }
-    return false;
+    return evaluate_media_query(text);
 }
 
 std::vector<std::string> media_alternatives(const std::string& query) {

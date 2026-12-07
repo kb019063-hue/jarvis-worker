@@ -180,10 +180,17 @@ struct MediaQuery {
     bool max_height_exclusive{false};
     bool negated{false};
     bool always_false{false};
+    /// Media Queries 4 §3.2: an unknown feature, or a value the feature's
+    /// grammar does not take, makes the whole query false — even negated
+    /// (`not all and (bogus-feature)` is false, where `not bogus` is true:
+    /// an unknown *type* is negatable, an unknown *feature* is not). Both
+    /// measured on Chromium 158.
+    bool force_false{false};
     int orientation{0}; // 0 = any, 1 = portrait, 2 = landscape
     std::vector<MediaQuery> alternatives;
 
     bool matches_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
+        if (force_false) return false;
         bool ok = true;
         if (always_false) ok = false;
         if (ok && !media_type.empty() && media_type != "all" && media_type != type) ok = false;

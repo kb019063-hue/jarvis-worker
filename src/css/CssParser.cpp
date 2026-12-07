@@ -1289,12 +1289,17 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
     std::string s = ascii_lower(css_trim_view(str));
     if (s.empty()) return mq;
 
-    // Leading "not " / "only "
+    // Leading "not " / "only ". One or the other: the grammar prefixes the
+    // query once, so `not only screen` is not a query and the whole thing is
+    // false (Media Queries 4 §3.1, negation included — measured on
+    // Chromium 158: `not only screen` does not match).
     if (s.rfind("not ", 0) == 0 || s.rfind("not(", 0) == 0) {
         mq.negated = true;
         s = std::string(css_trim_view(std::string_view(s).substr(3)));
+        if (s.rfind("only ", 0) == 0) mq.force_false = true;
     } else if (s.rfind("only ", 0) == 0) {
         s = std::string(css_trim_view(std::string_view(s).substr(4)));
+        if (s.rfind("not ", 0) == 0) mq.force_false = true;
     }
 
     // Media type before first '(' or "and"
@@ -1361,29 +1366,53 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         if (colon != std::string_view::npos) {
             std::string_view name = css_trim_view(expr.substr(0, colon));
             std::string_view val = css_trim_view(expr.substr(colon + 1));
-            if (name == "max-width" || name == "max-inline-size") apply_width_bound(false, false, parse_media_length(val));
-            else if (name == "min-width" || name == "min-inline-size") apply_width_bound(true, false, parse_media_length(val));
-            else if (name == "width" || name == "inline-size") {
+            // Media Queries 4 §3.2: a value the feature's grammar does not
+            // take makes the whole query false, negation included — the
+            // length features by parse failure, the enumerated ones by a
+            // value outside their set (both measured on Chromium 158).
+            const bool known_width = name == "max-width" || name == "max-inline-size" ||
+                                     name == "min-width" || name == "min-inline-size" ||
+                                     name == "width" || name == "inline-size";
+            const bool known_height = name == "max-height" || name == "min-height" || name == "height";
+            if (known_width) {
                 float px = parse_media_length(val);
-                apply_width_bound(true, false, px);
-                apply_width_bound(false, false, px);
-            } else if (name == "max-height") apply_height_bound(false, false, parse_media_length(val));
-            else if (name == "min-height") apply_height_bound(true, false, parse_media_length(val));
-            else if (name == "height") {
+                if (px < 0.0f) { mq.force_false = true; continue; }
+                if (name == "max-width" || name == "max-inline-size") apply_width_bound(false, false, px);
+                else if (name == "min-width" || name == "min-inline-size") apply_width_bound(true, false, px);
+                else { apply_width_bound(true, false, px); apply_width_bound(false, false, px); }
+            } else if (known_height) {
                 float px = parse_media_length(val);
-                apply_height_bound(true, false, px);
-                apply_height_bound(false, false, px);
+                if (px < 0.0f) { mq.force_false = true; continue; }
+                if (name == "max-height") apply_height_bound(false, false, px);
+                else if (name == "min-height") apply_height_bound(true, false, px);
+                else { apply_height_bound(true, false, px); apply_height_bound(false, false, px); }
             } else if (name == "prefers-color-scheme") {
                 if (val == "dark") mq.always_false = true;
+                else if (val != "light" && val != "no-preference") mq.force_false = true;
             } else if (name == "prefers-reduced-motion") {
                 if (val == "reduce") mq.always_false = true;
+                else if (val != "no-preference") mq.force_false = true;
             } else if (name == "pointer" || name == "any-pointer") {
                 if (val == "coarse" || val == "none") mq.always_false = true;
+                else if (val != "fine") mq.force_false = true;
             } else if (name == "hover" || name == "any-hover") {
                 if (val == "none") mq.always_false = true;
+                else if (val != "hover") mq.force_false = true;
             } else if (name == "orientation") {
                 if (val == "portrait") mq.orientation = 1;
                 else if (val == "landscape") mq.orientation = 2;
+                else mq.force_false = true;
+            } else if (name == "color" || name == "color-index" || name == "monochrome" ||
+                       name == "grid" || name == "script") {
+                // Known boolean features in their value form: this engine is a
+                // colour screen that runs scripts and is not a grid or
+                // monochrome device, so `color`/`script` match and the others
+                // do not, whatever value they carry.
+                if (name == "monochrome" || name == "grid") mq.always_false = true;
+            } else {
+                // An unknown feature: the whole query is false (§3.2), even
+                // negated — `not all and (bogus-feature)` is false.
+                mq.force_false = true;
             }
             continue;
         }
@@ -1406,7 +1435,7 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         }
         auto apply_range = [&](const std::string& dim, const std::string& op, const std::string& val_tok) {
             float px = parse_media_length(val_tok);
-            if (px < 0.0f) return;
+            if (px < 0.0f) { mq.force_false = true; return; }
             bool is_w = (dim == "width" || dim == "inline-size");
             bool is_h = (dim == "height");
             if (!is_w && !is_h) return;
@@ -1425,16 +1454,37 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             if (op == ">") return "<";
             return op;
         };
+        bool ranged = false;
         if (tokens.size() == 3) {
-            if (tokens[0] == "width" || tokens[0] == "height" || tokens[0] == "inline-size") apply_range(tokens[0], tokens[1], tokens[2]);
-            else if (tokens[2] == "width" || tokens[2] == "height" || tokens[2] == "inline-size") apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
+            if (tokens[0] == "width" || tokens[0] == "height" || tokens[0] == "inline-size") { apply_range(tokens[0], tokens[1], tokens[2]); ranged = true; }
+            else if (tokens[2] == "width" || tokens[2] == "height" || tokens[2] == "inline-size") { apply_range(tokens[2], invert_op(tokens[1]), tokens[0]); ranged = true; }
         } else if (tokens.size() == 5 && (tokens[2] == "width" || tokens[2] == "height" || tokens[2] == "inline-size")) {
             apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
             apply_range(tokens[2], tokens[3], tokens[4]);
+            ranged = true;
+        }
+        if (!ranged) {
+            // A bare feature: the ones this engine's environment answers — a
+            // colour screen that runs scripts, with a mouse and no grid —
+            // match or not as the environment says; anything else is unknown
+            // (§3.2: the whole query is false, negation included).
+            const std::string bare = std::string(css_trim_view(expr));
+            if (bare == "color" || bare == "color-index" || bare == "script" ||
+                bare == "hover" || bare == "any-hover" || bare == "pointer" || bare == "any-pointer") {
+                // matches
+            } else if (bare == "monochrome" || bare == "grid") {
+                mq.always_false = true;
+            } else {
+                mq.force_false = true;
+            }
         }
     }
 
     return mq;
+}
+
+MediaQuery CssParser::parse_media_query_list(std::string_view str) {
+    return parse_media_query(str);
 }
 
 MediaQuery CssParser::parse_media_query(std::string_view str) {

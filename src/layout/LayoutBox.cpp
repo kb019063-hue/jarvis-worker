@@ -792,8 +792,10 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.width = std::min(dimensions.content.width, max_w);
     }
 
-    // Margin: auto centering (block-level only; inline-block auto margins compute to 0 per CSS 2.1 §10.3.9)
-    if (!s.is_inline_block()) {
+    // Margin: auto centering (in-flow block-level only; inline-block auto margins
+    // compute to 0 per CSS 2.1 §10.3.9, and out-of-flow auto margins are solved
+    // against the insets per §10.3.7 in resolve_out_of_flow_positions, not §10.3.3).
+    if (!s.is_inline_block() && !s.is_out_of_flow()) {
         float fixed_margins = 0.0f;
         if (!s.margin_left_auto) fixed_margins += dimensions.margin.left;
         if (!s.margin_right_auto) fixed_margins += dimensions.margin.right;
@@ -3097,36 +3099,66 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                 cb.height = cb_box->dimensions.padding_box().height;
             }
 
+            // In-flow passes skip out-of-flow boxes, so until `layout()` ran
+            // here the box's used padding, border and margin were still zero
+            // and a percentage width was still `auto` in the computed style.
+            // Resolve both against the containing block first. Keeping
+            // `width_basis_override` at `cb.width` across the `layout()` call
+            // below means the box's own `padding: 5%` stays a share of the
+            // containing block even when `layout()` receives a narrower
+            // shrink-to-fit width; its children's percentages still resolve
+            // against the content width they are laid out in.
+            const float saved_width_basis = box->width_basis_override;
+            box->width_basis_override = cb.width;
+            box->resolve_percentages(cb.width, cb.height);
+            box->apply_style_edges();
+
             const ComputedStyle& bs = *box->style;
             const auto inset = bs.used_insets(cb.width, cb.height);
+            const float h_edges = box->dimensions.border.left + box->dimensions.border.right +
+                                  box->dimensions.padding.left + box->dimensions.padding.right;
+            const float v_edges = box->dimensions.border.top + box->dimensions.border.bottom +
+                                  box->dimensions.padding.top + box->dimensions.padding.bottom;
 
-            // CSS 2.1 §10.3.7/§10.6.4, the out-of-flow case. A box the page gave
-            // `top:0; bottom:0` and no height is solved against those insets,
-            // and a box with a width it computed itself and `margin: auto` on
-            // both sides is centred inside them. The modal dialog UA rule is
-            // exactly that shape. Before this the auto margins stayed zero and
-            // such a box sat at the top-left of the viewport.
-            float solved_width = -1.0f;
-            if (bs.has_left && bs.has_right && bs.width < 0.0f && !bs.width_fit_content) {
-                const float edges = box->dimensions.border.left + box->dimensions.border.right +
-                                    box->dimensions.padding.left + box->dimensions.padding.right;
-                solved_width = std::max(0.0f, cb.width - inset.left - inset.right - edges);
+            // CSS 2.1 §10.3.7/§10.6.4. Stated insets reduce the room available
+            // on that axis. With `width: auto` (and not `fit-content`):
+            // - `left` and `right` both stated solve the width from the
+            //   equation (auto margins become 0);
+            // - otherwise the width is shrink-to-fit: min(max-content,
+            //   max(min-content, available)), floored by unbreakable content
+            //   and bounded by the room beside a stated inset, with auto
+            //   margins set to 0.
+            // Handing that width *into* `layout()` — instead of laying out at
+            // `cb.width` and overwriting the width afterwards — makes text wrap
+            // and percentage-width children size against the box they are in.
+            // `width: fit-content` runs the same clamp inside layout against
+            // this reduced available width.
+            float layout_width = std::max(0.0f, cb.width - (bs.has_left ? inset.left : 0.0f) -
+                                                         (bs.has_right ? inset.right : 0.0f));
+            const bool width_is_auto = bs.width < 0.0f && !bs.width_fit_content;
+            if (width_is_auto && !(bs.has_left && bs.has_right)) {
+                const float ml = bs.margin_left_auto ? 0.0f : box->dimensions.margin.left;
+                const float mr = bs.margin_right_auto ? 0.0f : box->dimensions.margin.right;
+                const float available = std::max(0.0f, layout_width - ml - mr - h_edges);
+                const float min_content = std::max(0.0f, min_content_width(*box, 0.0f) - h_edges);
+                const float max_content = std::max(min_content, max_content_width(*box, 0.0f) - h_edges);
+                const float content_width = std::min(max_content, std::max(min_content, available));
+                layout_width = content_width + ml + mr + h_edges;
             }
+
             bool solved_height = false;
             if (bs.has_top && bs.has_bottom && bs.height < 0.0f && !bs.height_fit_content) {
-                const float edges = box->dimensions.border.top + box->dimensions.border.bottom +
-                                    box->dimensions.padding.top + box->dimensions.padding.bottom;
-                box->dimensions.content.height = std::max(0.0f, cb.height - inset.top - inset.bottom - edges);
+                box->dimensions.content.height = std::max(0.0f, cb.height - inset.top - inset.bottom - v_edges);
                 solved_height = true;
             }
             const float solved_height_value = box->dimensions.content.height;
 
-            box->layout(cb.width, cb.height);
+            box->layout(layout_width, cb.height);
+            box->width_basis_override = saved_width_basis;
 
-            // `layout()` replaces both dimensions with the ones the content
-            // needs. A solved length is not the content's, so it survives the
-            // call: the content may overflow it, which is what solving means.
-            if (solved_width >= 0.0f) box->dimensions.content.width = solved_width;
+            // `layout()` replaces the height with the one the content needs.
+            // A height solved from `top` and `bottom` is not the content's, so
+            // it survives the call: the content may overflow it.
             if (solved_height) box->dimensions.content.height = solved_height_value;
 
             // Now that the box has a size, the auto margins can be solved
@@ -3155,10 +3187,19 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
             // block's padding box starts at the parent's border edge.
             const auto static_parent = box->parent.lock();
             const bool at_static = static_parent && box->static_offset_y >= 0.0f;
-            if (bs.has_left && bs.has_right && bs.margin_left_auto && bs.margin_right_auto &&
-                solved_width < 0.0f) {
+            // §10.3.7: when `left`, `right` and the width all have values, auto
+            // margins absorb what is left of the containing block. With an
+            // auto width the width itself absorbed it and auto margins are 0;
+            // with an unstated inset auto margins are 0 as well.
+            if (bs.has_left && bs.has_right && !width_is_auto) {
                 const float space = cb.width - inset.left - inset.right;
-                margin_left = margin_right = std::max(0.0f, (space - outer_w) / 2.0f);
+                if (bs.margin_left_auto && bs.margin_right_auto) {
+                    margin_left = margin_right = std::max(0.0f, (space - outer_w) / 2.0f);
+                } else if (bs.margin_left_auto) {
+                    margin_left = space - outer_w - margin_right;
+                } else if (bs.margin_right_auto) {
+                    margin_right = space - outer_w - margin_left;
+                }
             }
             if (bs.has_top && bs.has_bottom && bs.margin_top_auto && bs.margin_bottom_auto &&
                 !solved_height) {

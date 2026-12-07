@@ -414,14 +414,50 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
                box.dimensions.margin.left + box.dimensions.margin.right;
     }
 
+    // A horizontal flex container puts its items side by side rather than
+    // stacking them like block children (CSS Flexbox §9.9.1): an unwrapped row
+    // cannot be narrower than the sum of its items' floors plus column gaps;
+    // a wrapping row's floor is its widest item. Fixed-width items go through
+    // `max_content_width`, which never reads `dimensions.margin`, so a second
+    // layout pass over an already-laid-out tree adds margins once.
+    if (box.box_type == BoxType::FlexNode &&
+        (bs.flex_direction == FlexDirection::Row || bs.flex_direction == FlexDirection::RowReverse)) {
+        const bool wraps = bs.flex_wrap == FlexWrap::Wrap || bs.flex_wrap == FlexWrap::WrapReverse;
+        const float gap = bs.grid_column_gap > 0.0f ? bs.grid_column_gap : bs.gap;
+        float total = 0.0f;
+        float largest = 0.0f;
+        std::size_t count = 0;
+        for (const auto& child : box.children) {
+            if (!child || child->style->is_out_of_flow()) continue;
+            const float base = child->style->width >= 0.0f ? max_content_width(*child, 0.0f)
+                                                           : min_content_width(*child, 0.0f);
+            const float item = base + child->style->margin.left + child->style->margin.right;
+            total += item;
+            largest = std::max(largest, item);
+            ++count;
+        }
+        if (count > 1) total += gap * static_cast<float>(count - 1);
+        return constrained_outer_width((wraps ? largest : total) + edges);
+    }
+
     float widest = 0.0f;
     bool has_inline_text = false;
 
     // Inline content wraps at word boundaries, so the floor is the widest word.
+    // Out-of-flow children contribute nothing to intrinsic sizes; an atomic
+    // inline (inline-block or image) can wrap beside the next atomic inline,
+    // so it raises the floor by `max`, not by `+` the way an unspaced inline
+    // run does.
     for (const auto& child : box.children) {
+        if (!child || child->style->is_out_of_flow()) continue;
         if (child->box_type == BoxType::TextNode) {
             has_inline_text = true;
             widest = std::max(widest, longest_word_width(child->text, *child->style));
+        } else if (child->style->is_inline_block() || child->box_type == BoxType::ImageNode) {
+            has_inline_text = true;
+            const float base = child->style->width >= 0.0f ? max_content_width(*child, 0.0f)
+                                                           : min_content_width(*child, 0.0f);
+            widest = std::max(widest, base + child->style->margin.left + child->style->margin.right);
         } else if (!child->style->is_block_level()) {
             has_inline_text = true;
             widest += min_content_width(*child, 0.0f);
@@ -430,6 +466,7 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback) {
 
     if (!has_inline_text) {
         for (const auto& child : box.children) {
+            if (!child || child->style->is_out_of_flow()) continue;
             widest = std::max(widest, min_content_width(*child, 0.0f));
         }
     }
@@ -559,6 +596,23 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
 
     if (bs.width >= 0.0f) {
         return constrained_outer_width(bs.width + adjustment);
+    }
+
+    // Preferred width of a horizontal flex row is the single-line sum of its
+    // items' preferred widths plus column gaps, even when the row may wrap.
+    if (box.box_type == BoxType::FlexNode &&
+        (bs.flex_direction == FlexDirection::Row || bs.flex_direction == FlexDirection::RowReverse)) {
+        const float gap = bs.grid_column_gap > 0.0f ? bs.grid_column_gap : bs.gap;
+        float total = 0.0f;
+        std::size_t count = 0;
+        for (const auto& child : box.children) {
+            if (!child || child->style->is_out_of_flow()) continue;
+            total += max_content_width(*child, 0.0f) +
+                     child->style->margin.left + child->style->margin.right;
+            ++count;
+        }
+        if (count > 1) total += gap * static_cast<float>(count - 1);
+        return constrained_outer_width(total + edges);
     }
 
     std::function<void(const LayoutBox&)> append_inline;

@@ -858,7 +858,9 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
 | | | | |
-| **A `not` or a container's name in a container query is dropped, and the rule applies where it must not** ([task](docs/tasks/861-a-not-or-a-name-in-a-container-query-is-dropped.md)) | | | |
+| ~~**A `not` or a container's name in a container query is dropped, and the rule applies where it must not**~~ **Done in Phase 876** ([phase](docs/phases/876-a-container-query-prelude-is-read-whole.md), [finding](docs/findings/876-a-not-and-a-name-were-dropped-from-a-container-query.md)) ([task](docs/tasks/861-a-not-or-a-name-in-a-container-query-is-dropped.md)) | | | |
+| | | | |
+| **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |

@@ -382,15 +382,52 @@ bool TerminalRenderer::ambiguous_wide_from_env() {
 
 bool TerminalRenderer::inside_clip(int col, int row) const {
     if (m_clip_stack.empty()) return true;
-    const double px = static_cast<double>(col) * m_cell_w + m_scroll_x;
-    const double py = static_cast<double>(row) * m_cell_h + m_scroll_y;
+    // The cell's centre, not its top-left corner: an ordinary cell is
+    // ten pixels wide and a corner radius may be small, so the corner of a
+    // cell says nothing about whether that cell is round. The centre is the
+    // point whose answer is the cell's own (a point, not the bitmap path's
+    // fraction of coverage -- a cell is whole or absent).
+    const double px = (static_cast<double>(col) + 0.5) * m_cell_w + m_scroll_x;
+    const double py = (static_cast<double>(row) + 0.5) * m_cell_h + m_scroll_y;
     if (!std::isfinite(px) || !std::isfinite(py)) return false;
     for (const auto& clip : m_clip_stack) {
-        if (!std::isfinite(clip.x) || !std::isfinite(clip.y) ||
-            !std::isfinite(clip.width) || !std::isfinite(clip.height) ||
-            clip.width <= 0 || clip.height <= 0 || px < clip.x || py < clip.y ||
-            px >= static_cast<double>(clip.x) + clip.width ||
-            py >= static_cast<double>(clip.y) + clip.height) return false;
+        const Rect& r = clip.rect;
+        if (!std::isfinite(r.x) || !std::isfinite(r.y) ||
+            !std::isfinite(r.width) || !std::isfinite(r.height) ||
+            r.width <= 0 || r.height <= 0 || px < r.x || py < r.y ||
+            px >= static_cast<double>(r.x) + r.width ||
+            py >= static_cast<double>(r.y) + r.height) return false;
+        if (clip.radius > 0.5f) {
+            // An `overflow: hidden` box with a `border-radius` clips to the
+            // rounded box, not to its bounding rectangle (CSS 2.1 §11.1.1).
+            // The bitmap renderer asks its signed distance per pixel and keeps
+            // a fraction of coverage; a cell cannot show a fraction, so the
+            // question asked here is the one that keeps the terminal honest
+            // with the pixels: would *any* pixel of this cell have been kept?
+            // That is `min over the cell of sdf <= 0`, which is the distance
+            // from the cell's rectangle to the corner circle, not from its
+            // centre. Asking the centre alone lost a corner cell a renderer
+            // that paints by pixels would have painted (finding 903): a
+            // 70x90 box with a 40px radius drew as a rectangle.
+            const double radius = std::min({static_cast<double>(clip.radius),
+                                            static_cast<double>(r.width) / 2.0,
+                                            static_cast<double>(r.height) / 2.0});
+            const double cell_x = static_cast<double>(col) * m_cell_w + m_scroll_x;
+            const double cell_y = static_cast<double>(row) * m_cell_h + m_scroll_y;
+            // The straight part of each edge, the box inset by the radius.
+            const double qx = std::clamp(cell_x + static_cast<double>(m_cell_w) / 2.0,
+                                         static_cast<double>(r.x) + radius,
+                                         static_cast<double>(r.x) + static_cast<double>(r.width) - radius);
+            const double qy = std::clamp(cell_y + static_cast<double>(m_cell_h) / 2.0,
+                                         static_cast<double>(r.y) + radius,
+                                         static_cast<double>(r.y) + static_cast<double>(r.height) - radius);
+            // The cell's nearest point to that inset box's nearest point:
+            // zero when the cell straddles the straight edge or reaches the
+            // corner's arc, and positive only away from the whole box.
+            const double nearest_x = std::clamp(qx, cell_x, cell_x + static_cast<double>(m_cell_w));
+            const double nearest_y = std::clamp(qy, cell_y, cell_y + static_cast<double>(m_cell_h));
+            if (std::hypot(nearest_x - qx, nearest_y - qy) > radius) return false;
+        }
     }
     return true;
 }
@@ -449,7 +486,17 @@ void TerminalRenderer::execute_command(const PaintCommand& cmd) {
                 arg.rect.width <= 0 || arg.rect.height <= 0) {
                 m_clip_stack.emplace_back(); // an invalid/empty clip admits no ink
             } else {
-                m_clip_stack.push_back(current_transform().map_rect(arg.rect));
+                ClipRegion region;
+                region.rect = current_transform().map_rect(arg.rect);
+                // The radius is mapped the way the bitmap path maps it: a
+                // scale of 2 makes a 16px corner a 32px one on the cells
+                // actually clipped.
+                const Rect& tr = region.rect;
+                const Rect& src = arg.rect;
+                const float sx = src.width > 0.0f ? tr.width / src.width : 1.0f;
+                const float sy = src.height > 0.0f ? tr.height / src.height : 1.0f;
+                region.radius = arg.border_radius * std::min(sx, sy);
+                m_clip_stack.push_back(region);
             }
         } else if constexpr (std::is_same_v<T, PopClipCommand>) {
             if (!m_clip_stack.empty()) m_clip_stack.pop_back();

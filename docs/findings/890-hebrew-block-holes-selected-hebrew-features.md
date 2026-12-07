@@ -22,8 +22,9 @@ On production `7870ba8f4` versus pristine main `0c8089e42`, native baseline
 fails check **8584** at U+0590; CLI **273/360 → 360/360**, exactly **87**
 Latin/mixed hole-context failures repaired. All **134** assigned positives,
 **104** mark matches, same-Hebrew hole contexts and six controls are
-preserved. Corrected native **13044 checks** pass. Further verification is
-pending; work remains draft/WIP.
+preserved. Corrected native **13044 checks** and canonical own ASan/UBSan
+**13044 checks** pass, no report, sanitizer exclusively after push. Further
+verification is pending; work remains draft/WIP.
 See [Phase 890](../phases/890-hebrew-script-identity.md) for commands,
 dependencies, inventory and status.
 

@@ -66,6 +66,9 @@ Measured on production `7870ba8f4`, against pristine main `0c8089e42`:
 - Font/manifest regeneration is byte-identical (SHA256 checked).
 - Production changes only the Hebrew predicate and its scoped comment.
 
-Canonical own-suite sanitizer, full gates, earlier controls and isolated costs
-are pending. The pull request remains draft/WIP. No performance or
+**Canonical own-suite ASan/UBSan: 13044 checks pass**, no report, on
+production `7870ba8f4` (documentation head `bd2cdf239`). The exact
+`make -j2 asan-suite SUITE=tests/suites/890-hebrew-script-itemization.cpp`
+command ran exclusively after the production push. Full gates, earlier
+controls and isolated costs are pending. The pull request remains draft/WIP. No performance or
 memory-saving claim.

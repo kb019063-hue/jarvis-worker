@@ -1,6 +1,20 @@
 # An elliptical radial gradient sized by a corner ends at the sides: the default `radial-gradient(a, b)` is too small by √2
 
-**Still open.** Since Phase 797 a `radial-gradient()` background is painted.
+**Done in Phase 872** ([phase](../phases/872-a-corner-sized-radial-ellipse-passes-through-its-corner.md),
+[finding](../findings/872-the-corner-sized-ellipse-took-the-sides-radii.md)):
+`sample_radial_gradient` gives a corner-keyword ellipse the side keyword's
+aspect ratio and scales it through the corner — rx² = px² + py²·r² with
+r = rx₀/ry₀, ry = rx/r (CSS Images 3 §3.2.1) — so the default
+`radial-gradient(red, blue)` ends 141.42 x 70.71 in the 200x100 box, not
+100 x 50. The task's own repro answers the standard at (150, 50):
+rgb(164, 0, 91), where it read rgb(126, 0, 129). The circle keywords needed
+nothing; the pinned pins of Phase 797's suite were all circles, sides or
+explicit radii and none moved; the terminal painter takes a gradient's first
+stop only and samples no shape, so it was untouched. Suite 797's block 8
+pins the standard's pairs, and the task's file was renamed from `868-` to
+this phase's number as the #728 precedent has it.
+
+**Still open:** nothing from this row. Since Phase 797 a `radial-gradient()` background is painted.
 A circle of any size and an ellipse sized by a side or by two lengths are
 exact. An ellipse sized by a corner is not, and that is the default:
 `radial-gradient(red, blue)` is `ellipse farthest-corner`. CSS Images 3

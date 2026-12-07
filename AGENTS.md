@@ -870,7 +870,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds** ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
 | | | | |
-| **In a container query, true `or` unknown is true, and since Phase 876 the rule does not apply** ([task](docs/tasks/895-true-or-unknown-in-a-container-query-is-true.md)) | | | |
+| ~~**In a container query, true `or` unknown is true, and since Phase 876 the rule does not apply**~~ **Done in Phase 876** ([phase](docs/phases/876-a-container-query-prelude-is-read-whole.md), [finding](docs/findings/876-a-not-and-a-name-were-dropped-from-a-container-query.md)) ([task](docs/tasks/895-true-or-unknown-in-a-container-query-is-true.md)) | | | |
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |

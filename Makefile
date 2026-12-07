@@ -832,6 +832,49 @@ walkers-selftest:
 	@python3 tools/computed/diff_walkers.py --self-test
 	@python3 tools/computed/walkers.py --vocabulary
 
+## a selection — `window.getSelection()`: its anchor and its focus (which need not
+## be in document order), the ranges it holds, `collapse`, `setBaseAndExtent`,
+## `extend`, `selectAllChildren`, `addRange`/`removeRange`, `isCollapsed`, `type`,
+## and what `deleteFromDocument` leaves. Graded only where jsdom and Chromium agree,
+## with a ledger (`tests/computed/selection-ledger.txt`) that may only fall. Three
+## shapes are excluded because the references disagree: a selection's `toString()`
+## across a block boundary, `direction`, and `containsNode(node, true)`.
+## `--mutation` changes one text node on the page the engine alone reads.
+.PHONY: diff-selection diff-selection-write diff-selection-mutation selection-selftest
+diff-selection: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET)
+
+diff-selection-write: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET) --write
+
+diff-selection-mutation: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET) --mutation
+
+selection-selftest:
+	@python3 tools/computed/diff_selection.py --self-test
+	@python3 tools/computed/selection.py --vocabulary
+
+## the objects a tree hands out — `classList` and `relList` (`DOMTokenList`), the
+## `attributes` map (`NamedNodeMap`), `dataset` (`DOMStringMap`), and the live
+## collections (`children`, `getElementsByClassName`, `childNodes`) against the
+## static one `querySelectorAll` returns. Graded only where jsdom and Chromium
+## agree, with a ledger (`tests/computed/collections-ledger.txt`) that may only
+## fall — this lane found nothing to put in it. `--mutation` renames a token on the
+## page the engine alone reads.
+.PHONY: diff-collections diff-collections-write diff-collections-mutation collections-selftest
+diff-collections: $(TARGET)
+	@python3 tools/computed/diff_collections.py --binary $(TARGET)
+
+diff-collections-write: $(TARGET)
+	@python3 tools/computed/diff_collections.py --binary $(TARGET) --write
+
+diff-collections-mutation: $(TARGET)
+	@python3 tools/computed/diff_collections.py --binary $(TARGET) --mutation
+
+collections-selftest:
+	@python3 tools/computed/diff_collections.py --self-test
+	@python3 tools/computed/collection_objects.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

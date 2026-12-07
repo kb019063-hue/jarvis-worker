@@ -614,6 +614,10 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     apply(updated.max_height, updated.max_height_percent, updated.calc_parts.max_height, height_basis, true);
     apply_edges(updated.margin, updated.margin_percent, updated.calc_parts.margin, width_basis, false);
     apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis, true);
+    // `text-indent` is not resolved here: its share is of the block's own
+    // inline-axis inner size (CSS Text 3, `text-indent`), which is not named
+    // until the block lays its lines out — `layout_inline_formatting_context`
+    // asks for it there.
 
     if (!(updated == *style)) {
         style = std::make_shared<const ComputedStyle>(std::move(updated));
@@ -2795,8 +2799,37 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return std::max(1.0f, available_width - left - right);
     };
 
+    // The first line starts at the block's `text-indent` (CSS Text 3 §2.1);
+    // every later line starts at the content edge again, which is what the
+    // two `current_x = 0.0f` resets below are for. A negative indent hangs
+    // the line out, so this start may be below zero and the wrap check
+    // `current_x + item.width > line_capacity` gives the first line the
+    // room a negative indent lends it.
+    //
+    // A share is of *this* block's own inline-axis inner size — the content
+    // width step 1 just settled — and not of the containing block's width,
+    // so it is resolved here and not in `resolve_percentages` (Chromium 158
+    // lays `text-indent: 10%` of a 400px block in an 800px body as 40).
+    float text_indent = s.text_indent;
+    if (s.text_indent_percent != kNoPercent) {
+        text_indent = dimensions.content.width * s.text_indent_percent / 100.0f +
+                      s.text_indent_calc;
+    }
+    // CSS 2.1 §16.1: the indentation is the element's first line box, so an
+    // anonymous block carries the inherited indent only when it is its
+    // parent's first child — `<div style="text-indent:40px">aaa<div>…</div>
+    // after</div>` indents `aaa` and starts `after` at the edge, as Chromium
+    // does. The element's own box (a block with inline content) is never
+    // anonymous and always takes the indent.
+    if (box_type == BoxType::AnonymousBlock) {
+        const auto p = parent.lock();
+        if (!p || p->children.empty() || p->children[0].get() != this) {
+            text_indent = 0.0f;
+        }
+    }
+
     LineBox current_line;
-    float current_x = 0.0f;
+    float current_x = text_indent;
     float line_top = 0.0f;              // running y used for band queries
     float line_left = 0.0f;
     float line_right = 0.0f;

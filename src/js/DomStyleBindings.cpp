@@ -142,6 +142,10 @@ const std::unordered_map<std::string, std::string>& webkit_aliases() {
         {"-webkit-align-content", "align-content"},
         {"-webkit-align-items", "align-items"},
         {"-webkit-align-self", "align-self"},
+        // CSS Backgrounds 4 (Compatibility Standard): the prefixed name is the
+        // one pages have written for years, and it is the same property as the
+        // plain one -- read, written and read back as `background-clip`.
+        {"-webkit-background-clip", "background-clip"},
         {"-webkit-flex", "flex"},
         {"-webkit-flex-basis", "flex-basis"},
         {"-webkit-flex-direction", "flex-direction"},

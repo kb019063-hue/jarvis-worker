@@ -22,8 +22,10 @@
 #                                        merges gives
 #   tools/watch/watch.sh full [N...]     `build`, and on the lot what only this branch brings to main:
 #                                        the commits of the branch `own`, the carried pull requests
-#                                        ($STATE/carry), the empty rows, README's count; the checks
-#                                        that read them; `push`. 9 when anything said no (not pushed)
+#                                        ($STATE/carry; $STATE/hand/N.sh does to #N's merge what
+#                                        needs a judgement, and its lines go into the commit), the
+#                                        empty rows, README's count; the checks that read them;
+#                                        `push`. 9 when anything said no (not pushed)
 #   tools/watch/watch.sh alone           may GitHub refuse the watch's own pull request if this lot
 #                                        lands as the last one? `full` asks. 1, and the files, when
 #                                        the head does not merge with main and the lot's pull
@@ -798,11 +800,49 @@ full)
       st="$(timeout 30 gh pr view "$n" --json state --jq .state)"
       [ "$st" = "OPEN" ] || { echo "full: #$n is $st: not carried"; continue; }
       [ "$h" = "$want" ] || echo "full: #$n is at $h, it was at $want when it was first carried"
-      if git merge --no-ff --no-commit "origin/pr$n" > /dev/null 2>&1; then
+      # What needs a judgement is done by a script of the watch's own,
+      # $STATE/hand/N.sh, between the merge and its commit: it is run in the
+      # lot's tree with the merge begun, mends the files it names and adds
+      # them, and prints what it did. Its output and its own lines go into
+      # the commit, so that what was judged, and how, is on main with the
+      # result. Until 7 December 2026 there was no such place: #870 (a
+      # retired agent's, carried on the person's word) needed its ledger
+      # written again from a run of the engine on the merge, the two numbers
+      # of its row of README.md with it, and the row of its task struck, and
+      # each tool here refuses all three by design. What the script leaves
+      # unmerged goes on to the tools below, as before.
+      hand="$STATE/hand/$n.sh"; handsaid=""
+      git merge --no-ff --no-commit "origin/pr$n" > /dev/null 2>&1; mrc=$?
+      u0="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+      if [ -f "$hand" ]; then
+        if ! WATCH_PR="$n" WATCH_STATE="$STATE" bash "$hand" > "$STATE/land/hand$n.txt" 2>&1; then
+          echo "full: #$n: $hand failed: $(tail -1 "$STATE/land/hand$n.txt" | cut -c1-200); left out"; git merge --abort; continue
+        fi
+        handsaid="
+By hand, by a script of this watch ($hand), which printed:
+
+$(fold -s -w 74 "$STATE/land/hand$n.txt" | sed 's/^/  /' | head -60)
+
+The script:
+
+$(grep -v '^[[:space:]]*$' "$hand" | cut -c1-160 | sed 's/^/  /' | head -80)
+"
+      fi
+      if [ $mrc -eq 0 ] && [ -z "$handsaid" ]; then
         git commit -q -m "Carry #$n (head $h): it merges as it is now
 
 Agent: $NAME" || echo "full: #$n: nothing to commit"
         echo "carried #$n $h: merged as it is"
+      elif [ -n "$handsaid" ] && [ -z "$(git diff --name-only --diff-filter=U)" ]; then
+        # The script left nothing unmerged (or nothing was, and it changed
+        # what it changed).
+        git commit -q -m "Carry #$n (head $h): its merge with main, with what was done to it by hand
+
+${u0:+#$n does not merge with main, in: $u0
+}Every other file is its own, as it is at $h.
+$handsaid
+Agent: $NAME" || echo "full: #$n: nothing to commit"
+        echo "carried #$n $h: by hand: $(tail -1 "$STATE/land/hand$n.txt" | cut -c1-160)"
       else
         u="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
         # Two conflicts need no judgement: the table "Open tasks" of
@@ -859,7 +899,7 @@ engine: the lane says whether the ledger is exact); a line of README.md or
 ROADMAP.md that one side changed is that side's (tools/watch/carry_lines.py):
 
 $(fold -s -w 74 "$STATE/land/carry$n.txt" | sed 's/^/  /' | head -40)
-
+$handsaid
 Agent: $NAME"
         echo "carried #$n $h: $(tail -1 "$STATE/land/carry$n.txt")"
       fi

@@ -37,6 +37,21 @@ and `margin: revert` on a `p` `0px`, where the sheet says `700`, `32px` and
 What Phase 817 changed is that `all` now reaches every property with it,
 where before it reached none.
 
+**Also open: what the element inherits.** `revert` of a property the
+user-agent sheet does not set is `unset`, so an inherited property takes its
+parent's value. Measured on 7 December 2026 by the landing session, `main` at
+`79f3e55`: in `<div style="color: rgb(200,0,0); font-size: 30px; font-style:
+italic; text-align: right; line-height: 50px; letter-spacing: 2px">` a
+`<span class=r>` is told `rgb(0, 0, 0)`, `16px`, `normal`, `start`, `normal`
+and `normal`, the initial values, and is painted in the parent's colour 59.5
+wide where the plain `span` beside it is 54.2. Of thirty pairs, each `all`
+case beside the element it should equal in such a parent, 5 are told as their
+pair, 6 are laid out as it and 3 painted as it. Whoever mends this row asks
+in a parent that sets what is inherited, and not only directly under `body`:
+#893 answered a property missing from the sheet with its initial value in
+both cascades, and the text that was painted `#c80000` at 30px came out
+`#000000` at 16px (sent back on 7 December, in #893).
+
 How it was seen:
 
 ```

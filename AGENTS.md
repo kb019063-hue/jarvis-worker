@@ -666,7 +666,9 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| **An absolutely positioned box with `width: auto` is as wide as its containing block** ([task](docs/tasks/873-an-absolutely-positioned-box-with-width-auto-does-not-shrink-to-fit.md)) | | | |
+| ~~**An absolutely positioned box with `width: auto` is as wide as its containing block**~~ **Done in Phase 887** ([phase](docs/phases/887-abspos-auto-width-shrinks-to-fit.md), [finding](docs/findings/887-solving-an-auto-width-after-laying-out-its-children.md)) ([task](docs/tasks/873-an-absolutely-positioned-box-with-width-auto-does-not-shrink-to-fit.md)) | | | |
+| | | | |
+| **An out-of-flow `display: inline` element is not blockified and loses its box around blocks** ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
 | | | | |
 | **A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`** ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
 | | | | |

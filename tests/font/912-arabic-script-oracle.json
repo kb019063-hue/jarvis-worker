@@ -5810,11 +5810,12 @@
   ],
   "fonts": {
     "base": {
-      "sha256": "0b68e959c89e9da81d14bb3a35f1384c48b73742d13f13ca9bbb6f802a6abb41",
+      "sha256": "3fa5f46118dbc9788a1d35e698eb4cbf373fc8983baca37d69525e5a7514249e",
       "cmap": {
         "41": 58,
         "3E2": 58,
         "42": 58,
+        "661": 58,
         "627": 58,
         "410": 58,
         "3B1": 58,
@@ -5825,11 +5826,12 @@
       "sentinel": 20.0
     },
     "whole": {
-      "sha256": "b7b8bcfa033c06e7e636274428dc8991ebf86975f94e821738ec200cf20081c1",
+      "sha256": "72a675767eae839c7a742f3b7ffb45bedb06484d51a74f86257c7c786c563460",
       "cmap": {
         "41": 59,
         "3E2": 59,
         "42": 59,
+        "661": 59,
         "627": 59,
         "410": 59,
         "3B1": 59,
@@ -5914,11 +5916,12 @@
       "sentinel": 40.0
     },
     "features": {
-      "sha256": "7e436b2aa9dfcef26c97a15bd1088b1db2ca169023d07f259d148a4595077b34",
+      "sha256": "3c2ba21fc6f87b03bb3601a5e47f3976f67aa78ef6f8b857305ff6b9410f61e8",
       "cmap": {
         "41": 59,
         "3E2": 59,
         "42": 59,
+        "661": 59,
         "627": 59,
         "410": 59,
         "3B1": 59,
@@ -14878,6 +14881,90 @@
         0,
         0,
         4
+      ]
+    },
+    {
+      "name": "digit-control",
+      "text": "A١X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100,
+      "black_area": 1200,
+      "cli_visual_clusters": [
+        0,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "arabic-digit-context",
+      "text": "ا١ا",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "feature_active": false,
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 160.0,
+      "ink_extent": 130,
+      "black_area": 1600,
+      "cli_visual_clusters": [
+        4,
+        2,
+        0
       ]
     }
   ]

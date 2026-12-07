@@ -690,7 +690,7 @@ was when the last watch ended.
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
-| **A function left open at the end of a declaration list is refused** ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
+| ~~**A function left open at the end of a declaration list is refused**~~ **Done in Phase 865** ([phase](docs/phases/865-a-function-left-open-at-the-end-is-closed.md), [finding](docs/findings/865-closed-at-the-end-is-not-closed-with-the-arguments.md)) ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
 | | | | |
 | **`!important` loses to a later normal declaration in one block** ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
 | | | | |
@@ -810,7 +810,7 @@ was when the last watch ended.
 | | | | |
 | **`-webkit-background-clip: text` is not read, where `background-clip: text` is** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) | | | |
 | | | | |
-| **An elliptical radial gradient sized by a corner ends at the sides: the default `radial-gradient(a, b)` is too small by √2** ([task](docs/tasks/868-a-radial-gradient-ellipse-sized-by-a-corner-ends-at-the-sides.md)) | | | |
+| ~~**An elliptical radial gradient sized by a corner ends at the sides: the default `radial-gradient(a, b)` is too small by √2**~~ **Done in Phase 872** ([phase](docs/phases/872-a-corner-sized-radial-ellipse-passes-through-its-corner.md), [finding](docs/findings/872-the-corner-sized-ellipse-took-the-sides-radii.md)) ([task](docs/tasks/868-a-radial-gradient-ellipse-sized-by-a-corner-ends-at-the-sides.md)) | | | |
 | | | | |
 | **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |

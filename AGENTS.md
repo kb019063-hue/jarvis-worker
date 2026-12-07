@@ -694,7 +694,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`!important` loses to a later normal declaration in one block**~~ **Done in Phase 879** ([phase](docs/phases/879-important-is-not-replaced-by-a-later-normal-declaration.md)) ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
 | | | | |
-| **An empty custom property is dropped** ([task](docs/tasks/847-an-empty-custom-property-is-dropped.md)) | | | |
+| ~~**An empty custom property is dropped**~~ **Done in Phase 888** ([phase](docs/phases/888-an-empty-custom-property-is-a-value.md), [finding](docs/findings/888-an-empty-value-is-not-no-value.md)) ([task](docs/tasks/847-an-empty-custom-property-is-dropped.md)) | | | |
 | | | | |
 | **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
 | | | | |

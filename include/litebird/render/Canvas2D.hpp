@@ -60,10 +60,29 @@ public:
     JsValue to_js_value(std::shared_ptr<CanvasGradient> self);
 };
 
+/// One halved level of a bitmap (Phase 885): texel (x, y) is the area
+/// average of the 2x2 block of the level above that overlaps it, an odd
+/// edge averaging what it has. Channels are averaged the way the box walk
+/// averages them — per channel, no premultiplication, the same
+/// no-browser-equivalence claim Phase 626 made.
+struct ImageMip {
+    int width{0};
+    int height{0};
+    std::vector<uint32_t> pixels;  // 0xAARRGGBB
+
+    /// The pixel at a clamped integer coordinate.
+    Color at(int px, int py) const {
+        const int x = std::clamp(px, 0, width - 1);
+        const int y = std::clamp(py, 0, height - 1);
+        return Color::from_argb(pixels[static_cast<size_t>(y) * static_cast<size_t>(width) + x]);
+    }
+};
+
 /// §4.12.5.1's `CanvasPattern`: a tile drawn from an image or a canvas, with
 /// a repetition rule. It is not a `CanvasGradient`, so `fillStyle` needs a
 /// second kind of paint; `sample_at` answers a device-space point's colour
 /// the same way so that the rasteriser need not know which it has.
+
 class CanvasPattern {
 public:
     /// "repeat" | "repeat-x" | "repeat-y" | "no-repeat". The empty string is
@@ -72,6 +91,13 @@ public:
     int width{0};
     int height{0};
     std::vector<uint32_t> pixels; // 0xAARRGGBB, the tile
+    /// The tile's halved levels, first half first, built on first need by a
+    /// footprint wider than the box walk's 64-pixel bound — the bound clamps
+    /// the walk's window, and a clamped window is a mean of part of the
+    /// footprint, which is what Phase 885's mip replaces. `m_mips_started`
+    /// separates "no levels yet" from "built, and the tile was one pixel".
+    mutable std::vector<ImageMip> m_mips;
+    mutable bool m_mips_started{false};
     /// Whether the source the tile came from was origin-clean; a pattern made
     /// from a tainted canvas taints what it paints.
     bool origin_clean{true};

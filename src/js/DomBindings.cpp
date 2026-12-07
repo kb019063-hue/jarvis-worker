@@ -2,6 +2,8 @@
 // a node, DOMException and the conversions everything else uses. See
 // DomBindings.hpp for the design.
 
+#include "litebird/css/CssParser.hpp"
+#include "litebird/css/StyleSheet.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/DomLive.hpp"
 #include "litebird/dom/ProcessingInstruction.hpp"
@@ -19,29 +21,15 @@ namespace dom {
 // Enough of media queries for the questions scripts ask at start-up: the
 // window is a 1024x768 screen in light mode with a mouse. One evaluator for
 // every reader (Phase 857): `window.matchMedia`, the `@media` rules of a
-// sheet, and the stylesheet's `media` list the cascade asks.
+// sheet, and the stylesheet's `media` list the cascade asks. The evaluator
+// is the parser's (Phase 870): `CssParser` already parsed `@media` queries
+// with `not`, `only`, the alternatives' any-of, an unknown type negatable
+// and an unknown feature not — the string heuristics this used to be read
+// `not` as nothing and took any type or feature it did not know as matching,
+// so `matchMedia("not all")` was true and `matchMedia("bogus")` with it.
 bool evaluate_media_query(const std::string& query) {
-    const std::string lowered = ascii_lower(strip_ascii_space(query));
-    if (lowered.empty() || lowered == "all" || lowered == "screen") return true;
-    if (lowered.find("print") != std::string::npos) return false;
-    auto feature = [&](const char* name, double& out) {
-        const auto at = lowered.find(name);
-        if (at == std::string::npos) return false;
-        const auto colon = lowered.find(':', at);
-        if (colon == std::string::npos) return false;
-        out = std::atof(lowered.c_str() + colon + 1);
-        return true;
-    };
-    double value = 0;
-    if (feature("min-width", value) && 1024 < value) return false;
-    if (feature("max-width", value) && 1024 > value) return false;
-    if (feature("min-height", value) && 768 < value) return false;
-    if (feature("max-height", value) && 768 > value) return false;
-    if (lowered.find("prefers-color-scheme: dark") != std::string::npos) return false;
-    if (lowered.find("prefers-reduced-motion: reduce") != std::string::npos) return false;
-    if (lowered.find("hover: none") != std::string::npos || lowered.find("pointer: coarse") != std::string::npos) return false;
-    if (lowered.find("orientation: portrait") != std::string::npos) return false;
-    return true;
+    const MediaQuery parsed = CssParser::parse_media_query_list(query);
+    return parsed.matches(1024.0f, 768.0f);
 }
 
 

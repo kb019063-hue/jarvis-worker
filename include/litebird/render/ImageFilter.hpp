@@ -12,6 +12,7 @@ namespace litebird {
 enum class FilterType {
     None,
     Blur,
+    Offset,
     Brightness,
     Contrast,
     Grayscale,
@@ -32,6 +33,8 @@ struct FilterFunction {
     float dx{0.0f};
     float dy{0.0f};
     float blur_radius{0.0f};
+    int offset_x{0};
+    int offset_y{0};
     /// True when the shadow's colour was spelled `currentcolor` in the value
     /// the page set. `color` then holds the resolved colour, but a caller that
     /// re-resolves against a new environment (a restored state, a moved node)
@@ -49,6 +52,7 @@ public:
     static void apply_filters(std::vector<Color>& pixels, int width, int height, const std::vector<FilterFunction>& filters);
 
     static void blur(std::vector<Color>& pixels, int width, int height, float radius);
+    static void offset(std::vector<Color>& pixels, int width, int height, int dx, int dy);
     /// Apply the same normalized Gaussian kernel to an alpha/coverage plane.
     static void blur_alpha(std::vector<uint8_t>& alpha, int width, int height, double sigma);
     static void brightness(std::vector<Color>& pixels, float amount);

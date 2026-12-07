@@ -83,7 +83,21 @@ def main(argv: list[str] | None = None) -> int:
         cases = cases[:args.limit]
     if args.mutation:
         return mutation(args, cases)
-    tally, _ = run(args, cases)
+    tally, raws = run(args, cases)
+    # A question whose answer is the same exception in all three implementations
+    # measures nothing unless the question is *about* that error: three
+    # implementations can agree that they cannot answer. Phase 881 found the corpus
+    # this lane shipped with two such questions, and this is the check that keeps
+    # the next one out.
+    vacuous = grading.vacuous(cases, raws["engine"], raws["jsdom"], raws["chromium"],
+                              exempt=("throw",))
+    if vacuous:
+        for line in vacuous[:12]:
+            print(f"FAIL {line}: throws in all three implementations, so it measures nothing")
+        print(f"FAIL: {len(vacuous)} question(s) throw everywhere; fix the corpus, "
+              f"not the ledger")
+        return 1
+
     ledger = grading.read_ledger(Path(args.ledger))
     if args.write:
         write_ledger(Path(args.ledger), tally.keys, grading.summarise(tally))

@@ -62,7 +62,7 @@ const std::unordered_set<std::string>& known_properties() {
         "bottom", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side",
         "caret-color", "clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill",
         "column-gap", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
-        "column-width", "columns", "contain", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
+        "column-width", "columns", "contain", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
         "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
         "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
         "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
@@ -4473,7 +4473,6 @@ bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewp
     return rule.cached_match == 1;
 }
 
-static std::string extract_container_query(const std::string& text);
 bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element);
 
 // What the cascade gives one element: the declarations that apply to it, the
@@ -5174,36 +5173,45 @@ litebird::CalcContext make_calc_context(Realm& realm, const Element& subject, do
     return ctx;
 }
 
-static std::string extract_container_query(const std::string& text) {
-    size_t first = text.find('(');
-    size_t last = text.rfind(')');
-    if (first != std::string::npos && last != std::string::npos && last > first) return text.substr(first, last - first + 1);
-    if (text.find("style(") != std::string::npos || text.find("style (") != std::string::npos) return "style";
-    return "";
-}
-
 bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element) {
-    std::string q = extract_container_query(rule.container_text);
-    if (q == "style") return false;
+    // The prelude is read by the same parser the cascade uses, so that the
+    // two readers of a container query cannot answer differently: a name
+    // filters the query containers, `not`, `and` and `or` are all read, and
+    // what cannot be evaluated never applies.
+    const ContainerPrelude prelude = parse_container_prelude(rule.container_text);
+    if (!prelude.valid) return false;
     const Node* top = tree_root_of(element);
     std::shared_ptr<Node> keep;
-    for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
-        Block block;
-        compute_block(realm, *at, block, top);
-        std::string ct;
-        if (declared_in(block, "container-type", ct) != Found::Yes) continue;
-        std::string lower = ascii_lower(ct);
-        if (lower != "inline-size" && lower != "size") continue;
-        std::string width;
-        double px = 0;
-        bool has_width = false;
-        if (declared_in(block, "width", width) == Found::Yes) {
-            if (length_px(realm, *at, ascii_lower(width), px)) has_width = true;
+    for (const auto& q : prelude.conditions) {
+        for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
+            Block block;
+            compute_block(realm, *at, block, top);
+            std::string ct;
+            if (declared_in(block, "container-type", ct) != Found::Yes) continue;
+            std::string lower = ascii_lower(ct);
+            if (lower != "inline-size" && lower != "size") continue;
+            if (!q.name.empty()) {
+                std::string names;
+                if (declared_in(block, "container-name", names) != Found::Yes) continue;
+                bool named_ok = false;
+                for (size_t i = 0; i < names.size();) {
+                    while (i < names.size() && (std::isspace(static_cast<unsigned char>(names[i])) || names[i] == ',')) ++i;
+                    const size_t start = i;
+                    while (i < names.size() && !std::isspace(static_cast<unsigned char>(names[i])) && names[i] != ',') ++i;
+                    if (i > start && std::string_view(names).substr(start, i - start) == q.name) {
+                        named_ok = true;
+                        break;
+                    }
+                }
+                if (!named_ok) continue;
+            }
+            // The nearest query container of that name decides this condition.
+            if (!q.has_condition) return true;
+            std::string width;
+            double px = 0;
+            if (declared_in(block, "width", width) != Found::Yes || !length_px(realm, *at, ascii_lower(width), px)) return false;
+            return container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True;
         }
-        if (q.empty()) return true;
-        float container_w = has_width ? static_cast<float>(px) : -1.0f;
-        if (container_w < 0) return false;
-        return media_query_matches(q, container_w, 0.0f);
     }
     return false;
 }

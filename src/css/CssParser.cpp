@@ -569,6 +569,514 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
     return false;
 }
 
+namespace {
+
+// ---- `@container` preludes (CSS Containment 3 §4.4) ----------------------
+//
+//     @container [ <container-name> ]? <container-condition> { … }
+//
+//     <container-condition> = not <query-in-parens>
+//                           | <query-in-parens> [ [ and <query-in-parens> ]* | [ or <query-in-parens> ]* ]
+//     <query-in-parens>     = ( <container-condition> ) | ( <size-feature> ) | <general-enclosed>
+//
+// Before this the prelude was cut from its first `(` to its last `)` and
+// handed to the media query parser, which dropped a `not` and a name in
+// front of it, and every part it did not know: a rule applied where the page
+// said it must not. Here the whole prelude is read, and what cannot be
+// evaluated is `Unknown`, which never applies.
+
+/// A cursor over one prelude or one parenthesised group.
+struct ContainerCursor {
+    std::string_view text;
+    size_t pos{0};
+
+    bool eof() const { return pos >= text.size(); }
+    void skip_spaces() {
+        while (!eof() && css_is_space(text[pos])) ++pos;
+    }
+    bool at(char c) const { return !eof() && text[pos] == c; }
+
+    /// Whether the keyword `word` is here, in any case, as a token of its
+    /// own. `not(` is a function token, not the keyword, so a space (or the
+    /// end of the text) must follow.
+    bool at_keyword(std::string_view word) const {
+        if (text.size() - pos < word.size()) return false;
+        for (size_t i = 0; i < word.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(text[pos + i])) != word[i]) return false;
+        }
+        const size_t after = pos + word.size();
+        return after >= text.size() || css_is_space(text[after]);
+    }
+
+    /// The identifier at the cursor, with its escapes decoded; false when
+    /// there is none. A container name is case-sensitive, so nothing is
+    /// folded here.
+    bool read_ident(std::string& out) {
+        skip_spaces();
+        out.clear();
+        const auto name_start = [](char c) {
+            const auto u = static_cast<unsigned char>(c);
+            return std::isalpha(u) != 0 || c == '_' || u >= 0x80;
+        };
+        const auto name_char = [](char c) {
+            const auto u = static_cast<unsigned char>(c);
+            return std::isalnum(u) != 0 || c == '_' || c == '-' || u >= 0x80;
+        };
+        if (eof()) return false;
+        if (at('\\')) {
+            if (!read_escape(out)) return false;
+        } else if (name_start(text[pos])) {
+            out += text[pos++];
+        } else if (text[pos] == '-' && pos + 1 < text.size()
+                   && (name_start(text[pos + 1]) || text[pos + 1] == '-' || text[pos + 1] == '\\')) {
+            out += text[pos++];
+        } else {
+            return false;
+        }
+        while (!eof()) {
+            if (at('\\')) {
+                if (!read_escape(out)) return false;
+            } else if (name_char(text[pos])) {
+                out += text[pos++];
+            } else {
+                break;
+            }
+        }
+        return true;
+    }
+
+    /// `\c`, or up to six hex digits and the one space that may end them.
+    bool read_escape(std::string& out) {
+        if (!at('\\')) return false;
+        ++pos;
+        if (eof()) return false;
+        const auto hex = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        if (hex(text[pos]) < 0) {
+            out += text[pos++];
+            return true;
+        }
+        unsigned code = 0;
+        int digits = 0;
+        while (!eof() && digits < 6 && hex(text[pos]) >= 0) {
+            code = code * 16 + static_cast<unsigned>(hex(text[pos]));
+            ++pos;
+            ++digits;
+        }
+        if (!eof() && css_is_space(text[pos])) ++pos;
+        // A stray escape can name a surrogate or a value past the end of
+        // Unicode; the replacement character is what CSS says it becomes.
+        if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
+        if (code < 0x80) {
+            out += static_cast<char>(code);
+        } else if (code < 0x800) {
+            out += static_cast<char>(0xC0 | (code >> 6));
+            out += static_cast<char>(0x80 | (code & 0x3F));
+        } else if (code < 0x10000) {
+            out += static_cast<char>(0xE0 | (code >> 12));
+            out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (code & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (code >> 18));
+            out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (code & 0x3F));
+        }
+        return true;
+    }
+
+    /// The text between the parentheses at the cursor, which is then passed.
+    bool read_parens(std::string_view& inner) {
+        if (!at('(')) return false;
+        const size_t open = pos;
+        int depth = 0;
+        char quote = '\0';
+        for (size_t i = pos; i < text.size(); ++i) {
+            const char c = text[i];
+            if (quote) {
+                if (c == '\\') ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\\') {
+                ++i;
+                continue;
+            }
+            if (c == '\'' || c == '"') {
+                quote = c;
+                continue;
+            }
+            if (c == '(') {
+                ++depth;
+            } else if (c == ')' && --depth == 0) {
+                inner = text.substr(open + 1, i - open - 1);
+                pos = i + 1;
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+/// A `<length>` as the value of a size feature: what `parse_media_length`
+/// reads, with a unit that must be a length's. A percentage, a viewport unit
+/// or a word is not one, and makes the feature unknown. `em` and `rem` are
+/// read as 16px, as they are in a media query.
+float parse_container_length(std::string_view raw) {
+    const std::string_view sv = css_trim_view(raw);
+    if (sv.empty()) return -1.0f;
+    const std::string s(sv);
+    std::size_t consumed = 0;
+    float number = 0.0f;
+    try {
+        number = std::stof(s, &consumed);
+    } catch (...) {
+        return -1.0f;
+    }
+    if (!std::isfinite(number) || number < 0.0f) return -1.0f;
+    const std::string unit = ascii_lower(css_trim_view(std::string_view(s).substr(consumed)));
+    if (unit.empty() || unit == "px") return number;
+    if (unit == "em" || unit == "rem") return number * 16.0f;
+    if (unit == "pt") return number * (96.0f / 72.0f);
+    if (unit == "pc") return number * 16.0f;
+    if (unit == "in") return number * 96.0f;
+    if (unit == "cm") return number * (96.0f / 2.54f);
+    if (unit == "mm") return number * (96.0f / 25.4f);
+    if (unit == "q") return number * (96.0f / 101.6f);
+    return -1.0f;
+}
+
+void set_container_bound(MediaQuery& feature, bool block_axis, bool is_min, bool exclusive, float px) {
+    if (block_axis) {
+        if (is_min) {
+            feature.min_height = px;
+            feature.min_height_exclusive = exclusive;
+        } else {
+            feature.max_height = px;
+            feature.max_height_exclusive = exclusive;
+        }
+    } else if (is_min) {
+        feature.min_width = px;
+        feature.min_width_exclusive = exclusive;
+    } else {
+        feature.max_width = px;
+        feature.max_width_exclusive = exclusive;
+    }
+}
+
+/// Whether `inner` is a `<container-condition>` rather than a size feature:
+/// it opens with `not` or `(`, or joins two operands with `and` or `or`.
+bool container_inner_is_condition(std::string_view inner) {
+    const std::string_view text = css_trim_view(inner);
+    if (text.empty()) return false;
+    if (text.front() == '(') return true;
+    if (text.size() > 3 && ascii_lower(text.substr(0, 3)) == "not" && css_is_space(text[3])) return true;
+    int depth = 0;
+    char quote = '\0';
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\') ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\\') {
+            ++i;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+            continue;
+        }
+        if (c == '(') {
+            ++depth;
+            continue;
+        }
+        if (c == ')') {
+            if (depth > 0) --depth;
+            continue;
+        }
+        if (depth != 0 || !(c == 'a' || c == 'A' || c == 'o' || c == 'O')) continue;
+        size_t j = i;
+        std::string word;
+        while (j < text.size() && std::isalpha(static_cast<unsigned char>(text[j])) != 0) {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(text[j])));
+            ++j;
+        }
+        const bool before = i == 0 || css_is_space(text[i - 1]) || text[i - 1] == ')';
+        const bool after = j >= text.size() || css_is_space(text[j]);
+        if ((word == "and" || word == "or") && before && after) return true;
+        i = j - 1;
+    }
+    return false;
+}
+
+/// The plain form, `<mf-name> : <mf-value>`. False when `text` is not one.
+bool container_plain_feature(std::string_view text, ContainerCondition& out) {
+    size_t colon = std::string_view::npos;
+    int depth = 0;
+    char quote = '\0';
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\') ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\\') {
+            ++i;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+            continue;
+        }
+        if (c == '(') ++depth;
+        else if (c == ')') {
+            if (depth > 0) --depth;
+        } else if (depth == 0 && c == ':' && colon == std::string_view::npos) {
+            colon = i;
+        }
+    }
+    if (colon == std::string_view::npos) return false;
+    const std::string name = ascii_lower(css_trim_view(text.substr(0, colon)));
+    const std::string_view value = css_trim_view(text.substr(colon + 1));
+    if (name.empty() || name.find_first_of(" \t\r\n(") != std::string::npos) return false;
+    bool block = false;
+    int bound = -1; // 0 min, 1 max, 2 both
+    if (name == "min-width" || name == "min-inline-size") bound = 0;
+    else if (name == "max-width" || name == "max-inline-size") bound = 1;
+    else if (name == "width" || name == "inline-size") bound = 2;
+    else if (name == "min-height" || name == "min-block-size") { bound = 0; block = true; }
+    else if (name == "max-height" || name == "max-block-size") { bound = 1; block = true; }
+    else if (name == "height" || name == "block-size") { bound = 2; block = true; }
+    out = ContainerCondition{};
+    if (bound < 0) return true; // `aspect-ratio` and `orientation` ask for both sizes; any other name is a feature this engine does not have
+    const float px = parse_container_length(value);
+    if (px < 0.0f) return true; // a value that is not a length
+    out.kind = ContainerCondition::Kind::Feature;
+    out.block_axis = block;
+    if (bound == 0 || bound == 2) set_container_bound(out.feature, block, true, false, px);
+    if (bound == 1 || bound == 2) set_container_bound(out.feature, block, false, false, px);
+    return true;
+}
+
+/// The range form, `<mf-range>`: `name op value`, `value op name` or
+/// `value op name op value`, `op` being `<`, `<=`, `>`, `>=` or `=`; and the
+/// boolean form, `(name)`, which is true when the size is not zero. False
+/// when `text` is neither.
+bool container_range_feature(std::string_view text, ContainerCondition& out) {
+    std::vector<std::string> tokens;
+    for (size_t i = 0; i < text.size();) {
+        while (i < text.size() && css_is_space(text[i])) ++i;
+        if (i >= text.size()) break;
+        if (text[i] == '<' || text[i] == '>' || text[i] == '=') {
+            std::string op(1, text[i++]);
+            if (i < text.size() && text[i] == '=') op += text[i++];
+            tokens.push_back(std::move(op));
+        } else {
+            const size_t start = i;
+            while (i < text.size() && !css_is_space(text[i]) && text[i] != '<' && text[i] != '>' && text[i] != '=') ++i;
+            tokens.push_back(std::string(text.substr(start, i - start)));
+        }
+    }
+    // 0 the inline size, 1 the block size, -1 not a feature of a range.
+    const auto axis_of = [](const std::string& name) -> int {
+        const std::string lower = ascii_lower(name);
+        if (lower == "width" || lower == "inline-size") return 0;
+        if (lower == "height" || lower == "block-size") return 1;
+        return -1;
+    };
+    const auto is_op = [](const std::string& op) {
+        return op == "<" || op == "<=" || op == ">" || op == ">=" || op == "=";
+    };
+    const auto inverted = [](const std::string& op) -> std::string {
+        if (op == "<=") return ">=";
+        if (op == "<") return ">";
+        if (op == ">=") return "<=";
+        if (op == ">") return "<";
+        return op;
+    };
+    const auto apply = [](MediaQuery& feature, bool block, const std::string& op, const std::string& value) -> bool {
+        const float px = parse_container_length(value);
+        if (px < 0.0f) return false;
+        if (op == "=") {
+            set_container_bound(feature, block, true, false, px);
+            set_container_bound(feature, block, false, false, px);
+        } else {
+            set_container_bound(feature, block, op == ">=" || op == ">", op == ">" || op == "<", px);
+        }
+        return true;
+    };
+    out = ContainerCondition{};
+    if (tokens.size() == 1) {
+        const int axis = axis_of(tokens[0]);
+        if (axis < 0) return true;
+        out.kind = ContainerCondition::Kind::Feature;
+        out.block_axis = axis == 1;
+        set_container_bound(out.feature, out.block_axis, true, true, 0.0f);
+        return true;
+    }
+    if (tokens.size() == 3) {
+        int axis = axis_of(tokens[0]);
+        std::string op = tokens[1];
+        std::string value = tokens[2];
+        if (axis < 0) {
+            axis = axis_of(tokens[2]);
+            op = inverted(op);
+            value = tokens[0];
+        }
+        if (axis < 0) return true; // a feature this engine does not have
+        if (!is_op(op)) return false;
+        out.kind = ContainerCondition::Kind::Feature;
+        out.block_axis = axis == 1;
+        if (!apply(out.feature, out.block_axis, op, value)) out = ContainerCondition{};
+        return true;
+    }
+    if (tokens.size() == 5) {
+        const int axis = axis_of(tokens[2]);
+        if (axis < 0) return true;
+        if (!is_op(tokens[1]) || !is_op(tokens[3])) return false;
+        out.kind = ContainerCondition::Kind::Feature;
+        out.block_axis = axis == 1;
+        if (!apply(out.feature, out.block_axis, inverted(tokens[1]), tokens[0])
+            || !apply(out.feature, out.block_axis, tokens[3], tokens[4])) {
+            out = ContainerCondition{};
+        }
+        return true;
+    }
+    return false;
+}
+
+bool parse_container_condition(ContainerCursor& cur, ContainerCondition& out);
+
+/// `<query-in-parens>`. False when the text here is not one at all, which
+/// makes the whole prelude invalid.
+bool parse_container_query_in_parens(ContainerCursor& cur, ContainerCondition& out) {
+    cur.skip_spaces();
+    if (cur.eof()) return false;
+    if (cur.at('(')) {
+        std::string_view inner;
+        if (!cur.read_parens(inner)) return false;
+        if (container_inner_is_condition(inner)) {
+            ContainerCursor sub{inner, 0};
+            if (!parse_container_condition(sub, out)) return false;
+            sub.skip_spaces();
+            return sub.eof();
+        }
+        const std::string_view text = css_trim_view(inner);
+        if (text.empty()) return false; // `()` is not a feature
+        if (container_plain_feature(text, out)) return true;
+        return container_range_feature(text, out);
+    }
+    // A function token: `style(…)`, `scroll-state(…)` or any other. That is
+    // `<general-enclosed>`, which is unknown here.
+    const size_t save = cur.pos;
+    std::string name;
+    if (cur.read_ident(name) && cur.at('(')) {
+        std::string_view inner;
+        if (!cur.read_parens(inner)) return false;
+        out = ContainerCondition{};
+        return true;
+    }
+    cur.pos = save;
+    return false;
+}
+
+/// `<container-condition>`. False when it does not parse: `and` and `or`
+/// cannot be mixed at one level, and each needs an operand after it.
+bool parse_container_condition(ContainerCursor& cur, ContainerCondition& out) {
+    cur.skip_spaces();
+    if (cur.eof()) return false;
+    out = ContainerCondition{};
+    if (cur.at_keyword("not")) {
+        cur.pos += 3;
+        ContainerCondition operand;
+        if (!parse_container_query_in_parens(cur, operand)) return false;
+        out.kind = ContainerCondition::Kind::Not;
+        out.children.push_back(std::move(operand));
+    } else {
+        ContainerCondition first;
+        if (!parse_container_query_in_parens(cur, first)) return false;
+        cur.skip_spaces();
+        if (cur.eof()) {
+            out = std::move(first);
+            return true;
+        }
+        int op = 0; // 1 and, 2 or
+        std::vector<ContainerCondition> operands;
+        operands.push_back(std::move(first));
+        while (!cur.eof()) {
+            const int here = cur.at_keyword("and") ? 1 : cur.at_keyword("or") ? 2 : 0;
+            if (here == 0 || (op != 0 && op != here)) return false;
+            op = here;
+            cur.pos += 3;
+            ContainerCondition operand;
+            if (!parse_container_query_in_parens(cur, operand)) return false;
+            operands.push_back(std::move(operand));
+            cur.skip_spaces();
+        }
+        out.kind = op == 1 ? ContainerCondition::Kind::And : ContainerCondition::Kind::Or;
+        out.children = std::move(operands);
+    }
+    cur.skip_spaces();
+    return cur.eof();
+}
+
+/// `[ <container-name> ]? <container-condition>`.
+bool parse_container_query(std::string_view part, ContainerQuery& out) {
+    ContainerCursor cur{part, 0};
+    cur.skip_spaces();
+    if (cur.eof()) return false;
+    const size_t save = cur.pos;
+    std::string word;
+    const bool has_word = cur.read_ident(word);
+    // A name is an identifier that is not one of the four keywords the
+    // grammar excludes, and not a function: `side(` is a function token.
+    if (has_word && !cur.at('(')) {
+        const std::string lower = ascii_lower(word);
+        if (lower != "not" && lower != "and" && lower != "or" && lower != "none") {
+            out.name = word;
+            cur.skip_spaces();
+            if (cur.eof()) return true; // a bare name: any container of that name
+        } else {
+            cur.pos = save;
+        }
+    } else {
+        cur.pos = save;
+    }
+    out.has_condition = true;
+    return parse_container_condition(cur, out.condition);
+}
+
+} // namespace
+
+ContainerPrelude parse_container_prelude(std::string_view prelude) {
+    ContainerPrelude out;
+    const std::string cleaned = strip_css_comments(prelude);
+    if (css_trim_view(cleaned).empty()) {
+        // `@container { … }`: no name and no condition, which this engine has
+        // always read as any query container.
+        out.conditions.push_back(ContainerQuery{});
+        return out;
+    }
+    // A list of conditions, any of which makes the at-rule apply.
+    for (const std::string_view part : split_top_level(cleaned, ',')) {
+        ContainerQuery query;
+        if (!parse_container_query(part, query)) {
+            out.conditions.clear();
+            out.valid = false;
+            return out;
+        }
+        out.conditions.push_back(std::move(query));
+    }
+    return out;
+}
+
 StyleSheet CssParser::parse_stylesheet() {
     StyleSheet sheet;
     parse_stylesheet_blocks(sheet);
@@ -591,7 +1099,7 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
     frames.push_back({"", true, false, false, 0, "", 0, ""});
     std::vector<MediaQuery> active_media;
     std::vector<std::string> active_media_keys;
-    std::vector<MediaQuery> active_container;
+    std::vector<ContainerPrelude> active_container;
     std::vector<std::string> active_container_keys;
 
     auto pop_frame = [&]() {
@@ -674,26 +1182,19 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                     const size_t before_len = active_container.size();
                     std::string key(css_trim_view(container_prelude));
                     bool already = std::find(active_container_keys.begin(), active_container_keys.end(), key) != active_container_keys.end();
-                    if (!already && active_container.size() < 64) {
-                        std::string query_str;
-                        size_t first_open = key.find('(');
-                        size_t last_close = key.rfind(')');
-                        if (first_open != std::string::npos && last_close != std::string::npos && last_close > first_open) {
-                            query_str = key.substr(first_open, last_close - first_open + 1);
-                        } else if (key.find("style") == std::string::npos) {
-                            query_str = "";
-                        }
-                        MediaQuery cq;
-                        if (!query_str.empty()) {
-                            cq = parse_media_query(query_str);
-                        }
-                        if (key.find("style(") != std::string::npos) {
-                            cq.always_false = true;
-                        }
-                        active_container.push_back(cq);
+                    // The prelude is read whole: a name, `not`, `and`, `or`
+                    // and the features the engine cannot evaluate. One that
+                    // does not parse makes the at-rule invalid, and an
+                    // invalid at-rule is dropped -- its rules are not in the
+                    // sheet at all. So is one nested deeper than 64, which
+                    // used to be emitted with no condition at all.
+                    ContainerPrelude prelude = parse_container_prelude(container_prelude);
+                    const bool ok = emit_rules && prelude.valid && (already || active_container.size() < 64);
+                    if (ok && !already) {
+                        active_container.push_back(std::move(prelude));
                         active_container_keys.push_back(key);
                     }
-                    frames.push_back({current_layer, emit_rules, false, true, active_media.size(), "", before_len, already ? "" : std::move(key)});
+                    frames.push_back({current_layer, ok, false, true, active_media.size(), "", before_len, already ? "" : std::move(key)});
                 } else if (peek() == ';') {
                     advance();
                 }

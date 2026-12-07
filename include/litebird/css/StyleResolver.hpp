@@ -1069,9 +1069,15 @@ private:
     float parse_length(std::string_view val, float default_val = 0.0f) const;
     bool parse_grid_auto_rows(std::string_view val, std::vector<ComputedStyle::GridAutoRowDef>& out) const;
     EdgeSizes parse_box_edges(std::string_view val, EdgeSizes* percent_out = nullptr) const;
-    bool container_queries_match(const std::shared_ptr<Element>& element, const std::vector<MediaQuery>& queries) const;
-    float query_container_inline_size(const std::shared_ptr<Element>& element) const;
+    bool container_queries_match(const std::shared_ptr<Element>& element, const std::vector<ContainerPrelude>& queries) const;
+    /// The inline size of the query container of `element` for a query that
+    /// names `name` (empty: any container): the nearest ancestor container of
+    /// that name, or -1 when there is none or its width is not definite.
+    float query_container_inline_size(const std::shared_ptr<Element>& element, const std::string& name = {}) const;
     ContainerType fast_container_type(const Element& el) const;
+    /// The `container-name` of `element`, read as `fast_container_type` reads
+    /// its type: its own declarations first, then the author sheets.
+    std::vector<std::string> fast_container_names(const Element& el) const;
     float fast_width_px(const Element& el) const;
     bool get_inline_property(const Element& el, const std::string& prop, std::string& out) const;
 
@@ -1108,6 +1114,7 @@ private:
     };
     mutable std::unordered_map<const Element*, std::size_t> m_depth_cache;
     mutable std::unordered_map<const Element*, float> m_container_inline_cache;
+    mutable std::unordered_map<const Element*, std::unordered_map<std::string, float>> m_named_container_inline_cache;
     mutable std::unordered_map<const Selector*, std::unordered_map<const Element*, DescPrefixEntry>> m_desc_prefix_cache;
 
     int layer_rank(const std::string& layer_name) const;

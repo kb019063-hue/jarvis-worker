@@ -207,6 +207,98 @@ struct MediaQuery {
     }
 };
 
+/// What a container condition answers for one element. `Unknown` is the third
+/// answer the standard gives (CSS Containment 3 §5.1: a size feature the
+/// query container does not support is unknown): `not unknown` is unknown, an
+/// `and` with an unknown operand is unknown unless one is false, an `or` with
+/// one is unknown unless one is true, and a condition that is not true does
+/// not apply.
+enum class ContainerResult { False, True, Unknown };
+
+/// One `<container-condition>`: `not`, `and` and `or` over size features
+/// (CSS Containment 3 §4.4), read whole. A leaf is one size feature, kept as
+/// the `min_width`/`max_width` bounds `MediaQuery` already reads; `block_axis`
+/// says that it asks for the query container's block size, which no reader
+/// here knows yet. `Unknown` is a feature this engine cannot evaluate
+/// (`style()`, `aspect-ratio`, a name it does not know).
+struct ContainerCondition {
+    enum class Kind { Feature, Not, And, Or, Unknown };
+    Kind kind{Kind::Unknown};
+    bool block_axis{false};
+    MediaQuery feature;
+    std::vector<ContainerCondition> children;
+};
+
+/// `[ <container-name> ]? <container-condition>`. The name filters the query
+/// containers to those of that name; a condition-less query is not valid CSS,
+/// and is read here as one that any container of the name satisfies, which is
+/// what this engine answered before it could read a condition.
+struct ContainerQuery {
+    std::string name;
+    bool has_condition{false};
+    ContainerCondition condition;
+};
+
+/// One `@container` at-rule's prelude: its conditions, any one of which makes
+/// the at-rule apply. `valid` is false when the prelude does not parse; such
+/// an at-rule is dropped, and none of its rules is in the sheet.
+struct ContainerPrelude {
+    std::vector<ContainerQuery> conditions;
+    bool valid{true};
+};
+
+inline ContainerResult container_not(ContainerResult r) {
+    if (r == ContainerResult::True) return ContainerResult::False;
+    if (r == ContainerResult::False) return ContainerResult::True;
+    return ContainerResult::Unknown;
+}
+
+inline ContainerResult container_and(ContainerResult a, ContainerResult b) {
+    if (a == ContainerResult::False || b == ContainerResult::False) return ContainerResult::False;
+    if (a == ContainerResult::True && b == ContainerResult::True) return ContainerResult::True;
+    return ContainerResult::Unknown;
+}
+
+inline ContainerResult container_or(ContainerResult a, ContainerResult b) {
+    if (a == ContainerResult::True || b == ContainerResult::True) return ContainerResult::True;
+    if (a == ContainerResult::False && b == ContainerResult::False) return ContainerResult::False;
+    return ContainerResult::Unknown;
+}
+
+/// What `condition` answers for a query container whose inline size is
+/// `inline_size`. `block_known` is false until a reader has the container's
+/// block size: a feature of that axis is then unknown, not false.
+inline ContainerResult container_condition_result(const ContainerCondition& condition, float inline_size,
+                                                  bool block_known = false, float block_size = 0.0f) {
+    switch (condition.kind) {
+    case ContainerCondition::Kind::Feature:
+        if (condition.block_axis) {
+            if (!block_known) return ContainerResult::Unknown;
+            return condition.feature.matches_single(0.0f, block_size) ? ContainerResult::True : ContainerResult::False;
+        }
+        return condition.feature.matches_single(inline_size, 0.0f) ? ContainerResult::True : ContainerResult::False;
+    case ContainerCondition::Kind::Not:
+        return container_not(container_condition_result(condition.children.front(), inline_size, block_known, block_size));
+    case ContainerCondition::Kind::And: {
+        ContainerResult all = ContainerResult::True;
+        for (const auto& child : condition.children) {
+            all = container_and(all, container_condition_result(child, inline_size, block_known, block_size));
+        }
+        return all;
+    }
+    case ContainerCondition::Kind::Or: {
+        ContainerResult any = ContainerResult::False;
+        for (const auto& child : condition.children) {
+            any = container_or(any, container_condition_result(child, inline_size, block_known, block_size));
+        }
+        return any;
+    }
+    case ContainerCondition::Kind::Unknown:
+        break;
+    }
+    return ContainerResult::Unknown;
+}
+
 struct Keyframe {
     float offset{0.0f}; // 0.0 to 1.0
     std::vector<Declaration> declarations;
@@ -221,7 +313,9 @@ struct Rule {
     std::vector<Selector> selectors;
     std::vector<Declaration> declarations;
     std::vector<MediaQuery> media_queries;
-    std::vector<MediaQuery> container_queries;
+    /// The `@container` at-rules this rule is inside, outermost first; each
+    /// must apply.
+    std::vector<ContainerPrelude> container_queries;
     std::string layer_name;
 };
 

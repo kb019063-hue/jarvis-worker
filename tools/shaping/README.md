@@ -983,3 +983,12 @@ python3 tests/font/912-measure-arabic-script-cost.py --before build/912-cli-befo
 CLI **180/213 → 213/213**, native **7752 checks** pass on `5c838436d` with
 fixture head `b089c33b3`. Sanitizer, broad gates, prior CLI controls and costs
 are pending. No general joining/bidi/matching, discovery or loading claim.
+
+Phase 912 bidi provenance: the committed, SHA256-pinned Unicode17
+`912-DerivedBidiClass-17.0.0.txt` supplies explicit classes and normative
+`@missing` defaults; unicodedata2 17.0.0 must independently agree on assigned
+fixture scalars. Source revision:
+`unicode-org/unicodetools@48afe632bf194a20bcd27c3488b49dc23274b684`,
+`unicodetools/data/ucd/17.0.0/extracted/DerivedBidiClass.txt`. Original header
+and Unicode License V3 are retained (`912-Unicode-LICENSE.txt`). Thus the
+AL default is checked from upstream data, not assumed from engine behavior.

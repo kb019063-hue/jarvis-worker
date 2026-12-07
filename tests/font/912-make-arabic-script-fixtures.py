@@ -30,10 +30,10 @@ def visual_indices(text, negatives):
     bidi_algorithm.get_embedding_levels(text,storage)
     representatives=[]
     for i,row in enumerate(storage['chars']):
-        cp=ord(row['ch']);kind=ucd.bidirectional(row['ch'])
-        if not kind:
-            assert cp in negatives and 0x10ec0<=cp<=0x10eff
-            kind='AL'
+        cp=ord(row['ch']);kind=reference_bidi(cp)
+        assigned=ucd.bidirectional(row['ch'])
+        if assigned:assert assigned==kind
+        else:assert cp in negatives and kind=='AL' and 0x10ec0<=cp<=0x10eff
         assert kind in ('AL','NSM','L','ON','R','AN') and not ucd.mirrored(row['ch'])
         row['source_index']=i;row['type']=row['orig']=kind
         representatives.append(chr({'AL':0x627,'NSM':0x301,'L':0x41,'ON':0x2600,'R':0x5d0,'AN':0x660}[kind]+i))
@@ -49,6 +49,32 @@ def visual_indices(text, negatives):
 
 HERE=Path(__file__).resolve().parent
 source=HERE.parent/'wpt/fonts/Ahem.ttf'
+# Pinned independent Unicode17 UCD source, including normative @missing data.
+# https://github.com/unicode-org/unicodetools/blob/48afe632bf194a20bcd27c3488b49dc23274b684/unicodetools/data/ucd/17.0.0/extracted/DerivedBidiClass.txt
+bidi_data=(HERE/'912-DerivedBidiClass-17.0.0.txt').read_bytes()
+bidi_sha256=hashlib.sha256(bidi_data).hexdigest()
+assert bidi_sha256=='4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4'
+bidi_explicit=[];bidi_defaults=[]
+for line in bidi_data.decode().splitlines():
+    if line.startswith('# @missing:'):
+        value=line.removeprefix('# @missing:').strip()
+        destination=bidi_defaults
+    else:
+        value=line.split('#')[0].strip()
+        if not value:continue
+        destination=bidi_explicit
+    span,kind=map(str.strip,value.split(';'))
+    bounds=span.split('..');lo=int(bounds[0],16);hi=int(bounds[-1],16)
+    destination.append((lo,hi,{'Left_To_Right':'L','Right_To_Left':'R','Arabic_Letter':'AL','European_Terminator':'ET'}.get(kind,kind)))
+def reference_bidi(cp):
+    result=None
+    for lo,hi,kind in bidi_defaults:
+        if lo<=cp<=hi:result=kind
+    for lo,hi,kind in bidi_explicit:
+        if lo<=cp<=hi:return kind
+    assert result is not None
+    return result
+
 # Exhaust the Unicode17 Script property, not an engine table or block-name list.
 node=subprocess.run(['node','-e',r'''const rows=[];for(let c=0;c<=0x10ffff;c++){const s=String.fromCodePoint(c);if(/\p{Script=Arabic}/u.test(s))rows.push({cp:c,mark:/\p{Mark}/u.test(s)});}console.log(JSON.stringify({node:process.version,unicode:process.versions.unicode,rows}));'''],text=True,capture_output=True,check=True)
 properties=json.loads(node.stdout);assert properties['unicode']=='17.0'
@@ -75,7 +101,7 @@ assert json.loads(node_negative.stdout)==negative
 base_cps={0x3b1,0x3e2,0x627,0x661,0x41,0x42,0x51,0x58,0x410}
 extra_marks={0x1d242,0x301,0x20dd,0x34f,0x200c,0x200d,0xfe0f,0xe0100,0x1f3fb}
 manifest={'fonttools':version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),'node':properties['node'],'unicode':properties['unicode'],
-          'unicodedata2':ucd.unidata_version,'bidi_crosscheck':'source-index class-equivalent Rust representatives; no brackets/format/mirroring','python_bidi':package_version('python-bidi'),'cli_base_direction':'L','source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'all_arabic':all_arabic,'extensions':extensions,'extension_ranges':ranges,'non_arabic_core':negative,'fonts':{},'cases':[]}
+          'derived_bidi_class_sha256':bidi_sha256,'unicodedata2':ucd.unidata_version,'bidi_crosscheck':'source-index class-equivalent Rust representatives; no brackets/format/mirroring','python_bidi':package_version('python-bidi'),'cli_base_direction':'L','source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'all_arabic':all_arabic,'extensions':extensions,'extension_ranges':ranges,'non_arabic_core':negative,'fonts':{},'cases':[]}
 for label in ['base','whole','features']:
     f=TTFont(source,recalcTimestamp=False);old=f.getBestCmap();x,y,z,space=[old[ord(c)] for c in 'XYZ '];upem=f['head'].unitsPerEm
     for name,(_,bearing) in list(f['hmtx'].metrics.items()):f['hmtx'].metrics[name]=(upem,bearing)

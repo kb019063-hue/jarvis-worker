@@ -4,6 +4,7 @@
   "harfbuzz": "12.1.0",
   "node": "v22.22.3",
   "unicode": "17.0",
+  "derived_bidi_class_sha256": "4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4",
   "unicodedata2": "17.0.0",
   "bidi_crosscheck": "source-index class-equivalent Rust representatives; no brackets/format/mirroring",
   "python_bidi": "0.6.7",

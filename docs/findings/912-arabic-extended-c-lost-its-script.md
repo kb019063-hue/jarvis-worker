@@ -26,3 +26,12 @@ commands, dependencies, oracle limits and status.
 **Still open:** exact Arabic script identity beyond this block, general
 ScriptExtensions, joining/reordering, larger cluster matching and bidi/browser
 parity. No matching, loader, discovery, API, cache or ownership change.
+
+Phase 912 bidi provenance: the committed, SHA256-pinned Unicode17
+`912-DerivedBidiClass-17.0.0.txt` supplies explicit classes and normative
+`@missing` defaults; unicodedata2 17.0.0 must independently agree on assigned
+fixture scalars. Source revision:
+`unicode-org/unicodetools@48afe632bf194a20bcd27c3488b49dc23274b684`,
+`unicodetools/data/ucd/17.0.0/extracted/DerivedBidiClass.txt`. Original header
+and Unicode License V3 are retained (`912-Unicode-LICENSE.txt`). Thus the
+AL default is checked from upstream data, not assumed from engine behavior.

@@ -797,6 +797,7 @@ make -j2 asan-suite SUITE=tests/suites/871-syriac-script-itemization.cpp
 python3 tests/font/871-measure-syriac-script-cost.py --before build/871-cli-before --reps 31
 ```
 
-Generator passes; baseline/red/green, sanitizer, broad gates and costs are
-pending. General ScriptExtensions, Syriac joining/shaping, bidi/browser
+Generator regenerates byte-identically. On `e757884b`, CLI **142/162 →
+162/162** and **5916 native checks** pass. Sanitizer, broad gates and costs
+are pending. General ScriptExtensions, Syriac joining/shaping, bidi/browser
 parity, matching and discovery remain open. No speedup claim.

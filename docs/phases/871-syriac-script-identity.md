@@ -53,7 +53,17 @@ python3 tests/font/871-measure-syriac-script-cost.py --before build/871-cli-befo
 
 ## Verification status
 
-The independent generator passes: **88** Unicode 17 characters and **162**
-explicit expected contracts. Baseline native/CLI, repaired checks, sanitizer,
-full gates, earlier controls and isolated costs are pending. The pull request
-remains draft/WIP. No performance or memory-saving claim.
+Measured on production `e757884b`, against pristine main `966c74d9`:
+
+- Baseline native suite fails check **4799**, `feature-860` (U+0860).
+- Baseline real CLI **142/162**. Exactly **20** failures: all **11** supplement
+  letters, plus all three holes in Latin/Syriac→Latin/Latin→Syriac contexts.
+  All **77** old Syriac positives, **56** mark matches, three same-Syriac
+  hole contexts and six controls already pass.
+- Corrected native **5916 checks**, corrected real CLI **162/162** pass.
+- Font and manifest regeneration is byte-identical (SHA256 checked).
+- Production changes only the Syriac predicate and its scoped comment.
+
+Canonical own-suite sanitizer, full gates, earlier controls and isolated costs
+are pending. The pull request remains draft/WIP. No performance or
+memory-saving claim.

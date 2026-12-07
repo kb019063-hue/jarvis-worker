@@ -37,6 +37,7 @@ def main():
         ('inherited','font-family:features','A\u0301XA\u0301X',False),
         ('syriac-inherited','font-family:features','\u0710\u0301X\u0710\u0301X',False),
         ('named-mark','font-family:base,whole','\u0710\u0301X\u0710\u0301X',False),
+        ('supplement','font-family:features','\u0710\u0860X\u0710\u086aX',True),
         ('unassigned-latin','font-family:features','A\u070eXA\u074cX',True),
         ('unassigned-syriac','font-family:features','\u0710\u070e\u0710\u0710\u070e\u0710',False),
         ('mixed','font-family:features','\u0710\u070eXA\u074c\u0710',True),

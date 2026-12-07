@@ -18,7 +18,12 @@ oracle. A Syriac-only `ccmp` makes a wrongly selected plan visible; distinct
 physical-font sentinels witness named and installed base/mark fallback.
 
 Change only the Syriac classifier predicate to four exact Unicode 17 ranges.
-Baseline red/green and full verification are pending; work remains draft/WIP.
+On production `e757884b` versus pristine main `966c74d9`, native baseline
+fails check **4799** at U+0860; CLI **142/162 → 162/162**, exactly **20**
+failures repaired (11 supplement letters, nine Latin/mixed hole contexts).
+All **77** old positives, **56** mark matches and controls are preserved.
+Corrected native **5916 checks** pass. Further verification is pending;
+work remains draft/WIP.
 See [Phase 871](../phases/871-syriac-script-identity.md) for commands,
 dependencies, contracts and current status.
 

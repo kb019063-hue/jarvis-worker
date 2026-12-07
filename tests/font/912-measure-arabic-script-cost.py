@@ -38,12 +38,14 @@ def main():
         ('arabic-inherited','font-family:features','\u0627\u0301X\u0627\u0301X',False),
         ('named-mark','font-family:base,whole','\u0627\u0301X\u0627\u0301X',False),
         ('supplement','font-family:features','\u0627\U00010ec2X\u0627\U00010ed8X',True),
-        ('unassigned-latin','font-family:features','A\U00010ec0XA\U00010ef9X',True),
+        ('unassigned-latin','font-family:features','A\U00010ec0XA\U00010ef9X',False),
         ('unassigned-arabic','font-family:features','\u0627\U00010ec0\u0627\u0627\U00010ec0\u0627',False),
-        ('mixed','font-family:features','\u0627\U00010ec0XA\U00010ef9\u0627',True),
+        ('mixed','font-family:features','\u0627\U00010ec0XA\U00010ef9\u0627',False),
+        ('extended-mark','font-family:base,whole','\u0627\U00010efaX\u0627\U00010effX',True),
+        ('extended-installed','font-family:base','\u0627\U00010efaX\u0627\U00010effX',True),
         ('installed','font-family:base','\u0627\u0301X\u0627\u0301X',False),
     ]:
-        paths=[str(ROOT/'tests/font/912-whole.ttf')] if label=='installed' else []
+        paths=[str(ROOT/'tests/font/912-whole.ttf')] if label in ('installed','extended-installed') else []
         html=directory/(label+'.html')
         html.write_text('<!doctype html><meta charset=utf-8><style>body{margin:0;background:white}'+('' if label=='system' else face)+
                         'div{font-size:20px;line-height:20px;'+css+'}</style>'+('<div>'+text+'</div>')*200)

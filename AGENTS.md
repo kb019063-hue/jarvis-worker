@@ -666,7 +666,9 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| **An absolutely positioned box with `width: auto` is as wide as its containing block** ([task](docs/tasks/873-an-absolutely-positioned-box-with-width-auto-does-not-shrink-to-fit.md)) | | | |
+| ~~**An absolutely positioned box with `width: auto` is as wide as its containing block**~~ **Done in Phase 887** ([phase](docs/phases/887-abspos-auto-width-shrinks-to-fit.md), [finding](docs/findings/887-solving-an-auto-width-after-laying-out-its-children.md)) ([task](docs/tasks/873-an-absolutely-positioned-box-with-width-auto-does-not-shrink-to-fit.md)) | | | |
+| | | | |
+| **An out-of-flow `display: inline` element is not blockified and loses its box around blocks** ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
 | | | | |
 | **A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`** ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
 | | | | |
@@ -742,7 +744,7 @@ was when the last watch ended.
 | | | | |
 | **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
 | | | | |
-| **Top-level `await` in a module is a SyntaxError** ([task](docs/tasks/868-top-level-await-in-a-module-is-a-syntax-error.md)) | | | |
+| ~~**Top-level `await` in a module is a SyntaxError**~~ **Done in Phase 874** ([phase](docs/phases/874-top-level-await-in-modules.md), [finding](docs/findings/874-module-await-is-both-a-grammar-goal-and-a-graph-state.md)) ([task](docs/tasks/868-top-level-await-in-a-module-is-a-syntax-error.md)) | | | |
 | | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
@@ -838,7 +840,7 @@ was when the last watch ended.
 | | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
-| **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
+| **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
@@ -870,7 +872,9 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
 | | | | |
-| **A `not` or a container's name in a container query is dropped, and the rule applies where it must not** ([task](docs/tasks/861-a-not-or-a-name-in-a-container-query-is-dropped.md)) | | | |
+| ~~**A `not` or a container's name in a container query is dropped, and the rule applies where it must not**~~ **Done in Phase 876** ([phase](docs/phases/876-a-container-query-prelude-is-read-whole.md), [finding](docs/findings/876-a-not-and-a-name-were-dropped-from-a-container-query.md)) ([task](docs/tasks/861-a-not-or-a-name-in-a-container-query-is-dropped.md)) | | | |
+| | | | |
+| **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |

@@ -81,9 +81,6 @@ css-backgrounds/box-shadow-radius-002.html -> css-backgrounds/box-shadow-radius-
 css-backgrounds/box-shadow-table-border-collapse-001.html -> css-backgrounds/reference/box-shadow-table-border-collapse-001-ref.html
 css-backgrounds/child-move-reveals-parent-background.html -> css-backgrounds/child-move-reveals-parent-background-ref.html
 css-backgrounds/css-box-shadow-001.html -> css-backgrounds/reference/css-box-shadow-ref-001.html
-css-backgrounds/css3-background-clip-border-box.html -> css-backgrounds/reference/css3-background-clip-border-box-ref.html
-css-backgrounds/css3-background-clip-content-box.html -> css-backgrounds/reference/css3-background-clip-content-box-ref.html
-css-backgrounds/css3-background-clip-padding-box.html -> css-backgrounds/reference/css3-background-clip-padding-box-ref.html
 css-backgrounds/css3-background-origin-border-box.html -> css-backgrounds/reference/css3-background-origin-border-box-ref.html
 css-backgrounds/css3-background-size-001.html -> css-backgrounds/reference/css3-background-size-001-ref.html
 css-backgrounds/css3-box-shadow.html -> css-backgrounds/reference/css3-box-shadow-ref.html

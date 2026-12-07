@@ -552,6 +552,7 @@ class Program : public BlockStmt {
 public:
     std::vector<std::string> var_names;
     bool is_strict{false};
+    bool has_top_level_await{false};
 };
 
 class IfStmt : public Stmt {
@@ -710,6 +711,7 @@ public:
 struct JsParserContext {
     bool direct_eval{false};
     bool strict{false};
+    bool is_module{false};
     bool allow_super_property{false};
     bool allow_super_call{false};
     bool allow_new_target{false};
@@ -949,6 +951,7 @@ private:
             }
         }
     };
+    bool m_has_top_level_await{false};
     std::vector<PendingCoverError> m_pending_cover_errors;
     void clear_cover_error(const ObjectLiteralExpr* expr);
 };

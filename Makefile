@@ -811,6 +811,27 @@ ranges-selftest:
 	@python3 tools/computed/diff_ranges.py --self-test
 	@python3 tools/computed/ranges.py --vocabulary
 
+## a walk of a tree — `TreeWalker` and `NodeIterator`: a `whatToShow` bitmask, a
+## filter that accepts, skips or rejects, a cursor, every navigation each defines,
+## and the three answers a filter has (which differ between the two objects: a
+## reject prunes a TreeWalker's subtree and does not prune a NodeIterator's). Graded
+## only where jsdom and Chromium agree, with a ledger
+## (`tests/computed/walkers-ledger.txt`) that may only fall — this lane found nothing
+## to put in it. `--mutation` changes one text node on the page the engine alone reads.
+.PHONY: diff-walkers diff-walkers-write diff-walkers-mutation walkers-selftest
+diff-walkers: $(TARGET)
+	@python3 tools/computed/diff_walkers.py --binary $(TARGET)
+
+diff-walkers-write: $(TARGET)
+	@python3 tools/computed/diff_walkers.py --binary $(TARGET) --write
+
+diff-walkers-mutation: $(TARGET)
+	@python3 tools/computed/diff_walkers.py --binary $(TARGET) --mutation
+
+walkers-selftest:
+	@python3 tools/computed/diff_walkers.py --self-test
+	@python3 tools/computed/walkers.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

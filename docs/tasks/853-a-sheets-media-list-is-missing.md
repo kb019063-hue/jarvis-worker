@@ -1,7 +1,7 @@
 # A sheet's `media` list is missing
 
-**Done in Phase 857** ([phase](docs/phases/857-a-sheets-media-list-is-missing.md),
-[finding](docs/findings/857-the-list-and-the-attribute-are-decoupled.md)): the sheet's `media`
+**Done in Phase 857** ([phase](../phases/857-a-sheets-media-list-is-missing.md),
+[finding](../findings/857-the-list-and-the-attribute-are-decoupled.md)): the sheet's `media`
 property is a `MediaList` — the same object every read, `mediaText` `''` for a `<style>` without
 the attribute and the attribute's text for one with it, `length`/`item` over the comma-separated
 alternatives, `appendMedium` (deduping, joined with `, `), `deleteMedium` (`NotFoundError` for a

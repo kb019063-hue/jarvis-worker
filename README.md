@@ -650,7 +650,7 @@ Litebird implements the complete modern browser rendering pipeline:
 - **Percentage lengths (Phase 18):** `width`, `height`, `min`/`max` dimensions, `margin` and `padding` percentages resolve against the containing block at layout time (`width: 50%` is half the parent, not fifty pixels), and percentage table cells resolve against the table width.
 - **Relative and viewport units (Phase 15):** `em`/`ex`/`ch` resolve against the element's own computed font size, `rem` against the root size, and `vw`/`vh`/`vmin`/`vmax` against the viewport; `pt`, `pc`, `in`, `cm`, `mm` and `q` are converted to CSS pixels.
 - **Specificity Calculation:** Computes `(ID, Class, Tag)` triples for accurate cascade resolution.
-- **Built-in User-Agent Stylesheet:** Default styling for headings, paragraphs, lists, and layout blocks.
+- **Built-in User-Agent Stylesheet:** Default styling for headings, paragraphs and layout blocks. Layout reads a short sheet of its own, not the standard's that `getComputedStyle` reads: a list has no marker and no indent yet, and `form`, `figure`, `dl` and `hr` are not blocks ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)).
 - **Style Resolver:** Combines User-Agent styles, Author stylesheets, and inline `style="..."` attributes with property inheritance (`color`, `font-size`, `text-align`).
 
 ### 5. Layout Engine: Block, Flexbox, Grid, Positioning & IFC (`include/litebird/layout/`)

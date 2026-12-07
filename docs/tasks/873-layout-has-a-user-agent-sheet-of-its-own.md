@@ -1,0 +1,106 @@
+# Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing
+
+The engine has two user-agent sheets. `getComputedStyle` reads the HTML
+standard's (`kElementDefaults`, `src/js/DomStyleBindings.cpp`). Layout and
+paint read a short one of the engine's own
+(`StyleResolver::default_user_agent_stylesheet`, `src/css/StyleResolver.cpp`):
+it makes `div`, `p`, the six headings, `ul`, `ol`, `li`, `pre`, `blockquote`,
+`details`, `summary` and six sectioning elements blocks, gives sizes to `h1`,
+`h2`, `h3` and `p`, and leaves every other element inline with no margins. So an ordinary document is
+drawn without the look the standard gives it, and a script that asks is told
+the look is there. The comment above `kElementDefaults` says the two differ
+(since 13 November 2026, `980da4af`). Every differential lane asks
+`getComputedStyle`, which is why none of them has seen it.
+
+Measured on 7 December 2026 by the landing session, `main` at `966c74d`, each
+element asked both ways on one page: `getBoundingClientRect` for what was laid
+out, `--dump-paint` for what is drawn, `getComputedStyle` for what a script is
+told.
+
+| element | laid out and drawn | `getComputedStyle`, which is the standard's |
+| :--- | :--- | :--- |
+| `ul`, `ol` | no margins, `padding-left` 0, no marker: `<ul><li>one</li><li>two</li></ul>` is two bare lines at the page's edge, and an `ol` has no numbers | margins `16px`, `padding-left: 40px`, `list-item`, `disc` and `decimal` |
+| `form`, `aside`, `figure`, `figcaption`, `fieldset`, `legend`, `dl`, `dt`, `dd`, `address`, `center`, `hgroup`, `menu`, `dir`, `search`, `listing` | inline: `<form>a</form><form>b</form><aside>c</aside>` is one line, `abc`, and `<dl><dt>term</dt><dd>definition</dd></dl>` is `termdefinition` | `block`, with `dd`'s `margin-left: 40px`, `figure`'s `16px 40px`, `fieldset`'s `2px` and `0.75em` |
+| `hr` | no box: its rect is all zero, nothing is painted, and the block after it starts where the block before it ended | `block`, margins `8px`, a `1px inset` border |
+| `h1` | 28px, margins 16px | `32px`, `21.44px` |
+| `h2` | 22px, margins 12px | `24px`, `19.92px` |
+| `h3` | 18px, margins 10px | `18.72px`, `18.72px` |
+| `h4`, `h5`, `h6` | 16px, not bold, no margins | `16px`, `13.28px`, `10.72px`; `700`; margins `21.28px`, `22.18px`, `24.98px` |
+| `p` | margins 8px | `16px` |
+| `blockquote` | no margins | `16px 40px` |
+| `pre` | no margins | `16px 0` |
+| `small`, `sub`, `sup`, `big` | 16px | `13.33px` for the first three, `19.2px` |
+| `u`, `ins`, `s`, `del` | no line is drawn | `underline`, `line-through` |
+| `mark` | no background | `rgb(255, 255, 0)` |
+| `a[href]` | `#0066cc` | `rgb(0, 0, 238)` |
+| `code` | a background, `#f1f5f9`, that no browser's sheet has | none |
+| `td`, `th` | no padding | `1px` |
+
+In 24 of the 40 elements asked, one of margin, padding and type size differs
+between the two, before the lines, the colours and the inline blocks are
+counted. What was measured and agrees: the bold of `b`, `strong` and `th`,
+the monospace of `pre`, `code` and `kbd`, a table's `2px` spacing, and the
+`display` of the blocks the short sheet names.
+
+Neither sheet has two things the standard's has: `center` does not centre
+(`text-align` is `start` in both), and `q` has no quotation marks
+(`getComputedStyle(q, '::before').content` is `normal`).
+
+**Still open:** all of it. One sheet is the end: layout reads what
+`getComputedStyle` reads. The steps that can each land alone:
+
+1. the elements that are blocks in the standard are blocks in layout (`form`,
+   `aside`, `figure`, `fieldset`, `dl`, `dt`, `dd`, `address`, `hr` and the
+   rest of the second and third rows of the table);
+2. the margins, the padding and the type sizes of the standard, for headings,
+   `p`, `blockquote`, `pre`, lists, `dd`, `small` and the others. Every page
+   of the corpora that has a heading or a paragraph moves with this one, so
+   the reference numbers are measured again in the same pull request;
+3. a list item has a marker: `display: list-item` makes the marker box,
+   `list-style-type` says what is in it (`disc`, `circle`, `square`,
+   `decimal`, the nesting rules of the sheet), outside the principal box;
+4. `u`, `ins`, `s`, `del` are drawn with their lines, `mark` with its
+   background, `a[href]` in the standard's colour, `code` without one;
+5. `hr` is a box with its border.
+
+How to ask both on one page, for any element `T` (the first is what was laid
+out, the second what a script is told; they are to agree):
+
+    <div class=c id=c style="padding:1px"><T id=e><span id=s>mmmmmmmmmm</span></T></div>
+
+    const R = id => document.getElementById(id).getBoundingClientRect();
+    const c = R('c'), e = R('e'), cs = getComputedStyle(document.getElementById('e'));
+    e.top - c.top - 1        // margin-top as laid out   cs.marginTop
+    e.left - c.left - 1      // margin-left              cs.marginLeft
+    R('s').left - e.left     // padding-left             cs.paddingLeft
+    R('s').width / R('ref').width * 16   // type size    cs.fontSize
+
+`ref` is a `span` with the same ten letters in a plain `div`, and the page's
+font is `monospace`, so the widths are the type sizes. For `display`, two of
+the element after each other: they are on one line exactly when layout takes
+them for inline.
+
+## Files
+
+- `src/css/StyleResolver.cpp`: `default_user_agent_stylesheet()`, the sheet
+  layout reads.
+- `src/js/DomStyleBindings.cpp`: `kElementDefaults`, the standard's, and
+  `default_display()`.
+- `src/layout/LayoutBox.cpp`: the marker box of a list item.
+- `tests/reference/corpus/`, `tests/render/`: the pages whose numbers move.
+- `README.md`, "Built-in User-Agent Stylesheet": it says lists are styled.
+
+## Described in
+
+- [`all: revert` drops what the user-agent sheet sets](861-all-revert-drops-what-the-user-agent-sheet-sets.md):
+  the same two sheets, seen from `revert`.
+- `docs/phases/774-an-absolutely-positioned-box-with-no-offsets-takes-its-static-position.md`,
+  "What is still open": the paragraph's 8px, which is the fourth row from the
+  end of the table.
+
+## Note
+
+Found on 7 December 2026 while the landing session tried #774 with a list in
+the page. Nobody's step back: the two sheets are as old as `getComputedStyle`.
+No lane can see it, because each lane asks one of the two; the lane that
+would is one page asked both ways, as above.

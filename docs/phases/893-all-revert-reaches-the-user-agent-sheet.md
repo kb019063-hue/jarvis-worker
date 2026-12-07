@@ -71,7 +71,8 @@ and 700 back in the read-back path.
   **Its page had a bug worth keeping noted**: a rule `#i { … }` and an element
   `<i>` with `id=i` are the same id, and the collision hid a `font-style`
   failure behind a rule that was not about the element at all.
-- `./build/test_suite`: **871/871** (after `main` came in; 855/855 before).
+- `./build/test_suite`: **875/875** (after `main` came in twice during the
+  mend; 855/855 on the head the landing session first read).
 - `make diff-computed`: **44** disagreements, ledger exact, and **the ledger is
   byte-identical to `main`'s** -- this phase changes no graded answer. (An
   earlier draft of this file said 47, and 47 was right on its own base; the

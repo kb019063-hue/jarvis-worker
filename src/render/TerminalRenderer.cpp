@@ -3,6 +3,8 @@
 #include "litebird/render/TerminalWidthTables.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 
 namespace litebird {
 
@@ -354,8 +356,10 @@ void visit_outline(const CellOutline& o, OutlineSides sides, int cols, int rows,
 }
 } // namespace
 
-TerminalRenderer::TerminalRenderer(int cols, int rows, float cell_w, float cell_h)
+TerminalRenderer::TerminalRenderer(int cols, int rows, float cell_w, float cell_h,
+                                   bool ambiguous_wide)
     : m_cols(std::max(cols, 0)), m_rows(std::max(rows, 0)), m_cell_w(cell_w), m_cell_h(cell_h),
+      m_ambiguous_wide(ambiguous_wide),
       m_grid(static_cast<size_t>(m_cols) * static_cast<size_t>(m_rows)) {
     // Fill with default background
     for (auto& cell : m_grid) {
@@ -365,6 +369,15 @@ TerminalRenderer::TerminalRenderer(int cols, int rows, float cell_w, float cell_
         cell.fg = Color(220, 220, 220);
         cell.bg = Color(30, 30, 30);
     }
+}
+
+bool TerminalRenderer::ambiguous_wide_from_env() {
+    // The setting is the terminal's, not the page's (Phase 241): the process
+    // is told which terminal it is drawing to, the way it is told the clock
+    // and the CA file. The value-word `wide` reads as itself; anything else
+    // is the default one-column mode most terminals use.
+    const char* value = std::getenv("LITEBIRD_TERMINAL_AMBIGUOUS");
+    return value != nullptr && std::string_view(value) == "wide";
 }
 
 bool TerminalRenderer::inside_clip(int col, int row) const {
@@ -666,7 +679,7 @@ void TerminalRenderer::execute_command(const PaintCommand& cmd) {
                     previous = next;
                     at += size;
                 }
-                const int width = cluster_width(cluster);
+                const int width = cluster_width(cluster, m_ambiguous_wide);
                 // A character is drawn whole or not at all. A two-column
                 // character that starts in the last column has nowhere for its
                 // second half, and writing it there would push the rest of the
@@ -725,7 +738,7 @@ void TerminalRenderer::draw_focus_ring(const Rect& rect, Color color) {
     });
 }
 
-int TerminalRenderer::cluster_width(const std::string& cluster) {
+int TerminalRenderer::cluster_width(const std::string& cluster, bool ambiguous_wide) {
     if (cluster.empty()) return 1;
     uint32_t base = 0;
     size_t at = decode_cluster_codepoint(cluster, 0, base);
@@ -741,14 +754,14 @@ int TerminalRenderer::cluster_width(const std::string& cluster) {
     // A cluster whose first code point is a mark takes no columns of its own;
     // one that starts with a joiner is malformed and still draws something.
     if (base == 0x200D) return 0;
-    return terminal_width_of(base);
+    return terminal_width_of(base, ambiguous_wide);
 }
 
 int TerminalRenderer::place_cluster(int col, int row, const std::string& cluster, Color fg, bool bold) {
     if (col < 0 || col >= m_cols || row < 0 || row >= m_rows) return col + 1;
     uint32_t base = 0;
     decode_cluster_codepoint(cluster, 0, base);
-    const int width = cluster_width(cluster);
+    const int width = cluster_width(cluster, m_ambiguous_wide);
     auto& cell = m_grid[static_cast<size_t>(row) * m_cols + col];
     // A mark with nothing to sit on still has to draw something, or the column
     // would be silently blank; it is narrow, and it is its own cell.

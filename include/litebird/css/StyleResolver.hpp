@@ -8,6 +8,7 @@
 #include "litebird/render/ImageFilter.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -496,6 +497,13 @@ struct BackgroundImageLayer {
     bool operator==(const BackgroundImageLayer& other) const = default;
 };
 
+/// The "no percentage" marker of the box-length `*_percent` fields below. A
+/// percentage is a number and a negative one is a real value -- `margin-left:
+/// -5%` is -5% of the block -- so the marker cannot be a number any percentage
+/// can be. Minus infinity cannot: no parsed percentage is infinite, and
+/// `==` and the hash both answer for it.
+inline constexpr float kNoPercent = -std::numeric_limits<float>::infinity();
+
 struct ComputedStyle {
     Display display{Display::Inline};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
@@ -564,14 +572,14 @@ struct ComputedStyle {
     // block -- so they are stored here as the raw percentage (0-100) while the
     // pixel field above stays -1 (auto). A value < 0 means "not a percentage".
     // Phase 18: before this, `width: 50%` silently became 50 *pixels*.
-    float width_percent{-1.0f};
-    float height_percent{-1.0f};
-    float min_width_percent{-1.0f};
-    float max_width_percent{-1.0f};
-    float min_height_percent{-1.0f};
-    float max_height_percent{-1.0f};
-    EdgeSizes margin_percent{-1.0f};
-    EdgeSizes padding_percent{-1.0f};
+    float width_percent{kNoPercent};
+    float height_percent{kNoPercent};
+    float min_width_percent{kNoPercent};
+    float max_width_percent{kNoPercent};
+    float min_height_percent{kNoPercent};
+    float max_height_percent{kNoPercent};
+    EdgeSizes margin_percent{kNoPercent};
+    EdgeSizes padding_percent{kNoPercent};
     EdgeSizes border_width{0.0f};
     /// `border-style`, one per edge, parallel to `border_width`.
     EdgeStyles border_style{};
@@ -728,13 +736,13 @@ struct ComputedStyle {
     CalcParts calc_parts{};
 
     bool has_percent_lengths() const {
-        return width_percent >= 0.0f || height_percent >= 0.0f ||
-               min_width_percent >= 0.0f || max_width_percent >= 0.0f ||
-               min_height_percent >= 0.0f || max_height_percent >= 0.0f ||
-               margin_percent.top >= 0.0f || margin_percent.right >= 0.0f ||
-               margin_percent.bottom >= 0.0f || margin_percent.left >= 0.0f ||
-               padding_percent.top >= 0.0f || padding_percent.right >= 0.0f ||
-               padding_percent.bottom >= 0.0f || padding_percent.left >= 0.0f;
+        return width_percent != kNoPercent || height_percent != kNoPercent ||
+               min_width_percent != kNoPercent || max_width_percent != kNoPercent ||
+               min_height_percent != kNoPercent || max_height_percent != kNoPercent ||
+               margin_percent.top != kNoPercent || margin_percent.right != kNoPercent ||
+               margin_percent.bottom != kNoPercent || margin_percent.left != kNoPercent ||
+               padding_percent.top != kNoPercent || padding_percent.right != kNoPercent ||
+               padding_percent.bottom != kNoPercent || padding_percent.left != kNoPercent;
     }
 
     // Floats and clearance (CSS 2.1, sections 9.5 and 9.5.2)
@@ -1069,9 +1077,19 @@ private:
     float parse_length(std::string_view val, float default_val = 0.0f) const;
     bool parse_grid_auto_rows(std::string_view val, std::vector<ComputedStyle::GridAutoRowDef>& out) const;
     EdgeSizes parse_box_edges(std::string_view val, EdgeSizes* percent_out = nullptr) const;
-    bool container_queries_match(const std::shared_ptr<Element>& element, const std::vector<MediaQuery>& queries) const;
-    float query_container_inline_size(const std::shared_ptr<Element>& element) const;
+    bool container_queries_match(const std::shared_ptr<Element>& element, const std::vector<ContainerPrelude>& queries) const;
+    /// The inline size of the query container of `element` for a query that
+    /// names `name` (empty: any container): the nearest ancestor container of
+    /// that name, or -1 when there is none or its width is not definite.
+    float query_container_inline_size(const std::shared_ptr<Element>& element, const std::string& name = {}) const;
+    /// Whether an ancestor of `element` is a query container of the name
+    /// `name`, whatever its `container-type`: what a `@container` with a name
+    /// and no condition asks for.
+    bool has_named_container_ancestor(const std::shared_ptr<Element>& element, const std::string& name) const;
     ContainerType fast_container_type(const Element& el) const;
+    /// The `container-name` of `element`, read as `fast_container_type` reads
+    /// its type: its own declarations first, then the author sheets.
+    std::vector<std::string> fast_container_names(const Element& el) const;
     float fast_width_px(const Element& el) const;
     bool get_inline_property(const Element& el, const std::string& prop, std::string& out) const;
 
@@ -1108,6 +1126,7 @@ private:
     };
     mutable std::unordered_map<const Element*, std::size_t> m_depth_cache;
     mutable std::unordered_map<const Element*, float> m_container_inline_cache;
+    mutable std::unordered_map<const Element*, std::unordered_map<std::string, float>> m_named_container_inline_cache;
     mutable std::unordered_map<const Selector*, std::unordered_map<const Element*, DescPrefixEntry>> m_desc_prefix_cache;
 
     int layer_rank(const std::string& layer_name) const;

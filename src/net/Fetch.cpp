@@ -961,7 +961,17 @@ std::shared_ptr<RequestObject> RequestObject::construct(
                 if (!parse_url_with_optional_base(ref_str, context.base_url, parsed_ref)) {
                     js_throw_type_error("Failed to construct 'Request': Invalid referrer URL '" + ref_str + "'.");
                 }
-                req->referrer = parsed_ref.href();
+                // §5.4 step 20: a referrer from another origin than the environment's
+                // is replaced by "client", so a script cannot name another origin as
+                // the Referer of its request.
+                Url environment_url;
+                const bool have_environment = Url::parse(context.document_url, nullptr, environment_url);
+                const std::string environment_origin = have_environment ? environment_url.origin() : "null";
+                if (environment_origin == "null" || parsed_ref.origin() != environment_origin) {
+                    req->referrer = "about:client";
+                } else {
+                    req->referrer = parsed_ref.href();
+                }
             }
         }
 
@@ -1337,6 +1347,18 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
         req_context.include_credentials = false;
         req_context.omit_credentials = false;
     }
+
+    // Referrer Policy §8.1: a request's referrer is the document unless one was
+    // given, and "" (`referrer: ""`) is no-referrer. The policy is the
+    // request's own, or the default when it has none.
+    if (req->referrer == "about:client") {
+        req_context.send_referrer = true;
+        req_context.referrer_url = context.document_url;
+    } else if (!req->referrer.empty()) {
+        req_context.send_referrer = true;
+        req_context.referrer_url = req->referrer;
+    }
+    req_context.referrer_policy = req->referrer_policy;
 
     if (req->cache == "default") req_context.cache_mode = CacheMode::Default;
     else if (req->cache == "no-store") req_context.cache_mode = CacheMode::NoStore;

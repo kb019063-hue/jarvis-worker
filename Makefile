@@ -832,6 +832,28 @@ walkers-selftest:
 	@python3 tools/computed/diff_walkers.py --self-test
 	@python3 tools/computed/walkers.py --vocabulary
 
+## a selection — `window.getSelection()`: its anchor and its focus (which need not
+## be in document order), the ranges it holds, `collapse`, `setBaseAndExtent`,
+## `extend`, `selectAllChildren`, `addRange`/`removeRange`, `isCollapsed`, `type`,
+## and what `deleteFromDocument` leaves. Graded only where jsdom and Chromium agree,
+## with a ledger (`tests/computed/selection-ledger.txt`) that may only fall. Three
+## shapes are excluded because the references disagree: a selection's `toString()`
+## across a block boundary, `direction`, and `containsNode(node, true)`.
+## `--mutation` changes one text node on the page the engine alone reads.
+.PHONY: diff-selection diff-selection-write diff-selection-mutation selection-selftest
+diff-selection: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET)
+
+diff-selection-write: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET) --write
+
+diff-selection-mutation: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET) --mutation
+
+selection-selftest:
+	@python3 tools/computed/diff_selection.py --self-test
+	@python3 tools/computed/selection.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

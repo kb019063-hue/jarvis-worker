@@ -6318,7 +6318,7 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
         return state.rule->key_text + " { " + block + " }";
     }
-    if (!state.rule->is_media()) {
+    if (!state.rule->is_media() && !state.rule->is_container()) {
         std::string block;
         if (rule_declarations(static_cast<const RuleState&>(state))) block = rule_block_text(realm, state);
         return rule_selector_text(state) + " { " + block + " }";
@@ -6330,10 +6330,13 @@ std::string rule_css_text(Realm& realm, RuleState& state) {
         child_state.sheet = state.sheet;
         child_state.rule = child;
         child_state.parent = state.rule;
-        if (!inner.empty()) inner += ' ';
-        inner += rule_css_text(realm, child_state);
+        // Each child receives a prefix, not a recursive indentation of its
+        // subsequent lines: nested groups serialize identically on their own.
+        inner += "  " + rule_css_text(realm, child_state) + "\n";
     }
-    return "@media " + state.rule->media_text + " { " + inner + " }";
+    const std::string prelude = state.rule->is_media() ? "@media " + state.rule->media_text
+                                                        : "@container " + state.rule->container_text;
+    return prelude + " {\n" + inner + "}";
 }
 
 std::string serialize_declarations(const std::vector<RawDeclaration>& declarations) {
@@ -6706,8 +6709,7 @@ void setup_style_rule(Iface& I) {
     });
     I.getter("cssText", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSStyleRule");
-        const std::string block = rule_block_text(realm, state);
-        return str(rule_selector_text(state) + " { " + block + " }");
+        return str(rule_css_text(realm, state));
     });
 }
 

@@ -15,11 +15,18 @@ references — the block's rules indented two spaces, one per line, the closing 
 because a sheet's `cssText` is text a page can write back: 66 answers, spread over the sheets that hold
 an `@media` rule and over the rule an `insertRule` of one creates.
 
-**Still open:** The group rule's serialiser — the lines, the two spaces, the close — for `@media` and for the
-group rules the corpus does not hold (`@supports`, `@keyframes`, `@layer`), which the two references
-serialise the same way. The empty group rule (`@media print { }` in the source becoming
-`@media print {\n}`) is the case that tells a layout rule from a string join, and Phase 853's corpus
-holds one.
+**Phase 882** ([phase](docs/phases/882-group-rule-serialization.md),
+[finding](docs/findings/882-group-rule-serialization.md)) fixes `@media` and
+`@container` text, including empty and nested groups. The 200-sheet differential
+fell from 908 to 850 disagreements, 58 fewer on the current baseline. The earlier
+claim that both references serialize keyframes alike was incorrect: jsdom 31 and
+Chromium 158 disagree even for an empty keyframes rule.
+
+**Still open:** `@keyframes` formatting and the group-rule object models for
+`@supports` and `@layer`, which currently flatten their children. Container rules
+still lack their own CSSContainerRule interface and live child list; this change
+only fixes their exposed text and the sheet writer. Other CSSOM serialization and
+query normalization are outside this slice.
 
 ## Files
 

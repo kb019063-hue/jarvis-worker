@@ -607,7 +607,14 @@ cands)
         # suite had failed in "Build & unit tests" ten minutes before. Made
         # ready on that advice, it would have been refused at the next look
         # for the failed run, and then sent back.
+        #
+        # And a head with no run at all is a claim. On 7 December 2026 #878
+        # was opened at 02:31:40 with one commit, "WIP: ... [skip ci]", no
+        # file in it, and its title lost the WIP: six seconds later; `cands`
+        # said "finished and not made ready" of it for the rest of the watch.
         case "$runs" in
+          "its runs could not be read")
+            echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC, but its head has no run: a claim (a commit that says [skip ci]), or a push GitHub has not run yet. It is not finished, and \`ready\` is not for it" >&2 ;;
           *failure*|*cancelled*|*timed_out*)
             echo "#$n ${full:0:7}: NOT taken: a draft, and the WIP: came off its title at $off UTC, but its own run did not pass ($runs): it is not finished, and \`ready\` would not make it so. \`python3 tools/ci/run_report.py --run RUN\` says what failed. When its agent has not moved for a while, a line on it (\`note $n FILE\`) says that to whoever takes it up" >&2 ;;
           *in_progress*|*queued*|*pending*)

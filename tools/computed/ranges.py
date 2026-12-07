@@ -162,6 +162,15 @@ READS: list[tuple[str, str]] = [
     # -- a range whose ends are of different kinds
     ("mixed-ends", "var r = R(); r.setStart(el('a'), 0);"
                    " r.setEnd(el('b').firstChild, 2); return r.toString() + ' ' + spot(r);"),
+    # -- detached Nodes still have roots and tree order for their own ranges
+    ("detached-tree-order", "var n = el('x0').cloneNode(true); var r = R();"
+                             " r.setStart(n.firstChild.firstChild, 2); r.setEnd(n, 1);"
+                             " return r.toString() + ' ' + spot(r) + ' '"
+                             " + r.commonAncestorContainer.nodeName;"),
+    ("different-detached-roots", "var a = el('x0').cloneNode(true), b = el('x0').cloneNode(true);"
+                                  " var r = R(); r.setStart(a.firstChild.firstChild, 2);"
+                                  " r.setEnd(b.firstChild.firstChild, 3);"
+                                  " return String(r.collapsed) + ' ' + spot(r) + ' ' + r.toString();"),
     ("detached-intersects", "var n = el('x0').cloneNode(true);"
                             " var r = R(); r.selectNodeContents(el('r'));"
                             " return String(r.intersectsNode(n));"),

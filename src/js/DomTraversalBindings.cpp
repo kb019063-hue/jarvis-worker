@@ -302,6 +302,14 @@ void setup_node_filter(Iface& I) {
 struct Boundary {
     std::shared_ptr<Node> node;
     std::size_t offset{0};
+    // Attr objects are Nodes at the Web API boundary, but the engine stores
+    // them as AttrState rather than Node. Keep the actual object here so a
+    // Range can return it unchanged and treat its root as the Attr itself.
+    JsValue attribute;
+
+    Boundary() = default;
+    Boundary(std::shared_ptr<Node> node_in, std::size_t offset_in, JsValue attribute_in = JsValue())
+        : node(node_in), offset(offset_in), attribute(attribute_in) {}
 };
 
 std::size_t node_length(const Node& node) {
@@ -310,10 +318,34 @@ std::size_t node_length(const Node& node) {
     return node.children().size();
 }
 
+bool is_attribute_boundary(const Boundary& point) {
+    return is_attr_object(point.attribute);
+}
+
+bool same_boundary_container(const Boundary& a, const Boundary& b) {
+    if (is_attribute_boundary(a) || is_attribute_boundary(b)) {
+        return is_attribute_boundary(a) && is_attribute_boundary(b) && strict_equals(a.attribute, b.attribute);
+    }
+    return a.node == b.node;
+}
+
 std::shared_ptr<Node> root_of(const std::shared_ptr<Node>& node) {
     std::shared_ptr<Node> at = node;
     while (auto parent = at->parent()) at = parent;
     return at;
+}
+
+bool same_boundary_root(const Boundary& a, const Boundary& b) {
+    if (is_attribute_boundary(a) || is_attribute_boundary(b)) return same_boundary_container(a, b);
+    return root_of(a.node) == root_of(b.node);
+}
+
+std::size_t boundary_length(const Boundary& point) {
+    return is_attribute_boundary(point) ? 0 : node_length(*point.node);
+}
+
+JsValue boundary_container(Realm& realm, const Boundary& point) {
+    return is_attribute_boundary(point) ? point.attribute : wrap(realm, point.node);
 }
 
 bool is_inclusive_ancestor(const Node& ancestor, const Node& node) {
@@ -324,8 +356,10 @@ bool is_inclusive_ancestor(const Node& ancestor, const Node& node) {
 }
 
 // -1 when `a` is before `b`, 0 when they are the same point, 1 when after.
+// Callers only compare points after establishing that their roots agree.
 int compare_points(const Boundary& a, const Boundary& b) {
-    if (a.node == b.node) return a.offset < b.offset ? -1 : (a.offset > b.offset ? 1 : 0);
+    if (same_boundary_container(a, b)) return a.offset < b.offset ? -1 : (a.offset > b.offset ? 1 : 0);
+    if (is_attribute_boundary(a) || is_attribute_boundary(b)) return -1;
     const int position = compare_document_position(*b.node, *a.node);       // where a is, seen from b
     if (position & 4) {
         // a follows b in tree order (or is inside it).
@@ -347,8 +381,10 @@ struct RangeState : JsExotic {
     void trace(Heap& heap) override {
         trace_node(heap, start.node.get());
         trace_node(heap, end.node.get());
+        heap.mark_value(start.attribute);
+        heap.mark_value(end.attribute);
     }
-    bool collapsed() const { return start.node == end.node && start.offset == end.offset; }
+    bool collapsed() const { return same_boundary_container(start, end) && start.offset == end.offset; }
 };
 
 RangeState& this_range() {
@@ -386,26 +422,40 @@ JsValue new_range(Realm& realm, const Boundary& start, const Boundary& end, cons
     return realm.make("Range", state, derived);
 }
 
-void set_boundary(Realm& r, RangeState& state, const std::shared_ptr<Node>& node, std::size_t offset, bool is_start) {
-    if (node->is_document_type()) throw_dom(r, "InvalidNodeTypeError", "The node provided is a doctype.");
-    if (offset > node_length(*node)) {
-        throw_dom(r, "IndexSizeError", "The offset " + std::to_string(offset) + " is larger than the node's length (" +
-                                       std::to_string(node_length(*node)) + ").");
+void set_boundary(Realm& r, RangeState& state, const Boundary& point, bool is_start) {
+    if (!is_attribute_boundary(point) && point.node->is_document_type()) {
+        throw_dom(r, "InvalidNodeTypeError", "The node provided is a doctype.");
     }
-    const Boundary point{node, offset};
+    const std::size_t length = boundary_length(point);
+    if (point.offset > length) {
+        throw_dom(r, "IndexSizeError", "The offset " + std::to_string(point.offset) + " is larger than the node's length (" +
+                                       std::to_string(length) + ").");
+    }
     if (is_start) {
-        if (root_of(node) != root_of(state.end.node) || compare_points(point, state.end) > 0) state.end = point;
+        if (!same_boundary_root(point, state.end) || compare_points(point, state.end) > 0) state.end = point;
         state.start = point;
     } else {
-        if (root_of(node) != root_of(state.start.node) || compare_points(point, state.start) < 0) state.start = point;
+        if (!same_boundary_root(point, state.start) || compare_points(point, state.start) < 0) state.start = point;
         state.end = point;
     }
 }
 
+void set_boundary(Realm& r, RangeState& state, const std::shared_ptr<Node>& node, std::size_t offset, bool is_start) {
+    set_boundary(r, state, Boundary{node, offset}, is_start);
+}
+
 std::shared_ptr<Node> common_ancestor(const RangeState& state) {
+    if (is_attribute_boundary(state.start) || is_attribute_boundary(state.end)) return nullptr;
     std::shared_ptr<Node> at = state.start.node;
     while (at && !is_inclusive_ancestor(*at, *state.end.node)) at = at->parent();
     return at;
+}
+
+JsValue common_ancestor_container(Realm& realm, const RangeState& state) {
+    if (is_attribute_boundary(state.start) || is_attribute_boundary(state.end)) {
+        return same_boundary_container(state.start, state.end) ? state.start.attribute : null();
+    }
+    return wrap(realm, common_ancestor(state));
 }
 
 std::u16string units_of(const Node& node) { return js_utf8_to_utf16(character_data(node)); }
@@ -421,9 +471,17 @@ enum class ContentsMode { Delete, Extract, Clone };
 // standard's "extract" with the parts that differ switched by `mode`.
 std::shared_ptr<Node> process_contents(Realm& r, Boundary start, Boundary end, ContentsMode mode, Boundary* collapse_to) {
     js_check_stack();
-    auto document = document_of(r, *start.node);
+    std::shared_ptr<Document> document;
+    if (is_attribute_boundary(start)) {
+        if (auto owner = node_of(start.attribute.get_property("ownerDocument")); owner && owner->is_document()) {
+            document = std::static_pointer_cast<Document>(owner);
+        }
+    } else {
+        document = document_of(r, *start.node);
+    }
     auto fragment = std::make_shared<Node>(NodeType::DocumentFragment);
     if (document) fragment->set_owner_document(document);
+    if (is_attribute_boundary(start) || is_attribute_boundary(end)) return fragment;
     const bool keep = mode != ContentsMode::Delete;
     const bool change = mode != ContentsMode::Clone;
     if (start.node == end.node && start.offset == end.offset) return fragment;
@@ -512,7 +570,7 @@ std::shared_ptr<Node> process_contents(Realm& r, Boundary start, Boundary end, C
 }
 
 std::string range_text(const RangeState& state) {
-    if (state.collapsed()) return std::string();
+    if (is_attribute_boundary(state.start) || is_attribute_boundary(state.end) || state.collapsed()) return std::string();
     if (state.start.node == state.end.node && state.start.node->is_text()) {
         const std::u16string data = units_of(*state.start.node);
         const std::size_t from = std::min(state.start.offset, data.size());
@@ -545,6 +603,11 @@ std::shared_ptr<Node> range_node_argument(Args args, std::size_t index, const ch
     return node_argument(args, index, what).shared_from_this();
 }
 
+Boundary range_boundary_argument(Args args, std::size_t index, const char* what) {
+    if (is_attr_object(args[index])) return {nullptr, 0, args[index]};
+    return {range_node_argument(args, index, what), 0};
+}
+
 JsValue construct_range(Realm& realm, const InterfaceDef&, Args, const JsValue* derived) {
     std::shared_ptr<Node> document = realm.document;
     if (!document) document = make_document(realm, false, nullptr);
@@ -553,16 +616,22 @@ JsValue construct_range(Realm& realm, const InterfaceDef&, Args, const JsValue* 
 
 // A point a script names must exist: comparePoint() and isPointInRange().
 void check_point(Realm& r, const Boundary& point) {
-    if (point.node->is_document_type()) throw_dom(r, "InvalidNodeTypeError", "The node provided is a doctype.");
-    if (point.offset > node_length(*point.node)) {
+    if (!is_attribute_boundary(point) && point.node->is_document_type()) {
+        throw_dom(r, "InvalidNodeTypeError", "The node provided is a doctype.");
+    }
+    const std::size_t length = boundary_length(point);
+    if (point.offset > length) {
         throw_dom(r, "IndexSizeError", "The offset " + std::to_string(point.offset) + " is larger than the node's length (" +
-                                       std::to_string(node_length(*point.node)) + ").");
+                                       std::to_string(length) + ").");
     }
 }
 
 // Range.insertNode(): `node` goes in at the start of the range. A range that
 // starts inside text splits the text there.
 void insert_into_range(Realm& r, RangeState& state, const std::shared_ptr<Node>& node) {
+    if (is_attribute_boundary(state.start)) {
+        throw_dom(r, "HierarchyRequestError", "The node cannot be inserted at the start of this range.");
+    }
     const std::shared_ptr<Node> start = state.start.node;
     if (start->is_comment() || (start->is_text() && !start->parent()) || start == node) {
         throw_dom(r, "HierarchyRequestError", "The node cannot be inserted at the start of this range.");
@@ -586,29 +655,34 @@ void setup_range(Iface& I) {
     I.constant("START_TO_END", 1);
     I.constant("END_TO_END", 2);
     I.constant("END_TO_START", 3);
-    I.getter("startContainer", [](Realm& r) { return wrap(r, this_range().start.node); });
+    I.getter("startContainer", [](Realm& r) { return boundary_container(r, this_range().start); });
     I.getter("startOffset", [](Realm&) { return num(static_cast<double>(this_range().start.offset)); });
-    I.getter("endContainer", [](Realm& r) { return wrap(r, this_range().end.node); });
+    I.getter("endContainer", [](Realm& r) { return boundary_container(r, this_range().end); });
     I.getter("endOffset", [](Realm&) { return num(static_cast<double>(this_range().end.offset)); });
     I.getter("collapsed", [](Realm&) { return boolean(this_range().collapsed()); });
-    I.getter("commonAncestorContainer", [](Realm& r) { return wrap(r, common_ancestor(this_range())); });
+    I.getter("commonAncestorContainer", [](Realm& r) { return common_ancestor_container(r, this_range()); });
     I.method("setStart", 2, [](Realm& r, Args args) {
         require_args(args, 2, "Range.setStart");
-        set_boundary(r, this_range(), range_node_argument(args, 0, "Range.setStart"), to_ulong(args[1]), true);
+        Boundary point = range_boundary_argument(args, 0, "Range.setStart");
+        point.offset = to_ulong(args[1]);
+        set_boundary(r, this_range(), point, true);
         return undefined();
     });
     I.method("setEnd", 2, [](Realm& r, Args args) {
         require_args(args, 2, "Range.setEnd");
-        set_boundary(r, this_range(), range_node_argument(args, 0, "Range.setEnd"), to_ulong(args[1]), false);
+        Boundary point = range_boundary_argument(args, 0, "Range.setEnd");
+        point.offset = to_ulong(args[1]);
+        set_boundary(r, this_range(), point, false);
         return undefined();
     });
     auto relative = [](Iface& iface, const char* name, bool is_start, bool after) {
         iface.method(name, 1, [name, is_start, after](Realm& r, Args args) {
             require_args(args, 1, name);
-            auto node = range_node_argument(args, 0, name);
-            auto parent = node->parent();
+            const Boundary point = range_boundary_argument(args, 0, name);
+            if (is_attribute_boundary(point)) throw_dom(r, "InvalidNodeTypeError", "The node provided has no parent.");
+            auto parent = point.node->parent();
             if (!parent) throw_dom(r, "InvalidNodeTypeError", "The node provided has no parent.");
-            set_boundary(r, this_range(), parent, node->index_in(*parent) + (after ? 1 : 0), is_start);
+            set_boundary(r, this_range(), parent, point.node->index_in(*parent) + (after ? 1 : 0), is_start);
             return undefined();
         });
     };
@@ -625,7 +699,9 @@ void setup_range(Iface& I) {
     I.method("selectNode", 1, [](Realm& r, Args args) {
         require_args(args, 1, "Range.selectNode");
         RangeState& state = this_range();
-        auto node = range_node_argument(args, 0, "Range.selectNode");
+        const Boundary point = range_boundary_argument(args, 0, "Range.selectNode");
+        if (is_attribute_boundary(point)) throw_dom(r, "InvalidNodeTypeError", "The node provided has no parent.");
+        auto node = point.node;
         auto parent = node->parent();
         if (!parent) throw_dom(r, "InvalidNodeTypeError", "The node provided has no parent.");
         const std::size_t index = node->index_in(*parent);
@@ -636,10 +712,14 @@ void setup_range(Iface& I) {
     I.method("selectNodeContents", 1, [](Realm& r, Args args) {
         require_args(args, 1, "Range.selectNodeContents");
         RangeState& state = this_range();
-        auto node = range_node_argument(args, 0, "Range.selectNodeContents");
-        if (node->is_document_type()) throw_dom(r, "InvalidNodeTypeError", "The node provided is a doctype.");
-        state.start = {node, 0};
-        state.end = {node, node_length(*node)};
+        Boundary point = range_boundary_argument(args, 0, "Range.selectNodeContents");
+        if (!is_attribute_boundary(point) && point.node->is_document_type()) {
+            throw_dom(r, "InvalidNodeTypeError", "The node provided is a doctype.");
+        }
+        point.offset = 0;
+        state.start = point;
+        point.offset = boundary_length(point);
+        state.end = point;
         return undefined();
     });
     I.method("compareBoundaryPoints", 2, [](Realm& r, Args args) {
@@ -649,7 +729,7 @@ void setup_range(Iface& I) {
         RangeState* other = state_of<RangeState>(args[1]);
         if (!other) js_throw_type_error("Failed to execute 'compareBoundaryPoints' on 'Range': parameter 2 is not of type 'Range'.");
         if (how > 3) throw_dom(r, "NotSupportedError", "The comparison method provided must be one of the four constants.");
-        if (root_of(state.start.node) != root_of(other->start.node)) {
+        if (!same_boundary_root(state.start, other->start)) {
             throw_dom(r, "WrongDocumentError", "The two ranges are in different trees.");
         }
         const Boundary& mine = (how == 0 || how == 3) ? state.start : state.end;
@@ -659,9 +739,9 @@ void setup_range(Iface& I) {
     I.method("comparePoint", 2, [](Realm& r, Args args) {
         require_args(args, 2, "Range.comparePoint");
         RangeState& state = this_range();
-        auto node = range_node_argument(args, 0, "Range.comparePoint");
-        if (root_of(node) != root_of(state.start.node)) throw_dom(r, "WrongDocumentError", "The node is in a different tree.");
-        const Boundary point{node, to_ulong(args[1])};
+        Boundary point = range_boundary_argument(args, 0, "Range.comparePoint");
+        if (!same_boundary_root(point, state.start)) throw_dom(r, "WrongDocumentError", "The node is in a different tree.");
+        point.offset = to_ulong(args[1]);
         check_point(r, point);
         if (compare_points(point, state.start) < 0) return num(-1);
         if (compare_points(point, state.end) > 0) return num(1);
@@ -670,20 +750,21 @@ void setup_range(Iface& I) {
     I.method("isPointInRange", 2, [](Realm& r, Args args) {
         require_args(args, 2, "Range.isPointInRange");
         RangeState& state = this_range();
-        auto node = range_node_argument(args, 0, "Range.isPointInRange");
-        if (root_of(node) != root_of(state.start.node)) return boolean(false);
-        const Boundary point{node, to_ulong(args[1])};
+        Boundary point = range_boundary_argument(args, 0, "Range.isPointInRange");
+        if (!same_boundary_root(point, state.start)) return boolean(false);
+        point.offset = to_ulong(args[1]);
         check_point(r, point);
         return boolean(compare_points(point, state.start) >= 0 && compare_points(point, state.end) <= 0);
     });
     I.method("intersectsNode", 1, [](Realm&, Args args) {
         require_args(args, 1, "Range.intersectsNode");
         RangeState& state = this_range();
-        auto node = range_node_argument(args, 0, "Range.intersectsNode");
-        if (root_of(node) != root_of(state.start.node)) return boolean(false);
-        auto parent = node->parent();
+        const Boundary point = range_boundary_argument(args, 0, "Range.intersectsNode");
+        if (!same_boundary_root(point, state.start)) return boolean(false);
+        if (is_attribute_boundary(point)) return boolean(true);
+        auto parent = point.node->parent();
         if (!parent) return boolean(true);
-        const std::size_t index = node->index_in(*parent);
+        const std::size_t index = point.node->index_in(*parent);
         return boolean(compare_points({parent, index}, state.end) < 0 && compare_points({parent, index + 1}, state.start) > 0);
     });
     I.method("cloneRange", 0, [](Realm& r, Args) {
@@ -723,6 +804,9 @@ void setup_range(Iface& I) {
         require_args(args, 1, "Range.surroundContents");
         RangeState& state = this_range();
         auto parent = range_node_argument(args, 0, "Range.surroundContents");
+        if (is_attribute_boundary(state.start) || is_attribute_boundary(state.end)) {
+            throw_dom(r, "HierarchyRequestError", "The node cannot be inserted at the start of this range.");
+        }
         // A node the range cuts through cannot be moved into the new parent
         // in one piece, unless it is text, which is split.
         const Boundary start = state.start, end = state.end;
@@ -754,11 +838,21 @@ void setup_range(Iface& I) {
         RangeState& state = this_range();
         std::shared_ptr<Node> node = state.start.node;
         std::shared_ptr<Element> context;
-        if (node->is_element()) context = std::static_pointer_cast<Element>(node);
-        else if (node->parent() && node->parent()->is_element()) context = std::static_pointer_cast<Element>(node->parent());
+        if (node && node->is_element()) context = std::static_pointer_cast<Element>(node);
+        else if (node && node->parent() && node->parent()->is_element()) {
+            context = std::static_pointer_cast<Element>(node->parent());
+        }
         if (!context || (!context->is_foreign() && context->tag_name() == "html")) {
             context = std::make_shared<Element>("body");
-            if (auto document = document_of(r, *node)) context->set_owner_document(document);
+            std::shared_ptr<Document> document;
+            if (node) {
+                document = document_of(r, *node);
+            } else if (is_attribute_boundary(state.start)) {
+                if (auto owner = node_of(state.start.attribute.get_property("ownerDocument")); owner && owner->is_document()) {
+                    document = std::static_pointer_cast<Document>(owner);
+                }
+            }
+            if (document) context->set_owner_document(document);
         }
         auto fragment = parse_fragment(r, *context, to_str(args[0]));
         if (fragment && !in_html_document(*context)) {
@@ -1116,6 +1210,9 @@ void live_note_children_changed(Node& parent, const NodeVector& added, const Nod
 
     if (!removed.empty()) {
         each_boundary(*live, [&](Boundary& boundary) {
+            // Attr is a valid Range container, but it is not connected to
+            // this node tree and is never moved by child-list mutations.
+            if (!boundary.node) return;
             if (boundary.node.get() == &parent) {
                 // A step back for each child removed before it, and never
                 // further back than where they were.

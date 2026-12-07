@@ -9,6 +9,7 @@
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/RasterBudget.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -930,11 +931,11 @@ void CanvasRenderingContext2D::capture_source_bands(std::vector<SourceBand>& out
         const long long hll = static_cast<long long>(m_height);
         out.push_back({-ox - reach, wll - ox + reach, -oy - reach, hll - oy + reach});
     }
-    // One band per filter function that reads neighbours (Phase 693): `blur`
+    // One band per filter function that draws beyond the canvas: `blur`
     // spreads its output over its kernel's radius around each source pixel,
-    // and `drop-shadow` moves that neighbourhood by its (true, unclamped)
-    // offset before blending the original — so a source pixel q feeds the
-    // bitmap iff q + offset meets the canvas within the radius. Per-pixel
+    // `offset` translates each source pixel q to q + (dx, dy), and
+    // `drop-shadow` moves that neighbourhood by its (true, unclamped) offset
+    // before blending the original. Per-pixel
     // functions only ever repaint pixels that are on the bitmap already, and
     // the original itself is read at the canvas, so neither adds a band.
     const int max_dim = std::max(m_width, m_height);
@@ -942,7 +943,10 @@ void CanvasRenderingContext2D::capture_source_bands(std::vector<SourceBand>& out
     const long long hll = static_cast<long long>(m_height);
     for (const FilterFunction& f : filter_list) {
         long long dx = 0, dy = 0, reach = 0;
-        if (f.type == FilterType::Blur) {
+        if (f.type == FilterType::Offset) {
+            dx = static_cast<long long>(f.offset_x);
+            dy = static_cast<long long>(f.offset_y);
+        } else if (f.type == FilterType::Blur) {
             const double sigma = std::isfinite(f.amount) ? std::max(0.0, static_cast<double>(f.amount)) : 0.0;
             // `make_gaussian_kernel` caps the sigma at the larger dimension and
             // truncates the kernel at three sigmas; mirror its sample radius.
@@ -1390,6 +1394,19 @@ bool parse_css_length_px(const std::string& text, float font_size_px, float x_he
     return false;
 }
 
+bool parse_svg_integer(const std::string& text, int& out) {
+    if (text.empty()) return false;
+    std::size_t begin = text.front() == '+' ? 1 : 0;
+    if (begin == text.size()) return false;
+    int value = 0;
+    const char* first = text.data() + begin;
+    const char* last = text.data() + text.size();
+    const auto parsed = std::from_chars(first, last, value, 10);
+    if (parsed.ec != std::errc{} || parsed.ptr != last) return false;
+    out = value;
+    return true;
+}
+
 bool parse_svg_filter_reference(const std::string& argument,
                                 const std::shared_ptr<const Node>& owner,
                                 FilterFunction& out) {
@@ -1406,9 +1423,9 @@ bool parse_svg_filter_reference(const std::string& argument,
     if (!filter || !filter->is_connected() || filter->element_namespace() != ElementNamespace::SVG ||
         filter->tag_name() != "filter") return false;
 
-    // Only a single feGaussianBlur whose input is SourceGraphic is implemented.
-    // Refuse rather than silently misrender any unimplemented filter attributes,
-    // primitive, chain, or input.
+    // Only one feGaussianBlur or feOffset whose input is SourceGraphic is
+    // implemented. Refuse rather than silently misrender unimplemented filter
+    // attributes, primitives, chains, or inputs.
     for (const Attribute& attribute : filter->attributes()) {
         if (attribute.has_namespace() || attribute.name != "id") return false;
     }
@@ -1419,20 +1436,28 @@ bool parse_svg_filter_reference(const std::string& argument,
         primitive = std::static_pointer_cast<Element>(child);
     }
     if (!primitive || !primitive->is_connected() ||
-        primitive->element_namespace() != ElementNamespace::SVG ||
-        primitive->tag_name() != "feGaussianBlur") return false;
+        primitive->element_namespace() != ElementNamespace::SVG) return false;
+    const bool is_blur = primitive->tag_name() == "feGaussianBlur";
+    const bool is_offset = primitive->tag_name() == "feOffset";
+    if (!is_blur && !is_offset) return false;
     for (const std::shared_ptr<Node>& child : primitive->children()) {
         if (child && child->is_element()) return false;
     }
 
     bool has_deviation = false;
     float deviation = 0.0f;
+    int offset_x = 0;
+    int offset_y = 0;
     for (const Attribute& attribute : primitive->attributes()) {
         if (attribute.has_namespace()) return false;
-        if (attribute.name == "stdDeviation") {
+        if (is_blur && attribute.name == "stdDeviation") {
             if (!parse_css_number(trim_ascii(attribute.value), deviation) ||
                 !std::isfinite(deviation) || deviation < 0.0f) return false;
             has_deviation = true;
+        } else if (is_offset && attribute.name == "dx") {
+            if (!parse_svg_integer(trim_ascii(attribute.value), offset_x)) return false;
+        } else if (is_offset && attribute.name == "dy") {
+            if (!parse_svg_integer(trim_ascii(attribute.value), offset_y)) return false;
         } else if (attribute.name == "in" && attribute.value == "SourceGraphic") {
             // The only supported input; the default for the first primitive is
             // equivalent, but no other input/result pipeline is implemented.
@@ -1440,9 +1465,15 @@ bool parse_svg_filter_reference(const std::string& argument,
             return false;
         }
     }
-    if (!has_deviation) return false;
-    out.type = FilterType::Blur;
-    out.amount = deviation;
+    if (is_blur) {
+        if (!has_deviation) return false;
+        out.type = FilterType::Blur;
+        out.amount = deviation;
+    } else {
+        out.type = FilterType::Offset;
+        out.offset_x = offset_x;
+        out.offset_y = offset_y;
+    }
     return true;
 }
 
@@ -1574,7 +1605,8 @@ void CanvasRenderingContext2D::replay_captured() {
         plane_w = x_hi - x_lo;
         plane_h = y_hi - y_lo;
         const long long cap = static_cast<long long>(kMaxImageDataPixels);
-        if (plane_w * plane_h > cap) {
+        if (plane_w <= 0 || plane_h <= 0 || plane_w > cap || plane_h > cap ||
+            plane_w > cap / plane_h) {
             plane_x0 = 0;
             plane_y0 = 0;
             plane_w = static_cast<long long>(m_width);

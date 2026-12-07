@@ -15,10 +15,8 @@ TEST(canvas_filter_local_svg_url_resolves_only_supported_filter_trees) {
         svg.appendChild(supported);
 
         var unsupported = document.createElementNS(svgNS, 'filter');
-        unsupported.setAttribute('id', 'notGaussian');
-        var offset = document.createElementNS(svgNS, 'feOffset');
-        offset.setAttribute('dx', '2');
-        unsupported.appendChild(offset);
+        unsupported.setAttribute('id', 'unsupportedPrimitive');
+        unsupported.appendChild(document.createElementNS(svgNS, 'feBlend'));
         svg.appendChild(unsupported);
         document.body.appendChild(svg);
 
@@ -44,7 +42,7 @@ TEST(canvas_filter_local_svg_url_resolves_only_supported_filter_trees) {
     assert(js.eval("ctx.filter").to_string() == "url(#FilterCase)");
     js.eval("ctx.filter = 'url(#missing)';");
     assert(js.eval("ctx.filter").to_string() == "url(#FilterCase)");
-    js.eval("ctx.filter = 'url(#notGaussian)';");
+    js.eval("ctx.filter = 'url(#unsupportedPrimitive)';");
     assert(js.eval("ctx.filter").to_string() == "url(#FilterCase)");
 
     // A URL set on a detached canvas has no connected owner document from which

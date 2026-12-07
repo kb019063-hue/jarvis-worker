@@ -868,7 +868,7 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds** ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
+| ~~**`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds**~~ **Done in Phase 906** ([phase](docs/phases/906-getcomputedstyle-shares-one-reads-work.md), [finding](docs/findings/906-every-container-rule-asked-for-every-ancestor-again.md)) ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
 | | | | |
 | **In a container query, true `or` unknown is true, and since Phase 876 the rule does not apply** ([task](docs/tasks/895-true-or-unknown-in-a-container-query-is-true.md)) | | | |
 | | | | |

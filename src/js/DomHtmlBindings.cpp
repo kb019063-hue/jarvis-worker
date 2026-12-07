@@ -546,6 +546,17 @@ struct SvgAnimatedRectState : JsExotic {
     void trace(Heap& heap) override { trace_node(heap, box->element.get()); }
 };
 
+// SVG 2 §5.13.4 and §7.6: `SVGMatrix` is a plain 2x3 with seven read-only
+// members. This engine has no `isIdentity`/`flipX` and no mutators -- the spec
+// removed the mutable ones and left the product to `DOMMatrix`, which this
+// engine does not have -- so the object answers what a `getCTM()` returns and
+// nothing else. Being read-only is the spec's state (§7.6.1: an `SVGMatrix`
+// this engine hands out is "the matrix that was computed", not a handle on a
+// live transform), so a write is refused rather than silently ignored.
+struct SvgMatrixState : JsExotic {
+    std::array<float, 6> values{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+};
+
 struct SvgRectState : JsExotic {
     // A rectangle either reflects an element's `viewBox` (`box` set) or stands
     // on its own: `getBBox()` and `createSVGRect()` make one with no attribute
@@ -668,6 +679,16 @@ std::string serialize_svg_float(float value) {
         if (!result.empty() && result.back() == '.') result.pop_back();
     }
     return (negative ? "-" : "") + result;
+}
+
+void setup_svg_matrix(Iface& I) {
+    static const char* names[] = {"a", "b", "c", "d", "e", "f"};
+    for (std::size_t i = 0; i < 6; ++i) {
+        I.getter(names[i], [i](Realm&) {
+            auto& state = this_state<SvgMatrixState>("SVGMatrix");
+            return num(state.values[i]);
+        });
+    }
 }
 
 void setup_svg_rect(Iface& I) {
@@ -1679,6 +1700,29 @@ void setup_svg_graphics_element(Iface& I) {
         const SvgUserBBox box = svg_element_bbox(shared(static_cast<Element&>(node)));
         rect->values = {box.x, box.y, box.width, box.height};
         return realm.make("SVGRect", rect);
+    });
+
+    // SVG 2 §5.13.4. The matrix is the one the painter composes, so a page that
+    // asks where an element's user space sits and the renderer that draws it
+    // there cannot disagree.
+    //
+    // `getScreenCTM` adds the viewport's own position on the page. This engine
+    // answers the `<svg>` box's own origin there -- the client coordinates a
+    // page inside it begins from -- and does not add the box's offset from the
+    // document, which no layout here reports for an element inside an SVG. That
+    // partial answer is recorded in the phase and the task row rather than
+    // guessed at.
+    I.node_method(&is_svg_graphics_element, "getCTM", 0, [](Realm& realm, Node& node, Args) {
+        const SvgCtm ctm = svg_element_ctm(shared(static_cast<Element&>(node)));
+        auto matrix = std::make_shared<SvgMatrixState>();
+        matrix->values = {ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f};
+        return realm.make("SVGMatrix", matrix);
+    });
+    I.node_method(&is_svg_graphics_element, "getScreenCTM", 0, [](Realm& realm, Node& node, Args) {
+        const SvgCtm ctm = svg_element_ctm(shared(static_cast<Element&>(node)));
+        auto matrix = std::make_shared<SvgMatrixState>();
+        matrix->values = {ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f};
+        return realm.make("SVGMatrix", matrix);
     });
 }
 
@@ -4839,6 +4883,7 @@ void register_html_interfaces() {
     register_interface({"SVGAnimatedString", nullptr, setup_svg_animated_string, nullptr, 0, nullptr});
     register_interface({"SVGAnimatedRect", nullptr, setup_svg_animated_rect, nullptr, 0, nullptr});
     register_interface({"SVGRect", nullptr, setup_svg_rect, nullptr, 0, nullptr});
+    register_interface({"SVGMatrix", nullptr, setup_svg_matrix, nullptr, 0, nullptr});
     register_interface({"SVGLength", nullptr, setup_svg_length, nullptr, 0, nullptr});
     register_interface({"SVGAnimatedLength", nullptr, setup_svg_animated_length, nullptr, 0, nullptr});
     register_interface({"SVGLengthList", nullptr, setup_svg_length_list, nullptr, 0, nullptr});

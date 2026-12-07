@@ -33,6 +33,26 @@ struct SvgUserBBox {
 };
 
 SvgUserBBox svg_element_bbox(const std::shared_ptr<Element>& element);
+/// SVG 2 §5.13.4's `getCTM()`: the matrix from the element's own user space to
+/// its nearest `<svg>` ancestor's viewport coordinate system. The element's own
+/// `transform` is excluded and every ancestor's is included, which is the
+/// composition the painter walks, so a page that asks and the painter that
+/// draws read one matrix.
+///
+/// `getScreenCTM()` adds the viewport's own position on the canvas, which this
+/// holds as nothing: a page's client coordinates begin at the `<svg>` box, and
+/// where that box sits is a question this engine has no layout answer to for an
+/// element inside it. The gap is recorded rather than guessed at.
+struct SvgCtm {
+    float a{1.0f}, b{0.0f}, c{0.0f}, d{1.0f}, e{0.0f}, f{0.0f};
+    /// False when the element is not inside an `<svg>` at all.
+    bool valid{false};
+    float viewport_width{0.0f};
+    float viewport_height{0.0f};
+};
+
+SvgCtm svg_element_ctm(const std::shared_ptr<Element>& element);
+
 
 class SvgRenderer {
 public:

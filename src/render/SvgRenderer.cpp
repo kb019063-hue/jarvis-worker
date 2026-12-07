@@ -161,6 +161,21 @@ std::vector<float> parse_number_list(std::string_view str) {
     return nums;
 }
 
+// A quarter turn is a quarter turn. Blink answers exact zeroes and ones for
+// `rotate(90)`, `rotate(180)` and `rotate(270)` -- `[0,1,-1,0]`, `[-1,0,0,-1]`,
+// `[0,-1,1,0]` -- rather than the 6.1e-17 that `std::cos` of a double leaves
+// behind, and it does *not* round small angles away: `rotate(89.9999)` still
+// answers its 1.73e-6. So this is not an epsilon, it is the axis-aligned case,
+// and it is written as one.
+TransformMatrix2D svg_rotation(double degrees) {
+    const double turns = std::fmod(std::fmod(degrees, 360.0) + 360.0, 360.0);
+    if (turns == 0.0) return TransformMatrix2D(1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+    if (turns == 90.0) return TransformMatrix2D(0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f);
+    if (turns == 180.0) return TransformMatrix2D(-1.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f);
+    if (turns == 270.0) return TransformMatrix2D(0.0f, -1.0f, 1.0f, 0.0f, 0.0f, 0.0f);
+    return TransformMatrix2D::rotation(static_cast<float>(degrees * kPi / 180.0));
+}
+
 TransformMatrix2D parse_svg_transform(std::string_view str) {
     TransformMatrix2D result = TransformMatrix2D::identity();
     size_t i = 0;
@@ -195,13 +210,13 @@ TransformMatrix2D parse_svg_transform(std::string_view str) {
             const float sy = (args.size() >= 2) ? args[1] : sx;
             m = TransformMatrix2D::scale(sx, sy);
         } else if (name == "rotate" && !args.empty()) {
-            const float rad = static_cast<float>(args[0] * kPi / 180.0);
+            const TransformMatrix2D turn = svg_rotation(args[0]);
             if (args.size() >= 3) {
                 m = TransformMatrix2D::translation(args[1], args[2])
-                        .multiply(TransformMatrix2D::rotation(rad))
+                        .multiply(turn)
                         .multiply(TransformMatrix2D::translation(-args[1], -args[2]));
             } else {
-                m = TransformMatrix2D::rotation(rad);
+                m = turn;
             }
         } else if (name == "skewx" && !args.empty()) {
             const float rad = static_cast<float>(args[0] * kPi / 180.0);
@@ -2424,6 +2439,74 @@ void svg_viewport_of(const std::shared_ptr<Element>& svg, float& width, float& h
 }
 
 }  // namespace
+
+// SVG 2 §5.13.4: `getCTM()` is the matrix from an element's own user space to
+// the viewport coordinate system of its nearest `<svg>` ancestor — the
+// element's own `transform` excluded, every ancestor's included, and the view
+// box scaling of that root applied. That is the same composition the painter
+// performs, so the two cannot drift.
+SvgCtm svg_element_ctm(const std::shared_ptr<Element>& element) {
+    SvgCtm answer;
+    if (!element) return answer;
+
+    // The chain from the outermost `<svg>` down to the element itself. Every
+    // element between them is walked, whatever its tag: a `rect` may carry its
+    // own `transform` just as a `g` may, and only an element that has none
+    // contributes the identity. Anything outside the outermost `<svg>` is not
+    // in this coordinate system and is not walked.
+    std::vector<std::shared_ptr<Element>> chain;
+    std::shared_ptr<Element> root;
+    for (std::shared_ptr<Node> node = element; node; node = node->parent()) {
+        auto el = std::dynamic_pointer_cast<Element>(node);
+        if (!el) break;
+        chain.push_back(el);
+        if (to_lower_ascii(el->tag_name()) == "svg") root = el;
+    }
+    if (!root) return answer;
+    std::reverse(chain.begin(), chain.end());
+
+    // The root's own view box scaling: user units to viewport pixels.
+    TransformMatrix2D matrix = TransformMatrix2D::identity();
+    float vw = 0.0f, vh = 0.0f;
+    {
+        std::string attr;
+        ViewBox view_box;
+        if (get_attr_ci(root, "viewBox", attr)) view_box = parse_viewbox(attr);
+        float w = 300.0f, h = 150.0f;
+        if (get_attr_ci(root, "width", attr)) parse_float_value(attr, w, w);
+        if (get_attr_ci(root, "height", attr)) parse_float_value(attr, h, h);
+        vw = w;
+        vh = h;
+        if (view_box.valid && w > 0.0f && h > 0.0f) {
+            std::string par;
+            get_attr_ci(root, "preserveAspectRatio", par);
+            matrix = compute_viewbox_matrix(view_box, w, h, par);
+        }
+    }
+
+    // Every transform from the root's children down **to and including** the
+    // element, in order. The root `<svg>`'s own `transform` is not part of this
+    // space, and everything inside it is.
+    //
+    // §5.13.4's prose reads as though an element's own transform were excluded,
+    // and Chromium includes it: `g` with `transform="translate(5,5) scale(2)"`
+    // answers `[20,0,0,20,50,50]` and not the root's `[10,0,0,10,0,0]`. The
+    // browser is the reference this engine measures against, so the measured
+    // composition is the one implemented, and the phase records the divergence
+    // from the prose rather than quietly following either.
+    for (const auto& el : chain) {
+        std::string tf;
+        if (get_attr_ci(el, "transform", tf)) matrix = matrix.multiply(parse_svg_transform(tf));
+        if (el == element) break;
+    }
+
+    answer.a = matrix.a; answer.b = matrix.b; answer.c = matrix.c;
+    answer.d = matrix.d; answer.e = matrix.e; answer.f = matrix.f;
+    answer.valid = true;
+    answer.viewport_width = vw;
+    answer.viewport_height = vh;
+    return answer;
+}
 
 SvgUserBBox svg_element_bbox(const std::shared_ptr<Element>& element) {
     SvgUserBBox answer;

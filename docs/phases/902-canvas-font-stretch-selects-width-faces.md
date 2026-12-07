@@ -49,6 +49,9 @@ class best answers the request.
   matching, measurement, paint).
 - `make -j2 all && make -j2 test` → **`build/litebird` completed; all 871 engine
   test suites passed**, followed by 114/114 cross-origin checks.
+- `make -j2 asan-suite SUITE=tests/suites/902-canvas-font-stretch-selects-width-faces.cpp`
+  → the same **61 checks passed** under ASan/UBSan.
+- `make -j2 fuzz` → all seven fuzz targets completed with **0 findings**.
 
 ## 4. What is still open
 

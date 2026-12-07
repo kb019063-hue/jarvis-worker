@@ -67,6 +67,11 @@ TEST(a_not_or_a_name_in_a_container_query_is_read) {
          "@container side (min-width: 400px)", false},
         {"the name declared in the sheet", "", "",
          "#c { container-type: inline-size; width: 500px; container-name: side; } @container side (min-width: 400px)", true},
+        // The `container` shorthand carries the name too; both readers read it.
+        {"the name in the container shorthand", "container: side / inline-size; width: 500px", "", "@container side (min-width: 400px)", true},
+        {"the container shorthand without a name", "container: inline-size; width: 500px", "", "@container side (min-width: 400px)", false},
+        {"the container shorthand, an unnamed query", "container: side / inline-size; width: 500px", "", "@container (min-width: 400px)", true},
+        {"the container shorthand, two names", "container: side main / inline-size; width: 500px", "", "@container main (min-width: 400px)", true},
         {"a name and not", WIDE_SIDE, "", "@container side not (min-width: 400px)", false},
         {"a name and not, in a 300px container", "container-type: inline-size; width: 300px; container-name: side", "",
          "@container side not (min-width: 400px)", true},

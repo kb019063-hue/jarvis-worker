@@ -62,7 +62,7 @@ const std::unordered_set<std::string>& known_properties() {
         "bottom", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side",
         "caret-color", "clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill",
         "column-gap", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
-        "column-width", "columns", "contain", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
+        "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
         "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
         "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
         "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
@@ -5173,6 +5173,45 @@ litebird::CalcContext make_calc_context(Realm& realm, const Element& subject, do
     return ctx;
 }
 
+// Whether `block` declares a query container for the inline axis: the
+// `container-type` longhand, or, where there is none, the `container`
+// shorthand, which the cascade reads for its type the same way (Phase 845).
+bool inline_query_container(const Block& block) {
+    std::string value;
+    if (declared_in(block, "container-type", value) == Found::Yes) {
+        const std::string lower = ascii_lower(value);
+        return lower == "inline-size" || lower == "size";
+    }
+    if (declared_in(block, "container", value) != Found::Yes) return false;
+    const std::string lower = ascii_lower(value);
+    return lower.find("inline-size") != std::string::npos || lower.find("size") != std::string::npos;
+}
+
+// Whether the query container `block` has the name `name`: `container-name`,
+// or, where there is none, the part of the `container` shorthand before its
+// `/`. Names are case-sensitive and a list may hold several.
+bool query_container_has_name(const Block& block, std::string_view name) {
+    std::string names;
+    bool shorthand = false;
+    if (declared_in(block, "container-name", names) != Found::Yes) {
+        if (declared_in(block, "container", names) != Found::Yes) return false;
+        shorthand = true;
+    }
+    std::string_view value = names;
+    if (shorthand) {
+        const size_t slash = value.find('/');
+        if (slash == std::string_view::npos) return false;
+        value = value.substr(0, slash);
+    }
+    for (size_t i = 0; i < value.size();) {
+        while (i < value.size() && (std::isspace(static_cast<unsigned char>(value[i])) || value[i] == ',')) ++i;
+        const size_t start = i;
+        while (i < value.size() && !std::isspace(static_cast<unsigned char>(value[i])) && value[i] != ',') ++i;
+        if (i > start && value.substr(start, i - start) == name) return true;
+    }
+    return false;
+}
+
 bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element) {
     // The prelude is read by the same parser the cascade uses, so that the
     // two readers of a container query cannot answer differently: a name
@@ -5186,25 +5225,8 @@ bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& 
         for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
             Block block;
             compute_block(realm, *at, block, top);
-            std::string ct;
-            if (declared_in(block, "container-type", ct) != Found::Yes) continue;
-            std::string lower = ascii_lower(ct);
-            if (lower != "inline-size" && lower != "size") continue;
-            if (!q.name.empty()) {
-                std::string names;
-                if (declared_in(block, "container-name", names) != Found::Yes) continue;
-                bool named_ok = false;
-                for (size_t i = 0; i < names.size();) {
-                    while (i < names.size() && (std::isspace(static_cast<unsigned char>(names[i])) || names[i] == ',')) ++i;
-                    const size_t start = i;
-                    while (i < names.size() && !std::isspace(static_cast<unsigned char>(names[i])) && names[i] != ',') ++i;
-                    if (i > start && std::string_view(names).substr(start, i - start) == q.name) {
-                        named_ok = true;
-                        break;
-                    }
-                }
-                if (!named_ok) continue;
-            }
+            if (!inline_query_container(block)) continue;
+            if (!q.name.empty() && !query_container_has_name(block, q.name)) continue;
             // The nearest query container of that name decides this condition;
             // a farther one is not tried, but the next condition of the list
             // may name another.

@@ -668,7 +668,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with `width: auto` is as wide as its containing block** ([task](docs/tasks/873-an-absolutely-positioned-box-with-width-auto-does-not-shrink-to-fit.md)) | | | |
 | | | | |
-| **A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`** ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
+| ~~**A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`**~~ **Done in Phase 892** ([phase](docs/phases/892-a-negative-percentage-is-a-share.md), [finding](docs/findings/892-a-negative-percentage-was-read-as-no-percentage.md)) ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
 | | | | |
 | **`text-indent` moves no line** ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
 | | | | |

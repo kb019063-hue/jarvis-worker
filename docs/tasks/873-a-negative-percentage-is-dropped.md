@@ -25,7 +25,13 @@ margins and the padding. `margin-left: -50%` beside `left: 50%` is how a box
 was centred before `transform`; `calc(100px - 10%)` is how a gutter is taken
 off a fixed width.
 
-**Still open:** the first seven rows of the table. A percentage of a padding
+**Resolved by Phase 892** (`docs/phases/892-a-negative-percentage-is-a-share.md`,
+finding 892): the first seven rows of the table now match the standard. The
+sentinel is `kNoPercent`, a value no percentage can equal, so a negative share
+is kept. Layout clamps a negative width, height, or padding to 0 where it is
+used, and refuses a plain negative width or padding at parse.
+
+**Was open:** the first seven rows of the table. A percentage of a padding
 below zero is not valid and is not asked; a `calc()` there that comes out
 below zero is clamped to 0 where it is used, not dropped.
 

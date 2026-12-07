@@ -2448,6 +2448,13 @@ static bool is_percentage_value(std::string_view val) {
     return false;
 }
 
+/// The share a box length of a property that cannot be negative keeps: a
+/// negative percentage is not a share, so the declaration answers as if that
+/// part were not written, as a negative length of the same property does.
+static float non_negative_share(float share) {
+    return share >= 0.0f ? share : kNoPercent;
+}
+
 /// The properties whose percentage is a share of the containing block -- which
 /// CSS 2.1 §10.3.7 and following name and the cascade is not told what is. A
 /// `calc()` in one of them keeps its percentage rather than being made a share
@@ -2527,9 +2534,9 @@ EdgeSizes StyleResolver::parse_box_edges(std::string_view val, EdgeSizes* percen
         while (raw_ss >> token) {
             float number = 0.0f;
             try { number = std::stof(token); } catch (...) { number = 0.0f; }
-            raw.push_back(is_percentage_value(token) ? number : -1.0f);
+            raw.push_back(is_percentage_value(token) ? number : kNoPercent);
         }
-        const auto edges = to_edges(raw, is_pct, -1.0f);
+        const auto edges = to_edges(raw, is_pct, kNoPercent);
         *percent_out = EdgeSizes(edges[0], edges[1], edges[2], edges[3]);
     }
 
@@ -4658,11 +4665,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             const bool pct = is_percentage_value(val);
             const float length = parse_length(val, -1.0f);
             if (pct) {
-                *percent = length;
+                *percent = non_negative_share(length);
                 *pixels = -1.0f;
             } else {
                 *pixels = length;
-                *percent = -1.0f;
+                *percent = kNoPercent;
             }
         }
         // `width: fit-content` is a width the cascade cannot compute on its own;
@@ -4742,10 +4749,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *pixels = 0.0f;
         } else {
             *pixels = parse_length(val, 0.0f);
-            *percent = -1.0f;
+            *percent = kNoPercent;
         }
     } else if (prop == "padding") {
         style.padding = parse_box_edges(val, &style.padding_percent);
+        style.padding_percent = EdgeSizes(non_negative_share(style.padding_percent.top),
+                                          non_negative_share(style.padding_percent.right),
+                                          non_negative_share(style.padding_percent.bottom),
+                                          non_negative_share(style.padding_percent.left));
     } else if (prop == "padding-top" || prop == "padding-right" ||
                prop == "padding-bottom" || prop == "padding-left") {
         float* pixels = nullptr;
@@ -4761,11 +4772,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *pixels = 0.0f;
             *calc_static = deferred_pixels;
         } else if (is_percentage_value(val)) {
-            *percent = parse_length(val, 0.0f);   // resolved by layout
+            *percent = non_negative_share(parse_length(val, 0.0f));   // resolved by layout
             *pixels = 0.0f;
         } else {
             *pixels = parse_length(val, 0.0f);
-            *percent = -1.0f;
+            *percent = kNoPercent;
         }
     } else if (prop == "border-radius") {
         if (is_percentage_value(val)) {

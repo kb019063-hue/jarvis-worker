@@ -190,10 +190,10 @@ void prepare_document_body(LayoutBox& box) {
     const auto& s = *box.style;
     if (!s.margin_top_auto && !s.margin_right_auto && !s.margin_bottom_auto && !s.margin_left_auto) return;
     ComputedStyle used = s;
-    if (s.margin_top_auto) { used.margin.top = 0.0f; used.margin_percent.top = -1.0f; }
-    if (s.margin_right_auto) { used.margin.right = 0.0f; used.margin_percent.right = -1.0f; }
-    if (s.margin_bottom_auto) { used.margin.bottom = 0.0f; used.margin_percent.bottom = -1.0f; }
-    if (s.margin_left_auto) { used.margin.left = 0.0f; used.margin_percent.left = -1.0f; }
+    if (s.margin_top_auto) { used.margin.top = 0.0f; used.margin_percent.top = kNoPercent; }
+    if (s.margin_right_auto) { used.margin.right = 0.0f; used.margin_percent.right = kNoPercent; }
+    if (s.margin_bottom_auto) { used.margin.bottom = 0.0f; used.margin_percent.bottom = kNoPercent; }
+    if (s.margin_left_auto) { used.margin.left = 0.0f; used.margin_percent.left = kNoPercent; }
     box.style = std::make_shared<const ComputedStyle>(std::move(used));
 }
 
@@ -1355,10 +1355,10 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             if (auto html = doc->document_element()) {
                 if (html->tag_name() == "html") {
                     const ComputedStyle root_style = resolver.resolve_style(html, nullptr);
-                    root_margin.top = root_style.margin_percent.top >= 0.0f
+                    root_margin.top = root_style.margin_percent.top != kNoPercent
                                           ? root_style.margin_percent.top * viewport_width / 100.0f
                                           : root_style.margin.top;
-                    root_margin.left = root_style.margin_percent.left >= 0.0f
+                    root_margin.left = root_style.margin_percent.left != kNoPercent
                                            ? root_style.margin_percent.left * viewport_width / 100.0f
                                            : root_style.margin.left;
                     has_root_margin = root_margin.top != 0.0f || root_margin.left != 0.0f;

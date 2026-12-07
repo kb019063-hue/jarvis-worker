@@ -382,6 +382,14 @@ history, and is left alone. The suite count is the landing session's
 (`make metrics-suites`). `XML_FLOOR` and the two ASan floors are a person's
 to correct, and `docs/metrics.json` says why.
 
+A figure that is derived stays derived. `unit_suites` is in the ledger with a
+`"derived"` marker, not a number, because `tools/ci/check_numbers.py` counts it
+from the tree and lists it in `LANDING_SESSIONS`. It is tempting to replace
+that marker with the count you just measured -- it reads like a gap being
+filled -- but the number is stale the moment another pull request adds a suite,
+and the ledger is then claiming a measurement nobody made. Phase 884 did this
+and the tree had already moved from 855 to 874 by the time it landed.
+
 ## What "done" means
 
 At length: `docs/rules/done.md`.
@@ -668,7 +676,7 @@ was when the last watch ended.
 | | | | |
 | **An out-of-flow `display: inline` element is not blockified and loses its box around blocks** ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
 | | | | |
-| **A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`** ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
+| ~~**A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`**~~ **Done in Phase 892** ([phase](docs/phases/892-a-negative-percentage-is-a-share.md), [finding](docs/findings/892-a-negative-percentage-was-read-as-no-percentage.md)) ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
 | | | | |
 | **`text-indent` moves no line** ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
 | | | | |
@@ -686,13 +694,19 @@ was when the last watch ended.
 | | | | |
 | **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
 | | | | |
-| ~~**An empty declaration block gets two spaces**~~ since Phase 875 ([phase](docs/phases/875-empty-style-rule-serialization.md)) ([task](docs/tasks/853-an-empty-declaration-block-gets-two-spaces.md)) | | | |
-| | | | |
 | **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
 | **A Range, named by two boundary points, by three implementations** ([task](docs/tasks/859-a-range-named-by-two-boundary-points.md)) | | | |
 | | | | |
 | **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
+| | | | |
+| **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
+| | | | |
+| **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
+| | | | |
+| **A selection has no `extend()`** ([task](docs/tasks/894-a-selection-has-no-extend.md)) | | | |
+| | | | |
+| **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
 | **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |
@@ -719,8 +733,6 @@ was when the last watch ended.
 | **`all: revert` drops what the user-agent sheet sets, except `display`** ([task](docs/tasks/861-all-revert-drops-what-the-user-agent-sheet-sets.md)) | | | |
 | | | | |
 | **Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing** ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
-| | | | |
-| ~~**A zero length is read back `0`, where both references read `0px`**~~ **Done in Phase 840** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) ([phase](docs/phases/840-a-zero-length-is-read-back-with-its-unit.md), [finding](docs/findings/840-a-grammarless-length-was-echoed-as-written.md)) | | | |
 | | | | |
 | **A `border-spacing` read back writes two components where the references write one** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) | | | |
 | | | | |
@@ -752,7 +764,7 @@ was when the last watch ended.
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
-| **An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object** ([task](docs/tasks/873-an-uncaught-symbol-is-reported-without-its-description.md)) | | | |
+| ~~**An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object**~~ **Done in Phase 899** ([phase](docs/phases/899-the-report-keeps-the-symbols-description.md), [finding](docs/findings/899-the-report-hid-the-symbol-and-the-event-said-nothing.md)) ([task](docs/tasks/873-an-uncaught-symbol-is-reported-without-its-description.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -816,7 +828,7 @@ was when the last watch ended.
 | | | | |
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
 | | | | |
-| **`-webkit-background-clip: text` is not read, where `background-clip: text` is** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) | | | |
+| ~~**`-webkit-background-clip: text` is not read, where `background-clip: text` is**~~ **Read as the same property in Phase 904** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) ([phase](docs/phases/904-webkit-background-clip-is-the-plain-name.md), [finding](docs/findings/904-the-prefixed-name-was-not-the-property.md)) | | | |
 | | | | |
 | **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |
@@ -850,7 +862,7 @@ was when the last watch ended.
 | | | | |
 | **The tree-walker's per-iteration cost is measured since Phase 204** ([task](docs/tasks/the-tree-walkers-per-iteration-cost-is-measured-since-phase.md)) | | | |
 | | | | |
-| **A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion** ([task](docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md)) | | | |
+| ~~**A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion**~~ **Done in Phase 901** ([phase](docs/phases/901-tail-call-js-eval-and-sync-call-frames.md), [finding](docs/findings/901-sret-and-depth-guard-blocked-every-eval-tail-call.md)) ([task](docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md)) | | | |
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |
@@ -870,11 +882,21 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds** ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
 | | | | |
-| **In a container query, true `or` unknown is true, and since Phase 876 the rule does not apply** ([task](docs/tasks/895-true-or-unknown-in-a-container-query-is-true.md)) | | | |
+| **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
+| | | | |
+| **A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
+| | | | |
+| **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
+| | | | |
+| **`getCTM()` of a nested `<svg>`, and of what is in it, is the outer one's; the matrix has no `inverse()`** ([task](docs/tasks/915-getctm-of-a-nested-svg-is-the-outer-ones.md)) | | | |
+| | | | |
+| **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
+| | | | |
+| **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
+| | | | |
+| **A flex item's percentage margin and padding are shares of its own width** ([task](docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md)) | | | |
 | | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
-| | | | |
-| **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |

@@ -4,7 +4,7 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-rules-write` writes it from a
 # run, and a person reads what it wrote.
-# 200 cases, 7718 graded answers, 0 excluded, 812 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 7701 graded answers, 0 excluded, 800 disagreements, 0 unanswered, 0 refusals
 #
 case-0001 :: sheet:bad:import
 case-0001 :: sheet:bad:length
@@ -14,8 +14,6 @@ case-0002 :: sheet:bad:import
 case-0002 :: sheet:bad:length
 case-0002 :: sheet:bad:media-no-query
 case-0002 :: sheet:bad:unclosed
-case-0002 :: sheet:rule0:cssText
-case-0002 :: sheet:rule0:selectorText
 case-0003 :: sheet:bad:import
 case-0003 :: sheet:bad:length
 case-0003 :: sheet:bad:media-no-query
@@ -76,8 +74,6 @@ case-0017 :: sheet:bad:import
 case-0017 :: sheet:bad:length
 case-0017 :: sheet:bad:media-no-query
 case-0017 :: sheet:bad:unclosed
-case-0017 :: sheet:rule0:cssText
-case-0017 :: sheet:rule0:selectorText
 case-0018 :: sheet:bad:import
 case-0018 :: sheet:bad:length
 case-0018 :: sheet:bad:media-no-query
@@ -210,8 +206,6 @@ case-0050 :: sheet:bad:import
 case-0050 :: sheet:bad:length
 case-0050 :: sheet:bad:media-no-query
 case-0050 :: sheet:bad:unclosed
-case-0050 :: sheet:rule0:cssText
-case-0050 :: sheet:rule0:selectorText
 case-0051 :: sheet:bad:import
 case-0051 :: sheet:bad:length
 case-0051 :: sheet:bad:media-no-query
@@ -552,8 +546,6 @@ case-0135 :: sheet:bad:import
 case-0135 :: sheet:bad:length
 case-0135 :: sheet:bad:media-no-query
 case-0135 :: sheet:bad:unclosed
-case-0135 :: sheet:rule0:cssText
-case-0135 :: sheet:rule0:selectorText
 case-0136 :: sheet:bad:import
 case-0136 :: sheet:bad:length
 case-0136 :: sheet:bad:media-no-query
@@ -678,8 +670,6 @@ case-0166 :: sheet:bad:import
 case-0166 :: sheet:bad:length
 case-0166 :: sheet:bad:media-no-query
 case-0166 :: sheet:bad:unclosed
-case-0166 :: sheet:rule0:cssText
-case-0166 :: sheet:rule0:selectorText
 case-0167 :: sheet:bad:import
 case-0167 :: sheet:bad:length
 case-0167 :: sheet:bad:media-no-query
@@ -720,8 +710,6 @@ case-0176 :: sheet:bad:import
 case-0176 :: sheet:bad:length
 case-0176 :: sheet:bad:media-no-query
 case-0176 :: sheet:bad:unclosed
-case-0176 :: sheet:rule0:cssText
-case-0176 :: sheet:rule0:selectorText
 case-0177 :: sheet:bad:import
 case-0177 :: sheet:bad:length
 case-0177 :: sheet:bad:media-no-query

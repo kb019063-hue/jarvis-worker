@@ -1154,7 +1154,13 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         if (is_digit_codepoint(cp)) return kTagCommon;
         return kTagArab;
     }
-    if ((cp >= 0x0590u && cp <= 0x05FFu) || (cp >= 0xFB1Du && cp <= 0xFB4Fu)) return kTagHebr;
+    // Exact Unicode 17 Script=Hebrew; unassigned block/presentation-form
+    // holes are not strong Hebrew. Leave them to the contextual policy.
+    if ((cp >= 0x0591u && cp <= 0x05C7u) || (cp >= 0x05D0u && cp <= 0x05EAu) ||
+        (cp >= 0x05EFu && cp <= 0x05F4u) || (cp >= 0xFB1Du && cp <= 0xFB36u) ||
+        (cp >= 0xFB38u && cp <= 0xFB3Cu) || cp == 0xFB3Eu ||
+        (cp >= 0xFB40u && cp <= 0xFB41u) || (cp >= 0xFB43u && cp <= 0xFB44u) ||
+        (cp >= 0xFB46u && cp <= 0xFB4Fu)) return kTagHebr;
     // Exact Unicode 17 Script=Syriac includes the Supplement letters;
     // U+070E/074B/074C are unassigned, not strong Syriac. Keep them contextual.
     if ((cp >= 0x0700u && cp <= 0x070Du) || (cp >= 0x070Fu && cp <= 0x074Au) ||

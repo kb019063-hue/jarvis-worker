@@ -98,7 +98,10 @@ std::string primitive_text(const JsValue& value) {
 
 std::string js_describe_thrown(const JsValue& value) {
     if (!value.is_object_like()) {
-        if (value.type == JsType::Symbol) return "Symbol()";
+        // A symbol keeps its description, as `String(symbol)` does:
+        // `Symbol(sym)`, and `Symbol()` for one with none (Phase 899,
+        // finding 899). The inert "Symbol()" hid what was thrown.
+        if (value.type == JsType::Symbol) return value.to_string();
         return primitive_text(value);
     }
     if (value.type == JsType::Object && value.object_val) {
@@ -120,13 +123,7 @@ std::string js_describe_thrown(const JsValue& value) {
     return "[object Object]";
 }
 
-namespace {
-
-/// Uncaught output can afford the observable conversion that contextual error
-/// messages cannot: a thrown object is described by its String value. Keep it
-/// rooted while a user-defined toString runs, and fall back to the inert
-/// description if that conversion itself throws.
-std::string describe_uncaught_value(const JsValue& value) {
+std::string js_describe_uncaught(const JsValue& value) {
     if (!value.is_object_like() || value.type == JsType::Symbol) return js_describe_thrown(value);
 
     JsValue rooted = value;
@@ -147,6 +144,8 @@ std::string describe_uncaught_value(const JsValue& value) {
     }
 }
 
+namespace {
+
 /// What a native walk holds while it can run script beside it (finding 897).
 /// The addresses are taken when the collector asks, so a vector that grew
 /// since the registration is rooted as it stands then; nothing reallocates it
@@ -154,7 +153,7 @@ std::string describe_uncaught_value(const JsValue& value) {
 /// live only in the walk's own locals, and a collection at a statement inside
 /// `next()` frees them: the walk then walks on over freed values, ends with
 /// no list, and a transfer over it leaves its ArrayBuffer whole — the defect
-/// row 34 was filed for. `describe_uncaught_value`'s Root is this for one
+/// row 34 was filed for. `js_describe_uncaught`'s Root is this for one
 /// value; this is the same for a walk's few values and its lists.
 struct WalkRoots {
     WalkRoots(std::initializer_list<const JsValue*> values,
@@ -253,7 +252,7 @@ bool (*js_uncaught_handler)(const JsValue& value) = nullptr;
 void js_report_uncaught(const JsValue& value) {
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
-    std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(describe_uncaught_value(value))) << std::endl;
+    std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_uncaught(value))) << std::endl;
 }
 
 void js_report_uncaught(const std::exception& ex) {
@@ -273,7 +272,7 @@ void js_report_uncaught(const std::exception& ex) {
 
 void js_report_unhandled_rejection(const JsValue& reason) {
     g_uncaught_errors.fetch_add(1);
-    std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(describe_uncaught_value(reason))) << std::endl;
+    std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(js_describe_uncaught(reason))) << std::endl;
 }
 
 JsScriptScope::JsScriptScope() : m_loop(EventLoop::default_loop()) {

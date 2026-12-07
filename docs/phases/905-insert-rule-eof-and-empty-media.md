@@ -36,7 +36,9 @@ separate misplaced `@import` error task is still open.
 * `make diff-rules`: 200 cases, 7,718 graded answers, no exclusions, unanswered
   answers or refusals. On starting main the exact ledger falls from 800 to 200:
   200 EOF answers, 200 empty-media answers, and 200 list lengths healed; no
-  new disagreement. The ledger is generated from the measured run.
+  new disagreement. After merging main, the updated corpus grades 7,701
+  answers and the ledger again falls from 800 to 200, with no new debt.
+  The ledger is generated from the measured run.
 * An outside-corpus `tools/conformance/compare_with_jsdom.py` page measuring
   insertion, serialization, errors, list length and nested rules gave 0/9
   matching lines before and 9/9 after. Chromium was independently measured

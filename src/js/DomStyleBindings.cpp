@@ -142,6 +142,10 @@ const std::unordered_map<std::string, std::string>& webkit_aliases() {
         {"-webkit-align-content", "align-content"},
         {"-webkit-align-items", "align-items"},
         {"-webkit-align-self", "align-self"},
+        // CSS Backgrounds 4 (Compatibility Standard): the prefixed name is the
+        // one pages have written for years, and it is the same property as the
+        // plain one -- read, written and read back as `background-clip`.
+        {"-webkit-background-clip", "background-clip"},
         {"-webkit-flex", "flex"},
         {"-webkit-flex-basis", "flex-basis"},
         {"-webkit-flex-direction", "flex-direction"},
@@ -4319,16 +4323,11 @@ std::string serialise_media_text(const std::string& raw) {
     return out;
 }
 
-/// Whether the list's text matches at all: a media query list matches when
-/// ANY of its alternatives matches (both references apply a sheet whose list
-/// is `screen, print` on this engine's screen).
+/// Whether the list's text matches at all. The parser's query answers the
+/// comma list itself — any alternative that matches applies (Phase 870) — so
+/// this is the parse-and-ask, the same call `matchMedia` makes.
 bool media_text_matches(const std::string& text) {
-    const std::vector<std::string> alternatives = media_alternatives(text);
-    if (alternatives.empty()) return evaluate_media_query(text);
-    for (const std::string& alternative : alternatives) {
-        if (evaluate_media_query(alternative)) return true;
-    }
-    return false;
+    return evaluate_media_query(text);
 }
 
 std::vector<std::string> media_alternatives(const std::string& query) {

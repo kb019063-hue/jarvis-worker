@@ -546,6 +546,16 @@ struct SvgAnimatedRectState : JsExotic {
     void trace(Heap& heap) override { trace_node(heap, box->element.get()); }
 };
 
+// SVG 2 §7.6: `SVGMatrix` is a plain 2x3. Chromium's members are writable on
+// the instance -- `m.a = 99` reads back 99 -- so this holds the six values in
+// the object and lets a page write them, which is what `SVGRect` does with its
+// four. The mutators the old spec had (`multiply`, `inverse`, `scale`) are gone
+// from SVG 2 and are not here; a page that wants them gets `DOMMatrix`, which
+// this engine does not implement, so `typeof DOMMatrix` is still `undefined`.
+struct SvgMatrixState : JsExotic {
+    std::array<float, 6> values{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+};
+
 struct SvgRectState : JsExotic {
     // A rectangle either reflects an element's `viewBox` (`box` set) or stands
     // on its own: `getBBox()` and `createSVGRect()` make one with no attribute
@@ -668,6 +678,19 @@ std::string serialize_svg_float(float value) {
         if (!result.empty() && result.back() == '.') result.pop_back();
     }
     return (negative ? "-" : "") + result;
+}
+
+void setup_svg_matrix(Iface& I) {
+    static const char* names[] = {"a", "b", "c", "d", "e", "f"};
+    for (std::size_t i = 0; i < 6; ++i) {
+        I.accessor(names[i], [i](Realm&) {
+            auto& state = this_state<SvgMatrixState>("SVGMatrix");
+            return num(state.values[i]);
+        }, [i](Realm&, const JsValue& value) {
+            auto& state = this_state<SvgMatrixState>("SVGMatrix");
+            state.values[i] = static_cast<float>(to_double(value));
+        });
+    }
 }
 
 void setup_svg_rect(Iface& I) {
@@ -1679,6 +1702,47 @@ void setup_svg_graphics_element(Iface& I) {
         const SvgUserBBox box = svg_element_bbox(shared(static_cast<Element&>(node)));
         rect->values = {box.x, box.y, box.width, box.height};
         return realm.make("SVGRect", rect);
+    });
+
+    // SVG 2 §5.13.4. The matrix is the one the painter composes, so a page that
+    // asks where an element's user space sits and the renderer that draws it
+    // there cannot disagree.
+    //
+    // `getScreenCTM` adds the viewport's own position on the page. This engine
+    // answers the `<svg>` box's own origin there -- the client coordinates a
+    // page inside it begins from -- and does not add the box's offset from the
+    // document, which no layout here reports for an element inside an SVG. That
+    // partial answer is recorded in the phase and the task row rather than
+    // guessed at.
+    I.node_method(&is_svg_graphics_element, "getCTM", 0, [](Realm& realm, Node& node, Args) {
+        const SvgCtm ctm = svg_element_ctm(shared(static_cast<Element&>(node)));
+        auto matrix = std::make_shared<SvgMatrixState>();
+        matrix->values = {ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f};
+        return realm.make("SVGMatrix", matrix);
+    });
+    I.node_method(&is_svg_graphics_element, "getScreenCTM", 0, [](Realm& realm, Node& node, Args) {
+        const SvgCtm ctm = svg_element_ctm(shared(static_cast<Element&>(node)));
+        auto matrix = std::make_shared<SvgMatrixState>();
+        matrix->values = {ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f};
+        // The viewport's own place on the page. An element *inside* an SVG has
+        // no layout box, so the offset comes from the `<svg>` root, which does:
+        // its client box plus any scroll, exactly as `getBoundingClientRect`
+        // composes it. A root that has no box on the page (detached, or a
+        // document with no layout yet) contributes no offset, which is what a
+        // client coordinate system beginning at zero would answer.
+        if (auto root = ctm.viewport_root) {
+            if (root->is_connected()) {
+                if (auto document = document_of(realm, *root)) {
+                    document->ensure_layout();
+                    if (root->has_layout_box()) {
+                        const Rect box = root->bounding_box();
+                        matrix->values[4] += box.x - document->scroll_x();
+                        matrix->values[5] += box.y - document->scroll_y();
+                    }
+                }
+            }
+        }
+        return realm.make("SVGMatrix", matrix);
     });
 }
 
@@ -4839,6 +4903,7 @@ void register_html_interfaces() {
     register_interface({"SVGAnimatedString", nullptr, setup_svg_animated_string, nullptr, 0, nullptr});
     register_interface({"SVGAnimatedRect", nullptr, setup_svg_animated_rect, nullptr, 0, nullptr});
     register_interface({"SVGRect", nullptr, setup_svg_rect, nullptr, 0, nullptr});
+    register_interface({"SVGMatrix", nullptr, setup_svg_matrix, nullptr, 0, nullptr});
     register_interface({"SVGLength", nullptr, setup_svg_length, nullptr, 0, nullptr});
     register_interface({"SVGAnimatedLength", nullptr, setup_svg_animated_length, nullptr, 0, nullptr});
     register_interface({"SVGLengthList", nullptr, setup_svg_length_list, nullptr, 0, nullptr});

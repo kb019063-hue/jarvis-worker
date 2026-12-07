@@ -197,7 +197,7 @@ DEEP_RANDOM ?= 300
 DEEP_ASAN_RANDOM ?= 150
 DEEP_ASAN_DEPTH ?= 10000
 
-.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
+.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-svg-ctm verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
 
 all: $(TARGET)
 
@@ -832,6 +832,49 @@ walkers-selftest:
 	@python3 tools/computed/diff_walkers.py --self-test
 	@python3 tools/computed/walkers.py --vocabulary
 
+## a selection — `window.getSelection()`: its anchor and its focus (which need not
+## be in document order), the ranges it holds, `collapse`, `setBaseAndExtent`,
+## `extend`, `selectAllChildren`, `addRange`/`removeRange`, `isCollapsed`, `type`,
+## and what `deleteFromDocument` leaves. Graded only where jsdom and Chromium agree,
+## with a ledger (`tests/computed/selection-ledger.txt`) that may only fall. Three
+## shapes are excluded because the references disagree: a selection's `toString()`
+## across a block boundary, `direction`, and `containsNode(node, true)`.
+## `--mutation` changes one text node on the page the engine alone reads.
+.PHONY: diff-selection diff-selection-write diff-selection-mutation selection-selftest
+diff-selection: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET)
+
+diff-selection-write: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET) --write
+
+diff-selection-mutation: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET) --mutation
+
+selection-selftest:
+	@python3 tools/computed/diff_selection.py --self-test
+	@python3 tools/computed/selection.py --vocabulary
+
+## the objects a tree hands out — `classList` and `relList` (`DOMTokenList`), the
+## `attributes` map (`NamedNodeMap`), `dataset` (`DOMStringMap`), and the live
+## collections (`children`, `getElementsByClassName`, `childNodes`) against the
+## static one `querySelectorAll` returns. Graded only where jsdom and Chromium
+## agree, with a ledger (`tests/computed/collections-ledger.txt`) that may only
+## fall — this lane found nothing to put in it. `--mutation` renames a token on the
+## page the engine alone reads.
+.PHONY: diff-collections diff-collections-write diff-collections-mutation collections-selftest
+diff-collections: $(TARGET)
+	@python3 tools/computed/diff_collections.py --binary $(TARGET)
+
+diff-collections-write: $(TARGET)
+	@python3 tools/computed/diff_collections.py --binary $(TARGET) --write
+
+diff-collections-mutation: $(TARGET)
+	@python3 tools/computed/diff_collections.py --binary $(TARGET) --mutation
+
+collections-selftest:
+	@python3 tools/computed/diff_collections.py --self-test
+	@python3 tools/computed/collection_objects.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned
@@ -1270,6 +1313,13 @@ fuzz-media: $(MEDIA_CHECK_TARGET)
 ## and upstream WPT CSS Color 4/5 valid/invalid computed vectors.
 verify-color: $(COLOR_CHECK_TARGET)
 	@python3 tools/verify_color.py --binary $(COLOR_CHECK_TARGET)
+
+## SVG getCTM()/getScreenCTM() against pinned headless Chromium. jsdom has no
+## getCTM, so Chromium is the only reference; the script measures the quarter
+## turns, the preserveAspectRatio modes, the nesting order and the screen
+## offset, and every mismatch is nonzero.
+verify-svg-ctm: $(TARGET)
+	@python3 tools/conformance/verify_svg_ctm.py --binary $(BUILD_DIR)/litebird
 
 ## Adversarial grammar + mutation fuzzing of the CSS Color 4/5 parser, math
 ## evaluator, color-mix(), relative colors, and space conversions.

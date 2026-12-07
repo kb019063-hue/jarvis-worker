@@ -877,3 +877,6 @@ was when the last watch ended.
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
+| | | | |
+| **The page's own referrer policy is not read** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
+| | | | |

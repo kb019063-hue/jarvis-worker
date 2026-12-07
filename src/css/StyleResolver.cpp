@@ -1046,6 +1046,9 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, hash_float(max_width_percent));
     hash_combine(h, hash_float(min_height_percent));
     hash_combine(h, hash_float(max_height_percent));
+    hash_combine(h, hash_float(text_indent));
+    hash_combine(h, hash_float(text_indent_percent));
+    hash_combine(h, hash_float(text_indent_calc));
     hash_edges(h, margin_percent);
     hash_edges(h, padding_percent);
     // The length part of a `calc()` that kept its percentage. Not part of the
@@ -1394,6 +1397,12 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.line_height = key->line_height;
     s.line_height_number = key->line_height_number;
     s.text_align = key->text_align;
+    // Inherited (CSS Text 3 §2.1): an anonymous block wrapping a run of inline
+    // content establishes the formatting context the first line's indent is
+    // read from, so the share travels here with the rest of the copy.
+    s.text_indent = key->text_indent;
+    s.text_indent_percent = key->text_indent_percent;
+    s.text_indent_calc = key->text_indent_calc;
     s.copy_text_decoration_from(*key);
     // Inherited, but not a longhand of the shorthand, so not in the copy above.
     s.text_underline_position = key->text_underline_position;
@@ -2468,7 +2477,7 @@ static bool defers_its_percentage(std::string_view prop) {
         "min-height",  "max-height",  "margin-top",     "margin-right",
         "margin-bottom", "margin-left", "padding-top",  "padding-right",
         "padding-bottom", "padding-left", "top",        "right",
-        "bottom",      "left",
+        "bottom",      "left",        "text-indent",
     };
     for (const std::string_view name : kBoxLengths) {
         if (prop == name) return true;
@@ -5093,6 +5102,34 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.font_family = val;
     } else if (prop == "text-align") {
         parse_text_align(val_lower, style.text_align);
+    } else if (prop == "text-indent") {
+        // CSS Text 3 §2.1: the first line of a block starts this far in.
+        // Inherited, so `inherit` keeps the copy of the parent's style that is
+        // already here; `initial` and `unset` are the initial value, 0.
+        // A share of the containing block's width is layout's to resolve, and
+        // a `calc()` that kept one is split above into the share and the
+        // length beside it (the way `margin-left` carries its own). A share
+        // below zero is kept raw: the line hangs out, and `non_negative_share`
+        // is for the properties that cannot say that.
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.text_indent = 0.0f;
+            style.text_indent_percent = kNoPercent;
+            style.text_indent_calc = 0.0f;
+        } else if (val_lower != "inherit") {
+            if (deferred) {
+                style.text_indent = 0.0f;
+                style.text_indent_percent = deferred_percent;
+                style.text_indent_calc = deferred_pixels;
+            } else if (is_percentage_value(val)) {
+                style.text_indent = 0.0f;
+                style.text_indent_percent = parse_length(val, 0.0f);
+                style.text_indent_calc = 0.0f;
+            } else {
+                style.text_indent = parse_length(val, 0.0f);
+                style.text_indent_percent = kNoPercent;
+                style.text_indent_calc = 0.0f;
+            }
+        }
     } else if (prop == "direction") {
         // Inherited, so `inherit`/`unset` need no branch: the value copied
         // from the parent is already here. `initial` is ltr (CSS Writing
@@ -6389,6 +6426,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_kerning = parent_style->font_kerning;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
+        style.text_indent = parent_style->text_indent;
+        style.text_indent_percent = parent_style->text_indent_percent;
+        style.text_indent_calc = parent_style->text_indent_calc;
         style.text_underline_position = parent_style->text_underline_position;
         style.text_underline_offset_kind = parent_style->text_underline_offset_kind;
         style.text_underline_offset = parent_style->text_underline_offset;

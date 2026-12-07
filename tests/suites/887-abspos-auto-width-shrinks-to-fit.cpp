@@ -41,13 +41,19 @@ TEST(absolutely_positioned_auto_width_shrinks_to_fit) {
         return box->node->as_element()->bounding_box();
     };
     auto at_xywh = [](const Rect& r, float x, float y, float w, float h) {
+        if (!(std::abs(r.x - x) < 0.01f && std::abs(r.y - y) < 0.01f &&
+              std::abs(r.width - w) < 0.01f && std::abs(r.height - h) < 0.01f)) {
+            std::fprintf(stderr, "      rect mismatch: got (%g, %g, %g, %g), want (%g, %g, %g, %g)\n",
+                         r.x, r.y, r.width, r.height, x, y, w, h);
+        }
         assert(std::abs(r.x - x) < 0.01f && std::abs(r.y - y) < 0.01f &&
                std::abs(r.width - w) < 0.01f && std::abs(r.height - h) < 0.01f);
     };
     // Checks x, width, height and the content-y offset inside the `.rel` parent,
     // so adding a row above a case never shifts its expected y.
-    auto in_rel = [&](const std::string& id, float x, float dy, float w, float h) {
-        auto box = find_box_887(root, id);
+    auto in_rel = [&](const std::shared_ptr<LayoutBox>& tree, const std::string& id,
+                      float x, float dy, float w, float h) {
+        auto box = find_box_887(tree, id);
         assert(box);
         auto parent = box->parent.lock();
         assert(parent);
@@ -93,13 +99,13 @@ TEST(absolutely_positioned_auto_width_shrinks_to_fit) {
     // 2. `left:20px; right:30px; width:auto`: content width 300-20-30-16 = 234,
     //    and a `width:50%` child is laid out inside *that* width: 117 (was 142,
     //    half of 284, before the width was solved ahead of layout).
-    in_rel("both", 28.0f, 8.0f, 234.0f, 10.0f);
-    in_rel("half", 28.0f, 8.0f, 117.0f, 10.0f);
+    in_rel(root, "both", 28.0f, 8.0f, 234.0f, 10.0f);
+    at_xywh(content(root, "half"), 28.0f, content(root, "both").y, 117.0f, 10.0f);
 
     // 3. Unbreakable content wider than the room beside `left:100px` floors at
     //    min-content (400), overflowing the 300px container rather than
     //    squeezing to 184 or stretching to 284.
-    in_rel("wide", 108.0f, 8.0f, 400.0f, 10.0f);
+    in_rel(root, "wide", 108.0f, 8.0f, 400.0f, 10.0f);
 
     // 4. Two 120px inline-blocks beside `left:100px`: max-content 240, available
     //    300-100-16 = 184, min-content 120 -> 184, and they wrap onto two lines.
@@ -119,7 +125,7 @@ TEST(absolutely_positioned_auto_width_shrinks_to_fit) {
     // 6. An empty box is 0 wide; an out-of-flow child gives its parent no
     //    intrinsic width (0), while sizing against its parent's padding box.
     assert(std::abs(content(root, "empty").width - 0.0f) < 0.01f);
-    in_rel("outer", 8.0f, 8.0f, 0.0f, 0.0f);
+    in_rel(root, "outer", 8.0f, 8.0f, 0.0f, 0.0f);
     at_xywh(content(root, "inner"), 10.0f, content(root, "outer").y + 2.0f, 55.0f, 10.0f);
 
     // 7. §10.3.7 auto margins: 0 when an inset or width is auto; absorbing the
@@ -132,15 +138,15 @@ TEST(absolutely_positioned_auto_width_shrinks_to_fit) {
     // 8. The box's own `padding: 5%` is 5% of the 300px containing block (15px
     //    a side), not of its 80px shrink-to-fit content width; `width: 50%` is
     //    150 and never enters shrink-to-fit.
-    in_rel("pctp", 18.0f, 18.0f, 80.0f, 10.0f);
+    in_rel(root, "pctp", 18.0f, 18.0f, 80.0f, 10.0f);
     assert(std::abs(border_box(root, "pctp").width - 116.0f) < 0.01f);
     assert(std::abs(content(root, "pctw").width - 150.0f) < 0.01f);
 
     // 9. Horizontal flex rows: nowrap floors at the sum of its items (100) even
     //    when only 24px remains; wrap takes the 184px available and makes two
     //    10px rows (20px tall).
-    in_rel("fnow", 268.0f, 8.0f, 100.0f, 10.0f);
-    in_rel("fwrap", 108.0f, 8.0f, 184.0f, 20.0f);
+    in_rel(root, "fnow", 268.0f, 8.0f, 100.0f, 10.0f);
+    in_rel(root, "fwrap", 108.0f, 8.0f, 184.0f, 20.0f);
 
     // 10. Text hugs its own single line whatever face the host has, instead of
     //     spanning the 800px initial containing block (Phase 774's repro).

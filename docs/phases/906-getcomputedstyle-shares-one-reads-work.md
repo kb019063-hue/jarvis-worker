@@ -132,12 +132,22 @@ own `<style>`.
 - The answers of the fixed engine are the answers of `main` wherever `main`
   finishes: nine page probes run on both builds agree on every answer (the
   probe of 16 nested rules printed nothing on `main` in ten minutes).
-- The ten gates on the head of this pull request: `make test`, `make
-  conformance`, `make js-conformance`, `make dom-conformance`, `make
-  url-conformance`, `make wpt`, `make diff-trees`, `make reftests`, `make
-  security-websocket`, `make diff-selectors`. Every one of them exits 0; the
-  numbers are in the last commit message of the pull request, and in the
-  comment that asks for the merge.
+- The ten gates, on the merge of `main` `9b02e430` into this pull request's
+  head (the engine and the suite as they are here): `make test` — all 871
+  engine test suites, and the cross-origin suite's 114 checks with 0 failures;
+  `make conformance` — DOM tree construction 1973/1973; `make js-conformance` — 1154/1158,
+  0 crashes and 0 timeouts; `make dom-conformance` — 678/678; `make
+  url-conformance` — 1188/1188; `make wpt` — 9570/9824 subtests in 190 files, 254 failing as listed; `make diff-trees` — 1500/1500, 0 differ; `make
+  reftests` — 502 pairs from 808 pages, 336 agree, 166 disagree, 0 ungraded; `make security-websocket` — 66 checks, 0 failures; `make diff-selectors` —
+  18/18 controls, 5542 questions, 0 disagree. Every one of them exits 0.
+- The ten gates were run first on the head with `main` `e08f7918` in it, with
+  the same numbers; `main` then moved by two merges (#898 and #913) and a
+  watch, none of which touches `src/` or `include/`, and was merged in.
+- The lanes `main` gained on 7 December, from #894 and #913: `make
+  diff-selection` — 200 cases, 4239 graded answers, the ledger's 632 lines
+  exact; `make diff-selection-mutation`; `make diff-collections` — 200 cases,
+  4412 graded answers, the ledger empty; `make diff-collections-mutation`.
+  All four exit 0.
 - `python3 tools/ci/check_docs.py --base origin/main` and
   `python3 tools/ci/check_suites.py`: 0 failures.
 - `make -j2 asan-suite SUITE=tests/suites/906-getcomputedstyle-with-many-container-rules.cpp`:

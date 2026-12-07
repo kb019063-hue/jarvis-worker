@@ -3353,7 +3353,7 @@ const std::vector<RawDeclaration>* rule_declarations(const RuleState& state) {
 
 std::string rule_selector_text(const RuleState& state) {
     if (!state.rule) return std::string();
-    return state.rule->selector_text;
+    return serialize_selector_attribute_values(state.rule->selector_text);
 }
 
 JsValue make_sheet(Realm& realm, std::shared_ptr<ParsedSheet> sheet, std::shared_ptr<Element> owner,

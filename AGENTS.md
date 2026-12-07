@@ -382,6 +382,14 @@ history, and is left alone. The suite count is the landing session's
 (`make metrics-suites`). `XML_FLOOR` and the two ASan floors are a person's
 to correct, and `docs/metrics.json` says why.
 
+A figure that is derived stays derived. `unit_suites` is in the ledger with a
+`"derived"` marker, not a number, because `tools/ci/check_numbers.py` counts it
+from the tree and lists it in `LANDING_SESSIONS`. It is tempting to replace
+that marker with the count you just measured -- it reads like a gap being
+filled -- but the number is stale the moment another pull request adds a suite,
+and the ledger is then claiming a measurement nobody made. Phase 884 did this
+and the tree had already moved from 855 to 874 by the time it landed.
+
 ## What "done" means
 
 At length: `docs/rules/done.md`.

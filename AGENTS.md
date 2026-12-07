@@ -672,8 +672,6 @@ was when the last watch ended.
 | | | | |
 | **`text-indent` moves no line** ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
 | | | | |
-| ~~**A logical inset is also its physical one, and this engine stores only the logical one**~~ **Done in Phase 789** ([phase](docs/phases/789-logical-insets-compute-their-physical-partners.md), [finding](docs/findings/789-a-logical-inset-has-a-physical-computed-partner.md)) ([task](docs/tasks/781-a-logical-inset-is-also-its-physical-one.md)) | | | |
-| | | | |
 | **A logical inset moves no box, and loses to a physical one written before it** ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
 | | | | |
 | **In an `rtl` container a narrower block stands at the left, and a table's columns run left to right** ([task](docs/tasks/873-in-an-rtl-container-a-narrower-block-stands-at-the-left.md)) | | | |
@@ -681,8 +679,6 @@ was when the last watch ended.
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
-| | | | |
-| ~~**A sheet's `media` list is missing**~~ **Done in Phase 857** ([phase](docs/phases/857-a-sheets-media-list-is-missing.md), [finding](docs/findings/857-the-list-and-the-attribute-are-decoupled.md)) ([task](docs/tasks/853-a-sheets-media-list-is-missing.md)) | | | |
 | | | | |
 | **`insertRule` refuses a rule both references take** ([task](docs/tasks/853-insert-rule-refuses-a-rule-both-references-take.md)) | | | |
 | | | | |
@@ -703,10 +699,6 @@ was when the last watch ended.
 | **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
-| | | | |
-| ~~**A function left open at the end of a declaration list is refused**~~ **Done in Phase 865** ([phase](docs/phases/865-a-function-left-open-at-the-end-is-closed.md), [finding](docs/findings/865-closed-at-the-end-is-not-closed-with-the-arguments.md)) ([task](docs/tasks/847-a-function-left-open-at-the-end-is-refused.md)) | | | |
-| | | | |
-| ~~**`!important` loses to a later normal declaration in one block**~~ **Done in Phase 879** ([phase](docs/phases/879-important-is-not-replaced-by-a-later-normal-declaration.md)) ([task](docs/tasks/847-important-loses-to-a-later-normal-declaration.md)) | | | |
 | | | | |
 | **An empty custom property is dropped** ([task](docs/tasks/847-an-empty-custom-property-is-dropped.md)) | | | |
 | | | | |
@@ -827,8 +819,6 @@ was when the last watch ended.
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
 | | | | |
 | **`-webkit-background-clip: text` is not read, where `background-clip: text` is** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) | | | |
-| | | | |
-| ~~**An elliptical radial gradient sized by a corner ends at the sides: the default `radial-gradient(a, b)` is too small by √2**~~ **Done in Phase 872** ([phase](docs/phases/872-a-corner-sized-radial-ellipse-passes-through-its-corner.md), [finding](docs/findings/872-the-corner-sized-ellipse-took-the-sides-radii.md)) ([task](docs/tasks/868-a-radial-gradient-ellipse-sized-by-a-corner-ends-at-the-sides.md)) | | | |
 | | | | |
 | **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |

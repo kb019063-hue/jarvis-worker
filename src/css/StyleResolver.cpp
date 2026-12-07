@@ -1049,7 +1049,6 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, hash_float(text_indent));
     hash_combine(h, hash_float(text_indent_percent));
     hash_combine(h, hash_float(text_indent_calc));
-    hash_combine(h, text_indent_has_percent ? 1u : 0u);
     hash_edges(h, margin_percent);
     hash_edges(h, padding_percent);
     // The length part of a `calc()` that kept its percentage. Not part of the
@@ -1404,7 +1403,6 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.text_indent = key->text_indent;
     s.text_indent_percent = key->text_indent_percent;
     s.text_indent_calc = key->text_indent_calc;
-    s.text_indent_has_percent = key->text_indent_has_percent;
     s.copy_text_decoration_from(*key);
     // Inherited, but not a longhand of the shorthand, so not in the copy above.
     s.text_underline_position = key->text_underline_position;
@@ -2459,6 +2457,13 @@ static bool is_percentage_value(std::string_view val) {
     return false;
 }
 
+/// The share a box length of a property that cannot be negative keeps: a
+/// negative percentage is not a share, so the declaration answers as if that
+/// part were not written, as a negative length of the same property does.
+static float non_negative_share(float share) {
+    return share >= 0.0f ? share : kNoPercent;
+}
+
 /// The properties whose percentage is a share of the containing block -- which
 /// CSS 2.1 §10.3.7 and following name and the cascade is not told what is. A
 /// `calc()` in one of them keeps its percentage rather than being made a share
@@ -2538,9 +2543,9 @@ EdgeSizes StyleResolver::parse_box_edges(std::string_view val, EdgeSizes* percen
         while (raw_ss >> token) {
             float number = 0.0f;
             try { number = std::stof(token); } catch (...) { number = 0.0f; }
-            raw.push_back(is_percentage_value(token) ? number : -1.0f);
+            raw.push_back(is_percentage_value(token) ? number : kNoPercent);
         }
-        const auto edges = to_edges(raw, is_pct, -1.0f);
+        const auto edges = to_edges(raw, is_pct, kNoPercent);
         *percent_out = EdgeSizes(edges[0], edges[1], edges[2], edges[3]);
     }
 
@@ -4669,11 +4674,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             const bool pct = is_percentage_value(val);
             const float length = parse_length(val, -1.0f);
             if (pct) {
-                *percent = length;
+                *percent = non_negative_share(length);
                 *pixels = -1.0f;
             } else {
                 *pixels = length;
-                *percent = -1.0f;
+                *percent = kNoPercent;
             }
         }
         // `width: fit-content` is a width the cascade cannot compute on its own;
@@ -4753,10 +4758,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *pixels = 0.0f;
         } else {
             *pixels = parse_length(val, 0.0f);
-            *percent = -1.0f;
+            *percent = kNoPercent;
         }
     } else if (prop == "padding") {
         style.padding = parse_box_edges(val, &style.padding_percent);
+        style.padding_percent = EdgeSizes(non_negative_share(style.padding_percent.top),
+                                          non_negative_share(style.padding_percent.right),
+                                          non_negative_share(style.padding_percent.bottom),
+                                          non_negative_share(style.padding_percent.left));
     } else if (prop == "padding-top" || prop == "padding-right" ||
                prop == "padding-bottom" || prop == "padding-left") {
         float* pixels = nullptr;
@@ -4772,11 +4781,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *pixels = 0.0f;
             *calc_static = deferred_pixels;
         } else if (is_percentage_value(val)) {
-            *percent = parse_length(val, 0.0f);   // resolved by layout
+            *percent = non_negative_share(parse_length(val, 0.0f));   // resolved by layout
             *pixels = 0.0f;
         } else {
             *pixels = parse_length(val, 0.0f);
-            *percent = -1.0f;
+            *percent = kNoPercent;
         }
     } else if (prop == "border-radius") {
         if (is_percentage_value(val)) {
@@ -5088,23 +5097,26 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // already here; `initial` and `unset` are the initial value, 0.
         // A share of the containing block's width is layout's to resolve, and
         // a `calc()` that kept one is split above into the share and the
-        // length beside it (the way `margin-left` carries its own).
+        // length beside it (the way `margin-left` carries its own). A share
+        // below zero is kept raw: the line hangs out, and `non_negative_share`
+        // is for the properties that cannot say that.
         if (val_lower == "initial" || val_lower == "unset") {
             style.text_indent = 0.0f;
-            style.text_indent_has_percent = false;
+            style.text_indent_percent = kNoPercent;
+            style.text_indent_calc = 0.0f;
         } else if (val_lower != "inherit") {
             if (deferred) {
                 style.text_indent = 0.0f;
                 style.text_indent_percent = deferred_percent;
                 style.text_indent_calc = deferred_pixels;
-                style.text_indent_has_percent = true;
             } else if (is_percentage_value(val)) {
                 style.text_indent = 0.0f;
                 style.text_indent_percent = parse_length(val, 0.0f);
-                style.text_indent_has_percent = true;
+                style.text_indent_calc = 0.0f;
             } else {
                 style.text_indent = parse_length(val, 0.0f);
-                style.text_indent_has_percent = false;
+                style.text_indent_percent = kNoPercent;
+                style.text_indent_calc = 0.0f;
             }
         }
     } else if (prop == "direction") {
@@ -6406,7 +6418,6 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.text_indent = parent_style->text_indent;
         style.text_indent_percent = parent_style->text_indent_percent;
         style.text_indent_calc = parent_style->text_indent_calc;
-        style.text_indent_has_percent = parent_style->text_indent_has_percent;
         style.text_underline_position = parent_style->text_underline_position;
         style.text_underline_offset_kind = parent_style->text_underline_offset_kind;
         style.text_underline_offset = parent_style->text_underline_offset;

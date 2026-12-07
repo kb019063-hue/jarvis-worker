@@ -21,17 +21,22 @@ formatting context lays that run's first line — could not have carried it
 if it had wanted to. The last door was `layout_inline_formatting_context`:
 `float current_x = 0.0f;`, every first line of every block, forever.
 
-**Why the share needed a flag and not the usual sentinel.** Every other
-percentage in `ComputedStyle` keeps `-1` for "not a percentage" and resolves
-in `LayoutBox::resolve_percentages` with `if (percent < 0.0f) return;`.
-That sentinel cannot hold a negative share, which is the open row
-"`margin-left: -5%` is 0" (row 6): a share below zero reads as "none" and
-the value is dropped. `text-indent` is the property where a negative share
-is ordinary — hanging the first line out of the margin is the classic use —
-so it got `text_indent_has_percent` instead: the flag decides whether there
-is a share, and the sign is just a number. The suite's `-5%` case (−20 in
-the 400px block) is the assertion that this design point is load-bearing;
-the `-1` scheme fails it.
+**The share and its sentinel.** When this phase was written, every
+percentage in `ComputedStyle` kept `-1` for "not a percentage" and resolved
+in `LayoutBox::resolve_percentages` with `if (percent < 0.0f) return;` —
+a sentinel that cannot hold a negative share, which is the row "row 6:
+`margin-left: -5%` is 0": a share below zero read as "none" and was
+dropped. `text-indent` is the property where a negative share is ordinary —
+hanging the first line out of the margin is the classic use — so the fields
+were first given a flag of their own to tell "no share" from "a share below
+zero". While the phase was in the sandbox Phase 892 (#892, merged the same
+day) replaced the `-1` sentinel across the box lengths with `kNoPercent`
+(minus infinity, which no parsed percentage can be) and made
+`resolve_percentages` ask each property whether its result may go below
+zero; the three `text-indent` fields ride that scheme now, `non_negative`
+false like a margin. The suite's `-5%` case (−20 in the 400px block) is the
+assertion the design point is load-bearing either way: the `-1` scheme
+fails it.
 
 **What the fix does not touch.** The read-back still answers `10%` and
 `calc(10% + 4px)` as written — that path reads declarations, not

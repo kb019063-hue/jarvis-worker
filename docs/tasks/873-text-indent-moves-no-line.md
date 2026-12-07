@@ -32,8 +32,8 @@ without a Chrome or Firefox run beside it.
 
 ## Files
 
-- `include/litebird/css/StyleResolver.hpp`: the four `ComputedStyle`
-  members, `CalcParts::text_indent`, `has_percent_lengths()`.
+- `include/litebird/css/StyleResolver.hpp`: the three `ComputedStyle`
+  members and `has_percent_lengths()`.
 - `src/css/StyleResolver.cpp`: the `apply_longhand` branch, the parent copy,
   `inherited_only`'s copy, `defers_its_percentage`, `hash()`.
 - `src/layout/LayoutBox.cpp`: `resolve_percentages` and the first line's
@@ -47,7 +47,7 @@ without a Chrome or Firefox run beside it.
 ## Note
 
 Found by the landing session's trial of #755 on 7 December 2026, in whose
-scope it was not. The share keeps its own flag rather than the `-1` sentinel of
-the box lengths, because `text-indent: -5%` is a share and not "none" — see
-the finding; row 6's negative-percentage question is still open for the
-properties that use that sentinel.
+scope it was not. `text-indent: -5%` is a share and not "none": the fields
+ride `kNoPercent`, the sentinel Phase 892 brought to the box lengths the
+same day — see the finding, where the `-1` scheme this phase first worked
+around is recorded.

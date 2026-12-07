@@ -15,34 +15,33 @@ equally invisible to layout.
 
 ## What changed
 
-- `include/litebird/css/StyleResolver.hpp`: four members on `ComputedStyle`
+- `include/litebird/css/StyleResolver.hpp`: three members on `ComputedStyle`
   — `text_indent` (the used pixels), `text_indent_percent` and
   `text_indent_calc` (a share of the containing block's width and the length
   a `calc()` carried beside it, the way `width_percent` and
-  `calc_parts.width` pair), and `text_indent_has_percent`. The share has its
-  own flag instead of the `-1` sentinel the box lengths use because
-  `text-indent: -10%` is a share that hangs the line out, not "none" — the
-  shape of the open negative-percentage row (row 6) that this property was
-  not going to inherit. `CalcParts` gains `text_indent`, and
-  `has_percent_lengths()` counts the new flag so `resolve_percentages` runs
-  for a box whose only percentage is its indent.
+  `calc_parts.width` pair). The share is `kNoPercent` when there is none,
+  and a negative share is a share: `text-indent: -10%` hangs the line out
+  (Phase 892 brought that sentinel to the box lengths while this phase was
+  in the sandbox; the fields ride it, and the `-5%` case is what both
+  designs had to serve). `has_percent_lengths()` counts the new share, so
+  `resolve_percentages` runs for a box whose only percentage is its indent.
 - `src/css/StyleResolver.cpp`: `apply_longhand` takes `text-indent` — a
   length into `text_indent`, a bare percentage into the share, a `calc()`
   that kept one split by the existing `split_calc_percentage` (so
   `text-indent` joins `defers_its_percentage`), `initial`/`unset` back to 0,
   `inherit` keeping the copy of the parent's style. The parent copy in
   `resolve_style` and `ComputedStylePool::inherited_only` both carry the
-  four members: an anonymous block that wraps a run of inline content
+  three members: an anonymous block that wraps a run of inline content
   establishes the formatting context the first line's indent is read from,
   so the copy that builds it has to carry the property. `hash()` includes
-  the four members (the comment on `operator==` already says a member
+  the three members (the comment on `operator==` already says a member
   missing there costs a longer bucket and nothing else; `==` is `default` and
   compares them either way).
 - `src/layout/LayoutBox.cpp`: `resolve_percentages` recomputes
   `text_indent` from the share each time it runs (idempotent, like every
-  other percentage: `basis * percent / 100 + calc_static`, and the flag — not
-  the sign — decides whether there is a share at all), against the same
-  `width_basis` a margin takes. In the inline formatting context the first
+  other percentage: `basis * percent / 100 + calc_static`, asked the way a
+  margin is asked — `non_negative` false, because a share below zero hangs
+  the line out) against the same `width_basis` a margin takes. In the inline formatting context the first
   line starts at `s.text_indent` instead of 0; the two `current_x = 0.0f`
   resets after a line ends are what keep the indent to the first line, and
   the wrap test `current_x + item.width > line_capacity` gives a negative

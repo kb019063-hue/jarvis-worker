@@ -83,8 +83,8 @@ TEST(the_first_line_of_a_block_starts_at_its_text_indent) {
     assert(near(line_offset(*calclength, 0), 44.0f));
 
     // A value below zero hangs the line out of the content edge — a length
-    // and a share alike; the share keeps its own flag precisely so `-5%` is
-    // not read as "no percentage" (the `-1` sentinel of the box lengths).
+    // and a share alike; a share below zero is a share (`kNoPercent` is the
+    // only "none", and `-5%` is not it).
     const auto negative = find_by_id(root, "negative");
     assert(negative);
     assert(near(line_offset(*negative, 0), -20.0f));

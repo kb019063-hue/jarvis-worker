@@ -668,7 +668,7 @@ was when the last watch ended.
 | | | | |
 | **An out-of-flow `display: inline` element is not blockified and loses its box around blocks** ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
 | | | | |
-| **A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`** ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
+| ~~**A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`**~~ **Done in Phase 892** ([phase](docs/phases/892-a-negative-percentage-is-a-share.md), [finding](docs/findings/892-a-negative-percentage-was-read-as-no-percentage.md)) ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
 | | | | |
 | **`text-indent` moves no line** ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
 | | | | |

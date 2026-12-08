@@ -7941,6 +7941,21 @@ JsValue make_style(Realm& realm, Element& element, bool computed, std::string_vi
 
 } // namespace
 
+void note_style_media_attribute_changed(Realm& realm, Element& element) {
+    // A removed element no longer owns its old sheet. In particular, do not
+    // change a MediaList a script kept after removing its <style>.
+    if (!element.is_connected()) return;
+    StylePart* part = realm.find_part<StylePart>();
+    if (!part) return;
+    auto found = part->sheet_objects.find(&element);
+    if (found == part->sheet_objects.end() || !found->second.sheet) return;
+    SheetEntry& entry = found->second;
+    entry.media_attr_seen = element.get_attribute("media");
+    entry.sheet->media_text = entry.media_attr_seen;
+    ++entry.sheet->generation;
+    ++s_style_generation;
+}
+
 JsValue style_sheet(Realm& realm, Element& element) {
     // `sheet` is null while the element is not in a document. The sheet object
     // itself is kept: an element put back gets the same one, and a script that

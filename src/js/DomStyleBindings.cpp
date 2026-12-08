@@ -6296,11 +6296,41 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
     }
     if (const Shorthand* shorthand = find_shorthand(name)) {
         if (shorthand->kind == ShorthandKind::Background) {
-            // Only the colour of a background is known here.
             const Entry* declared = block.find(name);
-            if (declared && split_components(declared->value).size() > 1 && !background_color_overrides(block, *declared)) {
-                return declared->value;
+            const InlineShorthandDef* def = find_inline_shorthand(name);
+            std::vector<std::pair<std::string, std::string>> parsed;
+            // The existing expander supports one layer; do not synthesize a
+            // single-layer answer when it cannot interpret the declaration.
+            if (declared && def && expand_inline_shorthand(*def, declared->value, parsed)) {
+                std::vector<std::string> values;
+                for (const auto& longhand : def->longhands) {
+                    values.push_back(computed_longhand(realm, element, block, longhand, depth + 1));
+                }
+                // Multi-layer longhands, gradients and keyword positions need
+                // their own normalization. Leave them to the existing path.
+                bool single = values.size() == 8;
+                for (const auto& value : values) {
+                    if (value.empty() || has_unquoted_comma(value)) single = false;
+                }
+                const bool has_non_color = single && (values[0] != "none" || values[1] != "0% 0%" ||
+                    values[2] != "auto" || values[3] != "repeat" || values[4] != "scroll" ||
+                    values[5] != "padding-box" || values[6] != "border-box");
+                if (has_non_color && (values[0] == "none" || ascii_lower(values[0]).rfind("url(", 0) == 0)) {
+                    const auto pos = split_components(values[1]);
+                    if (pos.size() == 2 && !one_of(ascii_lower(pos[0]), {"left", "right", "top", "bottom", "center"}) &&
+                        !one_of(ascii_lower(pos[1]), {"left", "right", "top", "bottom", "center"})) {
+                        // Chromium serializes the resolved longhands in this
+                        // order; jsdom serializes a shorter, different string.
+                        values[0] = canonicalize_css_value("background-image", values[0]);
+                        return values[7] + " " + values[0] + " " + values[3] + " " + values[4] + " " +
+                               values[1] + " / " + values[2] + " " + values[5] + " " + values[6];
+                    }
+                }
             }
+            // A declaration the expander cannot interpret is not rewritten as
+            // a guessed layer; retain the old fallback.
+            if (declared && split_components(declared->value).size() > 1 &&
+                !background_color_overrides(block, *declared)) return declared->value;
             return computed_longhand(realm, element, block, "background-color", depth + 1);
         }
         Block parts;

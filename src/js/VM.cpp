@@ -70,12 +70,15 @@ const JsValue& VM::peek(size_t distance) const {
 
 GCStats VM::collect_garbage() {
     std::vector<JsValue*> roots;
-    roots.reserve(m_stack.size() + m_globals.size());
+    roots.reserve(m_stack.size() + m_globals.size() + m_object_patterns.size());
     for (auto& v : m_stack) {
         roots.push_back(&v);
     }
     for (auto& [k, v] : m_globals) {
         roots.push_back(&v);
+    }
+    for (auto& state : m_object_patterns) {
+        roots.push_back(&state.source);
     }
     return Heap::default_heap().collect_garbage(roots);
 }
@@ -474,6 +477,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
     m_stack.clear();
     m_frames.clear();
     m_iterators.clear();
+    m_object_patterns.clear();
     m_handlers.clear();
 
     // Script vars exist before execution, including declarations in skipped
@@ -504,6 +508,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
             // enclosing patterns still close as their binding was abrupt.
             if (!cursor->next_threw()) cursor->close_quietly();
         }
+        m_object_patterns.clear();
         m_stack.clear();
         m_frames.clear();
         m_handlers.clear();
@@ -522,6 +527,7 @@ JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& a
     const size_t depth = m_frames.size();
     const size_t stack_size = m_stack.size();
     const size_t iterator_count = m_iterators.size();
+    const size_t object_pattern_count = m_object_patterns.size();
     const size_t handler_count = m_handlers.size();
     push(function);
     for (const auto& arg : args) push(arg);
@@ -540,6 +546,7 @@ JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& a
             m_iterators.pop_back();
             if (!cursor->next_threw()) cursor->close_quietly();
         }
+        m_object_patterns.resize(object_pattern_count);
         m_handlers.resize(handler_count);
         m_frames.resize(depth);
         m_stack.resize(stack_size);
@@ -885,6 +892,56 @@ JsValue VM::run(size_t stop_depth) {
                 m_iterators.pop_back();
                 break;
             }
+            case OpCode::OpObjectPatternInit:
+            case OpCode::OpObjectPatternInitRest: {
+                JsValue source = pop();
+                if (source.is_nullish()) {
+                    js_throw_type_error("Cannot destructure '" + js_describe_thrown(source) +
+                                        "' as it is " + (source.type == JsType::Null ? "null" : "undefined") + ".");
+                }
+                const bool track_used = (op == OpCode::OpObjectPatternInitRest);
+                m_object_patterns.push_back({std::move(source), {}, track_used});
+                break;
+            }
+            case OpCode::OpObjectPropGet: {
+                if (m_object_patterns.empty()) {
+                    throw std::runtime_error("OP_OBJECT_PROP_GET without OP_OBJECT_PATTERN_INIT");
+                }
+                // Keep the raw key on m_stack as a GC root while ToPropertyKey
+                // and get_property execute arbitrary JS, and copy `source` by
+                // handle in case a getter pushes onto `m_object_patterns`.
+                // Unlike OpGetProperty, destructuring reads without binding `this`.
+                std::string prop_key = js_to_property_key(peek(0));
+                if (m_object_patterns.back().track_used) {
+                    m_object_patterns.back().used.push_back(prop_key);
+                }
+                JsValue source = m_object_patterns.back().source;
+                JsValue value = source.get_property(prop_key);
+                pop();
+                push(std::move(value));
+                break;
+            }
+            case OpCode::OpObjectRest: {
+                if (m_object_patterns.empty()) {
+                    throw std::runtime_error("OP_OBJECT_REST without OP_OBJECT_PATTERN_INIT");
+                }
+                JsValue source = m_object_patterns.back().source;
+                std::vector<std::string> excluded = std::move(m_object_patterns.back().used);
+                JsValue rest = JsValue::make_object();
+                // Push `rest` onto m_stack as a GC root while copy_data_properties
+                // invokes getters, and pass the local `rest` by reference so
+                // stack reallocation in a getter cannot dangle `target`.
+                push(rest);
+                copy_data_properties(rest, source, &excluded);
+                break;
+            }
+            case OpCode::OpObjectPatternClose: {
+                if (m_object_patterns.empty()) {
+                    throw std::runtime_error("OP_OBJECT_PATTERN_CLOSE without OP_OBJECT_PATTERN_INIT");
+                }
+                m_object_patterns.pop_back();
+                break;
+            }
             case OpCode::OpIsUndefined:
                 push(JsValue::make_boolean(peek(0).is_undefined()));
                 break;
@@ -1016,7 +1073,8 @@ JsValue VM::run(size_t stop_depth) {
 
             case OpCode::OpTry: {
                 uint16_t offset = read_short();
-                m_handlers.push_back({m_frames.size(), m_stack.size(), m_iterators.size(), frame->ip + offset});
+                m_handlers.push_back({m_frames.size(), m_stack.size(), m_iterators.size(),
+                                      m_object_patterns.size(), frame->ip + offset});
                 break;
             }
             case OpCode::OpEndTry:
@@ -1107,6 +1165,9 @@ JsValue VM::run(size_t stop_depth) {
                 auto cursor = std::move(m_iterators.back());
                 m_iterators.pop_back();
                 if (!cursor->next_threw()) cursor->close_quietly();
+            }
+            if (m_object_patterns.size() > handler.object_pattern_count) {
+                m_object_patterns.resize(handler.object_pattern_count);
             }
             m_frames.resize(handler.frame_depth);
             m_stack.resize(handler.stack_size);

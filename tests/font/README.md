@@ -830,3 +830,41 @@ Generator regenerates byte-identically. On `7870ba8f4`, CLI **273/360 →
 no report. Full **858-suite** gates, all **22** earlier font CLI controls,
 strict **119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, Hebrew shaping/reordering, bidi/browser
 parity, matching and discovery remain open. No speedup claim.
+
+## Arabic Extended-C itemization (Phase 912, finding 912; in progress)
+
+`tests/font/912-make-arabic-script-fixtures.py` independently exhausts
+Unicode 17 Script=Arabic (Node/fontTools4.61.1 inventories agree over all
+scalars), selecting **21** assigned Extended-C characters and guarding all
+**43** holes in four contexts. **213** explicit HarfBuzz12.1.0 contracts
+include RTL Arabic, named/installed marks and Arabic-digit policy controls.
+CLI expectations use Unicode17 unicodedata2 bidi classes with Python UAX9
+source-index tracking, cross-checked by Rust UAX9 on distinct older
+class-equivalent representatives; these paragraphs have no brackets, explicit
+formatting or mirroring. This is not a claim that Rust knows every new
+Unicode17 assignment. Font outlines and visual clusters, never engine
+screenshots/tables, predict ink/area. Wider Arabic repertoire remains open.
+
+```sh
+PYTHONPATH=build/912-python-deps python3 tests/font/912-make-arabic-script-fixtures.py
+make suite SUITE=tests/suites/912-arabic-script-itemization.cpp
+python3 tests/font/912-build-cli-fixture.py
+python3 tests/font/912-check-arabic-script-render.py
+# Push first; run exclusively:
+make -j2 asan-suite SUITE=tests/suites/912-arabic-script-itemization.cpp
+# Alone, preserved pristine configured host:
+python3 tests/font/912-measure-arabic-script-cost.py --before build/912-cli-before --reps 31
+```
+
+CLI **180/213 → 213/213**, native **7752 checks** pass on `5c838436d` with
+fixture head `b089c33b3`. Sanitizer, broad gates, prior CLI controls and costs
+are pending. No general joining/bidi/matching, discovery or loading claim.
+
+Phase 912 bidi provenance: the committed, SHA256-pinned Unicode17
+`912-DerivedBidiClass-17.0.0.txt` supplies explicit classes and normative
+`@missing` defaults; unicodedata2 17.0.0 must independently agree on assigned
+fixture scalars. Source revision:
+`unicode-org/unicodetools@48afe632bf194a20bcd27c3488b49dc23274b684`,
+`unicodetools/data/ucd/17.0.0/extracted/DerivedBidiClass.txt`. Original header
+and Unicode License V3 are retained (`912-Unicode-LICENSE.txt`). Thus the
+AL default is checked from upstream data, not assumed from engine behavior.

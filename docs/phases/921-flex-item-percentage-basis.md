@@ -3,9 +3,10 @@
 Task: "A flex item's percentage margin and padding are shares of its own width"
 (row struck in this pull request; task file
 `docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md`).
-Finding 921; agent Fulmar. Also appends the `Kestrel` entry to
-`tools/ci/retired.txt` (per user instruction and board `#219` comments
-`7479823637` and `7504762122`).
+Finding 921; agent Fulmar. (`Kestrel`'s retirement notice was posted on board
+`#219` in comment `7504762122`; its line in `tools/ci/retired.txt` already
+landed on `main` via `#923` commit `2d0b51c`, so this pull request keeps `main`'s
+copy unchanged.)
 
 ## 1. What was wrong
 
@@ -63,8 +64,6 @@ yet wired there.
   `gap`, stretched cross-axis height, `width: 0px` containers, `inline-flex`,
   `inline-block` and `grid` items, column and `column-reverse` controls, and
   dynamic container resize (`400px -> 600px -> 200px`).
-- **`tools/ci/retired.txt`:** adds the one-line retirement record for `Kestrel`
-  (2026-12-08, open PR `#757`).
 - **`docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md`
   and `AGENTS.md`:** marks the task done and strikes its row.
 
@@ -99,9 +98,9 @@ yet wired there.
 - `make reftests`: exit 0, `502` pairs (`336` agree, `166` disagree, ledger exact).
 - `make diff-computed`: exit 0, `200` cases, `2646` graded answers, `44`
   disagreements, ledger exact.
-- `python3 tools/ci/check_docs.py`: `0 failure(s)`.
-- `python3 tools/ci/check_suites.py`: `489` suite files in `tests/suites/`, clean.
-- `check_pr.retired_names(...)` parses `Kestrel` (`2026-12-08`).
+- `python3 tools/ci/check_docs.py`: `0 failure(s)` (re-checked after merging `origin/main` `5ade44d`).
+- `python3 tools/ci/check_suites.py`: `499` suite files in `tests/suites/`, clean (re-checked on `5ade44d`; `489` on `5c19cd7` prior to the merge).
+- Full `make -j1 test` (`879/879` + `114/114`), `make reference-diff` (`32/32`, `274/274`), `make reftests` (`502` pairs, ledger exact), and `make diff-computed` (`200` cases, ledger exact) ran on `5c19cd7`; after merging `origin/main` `5ade44d` (which touched no files in `src/layout/`), `build/litebird` and `make -j1 suite SUITE=tests/suites/921-a-flex-items-percentage-margin-and-padding.cpp` were rebuilt and re-verified.
 
 ## 5. Not covered
 

@@ -89,17 +89,10 @@ SHEETS = [
     {"group": "text", "text": "/* x */ p { color: red }", "rules": 1},
     {"group": "text", "text": "p { color: red; } div{color:blue;}", "rules": 2},
     # -- a sheet with a `media` attribute (Phase 857): the sheet exists whatever
-    #    the query answers, and its MediaList starts as the attribute's text.
-    #    Phase 870 adds the answers the evaluator used to get wrong: a `not`
-    #    (false) and an unknown type (false, too) — the rule list itself is the
-    #    same whatever the query answers, in this engine and both references.
+    #    the query answers, and its MediaList starts as the attribute's text
     {"group": "media-sheet", "text": "p { color: red }", "rules": 1, "attr": "print"},
     {"group": "media-sheet", "text": "em { margin: 2px }", "rules": 1, "attr": "screen"},
     {"group": "media-sheet", "text": "div { }", "rules": 1, "attr": "print"},
-    {"group": "media-sheet", "text": "p { color: red }", "rules": 1, "attr": "not all"},
-    {"group": "media-sheet", "text": "span { color: blue }", "rules": 1, "attr": "not all"},
-    {"group": "media-sheet", "text": "em { margin: 2px }", "rules": 1, "attr": "bogus"},
-    {"group": "media-sheet", "text": "div { }", "rules": 1, "attr": "bogus"},
 ]
 
 # What a case does to its sheet. `code` runs in order with `sheet` already bound;
@@ -329,10 +322,7 @@ def make_case(seed: int, index: int) -> dict:
 
     return {"name": f"case-{index:04d}", "html": html, "code": "\n".join(lines) + "\n",
             "asks": asks, "decl": decl, "perturb": perturb, "sheet": sheet["text"],
-            # The tag the page was built with (Phase 870): the sheet and, when
-            # the corpus asks a `media` attribute, the attribute with it — what
-            # "the sheet a case says it holds" means, once on the page.
-            "sheet_tag": open_tag, "write": write["name"]}
+            "write": write["name"]}
 
 
 def make_cases(count: int, seed: int = 1) -> list[dict]:

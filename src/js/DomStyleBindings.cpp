@@ -1409,6 +1409,71 @@ bool normalize_line_clamp(const std::string& value, std::string& out) {
     return false;
 }
 
+// A conservative content value made entirely of string tokens. Consume CSS
+// escapes before serializing the decoded bytes as CSSOM strings; never apply
+// this to custom properties, var(), URL tokens or other property grammars.
+// A bad string (unescaped newline) is left to the existing parser, not silently
+// turned into a different declaration. EOF closes a string per CSS Syntax.
+bool canonical_content_strings(const std::string& value, std::string& out) {
+    std::string result;
+    std::size_t i = 0;
+    bool any = false;
+    while (i < value.size()) {
+        while (i < value.size() && is_ascii_space(value[i])) ++i;
+        if (i == value.size()) break;
+        const char quote = value[i++];
+        if (quote != '\'' && quote != '"') return false;
+        std::string decoded;
+        while (i < value.size()) {
+            char c = value[i];
+            if (c == quote) { ++i; break; }
+            if (c == '\n' || c == '\r' || c == '\f') return false;
+            if (c != '\\') { decoded += c; ++i; continue; }
+            const std::size_t start = i++;
+            if (i == value.size()) break; // trailing backslash at EOF
+            if (value[i] == '\n' || value[i] == '\r' || value[i] == '\f') {
+                const char newline = value[i++];
+                if (newline == '\r' && i < value.size() && value[i] == '\n') ++i;
+                continue;
+            }
+            const auto hex = [](char x) {
+                return (x >= '0' && x <= '9') || (x >= 'a' && x <= 'f') || (x >= 'A' && x <= 'F');
+            };
+            if (hex(value[i])) {
+                int n = 0;
+                while (i < value.size() && n < 6 && hex(value[i])) { ++i; ++n; }
+                if (i < value.size() && (value[i] == ' ' || value[i] == '\t' || value[i] == '\n' ||
+                                         value[i] == '\r' || value[i] == '\f')) {
+                    char end = value[i++];
+                    if (end == '\r' && i < value.size() && value[i] == '\n') ++i;
+                }
+            } else ++i;
+            // Bound the helper to this escape: it must not consume a second
+            // whitespace following the one that terminates a hex escape.
+            const std::string_view escape(value.data() + start, i - start);
+            std::size_t cursor = 0;
+            css_consume_escape(escape, cursor, decoded);
+        }
+        if (any) result += ' ';
+        any = true;
+        result += '"';
+        const char* digits = "0123456789abcdef";
+        for (unsigned char c : decoded) {
+            if (c == '"' || c == '\\') { result += '\\'; result += static_cast<char>(c); }
+            else if (c < 0x20 || c == 0x7f) {
+                result += '\\';
+                if (c >= 16) result += digits[c >> 4];
+                result += digits[c & 15];
+                result += ' ';
+            } else result += static_cast<char>(c);
+        }
+        result += '"';
+    }
+    if (!any) return false;
+    out = std::move(result);
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -1435,6 +1500,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         }
         return grid_property_canonical(property, value, out);
     }
+    if (property == "content" && canonical_content_strings(value, out)) return true;
     if (is_global_keyword(lower)) {
         out = lower;
         return true;

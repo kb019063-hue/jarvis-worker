@@ -59,3 +59,22 @@ include these tails without a covering X. The strengthened369-question
 browser trial mends73 and loses none. The pre-existing
 [non-Indic counterpart](../tasks/955-non-indic-ignorables-without-space-paint-notdef.md)
 is explicitly left open.
+
+
+## Mark-only fallback fragments
+
+A final CSS-range probe rejected the previous ready draft before handoff:
+U+0931 in the first face and acute+CGJ in a no-space second face painted
+289/49 rather than main/HB185/35 (dot:295/49 rather than201/37). Whole-text
+Dev2 context does not reach the face-local normalizer. The CGJ-retention
+exception now requires strong Devanagari in the selected face fragment;
+inherited-only fragments keep their previous matching policy. No general
+script propagation or non-Indic ignorable-output policy changes.
+
+Six two-face HB ink contracts supplement237 direct-face contracts;
+10273 native/public-owner/paint checks and CLI89/162→162/162 pass. The
+375-question browser trial mends73, loses none. Its14 remaining mismatches
+are unchanged: the previous eight context questions plus six newly exposed
+mark-fragment width questions (browser52px, main/candidate32px). They are
+not claimed fixed by canonical nukta normalization. Final published full
+validation is tracked in the phase file.

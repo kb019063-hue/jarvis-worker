@@ -29,6 +29,9 @@ def main():
     for name in ['full','no-nukta','nominal','no-ignorable','no-space']:
         encoded=base64.b64encode((ROOT/f'tests/font/955-{name}.ttf').read_bytes()).decode()
         face+='@font-face{font-family:'+name+';src:url(data:font/ttf;base64,'+encoded+')}'
+    for name,label,coverage in [('fragmentbase','full','U+0931'),('fragmentmark','no-space','U+0300-036F')]:
+        encoded=base64.b64encode((ROOT/f'tests/font/955-{label}.ttf').read_bytes()).decode()
+        face+='@font-face{font-family:'+name+';src:url(data:font/ttf;base64,'+encoded+');unicode-range:'+coverage+'}'
     print(f'reps={args.reps}; one warmup; rotating base/copy/current; native child median wall ms / RSS KiB',flush=True)
     for label,css,text,changed in [
         ('system','font-family:sans-serif','Font layout control 0123456789',False),
@@ -43,6 +46,7 @@ def main():
         ('variation','font-family:full','\u0929\ufe0fX\u0958\ufe0fX',False),
         ('absent-cgj','font-family:no-ignorable','\u0929\u034fX\u0934\u034fX',False),
         ('absent-space','font-family:no-space','\u0929\u034f',False),
+        ('mark-fragment','font-family:fragmentbase,fragmentmark','\u0931\u0301\u034f',False),
         ('rra-exempt','font-family:full','\u0931X\u0931\u0301X',False),
         ('reorder','font-family:full','\u0958\u0315\u0323X',True),
     ]:

@@ -907,15 +907,15 @@ Indic's no-short-circuit normalization, U+0931 exemption, original-mark
 recomposition fast path, selectors, clusters, anchors and32-mark sort cap.
 No engine shaping answers or Unicode tables generate the oracle.
 
-Native10189 checks pass; configured real CLI **83/156 →156/156**. Build the
+Native10273 checks pass; configured real CLI **89/162 →162/162**. Build the
 host with `927-build-cli-fixture.py --output build/955-cli`, then run
 `955-check-nukta-render.py`. Phase927's script controls remain211/211;
 its formerly red normalization diagnostic is now10/10. The separate context
 diagnostic is not declared fixed. `955-build-browser-trial.py` and
-`tools/watch/try.sh` ask369 independent Chromium/main/candidate questions:
-73 mended, zero LOST, eight old context mismatches. The first draft LOST two
+`tools/watch/try.sh` ask375 independent Chromium/main/candidate questions:
+73 mended, zero LOST, eight old context plus six pre-existing mark-fragment geometry mismatches. The first draft LOST two
 absent-CGJ cases and was rejected; both remain in the trial and native/CLI
-controls. Published sanitizer10189 checks, broad914 engine suites, all27 earlier CLI
+controls. Published sanitizer10273 checks, broad915 engine suites, all27 earlier CLI
 controls, strict119-page pixels and exclusive fuzz pass; isolated costs
 are recorded in the phase file.
 [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md)
@@ -925,3 +925,11 @@ Phase955 also retains no-space/absent-CGJ tail controls: Indic ignorables
 without a space glyph are omitted only after GSUB/GPOS, avoiding visible
 notdef ink while preserving normalization barriers and mark indices. The
 [unchanged non-Indic counterpart](../../docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md) remains open.
+
+Phase955 retains six separate two-face ink contracts as well as237 direct-face
+contracts. CGJ retention requires strong Devanagari in the selected face
+fragment; mark-only fallback fragments keep their previous matching policy.
+The375-question trial has14 unchanged disagreements: eight old927 context
+cases and six inherited-only fragment geometries (browser52px vs engine32px);
+73 mended, zero LOST. Canonical final published validation is recorded in the
+phase file; prior source-specific runs are not substituted for it.

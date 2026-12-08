@@ -66,9 +66,9 @@ Measured through `putImageData`, so the store is the only variable:
   255 and the extreme alpha 1, a translucent fill over white (unchanged),
   fill/gradient/`globalAlpha`/`putImageData` agreeing on one pixel value, and an
   opaque fill untouched.
-- `make -j2 test`: **911 engine test suites passed**, plus **114/114**
+- `make -j2 test`: **912 engine test suites passed**, plus **114/114**
   cross-origin Window/Location and MessageChannel checks, on this branch merged
-  with `main` (76 and then a further 6 commits, no conflicts); **900** on the
+  with `main` (76, then 6, then 7 commits, no conflicts); **900** on the
   branch alone before those merges.
 - One existing assertion had pinned the old behaviour:
   `571-drop-shadow-reads-the-css-color-grammar` expected `255,136,0,128` for

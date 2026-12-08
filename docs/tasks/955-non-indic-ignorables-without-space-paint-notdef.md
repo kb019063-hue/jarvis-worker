@@ -31,7 +31,7 @@ before. Actual PNG ink instead mends177 cases with zero LOST: main187 wrong,
 candidate10 wrong. The ten unchanged RTL joiner paint/context cases remain
 as explicit diagnostics and a [separate task](977-rtl-joiner-loses-its-script-in-layout.md).
 They are not part of this output-policy repair and are not candidate-only
-regressions. Broad921-suite gates, strict119-page pixels, complete exclusive
+regressions. Broad926-suite gates, strict119-page pixels, complete exclusive
 fuzz and isolated main/copy/candidate costs are recorded in the phase.
 
 ## Files

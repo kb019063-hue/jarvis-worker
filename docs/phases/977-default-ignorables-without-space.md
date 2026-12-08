@@ -49,7 +49,7 @@ landing follow; no active watch is bypassed.
 - [HB12.1 deletion/cluster policy](https://github.com/harfbuzz/harfbuzz/blob/12.1.0/src/hb-buffer.cc#L656-L700)
 
 
-## Final independent results on32f024b main vs019c4721 production
+## Initial acceptance on32f024b main vs019c4721 production
 
 - Clean native main rebuilt against the final new suite: **829 failed
   assertions**. Candidate: **690 direct +576 public,16992 checks**, all pass.
@@ -83,7 +83,7 @@ floor is lowered. The final broad/fuzz/cost and published own sanitizer
 results follow.
 
 
-## Final published validation and reproducible commands
+## Initial published validation and reproducible commands
 
 Production is019c4721; the strengthened six-font fixture set is514d64c2.
 Its notdef is deliberately taller than the base: otherwise a solid RTL base
@@ -150,7 +150,7 @@ trial materializes its own pages and uses no HB expected metrics as browser
 answers. Its whole-viewport screenshots are compared by normalized exact
 black-pixel signature, extent and area; baseline translation is not scored.
 
-## Isolated main/copy/candidate cost
+## Initial isolated main/copy/candidate cost
 
 Fourteen workloads,200 lines each,31 measured repetitions plus one warmup,
 rotating order, same32f024b main and its exact copy. Eleven invariant rows
@@ -190,15 +190,94 @@ reordering remain separate; the only newly recorded task is the unchanged
 RTL joiner paint-fragment issue, never a candidate-only regression.
 
 
-## Helper-requested executable-main refresh1 (in progress)
+## Helper-requested executable-main refresh1 (completed)
 
 The first finished head8f1dd9cb passed all11 short CI jobs (run48183854091),
 but the prior watch had ended before taking it. The landing session explicitly
 said it was not taken and not tried; no independent landing validation is
 claimed. The merge helper required current executable main **a01367e8**
 (63 commits ahead) and started obsolete full CI on the old head. This branch
-merged that main cleanly and remains draft/WIP while native, canonical own
-sanitizer, broad gates, strict same-main pixels, independent geometry/ink,
-exclusive fuzz and fresh isolated costs are repeated. Production logic and
+merged that main cleanly and repeated native, canonical own sanitizer,
+broad gates, strict same-main pixels, independent geometry/ink, exclusive
+fuzz and fresh isolated costs to completion on published f96c2e79. Production logic and
 all six strengthened fixtures are unchanged. No earlier run is substituted
-for this refreshed acceptance.
+for this refreshed acceptance. The initial section above retains its
+original source IDs and measurements; the final landing basis is below.
+
+
+### Final refreshed acceptance
+
+Fresh pinned main **a01367e8**, published candidate **f96c2e79**, same sole
+production difference in `FontRenderer.cpp`. The official927 control builder
+refuses any other executable source/header difference, reconstructs main's
+renderer object, and links both ordinary and configured CLI controls against
+this tree's freshly rebuilt other objects. No branch switch or cached old
+executable is used for this same-main trial.
+
+- **926 engine suites +114 cross-origin checks**, zero failures.
+- **16992 canonical published own ASan/UBSan checks**, zero failures.
+- **CLI339/516→516/516**, and original955 witness504/57→400/20.
+- Fresh526-case geometry main/candidate both match Chromium; fresh526-case
+  actual ink **main187 wrong/candidate10 wrong,177 mended, zero LOST**.
+  All ten remaining wrong spatial signatures, including SHA256, compare
+  exactly main/candidate; the separate diagnostics remain0/10 with identical
+  output. The375-case955 trial again has14 wrong on both and zero LOST.
+- Broad conformance and parse5/XML differentials rerun at the same scores
+  above; strict **119 same-main pages, zero RGBA differences**. Prior955,
+  927, WOFF, unicode-range and failed-loading CLI gates pass again.
+- Complete exclusive fuzz is repeated to completion, same400 parser/
+  400 pipeline/600 XML/2400 media/5009 colors/Brotli53+49+6+2000 mutations/
+  network57+150, zero findings,4/4 planted faults caught. No build or browser
+  ran beside it or the isolated cost run. Six deterministic fonts and full
+  manifest remain the byte-identical514d64c2 fixtures.
+
+Fresh fourteen-workload31-repetition rotating **main /copy /candidate**
+child wall-ms medians follow. Eleven invariant pixel rows are exactly equal;
+the same three intended hidden-control output rows differ.
+
+| Workload | Refreshed main /copy /candidate ms |
+| --- | --- |
+| system | 41.603 / 42.600 / 41.810 |
+| space-plain | 33.269 / 33.177 / 33.646 |
+| no-space-plain | 33.023 / 33.527 / 33.493 |
+| greek-plain | 31.794 / 30.917 / 31.201 |
+| rtl-plain | 31.185 / 31.503 / 31.933 |
+| mark-space | 31.562 / 31.192 / 31.050 |
+| mark-chain-space | 31.064 / 31.064 / 31.511 |
+| variation-space | 30.359 / 30.580 / 30.158 |
+| uvs-no-space | 30.964 / 30.642 / 30.430 |
+| consume-no-space | 31.044 / 30.482 / 30.692 |
+| dev2-control | 30.825 / 30.369 / 29.830 |
+| latin-hidden | 29.858 / 30.419 / 30.113 |
+| rtl-hidden | 30.522 / 30.974 / 30.729 |
+| mark-hidden | 31.467 / 31.440 / 31.737 |
+
+Slower invariant rows are disclosed: system **+0.207ms/0.5%**, real-space
+plain **+0.377ms/1.1%**, no-space plain **+0.470ms/1.4%**, RTL plain
+**+0.748ms/2.4%**, mark-chain-space **+0.447ms/1.4%**. The identical-main
+Greek copy differs by−0.877ms/2.8%; these whole-process medians are not
+isolated shaping or an optimization claim. Other invariant rows are lower
+this run; both runs, not only the favorable numbers, are retained.
+
+Median peak RSS ranges, KiB (main /copy /candidate): **26264–27304 / 26200–27196 / 25376–26408**.
+Refreshed normal binary17624696→17624672 (−24 bytes); configured
+17638104→17638088 (−16 bytes). Reconstructed-main link/source-path/layout
+differences, not a size or memory-saving claim; the initial run's growth
+remains recorded above. No resource cap or floor changed.
+
+To reproduce the refreshed controls, after the normal build and configured
+host command above:
+
+```sh
+python3 tests/font/927-build-main-control.py --main-ref a01367e8fda5581a9f97c1c811454712b9930a8f
+cp build/litebird-main-refresh-927 build/977-main
+cp build/927-cli-main-refresh build/977-cli-main
+mkdir -p build/977-watch/pm
+cp build/977-main build/977-watch/pm/litebird
+```
+
+Then run the same published sanitizer, CLI/browser, broad/pixel/fuzz and cost
+commands with those refreshed paths. Final short CI and watch-aware landing
+follow. One helper-requested main refresh is complete; the moving-main
+refresh limit still applies. No self-merge during either landing session's
+active watch, and no push after handoff.

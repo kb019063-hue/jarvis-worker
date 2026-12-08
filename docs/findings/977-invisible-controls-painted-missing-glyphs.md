@@ -17,7 +17,7 @@ coverage, selectors, consumed controls, mark attachment and source clusters.
 The native/public and canonical published sanitizer suites pass16992 checks;
 real CLI339/516→516/516. The526-case independent browser ink trial mends177
 and loses none, leaving ten unchanged RTL paint/context diagnostics. All
-921 engine suites +114 cross-origin checks, strict119-page same-main pixels,
+926 engine suites +114 cross-origin checks, strict119-page same-main pixels,
 full exclusive fuzz and isolated main/copy/candidate costs pass. See
 [Phase977](../phases/977-default-ignorables-without-space.md) for commands,
 final acceptance status and remaining scope. Non-Indic normalization,

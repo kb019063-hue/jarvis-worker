@@ -74,10 +74,11 @@ says, and its comment says why.
   never covered), half opacity, the initial black, named and `rgb()` colours,
   the premultiplied alpha rule, zero and full opacity, `in="SourceGraphic"`,
   and nine rejected forms.
-- `make -j2 test`: **879 engine test suites passed**, plus **114/114**
-  cross-origin Window/Location and MessageChannel checks. The tree holds 879
-  suites with this one added, so the count before it was 878
-  (`tools/ci/check_numbers.py` counts them from the tree).
+- `make -j2 test`, on this branch merged with `main` (108 commits in, no
+  conflicts): **889 engine test suites passed**, plus **114/114** cross-origin
+  Window/Location and MessageChannel checks. Before the merge, on the branch
+  alone, it was 879 with this one suite added (`tools/ci/check_numbers.py`
+  counts the suites from the tree).
 - `make suite SUITE=canvas_filter_svg_offset_shifts_pixels_and_rejects_unsupported_forms`:
   **1/1 passed**, so the Phase 883 path is unchanged.
 - `make url-conformance`: **1188/1188**. `make dom-conformance`: **678/678**.

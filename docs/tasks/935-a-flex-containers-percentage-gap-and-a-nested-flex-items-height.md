@@ -17,4 +17,28 @@ inner flex
 container is stretched to the outer one's 20px, and its own item is not
 stretched to it.
 
-**Still open:** both lines.
+**Still open:** nothing on the two lines.
+
+**Status:** Done in Phase 964 ([phase](../phases/964-a-flex-containers-percentage-gap.md),
+[finding](../findings/964-the-unit-the-length-parser-could-not-see.md), PR #964).
+`gap: 5%` is kept as a share beside the pixels (`ComputedStyle::gap_percent`,
+the way `margin_percent` is) and resolved against the container's own content
+width in `layout_flex()` **and** `layout_grid()` — the grid reader shares the
+same three fields, and resolving only the flex one would have moved this page's
+grid from 55 to 50, away from Chromium's 70. A stretched flex container's own
+items are now laid out again against the size it was stretched to
+(`width_basis_override`, whose one slot is shared as `-(size + 1)`).
+
+Measured on `main` at `5ada25f`, engine against Chromium 158 through
+`tools/reference/`:
+
+| the page | before | after | Chromium |
+| :--- | :--- | :--- | :--- |
+| the first line of this task's table | `55 0 50 20` | `70 0 50 20` | `70 0 50 20` |
+| the second line | `20 0 20 0` | `20 0 20 20` | `20 0 20 20` |
+| `display:grid;grid-template-columns:50px 50px;gap:5%` in 400px, second track | `55 0 50 10` | `70 0 50 10` | `70 0 50 10` |
+
+`tests/suites/964-a-flex-containers-percentage-gap.cpp` has 16 assertions, 8 of
+them red on the unmodified engine; `make -j2 test` 914/914 with 114/114
+cross-origin; `make reftests` 359 agree and 143 disagree of 502, the ledger
+exactly those; `sizeof(LayoutBox)` 392, under suite 423's 400-byte guard.

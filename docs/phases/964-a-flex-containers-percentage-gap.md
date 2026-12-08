@@ -69,12 +69,13 @@ through `tools/reference/`:
 | `display:flex;height:20px;gap:5%` in 400px, the second 50px item | `55 0 50 20` | `70 0 50 20` | `70 0 50 20` |
 | `display:flex;width:200px` inside a flex container, its item `margin-left:10%;width:20px` | `20 20 20 0` | `20 20 20 20` | `20 20 20 20` |
 
-`tests/suites/964-a-flex-containers-percentage-gap.cpp`: 15 assertions. On the
-unmodified engine 7 of them fail (the two lines above, a two-gap sequence, a
+`tests/suites/964-a-flex-containers-percentage-gap.cpp`: 16 assertions. On the
+unmodified engine 8 of them fail (the two lines above, a two-gap sequence, a
 10% share of a 200px container, a share of a padded border-box container, a
-`column-gap` share and a `row-gap` share); all 15 pass with the change. The
-controls that must not move — a fixed `gap: 5px`, an item with a height of its
-own inside a stretched container, `align-items: flex-start` — pass both ways.
+`column-gap` share, a `row-gap` share, and a grid container's share); all 16
+pass with the change. The controls that must not move — a fixed `gap: 5px`, an
+item with a height of its own inside a stretched container, `align-items:
+flex-start`, a fixed grid gap — pass both ways.
 
 - `make -j2 test` **914/914**, cross-origin **114/114**.
 - `make reftests` **359 agree, 143 disagree of 502**, the ledger exactly those —
@@ -85,6 +86,8 @@ own inside a stretched container, `align-items: flex-start` — pass both ways.
 
 The task file's §5 said the writing-mode axis matters ("both lines"); it does
 not, and this phase follows Chromium's answer, which is the box's own width for
-both a row and a column container. A percentage gap on a **grid** container
-still reads the bare number: `layout_grid()` has its own `col_gap` and
-`row_gap` and was not part of this row. That is a new row.
+both a row and a column container. `layout_grid()` reads the same three fields, so it is resolved with
+them (its own page moved 55 → 70, Chromium's answer). A percentage gap in a
+**column** container of a vertical writing mode is still read as the box's
+inline size, which is what Chromium does for this row's pages; a vertical
+writing mode where the block axis is the width was not measured.

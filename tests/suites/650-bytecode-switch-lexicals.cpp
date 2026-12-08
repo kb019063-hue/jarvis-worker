@@ -127,7 +127,9 @@ TEST(the_bytecode_vm_handles_switch_case_lexicals_const_and_hoisting) {
         assert(text.find("OP_SET_LOCAL_CHECKED slot=3 '" + clean + "'") != std::string::npos);
     }
 
-    // Retained refusals: catch-array shadows inside switches, switch functions in catch/finally, and constant limit.
+    // Catch-array shadows inside switches now agree; switch functions in catch/finally and constant limit remain refused.
+    agree("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let a=3;a}}}", "3");
+    agree("function f(){try{throw [1]}catch([a]){while(true){try{switch(2){case 1:1;case 2:return 1}}finally{{let [a]=[3];break}}}}}f()", "undefined");
     std::string too_many = "function f(){switch(1){case 1:let z=1;var s=";
     for (int i = 0; i < 260; ++i) {
         if (i) too_many += "+";
@@ -135,8 +137,6 @@ TEST(the_bytecode_vm_handles_switch_case_lexicals_const_and_hoisting) {
     }
     too_many += ";return z}}f()";
     for (const char* source : {
-        "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let a=3;a}}}",
-        "function f(){try{throw [1]}catch([a]){while(true){try{switch(2){case 1:1;case 2:return 1}}finally{{let [a]=[3];break}}}}}f()",
         "try{}finally{switch(1){case 1:function g(){}}}",
         "try{throw 1}catch(e){switch(1){case 1:function g(){}}}",
         too_many.c_str(),

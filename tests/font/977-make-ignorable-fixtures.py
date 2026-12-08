@@ -26,7 +26,9 @@ SCRIPTS=[('latin','Latn',0x41,0x301,False),('greek','Grek',0x3b1,0x301,False),
 CONTROLS=[0xad,0x34f,0x61c,0x17b4,0x180b,0x180e,0x200b,0x200c,0x200d,0x200e,0x200f,
  0x202a,0x202e,0x2060,0x2061,0x2065,0x2066,0x2069,0xfe00,0xfe0e,0xfe0f,0xfeff,0xfff0,0xfff8,
  0x1d173,0x1d17a,0xe0000,0xe0001,0xe0020,0xe007f,0xe0100,0xe01ef,0xe0fff]
-SHAPES={'.notdef':(500,800,900),'space':(0,0,600),'base':(500,800,1000),
+# Taller than the base: a zero-advance RTL notdef must protrude rather
+# than being accidentally covered by the following base's solid rectangle.
+SHAPES={'.notdef':(500,900,900),'space':(0,0,600),'base':(500,800,1000),
  'second':(400,600,1200),'alt':(700,700,1400),'lig':(900,800,1600),
  'mark':(200,200,0),'mark2':(100,100,0),'control':(250,300,500),
  'cgj':(250,300,500),'zwnj':(250,300,500),'zwj':(250,300,500)}

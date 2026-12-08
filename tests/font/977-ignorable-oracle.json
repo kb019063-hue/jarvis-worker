@@ -4,22 +4,22 @@
   "license": "CC0-1.0",
   "fonts": {
     "space": {
-      "sha256": "036943b4b4ac7eea4728df664170a8c98b7506822bdf28d8999891ce43f7e7d9"
+      "sha256": "3cf319e7ea0adb58a7505625181fce721059152ee5bdde434c28109a6bb63105"
     },
     "no-space": {
-      "sha256": "6833e5c05fa422e6dc30f0e6c34c215fb1b5ae777249302ff1c68ed5ec4d04e5"
+      "sha256": "0788131b213faa0981796d1f6f13792f57f19443d3635b1cfc7378874bbd58d7"
     },
     "unmapped-space": {
-      "sha256": "a4fa705ceb22326046b28ff5d8a31cfc81165dbc41f40e1454010034bd653b4b"
+      "sha256": "67f3b3f092471bad6c47e9ad278d5d95ccdeb9680636fa85a8ed9c532c77d581"
     },
     "unmapped-no-space": {
-      "sha256": "206fb5cbde0336e116786e6227150d813dd2a112e9cda4ad0c41165baf962c33"
+      "sha256": "18b085e454e1a8db090708c86f1bb82e9ad163d803bf3803493a73d5a302f124"
     },
     "consume-space": {
-      "sha256": "8ad6e7daa935d73c2ed8d7b331b75ef916495d1b541b247e4c0e6f14299c84f7"
+      "sha256": "9cc52ac58dad0dcae9f928939ee53b1b8e731c41b97bbacf3276cfed37708341"
     },
     "consume-no-space": {
-      "sha256": "88a9b9fe27d40fa48456d12981f7a2ecd191c6460ada03d6bd9ede0f460c3261"
+      "sha256": "652b9c3ae8e57ce92dbbef11e48369996bf220b9336e471b07fba079e818a165"
     }
   },
   "cases": [
@@ -4207,9 +4207,9 @@
         ]
       ],
       "advance": 38.0,
-      "black_area": 320,
+      "black_area": 340,
       "ink_extent": 30,
-      "ink_sha256": "a0cbe0bdd72937e1ae5afe2043a9ed45413b6a986bdee7e2472e4ca8228bcd27",
+      "ink_sha256": "718737dbe7f13d511c34d62dec52f86532f4ca83c8ff26a63556452f1d49ee18",
       "public": false,
       "cli": false,
       "cli_diagnostic": false
@@ -7621,9 +7621,9 @@
         ]
       ],
       "advance": 38.0,
-      "black_area": 320,
+      "black_area": 340,
       "ink_extent": 30,
-      "ink_sha256": "a0cbe0bdd72937e1ae5afe2043a9ed45413b6a986bdee7e2472e4ca8228bcd27",
+      "ink_sha256": "718737dbe7f13d511c34d62dec52f86532f4ca83c8ff26a63556452f1d49ee18",
       "public": false,
       "cli": false,
       "cli_diagnostic": false
@@ -11812,9 +11812,9 @@
         ]
       ],
       "advance": 38.0,
-      "black_area": 320,
+      "black_area": 340,
       "ink_extent": 30,
-      "ink_sha256": "a0cbe0bdd72937e1ae5afe2043a9ed45413b6a986bdee7e2472e4ca8228bcd27",
+      "ink_sha256": "718737dbe7f13d511c34d62dec52f86532f4ca83c8ff26a63556452f1d49ee18",
       "public": false,
       "cli": false,
       "cli_diagnostic": false
@@ -15226,9 +15226,9 @@
         ]
       ],
       "advance": 38.0,
-      "black_area": 320,
+      "black_area": 340,
       "ink_extent": 30,
-      "ink_sha256": "a0cbe0bdd72937e1ae5afe2043a9ed45413b6a986bdee7e2472e4ca8228bcd27",
+      "ink_sha256": "718737dbe7f13d511c34d62dec52f86532f4ca83c8ff26a63556452f1d49ee18",
       "public": false,
       "cli": false,
       "cli_diagnostic": false
@@ -19417,9 +19417,9 @@
         ]
       ],
       "advance": 38.0,
-      "black_area": 320,
+      "black_area": 340,
       "ink_extent": 30,
-      "ink_sha256": "a0cbe0bdd72937e1ae5afe2043a9ed45413b6a986bdee7e2472e4ca8228bcd27",
+      "ink_sha256": "718737dbe7f13d511c34d62dec52f86532f4ca83c8ff26a63556452f1d49ee18",
       "public": false,
       "cli": false,
       "cli_diagnostic": false
@@ -22912,9 +22912,9 @@
         ]
       ],
       "advance": 38.0,
-      "black_area": 320,
+      "black_area": 340,
       "ink_extent": 30,
-      "ink_sha256": "a0cbe0bdd72937e1ae5afe2043a9ed45413b6a986bdee7e2472e4ca8228bcd27",
+      "ink_sha256": "718737dbe7f13d511c34d62dec52f86532f4ca83c8ff26a63556452f1d49ee18",
       "public": false,
       "cli": false,
       "cli_diagnostic": false

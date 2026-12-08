@@ -42,11 +42,11 @@ TEST(latin_mark_order_and_composition_respect_blocking) {
     // is what this line is about, so it is asserted separately from the slots.
     assert((ids(f, {'a', 0x200C, 0x0301}) == std::vector<uint16_t>{1, 8, 3}));
     assert((f.shape_glyphs({'a', 0x200C, 0x0301})[1].x_advance == 0));
-    // Phase 279/476/501 order non-Indic mark spans; deferred `dev2` runs stay unchanged.
+    // Phase 955 also normalizes Dev2 CCC order (not Indic syllable/matra reordering).
     assert((ids(f, {0x0301, 0x0323}) == std::vector<uint16_t>{6, 3}));
     assert((ids(f, {0x05E9, 0x0301, 0x0323}) == std::vector<uint16_t>{9, 6, 3}));
     assert((ids(f, {0x03B1, 0x0301, 0x0323}) == std::vector<uint16_t>{10, 6, 3}));
-    assert((ids(f, {0x0915, 0x0301, 0x0323}) == std::vector<uint16_t>{11, 3, 6}));
+    assert((ids(f, {0x0915, 0x0301, 0x0323}) == std::vector<uint16_t>{11, 6, 3}));
     auto missing = make(false);
     assert((ids(missing, {'a', 0x0301, 0x0327}) == std::vector<uint16_t>{1, 5, 3}));
     const std::vector<uint32_t> input{'x', 0x0301, 0x0323};

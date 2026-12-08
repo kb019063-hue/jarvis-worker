@@ -100,10 +100,11 @@ for as long as any table can name it.
   `get`, a later write not reviving a dead entry, a `WeakSet` member, an
   unregistered symbol key, and dropping the map freeing everything).
   It is **red on the build before this phase** — `got: leaked:4001`, exactly
-  4,591 − 590 — and green after. `make -j2 test`: **all 895 suites pass**
-  (890 when this phase's branch was cut), suite 914's GC block among them,
-  114/114 cross-origin checks. `make -j2 asan-suite SUITE=tests/suites/931-...`:
-  passes alone, no ASan or UBSan findings.
+  4,591 − 590 — and green after. `make -j2 test` passes every suite (896 on the
+  tree this landed against; the count moves with `main`), suite 914's GC block
+  among them, and 114/114 cross-origin checks.
+  `make -j2 asan-suite SUITE=tests/suites/931-...`: passes alone, no ASan or
+  UBSan findings.
 
 ## Still open
 

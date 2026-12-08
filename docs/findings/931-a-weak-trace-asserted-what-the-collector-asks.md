@@ -60,7 +60,7 @@ reachable is asking whether it exists.
 nothing else. At two sizes, as the task file requires: 1,000 entries leave 3
 cells over the base, 2,000 leave 3, and the base comes back when the maps go.
 The new suite is red on the build before the change (`leaked:4001`) and green
-after, with all 890 suites passing.
+after, with every suite passing.
 
 **The rule it leaves.** *A weak collection's trace may report an entry, but it
 may not walk to it: whether the key survives is the question the collector is

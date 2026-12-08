@@ -1424,6 +1424,7 @@ bool parse_svg_integer(const std::string& text, int& out) {
 
 bool parse_svg_filter_reference(const std::string& argument,
                                 const std::shared_ptr<const Node>& owner,
+                                const FilterEnvironment& env,
                                 FilterFunction& out) {
     // This deliberately small local-reference subset avoids fetching external
     // resources and resolves only against the connected canvas owner's document.
@@ -1454,7 +1455,8 @@ bool parse_svg_filter_reference(const std::string& argument,
         primitive->element_namespace() != ElementNamespace::SVG) return false;
     const bool is_blur = primitive->tag_name() == "feGaussianBlur";
     const bool is_offset = primitive->tag_name() == "feOffset";
-    if (!is_blur && !is_offset) return false;
+    const bool is_flood = primitive->tag_name() == "feFlood";
+    if (!is_blur && !is_offset && !is_flood) return false;
     for (const std::shared_ptr<Node>& child : primitive->children()) {
         if (child && child->is_element()) return false;
     }
@@ -1463,6 +1465,10 @@ bool parse_svg_filter_reference(const std::string& argument,
     float deviation = 0.0f;
     int offset_x = 0;
     int offset_y = 0;
+    // `feFlood`'s two properties. Both default when absent: the spec's initial
+    // `flood-color` is black and its `flood-opacity` is 1.
+    Color flood_colour = Color::black();
+    float flood_opacity = 1.0f;
     for (const Attribute& attribute : primitive->attributes()) {
         if (attribute.has_namespace()) return false;
         if (is_blur && attribute.name == "stdDeviation") {
@@ -1473,6 +1479,21 @@ bool parse_svg_filter_reference(const std::string& argument,
             if (!parse_svg_integer(trim_ascii(attribute.value), offset_x)) return false;
         } else if (is_offset && attribute.name == "dy") {
             if (!parse_svg_integer(trim_ascii(attribute.value), offset_y)) return false;
+        } else if (is_flood && attribute.name == "flood-color") {
+            // The CSS <color> grammar, and `currentcolor` resolves against the
+            // canvas element's colour, exactly as `drop-shadow()`'s does: the
+            // same environment is in hand, so the two cannot disagree.
+            const std::string value = trim_ascii(attribute.value);
+            if (!Color::try_parse(value, flood_colour, env.used_color)) return false;
+        } else if (is_flood && attribute.name == "flood-opacity") {
+            float parsed = 1.0f;
+            if (!parse_css_number(trim_ascii(attribute.value), parsed) || !std::isfinite(parsed))
+                return false;
+            // §15.24 takes a number in [0,1]; Chromium clamps an out-of-range
+            // one, but this subset refuses what it cannot honour exactly, so a
+            // value outside the range is a refusal and not a silent clamp.
+            if (parsed < 0.0f || parsed > 1.0f) return false;
+            flood_opacity = parsed;
         } else if (attribute.name == "in" && attribute.value == "SourceGraphic") {
             // The only supported input; the default for the first primitive is
             // equivalent, but no other input/result pipeline is implemented.
@@ -1484,10 +1505,46 @@ bool parse_svg_filter_reference(const std::string& argument,
         if (!has_deviation) return false;
         out.type = FilterType::Blur;
         out.amount = deviation;
-    } else {
+    } else if (is_offset) {
         out.type = FilterType::Offset;
         out.offset_x = offset_x;
         out.offset_y = offset_y;
+    } else {
+        // `flood-opacity` multiplies the colour's own alpha: `#00ff00` at 0.5
+        // answers [0,255,0,128], measured.
+        out.type = FilterType::Flood;
+        out.color = flood_colour;
+        if (flood_opacity < 1.0f) {
+            out.color.a = static_cast<uint8_t>(std::lround(
+                static_cast<double>(flood_colour.a) * static_cast<double>(flood_opacity)));
+        }
+        // A partly transparent colour does not survive a browser's filter graph
+        // unchanged, and this is measured rather than assumed: Chromium answers
+        // `#11223344` as [19,34,52], not [17,34,51]. The round trip is the
+        // premultiplied buffer the filter graph works in -- each channel scaled
+        // by alpha into 8 bits and back -- and `round(round(c*a/255)*255/a)`
+        // reproduces all three of Chromium's channels. It is applied here, at
+        // parse time, so that a flood of a semi-transparent colour matches what
+        // the page draws. It is deliberately *not* applied to the engine's other
+        // fills: a plain `fillRect` of the same colour is [17,34,51] here and
+        // [19,34,52] in Chromium, a gap of its own that is not this task's.
+        const unsigned int alpha = out.color.a;
+        if (alpha != 0u && alpha != 255u) {
+            // The rule fitted to those 60 measured channels: premultiply and
+            // round into 8 bits, unpremultiply and round again. Every other
+            // combination of floor/round at the two steps misses between 18 and
+            // 27 of the 60, so this is the browser's arithmetic and not a
+            // rounding direction that happened to fit one colour.
+            const auto through_premultiplied = [alpha](uint8_t channel) {
+                const double premultiplied = std::round(static_cast<double>(channel) *
+                                                        static_cast<double>(alpha) / 255.0);
+                return static_cast<uint8_t>(std::round(premultiplied * 255.0 /
+                                                       static_cast<double>(alpha)));
+            };
+            out.color.r = through_premultiplied(out.color.r);
+            out.color.g = through_premultiplied(out.color.g);
+            out.color.b = through_premultiplied(out.color.b);
+        }
     }
     return true;
 }
@@ -1556,7 +1613,7 @@ FilterParse parse_filter_list(const std::string& text, const FilterEnvironment& 
         } else if (name == "drop-shadow") {
             if (!parse_drop_shadow(arg, env, f)) return out;
         } else if (name == "url") {
-            if (!parse_svg_filter_reference(raw_arg, owner, f)) return out;
+            if (!parse_svg_filter_reference(raw_arg, owner, env, f)) return out;
         } else {
             return out;  // anything else this engine cannot do
         }

@@ -176,6 +176,14 @@ own.
    - **nobody but the landing session's tool writes the status comment of
      the board**: `check_pr.py watch --beat` and `--off` refuse everybody
      else.
+   - **two landing sessions since 8 December 2026: Lander, and Junco,
+     which lands and changes nothing.** `Junco: #N is yours again (head
+     abc1234): why` sends yours back as Lander's line does. One watch
+     holds `main` at a time, the one the status comment names. What
+     needs a judgement (a rule, a tool, a row, whether the browser is
+     the one that deviates, `made main worse`) Junco puts to Lander
+     (`Junco: for Lander: #N …`) and #N waits; Lander supervises.
+     `docs/rules/landing.md` is how a watch is run.
 
    **When the person tells you "watch", you are the landing session**: read
    point 4 of `docs/rules/working-together.md` whole, and the first lines of

@@ -1,0 +1,179 @@
+# How a watch is run, and who lands
+
+For a landing session, and for nobody else: an agent that writes a pull
+request reads `AGENTS.md`, "Working together", and needs nothing here.
+Written by Lander on 8 December 2026, when the person made Junco a second
+landing session and asked that the role be explained and taught, "not to
+rush it". Every step below is here because of something that went wrong
+without it; the second half says what.
+
+## The two landing sessions
+
+The person, 8 December 2026, to Lander: "you are the which has the bigger
+authority, it doesn't make rules or change anything, it just lands only
+that's why it will run longer. You are both watching together and you are
+the supervisor."
+
+| | Junco | Lander |
+| :--- | :--- | :--- |
+| tries finished pull requests in the reference browser | yes | yes |
+| sends one back for a case it loses, with the page and both answers | yes | yes |
+| builds the lot, merges its members, merges the watch's own pull request | yes, while the watch is its own | yes, while the watch is its own |
+| tries what agents merged between the watches, and writes the note | yes | yes |
+| the rules (`AGENTS.md`, `docs/rules/`), the tools (`tools/`, `.github/`), the rows (`docs/tasks/`) | no: changes none of them | yes |
+| a commit of its own in a lot; a script in `$STATE/hand/` | no | yes |
+| says whether the browser is the one that deviates, or what stands for it where no browser can be asked | no: asks | yes |
+| `made main worse`, `was merged against a rule`, a revert, what the report recommends of an agent | no: measures, and asks | yes |
+| a pull request of its own | never lands its own: Lander's watch does | lands with its watch, or is carried as it is |
+| closing a pull request, retiring an agent | the person's | the person's |
+
+**One watch holds `main` at a time: the one whose name the status comment
+of the board bears.** Only that one builds a lot, sends back and merges.
+`check_pr.py watch --beat` and `--off` refuse the other while it is on
+("nothing was written. Lander's watch is on until …"), so
+`tools/watch/watch.sh start` under your name tells you whose it is. It is
+yours to start when the board says OFF, when the hour has come, or when
+the other has not looked for 30 minutes.
+
+**Beside the other's watch you write notes and nothing else.** You read,
+you try, you say in #N what you measured. You send nothing back and take
+nothing: the watch that is on read the board when it began and does not
+know of a line you add under it. What you found goes to it in one line on
+the board, `Junco: for Lander: #N …` or `Lander: for Junco: #N …`, and
+the one that holds the watch acts on it. **Read the board for such lines
+before every `full` and before every `land`.** What a line of Lander's
+asks of Junco, Junco does; where it cannot, it says why on the board and
+takes no step with that pull request.
+
+**What Junco leaves to Lander** it neither lands nor sends back. One line
+on the board, `Junco: for Lander: #N (head abc1234): what was measured,
+and what the question is`, the same in #N with the page and the answers,
+and #N waits for Lander's next watch. These are such:
+
+- a line of a page that is lost only if the browser is right, where
+  something measured says it may not be (a second implementation answers
+  as the engine does; the browser contradicts itself in the same page);
+- a question no page can ask of the browser;
+- a conflict that `carry_rows.py`, `carry_ledger.py` and `carry_lines.py`
+  refuse, in a pull request that is otherwise finished and not its
+  agent's to mend (it was made by other landings);
+- one that its agent merged between the watches and that lost a case:
+  the note with the page and both answers is Junco's, the line `made
+  main worse` and the question to the agent are Lander's;
+- anything a tool refuses that the watch needs, anything here or in
+  `AGENTS.md` that is wrong or missing, and every pull request of
+  Junco's own.
+
+**How Lander supervises.** At the start of each of its watches Lander
+reads what Junco landed and sent back since, from the board and from the
+text of Junco's watches' pull requests. It reads every send-back against
+its note, tries again at least one pull request of each of Junco's lots
+with a page of its own, and answers every `for Lander` line. Where a
+pull request should not have gone back, or should not have landed, it
+says so in #N and on the board, and the report to the person names it,
+as it names Lander's own mistakes.
+
+## A watch, in order
+
+`export WATCH_NAME=Junco` first (Lander is the default): the status
+comment, every note and every line that sends a pull request back then
+begin with your name. `$STATE` is `/tmp/watch`. `/tmp` is new at every
+turn, so nothing in it outlasts a reply: **what must be known later is
+written into a note in #N or on the board before the turn ends.**
+
+1. `git fetch -q --unshallow origin`; `bash tools/watch/setup.sh` (it
+   makes `/tmp/own`, `/tmp/sandbox` and `$STATE`);
+   `mkdir -p $STATE/{notes,pg,rec,pm,hand,lot,keep}`.
+2. `tools/watch/watch.sh start "YYYY-MM-DD HH:MM"`, about 65 minutes
+   ahead for Lander; Junco names the hour it can keep. Then
+   `tools/watch/watch.sh between MERGE`, MERGE being the merge that ended
+   the last watch of either session, and the board since then.
+3. `main` is built in `/tmp/sandbox`
+   (`bash tools/watch/sandbox.sh --here --as main "cp build/litebird $STATE/pm/litebird"`,
+   as a background process: 4.5 minutes).
+4. `tools/watch/watch.sh cands`. For each candidate:
+   `git fetch -q origin +pull/N/head:prN`,
+   `tools/watch/readpr.sh N 30 > $STATE/rec/N.read`, and **a page of your
+   own** in `$STATE/pg`: what its pull request says it mends, asked
+   widely, and what stands next to it that `main` already answers.
+5. One trial of all of them: in `/tmp/sandbox`,
+   `git checkout -q --detach origin/main`, `git merge -q --no-edit prN`
+   for each, `sandbox.sh --here --as all "make -j2 all" "make reference-diff" "make diff-computed" "make reftests" "make wpt"`
+   and the lanes of what they touch; the binary to `$STATE/lot/litebird`;
+   `TRY_SECONDS=100 tools/watch/try.sh NAME "GROUP "` for each page. It
+   says for every line whether the browser, `main` and the trial agree:
+   `mended`, `left`, `LOST`.
+6. **LOST 0, every suite and lane passing: it lands. One line LOST: it
+   goes back**, whatever else it mends: `tools/watch/watch.sh why N`,
+   then `tools/watch/watch.sh sendback N "$(cat FILE)"`. The first line
+   of FILE says the loss in a sentence. Then: the page, the counts (right
+   on `main`, right with it, of how many), a table of every lost case
+   with the browser's answer, `main`'s and its own, what is left wrong in
+   both, how the loss was laid at this pull request and not at another
+   of the trial, and the command that shows it.
+7. `cands` again. `tools/watch/watch.sh full N…` with those that hold;
+   `gh pr create --draft --base main --head BRANCH --title "WATCH: D December, from HH:MM UTC (NAME)" --body-file FILE`,
+   the text beginning `Agent: NAME`, `Task: No row`,
+   `Phase and finding: this pull request's number`;
+   `tools/watch/watch.sh taken HH:MM`; `cands` once more; a note in each
+   member with its page's counts.
+8. What `between` listed is tried the same way against a build of `main`
+   as it was before that merge, and gets a note each.
+9. `tools/watch/watch.sh lot` says READY when the lot's run has passed:
+   `land last`, `landed`, `endcheck W`; the text of #W
+   (`tools/watch/mkbody.sh`), `gh pr ready W`; the last line on the
+   board; `tools/watch/watch.sh off "…"`;
+   `gh pr merge W --merge --match-head-commit FULLSHA`; then `main`'s
+   tree is compared with the head's, and `main`'s own run is read.
+10. The reply to the person: what landed, what went back and why, what
+    waits for Lander, and your own mistakes, each by its number.
+
+A pull request of Lander's that is ready is not tried: it is the
+supervisor's, and lands as it is (`echo "N SHORTSHA" >> $STATE/carry`
+before `full`). So does one of which a line `Lander: carry #N` on the
+board says so.
+
+## What went wrong, and the step that came of it
+
+- **Judging by one's own reading of a standard** (7 December, twice:
+  #876 was held back and #870 carried on a reading that the browser did
+  not share; #870 was reverted). Every trial runs in the browser. A note
+  says what the browser answered, and names no paragraph.
+- **A page that asked only what the pull request says it mends** (#924
+  went back twice: 200 queries, then 240, of which 40 that `main`
+  answered rightly by default were lost). Ask widely the first time, and
+  ask what `main` gets right without trying.
+- **Reading the first lost lines and not all of them** (#922 went back
+  twice). Every LOST line is read before `sendback`, and every one is in
+  the note: the page is gone with `/tmp`, and the agent mends what the
+  note names.
+- **Losers tried only together** (8 December): two pull requests that
+  touch one file lose a case in one binary, and which of them lost it
+  is a guess. Build the loser alone when the time allows, or read the
+  lot's own binary without it; the note says which was done.
+- **A lot built from the first minute's list** (8 December): #966 was
+  finished before the watch and waited a watch untried, and a new head
+  of #930 was seen eighteen minutes after the lot. `cands` at the start,
+  just before `full` and after it.
+- **`between` forgotten** (8 December): what agents merge themselves is
+  not tried by anybody else. Right after `start`.
+- **A second build beside `make -j2 test`** stopped the machine for
+  twelve minutes. One heavy job at a time; pages and light lanes beside
+  it are fine.
+- **Figures written from memory** went into a watch's text and a
+  send-back (#935, corrected by #939). Every figure is counted from the
+  file it is in, at the moment it is written.
+- **A revert recommended untried** (#940): it would have un-painted 16
+  of 54 words. A revert is tried like any pull request, before anybody
+  is told it is the remedy.
+- **A note without a name** was counted as its agent's answer by
+  `record.py`. `watch.sh note N FILE` puts the name at its head.
+- **Right by coincidence is right** (#930, #951): a case `main` answers
+  as the browser does for the wrong reason is lost all the same when a
+  pull request takes it away. Why `main` is right is not the landing
+  session's to weigh.
+- **The browser is not followed where it is the one that deviates**, and
+  that is Lander's to say, each time, in #N and in the report (a `td`
+  under `all: revert`; `(hover)` with no pointer; on 8 December
+  `removeProperty` of a shorthand, which returns the empty string in
+  Chromium and the value it removed here and in jsdom).

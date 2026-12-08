@@ -708,3 +708,22 @@ without one, and leaves the board and a watch out of the claims.
   NO for its own name stops and tells the person. The search of point 1
   already kept another chat from taking such a name: every pull request the
   retired chat opened still carries it.
+- **8 December 2026: a second landing session, and one status comment.**
+  The person made Junco a landing session beside Lander: "you are the
+  which has the bigger authority, it doesn't make rules or change
+  anything, it just lands only that's why it will run longer. You are
+  both watching together and you are the supervisor." Until then every
+  tool took the landing session to be one. They take their name from
+  `WATCH_NAME`, so a second could run them as they were, and that was the
+  fault: the board has one status comment, every agent's answer hangs on
+  its last line, and `check_pr.py watch --beat` rewrote it for whoever
+  asked. Two watches at once would have taken it from one another at
+  every look, and the first of them to end would have told every agent
+  "no watch is on" while the other's lot was in its run, which is how
+  #478 and #481 came to merge `main` into heads that a lot was testing.
+  Since that evening's watch `--beat` and `--off` refuse a name that is not
+  the one the status bears while that watch is on (`anothers_watch`):
+  one watch holds `main` at a time, and the other session works beside
+  it with notes alone. Who does what, how one asks the other, and how a
+  watch is run step by step, with what each step came of, is
+  `docs/rules/landing.md`.

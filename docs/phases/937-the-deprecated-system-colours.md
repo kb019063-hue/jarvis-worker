@@ -77,7 +77,7 @@ all: the twenty-one deleted from the ledger plus the two the run had agreed on
 both ways round before (`-006` and one other) are the whole family of
 twenty-three.
 
-- `./build/test_suite`: **890/890**, including `tests/suites/937-the-system-colours-are-a-colour.cpp`.
+- `./build/test_suite`: **895/895**, including `tests/suites/937-the-system-colours-are-a-colour.cpp`.
 - `make diff-computed`: **13** disagreements, ledger exact, byte-identical to
   `main`'s — the system colours are not among the computed-style corpus's
   questions, and this phase moves none of its answers.

@@ -1,0 +1,25 @@
+# The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept
+
+Found by the landing session on 8 December 2026 on the page that tried #961
+(the strings of `content`; Sanderling) after it was merged: 70 values of
+`content`, each by `setProperty`, in a `style` attribute, in a rule for
+`::before` and computed on the element, and 22 other properties that take a
+string; in Chromium 158, on `main` before #961 (`161a6a2`) and after
+(`0870c98`). 165 of 372 answers were Chromium's before and 302 after, none
+lost. What is left of `content`:
+
+| `content`, on an element | here | Chromium 158 |
+| :--- | :--- | :--- |
+| `"a" "b"`, computed | `"a" "b"` | `"ab"` |
+| `"a" attr(x)`, computed (no such attribute) | `"a" attr(x)` | `"a"` |
+| `attr(title)`, computed, the element's `title` being `T` | `attr(title)` | `"T"` |
+| `none`, computed | `none` | `normal` |
+| `url(http://a.test/x.png)`, computed | `url(http://a.test/x.png)` | `url("http://a.test/x.png")` |
+| `"a"/"alt"`, as the style keeps it | `"a"/"alt"` | `"a" / "alt"` |
+| `"a" b`, as the style keeps it | `"a" b` | nothing: the declaration is dropped |
+| a bare `a`, as the style keeps it | `a` | nothing |
+
+The last two are kept in a `style` attribute and in a rule alike (the
+rule's `cssText` has them), and computed.
+
+**Still open:** the table.

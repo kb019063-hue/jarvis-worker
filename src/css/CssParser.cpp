@@ -143,6 +143,16 @@ void register_layer_name(std::vector<std::string>& layers, const std::string& na
 
 } // namespace
 
+bool is_grid_property(const std::string& property) {
+    static const std::unordered_set<std::string> kNames = {
+        "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows",
+        "grid-template", "grid-template-areas", "grid", "grid-auto-flow",
+        "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
+        "grid-column", "grid-row", "grid-area",
+    };
+    return kNames.count(property) != 0;
+}
+
 bool css_keyword_value_is_valid(std::string_view property, std::string_view value) {
     using Keywords = std::unordered_set<std::string_view>;
     static const std::unordered_map<std::string_view, Keywords> s_keyword_values = [] {
@@ -1794,9 +1804,10 @@ Declaration CssParser::parse_declaration() {
     }
 
     // The value, escapes decoded the same way and after the important test,
-    // which is the literal `!`'s to make; a quoted string keeps its source
-    // (CSS Syntax 3 §4.3.8, Phase 944).
-    decl.value = css_decode_escapes(decl.value);
+    // which is the literal `!`'s to make; a quoted string keeps its source,
+    // and so does a grid property's value, which GridGrammar reads from the
+    // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
+    if (!is_grid_property(decl.property)) decl.value = css_decode_escapes(decl.value);
 
     if (peek() == ';') advance();
 

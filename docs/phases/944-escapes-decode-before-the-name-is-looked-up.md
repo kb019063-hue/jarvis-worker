@@ -42,6 +42,14 @@ those probes first and fixed every site where the references decode.
   `removeProperty` is not decoded at all: both references refuse
   `\63 olor` as written (probed), so the engine's untouched
   `property_argument` is the agreed answer.
+- One value is deliberately not decoded: a **grid** property's. GridGrammar
+  (`include/litebird/css/GridGrammar.hpp`) parses it from the source with
+  its escapes intact, which is how `\31st` (the ident `1st`, valid) and
+  `1st` (a number and an ident, invalid) stay distinguishable — WPT's
+  `grid-area-valid.html` takes the first and `grid-area-invalid.html`
+  refuses the second, and the first CI run of this pull request lost five
+  subtests to flattening them into one string before `is_grid_property`
+  (declared in `CssParser.hpp`) gated the decode in all three sites.
 
 ## The probes
 
@@ -65,7 +73,8 @@ attribute (which keeps the source), the custom property with `var()`
 resolving, the string boundary (`content: "\22 x"` keeps its source — the
 serialisation row owns the rest), both stylesheet rules, a `cssText` write,
 `setProperty`'s value decoding and its name not, `removeProperty`'s name
-not, and `setAttribute`'s style decoding.
+not, `setAttribute`'s style decoding, and the grid boundary — `\31st` sets
+and reads back `\31 st`, the literal `1st` is refused.
 
 ## Checks
 
@@ -76,6 +85,7 @@ make diff-declarations-mutation    199 perturbed, 199 moved, every one reported
 make diff-rules    200 disagreements (unchanged)
 make diff-computed    13 disagreements (unchanged)
 make diff-style-api    25 disagreements (unchanged)
+make wpt    9,570 of 9,824 subtests, 254 listed failures, 0 unlisted (floor 9,570)
 python3 tools/ci/check_docs.py    0 failures
 python3 tools/ci/check_suites.py    ok, 505 files of their own
 python3 tools/ci/check_numbers.py    the README row rewritten to 257

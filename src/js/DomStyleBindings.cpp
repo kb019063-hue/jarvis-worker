@@ -600,16 +600,6 @@ bool grid_property_canonical(const std::string& property, const std::string& val
     return false;
 }
 
-bool is_grid_property(const std::string& property) {
-    static const std::unordered_set<std::string> kNames = {
-        "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows",
-        "grid-template", "grid-template-areas", "grid", "grid-auto-flow",
-        "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
-        "grid-column", "grid-row", "grid-area",
-    };
-    return kNames.count(property) != 0;
-}
-
 std::string canonicalize_css_value(const std::string& property, const std::string& raw) {
     const std::string trimmed = trim(raw);
     if (trimmed.empty() || is_custom_property(property)) return trimmed;
@@ -2972,8 +2962,13 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             // The value half, decoded the same way and after the important
             // test, which is the literal `!`'s to make: an escaped `\21` is an
             // identifier, not the bang keyword (§4.3.8, §4.3.12). A quoted
-            // string inside the value keeps its source (Phase 944).
-            declaration.value = css_decode_escapes(declaration.value);
+            // string inside the value keeps its source (Phase 944), and so
+            // does a grid property's value: GridGrammar reads the source with
+            // its escapes intact, which is how `\31st` (the ident `1st`) and
+            // `1st` (a number and an ident, invalid) stay distinguishable.
+            if (!is_grid_property(declaration.name)) {
+                declaration.value = css_decode_escapes(declaration.value);
+            }
             // An empty value is invalid for every property but a custom one:
             // CSS Variables 1 §2 allows any token sequence, including none,
             // so `--x: ` is a declaration (Phase 888).
@@ -6640,8 +6635,10 @@ struct StyleState : JsExotic {
         // CSS Syntax 3 §4.3.8 decodes its escapes outside a string, so
         // `setProperty('color', '\72 ed')` sets `red` (Phase 944). Whether the
         // argument is blank stays the raw text's own answer: an escaped space
-        // is a value, not the empty one that removes the property.
-        const std::string text = css_decode_escapes(raw);
+        // is a value, not the empty one that removes the property. A grid
+        // property's value keeps its source for GridGrammar, which reads the
+        // escapes itself and needs them to tell `\31st` from `1st`.
+        const std::string text = is_grid_property(name) ? raw : css_decode_escapes(raw);
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

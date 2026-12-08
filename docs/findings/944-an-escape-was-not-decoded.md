@@ -43,6 +43,13 @@ those probes against jsdom 31.0.0 and Chromium 158.0.0 (read 8 December
 - `set_value` (`src/js/DomStyleBindings.cpp`) decodes the value a script
   hands `setProperty` (or a camelCase setter), blankness still the raw
   argument's own answer.
+- Except a **grid** property's value, which keeps its source:
+  GridGrammar reads it with its escapes intact, which is how `\31st` (the
+  ident `1st`) and `1st` (a number and an ident, invalid) stay
+  distinguishable — WPT's `grid-area-valid.html` takes the first,
+  `grid-area-invalid.html` refuses the second, and this pull request's
+  first CI run lost five subtests to flattening them into one string
+  before `is_grid_property` gated the decode.
 
 **Probes, 8 December 2026** (engine, jsdom, Chromium, same pages): a style
 attribute's escaped name and value, `COLOR: \\52 ed`, a custom property

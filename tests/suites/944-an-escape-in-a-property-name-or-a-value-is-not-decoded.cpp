@@ -87,6 +87,18 @@ TEST(an_escape_in_a_property_name_or_a_value_is_decoded) {
             document.body.appendChild(s);
             out.push(state(s), getComputedStyle(s).color);
 
+            // A grid value keeps its source: GridGrammar reads the escapes
+            // itself, which is how `\31st` (the ident `1st`) and `1st` (a
+            // number and an ident, invalid) stay distinguishable -- WPT's
+            // grid-area-valid takes the first and grid-area-invalid refuses
+            // the second.
+            var g = mk('grid-column-end: 0');
+            g.style['grid-column-end'] = '\\31st';
+            out.push(state(g), getComputedStyle(g).gridColumnEnd);
+            var h = mk('');
+            h.style['grid-column-end'] = '1st';
+            out.push(state(h));
+
             return out.join('|');
         })()
     )JS").to_string();
@@ -106,5 +118,7 @@ TEST(an_escape_in_a_property_name_or_a_value_is_decoded) {
            "|color: red;/1|red"      // setProperty's value decodes
            "|color: blue;/1"         // setProperty's name does not
            "|color: blue;/1"         // removeProperty's name does not
-           "|color: red;/1|rgb(255, 0, 0)");    // setAttribute
+           "|color: red;/1|rgb(255, 0, 0)"      // setAttribute
+           "|grid-column-end: \\31 st;/1|\\31 st"  // the grid value keeps its source
+           "|/0");                         // and the literal digit ident is refused
 }

@@ -897,3 +897,36 @@ cases and was rejected before landing. See
 [Phase 927](../../docs/phases/927-devanagari-script-itemization.md),
 [the normalization task](../../docs/tasks/927-devanagari-nukta-normalization.md)
 and [the word/digit-context task](../../docs/tasks/927-danda-loses-paragraph-context.md).
+
+## Phase 955: font-aware Indic normalization
+
+`955-make-nukta-fixtures.py` pins fontTools4.61.1, unicodedata2 17.0.0 and
+uharfbuzz0.52.0/HarfBuzz12.1.0. Seven Ahem-derived fonts distinguish nominal
+composites, components, missing coverage, absent CGJ and absent space.
+237 direct-face contracts plus six two-face fragment ink contracts cover
+Indic no-short-circuit normalization, U+0931 exemption, original-mark
+recomposition, selectors, clusters, anchors and the32-mark sort cap. No
+engine shaping answers or Unicode tables generate the oracle.
+
+Native and canonical published sanitizer: **10273 checks**; configured CLI
+**89/162 →162/162**. After `make all`, build the host with
+`927-build-cli-fixture.py --output build/955-cli`, then run
+`955-check-nukta-render.py`. Phase927 script controls remain211/211;
+its formerly red normalization diagnostic is now10/10. The separate context
+diagnostic is not declared fixed.
+
+`955-build-browser-trial.py` and `tools/watch/try.sh` ask375 independent
+Chromium/main/candidate questions: **73 mended, zero LOST**. Fourteen
+unchanged disagreements remain: eight old927 context cases and six
+inherited-only face-fragment geometries (browser52px vs engine32px).
+Rejected drafts lost two absent-CGJ widths or painted extra no-space ink;
+all witnesses remain in the controls, not follow-up regressions.
+
+Indic ignorables without a space glyph are omitted after GSUB/GPOS and
+attachment propagation, preserving barriers and indices. CGJ retention
+requires strong Devanagari in the selected face fragment; inherited-only
+fallback fragments keep their old matching policy. The
+[unchanged non-Indic counterpart](../../docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)
+remains open. Final-source broad915 suites, earlier CLI controls, strict119
+same-main pixel pages, exclusive fuzz and isolated main/copy/candidate costs
+are tracked in [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md).

@@ -875,6 +875,27 @@ collections-selftest:
 	@python3 tools/computed/diff_collections.py --self-test
 	@python3 tools/computed/collection_objects.py --vocabulary
 
+## a dispatch — the three phases, listeners in order, `stopPropagation` against
+## `stopImmediatePropagation`, `once`, a listener added or removed mid-dispatch,
+## `preventDefault` and the return value, `composedPath`, an event dispatched from
+## inside its own dispatch, the `AbortSignal` option and the three throws. Graded
+## only where jsdom and Chromium agree. Every listener is wrapped: a listener that
+## throws does not propagate out of `dispatchEvent`, so an unwrapped one would
+## answer `''` and agree with itself in all three implementations.
+.PHONY: diff-events diff-events-write diff-events-mutation events-selftest
+diff-events: $(TARGET)
+	@python3 tools/computed/diff_events.py --binary $(TARGET)
+
+diff-events-write: $(TARGET)
+	@python3 tools/computed/diff_events.py --binary $(TARGET) --write
+
+diff-events-mutation: $(TARGET)
+	@python3 tools/computed/diff_events.py --binary $(TARGET) --mutation
+
+events-selftest:
+	@python3 tools/computed/diff_events.py --self-test
+	@python3 tools/computed/events_corpus.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

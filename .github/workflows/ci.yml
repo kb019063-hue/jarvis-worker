@@ -449,6 +449,10 @@ jobs:
           # carry_lines.py carries a conflict in neighbouring lines of README.md
           # that each side changed in place (#838, 6 December 2026).
           python3 tools/watch/carry_lines.py --self-test
+          # compare.py holds a trial's page against the reference browser:
+          # what main has as the browser has it and a pull request has not
+          # is lost, and is why it goes back (8 December 2026).
+          python3 tools/watch/compare.py --self-test
       - name: The same tests of the tools, 400 days from now
         # A test with a date written into it passes until the clock has gone
         # far enough, and then fails in every run at once: on 6 December

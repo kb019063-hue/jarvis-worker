@@ -271,14 +271,16 @@ in `em` and `rem`; and the `display` it is blockified to.
   are still as written on an element (`10%` for `30px`). These are the
   element's own answers as much as the box's; §4.
 
-- The gates, each exiting 0 on the merged head (`main` `0870c98d` in it),
-  19:34–19:43 UTC, after `make -j2 all` exit 0: `make test` — all 917 engine
-  test suites, and the cross-origin suite's 114 checks with 0 failures; `make
+- The gates, each exiting 0 on the head this pull request ends on, a merge
+  of `main` `85011f7c`, 20:26–20:35 UTC, after `make -j2 all` exit 0: `make
+  test` — all 919 engine test suites, and the cross-origin suite's 114 checks
+  with 0 failures; `make
   conformance` — DOM tree construction 1973/1973; `make js-conformance` —
   1154/1158, 0 crashes and 0 timeouts; `make dom-conformance` — 678/678; `make
   url-conformance` — 1188/1188; `make xml-conformance` — 1718/1718; `make wpt`
   — 9570/9824 subtests in 190 files, 254 failing as listed; `make diff-trees`
-  — 1500/1500, 0 differ; `make diff-xml` — 4000 documents (seed 20261114), 0
+  — 1500/1500 in each of its four runs (seed 20261110), 0 differ; `make
+  diff-xml` — 4000 documents (seed 20261114), 0
   DIFFER, and 3000 trees that come back the same; `make reftests` — 502 pairs
   from 808 pages, 359 agree, 143 disagree, 0 could not be graded, and the
   ledger holds exactly those 143; `make diff-selectors` — 5542 questions, 0
@@ -295,16 +297,19 @@ in `em` and `rem`; and the `display` it is blockified to.
   graded answers, 0 disagreements, `make diff-refusals-mutation` and `make
   refusals-selftest`. `make fuzz` is not one of them: it was not run here, and
   CI runs it.
-- They were run before on two earlier heads, and each exited 0 every time:
+- They were run before on three earlier heads, and each exited 0 every time:
   with `main` `d0c8f7a1` in it (the eighteen that need no download and no
-  extra module) and with `main` `5b54aed3` in it (all twenty, 13:12–13:21
-  UTC). `main` moved by #927, #929, #933, #934, #936, #942, #945, #947 and
-  #950 between the first run and this one, and `src/js/DomStyleBindings.cpp`
-  is among what they changed, which is why they were run again on the head
-  that carries them all. It has moved again since `1d12453c`, by #946, #948,
-  #953, #954, #957, #958, #961, #962 and #969; #961 and #962 change
-  `src/js/DomStyleBindings.cpp`, which is why the head this pull request
-  pushes is a merge of `main` `0870c98d` and the gates above were run on it.
+  extra module), with `main` `5b54aed3` in it (all twenty, 13:12–13:21 UTC)
+  and with `main` `0870c98d` in it (all twenty-three, 19:34–19:43 UTC, the
+  figures above with 917 suites). `main` moved by #927, #929, #933, #934,
+  #936, #942, #945, #947 and #950 between the first run and the second, and
+  `src/js/DomStyleBindings.cpp` is among what they changed. It moved again by
+  #946, #948, #953, #954, #957, #958, #961, #962 and #969, of which #961 and
+  #962 change `src/js/DomStyleBindings.cpp`. And a third time, by 35 commits
+  to `85011f7c` — #955, #965, #967, #972 and the landing session's own —
+  which change `src/js/JsLexer.cpp`, `src/js/JsParser.cpp` and
+  `src/render/FontRenderer.cpp` and add suites 955 and 965: no file this
+  phase changes, and the gates were run again on the merge that carries them.
 - `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base
   origin/main` and `python3 tools/ci/check_numbers.py`: 0 failures, on the
   merged head with these documents.
@@ -312,8 +317,9 @@ in `em` and `rem`; and the `display` it is blockified to.
   PASSED, exit 0; `make -j1 asan-suite SUITE=tests/suites/776-backdrop-is-author-addressable.cpp`:
   PASSED, exit 0 — on the merged head `c91f5791` (`main` `0870c98d` in it),
   19:44–20:13 UTC, the whole engine built again under the sanitizers and both
-  suites run in it; and on `1d12453c` before that, 14:00 UTC. The head this
-  pull request ends on changes documents only. One compile at a time: under
+  suites run in it; and on `1d12453c` before that, 14:00 UTC. The files this
+  phase changes are the same on the head this pull request ends on. One
+  compile at a time: under
   the sanitizer flags `tests/test_suite.cpp` holds 2.1 GB and
   `src/js/DomStyleBindings.cpp` 1.7 GB, which is all this sandbox's 3.9 GB
   between them.

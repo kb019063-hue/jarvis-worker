@@ -50,7 +50,8 @@ with `font: 10px/12px monospace`, the engine against Chromium 158.0.8127.0:
   not answer either.** The landing session's second page (8 December,
   19:56 UTC, wrong on `main` too) found `min-height` reading `auto` where
   Chromium gives `0px`. A probe of twenty boxes and eight elements on this
-  head (20:01 UTC) agrees, and adds what that page showed: `min-width: auto`
+  head (20:01 UTC, and again on the merge of `main` `85011f7c` at 20:35 UTC)
+  agrees, and adds what that page showed: `min-width: auto`
   reads `auto` where `0px`; `margin: 0 auto` on a block box reads `auto` on
   both sides where Chromium gives `100px`, and `margin-left: auto` beside
   `margin-right: 20px` reads `auto` where `180px`; the `top`, `left`, `right`

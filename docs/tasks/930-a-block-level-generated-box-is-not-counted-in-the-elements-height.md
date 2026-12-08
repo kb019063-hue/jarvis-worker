@@ -4,9 +4,10 @@
 run of text, whatever its `display`. The landing session found on 8 December
 2026 at 19:56 UTC that `<div id=e>one</div>` with
 `#e::before { content: "x"; display: block }` is `24px` high in Chromium
-158.0.8127.0 and `12px` here, on `main` (`0870c98d`) and with #930 alike. A
-probe of eight elements on the merged head, 20:07 UTC, agrees and adds what
-that page did not show:
+158.0.8127.0 and `12px` here, on `main` (`0870c98d`, and `85011f7c` after
+it) and with #930 alike. A probe of eight elements on the merge of `main`
+`85011f7c`, 20:07 and 20:35 UTC, agrees and adds what that page did not
+show:
 
 - `display: block` on a `::before` or a `::after`: `24px` in Chromium, `12px`
   here — the box's own line is not in the element. With `height: 30px` on the

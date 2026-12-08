@@ -7,8 +7,8 @@ evaluator behind `window.matchMedia()` and behind a sheet's `media`
 attribute as `getComputedStyle` reads it asks another window, 1024 by 768
 (`src/js/DomBindings.cpp`, "as jsdom's"). So a script and the page it runs
 in disagree about the width. Measured on 7 December 2026 by the landing
-session against Chromium 158 at 800 by 600, the same on `main` at `08cf868`
-and with Phase 870:
+session against Chromium 158 at 800 by 600, on `main` at `08cf868`, and
+again on 8 December with Phase 870 reverted (#923):
 
 | asked | here | Chromium |
 | :--- | :--- | :--- |
@@ -18,7 +18,7 @@ and with Phase 870:
 | `matchMedia('(max-width: 850px)').matches` | `false` | `true` |
 | `matchMedia('(min-height: 700px)').matches` | `true` | `false` |
 | `matchMedia('(width: 1024px)').matches` | `true` | `false` |
-| `matchMedia('(width: 800px)').matches` | `false` since Phase 870 | `true` |
+| `matchMedia('(width: 800px)').matches` | `true`, as for any width: `width` with no `min-` or `max-` is not read | `true` |
 | `<style media="(min-width: 900px)">`, as `getComputedStyle` reads it | applies | does not |
 | the same sheet, painted | does not apply | does not |
 | `<style media="(max-width: 850px)">`, as `getComputedStyle` reads it | does not apply | applies |
@@ -41,15 +41,14 @@ build/litebird --dump-paint /tmp/vp.html                # "ee" Color: #000000 (o
 
 ## Files
 
-`src/js/DomBindings.cpp` (`evaluate_media_query`, which hands
-`MediaQuery::matches` 1024 by 768), `src/js/DomStyleBindings.cpp`
-(`media_text_matches`), the suite of Phase 870, whose width pins are written
-against 1024 by 768, a suite of its own.
+`src/js/DomBindings.cpp` (`evaluate_media_query`, whose `min-width`,
+`max-width`, `min-height` and `max-height` are held against 1024 and 768),
+`src/js/DomStyleBindings.cpp` (`media_text_matches`, and the
+`viewport_width = 1024.0f` near line 4573), a suite of its own.
 
 ## Described in
 
 CSSOM View §4 (`matchMedia` evaluates against the viewport); Media Queries
-4 §4.1 (`width` is the width of the viewport); Phase 870
-(`docs/phases/870-matchmedia-and-a-sheets-media-take-the-parsers-answer.md`,
-which names the 1024 by 768 window); the trial of #870 in the watch of
-7 December (#915).
+4 §4.1 (`width` is the width of the viewport); the trial of #870 in the
+watch of 7 December (#915), and of its revert in the watch of 8 December
+(#923).

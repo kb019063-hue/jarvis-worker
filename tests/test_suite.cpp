@@ -11382,15 +11382,20 @@ TEST(computed_style_answers_for_every_property) {
     assert(cs("b", "text-decoration") == "none" && cs("b", "box-shadow") == "none");
     assert(cs("b", "list-style") == "outside none disc" && cs("b", "flex-flow") == "row nowrap");
     assert(cs("a", "word-spacing") == "10px" && cs("b", "word-spacing") == "0px");
-    assert(cs("b", "border-spacing") == "2px 2px" && cs("a", "border-spacing") == "0px 0px");
+    // One component reads back one since Phase 907 (both references: the UA
+    // `2px 2px` reads `2px`, and the initial reads `0px`).
+    assert(cs("b", "border-spacing") == "2px" && cs("a", "border-spacing") == "0px");
     assert(cs("t", "display") == "inline-block");
 
-    // A shorthand nothing here takes apart keeps its text, and its parts are
-    // "" (not known) and not an initial value that would be wrong.
-    assert(cs("b", "transition") == "opacity 1s" && cs("b", "transition-duration") == "");
+    // A shorthand keeps its text, and its longhands answer for what it sets
+    // (Phase 910): `transition` and `background` are taken apart, so `#b`'s
+    // `transition-duration` is `1s` and its `background-image` is the url, and
+    // the initial values stand where a shorthand leaves a longhand out. A
+    // shorthand the table does not take apart still answers "" for its parts.
+    assert(cs("b", "transition") == "opacity 1s" && cs("b", "transition-duration") == "1s");
     assert(cs("a", "transition") == "all" && cs("a", "transition-duration") == "0s");
     assert(cs("b", "background") == "url(x.png) red" && cs("b", "background-color") == "rgb(255, 0, 0)");
-    assert(cs("b", "background-image") == "" && cs("a", "background-image") == "none");
+    assert(cs("b", "background-image") == "url(\"x.png\")" && cs("a", "background-image") == "none");
 
     // calc(): lengths are added up; a percentage needs layout and stays; a
     // unit nothing here knows (the viewport's) leaves the value as declared.
@@ -18157,7 +18162,8 @@ TEST(cssom_sheets_rules_insert_amounts_and_fonts) {
 
         // The errors the standard names, and what is not one.
         function name(f) { try { f(); return 'no throw'; } catch (e) { return e.name; } }
-        ok('an unclosed block', name(function () { sheet.insertRule('a {', 0); }), 'SyntaxError');
+        ok('an EOF-closed block', name(function () { sheet.insertRule('a {', 0); }), 'no throw');
+        sheet.deleteRule(0);
         ok('not a rule', name(function () { sheet.insertRule('}', 0); }), 'SyntaxError');
         // An `@media` rule is a rule of the sheet since Phase 84, and a sheet
         // holds one like any other rule (see the last suite of this phase).
@@ -18251,11 +18257,13 @@ TEST(cssom_media_rules_and_the_cascade_inside_them) {
 
     js.eval(R"JS(
         var failures = [];
+        var finished = false;
         function ok(what, got, want) {
             if (String(got) !== String(want)) failures.push(what + ': got ' + got + ', expected ' + want);
         }
         function name(f) { try { f(); return 'no throw'; } catch (e) { return e.name; } }
-
+        var sheet = document.querySelector('style').sheet;
+        var target = document.getElementById('target');
 
         // The block is a rule of the sheet, and the rules inside it are its
         // own: not the sheet's.
@@ -18297,7 +18305,7 @@ TEST(cssom_media_rules_and_the_cascade_inside_them) {
            getComputedStyle(document.querySelector('.never') || target).borderTopWidth, '0px');
 
         // `cssText` writes the block and the rules in it.
-        ok('cssText', media.cssText, '@media screen and (min-width: 600px) { #target { color: green; } }');
+        ok('cssText', media.cssText, '@media screen and (min-width: 600px) {\n  #target { color: green; }\n}');
         ok('the rule inside writes its own', media.cssRules[0].cssText, '#target { color: green; }');
 
         // A script inserts one, and it styles the page from where it is put.
@@ -18320,7 +18328,7 @@ TEST(cssom_media_rules_and_the_cascade_inside_them) {
         ok('gone from the rule', media.cssRules.length, 1);
         ok('and from the page', getComputedStyle(target).fontSize, '16px');
         ok('an index past the end', name(function () { media.deleteRule(9); }), 'IndexSizeError');
-        ok('not a rule at all', name(function () { media.insertRule('a {'); }), 'SyntaxError');
+        ok('not a rule at all', name(function () { media.insertRule('a'); }), 'SyntaxError');
 
         // `MediaList` writes the query back, and what it writes is asked.
         media.media.appendMedium('print');
@@ -18356,8 +18364,9 @@ TEST(cssom_media_rules_and_the_cascade_inside_them) {
         ok('the parent of the nested rule', sheet.cssRules[0].cssRules[0].parentRule === sheet.cssRules[0], true);
         sheet.deleteRule(0);
 
-        // What is not a rule is a syntax error, at either level.
-        ok('an empty query', name(function () { sheet.insertRule('@media { a { color: red } }', 0); }), 'SyntaxError');
+        // An empty media query means all; malformed rules still throw.
+        ok('an empty query', name(function () { sheet.insertRule('@media { a { color: red } }', 0); }), 'no throw');
+        sheet.deleteRule(0);
         ok('no block', name(function () { sheet.insertRule('@media screen', 0); }), 'SyntaxError');
         ok('a block and then another', name(function () { sheet.insertRule('@media screen { a {} } b {}', 0); }), 'SyntaxError');
         ok('an at-rule this engine does not hold', name(function () { sheet.insertRule('@supports (display: grid) { a {} }', 0); }), 'SyntaxError');
@@ -18372,7 +18381,9 @@ TEST(cssom_media_rules_and_the_cascade_inside_them) {
         made.textContent = '#target { color: olive }';
         ok('a new text, no blocks', made.sheet.cssRules.length, 1);
         ok('and the colour', getComputedStyle(target).color, 'rgb(128, 128, 0)');
+        finished = true;
     )JS");
+    assert(js.eval("finished").to_string() == "true");
     assert(js.eval("failures.length").to_string() == "0");
     assert(js.eval("failures.join('; ')").to_string().empty());
 }
@@ -18749,7 +18760,7 @@ TEST(cssom_a_sheet_a_script_constructs) {
 
         // The errors CSSOM has for this.
         var thrown = null;
-        try { sheet.insertRule('a {', 0); } catch (e) { thrown = e; }
+        try { sheet.insertRule('a', 0); } catch (e) { thrown = e; }
         ok('a rule that is not one', thrown && thrown.name, 'SyntaxError');
         thrown = null;
         try { sheet.insertRule('a { color: red }', 99); } catch (e) { thrown = e; }

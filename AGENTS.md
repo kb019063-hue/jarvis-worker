@@ -677,13 +677,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| ~~**An out-of-flow `display: inline` element is not blockified and loses its box around blocks**~~ **Done in Phase 940** ([phase](docs/phases/940-out-of-flow-inline-boxes-are-blockified.md), [finding](docs/findings/940-the-cascade-never-blockified-an-out-of-flow-box.md)) ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
-| | | | |
-| ~~**`text-indent` moves no line**~~ **Done in Phase 900** ([phase](docs/phases/900-text-indent-moves-the-first-line.md), [finding](docs/findings/900-text-indent-was-read-and-never-laid.md)) ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
-| | | | |
-| ~~**A logical inset moves no box, and loses to a physical one written before it**~~ **Done in Phase 917** ([phase](docs/phases/917-logical-insets-move-the-box.md), [finding](docs/findings/917-a-logical-inset-was-computed-and-never-moved.md)) ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
-| | | | |
-| **In an `rtl` container a narrower block stands at the left, and a table's columns run left to right** ([task](docs/tasks/873-in-an-rtl-container-a-narrower-block-stands-at-the-left.md)) | | | |
+| **An explicitly sized caption widens the table wrapper but not the grid** ([task](docs/tasks/929-an-explicit-caption-widens-the-table-wrapper-but-not-the-grid.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
@@ -705,11 +699,9 @@ was when the last watch ended.
 | | | | |
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
-| ~~**A selection has no `extend()`**~~ **Done in Phase 918** ([phase](docs/phases/918-selection-extend-moves-the-focus.md), [finding](docs/findings/918-a-selection-could-not-extend.md)) ([task](docs/tasks/894-a-selection-has-no-extend.md)) | | | |
+| **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
-| | | | |
-| ~~**An escape in a property name or a value is not decoded**~~ **Done in Phase 944** ([phase](docs/phases/944-escapes-decode-before-the-name-is-looked-up.md), [finding](docs/findings/944-an-escape-was-not-decoded.md)) ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
@@ -720,8 +712,6 @@ was when the last watch ended.
 | **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
-| | | | |
-| **`text-decoration` sets three longhands where both references set four** ([task](docs/tasks/814-text-decoration-misses-its-thickness.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
@@ -735,11 +725,7 @@ was when the last watch ended.
 | | | | |
 | **Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing** ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
 | | | | |
-| ~~**A `border-spacing` read back writes two components where the references write one**~~ **Done in Phase 907** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) ([phase](docs/phases/907-a-one-component-border-spacing-reads-back-one-component.md), [finding](docs/findings/907-the-read-back-doubled-a-single-component.md)) | | | |
-| | | | |
 | **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
-| | | | |
-| ~~**A transferred ArrayBuffer stays whole after a page that read thirty-five computed styles**~~ **Done in Phase 897** ([phase](docs/phases/897-a-transfer-walk-roots-what-only-it-held.md), [finding](docs/findings/897-a-collection-inside-a-transfer-walk-freed-what-only-it-held.md)) ([task](docs/tasks/840-a-transferred-arraybuffer-stays-whole-after-thirty-five-computed-reads.md)) | | | |
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
@@ -762,8 +748,6 @@ was when the last watch ended.
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) | | | |
-| | | | |
-| **Mapped places lose their value on a partial redefine** ([task](docs/tasks/938-mapped-places-lose-their-value-on-a-partial-redefine.md)) | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
@@ -837,8 +821,6 @@ was when the last watch ended.
 | | | | |
 | **GC leak audit & native-capture tracing** ([task](docs/tasks/gc-leak-audit-native-capture-tracing.md)) | | | |
 | | | | |
-| ~~**Weak collection entries are held strongly**~~ **Done in Phase 931** ([phase](docs/phases/931-weak-entries-are-ephemerons.md), [finding](docs/findings/931-a-weak-trace-asserted-what-the-collector-asks.md)) ([task](docs/tasks/914-weak-collection-entries-are-held-strongly.md)) | | | |
-| | | | |
 | **HTTPS certificate test coverage remains partial.** ([task](docs/tasks/https-certificate-test-coverage-remains-partial.md)) | | | |
 | | | | |
 | **WebSocket binary frames, `permessage-deflate`, typed event delivery, and HTTP CONNECT tunneling for `wss://` are done.** ([task](docs/tasks/websocket-binary-frames-permessage-deflate-typed-event.md)) | | | |
@@ -848,6 +830,14 @@ was when the last watch ended.
 | **A built-in constructor refuses a call since Phase 396** ([task](docs/tasks/a-built-in-constructor-refuses-a-call-since-phase-396.md)) | | | |
 | | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
+| | | | |
+| **A sheet's rule list has no `@import`, `@namespace` or `@layer` statement, `insertRule` refuses the ones a browser takes, and with no index it appends** ([task](docs/tasks/947-a-sheets-rule-list-has-no-import-namespace-or-layer-statement.md)) | | | |
+| | | | |
+| **In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does** ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
+| | | | |
+| **A computed `url()` is not made absolute, and a `cursor` with a `url()` computes to `auto`** ([task](docs/tasks/947-a-computed-url-is-not-made-absolute.md)) | | | |
+| | | | |
+| **The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in** ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
@@ -880,8 +870,6 @@ was when the last watch ended.
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | | | |
 | | | | |
 | **The tree-walker's per-iteration cost is measured since Phase 204** ([task](docs/tasks/the-tree-walkers-per-iteration-cost-is-measured-since-phase.md)) | | | |
-| | | | |
-| ~~**A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion**~~ **Done in Phase 901** ([phase](docs/phases/901-tail-call-js-eval-and-sync-call-frames.md), [finding](docs/findings/901-sret-and-depth-guard-blocked-every-eval-tail-call.md)) ([task](docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md)) | | | |
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |
@@ -922,6 +910,10 @@ was when the last watch ended.
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
+| | | | |
+| **Covered Devanagari nukta composites do not decompose for shaping** ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
+| | | | |
+| **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
 | **The page's own referrer policy is read since Phase 896, and since Phase 919 its subresources and navigations work a `Referer` out from it — the `referrerpolicy` attribute, the `noreferrer` keyword, `document.referrer` and per-hop navigation `Referer` included.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
 | | | | |

@@ -84,17 +84,32 @@ TEST(the_bytecode_vm_destructures_a_nested_catch_shadow) {
         }
         assert(refused);
     }
-    // TDZ, more complex patterns, declarations and switches stay guarded.
+    // Phase 936 enabled general block lexicals/TDZ/multi-binding patterns; these now agree.
+    auto throws_ref = [](const char* source) {
+        {
+            TestPage page; bool threw = false;
+            try { page.js.run(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
+        }
+        {
+            TestPage page; bool threw = false;
+            try { page.js.eval_bytecode(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
+        }
+    };
+    throws_ref("try{throw [1]}catch([a]){{let [a]=[a];a}}");
+    throws_ref("try{throw [1]}catch([a]){{let [a=a]=[];a}}");
+    throws_ref("try{throw [1]}catch([a]){{let [a]=a;a}}");
+    throws_ref("try{throw [1]}catch([a]){{a;let [a]=[3];a}}");
+    agree("try{throw [1]}catch([a]){{let [a]=[String(3)];a}}", "3");
+    agree("try{throw [1]}catch([a]){{let [[a]]=[[3]];a}}", "3");
+    agree("try{throw [1]}catch([a]){{let [a,b]=[3,4];a}}", "3");
+    agree("try{throw [1]}catch([a]){{let [a]=[3],b=4;a}}", "3");
+    agree("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let [a]=[3];a}}}", "3");
+    // Array spread literals and >255-element array literals stay guarded.
     for (const char* source : {
-        "try{throw [1]}catch([a]){{let [a]=[a];a}}",
-        "try{throw [1]}catch([a]){{let [a=a]=[];a}}",
-        "try{throw [1]}catch([a]){{let [a]=[String(3)];a}}",
-        "try{throw [1]}catch([a]){{let [a]=a;a}}",
-        "try{throw [1]}catch([a]){{let [[a]]=[[3]];a}}",
-        "try{throw [1]}catch([a]){{let [a,b]=[3,4];a}}",
-        "try{throw [1]}catch([a]){{let [a]=[3],b=4;a}}",
-        "try{throw [1]}catch([a]){{a;let [a]=[3];a}}",
-        "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let [a]=[3];a}}}",
         "try{throw [1]}catch([a]){{let [a]=[...[3]];a}}",
         too_large.c_str(),
     }) {

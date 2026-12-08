@@ -265,8 +265,15 @@ bool is_length_unit(const std::string& unit) {
 // A length or percentage. "0" becomes "0px"; any other bare number is not one.
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
-    if (is_function_value(lower, "calc") || is_function_value(lower, "var") || is_function_value(lower, "min") ||
-        is_function_value(lower, "max") || is_function_value(lower, "clamp") || is_function_value(lower, "env")) {
+    if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
+        is_function_value(lower, "clamp")) {
+        // The echo is the folded, sorted form both references write (Phase 932,
+        // include/litebird/css/Calc.hpp). A form that form does not cover keeps
+        // the text as it was written.
+        if (!litebird::canonicalize_calc_folded(lower, out)) out = text;
+        return true;
+    }
+    if (is_function_value(lower, "var") || is_function_value(lower, "env")) {
         out = text;
         return true;
     }
@@ -355,22 +362,30 @@ bool one_of(const std::string& value, std::initializer_list<const char*> options
 bool normalize_text_decoration_line(const std::string& text, std::string& out) {
     const std::vector<std::string> components = split_components(ascii_lower(trim(text)));
     if (components.empty()) return false;
-    if (components.size() == 1 && components.front() == "none") {
-        out = "none";
+    // `none` and the two error keywords are alternatives to the line list,
+    // each on its own: `spelling-error grammar-error` and `spelling-error
+    // underline` are refused by both references.
+    if (components.size() == 1 &&
+        one_of(components.front(), {"none", "spelling-error", "grammar-error"})) {
+        out = components.front();
         return true;
     }
 
     std::vector<std::string> seen;
     out.clear();
     for (const std::string& component : components) {
-        if (!one_of(component, {"underline", "overline", "line-through", "blink", "spelling-error",
-                                "grammar-error"}) ||
+        if (!one_of(component, {"underline", "overline", "line-through", "blink"}) ||
             std::find(seen.begin(), seen.end(), component) != seen.end()) {
             return false;
         }
-        if (!out.empty()) out += ' ';
-        out += component;
         seen.push_back(component);
+    }
+    // Both references write the lines in this order, whatever order they
+    // were written in (`line-through underline` reads `underline line-through`).
+    for (const char* word : {"underline", "overline", "line-through", "blink"}) {
+        if (std::find(seen.begin(), seen.end(), word) == seen.end()) continue;
+        if (!out.empty()) out += ' ';
+        out += word;
     }
     return true;
 }
@@ -1758,11 +1773,18 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
 
     if (name == "text-decoration") {
         std::string line, style = "solid", color = "currentcolor", thickness = "auto";
-        bool seen_style = false, seen_color = false, seen_thickness = false;
+        bool seen_style = false, seen_color = false, seen_thickness = false, line_is_error = false;
         for (const auto& part : parts) {
             const std::string pl = ascii_lower(part);
             std::string normalized;
-            if (pl == "none" || pl == "underline" || pl == "overline" || pl == "line-through" || pl == "blink") {
+            if (pl == "spelling-error" || pl == "grammar-error") {
+                // An error keyword takes the line slot alone: with any other
+                // line word the value is refused, as both references answer.
+                if (!line.empty()) return false;
+                line = pl;
+                line_is_error = true;
+            } else if (pl == "none" || pl == "underline" || pl == "overline" || pl == "line-through" || pl == "blink") {
+                if (line_is_error) return false;
                 if ((pl == "none" && !line.empty()) || line == "none") return false;
                 const auto words = split_components(line);
                 if (std::find(words.begin(), words.end(), pl) != words.end()) return false;
@@ -6384,11 +6406,41 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
     }
     if (const Shorthand* shorthand = find_shorthand(name)) {
         if (shorthand->kind == ShorthandKind::Background) {
-            // Only the colour of a background is known here.
             const Entry* declared = block.find(name);
-            if (declared && split_components(declared->value).size() > 1 && !background_color_overrides(block, *declared)) {
-                return declared->value;
+            const InlineShorthandDef* def = find_inline_shorthand(name);
+            std::vector<std::pair<std::string, std::string>> parsed;
+            // The existing expander supports one layer; do not synthesize a
+            // single-layer answer when it cannot interpret the declaration.
+            if (declared && def && expand_inline_shorthand(*def, declared->value, parsed)) {
+                std::vector<std::string> values;
+                for (const auto& longhand : def->longhands) {
+                    values.push_back(computed_longhand(realm, element, block, longhand, depth + 1));
+                }
+                // Multi-layer longhands, gradients and keyword positions need
+                // their own normalization. Leave them to the existing path.
+                bool single = values.size() == 8;
+                for (const auto& value : values) {
+                    if (value.empty() || has_unquoted_comma(value)) single = false;
+                }
+                const bool has_non_color = single && (values[0] != "none" || values[1] != "0% 0%" ||
+                    values[2] != "auto" || values[3] != "repeat" || values[4] != "scroll" ||
+                    values[5] != "padding-box" || values[6] != "border-box");
+                if (has_non_color && (values[0] == "none" || ascii_lower(values[0]).rfind("url(", 0) == 0)) {
+                    const auto pos = split_components(values[1]);
+                    if (pos.size() == 2 && !one_of(ascii_lower(pos[0]), {"left", "right", "top", "bottom", "center"}) &&
+                        !one_of(ascii_lower(pos[1]), {"left", "right", "top", "bottom", "center"})) {
+                        // Chromium serializes the resolved longhands in this
+                        // order; jsdom serializes a shorter, different string.
+                        values[0] = canonicalize_css_value("background-image", values[0]);
+                        return values[7] + " " + values[0] + " " + values[3] + " " + values[4] + " " +
+                               values[1] + " / " + values[2] + " " + values[5] + " " + values[6];
+                    }
+                }
             }
+            // A declaration the expander cannot interpret is not rewritten as
+            // a guessed layer; retain the old fallback.
+            if (declared && split_components(declared->value).size() > 1 &&
+                !background_color_overrides(block, *declared)) return declared->value;
             return computed_longhand(realm, element, block, "background-color", depth + 1);
         }
         Block parts;
@@ -7012,6 +7064,79 @@ std::string serialize_declarations(const std::vector<RawDeclaration>& declaratio
     return out;
 }
 
+// Recognize the conservative subset of @import rules whose URL is a quoted
+// string or a simple url() token. This is only used for placement errors: a
+// legal import still needs a CSSImportRule and a loader, which we do not invent.
+bool recognized_import_rule(const std::string& text) {
+    std::size_t p = 0;
+    const auto trivia = [&]() {
+        for (;;) {
+            while (p < text.size() && is_ascii_space(text[p])) ++p;
+            if (p + 1 >= text.size() || text[p] != '/' || text[p + 1] != '*') break;
+            auto end = text.find("*/", p + 2);
+            p = end == std::string::npos ? text.size() : end + 2;
+        }
+    };
+    const auto string_token = [&]() {
+        char quote = text[p++];
+        while (p < text.size()) {
+            const char c = text[p++];
+            if (c == quote) return true;
+            if (c == '\n' || c == '\r' || c == '\f') return false;
+            if (c == '\\') {
+                if (p == text.size()) return false;
+                if (text[p] == '\n' || text[p] == '\r' || text[p] == '\f') return false;
+                ++p;
+            }
+        }
+        return false; // EOF-closed string tokens remain outside this subset.
+    };
+    trivia();
+    if (p + 7 > text.size() || ascii_lower(text.substr(p, 7)) != "@import") return false;
+    p += 7;
+    if (p < text.size() && !is_ascii_space(text[p]) && text[p] != '"' && text[p] != '\'' &&
+        !(text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*')) return false;
+    trivia();
+    if (p >= text.size()) return false;
+    if (text[p] == '"' || text[p] == '\'') {
+        if (!string_token()) return false;
+    } else {
+        if (p + 4 > text.size() || ascii_lower(text.substr(p, 4)) != "url(") return false;
+        p += 4;
+        trivia();
+        if (p < text.size() && (text[p] == '"' || text[p] == '\'')) {
+            if (!string_token()) return false;
+            trivia();
+        } else {
+            while (p < text.size() && text[p] != ')' && !is_ascii_space(text[p])) {
+                const char c = text[p++];
+                if (c == '"' || c == '\'' || c == '(' || c < 0x20 || c == 0x7f) return false;
+                if (c == '\\') {
+                    if (p == text.size() || text[p] == '\n' || text[p] == '\r' || text[p] == '\f') return false;
+                    ++p;
+                }
+            }
+            trivia();
+        }
+        if (p == text.size() || text[p++] != ')') return false;
+    }
+    // An arbitrary media-query prelude is parsed by browsers as a query or
+    // as "not all". Reject blocks, extra rules and unterminated constructs.
+    int parentheses = 0;
+    while (p < text.size()) {
+        if (text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*') { trivia(); continue; }
+        const char c = text[p];
+        if (c == '"' || c == '\'') { if (!string_token()) return false; continue; }
+        ++p;
+        if (c == '\\') { if (p == text.size()) return false; ++p; }
+        else if (c == '(') ++parentheses;
+        else if (c == ')') { if (parentheses == 0) return false; --parentheses; }
+        else if (c == '{' || c == '}') return false;
+        else if (c == ';' && parentheses == 0) { trivia(); return p == text.size(); }
+    }
+    return parentheses == 0;
+}
+
 // `insertRule` consumes one complete rule, including an EOF-closed block.
 // Comments and strings are tokens, so their braces are not block delimiters.
 bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
@@ -7479,6 +7604,10 @@ void setup_media_rule(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSMediaRule': the index (" + std::to_string(index) +
                           ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
         }
+        if (recognized_import_rule(text)) {
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSMediaRule': an @import rule cannot be nested.");
+        }
         SheetRulePtr rule;
         if (!parse_inserted_rule(text, rule)) {
             throw_dom(realm, "SyntaxError",
@@ -7777,6 +7906,12 @@ void setup_style_sheet(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': the index (" + std::to_string(index) +
                           ") is larger than the number of rules (" +
                           std::to_string(state.sheet->rules.size()) + ").");
+        }
+        if (!state.own_sheet && index > 0 && recognized_import_rule(text)) {
+            // This engine cannot store import rules yet, so any rule before
+            // this position is necessarily a non-import rule.
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
         }
         SheetRulePtr rule;
         if (!parse_inserted_rule(text, rule)) {

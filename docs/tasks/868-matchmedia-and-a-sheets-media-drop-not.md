@@ -40,6 +40,44 @@ How it was seen:
 build/litebird --run-js 'console.log(matchMedia("not all").matches, matchMedia("not print").matches, matchMedia("bogus").matches)'    # true false true; the standard: false true false
 ```
 
+## Tried in Phase 870, and reverted
+
+#870 (Bittern) mended this row by handing the query to the parser: `not`
+negates, a list is any-of, an unknown type does not match, and an unknown
+feature makes its query false. It was carried on 7 December 2026 (#915) and
+reverted on 8 December (#923), both on the person's word. Held against
+Chromium 158 in the sandbox (`tools/watch/try.sh`), each query through
+`matchMedia(q).matches`:
+
+| the queries | wrong before | wrong with Phase 870 | mended | lost |
+| :--- | ---: | ---: | ---: | ---: |
+| 86 about `not`, `only`, lists, types, widths and malformed ones | 40 | 25 | 26 | 11 |
+| 96 of the kind a page writes | 34 | 35 | 27 | 28 |
+| 22 `<style media>` sheets, as `getComputedStyle` reads them | 11 | 6 | 7 | 2 |
+
+What it lost is the other side of "an unknown feature is false": this engine
+knows few features, and what a browser answers `true` to and this engine
+does not read matched before, by accident. **Whoever takes this row keeps
+these `true`**, each of which Chromium answers `true` and Phase 870 answered
+`false`:
+
+| the kind | queries |
+| :--- | :--- |
+| resolution | `(resolution: 1dppx)`, `(resolution: 96dpi)`, `(min-resolution: 1dppx)`, `(max-resolution: 1dppx)`, `(-webkit-min-device-pixel-ratio: 1)` |
+| a ratio | `(aspect-ratio: 4/3)`, `(min-aspect-ratio: 1/1)`, `(min-device-aspect-ratio: 1/1)` |
+| the device | `(device-width)`, `(max-device-width: 5000px)` |
+| a feature in a boolean context | `(width)`, `(height)` |
+| a feature with its usual value | `(display-mode: browser)`, `(scripting: enabled)`, `(update: fast)`, `(overflow-block: scroll)`, `(color-gamut: srgb)`, `(dynamic-range: standard)`, `(forced-colors: none)`, `(prefers-contrast: no-preference)`, `(grid: 0)`, `(monochrome: 0)`, `(min-color: 8)`, `(pointer: none)` (the last is the headless browser's own) |
+| the grammar of level 4 | `(min-width: 100px) or (min-width: 5000px)`, `((min-width: 100px))`, `(min-width: 100px) and (not (min-width: 5000px))`, `not (not (min-width: 100px))`, `(400px <= width <= 800px)`, `(min-width: 100px) or (unknown-feature: 1)` |
+| `calc()` in a value | `screen and (min-width: calc(50px + 50px))` |
+
+So the mend is the one #870 made and a table of the features with it: a
+feature is false when a browser does not know it either, and is answered
+when it does. The code is at `eb30d9e` (`refs/pull/870/head`) with its
+suite; its phase and its finding are in that commit and not on `main`. The
+window it asked was 1024 by 768 where the page is 800 by 600, which has a
+row of its own (`docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md`).
+
 ## Files
 
 `src/js/DomBindings.cpp` (`evaluate_media_query`: `not`, `only`, an unknown

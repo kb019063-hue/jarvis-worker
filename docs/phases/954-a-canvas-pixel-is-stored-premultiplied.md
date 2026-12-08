@@ -74,8 +74,11 @@ Measured through `putImageData`, so the store is the only variable:
   `[255,135,0,128]` — through `drop-shadow` and through a raw `putImageData` of
   the same colour alike — so the assertion now expects `135`, and says why it
   used to say `136`.
-- `make reftests`: **40 pairs fail, and the same 40 fail on the base commit**,
-  compared by name. No reftest changes side.
+- `make reftests`: **40 pairs fail, the same 40 that fail on `main` alone**
+  (built from `origin/main` and compared by name, after this branch's merge of
+  it). No reftest changes side. The set is not the *base commit*'s set: two
+  pairs there were fixed by other merges and two broken by them, and `main` has
+  the same 40 this branch does.
 - `make url-conformance` **1188/1188**, `make dom-conformance` **678/678**,
   `make xml-conformance` **1718/1718**, `make verify-color` **152/152** and
   **67/67**, all unchanged.

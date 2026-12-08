@@ -5516,6 +5516,45 @@ const Entry* declared_entry_for(const Block& block, const std::string& name) {
     return latest;
 }
 
+// CSS Logical 1 §4 and CSS Writing Modes 3: which logical inset a physical
+// side names, and which physical side a logical inset names — both
+// directions, so one call answers either spelling of the pair, in the
+// writing mode and direction on the element. The same side table as
+// `margin_padding_partner`, without the property prefix.
+std::string inset_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
+    std::string suffix = name;
+    if (suffix.rfind("inset-", 0) == 0) {
+        suffix = suffix.substr(6);
+    } else if (!one_of(suffix, {"top", "right", "bottom", "left"})) {
+        return std::string();
+    }
+
+    const std::string mode = ascii_lower(writing_mode);
+    const bool horizontal = one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+    const bool vertical_rl = one_of(mode, {"vertical-rl", "sideways-rl", "tb", "tb-rl"});
+    const bool vertical_lr = one_of(mode, {"vertical-lr", "sideways-lr"});
+    if (!horizontal && !vertical_rl && !vertical_lr) return std::string();
+
+    const bool sideways_lr = mode == "sideways-lr";
+    const std::string block_start = horizontal ? "top" : vertical_rl ? "right" : "left";
+    const std::string block_end = horizontal ? "bottom" : vertical_rl ? "left" : "right";
+    const bool inline_start_is_bottom = horizontal ? false : (sideways_lr != rtl);
+    const std::string inline_start = horizontal ? (rtl ? "right" : "left")
+                                                : (inline_start_is_bottom ? "bottom" : "top");
+    const std::string inline_end = horizontal ? (rtl ? "left" : "right")
+                                              : (inline_start_is_bottom ? "top" : "bottom");
+
+    if (suffix == "block-start") return block_start;
+    if (suffix == "block-end") return block_end;
+    if (suffix == "inline-start") return inline_start;
+    if (suffix == "inline-end") return inline_end;
+    if (suffix == block_start) return "inset-block-start";
+    if (suffix == block_end) return "inset-block-end";
+    if (suffix == inline_start) return "inset-inline-start";
+    if (suffix == inline_end) return "inset-inline-end";
+    return std::string();
+}
+
 std::string margin_padding_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
     std::string prefix;
     if (name.rfind("margin-", 0) == 0) prefix = "margin-";
@@ -6078,25 +6117,22 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 
     std::string value;
     Found found = declared_in(block, name, value);
-    if (found == Found::No && (name == "top" || name == "right" || name == "bottom" || name == "left") &&
-        ascii_lower(computed_longhand(realm, element, block, "writing-mode", depth + 1)) == "horizontal-tb") {
-        // In horizontal-tb, the logical inset is also the physical inset on
-        // its mapped side. Keep the logical property as its own computed
-        // value; only a physical property with no declaration consults the
-        // corresponding logical longhand. This inset path remains
-        // horizontal-tb only; Phase 809's margin/padding mapping is separate
-        // and changes no layout behavior.
-        std::string logical_name;
-        if (name == "top") logical_name = "inset-block-start";
-        else if (name == "bottom") logical_name = "inset-block-end";
-        else {
-            const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
-            if (name == "left") logical_name = rtl ? "inset-inline-end" : "inset-inline-start";
-            else logical_name = rtl ? "inset-inline-start" : "inset-inline-end";
-        }
-        std::string logical_value;
-        if (declared_in(block, logical_name, logical_value) == Found::Yes) {
-            return computed_longhand(realm, element, block, logical_name, depth + 1);
+    if (one_of(name, {"top", "right", "bottom", "left", "inset-block-start", "inset-block-end",
+                      "inset-inline-start", "inset-inline-end"})) {
+        // A logical inset and its physical side are two spellings of one
+        // value (CSS Logical 1 §4): whichever declaration was applied last
+        // answers both, in every writing mode — the rule Phase 809 gave the
+        // margins and padding, on the insets Phase 789 left horizontal-only
+        // and order-deaf (finding 917).
+        const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+        const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+        const std::string mapped_name = inset_partner(name, writing_mode, rtl);
+        if (!mapped_name.empty()) {
+            const Entry* own_entry = declared_entry_for(block, name);
+            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            if (mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) {
+                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+            }
         }
     }
     const bool margin_or_padding_longhand = one_of(name, {

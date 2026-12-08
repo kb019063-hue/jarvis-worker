@@ -10,8 +10,8 @@
 // stylesheet rule, a `cssText` write, an attribute set from script and a value
 // handed to `setProperty` all decode; a property name handed to `setProperty`
 // or `removeProperty` does not (both references refuse the name as written),
-// and a quoted string keeps its source (its serialisation is the other half
-// of finding 847's cause 2, a different row).
+// and quoted strings were left for finding 847. Phase 961 now decodes and
+// serializes the string-only `content` subset.
 TEST(an_escape_in_a_property_name_or_a_value_is_decoded) {
     using namespace litebird;
 
@@ -53,9 +53,7 @@ TEST(an_escape_in_a_property_name_or_a_value_is_decoded) {
             var d = mk('--\\78 : 7px; width: var(--x)');
             out.push(state(d), getComputedStyle(d).width);
 
-            // A quoted string is not decoded by this row: `"\22 x"` stays the
-            // source here (the references serialise it as `"\"x"`, finding 847
-            // cause 2 -- the row that owns serialisation will change this).
+            // A quoted string is decoded and serialized by Phase 961.
             var e = mk('content: "\\22 x"');
             out.push(state(e));
 
@@ -112,7 +110,7 @@ TEST(an_escape_in_a_property_name_or_a_value_is_decoded) {
            "|rgb(255, 0, 0)"         // b computed
            "|\\63 olor: red"         // the attribute keeps its source
            "|--x: 7px; width: var(--x);/2|7px"  // the custom property
-           "|content: \"\\22 x\";/1" // the string keeps its source
+           "|content: \"\\\"x\";/1" // Phase 961: the decoded quote is escaped
            "|rgb(255, 0, 0)|rgb(255, 0, 0)"     // both rules
            "|color: red;/1"          // cssText write
            "|color: red;/1|red"      // setProperty's value decodes

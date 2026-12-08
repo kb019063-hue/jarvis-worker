@@ -27,6 +27,11 @@ TEST(an_explicit_caption_width_expands_the_table_grid) {
               '<tr><td id="unequal-first" style="width:20px;height:10px;padding:0;border:0"></td>' +
               '<td id="unequal-second" style="width:60px;height:10px;padding:0;border:0"></td>' +
               '<td id="unequal-third" style="width:60px;height:10px;padding:0;border:0"></td></tr>' +
+            '</table>' +
+            '<table id="fixed-table" dir="ltr" style="table-layout:fixed;width:100px;border-collapse:separate;border-spacing:2px;margin:0">' +
+              '<caption id="fixed-caption" style="width:200px;height:10px;padding:0;border:0;margin:0"></caption>' +
+              '<tr><td id="fixed-first" style="width:50px;height:10px;padding:0;border:0"></td>' +
+              '<td id="fixed-second" style="width:50px;height:10px;padding:0;border:0"></td></tr>' +
             '</table>';
 
         var failures = [];
@@ -70,6 +75,17 @@ TEST(an_explicit_caption_width_expands_the_table_grid) {
         eq('unequal source-first column remains at the right', rect('unequal-first').left, 170.571);
         eq('unequal source-second column remains in the middle', rect('unequal-second').left, 86.286);
         eq('unequal source-third column remains at the left', rect('unequal-third').left, 2);
+
+        // Fixed layout is a preservation control, not a browser-parity case:
+        // its grid keeps the existing 50px assigned columns even though the
+        // wrapper grows to the 200px caption. The automatic-only reference
+        // page avoids turning this separate fixed-layout difference into debt.
+        eq('fixed table wrapper follows caption', rect('fixed-table').width, 200);
+        eq('fixed caption width', rect('fixed-caption').width, 200);
+        eq('fixed first column keeps its assigned width', rect('fixed-first').width, 50);
+        eq('fixed second column keeps its assigned width', rect('fixed-second').width, 50);
+        eq('fixed source-first cell stays at the left', rect('fixed-first').left, 2);
+        eq('fixed source-second cell stays after the first', rect('fixed-second').left, 54);
 
         window.__failures = failures.join('\n');
     )JS");

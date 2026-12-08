@@ -563,6 +563,7 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["flex-wrap"] = {ValueKind::Keyword, {}};
         rules["flex-grow"] = {ValueKind::Number, {}};
         rules["flex-shrink"] = {ValueKind::Number, {}};
+        rules["column-count"] = {ValueKind::Integer, {"auto"}};
         rules["z-index"] = {ValueKind::Integer, {"auto"}};
         rules["order"] = {ValueKind::Integer, {}};
         rules["font-size"] = {ValueKind::FontSize, {"xx-small", "x-small", "small", "medium", "large", "x-large",
@@ -1842,6 +1843,7 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
           "border-bottom-left-radius"}},
         {"overflow", {"overflow-x", "overflow-y"}},
         {"gap", {"row-gap", "column-gap"}},
+        {"columns", {"column-count", "column-width"}},
         {"flex", {"flex-grow", "flex-shrink", "flex-basis"}},
         {"flex-flow", {"flex-direction", "flex-wrap"}},
         {"font", {"font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"}},
@@ -1983,6 +1985,37 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         Parts decomposed;
         if (!decompose(name, trim(text), decomposed)) return false;
         out = std::move(decomposed);
+        return true;
+    }
+
+    if (name == "columns") {
+        // `columns: <'column-width'> || <'column-count'>` (CSS Multi-column 1
+        // §4): at most one of each, in either order. A number without a unit is a
+        // count — except `0`, which is a length and reads back `0px`, which is
+        // what both references answer — and two counts are refused.
+        if (parts.size() > 2) return false;
+        std::string count = "auto", width = "auto";
+        bool seen_count = false, seen_width = false;
+        for (const auto& part : parts) {
+            const std::string pl = ascii_lower(part);
+            std::string normalized;
+            if (pl == "auto") {
+                continue;
+            }
+            if (!seen_width && normalize_value("column-width", part, normalized, true)) {
+                width = normalized;
+                seen_width = true;
+                continue;
+            }
+            if (!seen_count && normalize_value("column-count", part, normalized, true)) {
+                count = normalized;
+                seen_count = true;
+                continue;
+            }
+            return false;
+        }
+        out.emplace_back("column-count", count);
+        out.emplace_back("column-width", width);
         return true;
     }
 
@@ -2403,6 +2436,22 @@ public:
                                s == "none" ? std::string() : s,
                                c == "currentcolor" ? std::string() : c});
         }
+        if (name == "columns") {
+            // Only a `columns` that was *written* reads back: when the two
+            // longhands were set one at a time and neither came from the
+            // shorthand, both references answer `''` and leave the longhands
+            // listed in `cssText` (Phase 981).
+            if (!block.find("columns")) return std::string();
+            // `column-width || column-count`, serialised the way the grammar
+            // orders it (CSS Multi-column 1 §4 serialises the width first however
+            // it was written) with whichever part is `auto` left out.
+            const std::string& count = values[0];
+            const std::string& width = values[1];
+            if (count == "auto" && width == "auto") return "auto";
+            if (count == "auto") return width;
+            if (width == "auto") return count;
+            return width + " " + count;
+        }
         if (name == "flex") {
             return values[0] + " " + values[1] + " " + values[2];
         }
@@ -2491,7 +2540,9 @@ public:
     std::string get(const std::string& name, bool inline_mode = false) const {
         if (inline_mode) {
             if (const InlineShorthandDef* def = find_inline_shorthand(name)) {
-                if (const Entry* pending = find(name)) return pending->value;
+                if (const Entry* pending = find(name); pending && !pending->value.empty()) {
+                    return pending->value;
+                }
                 return serialize_inline(*def, *this);
             }
             if (!parts_of(name) && !find_shorthand(name)) {
@@ -2708,6 +2759,12 @@ public:
                                                            [&](const std::string& lh) { return inline_covers(*def, lh); });
                 }), entries.end());
                 for (const auto& [lh, val] : expanded) store(lh, val, important, false);
+                // `columns` leaves a marker under its own name: a shorthand is
+                // assembled from its longhands only when it was *written*, and not
+                // when the reader set the two longhands one at a time, where both
+                // references answer `''` and leave the longhands listed (Phase 981).
+                // The marker is implicit, so it is never listed itself.
+                if (name == "columns") store(name, std::string(), important, true);
                 return true;
             }
         }
@@ -4219,7 +4276,7 @@ const char* initial_value(const std::string& property) {
         {"will-change", "auto"}, {"word-break", "normal"}, {"word-spacing", "0px"},
         {"writing-mode", "horizontal-tb"}, {"z-index", "auto"}, {"zoom", "1"},
         // Shorthands nothing here takes apart: what they are when not declared.
-        {"transition", "all"}, {"animation", "none"}, {"columns", "auto auto"},
+        {"transition", "all"}, {"animation", "none"}, {"columns", "auto"},
     };
     auto found = s_initial.find(property);
     return found == s_initial.end() ? "" : found->second;

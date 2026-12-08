@@ -1,6 +1,6 @@
-# Finding 930 — the filter that ignored its input
+# Finding 926 — the filter that ignored its input
 
-Status: **closed by Phase 930**. A local Canvas SVG filter could hold a
+Status: **closed by Phase 926**. A local Canvas SVG filter could hold a
 `feGaussianBlur` or a `feOffset`, and `<feFlood>` was refused. Both of those
 primitives read `SourceGraphic`; `feFlood` is the first that throws it away,
 and that is exactly the property the subset had never had to represent.

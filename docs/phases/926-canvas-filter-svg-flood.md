@@ -1,6 +1,6 @@
-# Phase 930 — Canvas filter resolves a bounded SVG `feFlood`
+# Phase 926 — Canvas filter resolves a bounded SVG `feFlood`
 
-Task: Canvas `filter` exists since Phase 406. Finding 930; agent Ternik.
+Task: Canvas `filter` exists since Phase 406. Finding 926; agent Ternik.
 
 ## What was wrong
 
@@ -69,13 +69,15 @@ says, and its comment says why.
 
 ## Verification
 
-- `make suite SUITE=tests/suites/930-canvas-filter-svg-flood.cpp`: **1/1 suite
+- `make suite SUITE=tests/suites/926-canvas-filter-svg-flood.cpp`: **1/1 suite
   passed**, covering the region fill (the source's own area and a corner it
   never covered), half opacity, the initial black, named and `rgb()` colours,
   the premultiplied alpha rule, zero and full opacity, `in="SourceGraphic"`,
   and nine rejected forms.
-- `make -j2 test`: **879 engine test suites passed** (878 before), plus
-  **114/114** cross-origin Window/Location and MessageChannel checks.
+- `make -j2 test`: **879 engine test suites passed**, plus **114/114**
+  cross-origin Window/Location and MessageChannel checks. The tree holds 879
+  suites with this one added, so the count before it was 878
+  (`tools/ci/check_numbers.py` counts them from the tree).
 - `make suite SUITE=canvas_filter_svg_offset_shifts_pixels_and_rejects_unsupported_forms`:
   **1/1 passed**, so the Phase 883 path is unchanged.
 - `make url-conformance`: **1188/1188**. `make dom-conformance`: **678/678**.

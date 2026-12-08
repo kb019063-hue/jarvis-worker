@@ -1,4 +1,4 @@
-// Phase 930, finding 930: a local Canvas SVG filter may contain one bounded
+// Phase 926, finding 926: a local Canvas SVG filter may contain one bounded
 // feFlood, which paints the whole filter region in one colour and never reads
 // its input; unsupported flood forms reject the whole assignment.
 //

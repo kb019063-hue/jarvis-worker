@@ -2438,13 +2438,49 @@ void svg_viewport_of(const std::shared_ptr<Element>& svg, float& width, float& h
     }
 }
 
+// The transform an `<svg>` element's viewport contributes: its content's user
+// space into its parent's. The view box maps content to the viewport's size,
+// `x` and `y` place that viewport in the parent, and the element's own
+// `transform` applies outside both. `width` and `height` default to the whole
+// of the parent viewport ("100%" as SVG has it) and a percentage resolves
+// against it too; the outermost `<svg>` has no parent and is handed the
+// 300x150 fallback, as everywhere else here.
+TransformMatrix2D svg_viewport_transform(const std::shared_ptr<Element>& svg,
+                                         float basis_w, float basis_h) {
+    std::string attr;
+    float w = basis_w;
+    float h = basis_h;
+    if (get_attr_ci(svg, "width", attr)) parse_float_value(attr, w, basis_w);
+    if (get_attr_ci(svg, "height", attr)) parse_float_value(attr, h, basis_h);
+    TransformMatrix2D matrix = TransformMatrix2D::identity();
+    ViewBox view_box;
+    if (get_attr_ci(svg, "viewBox", attr)) view_box = parse_viewbox(attr);
+    if (view_box.valid && w > 0.0f && h > 0.0f) {
+        std::string par;
+        get_attr_ci(svg, "preserveAspectRatio", par);
+        matrix = compute_viewbox_matrix(view_box, w, h, par);
+    }
+    float x = 0.0f;
+    float y = 0.0f;
+    if (get_attr_ci(svg, "x", attr)) parse_float_value(attr, x, basis_w);
+    if (get_attr_ci(svg, "y", attr)) parse_float_value(attr, y, basis_h);
+    if (x != 0.0f || y != 0.0f) matrix = TransformMatrix2D::translation(x, y).multiply(matrix);
+    if (get_attr_ci(svg, "transform", attr)) matrix = parse_svg_transform(attr).multiply(matrix);
+    return matrix;
+}
+
 }  // namespace
 
 // SVG 2 §5.13.4: `getCTM()` is the matrix from an element's own user space to
-// the viewport coordinate system of its nearest `<svg>` ancestor — the
-// element's own `transform` excluded, every ancestor's included, and the view
-// box scaling of that root applied. That is the same composition the painter
-// performs, so the two cannot drift.
+// the viewport coordinate system of its nearest `<svg>` ancestor, and §8.2
+// makes a nested `<svg>` a viewport between the two: the composition stops at
+// the nearest one, with the element's own `transform` included — §5.13.4's
+// prose reads as though it were excluded, and Chromium includes it (`g` with
+// `transform="translate(5,5) scale(2)"` answers `[20,0,0,20,50,50]` and not
+// the root's `[10,0,0,10,0,0]`), so the browser is the reference this engine
+// measures against. `getScreenCTM()` folds every viewport on the way out in
+// instead of stopping. Either way it is the composition the painter performs,
+// so the two cannot drift.
 SvgCtm svg_element_ctm(const std::shared_ptr<Element>& element) {
     SvgCtm answer;
     if (!element) return answer;
@@ -2470,43 +2506,72 @@ SvgCtm svg_element_ctm(const std::shared_ptr<Element>& element) {
     if (!root || !root->is_connected()) return answer;
     std::reverse(chain.begin(), chain.end());
 
-    // The root's own view box scaling: user units to viewport pixels.
-    TransformMatrix2D matrix = TransformMatrix2D::identity();
-    float vw = 0.0f, vh = 0.0f;
+    // The root's width and height as the struct reports them: its own
+    // attributes, with the 300x150 fallback it takes everywhere else.
+    float vw = 300.0f;
+    float vh = 150.0f;
     {
         std::string attr;
-        ViewBox view_box;
-        if (get_attr_ci(root, "viewBox", attr)) view_box = parse_viewbox(attr);
-        float w = 300.0f, h = 150.0f;
-        if (get_attr_ci(root, "width", attr)) parse_float_value(attr, w, w);
-        if (get_attr_ci(root, "height", attr)) parse_float_value(attr, h, h);
-        vw = w;
-        vh = h;
-        if (view_box.valid && w > 0.0f && h > 0.0f) {
-            std::string par;
-            get_attr_ci(root, "preserveAspectRatio", par);
-            matrix = compute_viewbox_matrix(view_box, w, h, par);
+        if (get_attr_ci(root, "width", attr)) parse_float_value(attr, vw, vw);
+        if (get_attr_ci(root, "height", attr)) parse_float_value(attr, vh, vh);
+    }
+
+    // What each element from the root down contributes to the composition. An
+    // `<svg>` contributes its viewport transform (view box, then `x` and `y`,
+    // then its own `transform`); anything else contributes its `transform` and
+    // nothing when it has none. The elements above the root -- the `html` and
+    // `body` a walk through the parents passes -- are outside this coordinate
+    // system and are not walked, as the chain's comment says.
+    const std::size_t n = chain.size();
+    std::size_t root_idx = 0;
+    while (root_idx < n && to_lower_ascii(chain[root_idx]->tag_name()) != "svg") ++root_idx;
+    auto step_of = [&](std::size_t i) {
+        const std::shared_ptr<Element>& el = chain[i];
+        if (to_lower_ascii(el->tag_name()) == "svg") {
+            // A percentage on this viewport's size resolves against its
+            // parent's content viewport; the outermost has none and takes the
+            // fallback the helper starts from.
+            float basis_w = 300.0f;
+            float basis_h = 150.0f;
+            for (std::size_t j = i; j-- > 0;) {
+                if (to_lower_ascii(chain[j]->tag_name()) == "svg") {
+                    svg_viewport_of(chain[j], basis_w, basis_h);
+                    break;
+                }
+            }
+            return svg_viewport_transform(el, basis_w, basis_h);
+        }
+        std::string tf;
+        if (get_attr_ci(el, "transform", tf)) return parse_svg_transform(tf);
+        return TransformMatrix2D::identity();
+    };
+
+    // `getCTM()` stops at the nearest viewport (§8.2): the closest `<svg>` at
+    // or above the element -- the element itself when it is an `<svg>` with no
+    // ancestor `<svg>`, the nearest ancestor otherwise. A `<rect>` in a nested
+    // `<svg>` is measured against the inner viewport, the inner `<svg>` itself
+    // against its parent's. `getScreenCTM()` wants every viewport on the way
+    // out instead, so both products are walked at once below.
+    std::size_t v_start = n - 1;
+    for (std::size_t i = n - 1; i-- > 0;) {
+        if (to_lower_ascii(chain[i]->tag_name()) == "svg") {
+            v_start = i;
+            break;
         }
     }
 
-    // Every transform from the root's children down **to and including** the
-    // element, in order. The root `<svg>`'s own `transform` is not part of this
-    // space, and everything inside it is.
-    //
-    // §5.13.4's prose reads as though an element's own transform were excluded,
-    // and Chromium includes it: `g` with `transform="translate(5,5) scale(2)"`
-    // answers `[20,0,0,20,50,50]` and not the root's `[10,0,0,10,0,0]`. The
-    // browser is the reference this engine measures against, so the measured
-    // composition is the one implemented, and the phase records the divergence
-    // from the prose rather than quietly following either.
-    for (const auto& el : chain) {
-        std::string tf;
-        if (get_attr_ci(el, "transform", tf)) matrix = matrix.multiply(parse_svg_transform(tf));
-        if (el == element) break;
+    TransformMatrix2D full = step_of(root_idx);
+    TransformMatrix2D ctm = (v_start == root_idx) ? full : TransformMatrix2D::identity();
+    for (std::size_t i = root_idx + 1; i < n; ++i) {
+        const TransformMatrix2D step = step_of(i);
+        full = full.multiply(step);
+        if (i >= v_start) ctm = ctm.multiply(step);
     }
 
-    answer.a = matrix.a; answer.b = matrix.b; answer.c = matrix.c;
-    answer.d = matrix.d; answer.e = matrix.e; answer.f = matrix.f;
+    answer.a = ctm.a; answer.b = ctm.b; answer.c = ctm.c;
+    answer.d = ctm.d; answer.e = ctm.e; answer.f = ctm.f;
+    answer.full_a = full.a; answer.full_b = full.b; answer.full_c = full.c;
+    answer.full_d = full.d; answer.full_e = full.e; answer.full_f = full.f;
     answer.valid = true;
     answer.viewport_width = vw;
     answer.viewport_height = vh;

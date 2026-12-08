@@ -188,3 +188,17 @@ optimization claim. No cap or floor is reduced. Paragraph/context, general
 matching/discovery/loading/cache, non-Indic normalization and Indic syllable
 reordering remain separate; the only newly recorded task is the unchanged
 RTL joiner paint-fragment issue, never a candidate-only regression.
+
+
+## Helper-requested executable-main refresh1 (in progress)
+
+The first finished head8f1dd9cb passed all11 short CI jobs (run48183854091),
+but the prior watch had ended before taking it. The landing session explicitly
+said it was not taken and not tried; no independent landing validation is
+claimed. The merge helper required current executable main **a01367e8**
+(63 commits ahead) and started obsolete full CI on the old head. This branch
+merged that main cleanly and remains draft/WIP while native, canonical own
+sanitizer, broad gates, strict same-main pixels, independent geometry/ink,
+exclusive fuzz and fresh isolated costs are repeated. Production logic and
+all six strengthened fixtures are unchanged. No earlier run is substituted
+for this refreshed acceptance.

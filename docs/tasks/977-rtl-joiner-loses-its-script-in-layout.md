@@ -4,7 +4,7 @@
 RTL neighbor. A font with a Latin-only `ccmp` substitution for the joiner
 then executes that Latin feature, although shaping the complete RTL text
 correctly does not. This is pre-existing on main32f024b, not a regression
-from Phase977's missing-space output repair.
+from Phase 977's missing-space output repair.
 
 Reproduce with `tests/font/977-consume-space.ttf` (or its no-space twin):
 its `ccmp` substitutes CGJ/ZWNJ/ZWJ by a visible alternative only for `latn`.
@@ -29,7 +29,7 @@ browser ink controls, with zero LOST across other scripts and font features.
 
 ## Described in
 
-[Phase977](../phases/977-default-ignorables-without-space.md).
+[Phase 977](../phases/977-default-ignorables-without-space.md).
 
 ## Note
 

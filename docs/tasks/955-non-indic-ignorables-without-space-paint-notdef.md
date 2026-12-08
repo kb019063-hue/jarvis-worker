@@ -1,6 +1,6 @@
 # Non-Indic default ignorables paint notdef when the font has no space glyph
 
-**Repaired in Phase977** ([phase](../phases/977-default-ignorables-without-space.md),
+**Repaired in Phase 977** ([phase](../phases/977-default-ignorables-without-space.md),
 [finding](../findings/977-invisible-controls-painted-missing-glyphs.md)).
 
 A surviving default-ignorable used the selected face's space glyph at zero
@@ -8,7 +8,7 @@ advance. Without nominal U+0020 coverage this was glyph0 and painted visible
 notdef. Phase955 repaired only its new Indic retention path; non-Indic and
 visual RTL output still had this pre-existing defect.
 
-Phase977 applies HB12.1's missing-space deletion policy across scripts and
+Phase 977 applies HB12.1's missing-space deletion policy across scripts and
 output orders, after normalization/GSUB/GPOS/attachment propagation. An
 in-place compaction merges removed source clusters like HB. Real-space
 hidden slots, visible missing glyph0 and GSUB-consumed controls survive.
@@ -42,4 +42,4 @@ fuzz and isolated main/copy/candidate costs are recorded in the phase.
 ## Described in
 
 [Phase955](../phases/955-font-aware-devanagari-nukta-normalization.md),
-[Phase977](../phases/977-default-ignorables-without-space.md).
+[Phase 977](../phases/977-default-ignorables-without-space.md).

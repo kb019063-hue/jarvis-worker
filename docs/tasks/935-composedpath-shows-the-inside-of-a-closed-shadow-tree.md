@@ -16,8 +16,8 @@ listener that throws). 43 are as Chromium has them. The other four:
 | `document.createEvent('TouchEvent')` | a `TouchEvent` | throws `NotSupportedError` |
 
 The first is the one that matters: a closed tree is closed so that the page
-outside cannot reach into it, and `composedPath()` hands it the nodes (DOM
-§2.9, `composedPath()`: a node the current target cannot see is left out).
+outside cannot reach into it, and `composedPath()` hands it the nodes; in
+Chromium a node that the listener's own target cannot see is left out.
 The last is Chromium on a machine with no touch screen, and is not to be
 followed.
 

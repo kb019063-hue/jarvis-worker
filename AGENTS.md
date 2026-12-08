@@ -895,7 +895,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
 | | | | |
-| **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
+| ~~**A feature of the block size in a container query is not evaluated, even on a `size` container**~~ **Done in Phase 951** ([phase](docs/phases/951-a-block-size-container-feature.md), [finding](docs/findings/951-a-block-feature-was-never-asked.md)) ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |

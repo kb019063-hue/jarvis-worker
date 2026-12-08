@@ -1101,6 +1101,10 @@ private:
     /// names `name` (empty: any container): the nearest ancestor container of
     /// that name, or -1 when there is none or its width is not definite.
     float query_container_inline_size(const std::shared_ptr<Element>& element, const std::string& name = {}) const;
+    /// The inline and block sizes of the nearest query container of `name` for
+    /// the axis asked for, or `(-1, -1)`.
+    using ContainerSize = std::pair<float, float>;
+    ContainerSize query_container_size(const std::shared_ptr<Element>& element, const std::string& name, bool block) const;
     /// Whether an ancestor of `element` is a query container of the name
     /// `name`, whatever its `container-type`: what a `@container` with a name
     /// and no condition asks for.
@@ -1110,6 +1114,9 @@ private:
     /// its type: its own declarations first, then the author sheets.
     std::vector<std::string> fast_container_names(const Element& el) const;
     float fast_width_px(const Element& el) const;
+    /// The declared block size of `el`, read as `fast_width_px` reads the
+    /// inline one. -1 when nothing declares one.
+    float fast_height_px(const Element& el) const;
     bool get_inline_property(const Element& el, const std::string& prop, std::string& out) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial
@@ -1146,6 +1153,8 @@ private:
     mutable std::unordered_map<const Element*, std::size_t> m_depth_cache;
     mutable std::unordered_map<const Element*, float> m_container_inline_cache;
     mutable std::unordered_map<const Element*, std::unordered_map<std::string, float>> m_named_container_inline_cache;
+    /// `query_container_size`'s answers, by element and by (axis, name).
+    mutable std::unordered_map<const Element*, std::unordered_map<std::string, ContainerSize>> m_container_size_cache;
     mutable std::unordered_map<const Selector*, std::unordered_map<const Element*, DescPrefixEntry>> m_desc_prefix_cache;
 
     int layer_rank(const std::string& layer_name) const;

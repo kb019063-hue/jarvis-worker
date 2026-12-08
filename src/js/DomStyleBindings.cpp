@@ -5696,6 +5696,25 @@ litebird::CalcContext make_calc_context(Realm& realm, const Element& subject, do
 // Whether `block` declares a query container for the inline axis: the
 // `container-type` longhand, or, where there is none, the `container`
 // shorthand, which the cascade reads for its type the same way (Phase 845).
+// Whether `block` is a query container for the axis a condition asks about:
+// the inline axis takes an `inline-size` or a `size` container, the block axis
+// only a `size` one, because an `inline-size` container does not query its
+// block axis (CSS Conditional 5 §6.1).
+bool query_container_for_axis(const Block& block, bool block_axis) {
+    std::string value;
+    std::string lower;
+    if (declared_in(block, "container-type", value) == Found::Yes) {
+        lower = ascii_lower(value);
+    } else if (declared_in(block, "container", value) == Found::Yes) {
+        lower = ascii_lower(value);
+    } else {
+        return false;
+    }
+    const bool is_size = lower == "size" || lower.find("size") != std::string::npos;
+    if (block_axis) return lower == "size" || (lower.find("inline-size") == std::string::npos && lower.find("size") != std::string::npos);
+    return is_size || lower == "inline-size" || lower.find("inline-size") != std::string::npos;
+}
+
 bool inline_query_container(const Block& block) {
     std::string value;
     if (declared_in(block, "container-type", value) == Found::Yes) {
@@ -5746,7 +5765,7 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
         // for every feature in it, and none is selected when a feature is
         // one this engine cannot evaluate: the condition is unknown, and an
         // `or` beside an operand that is true does not make it true.
-        if (q.has_condition && !container_condition_known(q.condition)) continue;
+        if (q.has_condition && !container_condition_known(q.condition, true)) continue;
         for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
             Block block;
             compute_block(realm, *at, block, top);
@@ -5756,15 +5775,25 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
                 if (!q.name.empty() && query_container_has_name(block, q.name)) return true;
                 continue;
             }
-            if (!inline_query_container(block)) continue;
+            // A condition is asked about the axis its features are on: an
+            // inline-axis feature needs either container kind, a block-axis one
+            // needs a `size` container, whose own `container-type` says so
+            // (CSS Conditional 5 §6.1). The nearest container of that axis
+            // decides -- a farther one is not tried -- and the next condition
+            // of the list may name another.
+            const bool block_axis = container_condition_block_axis(q.condition);
+            if (!query_container_for_axis(block, block_axis)) continue;
             if (!q.name.empty() && !query_container_has_name(block, q.name)) continue;
-            // The nearest query container of that name decides this condition;
-            // a farther one is not tried, but the next condition of the list
-            // may name another.
-            std::string width;
-            double px = 0;
-            if (declared_in(block, "width", width) == Found::Yes && length_px(realm, *at, ascii_lower(width), px)
-                && container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True) {
+            std::string size_text;
+            double inline_px = -1, block_px = -1;
+            if (declared_in(block, "width", size_text) == Found::Yes && length_px(realm, *at, ascii_lower(size_text), inline_px)) {}
+            if (declared_in(block, "height", size_text) == Found::Yes && length_px(realm, *at, ascii_lower(size_text), block_px)) {}
+            // A size the container does not declare is not definite, and a size
+            // feature against an indefinite axis is unknown, not false.
+            const float inline_size = static_cast<float>(inline_px);
+            const float block_size = block_axis ? static_cast<float>(block_px) : 0.0f;
+            if (inline_px < 0 || (block_axis && block_px < 0)) break;
+            if (container_condition_result(q.condition, inline_size, true, block_size) == ContainerResult::True) {
                 return true;
             }
             break;

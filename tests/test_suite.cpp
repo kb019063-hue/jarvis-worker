@@ -11405,7 +11405,9 @@ TEST(computed_style_answers_for_every_property) {
     // but a `calc()` still keeps its text: a percentage in it needs a layout
     // basis this code does not have, which stays a gap.
     assert(cs("c", "width") == "calc(100% - 20px)" && cs("c", "margin-top") == "calc(10% + 10px)");
-    assert(cs("c", "top") == "calc(100vh - 1px)");
+    // The declared form, folded and sorted as both references write it (Phase
+    // 932: `px` sorts before `vh`), and not the text as written.
+    assert(cs("c", "top") == "calc(-1px + 100vh)");
     // Eight bits of alpha that two decimals give back exactly.
     assert(cs("e", "color") == "rgba(17, 34, 51, 0.5)");
 

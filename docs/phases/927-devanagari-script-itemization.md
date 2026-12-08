@@ -78,3 +78,36 @@ Script_Extensions=Devanagari for both danda; independent fontTools agrees.
 The five exact Devanagari ranges are asserted. No shaping contract changed.
 Regeneration is byte-identical for all four fonts and the full manifest;
 Python compilation, docs/suite shape, numbers and whitespace checks pass.
+
+## Broad regression results
+
+On production `3ca1f64`, behavior fixtures `37fbf11`, provenance/documentation
+`d3d72a4`, against pristine main `3b6e1d5e5`:
+
+- **890 engine suites +114 cross-origin checks** pass, including earlier
+  script-identity, matching, normalization and resource-bound suites.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 +261 canonical forms /2585 documents**; WPT **9570/9824**,
+  **254 listed**, **zero unlisted** failures. No expectation/floor change.
+- parse5 **6000** generated pages, **zero corrected differences**. XML
+  **4000** differential documents: **3958** agree with both references,
+  **zero DIFFER**,13 reference disagreements,29 invalid versions refused;
+  **3000** unchanged round trips.
+- Render **77/78 +1 recorded failure**, body-origin **41/41**, Canvas PNG
+  **45016/45016**. Strict RGBA pristine/current **78+41=119 pages**:
+  **zero differences**, tolerance zero.
+- Complete exclusive `make -j1 fuzz`: **400** parser mutations, **400**
+  pipeline runs, XML **600 mutations /3074-document pool**, **2400** media,
+  **5009** colors, Brotli **53 valid /49 cap /6 invalid /2000 mutations**,
+  network **57 curated +150 mutations**, all **4/4** planted faults caught.
+  **Zero findings.**
+
+Commands: `make -j2 test`, then `make conformance js-conformance
+dom-conformance url-conformance xml-conformance wpt diff-trees diff-xml
+render-conformance` sequentially; `make diff-render
+BEFORE=build/litebird-before-927 AFTER=build/litebird`, then repeat with
+`DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`; isolated
+`PYTHONPATH=build/927-python-deps make -j1 fuzz`. Pinned dependencies live
+only in excluded `build/927-python-deps`; no runtime dependency added.
+
+Earlier configured-host CLI controls and isolated costs remain pending.

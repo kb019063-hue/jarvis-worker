@@ -12,6 +12,7 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 import uharfbuzz as hb
 
+assert hb.__version__=='0.52.0' and hb.version_string()=='12.1.0'
 HERE=Path(__file__).resolve().parent
 source=HERE.parent/'wpt/fonts/Ahem.ttf'
 # Exhaust the Unicode17 Script property, not an engine table or block-name list.

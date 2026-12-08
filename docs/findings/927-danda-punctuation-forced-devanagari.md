@@ -21,7 +21,9 @@ font without nukta coverage isolates those ten scalar script-plan guards.
 Production `3ca1f64` changes only the core predicate: **179/195 →195/195**
 CLI and **5209 native checks** pass; exactly16 danda contexts repaired.
 Canonical own **5209 ASan/UBSan checks** pass with no report, exclusively
-after push. Broader regression and cost gates pending. See
+after push. All **890 native suites**, broad conformance/differentials, strict
+**119-page** pixels and exclusive full fuzz pass. Earlier CLI controls and
+isolated costs pending. See
 [Phase 927](../phases/927-devanagari-script-itemization.md) for dependencies,
 commands, limits and completion status. Complex Indic syllable reordering,
 general ScriptExtensions and cluster matching remain open.

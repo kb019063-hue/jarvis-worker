@@ -37,7 +37,7 @@ def main():
         ('latin-danda','font-family:features','A\u0964XA\u0965X',True),
         ('deva-danda','font-family:features','\u0915\u0964\u0915\u0915\u0965\u0915',False),
         ('greek-danda','font-family:features','\u03b1\u0964\u03b1\u03b1\u0965\u03b1',True),
-        ('mixed-danda','font-family:features','\u0915\u0964XA\u0965\u0915',True),
+        ('mixed-danda','font-family:features','\u0915\u0964XA\u0965\u0915',False),
         ('inherited','font-family:features','A\u0951XA\u0952X',False),
         ('deva-inherited','font-family:features','\u0915\u0951X\u0915\u0952X',False),
         ('extension','font-family:features','\u0915\ua8ffX\u0915\U00011b00X',False),

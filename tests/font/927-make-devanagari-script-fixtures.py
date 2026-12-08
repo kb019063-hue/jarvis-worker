@@ -38,7 +38,7 @@ assert json.loads(node_negative.stdout)==negative
 scx_node=subprocess.run(['node','-e',r'''for(const cp of [0x964,0x965]){const s=String.fromCodePoint(cp);if(!/\p{Script=Common}/u.test(s)||/\p{Script=Devanagari}/u.test(s)||!/\p{Script_Extensions=Devanagari}/u.test(s))throw Error('danda properties');}'''],text=True,capture_output=True,check=True)
 assert all('Deva' in script_extension(cp) for cp in (0x964,0x965))
 negative=negative[4:] # the four Inherited marks already have contextual policy
-base_cps={0x3b1,0x3e2,0x915,0x41,0x42,0x51,0x58,0x410}
+base_cps={0x30,0x3b1,0x3e2,0x915,0x41,0x42,0x51,0x58,0x410}
 extra_marks={0x951,0x952,0x953,0x954,0x1d242,0x301,0x20dd,0x34f,0x200c,0x200d,0xfe0f,0xe0100,0x1f3fb}
 manifest={'fonttools':version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),'node':properties['node'],'unicode':properties['unicode'],
           'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'all_devanagari':all_devanagari,'extensions':extensions,'extension_ranges':ranges,'common_danda':negative,'inherited_core':list(range(0x951,0x955)),'danda_script_extensions':{f'{cp:X}':sorted(script_extension(cp)) for cp in negative},'fonts':{},'cases':[]}
@@ -99,9 +99,10 @@ for cp in negative:
         ('devanagari-latin','\u0915','X','Deva','Latn'),
         ('latin-devanagari','A','\u0915','Latn','Deva')]:
         text=left+c+right
-        # Script=Common adopts identical strong neighbors only. In mixed
-        # contexts this engine's unchanged fallback policy is Latin.
-        runs=[('features',left,0,ls),('features',c,1,ls if ls==rs else 'Latn'),('features',right,2,rs)]
+        # Danda's supported Devanagari Script_Extensions preference is
+        # retained at either Dev2 boundary, including mixed contexts. A
+        # separate Chromium158 trial rejected plain Common fallback there.
+        runs=[('features',left,0,ls),('features',c,1,'Deva' if 'Deva' in (ls,rs) else ls if ls==rs else 'Latn'),('features',right,2,rs)]
         # Merge identical-script spans so HarfBuzz gets the full real run.
         merged=[]
         for f,t,start,sc in runs:
@@ -112,7 +113,25 @@ for cp in negative:
     for context,text,runs in [
         ('leading',c+'A',[('features',c+'A',0,'Latn')]),
         ('trailing','A'+c,[('features','A'+c,0,'Latn')]),
-        ('alone',c,[('features',c,0,'Latn')])]:
+        # With neither boundary, retain the legacy Dev2 plan: layout also
+        # calls the shaper on isolated words. The browser trial retains
+        # this known mismatch rather than treating it as browser parity.
+        ('alone',c,[('features',c,0,'Deva')])]:
+        add(context+'-'+f'{cp:X}',text,runs)
+    for context,text,scripts in [
+        ('leading-deva',c+'\u0915',['Deva','Deva']),
+        ('trailing-deva','\u0915'+c,['Deva','Deva']),
+        ('double-deva-latin','\u0915'+c+c+'X',['Deva','Deva','Deva','Latn']),
+        ('double-latin-deva','A'+c+c+'\u0915',['Latn','Deva','Deva','Deva']),
+        ('spaced-deva-latin','\u0915 '+c+' X',['Deva','Latn','Deva','Latn','Latn']),
+        ('spaced-latin-deva','A '+c+' \u0915',['Latn','Latn','Deva','Latn','Deva']),
+        ('digit-deva-latin','\u09150'+c+'X',['Deva','Latn','Deva','Latn']),
+        ('digit-latin-deva','A'+c+'0\u0915',['Latn','Deva','Latn','Deva'])]:
+        runs=[]
+        for i,(ch,sc) in enumerate(zip(text,scripts)):
+            if runs and runs[-1][3]==sc:
+                f,t,start,_=runs[-1];runs[-1]=(f,t+ch,start,sc)
+            else:runs.append(('features',ch,i,sc))
         add(context+'-'+f'{cp:X}',text,runs)
 for cp in range(0x951,0x955):
     for name,left,sc in [('latin','A','Latn'),('devanagari','\u0915','Deva')]:
@@ -128,7 +147,11 @@ add('ordinary','XXX',[('base','XXX',0,'Latn')],'base,whole')
 for cp in sorted(normalization_scalars):
     text=chr(cp)+'X'
     add('normalization-diagnostic-'+f'{cp:X}',text,[('features',text[:1],0,'Deva'),('features','X',1,'Latn')])
+for cp in negative:
+    text='A '+chr(cp)+' X'
+    add('word-context-diagnostic-'+f'{cp:X}',text,[('features',text,0,'Latn')])
 manifest['normalization_diagnostic']=[]
+manifest['word_context_diagnostic']=[]
 for name,text,runs,families,paths in contracts:
     offsets=[];off=0
     for ch in text:offsets.append(off);off+=len(ch.encode())
@@ -146,9 +169,9 @@ for name,text,runs,families,paths in contracts:
                 bot,top=[round(yo+v*20/face.upem) for v in (glyph.yMin,glyph.yMax)]
                 pixels.update((x,y) for x in range(l,r) for y in range(bot,top))
             pen+=adv
-    destination='normalization_diagnostic' if name.startswith('normalization-diagnostic-') else 'cases'
+    destination='normalization_diagnostic' if name.startswith('normalization-diagnostic-') else 'word_context_diagnostic' if name.startswith('word-context-diagnostic-') else 'cases'
     manifest[destination].append({'name':name,'text':text,'families':families,'installed':paths,'direction':'ltr','script_runs':[{'font':f,'text':t,'start':start,'script':sc} for f,t,start,sc in runs],'rows':rows,'advance':pen,
         'ink_extent':max(x for x,y in pixels)-min(x for x,y in pixels)+1,'black_area':len(pixels)})
 (HERE/'927-devanagari-script-oracle.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
-assert len(manifest['cases'])==195 and len(manifest['normalization_diagnostic'])==10
+assert len(manifest['cases'])==211 and len(manifest['normalization_diagnostic'])==10 and len(manifest['word_context_diagnostic'])==2
 print('fontTools',version,'HarfBuzz',hb.version_string(),'Unicode',properties['unicode'],len(extensions),'characters,',len(manifest['cases']),'expected runs')

@@ -1,34 +1,38 @@
-# Finding 927: shared danda punctuation forced a Devanagari plan
+# Finding 927: shared danda forced a Devanagari plan in local Latin text
 
-The whole U+0900..097F block is classified Dev2 after an Inherited override.
-Unicode17 Script assigns U+0964/U+0965 to Common, not Devanagari. As a result
-Latin/Greek surrounding text does not supply their contextual plan. This is
-not a claim they never belong in a Devanagari run: equal Devanagari neighbors
-should still retain Dev2, and their Script_Extensions contain several Indic
-scripts. Full ScriptExtensions resolution is not implemented by this repair.
+Unicode17 Script assigns U+0964/U+0965 to Common, with Devanagari among their
+Script_Extensions. The old whole-core predicate forces Dev2 even inside
+Latin/Greek/Cyrillic text. But plain Common fallback is not sufficient:
+Chromium retains the supported Indic plan at mixed Devanagari/Latin
+boundaries too.
 
-Exhaustive independent Node/fontTools inventories specify all164 strong
-Devanagari scalars and the six non-Devanagari core values. HarfBuzz contracts
-cover the strong repertoire, both danda in nine contexts, all four inherited
-marks in Latin/Devanagari contexts, and existing named/installed matching.
+The final bounded repair makes the core Script predicate exact and resolves
+only these two punctuation scalars with a Dev2 preference at either Dev2
+boundary. With neither boundary available it preserves their legacy plan,
+because layout also shapes isolated words; losing surrounding Indic context
+would break main's already-correct spaced Indic cases. Other Common,
+Inherited and digit policy is unchanged. This is not general ScriptExtensions
+or full paragraph-context propagation.
 
-Baseline native fails check4116, first Latin U+0964 contract; real CLI
-**179/195**, exactly16 danda failures. The initial rich font also exposes
-ten pre-existing Dev2 nukta-normalization mismatches; their independent
-diagnostic remains red, separately recorded in
-[task927](../tasks/927-devanagari-nukta-normalization.md). A separate nominal
-font without nukta coverage isolates those ten scalar script-plan guards.
-Production `3ca1f64` changes only the core predicate: **179/195 →195/195**
-CLI and **5209 native checks** pass; exactly16 danda contexts repaired.
-Canonical own **5209 ASan/UBSan checks** pass with no report, exclusively
-after push. All **890 native suites**, broad conformance/differentials, strict
-**119-page** pixels and exclusive full fuzz pass. All **24** earlier font CLI controls pass. Two exclusive31-repetition cost
-runs preserve nine invariant RGBA rows; first-run slower controls (up to3.4%)
-do not reproduce in the second, but are recorded without a speedup or
-zero-overhead claim. The documentation-conflict main refresh passes **895 suites**, same-main
-**179/195 →195/195**, strict119-page pixels, canonical own5209 sanitizer
-checks and exclusive fuzz again. Third31-repetition costs and build sizes
-are recorded in the phase, with no optimization claim. Bounded task complete. See
-[Phase 927](../phases/927-devanagari-script-itemization.md) for dependencies,
-commands, limits and completion status. Complex Indic syllable reordering,
-general ScriptExtensions and cluster matching remain open.
+Independent exhaustive Node/fontTools Unicode17 data guards all164
+Devanagari scalars and the four Inherited core signs. Four deterministic
+fonts and explicit HarfBuzz runs specify211 contracts. Same-main CLI
+**201/211 →211/211**, final native **5917 checks** pass. The rejected draft
+had passed its narrower oracle but lost four browser cases; it was caught
+before landing, corrected and expanded. The final independent Chromium158
+trial reports **209 questions, main18 wrong →8 wrong, ten mended, zero LOST**.
+No browser regression is accepted in exchange for an improvement.
+
+**Still open:** ten pre-existing nukta-normalization mismatches
+([task](../tasks/927-devanagari-nukta-normalization.md)); standalone, word-spaced
+and digit-containing context gaps
+([task](../tasks/927-danda-loses-paragraph-context.md)); general
+ScriptExtensions/Indic reordering and broader cluster matching. The rich-font
+normalization diagnostic remains0/10 and the Latin word-context diagnostic
+0/2, exit1, not passing floors. The compatibility fallback is not browser
+parity. No matching/discovery/loading/cache/API/allocation change.
+
+Final canonical sanitizer, broad regression, earlier CLI and isolated cost
+reruns are pending on the corrected candidate. See
+[Phase 927](../phases/927-devanagari-script-itemization.md) for exact commits,
+reproduction, rejected-trial evidence, remaining wrong cases and status.

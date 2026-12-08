@@ -16,16 +16,17 @@ sys.path.insert(0,str(ROOT/'tools/conformance'))
 from render_check import read_png
 
 
-def cases(diagnostic=False):
-    return json.loads((ROOT/'tests/font/927-devanagari-script-oracle.json').read_text())['normalization_diagnostic' if diagnostic else 'cases']
+def cases(key='cases'):
+    return json.loads((ROOT/'tests/font/927-devanagari-script-oracle.json').read_text())[key]
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary',default='build/927-cli')
     parser.add_argument('--diagnostic-normalization',action='store_true',help='run the separate known dev2 normalization gap; expected to fail, not a passing floor')
+    parser.add_argument('--diagnostic-context',action='store_true',help='run the separate known word-context gap; expected to fail')
     args=parser.parse_args()
-    selected=cases(args.diagnostic_normalization)
+    selected=cases('normalization_diagnostic' if args.diagnostic_normalization else 'word_context_diagnostic' if args.diagnostic_context else 'cases')
     directory=ROOT/'build/927-render';directory.mkdir(parents=True,exist_ok=True)
     definitions=''
     for label in ['base','whole','features','nominal']:

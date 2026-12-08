@@ -273,17 +273,20 @@ general joining/bidi/matching. See
 [phase](../phases/912-arabic-extended-c-itemization.md) and
 [finding](../findings/912-arabic-extended-c-lost-its-script.md).
 
-**Phase 927 (finding 927)** makes the core Devanagari
-predicate exact without a new ScriptExtensions algorithm. Shared danda
-U+0964/U+0965 are Common, not strong Dev2: Latin/Greek/mixed/edge contexts
-are repaired while identical Dev2 neighbors retain that plan. All164
-Unicode17 Devanagari scalars and Inherited U+0951..0954 are guarded;
-CLI **179/195 →195/195**, **5209 native checks** pass. Canonical own5209-check sanitizer, all890 native suites, broad gates,
-strict119-page pixels, exclusive fuzz and24 earlier CLI controls pass; two
-isolated31-repetition cost runs are recorded without an optimization claim.
-A separate pre-existing nukta-normalization gap remains red and is recorded
-in [task927](927-devanagari-nukta-normalization.md); nominal-only witnesses
-isolate script identity, not general Indic shaping parity. See
+**Phase 927 (finding 927, final verification in progress)** gives shared danda
+local context without losing Indic boundaries. The exact core Script
+predicate excludes Common U+0964/U+0965, while the resolver retains their
+supported Dev2 ScriptExtensions preference at either Indic boundary and
+the legacy plan when isolated word shaping supplies neither boundary.
+All164 strong Devanagari scalars and Inherited U+0951..0954 are preserved.
+Same-main CLI **201/211 →211/211**, **5917 native checks** pass; independent
+Chromium158 trial: **209 questions, ten mended, zero LOST**, eight existing
+mismatches retained. The initial Common-only draft lost four browser cases
+and was rejected before landing. Final broad/sanitizer/cost reruns pending.
+Pre-existing [normalization](927-devanagari-nukta-normalization.md) and
+[word/digit-context](927-danda-loses-paragraph-context.md) gaps stay open with
+separate red diagnostics, not passing floors. This is not general
+ScriptExtensions/Indic/browser parity. See
 [phase](../phases/927-devanagari-script-itemization.md) and
 [finding](../findings/927-danda-punctuation-forced-devanagari.md).
 

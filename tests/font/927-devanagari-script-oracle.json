@@ -1405,14 +1405,15 @@
   },
   "fonts": {
     "base": {
-      "sha256": "e2fbe5303e780422d30b9267e48cc2b093e599e79e2df013ed49f1f42d19ced2",
+      "sha256": "281a6544793fabab04d53cc09423f0d4d27ffddbd5d8c530c6b8aba62414c1b7",
       "cmap": {
         "41": 58,
         "3E2": 58,
         "42": 58,
-        "410": 58,
+        "30": 58,
         "3B1": 58,
         "51": 58,
+        "410": 58,
         "915": 58,
         "58": 58,
         "20": 3
@@ -1420,14 +1421,15 @@
       "sentinel": 20.0
     },
     "whole": {
-      "sha256": "252faca65b7c92593f34b1c6903ff5471528ff384321526dd29f6d4a61a6f13e",
+      "sha256": "278846b9824d303eafc88319608520db85adc0684f53563b0b49c3d985f8abc0",
       "cmap": {
         "41": 59,
         "3E2": 59,
         "42": 59,
-        "410": 59,
+        "30": 59,
         "3B1": 59,
         "51": 59,
+        "410": 59,
         "915": 59,
         "58": 58,
         "20": 3,
@@ -1614,14 +1616,15 @@
       "sentinel": 40.0
     },
     "features": {
-      "sha256": "27550faf3a4cf70f71dca8140659e8e67aecfcef10401cd138d488020f563580",
+      "sha256": "910ee992f6938e62171b1a6fcdc433945f8f526994bf50151e99ef6741263e89",
       "cmap": {
         "41": 59,
         "3E2": 59,
         "42": 59,
-        "410": 59,
+        "30": 59,
         "3B1": 59,
         "51": 59,
+        "410": 59,
         "915": 59,
         "58": 58,
         "20": 3,
@@ -1808,14 +1811,15 @@
       "sentinel": 40.0
     },
     "nominal": {
-      "sha256": "93b10e5b5e06cf7e10815b8a4635206c27a6671667ebda0179508d0f8b4a3ffc",
+      "sha256": "661efb16672ba17f4c8b7985ffe7d5d050decd8867e07de2faaae7a06aa1bbdc",
       "cmap": {
         "41": 59,
         "3E2": 59,
         "42": 59,
-        "410": 59,
+        "30": 59,
         "3B1": 59,
         "51": 59,
+        "410": 59,
         "915": 59,
         "58": 58,
         "20": 3,
@@ -9075,14 +9079,14 @@
       "script_runs": [
         {
           "font": "features",
-          "text": "क",
+          "text": "क।",
           "start": 0,
           "script": "Deva"
         },
         {
           "font": "features",
-          "text": "।X",
-          "start": 1,
+          "text": "X",
+          "start": 2,
           "script": "Latn"
         }
       ],
@@ -9097,8 +9101,8 @@
         },
         {
           "font": "features",
-          "glyph": 280,
-          "advance": 20.0,
+          "glyph": 281,
+          "advance": 60.0,
           "x_offset": 0.0,
           "y_offset": 0.0,
           "cluster": 3
@@ -9112,9 +9116,9 @@
           "cluster": 6
         }
       ],
-      "advance": 100.0,
-      "ink_extent": 100,
-      "black_area": 1400
+      "advance": 140.0,
+      "ink_extent": 140,
+      "black_area": 1600
     },
     {
       "name": "latin-devanagari-964",
@@ -9125,14 +9129,14 @@
       "script_runs": [
         {
           "font": "features",
-          "text": "A।",
+          "text": "A",
           "start": 0,
           "script": "Latn"
         },
         {
           "font": "features",
-          "text": "क",
-          "start": 2,
+          "text": "।क",
+          "start": 1,
           "script": "Deva"
         }
       ],
@@ -9147,8 +9151,8 @@
         },
         {
           "font": "features",
-          "glyph": 280,
-          "advance": 20.0,
+          "glyph": 281,
+          "advance": 60.0,
           "x_offset": 0.0,
           "y_offset": 0.0,
           "cluster": 1
@@ -9162,9 +9166,9 @@
           "cluster": 4
         }
       ],
-      "advance": 120.0,
-      "ink_extent": 90,
-      "black_area": 1400
+      "advance": 160.0,
+      "ink_extent": 130,
+      "black_area": 1600
     },
     {
       "name": "leading-964",
@@ -9249,22 +9253,506 @@
           "font": "features",
           "text": "।",
           "start": 0,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 30,
+      "black_area": 600
+    },
+    {
+      "name": "leading-deva-964",
+      "text": "।क",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "।क",
+          "start": 0,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 90,
+      "black_area": 1200
+    },
+    {
+      "name": "trailing-deva-964",
+      "text": "क।",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "क।",
+          "start": 0,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 90,
+      "black_area": 1200
+    },
+    {
+      "name": "double-deva-latin-964",
+      "text": "क।।X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "क।।",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 3,
           "script": "Latn"
         }
       ],
       "rows": [
         {
           "font": "features",
-          "glyph": 280,
-          "advance": 20.0,
+          "glyph": 281,
+          "advance": 60.0,
           "x_offset": 0.0,
           "y_offset": 0.0,
           "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 9
         }
       ],
-      "advance": 20.0,
-      "ink_extent": 20,
-      "black_area": 400
+      "advance": 200.0,
+      "ink_extent": 200,
+      "black_area": 2200
+    },
+    {
+      "name": "double-latin-deva-964",
+      "text": "A।।क",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "A",
+          "start": 0,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "।।क",
+          "start": 1,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 220.0,
+      "ink_extent": 190,
+      "black_area": 2200
+    },
+    {
+      "name": "spaced-deva-latin-964",
+      "text": "क । X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "क",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": " ",
+          "start": 1,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "।",
+          "start": 2,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": " X",
+          "start": 3,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        }
+      ],
+      "advance": 180.0,
+      "ink_extent": 180,
+      "black_area": 1600
+    },
+    {
+      "name": "spaced-latin-deva-964",
+      "text": "A । क",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "A ",
+          "start": 0,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "।",
+          "start": 2,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": " ",
+          "start": 3,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "क",
+          "start": 4,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 200.0,
+      "ink_extent": 170,
+      "black_area": 1600
+    },
+    {
+      "name": "digit-deva-latin-964",
+      "text": "क0।X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "क",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "0",
+          "start": 1,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "।",
+          "start": 2,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 3,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 180.0,
+      "ink_extent": 180,
+      "black_area": 2000
+    },
+    {
+      "name": "digit-latin-deva-964",
+      "text": "A।0क",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "A",
+          "start": 0,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "।",
+          "start": 1,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "0",
+          "start": 2,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "क",
+          "start": 3,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 200.0,
+      "ink_extent": 170,
+      "black_area": 2000
     },
     {
       "name": "latin-965",
@@ -9451,14 +9939,14 @@
       "script_runs": [
         {
           "font": "features",
-          "text": "क",
+          "text": "क॥",
           "start": 0,
           "script": "Deva"
         },
         {
           "font": "features",
-          "text": "॥X",
-          "start": 1,
+          "text": "X",
+          "start": 2,
           "script": "Latn"
         }
       ],
@@ -9473,8 +9961,8 @@
         },
         {
           "font": "features",
-          "glyph": 280,
-          "advance": 20.0,
+          "glyph": 281,
+          "advance": 60.0,
           "x_offset": 0.0,
           "y_offset": 0.0,
           "cluster": 3
@@ -9488,9 +9976,9 @@
           "cluster": 6
         }
       ],
-      "advance": 100.0,
-      "ink_extent": 100,
-      "black_area": 1400
+      "advance": 140.0,
+      "ink_extent": 140,
+      "black_area": 1600
     },
     {
       "name": "latin-devanagari-965",
@@ -9501,14 +9989,14 @@
       "script_runs": [
         {
           "font": "features",
-          "text": "A॥",
+          "text": "A",
           "start": 0,
           "script": "Latn"
         },
         {
           "font": "features",
-          "text": "क",
-          "start": 2,
+          "text": "॥क",
+          "start": 1,
           "script": "Deva"
         }
       ],
@@ -9523,8 +10011,8 @@
         },
         {
           "font": "features",
-          "glyph": 280,
-          "advance": 20.0,
+          "glyph": 281,
+          "advance": 60.0,
           "x_offset": 0.0,
           "y_offset": 0.0,
           "cluster": 1
@@ -9538,9 +10026,9 @@
           "cluster": 4
         }
       ],
-      "advance": 120.0,
-      "ink_extent": 90,
-      "black_area": 1400
+      "advance": 160.0,
+      "ink_extent": 130,
+      "black_area": 1600
     },
     {
       "name": "leading-965",
@@ -9625,22 +10113,506 @@
           "font": "features",
           "text": "॥",
           "start": 0,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 30,
+      "black_area": 600
+    },
+    {
+      "name": "leading-deva-965",
+      "text": "॥क",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "॥क",
+          "start": 0,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 90,
+      "black_area": 1200
+    },
+    {
+      "name": "trailing-deva-965",
+      "text": "क॥",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "क॥",
+          "start": 0,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 90,
+      "black_area": 1200
+    },
+    {
+      "name": "double-deva-latin-965",
+      "text": "क॥॥X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "क॥॥",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 3,
           "script": "Latn"
         }
       ],
       "rows": [
         {
           "font": "features",
-          "glyph": 280,
-          "advance": 20.0,
+          "glyph": 281,
+          "advance": 60.0,
           "x_offset": 0.0,
           "y_offset": 0.0,
           "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 9
         }
       ],
-      "advance": 20.0,
-      "ink_extent": 20,
-      "black_area": 400
+      "advance": 200.0,
+      "ink_extent": 200,
+      "black_area": 2200
+    },
+    {
+      "name": "double-latin-deva-965",
+      "text": "A॥॥क",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "A",
+          "start": 0,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "॥॥क",
+          "start": 1,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 220.0,
+      "ink_extent": 190,
+      "black_area": 2200
+    },
+    {
+      "name": "spaced-deva-latin-965",
+      "text": "क ॥ X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "क",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": " ",
+          "start": 1,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "॥",
+          "start": 2,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": " X",
+          "start": 3,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        }
+      ],
+      "advance": 180.0,
+      "ink_extent": 180,
+      "black_area": 1600
+    },
+    {
+      "name": "spaced-latin-deva-965",
+      "text": "A ॥ क",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "A ",
+          "start": 0,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "॥",
+          "start": 2,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": " ",
+          "start": 3,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "क",
+          "start": 4,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 200.0,
+      "ink_extent": 170,
+      "black_area": 1600
+    },
+    {
+      "name": "digit-deva-latin-965",
+      "text": "क0॥X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "क",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "0",
+          "start": 1,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "॥",
+          "start": 2,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 3,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 180.0,
+      "ink_extent": 180,
+      "black_area": 2000
+    },
+    {
+      "name": "digit-latin-deva-965",
+      "text": "A॥0क",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "A",
+          "start": 0,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "॥",
+          "start": 1,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "0",
+          "start": 2,
+          "script": "Latn"
+        },
+        {
+          "font": "features",
+          "text": "क",
+          "start": 3,
+          "script": "Deva"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 200.0,
+      "ink_extent": 170,
+      "black_area": 2000
     },
     {
       "name": "latin-inherited-951",
@@ -10791,6 +11763,128 @@
       "advance": 80.0,
       "ink_extent": 80,
       "black_area": 1032
+    }
+  ],
+  "word_context_diagnostic": [
+    {
+      "name": "word-context-diagnostic-964",
+      "text": "A । X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "A । X",
+          "start": 0,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "features",
+          "glyph": 280,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1200
+    },
+    {
+      "name": "word-context-diagnostic-965",
+      "text": "A ॥ X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "A ॥ X",
+          "start": 0,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "features",
+          "glyph": 280,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        },
+        {
+          "font": "features",
+          "glyph": 3,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 120.0,
+      "ink_extent": 120,
+      "black_area": 1200
     }
   ]
 }

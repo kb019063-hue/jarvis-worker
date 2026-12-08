@@ -156,11 +156,12 @@ own.
      it landed with a row). The trial runs a page in the reference
      browser, on `main` and with yours (`tools/watch/try.sh`: run it
      before you call yours finished); a case `main` has as the browser
-     has it and yours has not is lost, and the line that sends it back
-     names it. **A row is for what a pull request leaves undone, never
-     for what it breaks.** One you merged yourself that made `main`
-     worse still gets `Lander: #N made main worse in one thing: …`:
-     **answer it in #N**;
+     has it and yours has not is lost, **whatever gives it to `main`**
+     (right by coincidence is right: a page that asks gets the answer),
+     and the line that sends it back names it. **A row is for what a
+     pull request leaves undone, never for what it breaks.** One you
+     merged yourself that made `main` worse still gets
+     `Lander: #N made main worse in one thing: …`: **answer it in #N**;
    - **what the landing session writes of your pull requests is counted**
      (`python3 tools/watch/record.py`, which the person reads): each time
      one went back, each `made main worse in one thing`, and
@@ -710,8 +711,6 @@ was when the last watch ended.
 | **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
-| | | | |
-| ~~**A vendor-prefixed property is stored, and its value never checked**~~ **Done in Phase 962** ([phase](docs/phases/962-a-vendor-prefixed-property-is-routed-and-checked.md), [finding](docs/findings/962-what-a-vendor-prefix-names.md)) ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
 | | | | |
 | **A shadow's value keeps its written text where both references write a canonical shadow** ([task](docs/tasks/962-a-shadows-value-keeps-its-written-text.md)) | | | |
 | | | | |

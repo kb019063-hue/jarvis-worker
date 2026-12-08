@@ -48,8 +48,10 @@ make -j2 asan-suite SUITE=tests/suites/927-devanagari-script-itemization.cpp
 Pristine `3b6e1d5e5` native fails check **4116**, first Latin U+0964
 context. Configured real CLI **179/195**, exactly16 failed danda rows;
 all164 strong repertoire witnesses, both Dev2-surrounded danda and all
-Inherited/matching/ordinary controls pass. Production unchanged; repair,
-sanitizer, broad regression and cost gates pending. No performance
+Inherited/matching/ordinary controls pass. Production `3ca1f64` repairs exactly those16 contracts: **195/195 CLI**,
+**5209 native checks** pass. All164 repertoire guards, equal-Devanagari
+danda and Inherited/matching controls are unchanged. Canonical own sanitizer,
+broad regression and isolated cost gates pending. No performance
 claim. General ScriptExtensions, Indic syllable reordering and broader
 cluster matching remain open.
 
@@ -65,4 +67,4 @@ The rich font remains committed and `--diagnostic-normalization` runs the
 unaltered independent HarfBuzz expectations: **0/10**, exit1, before repair.
 [Open task](../tasks/927-devanagari-nukta-normalization.md) records exact
 reproduction. This is not all-Indic shaping parity and the gap is not hidden
-in a passing floor. All164 single-scalar script plans remain guarded.
+in a passing floor. The same ten diagnostic failures remain after repair. All164 single-scalar script plans remain guarded.

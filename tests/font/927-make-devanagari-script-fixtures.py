@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 from fontTools import version
-from fontTools.unicodedata import script, Scripts
+from fontTools.unicodedata import script, script_extension, Scripts
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -27,17 +27,20 @@ for row in extensions:
     cp=row['cp']
     if ranges and ranges[-1][1]+1==cp:ranges[-1][1]=cp
     else:ranges.append([cp,cp])
+assert ranges==[[0x900,0x950],[0x955,0x963],[0x966,0x97f],[0xa8e0,0xa8ff],[0x11b00,0x11b09]]
 negative=[cp for cp in range(0x900,0x980) if script(cp)!='Deva']
 assert negative==[0x951,0x952,0x953,0x954,0x964,0x965]
 assert all(script(cp)=='Zinh' for cp in negative[:4])
 assert all(script(cp)=='Zyyy' for cp in negative[4:])
 node_negative=subprocess.run(['node','-e',r'''const rows=[];for(let cp=0x900;cp<=0x97f;cp++)if(!/\p{Script=Devanagari}/u.test(String.fromCodePoint(cp)))rows.push(cp);console.log(JSON.stringify(rows));'''],text=True,capture_output=True,check=True)
 assert json.loads(node_negative.stdout)==negative
+scx_node=subprocess.run(['node','-e',r'''for(const cp of [0x964,0x965]){const s=String.fromCodePoint(cp);if(!/\p{Script=Common}/u.test(s)||/\p{Script=Devanagari}/u.test(s)||!/\p{Script_Extensions=Devanagari}/u.test(s))throw Error('danda properties');}'''],text=True,capture_output=True,check=True)
+assert all('Deva' in script_extension(cp) for cp in (0x964,0x965))
 negative=negative[4:] # the four Inherited marks already have contextual policy
 base_cps={0x3b1,0x3e2,0x915,0x41,0x42,0x51,0x58,0x410}
 extra_marks={0x951,0x952,0x953,0x954,0x1d242,0x301,0x20dd,0x34f,0x200c,0x200d,0xfe0f,0xe0100,0x1f3fb}
 manifest={'fonttools':version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),'node':properties['node'],'unicode':properties['unicode'],
-          'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'all_devanagari':all_devanagari,'extensions':extensions,'extension_ranges':ranges,'non_devanagari_core':negative,'fonts':{},'cases':[]}
+          'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'all_devanagari':all_devanagari,'extensions':extensions,'extension_ranges':ranges,'common_danda':negative,'inherited_core':list(range(0x951,0x955)),'danda_script_extensions':{f'{cp:X}':sorted(script_extension(cp)) for cp in negative},'fonts':{},'cases':[]}
 for label in ['base','whole','features','nominal']:
     f=TTFont(source,recalcTimestamp=False);old=f.getBestCmap();x,y,z,space=[old[ord(c)] for c in 'XYZ '];upem=f['head'].unitsPerEm
     for name,(_,bearing) in list(f['hmtx'].metrics.items()):f['hmtx'].metrics[name]=(upem,bearing)

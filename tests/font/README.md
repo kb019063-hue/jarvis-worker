@@ -868,3 +868,28 @@ fixture scalars. Source revision:
 `unicodetools/data/ucd/17.0.0/extracted/DerivedBidiClass.txt`. Original header
 and Unicode License V3 are retained (`912-Unicode-LICENSE.txt`). Thus the
 AL default is checked from upstream data, not assumed from engine behavior.
+
+
+## Phase 927: contextual shared danda and Devanagari script guards
+
+`tests/font/927-make-devanagari-script-fixtures.py` pins fontTools4.61.1
+(Unicode17) and uharfbuzz0.52.0/HarfBuzz12.1.0. Node's Unicode17 inventory
+agrees independently over all Unicode scalars:164 Script=Devanagari;
+U+0964/U+0965 are Common with Devanagari in Script_Extensions, not strong
+Devanagari. Four deterministic Ahem-derived fonts specify195 explicit
+font/script-run contracts. The `nominal` font lacks U+093C, isolating ten
+precomposed scalar plan witnesses from a separate known Indic normalization
+gap. The rich font's independent normalization diagnostic is retained:
+`927-check-devanagari-script-render.py --diagnostic-normalization` currently
+returns0/10 and exit1, before and after the punctuation repair. This is not
+a passing floor and not all-Indic shaping parity.
+
+Run `927-build-cli-fixture.py` after `make all`, then
+`927-check-devanagari-script-render.py`. The native suite
+`tests/suites/927-devanagari-script-itemization.cpp` checks glyphs, advances,
+anchors, UTF-8 clusters, owner lifetimes, bounded named/installed matching,
+source/weight/range/member order and actual layout. The change preserves
+Inherited U+0951..0954 and all164 Devanagari scalars, letting danda use the
+existing contextual policy (including Dev2 with identical Dev2 neighbors).
+See [Phase 927](../../docs/phases/927-devanagari-script-itemization.md) and
+[the separate normalization task](../../docs/tasks/927-devanagari-nukta-normalization.md).

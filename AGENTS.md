@@ -676,8 +676,6 @@ was when the last watch ended.
 | | | | |
 | **An out-of-flow `display: inline` element is not blockified and loses its box around blocks** ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
 | | | | |
-| ~~**A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`**~~ **Done in Phase 892** ([phase](docs/phases/892-a-negative-percentage-is-a-share.md), [finding](docs/findings/892-a-negative-percentage-was-read-as-no-percentage.md)) ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
-| | | | |
 | ~~**`text-indent` moves no line**~~ **Done in Phase 900** ([phase](docs/phases/900-text-indent-moves-the-first-line.md), [finding](docs/findings/900-text-indent-was-read-and-never-laid.md)) ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
 | | | | |
 | **A logical inset moves no box, and loses to a physical one written before it** ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
@@ -687,8 +685,6 @@ was when the last watch ended.
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
-| | | | |
-| ~~**`insertRule` refuses a rule both references take**~~ **Done in Phase 905** ([task](docs/tasks/853-insert-rule-refuses-a-rule-both-references-take.md)) | | | |
 | | | | |
 | **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | | |
 | | | | |
@@ -723,8 +719,6 @@ was when the last watch ended.
 | **`text-decoration` sets three longhands where both references set four** ([task](docs/tasks/814-text-decoration-misses-its-thickness.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
-| | | | |
-| ~~**`transition`, `place-items` and `background` expand to nothing when they are read back**~~ **Done in Phase 910** ([phase](docs/phases/910-a-shorthand-read-back-answers-for-its-longhands.md), [finding](docs/findings/910-a-shorthand-read-back-was-unknown-for-what-it-set.md)) ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
 | | | | |
 | **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | | | |
 | | | | |
@@ -769,8 +763,6 @@ was when the last watch ended.
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
-| | | | |
-| ~~**An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object**~~ **Done in Phase 899** ([phase](docs/phases/899-the-report-keeps-the-symbols-description.md), [finding](docs/findings/899-the-report-hid-the-symbol-and-the-event-said-nothing.md)) ([task](docs/tasks/873-an-uncaught-symbol-is-reported-without-its-description.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |

@@ -60,7 +60,7 @@ thing twice and compare. It is now the first thing the finding says to do.
   canvases: **10/10 exact**. Four values I had written from the model before
   measuring were wrong, and were corrected to the measured ones rather than the
   suite being made to fit the model.
-- `make -j2 test`: **920 engine test suites passed**, plus **114/114**
+- `make -j2 test`: **921 engine test suites passed**, plus **114/114**
   cross-origin Window/Location and MessageChannel checks — including Phase 954's
   store suite and `571-drop-shadow-reads-the-css-color-grammar`, both of which
   pin the premultiplied store from their own side.

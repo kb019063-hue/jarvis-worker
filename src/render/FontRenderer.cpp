@@ -1249,9 +1249,11 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x0EC0u && cp <= 0x0EC4u) || cp == 0x0EC6u ||
         (cp >= 0x0EC8u && cp <= 0x0ECEu) || (cp >= 0x0ED0u && cp <= 0x0ED9u) ||
         (cp >= 0x0EDCu && cp <= 0x0EDFu)) return kTagLao;
-    // Unicode 17 Script=Devanagari also spans both extension blocks.
-    // Keep Inherited signs above contextual; these ranges are strong script.
-    if ((cp >= 0x0900u && cp <= 0x097Fu) ||
+    // Exact Unicode 17 Script=Devanagari, including both extension blocks.
+    // Inherited signs are handled above; shared danda U+0964/0965 are Common
+    // and retain the existing contextual policy, not a forced Dev2 plan.
+    if ((cp >= 0x0900u && cp <= 0x0950u) ||
+        (cp >= 0x0955u && cp <= 0x0963u) || (cp >= 0x0966u && cp <= 0x097Fu) ||
         (cp >= 0xA8E0u && cp <= 0xA8FFu) ||
         (cp >= 0x11B00u && cp <= 0x11B09u)) return kTagDev2;
     if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||

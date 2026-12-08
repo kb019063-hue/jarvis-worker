@@ -1032,8 +1032,8 @@ composition is forbidden. Original CGJ context survives absent nominal
 coverage in an already selected Dev2 face. Non-Indic normalization and
 paintable-character fallback policy are unchanged.
 
-Six pinned fixtures and216 independent contracts live under `tests/font/955-*`;
-9346 native checks and CLI78/135→135/135 pass. The348-question real Chromium
+Six pinned fixtures and218 independent contracts live under `tests/font/955-*`;
+9472 native checks and CLI79/137→137/137 pass. The350-question real Chromium
 trial mends60 and loses none; eight old927 context mismatches remain. An
 earlier two-LOST draft was rejected, not accepted as follow-up work.
 Sanitizer/broad-gate/cost completion is still pending. See

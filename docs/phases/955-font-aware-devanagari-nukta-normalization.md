@@ -36,14 +36,14 @@ from Phase927's CC0/public-domain Ahem fixtures. Composites have distinct
 nominal glyphs/advances so recomposition cannot hide behind cmap aliases.
 GSUB, mark-to-base and mark-to-mark positioning remain observable.
 
-**216 contracts** cover all11 canonical Devanagari composite scalars,
+**218 contracts** cover all11 canonical Devanagari composite scalars,
 components missing separately/together, composites absent, original and
 expanded spelling, U+0931, original remote marks, zero-CCC barriers,
 reordering/blocking, default/nondefault/unsupported selectors, mark UVS,
 missing CGJ and31/32/33/64-mark sort boundaries. Native direct-face rows
 compare every glyph, advance, offset and source codepoint cluster; public
 matching controls additionally check UTF8 byte clusters and face owners.
-The CLI checks135 covered-input outline-area/extent contracts, not platform
+The CLI checks137 covered-input exact spatial-ink/area/extent contracts, not platform
 notdef ink or the deliberately tall native-only sort stress cases.
 
 ```sh
@@ -62,9 +62,9 @@ make -j2 asan-suite SUITE=tests/suites/955-devanagari-nukta-normalization.cpp
 
 Measured so far: initial direct-face suite on main failed107 of195 cases;
 after policy implementation195/195 (4146 checks), then199/199 (5162
-checks) including bounded sorting. Final216-case direct/public-owner suite: **9346 checks pass**; the same
-suite linked against main fails100 direct contracts and59 public matcher
-cases. Final retained CLI **78/135 →135/135**;
+checks) including bounded sorting. Final218-case direct/public-owner suite: **9472 checks pass**. The earlier
+216-case version linked against main fails100 direct contracts and59 public
+matcher cases. Final retained CLI **79/137 →137/137**;
 earlier118-case version75/118 on main and118/118 with the patch. Prior927 script contracts211/211 and its
 normalization diagnostic **10/10** (formerly0/10).
 
@@ -81,20 +81,31 @@ WATCH_SANDBOX=$PWD WATCH_STATE=$PWD/build/955-watch \
 ```
 
 Chromium158, pristine main5ada25f3524d02d25c39db6e914bf0b16b8f4842,
-and candidate: **348 questions; main68 wrong, candidate8 wrong,
+and candidate: **350 questions; main68 wrong, candidate8 wrong,
 60 mended, zero LOST**. Eight unchanged disagreements are the previously
-recorded927 no-boundary/paragraph/digit-context gaps. Before retaining
+recorded927 no-boundary/paragraph/digit-context gaps. The earlier348-question draft before retaining
 unmapped CGJ in Dev2 source runs: candidate10 wrong,60 mended, **two LOST**.
 Neither the rejected draft nor a same-tree comparison is the final trial.
 
 ## Remaining completion checks
 
-Published canonical own sanitizer, broad
+The earlier published216-case canonical own sanitizer passed9346 checks.
+After distinct-mark/spatial-ink strengthening, the full plain build passes
+**914 engine suites +114 cross-origin checks** and9472 own checks.
+Two old266/279 rows explicitly asserted the deferred unsorted Dev2 behavior;
+only those Indic expectations now assert pinned canonical order. Their
+non-Indic rows are unchanged. Distinct glyphs/GPOS anchors prevent cmap
+aliases or overlapping ink from hiding an ordering error; long32/33-mark
+rows visibly distinguish the sort bound.
+
+The final218-case published canonical own sanitizer, other broad
 regressions, earlier font CLI controls, strict unchanged-page pixels,
 exclusive fuzz, deterministic regeneration and isolated main/copy/candidate
 costs are pending. Cost harness: `955-measure-nukta-cost.py --before
 build/955-cli-before --after build/955-cli --reps 31`.
 No optimization or general Indic/browser parity claim.
+An additional Chromium check confirms all nine used embedded faces are
+loaded and all350 answers stay identical after `document.fonts.ready`.
 
 Wider discovery, general cluster matching, WOFF2/CFF, Indic matra/syllable
 reordering and [paragraph/digit danda context](../tasks/927-danda-loses-paragraph-context.md)

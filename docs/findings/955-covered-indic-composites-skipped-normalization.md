@@ -29,7 +29,7 @@ Chromium gave50/54px for U+0929/U+0934 followed by CGJ and X; the draft gave
 The retained sixth font has no CGJ cmap glyph. The correction keeps an
 invisible CGJ in its already selected Dev2 face run, as selectors/joiners
 already are. It adds no face search, changes no non-Indic matching rule,
-and preserves the original mark context. The revised348-question trial
+and preserves the original mark context. The revised350-question trial
 has **60 mended, zero LOST** and the same eight old927 context mismatches.
 
 ## Verification status

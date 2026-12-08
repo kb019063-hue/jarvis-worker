@@ -31,6 +31,7 @@ for label in ['full', 'no-base', 'no-nukta', 'no-composite', 'nominal', 'no-igno
     for cp in [0xfe0f,0xe0100]: mapping.pop(cp, None)
     if label == 'no-ignorable':
         for cp in [0x34f,0x200c,0x200d]: mapping.pop(cp, None)
+    ka_base = mapping[0x915]
     order = f.getGlyphOrder()[:]
     # Distinct nominal/composed glyphs make recomposition observable, unlike
     # a cmap alias. Components, GSUB and both GPOS anchor stages remain visible.
@@ -41,9 +42,15 @@ for label in ['full', 'no-base', 'no-nukta', 'no-composite', 'nominal', 'no-igno
         pen.moveTo((0,0)); pen.lineTo((width,0)); pen.lineTo((width,800)); pen.lineTo((0,800)); pen.closePath()
         f['glyf'][name] = pen.glyph(); f['hmtx'].metrics[name] = (1500+100*i, 0)
         order.append(name); mapping[cp] = name
+    # Distinct glyphs/outlines make canonical mark order observable; cmap
+    # aliases would let an incorrectly unsorted span pass a glyph-row oracle.
+    marks = ['mark927','altmark927']
+    for i, cp in enumerate([0x300,0x301,0x315,0x323]):
+        name = f'mark955_{cp:X}'; width = 100+50*i; height = 100+50*i
+        pen=TTGlyphPen(None); pen.moveTo((0,0)); pen.lineTo((width,0)); pen.lineTo((width,height)); pen.lineTo((0,height)); pen.closePath()
+        f['glyf'][name]=pen.glyph(); f['hmtx'].metrics[name]=(0,0)
+        order.append(name); marks.append(name); mapping[cp]=name
     f.setGlyphOrder(order)
-    # Additional canonical ordering and CCC=0 barriers (not Indic reordering).
-    for cp in [0x300,0x301,0x315,0x323]: mapping[cp] = 'mark927'
     if label in ['no-base', 'nominal']:
         for cp in {int(ud.decomposition(chr(c)).split()[0],16) for c in composites}:
             mapping.pop(cp, None)
@@ -60,12 +67,12 @@ for label in ['full', 'no-base', 'no-nukta', 'no-composite', 'nominal', 'no-igno
     # Rebuild tables rather than append features to an existing layout.
     for table in ('GSUB','GPOS','GDEF'):
         if table in f: del f[table]
-    bases = ' '.join(['extension927', *[f'nukta955_{c:X}' for c in composites]])
+    bases = ' '.join(['extension927', ka_base, *[f'nukta955_{c:X}' for c in composites]])
     fea = '''languagesystem DFLT dflt; languagesystem dev2 dflt; languagesystem deva dflt; languagesystem latn dflt;
-markClass mark927 <anchor 0 0> @TOP; markClass altmark927 <anchor 0 0> @TOP;
+markClass ['''+' '.join(marks)+'''] <anchor 0 0> @TOP;
 feature ccmp { script dev2; sub extension927 by alt927; } ccmp;
 feature mark { pos base ['''+bases+''' alt927] <anchor 500 1000> mark @TOP; } mark;
-feature mkmk { pos mark [mark927 altmark927] <anchor 0 300> mark @TOP; } mkmk;'''
+feature mkmk { pos mark ['''+' '.join(marks)+'''] <anchor 0 300> mark @TOP; } mkmk;'''
     addOpenTypeFeaturesFromString(f, fea)
     for r in f['name'].names:
         if r.nameID in (1,4,6,16): r.string=('Nukta955'+label.replace('-','')).encode(r.getEncoding())
@@ -88,9 +95,12 @@ def add(label, name, text):
                 pixels.update((x,y) for x in range(left,right) for y in range(bot,top))
             pen+=p.x_advance
         off+=len(chosen)
+    xmin=min(x for x,y in pixels); ymin=min(y for x,y in pixels)
+    signature=';'.join(f'{x}:{y}' for x,y in sorted((x-xmin,y-ymin) for x,y in pixels))
+    ink_sha256=hashlib.sha256(signature.encode()).hexdigest()
     manifest['cases'].append({'name':label+'-'+name,'font':label,'text':text,'codepoints':list(map(ord,text)),
         'rows':rows,'advance':pen*20/face.upem,'black_area':len(pixels),
-        'ink_extent':max(x for x,y in pixels)-min(x for x,y in pixels)+1})
+        'ink_extent':max(x for x,y in pixels)-min(x for x,y in pixels)+1, 'ink_sha256':ink_sha256})
 
 for label in manifest['fonts']:
     for cp in composites:
@@ -101,7 +111,7 @@ for label in manifest['fonts']:
                               ('remote-mark',chr(cp)+'\u0915\u0301'),('vs',chr(cp)+'\ufe0f'),
                               ('unsupported-vs',chr(cp)+'\U000e0100')]:
                 add(label,f'{cp:X}-{tag}',text+'X')
-for name,text in [('order','\u0958\u0315\u0323'),('block','\u0928\u0301\u093c'),
+for name,text in [('plain-order','\u0915\u0301\u0323'),('leading-order','\u0301\u0323\u0915'),('order','\u0958\u0315\u0323'),('block','\u0928\u0301\u093c'),
                   ('cgj-block','\u0928\u034f\u093c'),('mark-uvs','\u0928\u093c\ufe0f'),
                   ('matra-barrier','\u0929\u093e'),('mixed','\u0958\u0929'),
                   ('zero-width-nonmark','\u0929\u200d'),('zwnj','\u0929\u200c')]:

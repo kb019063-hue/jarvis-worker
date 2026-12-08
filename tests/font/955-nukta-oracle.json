@@ -4,22 +4,22 @@
   "unicode": "17.0.0",
   "fonts": {
     "full": {
-      "sha256": "6776abad56fe371671011c207c575e836942128db5e1da03a489aae054645363"
+      "sha256": "6656868f564e5d44ccd5104259d771e9535302b206f371c23fad73259d932b5a"
     },
     "no-base": {
-      "sha256": "718c71bc89c053ad52cc3dd83747bd9df96d95d3c5cc9a467ba0ebe0d287ef11"
+      "sha256": "eaf1b3da3931689c93445b9e2c2214f07c58ac8d7a906a01cef762f7872e6506"
     },
     "no-nukta": {
-      "sha256": "705e2d66aceba124f3aac4f34eb80ab1a58d047ec417d6f646dcf66b419f1631"
+      "sha256": "4d681596e278d43922c371bba370f41ba70c8bcbfaa858b74484fbcf393b08fb"
     },
     "no-composite": {
-      "sha256": "c640544128eb3802fce3ff214b97645a24143ce96afc63bb532acf367c468e78"
+      "sha256": "c7fd0846d1a15dcbfa47727546e9f5beceeea81256543d6be81efeee26119b5f"
     },
     "nominal": {
-      "sha256": "391b2bd2f9d6bb3a0d0a9b6ac8ca992c1bc00958f45f8569065b841cce885d1e"
+      "sha256": "4f6f44103badce1e45666852cc9d2f32e1ef312d39acc5371d506b6ddc681513"
     },
     "no-ignorable": {
-      "sha256": "0ef154d00e796b7e816a344577c779f342f99eae889bacec51be22e5816c5e94"
+      "sha256": "597b988c77ab2cde20535536117292f7c03c39f3d31727b4c1a60d63c84ff1d4"
     }
   },
   "cases": [
@@ -59,7 +59,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-929-expanded",
@@ -90,7 +91,8 @@
       ],
       "advance": 50.0,
       "black_area": 560,
-      "ink_extent": 50
+      "ink_extent": 50,
+      "ink_sha256": "b35eb065a368466672b1f5c4930a11a850982290759421b173e9c39b7a93e2ca"
     },
     {
       "name": "full-929-mark",
@@ -111,7 +113,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -1000,
@@ -128,8 +130,9 @@
         ]
       ],
       "advance": 50.0,
-      "black_area": 576,
-      "ink_extent": 50
+      "black_area": 569,
+      "ink_extent": 50,
+      "ink_sha256": "5d2a3ff1b829c306816fc924eb048c3ed57785b4ca0a8bd49b460c17fd64d090"
     },
     {
       "name": "full-929-zero-class",
@@ -168,7 +171,8 @@
       ],
       "advance": 50.0,
       "black_area": 560,
-      "ink_extent": 50
+      "ink_extent": 50,
+      "ink_sha256": "b35eb065a368466672b1f5c4930a11a850982290759421b173e9c39b7a93e2ca"
     },
     {
       "name": "full-929-remote-mark",
@@ -198,11 +202,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -215,8 +219,9 @@
         ]
       ],
       "advance": 90.0,
-      "black_area": 960,
-      "ink_extent": 90
+      "black_area": 969,
+      "ink_extent": 90,
+      "ink_sha256": "af1e1fb28958320ba869ac6ae052eb4ca224b8a18772e47b123ea9f358c4314c"
     },
     {
       "name": "full-929-vs",
@@ -247,7 +252,8 @@
       ],
       "advance": 80.0,
       "black_area": 1000,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "952357ebc5ff366e0fd426df3480fce6fbf620ca9262b5c10e093281ef6647eb"
     },
     {
       "name": "full-929-unsupported-vs",
@@ -286,7 +292,8 @@
       ],
       "advance": 50.0,
       "black_area": 560,
-      "ink_extent": 50
+      "ink_extent": 50,
+      "ink_sha256": "b35eb065a368466672b1f5c4930a11a850982290759421b173e9c39b7a93e2ca"
     },
     {
       "name": "full-931",
@@ -316,7 +323,8 @@
       ],
       "advance": 52.0,
       "black_area": 576,
-      "ink_extent": 52
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
     },
     {
       "name": "full-931-expanded",
@@ -347,7 +355,8 @@
       ],
       "advance": 52.0,
       "black_area": 576,
-      "ink_extent": 52
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
     },
     {
       "name": "full-931-mark",
@@ -368,7 +377,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -1100,
@@ -385,8 +394,9 @@
         ]
       ],
       "advance": 52.0,
-      "black_area": 592,
-      "ink_extent": 52
+      "black_area": 585,
+      "ink_extent": 52,
+      "ink_sha256": "8d141329308a78f33ebc11c303f2a58f8351db9705e1ebd9c64989751a3f7a25"
     },
     {
       "name": "full-931-zero-class",
@@ -425,7 +435,8 @@
       ],
       "advance": 52.0,
       "black_area": 576,
-      "ink_extent": 52
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
     },
     {
       "name": "full-931-remote-mark",
@@ -455,11 +466,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -472,8 +483,9 @@
         ]
       ],
       "advance": 92.0,
-      "black_area": 976,
-      "ink_extent": 92
+      "black_area": 985,
+      "ink_extent": 92,
+      "ink_sha256": "c7256c743fd8d0b5f9ad00503635d33b4102815ebbaf98bc8f57c1a88e284c28"
     },
     {
       "name": "full-931-vs",
@@ -512,7 +524,8 @@
       ],
       "advance": 52.0,
       "black_area": 576,
-      "ink_extent": 52
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
     },
     {
       "name": "full-931-unsupported-vs",
@@ -551,7 +564,8 @@
       ],
       "advance": 52.0,
       "black_area": 576,
-      "ink_extent": 52
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
     },
     {
       "name": "full-934",
@@ -589,7 +603,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-934-expanded",
@@ -620,7 +635,8 @@
       ],
       "advance": 54.0,
       "black_area": 592,
-      "ink_extent": 54
+      "ink_extent": 54,
+      "ink_sha256": "7cd105a5d1357815c878558b32de875349d74b756e78705656cbf1a63c505aa7"
     },
     {
       "name": "full-934-mark",
@@ -641,7 +657,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -1200,
@@ -658,8 +674,9 @@
         ]
       ],
       "advance": 54.0,
-      "black_area": 608,
-      "ink_extent": 54
+      "black_area": 601,
+      "ink_extent": 54,
+      "ink_sha256": "3c61c5845c1935462a64151a156f16b394425b4f2d4e0c97cc2e8b2cf140db58"
     },
     {
       "name": "full-934-zero-class",
@@ -698,7 +715,8 @@
       ],
       "advance": 54.0,
       "black_area": 592,
-      "ink_extent": 54
+      "ink_extent": 54,
+      "ink_sha256": "7cd105a5d1357815c878558b32de875349d74b756e78705656cbf1a63c505aa7"
     },
     {
       "name": "full-934-remote-mark",
@@ -728,11 +746,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -745,8 +763,9 @@
         ]
       ],
       "advance": 94.0,
-      "black_area": 992,
-      "ink_extent": 94
+      "black_area": 1001,
+      "ink_extent": 94,
+      "ink_sha256": "cd20e9029e65c1b34fa35b740e941fff0ca26c599d8eae19f84fa550f4346778"
     },
     {
       "name": "full-934-vs",
@@ -785,7 +804,8 @@
       ],
       "advance": 54.0,
       "black_area": 592,
-      "ink_extent": 54
+      "ink_extent": 54,
+      "ink_sha256": "7cd105a5d1357815c878558b32de875349d74b756e78705656cbf1a63c505aa7"
     },
     {
       "name": "full-934-unsupported-vs",
@@ -824,7 +844,8 @@
       ],
       "advance": 54.0,
       "black_area": 592,
-      "ink_extent": 54
+      "ink_extent": 54,
+      "ink_sha256": "7cd105a5d1357815c878558b32de875349d74b756e78705656cbf1a63c505aa7"
     },
     {
       "name": "full-958",
@@ -847,8 +868,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -861,8 +882,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 816,
+      "ink_extent": 60,
+      "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
     },
     {
       "name": "full-958-expanded",
@@ -886,8 +908,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -900,8 +922,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 816,
+      "ink_extent": 60,
+      "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
     },
     {
       "name": "full-958-mark",
@@ -925,16 +948,16 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          300,
+          -1500,
+          1300,
           0
         ],
         [
@@ -947,8 +970,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 825,
+      "ink_extent": 60,
+      "ink_sha256": "a5010256d4e54e7c502076557fa257372e56002a0586edde462c813fd986502a"
     },
     {
       "name": "full-958-zero-class",
@@ -972,8 +996,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -994,8 +1018,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 816,
+      "ink_extent": 60,
+      "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
     },
     {
       "name": "full-958-remote-mark",
@@ -1020,8 +1045,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -1033,11 +1058,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -1050,8 +1075,9 @@
         ]
       ],
       "advance": 100.0,
-      "black_area": 1200,
-      "ink_extent": 100
+      "black_area": 1225,
+      "ink_extent": 100,
+      "ink_sha256": "08a2dbe3404c1439e1dc165c3f034d0f9e98d49fb1ee7c8f9910c617744b3881"
     },
     {
       "name": "full-958-vs",
@@ -1082,7 +1108,8 @@
       ],
       "advance": 56.0,
       "black_area": 608,
-      "ink_extent": 56
+      "ink_extent": 56,
+      "ink_sha256": "0b776781ce59d2e210dc4e722359e41478f2b2d9858045e61d23a882120064e0"
     },
     {
       "name": "full-958-unsupported-vs",
@@ -1121,7 +1148,8 @@
       ],
       "advance": 56.0,
       "black_area": 608,
-      "ink_extent": 56
+      "ink_extent": 56,
+      "ink_sha256": "0b776781ce59d2e210dc4e722359e41478f2b2d9858045e61d23a882120064e0"
     },
     {
       "name": "full-959",
@@ -1159,7 +1187,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-959-expanded",
@@ -1198,7 +1227,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-959-mark",
@@ -1227,7 +1257,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -1244,8 +1274,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "full-959-zero-class",
@@ -1292,7 +1323,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-959-remote-mark",
@@ -1330,11 +1362,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -1347,8 +1379,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "full-959-vs",
@@ -1387,7 +1420,8 @@
       ],
       "advance": 58.0,
       "black_area": 624,
-      "ink_extent": 58
+      "ink_extent": 58,
+      "ink_sha256": "f0187c34d6d8f176bc24a5af64f75d11867792a4a2c2e6e48836740f8f26056f"
     },
     {
       "name": "full-959-unsupported-vs",
@@ -1426,7 +1460,8 @@
       ],
       "advance": 58.0,
       "black_area": 624,
-      "ink_extent": 58
+      "ink_extent": 58,
+      "ink_sha256": "f0187c34d6d8f176bc24a5af64f75d11867792a4a2c2e6e48836740f8f26056f"
     },
     {
       "name": "full-95A",
@@ -1464,7 +1499,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95A-expanded",
@@ -1503,7 +1539,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95A-mark",
@@ -1532,7 +1569,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -1549,8 +1586,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "full-95A-zero-class",
@@ -1597,7 +1635,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95A-remote-mark",
@@ -1635,11 +1674,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -1652,8 +1691,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "full-95A-vs",
@@ -1692,7 +1732,8 @@
       ],
       "advance": 60.0,
       "black_area": 640,
-      "ink_extent": 60
+      "ink_extent": 60,
+      "ink_sha256": "c6629a6ec7ca9428a753f4f7c7e41a0c607bcf35e7c3816674dbc6461d3b6147"
     },
     {
       "name": "full-95A-unsupported-vs",
@@ -1731,7 +1772,8 @@
       ],
       "advance": 60.0,
       "black_area": 640,
-      "ink_extent": 60
+      "ink_extent": 60,
+      "ink_sha256": "c6629a6ec7ca9428a753f4f7c7e41a0c607bcf35e7c3816674dbc6461d3b6147"
     },
     {
       "name": "full-95B",
@@ -1769,7 +1811,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95B-expanded",
@@ -1808,7 +1851,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95B-mark",
@@ -1837,7 +1881,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -1854,8 +1898,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "full-95B-zero-class",
@@ -1902,7 +1947,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95B-remote-mark",
@@ -1940,11 +1986,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -1957,8 +2003,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "full-95B-vs",
@@ -1997,7 +2044,8 @@
       ],
       "advance": 62.0,
       "black_area": 656,
-      "ink_extent": 62
+      "ink_extent": 62,
+      "ink_sha256": "74e59235dd3ba246f6bd2317cf0689baeb5d7a7399e756ef3917429e702024b9"
     },
     {
       "name": "full-95B-unsupported-vs",
@@ -2036,7 +2084,8 @@
       ],
       "advance": 62.0,
       "black_area": 656,
-      "ink_extent": 62
+      "ink_extent": 62,
+      "ink_sha256": "74e59235dd3ba246f6bd2317cf0689baeb5d7a7399e756ef3917429e702024b9"
     },
     {
       "name": "full-95C",
@@ -2074,7 +2123,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95C-expanded",
@@ -2113,7 +2163,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95C-mark",
@@ -2142,7 +2193,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -2159,8 +2210,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "full-95C-zero-class",
@@ -2207,7 +2259,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95C-remote-mark",
@@ -2245,11 +2298,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -2262,8 +2315,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "full-95C-vs",
@@ -2302,7 +2356,8 @@
       ],
       "advance": 64.0,
       "black_area": 672,
-      "ink_extent": 64
+      "ink_extent": 64,
+      "ink_sha256": "31f0617c8e1fcd154a6be9b14700dd6e1107e1bcb1f3b0c64d8e059cf8fc250e"
     },
     {
       "name": "full-95C-unsupported-vs",
@@ -2341,7 +2396,8 @@
       ],
       "advance": 64.0,
       "black_area": 672,
-      "ink_extent": 64
+      "ink_extent": 64,
+      "ink_sha256": "31f0617c8e1fcd154a6be9b14700dd6e1107e1bcb1f3b0c64d8e059cf8fc250e"
     },
     {
       "name": "full-95D",
@@ -2379,7 +2435,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95D-expanded",
@@ -2418,7 +2475,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95D-mark",
@@ -2447,7 +2505,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -2464,8 +2522,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "full-95D-zero-class",
@@ -2512,7 +2571,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95D-remote-mark",
@@ -2550,11 +2610,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -2567,8 +2627,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "full-95D-vs",
@@ -2607,7 +2668,8 @@
       ],
       "advance": 66.0,
       "black_area": 688,
-      "ink_extent": 66
+      "ink_extent": 66,
+      "ink_sha256": "a216868dae2e0d938de52eef2b54007a13e2ac029dffdc9ec4272fb5d960f4f3"
     },
     {
       "name": "full-95D-unsupported-vs",
@@ -2646,7 +2708,8 @@
       ],
       "advance": 66.0,
       "black_area": 688,
-      "ink_extent": 66
+      "ink_extent": 66,
+      "ink_sha256": "a216868dae2e0d938de52eef2b54007a13e2ac029dffdc9ec4272fb5d960f4f3"
     },
     {
       "name": "full-95E",
@@ -2684,7 +2747,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95E-expanded",
@@ -2723,7 +2787,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95E-mark",
@@ -2752,7 +2817,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -2769,8 +2834,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "full-95E-zero-class",
@@ -2817,7 +2883,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95E-remote-mark",
@@ -2855,11 +2922,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -2872,8 +2939,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "full-95E-vs",
@@ -2912,7 +2980,8 @@
       ],
       "advance": 68.0,
       "black_area": 704,
-      "ink_extent": 68
+      "ink_extent": 68,
+      "ink_sha256": "735da4323c65c4b742a371371aef967e708258c8ae745caadbfdccdd6e90b629"
     },
     {
       "name": "full-95E-unsupported-vs",
@@ -2951,7 +3020,8 @@
       ],
       "advance": 68.0,
       "black_area": 704,
-      "ink_extent": 68
+      "ink_extent": 68,
+      "ink_sha256": "735da4323c65c4b742a371371aef967e708258c8ae745caadbfdccdd6e90b629"
     },
     {
       "name": "full-95F",
@@ -2989,7 +3059,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95F-expanded",
@@ -3028,7 +3099,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95F-mark",
@@ -3057,7 +3129,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -3074,8 +3146,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "full-95F-zero-class",
@@ -3122,7 +3195,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-95F-remote-mark",
@@ -3160,11 +3234,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -3177,8 +3251,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "full-95F-vs",
@@ -3217,7 +3292,8 @@
       ],
       "advance": 70.0,
       "black_area": 720,
-      "ink_extent": 70
+      "ink_extent": 70,
+      "ink_sha256": "a37bd78b449b77f828771d5fa4e35935285b197baea4862a17d11ec586b428ac"
     },
     {
       "name": "full-95F-unsupported-vs",
@@ -3256,7 +3332,8 @@
       ],
       "advance": 70.0,
       "black_area": 720,
-      "ink_extent": 70
+      "ink_extent": 70,
+      "ink_sha256": "a37bd78b449b77f828771d5fa4e35935285b197baea4862a17d11ec586b428ac"
     },
     {
       "name": "no-base-929",
@@ -3286,7 +3363,8 @@
       ],
       "advance": 50.0,
       "black_area": 560,
-      "ink_extent": 50
+      "ink_extent": 50,
+      "ink_sha256": "b35eb065a368466672b1f5c4930a11a850982290759421b173e9c39b7a93e2ca"
     },
     {
       "name": "no-base-931",
@@ -3316,7 +3394,8 @@
       ],
       "advance": 52.0,
       "black_area": 576,
-      "ink_extent": 52
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
     },
     {
       "name": "no-base-934",
@@ -3346,7 +3425,8 @@
       ],
       "advance": 54.0,
       "black_area": 592,
-      "ink_extent": 54
+      "ink_extent": 54,
+      "ink_sha256": "7cd105a5d1357815c878558b32de875349d74b756e78705656cbf1a63c505aa7"
     },
     {
       "name": "no-base-958",
@@ -3376,7 +3456,8 @@
       ],
       "advance": 56.0,
       "black_area": 608,
-      "ink_extent": 56
+      "ink_extent": 56,
+      "ink_sha256": "0b776781ce59d2e210dc4e722359e41478f2b2d9858045e61d23a882120064e0"
     },
     {
       "name": "no-base-959",
@@ -3406,7 +3487,8 @@
       ],
       "advance": 58.0,
       "black_area": 624,
-      "ink_extent": 58
+      "ink_extent": 58,
+      "ink_sha256": "f0187c34d6d8f176bc24a5af64f75d11867792a4a2c2e6e48836740f8f26056f"
     },
     {
       "name": "no-base-95A",
@@ -3436,7 +3518,8 @@
       ],
       "advance": 60.0,
       "black_area": 640,
-      "ink_extent": 60
+      "ink_extent": 60,
+      "ink_sha256": "c6629a6ec7ca9428a753f4f7c7e41a0c607bcf35e7c3816674dbc6461d3b6147"
     },
     {
       "name": "no-base-95B",
@@ -3466,7 +3549,8 @@
       ],
       "advance": 62.0,
       "black_area": 656,
-      "ink_extent": 62
+      "ink_extent": 62,
+      "ink_sha256": "74e59235dd3ba246f6bd2317cf0689baeb5d7a7399e756ef3917429e702024b9"
     },
     {
       "name": "no-base-95C",
@@ -3496,7 +3580,8 @@
       ],
       "advance": 64.0,
       "black_area": 672,
-      "ink_extent": 64
+      "ink_extent": 64,
+      "ink_sha256": "31f0617c8e1fcd154a6be9b14700dd6e1107e1bcb1f3b0c64d8e059cf8fc250e"
     },
     {
       "name": "no-base-95D",
@@ -3526,7 +3611,8 @@
       ],
       "advance": 66.0,
       "black_area": 688,
-      "ink_extent": 66
+      "ink_extent": 66,
+      "ink_sha256": "a216868dae2e0d938de52eef2b54007a13e2ac029dffdc9ec4272fb5d960f4f3"
     },
     {
       "name": "no-base-95E",
@@ -3556,7 +3642,8 @@
       ],
       "advance": 68.0,
       "black_area": 704,
-      "ink_extent": 68
+      "ink_extent": 68,
+      "ink_sha256": "735da4323c65c4b742a371371aef967e708258c8ae745caadbfdccdd6e90b629"
     },
     {
       "name": "no-base-95F",
@@ -3586,7 +3673,8 @@
       ],
       "advance": 70.0,
       "black_area": 720,
-      "ink_extent": 70
+      "ink_extent": 70,
+      "ink_sha256": "a37bd78b449b77f828771d5fa4e35935285b197baea4862a17d11ec586b428ac"
     },
     {
       "name": "no-nukta-929",
@@ -3616,7 +3704,8 @@
       ],
       "advance": 50.0,
       "black_area": 560,
-      "ink_extent": 50
+      "ink_extent": 50,
+      "ink_sha256": "b35eb065a368466672b1f5c4930a11a850982290759421b173e9c39b7a93e2ca"
     },
     {
       "name": "no-nukta-931",
@@ -3646,7 +3735,8 @@
       ],
       "advance": 52.0,
       "black_area": 576,
-      "ink_extent": 52
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
     },
     {
       "name": "no-nukta-934",
@@ -3676,7 +3766,8 @@
       ],
       "advance": 54.0,
       "black_area": 592,
-      "ink_extent": 54
+      "ink_extent": 54,
+      "ink_sha256": "7cd105a5d1357815c878558b32de875349d74b756e78705656cbf1a63c505aa7"
     },
     {
       "name": "no-nukta-958",
@@ -3706,7 +3797,8 @@
       ],
       "advance": 56.0,
       "black_area": 608,
-      "ink_extent": 56
+      "ink_extent": 56,
+      "ink_sha256": "0b776781ce59d2e210dc4e722359e41478f2b2d9858045e61d23a882120064e0"
     },
     {
       "name": "no-nukta-959",
@@ -3736,7 +3828,8 @@
       ],
       "advance": 58.0,
       "black_area": 624,
-      "ink_extent": 58
+      "ink_extent": 58,
+      "ink_sha256": "f0187c34d6d8f176bc24a5af64f75d11867792a4a2c2e6e48836740f8f26056f"
     },
     {
       "name": "no-nukta-95A",
@@ -3766,7 +3859,8 @@
       ],
       "advance": 60.0,
       "black_area": 640,
-      "ink_extent": 60
+      "ink_extent": 60,
+      "ink_sha256": "c6629a6ec7ca9428a753f4f7c7e41a0c607bcf35e7c3816674dbc6461d3b6147"
     },
     {
       "name": "no-nukta-95B",
@@ -3796,7 +3890,8 @@
       ],
       "advance": 62.0,
       "black_area": 656,
-      "ink_extent": 62
+      "ink_extent": 62,
+      "ink_sha256": "74e59235dd3ba246f6bd2317cf0689baeb5d7a7399e756ef3917429e702024b9"
     },
     {
       "name": "no-nukta-95C",
@@ -3826,7 +3921,8 @@
       ],
       "advance": 64.0,
       "black_area": 672,
-      "ink_extent": 64
+      "ink_extent": 64,
+      "ink_sha256": "31f0617c8e1fcd154a6be9b14700dd6e1107e1bcb1f3b0c64d8e059cf8fc250e"
     },
     {
       "name": "no-nukta-95D",
@@ -3856,7 +3952,8 @@
       ],
       "advance": 66.0,
       "black_area": 688,
-      "ink_extent": 66
+      "ink_extent": 66,
+      "ink_sha256": "a216868dae2e0d938de52eef2b54007a13e2ac029dffdc9ec4272fb5d960f4f3"
     },
     {
       "name": "no-nukta-95E",
@@ -3886,7 +3983,8 @@
       ],
       "advance": 68.0,
       "black_area": 704,
-      "ink_extent": 68
+      "ink_extent": 68,
+      "ink_sha256": "735da4323c65c4b742a371371aef967e708258c8ae745caadbfdccdd6e90b629"
     },
     {
       "name": "no-nukta-95F",
@@ -3916,7 +4014,8 @@
       ],
       "advance": 70.0,
       "black_area": 720,
-      "ink_extent": 70
+      "ink_extent": 70,
+      "ink_sha256": "a37bd78b449b77f828771d5fa4e35935285b197baea4862a17d11ec586b428ac"
     },
     {
       "name": "no-composite-929",
@@ -3954,7 +4053,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-929-expanded",
@@ -3993,7 +4093,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-929-mark",
@@ -4022,7 +4123,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -4039,8 +4140,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "no-composite-929-zero-class",
@@ -4087,7 +4189,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-929-remote-mark",
@@ -4125,11 +4228,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -4142,8 +4245,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "no-composite-929-vs",
@@ -4174,7 +4278,8 @@
       ],
       "advance": 80.0,
       "black_area": 1000,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "952357ebc5ff366e0fd426df3480fce6fbf620ca9262b5c10e093281ef6647eb"
     },
     {
       "name": "no-composite-929-unsupported-vs",
@@ -4213,7 +4318,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-931",
@@ -4243,7 +4349,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-931-expanded",
@@ -4282,7 +4389,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-931-mark",
@@ -4303,7 +4411,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           0,
@@ -4321,7 +4429,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-931-zero-class",
@@ -4360,7 +4469,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-931-remote-mark",
@@ -4390,11 +4500,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -4407,8 +4517,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1056,
-      "ink_extent": 78
+      "black_area": 1065,
+      "ink_extent": 78,
+      "ink_sha256": "0773bef7387e29588ad0d744c3176e34d94e22a6e3d5d07b651ad99e06bdc948"
     },
     {
       "name": "no-composite-931-vs",
@@ -4447,7 +4558,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-931-unsupported-vs",
@@ -4486,7 +4598,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-934",
@@ -4524,7 +4637,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-934-expanded",
@@ -4563,7 +4677,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-934-mark",
@@ -4592,7 +4707,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -4609,8 +4724,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "no-composite-934-zero-class",
@@ -4657,7 +4773,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-934-remote-mark",
@@ -4695,11 +4812,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -4712,8 +4829,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "no-composite-934-vs",
@@ -4752,7 +4870,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-934-unsupported-vs",
@@ -4791,7 +4910,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-958",
@@ -4814,8 +4934,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -4828,8 +4948,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 816,
+      "ink_extent": 60,
+      "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
     },
     {
       "name": "no-composite-958-expanded",
@@ -4853,8 +4974,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -4867,8 +4988,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 816,
+      "ink_extent": 60,
+      "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
     },
     {
       "name": "no-composite-958-mark",
@@ -4892,16 +5014,16 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          300,
+          -1500,
+          1300,
           0
         ],
         [
@@ -4914,8 +5036,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 825,
+      "ink_extent": 60,
+      "ink_sha256": "a5010256d4e54e7c502076557fa257372e56002a0586edde462c813fd986502a"
     },
     {
       "name": "no-composite-958-zero-class",
@@ -4939,8 +5062,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -4961,8 +5084,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 816,
+      "ink_extent": 60,
+      "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
     },
     {
       "name": "no-composite-958-remote-mark",
@@ -4987,8 +5111,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -5000,11 +5124,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -5017,8 +5141,9 @@
         ]
       ],
       "advance": 100.0,
-      "black_area": 1200,
-      "ink_extent": 100
+      "black_area": 1225,
+      "ink_extent": 100,
+      "ink_sha256": "08a2dbe3404c1439e1dc165c3f034d0f9e98d49fb1ee7c8f9910c617744b3881"
     },
     {
       "name": "no-composite-958-vs",
@@ -5057,7 +5182,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-958-unsupported-vs",
@@ -5096,7 +5222,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-959",
@@ -5134,7 +5261,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-959-expanded",
@@ -5173,7 +5301,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-959-mark",
@@ -5202,7 +5331,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -5219,8 +5348,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "no-composite-959-zero-class",
@@ -5267,7 +5397,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-959-remote-mark",
@@ -5305,11 +5436,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -5322,8 +5453,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "no-composite-959-vs",
@@ -5362,7 +5494,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-959-unsupported-vs",
@@ -5401,7 +5534,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95A",
@@ -5439,7 +5573,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95A-expanded",
@@ -5478,7 +5613,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95A-mark",
@@ -5507,7 +5643,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -5524,8 +5660,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "no-composite-95A-zero-class",
@@ -5572,7 +5709,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95A-remote-mark",
@@ -5610,11 +5748,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -5627,8 +5765,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "no-composite-95A-vs",
@@ -5667,7 +5806,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95A-unsupported-vs",
@@ -5706,7 +5846,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95B",
@@ -5744,7 +5885,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95B-expanded",
@@ -5783,7 +5925,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95B-mark",
@@ -5812,7 +5955,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -5829,8 +5972,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "no-composite-95B-zero-class",
@@ -5877,7 +6021,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95B-remote-mark",
@@ -5915,11 +6060,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -5932,8 +6077,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "no-composite-95B-vs",
@@ -5972,7 +6118,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95B-unsupported-vs",
@@ -6011,7 +6158,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95C",
@@ -6049,7 +6197,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95C-expanded",
@@ -6088,7 +6237,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95C-mark",
@@ -6117,7 +6267,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -6134,8 +6284,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "no-composite-95C-zero-class",
@@ -6182,7 +6333,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95C-remote-mark",
@@ -6220,11 +6372,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -6237,8 +6389,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "no-composite-95C-vs",
@@ -6277,7 +6430,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95C-unsupported-vs",
@@ -6316,7 +6470,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95D",
@@ -6354,7 +6509,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95D-expanded",
@@ -6393,7 +6549,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95D-mark",
@@ -6422,7 +6579,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -6439,8 +6596,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "no-composite-95D-zero-class",
@@ -6487,7 +6645,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95D-remote-mark",
@@ -6525,11 +6684,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -6542,8 +6701,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "no-composite-95D-vs",
@@ -6582,7 +6742,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95D-unsupported-vs",
@@ -6621,7 +6782,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95E",
@@ -6659,7 +6821,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95E-expanded",
@@ -6698,7 +6861,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95E-mark",
@@ -6727,7 +6891,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -6744,8 +6908,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "no-composite-95E-zero-class",
@@ -6792,7 +6957,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95E-remote-mark",
@@ -6830,11 +6996,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -6847,8 +7013,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "no-composite-95E-vs",
@@ -6887,7 +7054,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95E-unsupported-vs",
@@ -6926,7 +7094,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95F",
@@ -6964,7 +7133,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95F-expanded",
@@ -7003,7 +7173,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95F-mark",
@@ -7032,7 +7203,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -2500,
@@ -7049,8 +7220,9 @@
         ]
       ],
       "advance": 80.0,
-      "black_area": 1032,
-      "ink_extent": 80
+      "black_area": 1025,
+      "ink_extent": 80,
+      "ink_sha256": "13be3b1a73aa9cfb704e1a85487cbd262e8dce6635ddc3227247bd884dd4c8f5"
     },
     {
       "name": "no-composite-95F-zero-class",
@@ -7097,7 +7269,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-composite-95F-remote-mark",
@@ -7135,11 +7308,11 @@
           1
         ],
         [
-          278,
+          294,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           1
         ],
         [
@@ -7152,8 +7325,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1425,
+      "ink_extent": 120,
+      "ink_sha256": "df304f8db3561b951a6159fa7cb4bf8ed91b0230f148c0466d81bf3ec8d12ce0"
     },
     {
       "name": "no-composite-95F-vs",
@@ -7192,7 +7366,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "no-composite-95F-unsupported-vs",
@@ -7231,7 +7406,8 @@
       ],
       "advance": 40.0,
       "black_area": 656,
-      "ink_extent": 38
+      "ink_extent": 38,
+      "ink_sha256": "6d0804dc5f91a4e171aa6cf605f3a07abc60018ddf474d5ae846c26e934141ee"
     },
     {
       "name": "nominal-929",
@@ -7261,7 +7437,8 @@
       ],
       "advance": 50.0,
       "black_area": 560,
-      "ink_extent": 50
+      "ink_extent": 50,
+      "ink_sha256": "b35eb065a368466672b1f5c4930a11a850982290759421b173e9c39b7a93e2ca"
     },
     {
       "name": "nominal-931",
@@ -7291,7 +7468,8 @@
       ],
       "advance": 52.0,
       "black_area": 576,
-      "ink_extent": 52
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
     },
     {
       "name": "nominal-934",
@@ -7321,7 +7499,8 @@
       ],
       "advance": 54.0,
       "black_area": 592,
-      "ink_extent": 54
+      "ink_extent": 54,
+      "ink_sha256": "7cd105a5d1357815c878558b32de875349d74b756e78705656cbf1a63c505aa7"
     },
     {
       "name": "nominal-958",
@@ -7351,7 +7530,8 @@
       ],
       "advance": 56.0,
       "black_area": 608,
-      "ink_extent": 56
+      "ink_extent": 56,
+      "ink_sha256": "0b776781ce59d2e210dc4e722359e41478f2b2d9858045e61d23a882120064e0"
     },
     {
       "name": "nominal-959",
@@ -7381,7 +7561,8 @@
       ],
       "advance": 58.0,
       "black_area": 624,
-      "ink_extent": 58
+      "ink_extent": 58,
+      "ink_sha256": "f0187c34d6d8f176bc24a5af64f75d11867792a4a2c2e6e48836740f8f26056f"
     },
     {
       "name": "nominal-95A",
@@ -7411,7 +7592,8 @@
       ],
       "advance": 60.0,
       "black_area": 640,
-      "ink_extent": 60
+      "ink_extent": 60,
+      "ink_sha256": "c6629a6ec7ca9428a753f4f7c7e41a0c607bcf35e7c3816674dbc6461d3b6147"
     },
     {
       "name": "nominal-95B",
@@ -7441,7 +7623,8 @@
       ],
       "advance": 62.0,
       "black_area": 656,
-      "ink_extent": 62
+      "ink_extent": 62,
+      "ink_sha256": "74e59235dd3ba246f6bd2317cf0689baeb5d7a7399e756ef3917429e702024b9"
     },
     {
       "name": "nominal-95C",
@@ -7471,7 +7654,8 @@
       ],
       "advance": 64.0,
       "black_area": 672,
-      "ink_extent": 64
+      "ink_extent": 64,
+      "ink_sha256": "31f0617c8e1fcd154a6be9b14700dd6e1107e1bcb1f3b0c64d8e059cf8fc250e"
     },
     {
       "name": "nominal-95D",
@@ -7501,7 +7685,8 @@
       ],
       "advance": 66.0,
       "black_area": 688,
-      "ink_extent": 66
+      "ink_extent": 66,
+      "ink_sha256": "a216868dae2e0d938de52eef2b54007a13e2ac029dffdc9ec4272fb5d960f4f3"
     },
     {
       "name": "nominal-95E",
@@ -7531,7 +7716,8 @@
       ],
       "advance": 68.0,
       "black_area": 704,
-      "ink_extent": 68
+      "ink_extent": 68,
+      "ink_sha256": "735da4323c65c4b742a371371aef967e708258c8ae745caadbfdccdd6e90b629"
     },
     {
       "name": "nominal-95F",
@@ -7561,7 +7747,8 @@
       ],
       "advance": 70.0,
       "black_area": 720,
-      "ink_extent": 70
+      "ink_extent": 70,
+      "ink_sha256": "a37bd78b449b77f828771d5fa4e35935285b197baea4862a17d11ec586b428ac"
     },
     {
       "name": "no-ignorable-929",
@@ -7599,7 +7786,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-931",
@@ -7629,7 +7817,8 @@
       ],
       "advance": 52.0,
       "black_area": 576,
-      "ink_extent": 52
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
     },
     {
       "name": "no-ignorable-934",
@@ -7667,7 +7856,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-958",
@@ -7690,8 +7880,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -7704,8 +7894,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 816,
+      "ink_extent": 60,
+      "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
     },
     {
       "name": "no-ignorable-959",
@@ -7743,7 +7934,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-95A",
@@ -7781,7 +7973,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-95B",
@@ -7819,7 +8012,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-95C",
@@ -7857,7 +8051,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-95D",
@@ -7895,7 +8090,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-95E",
@@ -7933,7 +8129,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-95F",
@@ -7971,7 +8168,106 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
+      "name": "full-plain-order",
+      "font": "full",
+      "text": "क̣́X",
+      "codepoints": [
+        2325,
+        769,
+        803,
+        88
+      ],
+      "rows": [
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          296,
+          0,
+          0,
+          -1500,
+          1000,
+          0
+        ],
+        [
+          294,
+          0,
+          0,
+          -1500,
+          1300,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          3
+        ]
+      ],
+      "advance": 60.0,
+      "black_area": 834,
+      "ink_extent": 60,
+      "ink_sha256": "4e6ef42302da9e8c3d6603afb2f818d4c4ade51927906a77b6d4c26a416628ff"
+    },
+    {
+      "name": "full-leading-order",
+      "font": "full",
+      "text": "̣́कX",
+      "codepoints": [
+        769,
+        803,
+        2325,
+        88
+      ],
+      "rows": [
+        [
+          296,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          294,
+          0,
+          0,
+          0,
+          300,
+          0
+        ],
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          2
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          3
+        ]
+      ],
+      "advance": 60.0,
+      "black_area": 800,
+      "ink_extent": 60,
+      "ink_sha256": "63b281e2d9d7d6e6f975ce8889a2aded014fd82d5c72f1eeac9d8ef0544e6755"
     },
     {
       "name": "full-order",
@@ -7996,24 +8292,24 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
-          278,
+          296,
           0,
           0,
-          0,
-          300,
+          -1500,
+          1300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          600,
+          -1500,
+          1600,
           0
         ],
         [
@@ -8026,8 +8322,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 857,
+      "ink_extent": 60,
+      "ink_sha256": "6164a0f9348f6700cbd1dc6a79fda40c408e801483a4591215172108e71c4173"
     },
     {
       "name": "full-block",
@@ -8049,7 +8346,7 @@
           0
         ],
         [
-          278,
+          294,
           0,
           0,
           -1000,
@@ -8066,8 +8363,9 @@
         ]
       ],
       "advance": 50.0,
-      "black_area": 576,
-      "ink_extent": 50
+      "black_area": 569,
+      "ink_extent": 50,
+      "ink_sha256": "5d2a3ff1b829c306816fc924eb048c3ed57785b4ca0a8bd49b460c17fd64d090"
     },
     {
       "name": "full-cgj-block",
@@ -8115,7 +8413,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-cgj-block",
@@ -8163,7 +8462,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-mark-uvs",
@@ -8195,7 +8495,8 @@
       ],
       "advance": 50.0,
       "black_area": 560,
-      "ink_extent": 50
+      "ink_extent": 50,
+      "ink_sha256": "b35eb065a368466672b1f5c4930a11a850982290759421b173e9c39b7a93e2ca"
     },
     {
       "name": "full-matra-barrier",
@@ -8234,7 +8535,8 @@
       ],
       "advance": 50.0,
       "black_area": 576,
-      "ink_extent": 50
+      "ink_extent": 50,
+      "ink_sha256": "7e2e8e3480bd6e5db1ae59a0ae763ff01c9309e5c56a44a83199ecb3923ecb84"
     },
     {
       "name": "full-mixed",
@@ -8258,8 +8560,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -8288,8 +8590,9 @@
         ]
       ],
       "advance": 120.0,
-      "black_area": 1416,
-      "ink_extent": 120
+      "black_area": 1432,
+      "ink_extent": 120,
+      "ink_sha256": "0c89fe28181fd38f2cdd414a0b33426d4419b8848ee408c579b07babc59125f4"
     },
     {
       "name": "full-zero-width-nonmark",
@@ -8336,7 +8639,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-zero-width-nonmark",
@@ -8383,7 +8687,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "full-zwnj",
@@ -8430,7 +8735,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-zwnj",
@@ -8477,7 +8783,8 @@
       ],
       "advance": 80.0,
       "black_area": 1016,
-      "ink_extent": 80
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
       "name": "no-ignorable-929-cgj",
@@ -8516,7 +8823,8 @@
       ],
       "advance": 50.0,
       "black_area": 560,
-      "ink_extent": 50
+      "ink_extent": 50,
+      "ink_sha256": "b35eb065a368466672b1f5c4930a11a850982290759421b173e9c39b7a93e2ca"
     },
     {
       "name": "no-ignorable-934-cgj",
@@ -8555,7 +8863,8 @@
       ],
       "advance": 54.0,
       "black_area": 592,
-      "ink_extent": 54
+      "ink_extent": 54,
+      "ink_sha256": "7cd105a5d1357815c878558b32de875349d74b756e78705656cbf1a63c505aa7"
     },
     {
       "name": "no-ignorable-958-cgj",
@@ -8579,8 +8888,8 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
@@ -8601,8 +8910,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 800,
-      "ink_extent": 60
+      "black_area": 816,
+      "ink_extent": 60,
+      "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
     },
     {
       "name": "full-long-31",
@@ -8655,248 +8965,248 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
-          278,
+          296,
           0,
           0,
-          0,
-          300,
+          -1500,
+          1300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          600,
+          -1500,
+          1600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          900,
+          -1500,
+          1900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1200,
+          -1500,
+          2200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1500,
+          -1500,
+          2500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1800,
+          -1500,
+          2800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2100,
+          -1500,
+          3100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2400,
+          -1500,
+          3400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2700,
+          -1500,
+          3700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3000,
+          -1500,
+          4000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3300,
+          -1500,
+          4300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3600,
+          -1500,
+          4600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3900,
+          -1500,
+          4900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4200,
+          -1500,
+          5200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4500,
+          -1500,
+          5500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4800,
+          -1500,
+          5800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5100,
+          -1500,
+          6100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5400,
+          -1500,
+          6400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5700,
+          -1500,
+          6700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6000,
+          -1500,
+          7000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6300,
+          -1500,
+          7300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6600,
+          -1500,
+          7600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6900,
+          -1500,
+          7900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7200,
+          -1500,
+          8200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7500,
+          -1500,
+          8500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7800,
+          -1500,
+          8800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8100,
+          -1500,
+          9100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8400,
+          -1500,
+          9400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8700,
+          -1500,
+          9700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          9000,
+          -1500,
+          10000,
           0
         ],
         [
@@ -8909,8 +9219,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 1248,
-      "ink_extent": 60
+      "black_area": 1305,
+      "ink_extent": 60,
+      "ink_sha256": "3950af53118567f9be7b015f87cf32f7494e24d9c675dbc8eed133d1a067fff5"
     },
     {
       "name": "full-long-32",
@@ -8964,256 +9275,256 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
-          278,
+          296,
           0,
           0,
-          0,
-          300,
+          -1500,
+          1300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          600,
+          -1500,
+          1600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          900,
+          -1500,
+          1900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1200,
+          -1500,
+          2200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1500,
+          -1500,
+          2500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1800,
+          -1500,
+          2800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2100,
+          -1500,
+          3100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2400,
+          -1500,
+          3400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2700,
+          -1500,
+          3700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3000,
+          -1500,
+          4000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3300,
+          -1500,
+          4300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3600,
+          -1500,
+          4600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3900,
+          -1500,
+          4900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4200,
+          -1500,
+          5200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4500,
+          -1500,
+          5500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4800,
+          -1500,
+          5800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5100,
+          -1500,
+          6100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5400,
+          -1500,
+          6400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5700,
+          -1500,
+          6700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6000,
+          -1500,
+          7000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6300,
+          -1500,
+          7300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6600,
+          -1500,
+          7600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6900,
+          -1500,
+          7900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7200,
+          -1500,
+          8200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7500,
+          -1500,
+          8500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7800,
+          -1500,
+          8800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8100,
+          -1500,
+          9100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8400,
+          -1500,
+          9400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8700,
+          -1500,
+          9700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          9000,
+          -1500,
+          10000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          9300,
+          -1500,
+          10300,
           0
         ],
         [
@@ -9226,8 +9537,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 1264,
-      "ink_extent": 60
+      "black_area": 1321,
+      "ink_extent": 60,
+      "ink_sha256": "f67bccad7e327d679f92c3fceb4ecab3c28838c939c3aa0ddfe4dea99198b5bf"
     },
     {
       "name": "full-long-33",
@@ -9282,264 +9594,264 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          300,
+          -1500,
+          1300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          600,
+          -1500,
+          1600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          900,
+          -1500,
+          1900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1200,
+          -1500,
+          2200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1500,
+          -1500,
+          2500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1800,
+          -1500,
+          2800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2100,
+          -1500,
+          3100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2400,
+          -1500,
+          3400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2700,
+          -1500,
+          3700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3000,
+          -1500,
+          4000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3300,
+          -1500,
+          4300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3600,
+          -1500,
+          4600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3900,
+          -1500,
+          4900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4200,
+          -1500,
+          5200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4500,
+          -1500,
+          5500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4800,
+          -1500,
+          5800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5100,
+          -1500,
+          6100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5400,
+          -1500,
+          6400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5700,
+          -1500,
+          6700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6000,
+          -1500,
+          7000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6300,
+          -1500,
+          7300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6600,
+          -1500,
+          7600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6900,
+          -1500,
+          7900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7200,
+          -1500,
+          8200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7500,
+          -1500,
+          8500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7800,
+          -1500,
+          8800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8100,
+          -1500,
+          9100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8400,
+          -1500,
+          9400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8700,
+          -1500,
+          9700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          9000,
+          -1500,
+          10000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          9300,
+          -1500,
+          10300,
           0
         ],
         [
-          278,
+          296,
           0,
           0,
-          0,
-          9600,
+          -1500,
+          10600,
           0
         ],
         [
@@ -9552,8 +9864,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 1280,
-      "ink_extent": 60
+      "black_area": 1337,
+      "ink_extent": 60,
+      "ink_sha256": "c48fe67edf04e9ad20f3478a6b997aaa508cc9de38360b6b9a42971714df2a9b"
     },
     {
       "name": "full-long-64",
@@ -9639,512 +9952,512 @@
           278,
           0,
           0,
-          0,
-          0,
+          -1500,
+          1000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          300,
+          -1500,
+          1300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          600,
+          -1500,
+          1600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          900,
+          -1500,
+          1900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1200,
+          -1500,
+          2200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1500,
+          -1500,
+          2500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          1800,
+          -1500,
+          2800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2100,
+          -1500,
+          3100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2400,
+          -1500,
+          3400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          2700,
+          -1500,
+          3700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3000,
+          -1500,
+          4000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3300,
+          -1500,
+          4300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3600,
+          -1500,
+          4600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          3900,
+          -1500,
+          4900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4200,
+          -1500,
+          5200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4500,
+          -1500,
+          5500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          4800,
+          -1500,
+          5800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5100,
+          -1500,
+          6100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5400,
+          -1500,
+          6400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          5700,
+          -1500,
+          6700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6000,
+          -1500,
+          7000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6300,
+          -1500,
+          7300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6600,
+          -1500,
+          7600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          6900,
+          -1500,
+          7900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7200,
+          -1500,
+          8200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7500,
+          -1500,
+          8500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          7800,
+          -1500,
+          8800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8100,
+          -1500,
+          9100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8400,
+          -1500,
+          9400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          8700,
+          -1500,
+          9700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          9000,
+          -1500,
+          10000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          9300,
+          -1500,
+          10300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          9600,
+          -1500,
+          10600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          9900,
+          -1500,
+          10900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          10200,
+          -1500,
+          11200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          10500,
+          -1500,
+          11500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          10800,
+          -1500,
+          11800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          11100,
+          -1500,
+          12100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          11400,
+          -1500,
+          12400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          11700,
+          -1500,
+          12700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          12000,
+          -1500,
+          13000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          12300,
+          -1500,
+          13300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          12600,
+          -1500,
+          13600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          12900,
+          -1500,
+          13900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          13200,
+          -1500,
+          14200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          13500,
+          -1500,
+          14500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          13800,
+          -1500,
+          14800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          14100,
+          -1500,
+          15100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          14400,
+          -1500,
+          15400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          14700,
+          -1500,
+          15700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          15000,
+          -1500,
+          16000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          15300,
+          -1500,
+          16300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          15600,
+          -1500,
+          16600,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          15900,
+          -1500,
+          16900,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          16200,
+          -1500,
+          17200,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          16500,
+          -1500,
+          17500,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          16800,
+          -1500,
+          17800,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          17100,
+          -1500,
+          18100,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          17400,
+          -1500,
+          18400,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          17700,
+          -1500,
+          18700,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          18000,
+          -1500,
+          19000,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          18300,
+          -1500,
+          19300,
           0
         ],
         [
-          278,
+          295,
           0,
           0,
-          0,
-          18600,
+          -1500,
+          19600,
           0
         ],
         [
-          278,
+          296,
           0,
           0,
-          0,
-          18900,
+          -1500,
+          19900,
           0
         ],
         [
@@ -10157,8 +10470,9 @@
         ]
       ],
       "advance": 60.0,
-      "black_area": 1776,
-      "ink_extent": 60
+      "black_area": 1833,
+      "ink_extent": 60,
+      "ink_sha256": "47515a7f033814088822f25df4e332c74ce6a8230ca5bd558f0b8c56233cf5ea"
     }
   ]
 }

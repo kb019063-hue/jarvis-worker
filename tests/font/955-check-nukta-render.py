@@ -7,6 +7,7 @@ Uses Phase927's deterministic public-API fixture host (build with its
 import argparse
 import base64
 import html
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -36,7 +37,10 @@ for c in cases:
     image=read_png(png)
     black=[(x,y) for y in range(image.height) for x in range(image.width) if image.at(x,y)==(0,0,0,255)]
     ink=max(x for x,y in black)-min(x for x,y in black)+1 if black else 0
-    ok=ink==c['ink_extent'] and len(black)==c['black_area'];passed+=ok
-    print(f"{c['name']}: extent {ink}/{c['ink_extent']} area {len(black)}/{c['black_area']} {'PASS' if ok else 'FAIL'}",flush=True)
+    xmin=min(x for x,y in black) if black else 0; ymax=max(y for x,y in black) if black else 0
+    signature=';'.join(f'{x}:{y}' for x,y in sorted((x-xmin,ymax-y) for x,y in black))
+    digest=hashlib.sha256(signature.encode()).hexdigest()
+    ok=ink==c['ink_extent'] and len(black)==c['black_area'] and digest==c['ink_sha256'];passed+=ok
+    print(f"{c['name']}: extent {ink}/{c['ink_extent']} area {len(black)}/{c['black_area']} spatial-ink {'PASS' if digest==c['ink_sha256'] else 'FAIL'} {'PASS' if ok else 'FAIL'}",flush=True)
 print(f'Nukta955 CLI: {passed}/{len(cases)}',flush=True)
 sys.exit(passed!=len(cases))

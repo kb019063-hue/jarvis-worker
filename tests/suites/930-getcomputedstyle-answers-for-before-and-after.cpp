@@ -5,13 +5,14 @@
 //
 // The oracle is Chromium 158.0.8127.0 and jsdom 31.0.0, measured on 8 December
 // 2026 with the two installs `make diff-selectors` uses (`build/jsdom`,
-// `build/reference`): every expected answer below is one both give, with two
+// `build/reference`): every expected answer below is one both give, with three
 // exceptions, named where they are: the `@container` rule of part 8, which
-// jsdom does not evaluate at all, and a name with no colon in part 6, which
-// Chromium 158 takes for the box and jsdom 31 does not. The generated box's
-// own cascade, which no script could ask for before this phase, is held as
-// well: `resolve_pseudo_element`, which the layout asks for the style of the
-// box it generates, has to pick the same rule.
+// jsdom does not evaluate at all; a name with no colon in part 6, which
+// Chromium 158 takes for the box and jsdom 31 does not; and the
+// `CSSStyleDeclaration` of part 1, whose prototype jsdom 31 does not give.
+// The generated box's own cascade, which no script could ask for before this
+// phase, is held as well: `resolve_pseudo_element`, which the layout asks for
+// the style of the box it generates, has to pick the same rule.
 TEST(getcomputedstyle_answers_for_before_and_after) {
     using namespace litebird;
 
@@ -70,6 +71,8 @@ TEST(getcomputedstyle_answers_for_before_and_after) {
              "String(getComputedStyle(document.getElementById('x'),'::before') ==="
              " getComputedStyle(document.getElementById('x'),'::before'))",
              "false"},
+            // CSSOM 1 §6.5: a `CSSStyleDeclaration`, as Chromium 158 gives
+            // it; jsdom 31 answers `no`, an object of another prototype.
             {"a CSSStyleDeclaration",
              "Object.getPrototypeOf(cs('x','::before')) === CSSStyleDeclaration.prototype ? 'yes' : 'no'", "yes"},
             {"read-only",
@@ -274,7 +277,8 @@ TEST(getcomputedstyle_answers_for_before_and_after) {
             {"an array", "cs('x',[]).color", "rgb(9, 9, 9)"},
             {"::backdrop background-color", "cs('x','::backdrop').backgroundColor", "rgb(3, 3, 3)"},
             {"::backdrop content", "cs('x','::backdrop').content", "normal"},
-            {"::backdrop is not the element", "cs('x','::backdrop').color !== cs('x').color ? 'no' : 'yes'", "no"},
+            {"::backdrop is not the element",
+             "cs('x','::backdrop').backgroundColor !== cs('x').backgroundColor ? 'no' : 'yes'", "no"},
         });
 
     // Part 7: changes between two reads. The object a script holds is live:

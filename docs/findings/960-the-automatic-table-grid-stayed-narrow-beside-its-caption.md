@@ -30,12 +30,12 @@ a preservation control in the regression suite.
   158.0.8127.0, with **0 disagreements**. The reference page checks LTR/RTL,
   captions above/below, a spanning cell and the unequal 20:60:60 grid; the
   separate suite allows **0.02px** for subpixel rounding.
-- The browser trial against `main` at `ed42a06` mended **12/19** of its
+- The browser trial against `main` at `814a58c` mended **12/19** of its
   differing lines with **0 LOST**. The three remaining unequal-RTL lines are
   within 0.011px. Two fixed-layout widths (50px here, 97px in Chromium) and two
   explicitly-wide-table cell widths (50px here, 147px in Chromium) are
   unchanged from `main` and outside the automatic caption-widens-grid case.
-- On the merged tree, `make -j2 all && make -j2 test` passed **915 suites** and
+- On the merged tree, `make -j2 all && make -j2 test` passed **916 suites** and
   **114/114** cross-origin checks. HTML tree construction passed **1973/1973**;
   JS **1154/1158**; DOM **678/678**; URL **1188/1188**; XML **1718/1718**; and
   WPT **9570/9824**, with all 254 remaining failures listed and none unlisted.

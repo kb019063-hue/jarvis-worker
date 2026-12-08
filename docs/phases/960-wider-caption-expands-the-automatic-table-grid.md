@@ -43,7 +43,7 @@ columns, and a fixed-layout preservation control.
   rounding: the 20:60:60 columns measured 27.429/82.286/82.286px here and
   27.422/82.281/82.297px in Chromium.
 - A fresh `tools/watch/try.sh` trial compared the branch against Chromium 158
-  and `main` at `ed42a06`: `main` differed in **19/35** measured lines; this
+  and `main` at `814a58c`: `main` differed in **19/35** measured lines; this
   branch differs in **7**, mending **12** with **0 LOST**. Three unequal-RTL
   lines differ by at most 0.011px, within the 0.02px assertion tolerance. The
   two fixed-layout cell widths remain 50px here versus Chromium's 97px, as on
@@ -52,7 +52,7 @@ columns, and a fixed-layout preservation control.
   versus Chromium's 147px: that table is explicitly 300px wide and its 200px
   caption does not widen its grid. This separate existing difference is also
   unchanged from `main`; neither case is a loss introduced by this task.
-- `make -j2 all && make -j2 test` on the merge with current `main` → **915
+- `make -j2 all && make -j2 test` on the merge with current `main` → **916
   engine suites passed** and **114/114 cross-origin checks**. HTML
   tree-construction passed **1973/1973**; JavaScript **1154/1158** (0 crashes
   or timeouts); DOM **678/678**; URL **1188/1188**; XML **1718/1718**; and WPT
@@ -63,7 +63,7 @@ columns, and a fixed-layout preservation control.
   **3000/3000** XML round trips matched. The latest `make fuzz` run → **0
   findings** across the HTML, pipeline, XML, media/render, color, Brotli, and
   network fuzzers.
-- `python3 tools/ci/check_suites.py` → **525 suite files pass** the shape
+- `python3 tools/ci/check_suites.py` → **526 suite files pass** the shape
   check. `python3 tools/ci/check_docs.py --base origin/main`,
   `python3 tools/next_ids.py --self-test`, `python3 tools/ci/check_pr.py
   --self-test`, `make check-numbers`, `make metrics`, and `git diff --check`

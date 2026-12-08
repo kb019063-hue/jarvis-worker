@@ -707,7 +707,7 @@ was when the last watch ended.
 | **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
 | | | | |
-| ~~**A `columns` shorthand is stored as text, and its longhands stay empty**~~ **Done in Phase 983** ([phase](docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md)) ([task](docs/tasks/973-a-columns-shorthand-is-stored-as-text.md)) | | | |
+| ~~**A `columns` shorthand is stored as text, and its longhands stay empty**~~ **Done in Phase 983** ([phase](docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md), [finding](docs/findings/983-what-a-columns-shorthand-costs.md)) ([task](docs/tasks/973-a-columns-shorthand-is-stored-as-text.md)) | | | |
 | | | | |
 | **An elliptical `border-radius` is dropped, and a rule loses the declaration** ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
 | | | | |

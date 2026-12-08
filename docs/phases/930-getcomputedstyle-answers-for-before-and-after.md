@@ -272,7 +272,7 @@ in `em` and `rem`; and the `display` it is blockified to.
   element's own answers as much as the box's; §4.
 
 - The gates, each exiting 0 on the head this pull request ends on, a merge
-  of `main` `85011f7c`, 20:26–20:35 UTC, after `make -j2 all` exit 0: `make
+  of `main` `13f5445c`, 20:38–20:47 UTC, after `make -j2 all` exit 0: `make
   test` — all 919 engine test suites, and the cross-origin suite's 114 checks
   with 0 failures; `make
   conformance` — DOM tree construction 1973/1973; `make js-conformance` —
@@ -292,24 +292,30 @@ in `em` and `rem`; and the `display` it is blockified to.
   disagreements as the ledger has them; `make diff-style-api` — 4340 graded
   answers, 7 disagreements as the ledger has them; `make diff-ranges` — 5402
   graded answers, 0 disagreements; `make diff-walkers` — 4387 graded answers,
-  0 disagreements; `make verify-svg-ctm` — 72/72 match Chromium; and the three
-  `main` has added since the last run, `make diff-refusals` — 200 cases, 4426
-  graded answers, 0 disagreements, `make diff-refusals-mutation` and `make
-  refusals-selftest`. `make fuzz` is not one of them: it was not run here, and
-  CI runs it.
-- They were run before on three earlier heads, and each exited 0 every time:
+  0 disagreements; `make verify-svg-ctm` — 72/72 match Chromium; and the six
+  `main` has added since the first run, `make diff-refusals` — 200 cases, 4426
+  graded answers, 0 disagreements, `make diff-refusals-mutation`, `make
+  refusals-selftest`, `make diff-values` — 200 cases, 4626 graded answers,
+  1081 disagreements as the ledger has them, `make diff-values-mutation` and
+  `make values-selftest`. `make fuzz` is not one of them: it was not run here,
+  and CI runs it.
+- They were run before on four earlier heads, and each exited 0 every time:
   with `main` `d0c8f7a1` in it (the eighteen that need no download and no
-  extra module), with `main` `5b54aed3` in it (all twenty, 13:12–13:21 UTC)
-  and with `main` `0870c98d` in it (all twenty-three, 19:34–19:43 UTC, the
-  figures above with 917 suites). `main` moved by #927, #929, #933, #934,
-  #936, #942, #945, #947 and #950 between the first run and the second, and
-  `src/js/DomStyleBindings.cpp` is among what they changed. It moved again by
-  #946, #948, #953, #954, #957, #958, #961, #962 and #969, of which #961 and
-  #962 change `src/js/DomStyleBindings.cpp`. And a third time, by 35 commits
-  to `85011f7c` — #955, #965, #967, #972 and the landing session's own —
-  which change `src/js/JsLexer.cpp`, `src/js/JsParser.cpp` and
-  `src/render/FontRenderer.cpp` and add suites 955 and 965: no file this
-  phase changes, and the gates were run again on the merge that carries them.
+  extra module), with `main` `5b54aed3` in it (all twenty, 13:12–13:21 UTC),
+  with `main` `0870c98d` in it (all twenty-three, 19:34–19:43 UTC, the
+  figures above with 917 suites) and with `main` `85011f7c` in it (all
+  twenty-three, 20:26–20:35 UTC, the figures above without the three values
+  gates). `main` moved by #927, #929, #933, #934, #936, #942, #945, #947 and
+  #950 between the first run and the second, and `src/js/DomStyleBindings.cpp`
+  is among what they changed. It moved again by #946, #948, #953, #954, #957,
+  #958, #961, #962 and #969, of which #961 and #962 change
+  `src/js/DomStyleBindings.cpp`. A third time, by 35 commits to `85011f7c` —
+  #955, #965, #967, #972 and the landing session's own — which change
+  `src/js/JsLexer.cpp`, `src/js/JsParser.cpp` and
+  `src/render/FontRenderer.cpp` and add suites 955 and 965. And a fourth
+  time, by 5 commits to `13f5445c` (#973), which add the values differential,
+  its ledger and its two controls: no engine file at all. Each time the gates
+  were run again on the merge that carries the change.
 - `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base
   origin/main` and `python3 tools/ci/check_numbers.py`: 0 failures, on the
   merged head with these documents.

@@ -919,6 +919,28 @@ forms-selftest:
 	@python3 tools/computed/diff_forms.py --self-test
 	@python3 tools/computed/forms_corpus.py --vocabulary
 
+## a refusal — what a DOM call throws and with what: the `DOMException` name
+## (`NotFoundError`, `HierarchyRequestError`, `SyntaxError`, `InvalidCharacterError`,
+## `NamespaceError`, `NotSupportedError`, `InUseAttributeError`, `IndexSizeError`),
+## whether it is a `DOMException` at all (a `TypeError` is not), and its legacy
+## code — plus the calls that are silent where a neighbour throws. Ten lanes found
+## their defects in exactly this strictness. Graded only where jsdom and Chromium
+## agree, and the one string the mutation control rewrites is refused by every
+## question that uses it.
+.PHONY: diff-refusals diff-refusals-write diff-refusals-mutation refusals-selftest
+diff-refusals: $(TARGET)
+	@python3 tools/computed/diff_refusals.py --binary $(TARGET)
+
+diff-refusals-write: $(TARGET)
+	@python3 tools/computed/diff_refusals.py --binary $(TARGET) --write
+
+diff-refusals-mutation: $(TARGET)
+	@python3 tools/computed/diff_refusals.py --binary $(TARGET) --mutation
+
+refusals-selftest:
+	@python3 tools/computed/diff_refusals.py --self-test
+	@python3 tools/computed/refusals_corpus.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

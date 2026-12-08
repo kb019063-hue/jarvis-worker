@@ -274,9 +274,9 @@ fresh same-main isolated costs also pass. The final evidence below, not the
 older width-only trial or interrupted validation, is the landing basis.
 
 
-## Final published source, refreshed-main costs and completion
+## Completed missing-space source and costs (superseded checkpoint)
 
-Final production is `f742a22`, published before its canonical own sanitizer.
+At this checkpoint production was `f742a22`, published before its own sanitizer.
 On main `ed42a062`, all **915 native suites +114 cross-origin checks** and
 **10189 canonical own ASan/UBSan checks** pass. The full standard conformance,
 parse5/XML differential, rendering and119 strict same-main pixel pages pass
@@ -326,12 +326,11 @@ Fresh normal binary bytes17539856→17543936 (+4080 bytes); configured CLI
 optimization. Fresh final369-question trial: **main81 wrong, candidate8
 wrong,73 mended, zero LOST**. All remaining wrong answers are the same old
 927 context cases. The extra non-Indic no-space ink witness is explicitly
-left as its own pre-existing task. CI and watch-aware landing follow;
-no third chase of moving main is intended after the helper's second
-main-moved response.
+left as its own pre-existing task. This checkpoint was superseded before handoff by the face-fragment probe
+below. Its successful gates are not substituted for final-source validation.
 
 
-## Face-fragment safety refinement (final acceptance pending)
+## Face-fragment safety refinement
 
 One last independent CSS-range ink probe rejected the `f742a22` draft:
 U+0931 in a first face, then U+0301+CGJ in a second no-space face paints
@@ -354,6 +353,77 @@ include independent with/without-CGJ paint equality, nonzero glyphs, clusters
 and retained owners; an explicit CGJ-only third face keeps this witness
 independent of platform fallback. The old production rebuilt against these
 new tests fails both no-space fragments, as does its real CLI160/162.
-New native checks pass **10273/10273**; final full published rerun and fresh
-costs are pending. Earlier acceptance sections above describe the named
+New native checks pass **10273/10273**; the full published rerun and fresh
+costs are completed below. Earlier acceptance sections above describe the named
 older production, not final landing approval.
+
+
+## Final acceptance: fragment-safe published source
+
+Final production **02c67d2**, with the15th cost workload published in
+**b358873**, was validated after push. The complete refresh script exits0:
+
+- **915 native suites +114 cross-origin checks**, zero failures.
+- Canonical own **ASan/UBSan:237 direct contracts plus six public fragment
+  controls,10273 checks**, zero failures. No full sanitizer/deep sandbox run.
+- Real configured CLI **89/162 main →162/162 candidate**; the rejected
+  missing-fragment guard draft is160/162. All prior237 contracts and seven
+  font digests are unchanged; regenerated fonts/full manifest are identical.
+- Independent Chromium **375 questions**, main87 wrong/candidate14 wrong,
+  **73 mended, zero LOST**. Fourteen unchanged wrong widths comprise the
+  old eight927 context questions and six new inherited-only fragment cases
+  (browser52px vs both engines32px). Canonical nukta normalization does not
+  claim to repair mark-only dotted-circle/context propagation.
+- Broad conformance and differential gates retain the earlier scores:
+  HTML1973/1973; JS1154/1158; DOM678/678; URL1188/1188;
+  XML1718/1718; WPT9570/9824 (254 listed failures, zero unlisted);
+ 6000 parse5 trees and4000 XML inputs/3000 round trips pass. Render77/78
+  retains its recorded failure. Strict **119 pages, zero RGBA differences**.
+- Own/prior927 CLI, WOFF, unicode-range and failed-loading controls pass;
+  original927 normalization diagnostic10/10. The earlier27-font CLI sweep
+  remains recorded separately, not misrepresented as repeated in full here.
+- Full exclusive fuzz reruns to completion:400 parser,400 pipeline,
+ 600 XML,2400 media,5009 colors, Brotli53 valid/49 cap/6 invalid plus2000
+  mutations, network57 curated plus150 mutations. Zero findings;4/4 planted
+  network faults caught. No interrupted fuzz run is used as acceptance.
+
+### Final15-workload isolated cost run
+
+Same **ed42a062** main, identical-main copy and final candidate;31 measured
+repetitions plus one warmup, rotating order, exclusive after complete fuzz.
+Eleven invariant workloads are exactly pixel-equal, including both bare
+missing-space CGJ and inherited-only mark-fragment cases. Four intended
+normalization outputs differ. Median child wall ms: **main /copy /candidate**.
+
+| Workload | Main /copy /candidate ms |
+| --- | --- |
+| system | 49.433 / 49.093 / 50.380 |
+| ordinary | 66.405 / 67.132 / 65.209 |
+| greek-control | 61.739 / 61.910 / 62.352 |
+| covered | 59.367 / 59.642 / 60.904 |
+| excluded | 62.625 / 60.722 / 61.386 |
+| expanded | 65.510 / 63.617 / 61.647 |
+| mark-bearing | 70.139 / 69.242 / 65.560 |
+| missing-nukta | 60.064 / 60.437 / 60.904 |
+| nominal | 59.646 / 58.912 / 60.280 |
+| variation | 60.610 / 61.896 / 60.960 |
+| absent-cgj | 62.596 / 62.041 / 60.645 |
+| absent-space | 58.168 / 57.842 / 56.808 |
+| mark-fragment | 59.648 / 59.583 / 59.594 |
+| rra-exempt | 59.725 / 59.072 / 60.454 |
+| reorder | 61.450 / 60.932 / 61.246 |
+
+Slower invariant rows remain disclosed: system **+0.947ms/1.9%**,
+Greek **+0.613ms/1.0%**, missing-nukta **+0.840ms/1.4%**,
+nominal **+0.634ms/1.1%**, variation **+0.350ms/0.6%** and
+rra-exempt **+0.729ms/1.2%**. Other invariant rows are lower this run;
+previous runs show noise and slowdowns in both directions. Fragment control
+is59.648/59.583/59.594ms. Whole-process startup/layout/render/PNG, not
+isolated shaping: no speed, zero-overhead or memory-saving claim.
+
+Median peak RSS ranges, KiB (main /copy /candidate): **27008–27256 / 27000–27320 / 26940–27188**.
+Normal binary17539856→17544016 (+4160 bytes); configured CLI
+17557320→17557400 (+80 bytes). No API, resource cap, loading/cache, discovery,
+general script/cluster fallback, non-Indic normalization, paragraph-context
+or syllable/matra-reordering policy is broadened. Final CI and watch-aware
+landing follow; no self-merge during an active watch.

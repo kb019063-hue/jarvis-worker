@@ -1029,28 +1029,24 @@ HarfBuzz12.1's no-short-circuit canonical normalization, not blanket NFD:
 original mark-bearing runs may recompose, U+0931 never decomposes, missing
 components block expansion, variation clusters retain cmap14, and mark-first
 composition is forbidden. Original CGJ context survives absent nominal
-coverage in an already selected Dev2 face. Non-Indic normalization and
-paintable-character fallback policy are unchanged.
+coverage only in a selected face fragment with strong Devanagari. A mark-only
+fallback fragment keeps its previous matching policy. Non-Indic
+normalization and paintable-character fallback policy are unchanged.
 
-Seven pinned fixtures and237 independent contracts live under `tests/font/955-*`;
-10273 native checks and CLI89/162→162/162 pass. The375-question real Chromium
-trial mends73 and loses none; eight old927 context mismatches remain. An
-earlier two-LOST draft was rejected, not accepted as follow-up work.
-Published sanitizer10273 checks, broad915 engine suites, 27 earlier CLI
-controls, strict119-page pixels and exclusive fuzz pass. Costs and
-remaining broader gaps are recorded in the phase file. See
+When the selected Dev2 face has no space glyph, surviving default-ignorables
+are omitted only after GSUB/GPOS and attachment resolution, avoiding visible
+notdef while retaining normalization barriers and mark indices. This does
+not suppress real missing visible characters. The
+[unchanged non-Indic counterpart](../../docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)
+remains open.
+
+Seven pinned fixtures,237 direct contracts and six two-face ink controls
+live under `tests/font/955-*`;10273 native/sanitizer checks and CLI
+89/162→162/162 pass. The375-question Chromium trial mends73, loses none and
+leaves14 unchanged disagreements: eight old927 context questions plus six
+newly exposed inherited-only fragment geometries (browser52px, engine32px).
+Rejected draft-only regressions are fixed and retained as controls, not
+assigned to later work. Full published-source broad gates, strict119-page
+pixels, exclusive fuzz and isolated costs are recorded in
 [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md)
 and [finding955](../../docs/findings/955-covered-indic-composites-skipped-normalization.md).
-
-Phase955 also retains no-space/absent-CGJ tail controls: Indic ignorables
-without a space glyph are omitted only after GSUB/GPOS, avoiding visible
-notdef ink while preserving normalization barriers and mark indices. The
-[unchanged non-Indic counterpart](../../docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md) remains open.
-
-Phase955 retains six separate two-face ink contracts as well as237 direct-face
-contracts. CGJ retention requires strong Devanagari in the selected face
-fragment; mark-only fallback fragments keep their previous matching policy.
-The375-question trial has14 unchanged disagreements: eight old927 context
-cases and six inherited-only fragment geometries (browser52px vs engine32px);
-73 mended, zero LOST. Canonical final published validation is recorded in the
-phase file; prior source-specific runs are not substituted for it.

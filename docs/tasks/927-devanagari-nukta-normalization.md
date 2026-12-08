@@ -38,8 +38,20 @@ those inputs remain as controls, not follow-up regressions.
 
 **Still separate:** Indic syllable/matra reordering, wider cluster fallback
 and [paragraph/digit danda context](927-danda-loses-paragraph-context.md).
-Eight pre-existing browser context disagreements remain unchanged. No
+Eight pre-existing browser context disagreements and six inherited-only
+fragment geometries remain unchanged. No
 claim of full Indic shaping or general ScriptExtensions parity.
+
+
+Absent-space Indic ignorables are omitted only after GSUB/GPOS/attachment
+resolution; CGJ retention requires strong Devanagari in the selected face
+fragment. Six separate HB-derived two-face ink contracts supplement the237
+single-face contracts. Mark-only fallback fragments keep their prior policy.
+The [unchanged non-Indic counterpart](955-non-indic-ignorables-without-space-paint-notdef.md)
+remains open. The375-question trial has14 unchanged disagreements: eight
+old927 context cases and six inherited-only fragment geometries
+(browser52px vs engine32px);73 mended, zero LOST. Final published-source
+validation is recorded in the phase, not inferred from older checkpoints.
 
 ## Files
 
@@ -51,16 +63,3 @@ claim of full Indic shaping or general ScriptExtensions parity.
 [Phase927](../phases/927-devanagari-script-itemization.md),
 [finding927](../findings/927-danda-punctuation-forced-devanagari.md),
 [Phase955](../phases/955-font-aware-devanagari-nukta-normalization.md).
-
-Phase955 also retains no-space/absent-CGJ tail controls: Indic ignorables
-without a space glyph are omitted only after GSUB/GPOS, avoiding visible
-notdef ink while preserving normalization barriers and mark indices. The
-[unchanged non-Indic counterpart](955-non-indic-ignorables-without-space-paint-notdef.md) remains open.
-
-Phase955 retains six separate two-face ink contracts as well as237 direct-face
-contracts. CGJ retention requires strong Devanagari in the selected face
-fragment; mark-only fallback fragments keep their previous matching policy.
-The375-question trial has14 unchanged disagreements: eight old927 context
-cases and six inherited-only fragment geometries (browser52px vs engine32px);
-73 mended, zero LOST. Canonical final published validation is recorded in the
-phase file; prior source-specific runs are not substituted for it.

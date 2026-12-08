@@ -837,7 +837,7 @@ was when the last watch ended.
 | | | | |
 | **GC leak audit & native-capture tracing** ([task](docs/tasks/gc-leak-audit-native-capture-tracing.md)) | | | |
 | | | | |
-| **Weak collection entries are held strongly** ([task](docs/tasks/914-weak-collection-entries-are-held-strongly.md)) | | | |
+| ~~**Weak collection entries are held strongly**~~ **Done in Phase 931** ([phase](docs/phases/931-weak-entries-are-ephemerons.md), [finding](docs/findings/931-a-weak-trace-asserted-what-the-collector-asks.md)) ([task](docs/tasks/914-weak-collection-entries-are-held-strongly.md)) | | | |
 | | | | |
 | **HTTPS certificate test coverage remains partial.** ([task](docs/tasks/https-certificate-test-coverage-remains-partial.md)) | | | |
 | | | | |

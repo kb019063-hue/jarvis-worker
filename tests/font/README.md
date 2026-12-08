@@ -942,7 +942,7 @@ GSUB-consumed controls, cmap14, source clusters, owners, marks/ligatures,
 normalization or font matching policy changes.
 
 After `make all`, use `927-build-cli-fixture.py --output build/977-cli`.
-`977-check-ignorable-render.py` gives367/516 main→516/516 candidate against
+`977-check-ignorable-render.py` gives339/516 main→516/516 candidate against
 HB-derived spatial ink. `--diagnostic-fragments` keeps ten intentionally red
 pre-existing RTL joiner paint/context cases separately; they are not
 output-policy failures or converted to a passing floor.
@@ -951,7 +951,7 @@ output-policy failures or converted to a passing floor.
 geometry questions; all widths already agree on main and candidate.
 `977-check-browser-ink.py` independently materializes all526 pages and
 compares full-viewport Chromium PNGs with main/candidate ink (Pillow11.3.0
-for RGB/RGBA decoding). The actual ink trial finds149 mended, zero LOST,
+for RGB/RGBA decoding). The actual ink trial finds177 mended, zero LOST,
 with ten unchanged paint/context mismatches; it does not clip ink to the
 advance width. Do not replace it with the width trial. See
 [Phase977](../../docs/phases/977-default-ignorables-without-space.md) for final

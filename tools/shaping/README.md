@@ -1062,8 +1062,8 @@ in-place compaction follows HB12.1's deletion cluster-merging policy, with
 no normalization, script-context or matching/discovery/API policy change.
 
 Six deterministic fonts/690 HB contracts,16992 native/public checks and
-CLI367/516→516/516 cover this policy. Chromium ink—not just already-correct
-widths—mends149 of526 questions with zero LOST. Ten pre-existing RTL joiner
+CLI339/516→516/516 cover this policy. Chromium ink—not just already-correct
+widths—mends177 of526 questions with zero LOST. Ten pre-existing RTL joiner
 paint/context cases remain as explicit diagnostics and in both trials;
 [their task](../../docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)
 is separate. Final published-source acceptance and isolated costs are in

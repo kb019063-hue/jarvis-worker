@@ -1,47 +1,45 @@
 # Non-Indic default ignorables paint notdef when the font has no space glyph
 
-**Still open:** surviving default-ignorable slots become the selected face's
-space glyph with zero advance. If that face has no U+0020 cmap glyph, the
-fallback glyph ID is zero and the renderer paints its visible `.notdef`.
-HarfBuzz instead removes these default-ignorable outputs when space is
-unavailable. Advance/DOM width alone does not expose the extra ink.
+**Repaired in Phase977** ([phase](../phases/977-default-ignorables-without-space.md),
+[finding](../findings/977-invisible-controls-painted-missing-glyphs.md)).
 
-Phase955 found this while protecting its new Indic CGJ context preservation.
-It repairs the Indic output path only, after GSUB/GPOS so normalization
-barriers and attachment indices survive. It deliberately leaves non-Indic
-normalization and ignorable-output policy unchanged.
+A surviving default-ignorable used the selected face's space glyph at zero
+advance. Without nominal U+0020 coverage this was glyph0 and painted visible
+notdef. Phase955 repaired only its new Indic retention path; non-Indic and
+visual RTL output still had this pre-existing defect.
 
-A retained deterministic witness uses `tests/font/955-no-space.ttf` and
-Latin `A` followed by U+E0100, with **no trailing X** (a sentinel glyph could
-cover the spurious ink). HarfBuzz12.1.0 returns glyph59/Y, advance2000 and
-no selector glyph. At20px the bare Ahem-derived Y is400 black pixels over
-20px. The configured real CLI paints **504 black pixels over57px**: the
-zero-advance notdef appears at the end of the run. This is pre-existing,
-not a Phase955 regression, and is unchanged by its bounded Indic fix.
+Phase977 applies HB12.1's missing-space deletion policy across scripts and
+output orders, after normalization/GSUB/GPOS/attachment propagation. An
+in-place compaction merges removed source clusters like HB. Real-space
+hidden slots, visible missing glyph0 and GSUB-consumed controls survive.
+No normalization, matching/discovery, script-context, API/resource or loading
+policy changes. Six deterministic fonts,690 direct contracts,576 public
+contracts and16992 native/published-sanitizer checks pass; configured CLI
+339/516→516/516. A taller notdef makes visual RTL extra ink observable rather
+than letting the following base cover it.
 
-## Reproduce
+The original955 bare `A+U+E0100` witness still uses `955-no-space.ttf`:
+HB12.1 glyph59/advance2000, expected400 black pixels/20px at20px font size.
+The configured CLI now paints400/20 rather than main's504/57. No trailing X
+is used to hide extra ink. Build the host with
+`python3 tests/font/927-build-cli-fixture.py --output build/977-cli`, embed
+that font in a20px black-on-white div and render the bare text with
+`build/977-cli 0 --render-png OUT.png PAGE.html`.
 
-Build the public-API configured host with
-`python3 tests/font/927-build-cli-fixture.py --output build/955-cli`.
-Embed `tests/font/955-no-space.ttf` in an `@font-face`, set a div's font to
-20px of that family, white background/black ink, and put `A&#xE0100;` alone
-in it. Run `build/955-cli 0 --render-png OUT.png PAGE.html`. Independently
-read the black pixels with `tools/conformance/render_check.py`'s PNG reader.
-
-Broaden controls to selectors/joiners/CGJ and other supported scripts,
-missing/default/nondefault coverage, source clusters, source-face ownership,
-GSUB-consumed ignorables and GPOS mark/ligature attachment. Preserve the
-ordinary zero-advance space slot when a real space glyph exists. Do not
-suppress glyph zero globally: a genuine missing visible character still
-needs its notdef. A real Chromium/main/candidate trial must lose nothing;
-include ink assertions, not just widths.
+The independent526-case Chromium width trial agrees on both builds, as
+before. Actual PNG ink instead mends177 cases with zero LOST: main187 wrong,
+candidate10 wrong. The ten unchanged RTL joiner paint/context cases remain
+as explicit diagnostics and a [separate task](977-rtl-joiner-loses-its-script-in-layout.md).
+They are not part of this output-policy repair and are not candidate-only
+regressions. Broad921-suite gates, strict119-page pixels, complete exclusive
+fuzz and isolated main/copy/candidate costs are recorded in the phase.
 
 ## Files
 
-`src/render/FontRenderer.cpp`, `tests/font/955-no-space.ttf`, `tests/font/`,
-`tools/shaping/`.
+`src/render/FontRenderer.cpp`, `tests/font/977-*`,
+`tests/suites/977-ignorables-without-space.cpp`, `tools/shaping/README.md`.
 
 ## Described in
 
 [Phase955](../phases/955-font-aware-devanagari-nukta-normalization.md),
-[finding955](../findings/955-covered-indic-composites-skipped-normalization.md).
+[Phase977](../phases/977-default-ignorables-without-space.md).

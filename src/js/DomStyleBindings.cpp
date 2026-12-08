@@ -264,8 +264,15 @@ bool is_length_unit(const std::string& unit) {
 // A length or percentage. "0" becomes "0px"; any other bare number is not one.
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
-    if (is_function_value(lower, "calc") || is_function_value(lower, "var") || is_function_value(lower, "min") ||
-        is_function_value(lower, "max") || is_function_value(lower, "clamp") || is_function_value(lower, "env")) {
+    if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
+        is_function_value(lower, "clamp")) {
+        // The echo is the folded, sorted form both references write (Phase 932,
+        // include/litebird/css/Calc.hpp). A form that form does not cover keeps
+        // the text as it was written.
+        if (!litebird::canonicalize_calc_folded(lower, out)) out = text;
+        return true;
+    }
+    if (is_function_value(lower, "var") || is_function_value(lower, "env")) {
         out = text;
         return true;
     }

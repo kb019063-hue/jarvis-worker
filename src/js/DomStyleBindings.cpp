@@ -1303,11 +1303,12 @@ bool plain_negative_token(const std::string& token) {
 // one colour and the `inset` keyword in any order. jsdom 31.0.0 and Chromium
 // 158.0 both refuse one length (`box-shadow: 7px`), a percentage, five
 // lengths, a second colour and a second `inset`, and both take a negative
-// offset or spread but never a negative blur (Phase 962, finding 962). What a
-// valid shadow comes back as is a canonical shadow of each reference's own
-// (`0 0 2px red` is `red 0px 0px 2px` in both), which is the open row about a
-// shadow's written text, not this one — this checks, and keeps the value as
-// it was written.
+// offset or spread but never a negative blur (Phase 962, finding 962). Both
+// write a valid shadow back as a canonical one — the colour first in the form
+// a colour is written back as, every length in its own canonical text, and
+// `inset` last — `0 0 2px red` is `red 0px 0px 2px`, `inset 0 0 2px red` is
+// `red 0px 0px 2px inset` (this phase's finding). A layer is found by the
+// commas that are not inside `rgb(...)` and friends.
 bool normalize_box_shadow(const std::string& value, std::string& out) {
     const std::string lower = ascii_lower(value);
     if (lower.find("var(") != std::string::npos) {
@@ -1318,46 +1319,59 @@ bool normalize_box_shadow(const std::string& value, std::string& out) {
         out = lower;
         return true;
     }
+    std::string joined;
     std::size_t start = 0;
-    while (start <= value.size()) {
-        const std::size_t comma = value.find(',', start);
-        const std::string layer = trim(value.substr(start, comma == std::string::npos ? std::string::npos
-                                                                                     : comma - start));
-        std::size_t lengths = 0;
+    int depth = 0;
+    std::size_t at = 0;
+    while (at <= value.size()) {
+        // Split the layers at commas outside a function's parentheses.
+        bool boundary = (at == value.size());
+        if (!boundary && value[at] == ',' && depth == 0) boundary = true;
+        if (!boundary) {
+            if (value[at] == '(') ++depth;
+            else if (value[at] == ')' && depth > 0) --depth;
+            ++at;
+            continue;
+        }
+        const std::string layer = trim(value.substr(start, at - start));
+        start = at + 1;
+        ++at;
+        std::string colour;
+        std::string inset_kw;
+        std::vector<std::string> lengths;
         std::size_t colours = 0;
         std::size_t insets = 0;
         for (const std::string& token : shadow_tokens(layer)) {
             const std::string token_lower = ascii_lower(token);
             if (token_lower == "inset") {
                 if (++insets > 1) return false;
+                inset_kw = "inset";
                 continue;
             }
             std::string canonical;
             if (normalize_length(token, canonical) && canonical.back() != '%') {
                 // The blur is the third length; it alone takes no negative.
-                if (lengths == 2 && plain_negative_token(token)) return false;
-                if (++lengths > 4) return false;
+                if (lengths.size() == 2 && plain_negative_token(token)) return false;
+                if (lengths.size() >= 4) return false;
+                lengths.push_back(canonical);
                 continue;
             }
-            unsigned named = 0;
-            if (token_lower == "transparent" || token_lower == "currentcolor" ||
-                Color::named_color_value(token_lower, named)) {
-                ++colours;
-                continue;
-            }
-            CssColor parsed;
-            if (CssColor::parse(token, parsed)) {
-                ++colours;
+            if (Color::looks_like_color(token_lower) && normalize_color(token, colour)) {
+                if (++colours > 1) return false;
                 continue;
             }
             return false;
         }
-        if (lengths < 2 || lengths > 4 || colours > 1) return false;
-        if (comma == std::string::npos) break;
-        start = comma + 1;
-        if (start == value.size()) return false;  // a trailing comma is no second shadow
+        if (lengths.size() < 2 || lengths.size() > 4 || colours > 1) return false;
+        if (!joined.empty()) joined += ", ";
+        if (colours) joined += colour + " ";
+        for (std::size_t i = 0; i < lengths.size(); ++i) {
+            if (i) joined += ' ';
+            joined += lengths[i];
+        }
+        if (!inset_kw.empty()) joined += " inset";
     }
-    out = value;
+    out = joined;
     return true;
 }
 

@@ -723,7 +723,7 @@ was when the last watch ended.
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
-| **`text-decoration` sets three longhands where both references set four** ([task](docs/tasks/814-text-decoration-misses-its-thickness.md)) | | | |
+| ~~**`text-decoration` sets three longhands where both references set four**~~ **Done in Phase 933** ([task](docs/tasks/814-text-decoration-misses-its-thickness.md)) ([phase](docs/phases/933-text-decoration-expands-to-four-longhands.md), [finding](docs/findings/933-one-canonical-line-order-in-two-paths.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |

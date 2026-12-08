@@ -23,7 +23,11 @@ enum class FilterType {
     // §4.12.5.1's remaining two functions. `HueRotate` keeps `amount` in whole
     // degrees, not a fraction, because the CSS value is an angle.
     HueRotate,
-    Saturate
+    Saturate,
+    // The first primitive the SVG reference subset reaches that discards its
+    // input rather than transforming it: `feFlood` paints the whole filter
+    // region in one colour, whatever was drawn.
+    Flood
 };
 
 struct FilterFunction {
@@ -53,6 +57,8 @@ public:
 
     static void blur(std::vector<Color>& pixels, int width, int height, float radius);
     static void offset(std::vector<Color>& pixels, int width, int height, int dx, int dy);
+    /// Every pixel becomes `colour`: `feFlood` discards its input (§15.24).
+    static void flood(std::vector<Color>& pixels, const Color& colour);
     /// Apply the same normalized Gaussian kernel to an alpha/coverage plane.
     static void blur_alpha(std::vector<uint8_t>& alpha, int width, int height, double sigma);
     static void brightness(std::vector<Color>& pixels, float amount);

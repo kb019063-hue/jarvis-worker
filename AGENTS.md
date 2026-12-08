@@ -903,7 +903,7 @@ was when the last watch ended.
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
 | | | | |
-| **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
+| ~~**A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has**~~ **Done in Phase 966** ([phase](docs/phases/966-a-sheet-media-list-updates-on-an-attribute-write.md), [finding](docs/findings/966-comparing-the-attribute-text-missed-writes.md)) ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |

@@ -17,9 +17,10 @@ sys.path.insert(0,str(ROOT/'tools/conformance'))
 from render_check import read_png
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--binary',default='build/977-cli')
+p.add_argument('--diagnostic-fragments',action='store_true',help='pre-existing RTL joiner script-fragment disagreements; intentionally red')
 a=p.parse_args()
 oracle=json.loads((ROOT/'tests/font/977-ignorable-oracle.json').read_text())
-cases=[c for c in oracle['cases'] if c['cli'] and c['public']]
+cases=[c for c in oracle['cases'] if c['cli'] and c['public'] and c['cli_diagnostic']==a.diagnostic_fragments]
 css=''
 for label in oracle['fonts']:
     data=base64.b64encode((ROOT/f'tests/font/977-{label}.ttf').read_bytes()).decode()

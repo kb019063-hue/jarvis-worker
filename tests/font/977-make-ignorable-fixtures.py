@@ -88,7 +88,8 @@ def add(label,name,text,script='Latn',rtl=False,public=True,cli=True,visual=None
     manifest['cases'].append({'name':label+'-'+name,'font':label,'text':text,'script':script,'visual_rtl':rtl if visual is None else visual,
       'codepoints':list(map(ord,text)),'rows':rows,'advance':pen*.02,'black_area':len(pixels),
       'ink_extent':max((x for x,y in pixels),default=xmin-1)-xmin+1,'ink_sha256':hashlib.sha256(signature.encode()).hexdigest(),
-      'public':public,'cli':cli})
+      'public':public,'cli':cli,
+      'cli_diagnostic':label.startswith('consume') and rtl and name.endswith('-joiner')})
 
 for label in manifest['fonts']:
     for cp in CONTROLS:

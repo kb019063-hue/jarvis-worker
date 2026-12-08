@@ -1,6 +1,6 @@
 # `all: revert` drops what the user-agent sheet sets, except `display`
 
-**Still open, and a step back from `main` as it was before Phase 817.**
+**Still open.** Phase 893 made `all` and a property written alone answer from the user-agent layer in both cascades, and the numbers the reader answers are now its own sheet's -- an `h1` reads `32px` and `21.44px`, a link `rgb(0, 0, 238)`, a `td` `1px`, as the plain element of the same page does, where the row's table measured 28px/16px/`#0066cc`/`0px`. See [the phase](../phases/893-all-revert-reaches-the-user-agent-sheet.md). What is left is the 26-kinds page: 30 of its 78 elements laid out as the plain element on `a3f2a3d` (10 on `main`), and it has not been brought to 78.
 `all: revert` gives a subtree its default look back: every property rolls
 back to what the user-agent sheet says of that element. Until Phase 817
 `all` was read by nobody, so the element kept that look. Since then

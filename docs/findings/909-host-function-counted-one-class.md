@@ -7,6 +7,14 @@ pseudo-class and ignored the argument. So `:host(.a)` (0,1,0) tied with `:host`
 (0,1,0), and the later rule of the two painted whichever order they were
 written in, which is wrong for `:host(.a)` against `:host`.
 
+## Context before specificity
+
+Once the argument counts, a shadow `:host(#h.k)` outranks a document's normal
+`#h`, which the standard forbids: CSS Scoping 1 §3.3 orders the tree contexts
+before specificity. The first version of this fix let the specificity win, and
+the Lander's probe (2026-12-08) found it. The sort now compares the context
+first.
+
 ## Why the pseudo-element path was right and the rest was not
 
 Phase 799 made the pseudo-element cascade read the argument's specificity from

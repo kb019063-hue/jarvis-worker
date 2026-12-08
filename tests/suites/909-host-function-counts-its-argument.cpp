@@ -10,6 +10,8 @@
 // `:host(.a)` is (0,2,0), `:host(#h)` is (1,1,0), `:host(.a.b)` is (0,3,0).
 // Each row is asked in both orders, so a row decided by specificity has one
 // answer and a row decided by order has two.
+static void context_rows();
+
 TEST(host_function_counts_its_argument) {
     struct Row {
         const char* name;
@@ -53,5 +55,35 @@ TEST(host_function_counts_its_argument) {
         }
         assert(ab == r.ab);
         assert(ba == r.ba);
-    }
+        context_rows();
+}
+}
+
+// Context before specificity (CSS Scoping 1 §3.3). The host's own document is the
+// outer tree, its shadow tree the inner. For a normal declaration the outer tree
+// wins, whatever the specificity; for !important the inner tree wins. Chromium 158
+// paints each row below; the rows are the Lander's probe (#909, 2026-12-08).
+static void context_rows() {
+    // The host is `<div id=h8 class="k">` in a document whose sheet is `doc_css`.
+    auto painted = [](const std::string& doc_css, const std::string& shadow_css) -> int {
+        auto doc = HtmlParser::parse(
+            "<!doctype html><html><head><style>" + doc_css +
+            "</style></head><body><div id=h8 class=\"k\"></div></body></html>");
+        auto el = doc->get_element_by_id("h8");
+        assert(el);
+        el->attach_shadow("open");
+        el->shadow_root()->add_stylesheet(shadow_css);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800, 600);
+        const ComputedStyle style = resolver.resolve_style(el, nullptr);
+        return style.color.r;
+    };
+
+    // Normal, the document's id rule against the shadow's `:host(#h8.k)`: the document wins.
+    assert(painted("#h8{color:rgb(9,0,0)}", ":host(#h8.k){color:rgb(1,0,0)}") == 9);
+    // Normal, the document's class rule against a shadow `:host(.k)`: the document wins too.
+    assert(painted(".k{color:rgb(9,0,0)}", ":host(.k){color:rgb(1,0,0)}") == 9);
+    // !important, the shadow's `:host(.k)` against the document's normal id rule: the shadow wins.
+    assert(painted("#h8{color:rgb(9,0,0)}", ":host(.k){color:rgb(1,0,0) !important}") == 1);
+    // !important on both sides: the inner tree, the shadow's `:host`, wins.
+    assert(painted("#h8{color:rgb(9,0,0) !important}", ":host{color:rgb(1,0,0) !important}") == 1);
 }

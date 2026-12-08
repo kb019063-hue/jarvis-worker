@@ -28,6 +28,15 @@ After: `rgb(2, 2, 2)`, because it counts (0,2,0). Chromium 158 and jsdom 31 pain
   through its own count. It now leaves `:host` to the static count, so the
   argument is not counted twice.
 
+- **The context rule (the Lander's mend, 2026-12-08).** With the argument
+  counted, a `:host(#h.k)` rule of the shadow tree outranked a normal rule of the
+  host's own document on specificity alone, which the standard does not allow:
+  CSS Scoping 1 §3.3 compares the tree context first. For normal declarations
+  the outer tree (the document) wins whatever the specificity; for `!important`
+  the inner tree (the shadow) wins. The sort now compares that before the tier
+  and the layer. Rules that are not `:host` rules have the same context and sort
+  as before.
+
 ## What it measures
 
 - **The suite, four rows, each in both orders.** `:host` against `:host(.a)`

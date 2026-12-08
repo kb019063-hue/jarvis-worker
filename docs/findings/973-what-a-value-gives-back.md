@@ -2,12 +2,12 @@
 
 Status: **open — three causes, 1,081 answers, and the ledger may only fall.** The
 lane is Phase 973's (`docs/phases/973-one-declaration-every-door.md`): 200 pages,
-**4,626 answers graded, 0 excluded, 1,081 disagreements, 0 unanswered, 0 refusals**.
+**4,626 answers graded, 0 excluded, 602 disagreements, 0 unanswered, 0 refusals**.
 
 jsdom 31.0.0 and Chromium 158.0.0 agree on every graded answer. This engine agrees
 with neither on 1,081 of them, and all of the disagreements fall in three causes.
 
-## Cause 1 — a `columns` shorthand is kept as text, and its longhands stay empty (479)
+## Cause 1 — CLOSED by Phase 983 — a `columns` shorthand is kept as text, and its longhands stay empty (479)
 
 `columns` is `column-width || column-count` in the grammar. Both references
 **reorder** it to `width count` and set the two longhands from it:
@@ -26,10 +26,12 @@ validation that a `columns` may not hold two counts never runs. A page that sets
 nothing here. The same shows in an inserted rule: `x { columns: 2 100px }` serialises
 as `2 100px` where both references produce `x { columns: 100px 2; }`.
 
-Row: **a `columns` shorthand is stored as text, and its longhands stay empty**
-(`docs/tasks/973-a-columns-shorthand-is-stored-as-text.md`).
+Closed by **Phase 983** (`docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md`):
+the shorthand is parsed into its two longhands, refused when it holds two counts,
+serialised width first, and assembled only when it was written. `make diff-values`
+falls by exactly these 479.
 
-## Cause 2 — a two-axis `border-radius` is dropped (402)
+## Cause 2 — a two-axis `border-radius` is dropped (402) — still open
 
 `border-radius: 50% / 25%` gives each corner *two* radii — the horizontal ones before
 the slash and the vertical ones after. Both references keep it and hand it back
@@ -53,7 +55,7 @@ unchanged through every door. This engine drops the declaration entirely:
 Row: **an elliptical `border-radius` is dropped, and a rule loses the declaration**
 (`docs/tasks/973-an-elliptical-border-radius-is-dropped.md`).
 
-## Cause 3 — an unclosed `calc(` is kept by the references and dropped here (200)
+## Cause 3 — an unclosed `calc(` is kept by the references and dropped here (200) — still open
 
 `width: calc(1px` — no closing parenthesis. Both references keep it as
 `calc(1px)`; this engine drops it. **The specification is on the engine's side**: an
@@ -82,5 +84,5 @@ cannot parse is kept as it was written while its `style` reads empty.
 
 ## Rows
 
-Three, one per cause, each with its own task file: the `columns` shorthand, the
-elliptical `border-radius`, and the unclosed `calc(`.
+Two still open, each with its own task file: the elliptical `border-radius` and the
+unclosed `calc(`. The third — the `columns` shorthand — was closed by Phase 983.

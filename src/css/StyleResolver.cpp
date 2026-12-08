@@ -1110,6 +1110,7 @@ std::size_t ComputedStyle::hash() const {
         (static_cast<uint32_t>(direction) << 25) |
         (static_cast<uint32_t>(unicode_bidi) << 26);
     hash_combine(h, flags);
+    if (!writing_mode.empty()) hash_combine(h, std::hash<std::string>{}(writing_mode));
     hash_combine(h, (static_cast<std::size_t>(text_decoration_style) << 8) |
                     (static_cast<std::size_t>(text_decoration_thickness_kind) << 1) |
                     (text_decoration_color_set ? 1u : 0u));
@@ -1413,6 +1414,7 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // here because the wrap the line pass puts around this text is chosen
     // from this style, not from an ancestor's.
     s.direction = key->direction;
+    s.writing_mode = key->writing_mode;
     s.unicode_bidi = key->unicode_bidi;
     s.white_space = key->white_space;
     s.visibility = key->visibility;
@@ -2478,6 +2480,8 @@ static bool defers_its_percentage(std::string_view prop) {
         "margin-bottom", "margin-left", "padding-top",  "padding-right",
         "padding-bottom", "padding-left", "top",        "right",
         "bottom",      "left",        "text-indent",
+        "inset-block-start", "inset-block-end", "inset-inline-start",
+        "inset-inline-end",
     };
     for (const std::string_view name : kBoxLengths) {
         if (prop == name) return true;
@@ -3064,6 +3068,18 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 out.emplace_back(bottom, tokens[2]); out.emplace_back(left, tokens[3]);
                 break;
         }
+        return true;
+    }
+
+    // The logical inset shorthands: `inset-block` is block-start block-end,
+    // `inset-inline` inline-start inline-end, one value for both sides (CSS
+    // Logical 1 §3). They expand to the *logical* longhands, which map to
+    // their physical sides where the cascade applies them.
+    if (prop == "inset-block" || prop == "inset-inline") {
+        auto tokens = split_tokens(trim(val));
+        if (tokens.empty() || tokens.size() > 2) return false;
+        out.emplace_back(prop + "-start", tokens[0]);
+        out.emplace_back(prop + "-end", tokens.size() == 1 ? tokens[0] : tokens[1]);
         return true;
     }
 
@@ -3922,6 +3938,7 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
         "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
         "display", "position", "float", "clear", "visibility", "overflow",
+        "writing-mode",
         "overflow-x", "overflow-y", "box-sizing", "aspect-ratio", "contain",
         "object-fit", "object-position", "isolation", "mix-blend-mode",
         "clip", "clip-path", "z-index", "order",
@@ -4135,6 +4152,39 @@ bool StyleResolver::apply_text_decoration_shorthand(ComputedStyle& style, std::s
         style.text_decoration_thickness = 0.0f;
     }
     return true;
+}
+
+// CSS Logical 1 §4 and CSS Writing Modes 3: the physical side a logical
+// inset names, in the writing mode and direction on the style. The same
+// side table as `margin_padding_partner` in the read path
+// (DomStyleBindings.cpp), without the property prefix: `inset-block-start`
+// answers `top` in a horizontal block and `right` in `vertical-rl`.
+static std::string inset_physical_side(const std::string& logical,
+                                       const std::string& writing_mode,
+                                       bool rtl) {
+    std::string mode = writing_mode;
+    for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    // The legacy SVG keywords are the modern modes they were renamed to
+    // (CSS Writing Modes 3 §3.1), as the read path reads them.
+    const bool horizontal = mode == "horizontal-tb" || mode == "lr" || mode == "lr-tb" ||
+                            mode == "rl" || mode == "rl-tb";
+    const bool vertical_rl = mode == "vertical-rl" || mode == "sideways-rl" ||
+                             mode == "tb" || mode == "tb-rl";
+    const bool vertical_lr = mode == "vertical-lr" || mode == "sideways-lr";
+    if (!horizontal && !vertical_rl && !vertical_lr) return std::string();
+    const bool sideways_lr = mode == "sideways-lr";
+    const std::string block_start = horizontal ? "top" : vertical_rl ? "right" : "left";
+    const std::string block_end = horizontal ? "bottom" : vertical_rl ? "left" : "right";
+    const bool inline_start_is_bottom = horizontal ? false : (sideways_lr != rtl);
+    const std::string inline_start = horizontal ? (rtl ? "right" : "left")
+                                                : (inline_start_is_bottom ? "bottom" : "top");
+    const std::string inline_end = horizontal ? (rtl ? "left" : "right")
+                                              : (inline_start_is_bottom ? "top" : "bottom");
+    if (logical == "inset-block-start") return block_start;
+    if (logical == "inset-block-end") return block_end;
+    if (logical == "inset-inline-start") return inline_start;
+    if (logical == "inset-inline-end") return inline_end;
+    return std::string();
 }
 
 void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& raw_val) const {
@@ -4704,7 +4754,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val == "relative") style.position = Position::Relative;
         else if (val == "absolute") style.position = Position::Absolute;
         else if (val == "fixed") style.position = Position::Fixed;
-    } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left") {
+    } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left" ||
+               prop == "inset-block-start" || prop == "inset-block-end" ||
+               prop == "inset-inline-start" || prop == "inset-inline-end") {
+        // A logical inset is a spelling of the physical side it names (CSS
+        // Logical 1 §4): both spellings write the same fields here, in
+        // cascade order, so whichever was written later wins and layout
+        // reads one value either way. The side depends on the writing mode
+        // and direction the element ends up with — `resolve_style` settles
+        // both before the block is applied (finding 917).
+        std::string side = prop;
+        if (prop.starts_with("inset-")) {
+            side = inset_physical_side(prop, style.writing_mode,
+                                       style.direction == Direction::Rtl);
+            if (side.empty()) return;
+        }
         auto inset = [&](float& px, float& percent, bool& set, float& calc_static) {
             set = val != "auto";
             if (deferred) {
@@ -4721,9 +4785,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             px = pct ? 0.0f : number;
             percent = pct ? number : 0.0f;
         };
-        if (prop == "top") inset(style.top, style.inset_percent.top, style.has_top, style.calc_parts.inset.top);
-        else if (prop == "right") inset(style.right, style.inset_percent.right, style.has_right, style.calc_parts.inset.right);
-        else if (prop == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom, style.calc_parts.inset.bottom);
+        if (side == "top") inset(style.top, style.inset_percent.top, style.has_top, style.calc_parts.inset.top);
+        else if (side == "right") inset(style.right, style.inset_percent.right, style.has_right, style.calc_parts.inset.right);
+        else if (side == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom, style.calc_parts.inset.bottom);
         else inset(style.left, style.inset_percent.left, style.has_left, style.calc_parts.inset.left);
     } else if (prop == "z-index") {
         try {
@@ -5137,6 +5201,19 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial") style.direction = Direction::Ltr;
         else if (val_lower != "inherit" && val_lower != "unset") {
             parse_direction(val_lower, style.direction);
+        }
+    } else if (prop == "writing-mode") {
+        // Inherited, so `inherit`/`unset` keep the value copied from the
+        // parent; `initial` is `horizontal-tb` (CSS Writing Modes 3 §3.1).
+        // Stored lowercased: layout lays every mode as horizontal, but the
+        // side a logical inset names is read off this as the cascade applies
+        // it (finding 917), so the declaration has to reach the style.
+        if (val_lower == "initial") style.writing_mode = "horizontal-tb";
+        else if (val_lower != "inherit" && val_lower != "unset") {
+            static const std::unordered_set<std::string> kWritingModes = {
+                "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl",
+                "sideways-lr", "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"};
+            if (kWritingModes.count(val_lower)) style.writing_mode = val_lower;
         }
     } else if (prop == "unicode-bidi") {
         // Not inherited: `initial`/`unset`/`normal` all land on Normal, and
@@ -6433,6 +6510,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.text_underline_offset_kind = parent_style->text_underline_offset_kind;
         style.text_underline_offset = parent_style->text_underline_offset;
         style.direction = parent_style->direction;
+        style.writing_mode = parent_style->writing_mode;
         style.white_space = parent_style->white_space;
         style.visibility = parent_style->visibility;
         if (!parent_style->custom_properties.empty()) style.custom_properties = parent_style->custom_properties;
@@ -6781,6 +6859,47 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             }
         }
     };
+    // `writing-mode` and `direction` are settled before the block is applied:
+    // a logical inset is mapped to its physical side as the cascade applies
+    // it, and the side it names is the mode and direction the element ends
+    // up with, wherever in the block they were written (CSS Logical 1 §4;
+    // finding 917). The loop below applies both again in order, so the
+    // cascade's own answer is unchanged either way.
+    auto settle_axis = [&](const char* target) {
+        const bool covers_writing_mode = std::string_view(target) == "writing-mode";
+        for (const auto* declaration : cascade_order) {
+            const std::string& p = declaration->property;
+            // `all` covers `writing-mode` and not `direction` (CSS Cascade 5
+            // §2 excludes direction, unicode-bidi and custom properties).
+            const bool is_all = covers_writing_mode && p == "all";
+            if (p != target && !is_all) continue;
+            std::string value = declaration->value;
+            if (value.find("var(") != std::string::npos) {
+                value = resolve_var_functions(value, style.custom_properties);
+            }
+            if (is_revert(keyword_of(value))) {
+                apply_reverted(target);
+                continue;
+            }
+            if (is_all) {
+                std::string keyword;
+                for (char ch : value) {
+                    if (!std::isspace(static_cast<unsigned char>(ch))) {
+                        keyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+                    }
+                }
+                if (keyword != "initial" && keyword != "unset" && keyword != "inherit" &&
+                    keyword != "revert" && keyword != "revert-layer") {
+                    continue;
+                }
+                apply_longhand(style, target, keyword);
+                continue;
+            }
+            apply_declaration(style, p, value);
+        }
+    };
+    settle_axis("writing-mode");
+    settle_axis("direction");
     for (const auto* declaration : cascade_order) {
         const std::string& prop = declaration->property;
         if (prop.rfind("--", 0) == 0 || prop == "color" || prop == "color-scheme") continue;

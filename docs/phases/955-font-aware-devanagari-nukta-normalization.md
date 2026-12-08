@@ -1,7 +1,7 @@
 # Phase 955: font-aware Devanagari nukta normalization
 
-**In progress; PR955 remains draft/WIP.** No landing claim until the
-published canonical own sanitizer, broad gates and isolated costs finish.
+**In progress; PR955 remains draft/WIP.** Published sanitizer, broad
+conformance, earlier CLI controls and fuzz pass; isolated costs are pending.
 
 ## What was wrong
 
@@ -87,7 +87,7 @@ recorded927 no-boundary/paragraph/digit-context gaps. The earlier348-question dr
 unmapped CGJ in Dev2 source runs: candidate10 wrong,60 mended, **two LOST**.
 Neither the rejected draft nor a same-tree comparison is the final trial.
 
-## Remaining completion checks
+## Published sanitizer and broad regression checks
 
 The earlier published216-case canonical own sanitizer passed9346 checks.
 After distinct-mark/spatial-ink strengthening, the full plain build passes
@@ -98,10 +98,44 @@ non-Indic rows are unchanged. Distinct glyphs/GPOS anchors prevent cmap
 aliases or overlapping ink from hiding an ordering error; long32/33-mark
 rows visibly distinguish the sort bound.
 
-The final218-case published canonical own sanitizer, other broad
-regressions, earlier font CLI controls, strict unchanged-page pixels,
-exclusive fuzz, deterministic regeneration and isolated main/copy/candidate
-costs are pending. Cost harness: `955-measure-nukta-cost.py --before
+The final218-case canonical own sanitizer on published fixture head
+`f6917ed` passes **9472 ASan/UBSan checks**, no report. Production source is
+`e4031b3`, unchanged since. Main refresh `e1001e1` incorporates
+`161a6a2`; its five intervening commits change no executable source,
+header or test, so the pristine5ada25f binaries are the same executable
+baseline for this refreshed main.
+
+Broad conformance passes: HTML1973/1973; JS1154/1158; DOM678/678;
+URL1188/1188; XML1718/1718 plus261 canonical forms over2585 documents;
+WPT9570/9824 with254 listed and zero unlisted failures. parse5:6000
+generated pages, zero corrected differences. XML:4000 differential
+documents,3958 agree with both references, zero DIFFER;3000 unchanged
+round trips. Render77/78 plus one recorded failure; body-origin41/41;
+Canvas PNG45016/45016. Strict same-main RGBA: **119 pages, zero differences,
+zero tolerance**. All six fonts and the full manifest regenerate
+byte-identically. No floor or corpus expectation reduction.
+
+All **27 earlier font CLI checks** pass after rebuilding20 configured
+hosts: 652 WOFF parity; 656 8/8; 661 12/12; 669 3/3; 684 11/11;
+686 14/14; 693 14/14; 707 14/14; 718 15/15; 721 20/20; 734 26/26;
+742 26/26; 753 83/83; 768 194/194; 777 153/153; 788 672/672;
+796 732/732; 807 255/255; 821 122/122; 825 292/292; 833 303/303;
+854 134/134; 863 96/96; 871 162/162; 890 360/360; 912 213/213;
+927 211/211. Run each numbered `tests/font/*-build-cli-fixture.py`
+where present, then its `*-check-*-render.py` (669 uses
+`669-check-failed-font-loading.py`).
+
+Exclusive `PYTHONPATH=build/955-python-deps make -j1 fuzz` passes:400 parser
+mutations;400 pipeline runs;600 XML mutations over3074 documents;2400
+media inputs;5009 colors; Brotli53 valid/49 cap/6 invalid/2000 mutations;
+network57 curated plus150 mutations, all4 planted faults caught. Zero
+findings. Commands for the other gates: `make -j2 test`; sequential
+`make conformance js-conformance dom-conformance url-conformance
+xml-conformance wpt diff-trees diff-xml render-conformance`;
+`make diff-render BEFORE=build/litebird-before-955 AFTER=build/litebird`,
+repeated with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
+
+Isolated main/copy/candidate costs are pending. Cost harness: `955-measure-nukta-cost.py --before
 build/955-cli-before --after build/955-cli --reps 31`.
 No optimization or general Indic/browser parity claim.
 An additional Chromium check confirms all nine used embedded faces are

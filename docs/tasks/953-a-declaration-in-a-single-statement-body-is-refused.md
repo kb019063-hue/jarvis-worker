@@ -43,11 +43,17 @@ enforce strict-mode and untagged-template rejections (+65 test262 passes, 0
 lost: 45 numeric/separator, 16 strict string/prologue, 4 template octal
 escapes).
 
+**Done in Phase 968** ([phase](docs/phases/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md),
+[finding](docs/findings/968-every-function-counted-as-plain.md)): one
+predicate in `is_block_function` — the Annex B.3.2 sloppy exemption holds
+only when every same-named function is plain — and the switch flips with
+the block through the shared checker (+30 test262 passes, 0 lost: the 15
+`block-scope/syntax/redeclaration` and 15
+`switch/syntax/redeclaration` cases).
+
 **Still open:** the rest of the negative-parse family, each its own mechanism:
-sloppy redeclaration of an async or generator function (30: block and switch
-`redeclaration` tests — Phase 747's checker exempts function pairs whatever
-their kind); three for-head rules (`for (let x;;) { var x; }` head/body
-clash, `for (async of …)` lookahead); remaining expression crumbs (arrow ASI,
+three for-head rules (`for (let x;;) { var x; }` head/body clash, `for (async
+of …)` lookahead); remaining expression crumbs (arrow ASI,
 `?.` before a template, and tagged-template invalid `\x`/`\u` escapes);
 `let` used as an identifier in a block (`{ let = 1; }` throws here, runs in
 Node — the same dispatch one level up); and the runtime `let undefined`

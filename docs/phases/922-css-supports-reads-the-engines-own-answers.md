@@ -126,11 +126,12 @@ on declarations it had never been asked about:
 
 ## 4. Verification
 
-- `make -j2 all`: exit 0. `make -j2 test`: **889/889 suites** pass (888 on `main`
-  after the merge below: this phase adds the 889th), 114 cross-origin checks, 0
+- `make -j2 all`: exit 0. `make -j2 test`: **895/895 suites** pass (894 on `main`
+  after the merge below: this phase adds the 895th), 114 cross-origin checks, 0
   failures.
-- `main` moved eleven pull requests ahead while this was open; it was merged
-  (commit `3d20e9a1`) and every line below was re-run on the merged tree.
+- `main` moved ahead twice while this was open — eleven pull requests, then
+  thirty-five more — and was merged at `3d20e9a1` and `0082292b`; every line
+  below was re-run on the last merge.
 - `make -j2 asan-suite SUITE=tests/suites/922-css-supports-reads-the-engines-own-answers.cpp`:
   PASSED.
 - **The suite fails on each reverted hunk, in its own build** — three hunks,

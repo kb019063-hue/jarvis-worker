@@ -122,6 +122,26 @@ int main(int argc, char** argv) {
         commands.add(PushClipCommand{Rect(10, 20, 20, 20)});
         commands.add(DrawRectCommand{Rect(0, 0, 50, 80), Color::red()});
         commands.add(PopClipCommand{});
+    } else if (test == "rounded_clip_corners") {
+        // An `overflow: hidden` box with a corner radius, on the scale a
+        // terminal needs to show one: a 200x200 box with an 80px radius.
+        // A cell is painted when any of its pixels survives the clip (the
+        // bitmap renderer keeps a pixel or not, and a cell cannot show a
+        // fraction), so the three cells nearest the corner -- the corner
+        // cell, the two beside it -- keep no pixel at all and stay blank.
+        // Against the renderer before Phase 903, which clipped the bounding
+        // rectangle, the whole corner was painted (finding 903).
+        commands.add(PushClipCommand{Rect(0, 0, 200, 200), 80.0f});
+        commands.add(DrawRectCommand{Rect(0, 0, 50, 80), Color::red()});
+        commands.add(PopClipCommand{});
+    } else if (test == "rounded_clip_straight_edges") {
+        // The same box with no radius: every cell it covers is painted,
+        // corners included. That is the answer every case clipped to a
+        // rectangle had before Phase 903 -- the control that says the curve
+        // is the difference, and not the clipping itself.
+        commands.add(PushClipCommand{Rect(0, 0, 200, 200), 0.0f});
+        commands.add(DrawRectCommand{Rect(0, 0, 50, 80), Color::red()});
+        commands.add(PopClipCommand{});
     } else if (test == "image_scroll_control") {
         terminal.set_scroll(10, 0);
         auto image = std::make_shared<ImageData>();

@@ -259,6 +259,20 @@ bidi or matching change is intended. See
 [phase](../phases/890-hebrew-script-identity.md) and
 [finding](../findings/890-hebrew-block-holes-selected-hebrew-features.md).
 
+**Phase 912 (finding 912)** adds Arabic Extended-C script
+identity for **21** Unicode 17 assigned characters; **43** unassigned holes
+stay contextual. Independent Node/fontTools inventories and **213** HarfBuzz
+contracts include visual RTL native shaping and separate Unicode 17 Python
+UAX9 / class-equivalent Rust paragraph-order witnesses for CLI ink. CLI
+**180/213 → 213/213**, native **7752 checks** pass on `5c838436d` with fixture
+head `b089c33b3`. Eight ordinary/Inherited/digit controls and all hole guards
+are preserved. Canonical own sanitizer, 871-suite gates, 23 earlier CLI checks, strict
+119-page pixels and isolated fuzz pass; two isolated cost runs are recorded
+in the phase, including the slower Greek control. This is not exact Arabic identity or
+general joining/bidi/matching. See
+[phase](../phases/912-arabic-extended-c-itemization.md) and
+[finding](../findings/912-arabic-extended-c-lost-its-script.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

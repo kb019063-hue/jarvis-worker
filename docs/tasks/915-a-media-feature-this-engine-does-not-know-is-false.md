@@ -1,5 +1,13 @@
 # A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition
 
+**No longer so: Phase 870 is reverted.** On 8 December 2026 the person had
+#870 reverted (#923), and with it a media feature this engine does not know
+matches again, as before 7 December. What this file measured is why: of 96
+queries of the kind a page writes, Phase 870 mended 27 and lost the 28 in
+the table below. The table is now in the file of the row it belongs to,
+`docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md`, as what a mend
+of that row must keep. What follows is the row as it was written.
+
 Since Phase 870 a media feature the evaluator does not know makes the query
 false, as Media Queries 4 says of an unknown feature; before it, anything
 unknown matched. The rule is right, and the evaluator knows few features:

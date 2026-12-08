@@ -4,7 +4,10 @@
 [finding](docs/findings/806-what-three-implementations-answer.md)): Phase 806 built a
 computed-style differential — one page of declarations read back by this engine, by jsdom 31.0.0's
 cssstyle and by Chromium 158.0.0, graded only where the two references agree — and this is one of the
-eight causes behind the 193 answers both references refuse. Nothing is fixed yet.
+eight causes behind the 193 answers both references refuse. Fixed in Phase 910
+(`docs/phases/910-a-shorthand-read-back-answers-for-its-longhands.md`, finding 910):
+the three shorthands now answer for their longhands, from the expansion the `style`
+object already had.
 
 A shorthand sets every longhand it covers, and `getComputedStyle` has to be able to read
 those longhands back. This engine expands `place-items` (CSS Box Alignment 3 §6) and
@@ -16,10 +19,9 @@ as nothing at all), `place-items: center` leaves `align-items` and `justify-item
 `background: #123456` leaves `background-repeat` empty where both references read `repeat`. 33
 answers of Phase 806's differential, both references agreeing on every one.
 
-**Still open:** The decomposition in the read-back path: either `resolved()` consults the resolver's
-expansion, or the shorthand's longhands are computed at declaration time and stored as such. The
-second is what the references do and what makes `el.style` and the computed style agree; the first
-is smaller.
+**Still open:** a `var()` in any of the three (row 35, which is about substitution), and
+the `background` read after a later `background-color`, which shows the colour alone
+(its own row, `docs/tasks/910-…`). The other longhands of the three are answered.
 
 ## Files
 

@@ -2060,7 +2060,31 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     }
 
     const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
+    // `globalAlpha` and coverage are **not** folded into the colour's alpha byte
+    // here. A browser keeps them apart: the colour's own alpha is the one that
+    // becomes a byte (it is part of the colour, and a premultiplied store can
+    // only hold it at 8 bits), while `globalAlpha` and the coverage multiply
+    // the already-premultiplied source and stay exact in between. Rounding the
+    // product into the byte first is a visible loss: `rgb(200,100,50)` at
+    // `globalAlpha = 0.75` is 191 as a byte, and `50 * 191 / 255` is 37, where
+    // `50 * 0.75` is 37.5 and reads back 43 rather than 42 -- measured on a
+    // fresh canvas, which is how this was found. Both values are kept: `c.a`
+    // stays the colour's byte, `alpha_scale` is the exact factor the
+    // source-over branch below applies to the premultiplied source.
     const float alpha_scale = ga * (static_cast<float>(eff_cov) / 255.0f);
+
+    // The byte alpha the straight-alpha branches below composite at: the
+    // colour's own alpha laid under `globalAlpha` and the coverage. It is what a
+    // pixel would carry if nothing were blended under it. The source-over
+    // branch does not use it -- it keeps the two apart, for the reason spelled
+    // out there.
+    //
+    // A replay (`replay_captured`) writes with full coverage and an alpha that
+    // already holds `globalAlpha`, the shape's coverage and the clip, so the two
+    // are the same number there and the split below is a no-op for it.
+    const Color colour_as_drawn = c;
+    const uint8_t shape_coverage = coverage;
+    const uint8_t clip_coverage_byte = eff_cov;
     c.a = static_cast<uint8_t>(std::clamp(std::lround(static_cast<float>(c.a) * alpha_scale), 0l, 255l));
 
     Color dst = Color::from_argb(m_image->pixels[idx]);
@@ -2131,7 +2155,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     }
 
     // Default "source-over"
-    if (c.a == 255) {
+    if (colour_as_drawn.a == 255 && shape_coverage == 255 && ga >= 1.0f) {
         m_image->pixels[idx] = stored_pixel(c).to_argb();
     } else if (c.a > 0) {
         // Source-over in **premultiplied** space, which is what a canvas is.
@@ -2146,27 +2170,87 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         // the case that drifted: premultiplied 51 at alpha 26 is 5, and 5 is
         // most of the information a straight-alpha formula would have kept.
         //
-        // Measured, on a fresh canvas per case so each answer is the clean
-        // first draw: 48 two-layer composites and 22 store probes, **all 70
-        // exact** against Chromium. The straight-alpha path this replaces was
-        // up to 6 channels out on the low-alpha cases.
-        const int sa = static_cast<int>(c.a);
-        const int da = static_cast<int>(dst.a);
+        // Three things are kept apart here because a browser keeps them apart:
+        //
+        //  1. The colour's own alpha is the one that becomes a byte -- it is
+        //     part of the colour, and a premultiplied store holds it at 8 bits.
+        //  2. `globalAlpha` scales the premultiplied source and is **not**
+        //     rounded into that byte first. Rounding it first is a visible
+        //     loss: `rgb(200,100,50)` at `globalAlpha = 0.75` is 191 as a byte
+        //     and `50 * 191 / 255` is 37, where `50 * 0.75` is 37.5, which
+        //     reads back 43 instead of 42. Measured on a fresh canvas.
+        //  3. A pixel's coverage is a **lerp between the destination and the
+        //     whole blend**, not a scale on the source alpha. The two differ by
+        //     a rounding, and a diagonal edge is where it shows: a half-covered
+        //     `rgba(17,34,51,0.75)` over `rgba(200,100,50,0.5)` reads
+        //     `100,64,51,176` from Chromium, where folding the coverage into
+        //     the source gives `99`. Measured on six covered shapes, 6 of 6.
+        //
+        // The destination is taken back from its premultiplied store rather
+        // than from its straight bytes: the store is what the last composite
+        // wrote, and the round trip `p -> read -> p` is exact for every
+        // `(p, a)`, so this recovers the very 8 bits the pixel holds.
+        //
+        // Measured, fresh canvas per case: the 48 two-layer composites and 22
+        // store probes of Phase 975 stay exact, and this shape answers **94 of
+        // 96** `globalAlpha` composites where the byte-alpha one answered 66 --
+        // the two it misses are the read-back's own ties, not the composite.
         const auto premultiplied = [](int channel, int alpha) {
             return (channel * alpha + 127) / 255;
         };
         const auto unpremultiplied = [](int channel, int alpha) {
             return alpha == 0 ? 0 : (channel * 255 + alpha / 2) / alpha;
         };
-        const int out_a = sa + (da * (255 - sa) + 127) / 255;
+        const int da = static_cast<int>(dst.a);
+        const int destination_premultiplied[3] = {
+            premultiplied(dst.r, da), premultiplied(dst.g, da), premultiplied(dst.b, da)};
+
+        // The blend, at the source alpha the colour, `globalAlpha` and the
+        // **clip** make. A clip is applied to the source before it is blended
+        // -- `rgba(0,0,255,0.5)` under a half-covered clip edge is 0.25 opaque,
+        // not a half-covered 0.5 -- so it is in here, and it is also in `c.a`,
+        // which is why it must not be applied a second time below.
+        //
+        // The path coverage is a different thing and is **not** in here: it is
+        // the lerp below, over the whole blend. Folding *it* in as well would
+        // apply it twice, which showed as a half-covered diagonal edge reading
+        // `99` where Chromium reads `100`.
+        // `eff_cov` is the coverage with the clip already folded in, so dividing
+        // it back out leaves the clip's own share; both are nonzero here,
+        // because a pixel no primitive covers returned above.
+        const float clip_coverage =
+            static_cast<float>(clip_coverage_byte) / static_cast<float>(shape_coverage);
+        const float source_alpha = (static_cast<float>(colour_as_drawn.a) / 255.0f) * ga * clip_coverage;
+        const int sa = static_cast<int>(std::clamp(std::lround(source_alpha * 255.0f), 0l, 255l));
+        const uint8_t blend_source[3] = {colour_as_drawn.r, colour_as_drawn.g, colour_as_drawn.b};
+        int blend_premultiplied[3] = {0, 0, 0};
+        for (int c3 = 0; c3 < 3; ++c3) {
+            const int source = static_cast<int>(std::clamp(
+                std::lround(static_cast<float>(blend_source[c3]) * source_alpha), 0l, 255l));
+            const int kept = (destination_premultiplied[c3] * (255 - sa) + 127) / 255;
+            blend_premultiplied[c3] = std::clamp(source + kept, 0, 255);
+        }
+        const int blend_alpha = std::clamp(sa + (da * (255 - sa) + 127) / 255, 0, 255);
+
+        // The coverage, over the whole blend.
+        int out_a = blend_alpha;
+        int out_channel[3] = {blend_premultiplied[0], blend_premultiplied[1], blend_premultiplied[2]};
+        if (shape_coverage != 255) {
+            const float cov = static_cast<float>(shape_coverage) / 255.0f;
+            out_a = static_cast<int>(std::clamp(
+                std::lround(static_cast<float>(blend_alpha) * cov + static_cast<float>(da) * (1.0f - cov)), 0l, 255l));
+            for (int c3 = 0; c3 < 3; ++c3) {
+                out_channel[c3] = static_cast<int>(std::clamp(
+                    std::lround(static_cast<float>(blend_premultiplied[c3]) * cov +
+                                static_cast<float>(destination_premultiplied[c3]) * (1.0f - cov)),
+                    0l, 255l));
+            }
+        }
         if (out_a > 0) {
-            const int r = premultiplied(c.r, sa) + (premultiplied(dst.r, da) * (255 - sa) + 127) / 255;
-            const int g = premultiplied(c.g, sa) + (premultiplied(dst.g, da) * (255 - sa) + 127) / 255;
-            const int b = premultiplied(c.b, sa) + (premultiplied(dst.b, da) * (255 - sa) + 127) / 255;
             m_image->pixels[idx] = Color(
-                static_cast<uint8_t>(std::clamp(unpremultiplied(r, out_a), 0, 255)),
-                static_cast<uint8_t>(std::clamp(unpremultiplied(g, out_a), 0, 255)),
-                static_cast<uint8_t>(std::clamp(unpremultiplied(b, out_a), 0, 255)),
+                static_cast<uint8_t>(std::clamp(unpremultiplied(out_channel[0], out_a), 0, 255)),
+                static_cast<uint8_t>(std::clamp(unpremultiplied(out_channel[1], out_a), 0, 255)),
+                static_cast<uint8_t>(std::clamp(unpremultiplied(out_channel[2], out_a), 0, 255)),
                 static_cast<uint8_t>(std::clamp(out_a, 0, 255))).to_argb();
         }
     }

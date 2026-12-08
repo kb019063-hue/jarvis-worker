@@ -84,4 +84,78 @@ TEST(two_translucent_layers_composite_in_premultiplied_space) {
     // in the composite and not a tint over the whole canvas.
     js.eval("draw(9, 'rgba(17,34,51,1)', 'rgba(200,100,50,1)')");
     assert(js.eval("px(9)").to_string() == "200,100,50,255");
+
+    // `globalAlpha` is **not** folded into the colour's alpha byte before the
+    // source is premultiplied. `rgb(200,100,50)` at `globalAlpha = 0.75` is 191
+    // as a byte, and `50 * 191 / 255` is 37, where `50 * 0.75` is 37.5 and
+    // reads back one higher. This is the case the landing session lost.
+    js.eval(R"JS(
+        function ga(i, bottom, alpha, top) {
+            var c = document.createElement('canvas');
+            c.width = 8;
+            c.height = 8;
+            document.body.appendChild(c);
+            var x = c.getContext('2d');
+            x.fillStyle = bottom;
+            x.fillRect(0, 0, 8, 8);
+            x.globalAlpha = alpha;
+            x.fillStyle = top;
+            x.fillRect(0, 0, 8, 8);
+            ctxs[i] = x;
+        }
+    )JS");
+    js.eval("ga(10, 'rgba(255,0,0,0.5)', 0.75, 'rgb(200,100,50)')");
+    assert(js.eval("px(10)").to_string() == "208,86,43,223");
+    js.eval("ga(11, 'rgba(255,0,0,0.5)', 0.99, 'rgb(200,100,50)')");
+    assert(js.eval("px(11)").to_string() == "201,99,50,254");
+    js.eval("ga(12, 'rgba(255,0,0,0.5)', 0.75, 'rgb(1,2,3)')");
+    assert(js.eval("px(12)").to_string() == "38,2,2,223");
+    // Both at once: `globalAlpha` and an alpha on the colour itself.
+    js.eval("ga(13, 'rgba(200,100,50,0.5)', 0.5, 'rgba(17,34,51,0.75)')");
+    assert(js.eval("px(13)").to_string() == "99,64,51,176");
+
+    // A pixel's coverage is a **lerp between the destination and the whole
+    // blend**, not a scale on the source alpha. A diagonal edge is where the
+    // two differ: this pixel is half covered, and the two models are one apart.
+    js.eval(R"JS(
+        function covered(i, bottom, top) {
+            var c = document.createElement('canvas');
+            c.width = 8;
+            c.height = 8;
+            document.body.appendChild(c);
+            var x = c.getContext('2d');
+            if (bottom) {
+                x.fillStyle = bottom;
+                x.fillRect(0, 0, 8, 8);
+            }
+            x.beginPath();
+            x.moveTo(0, 0);
+            x.lineTo(8, 0);
+            x.lineTo(8, 8);
+            x.closePath();
+            x.fillStyle = top;
+            x.fill();
+            ctxs[i] = x;
+        }
+    )JS");
+    js.eval("covered(14, 'rgba(200,100,50,0.5)', 'rgba(17,34,51,0.75)')");
+    assert(js.eval("px(14)").to_string() == "100,64,51,176");
+    js.eval("covered(15, null, 'rgba(200,100,50,0.5)')");
+    assert(js.eval("px(15)").to_string() == "199,100,52,64");
+
+    // A clip is **not** a lerp: it scales the source alpha before the blend,
+    // which is why a half-covered clip edge reads a half-alpha pixel.
+    js.eval(R"JS(
+        var c16 = document.createElement('canvas');
+        c16.width = 40;
+        c16.height = 40;
+        document.body.appendChild(c16);
+        var x16 = c16.getContext('2d');
+        x16.beginPath();
+        x16.rect(3.5, 0, 10, 10);
+        x16.clip();
+        x16.fillStyle = 'blue';
+        x16.fillRect(0, 0, 10, 10);
+    )JS");
+    assert(js.eval("([x16.getImageData(3,3,1,1).data[3], x16.getImageData(3,3,1,1).data[2]].join(','))").to_string() == "128,255");
 }

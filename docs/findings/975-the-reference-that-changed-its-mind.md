@@ -57,6 +57,40 @@ space is correct on its own terms, agrees with the browser wherever the browser
 is stable, and gives the same answer on a canvas drawn once or a thousand times.
 A deterministic engine should prefer the second.
 
+## The second lesson: the reference was stable, and there were still three numbers
+
+The landing session lost one line of this phase — an opaque colour with
+`globalAlpha` over a translucent one read one channel low — and it was lost
+neither to a browser quirk nor to the redraw instability. It was lost to a
+**model that had collapsed three numbers into one**.
+
+A browser's source alpha is not one number. It is at least three:
+
+* the colour's own alpha, which becomes a byte because it is part of the colour;
+* `globalAlpha`, which stays exact and scales the already-premultiplied source;
+* the pixel's coverage, which is not a scale on the source at all but a lerp
+  between the destination and the whole blend.
+
+Folding all three into one rounded byte is exact often enough to look right:
+it passed 132 of 284 two-layer pairs before this phase and 66 of 96
+`globalAlpha` composites after the first round. The loss is one channel on a
+half-step, and the way to see it is to vary one of the three while holding the
+other two still — `globalAlpha = 0.75` is the case where `50 × 0.75 = 37.5` and
+`50 × 191/255 = 37.45` fall on opposite sides of a rounding.
+
+So the finding has a second half, and it is the more useful half: **when a rule
+is measured, measure it one number at a time.** The first round compared colours
+and alphas and never varied `globalAlpha` against them, which is why a model
+that treated the three as one could pass 70 of 70 and still be wrong. The same
+shape of mistake as the redraw — fitting several things at once against a
+reference that was only being asked one kind of question.
+
+The clip took a fourth idea and not a fifth: a clip is applied to the source
+before it is blended, so it is folded into the source alpha, and it is *not* a
+lerp. Suite 620 pins that from its own side, and it aborted when the coverage
+lerp was first applied to it — the engine's own tests caught a wrong
+generalisation before the reference had to.
+
 ## Still open, named rather than implied
 
 * Chromium's redraw instability is not modelled, deliberately. Any future

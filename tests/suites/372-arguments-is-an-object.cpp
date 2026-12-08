@@ -65,10 +65,20 @@ TEST(arguments_is_an_object) {
             ok('callee enumerable', d.enumerable, false);
             ok('callee writable', d.writable, true);
             ok('callee configurable', d.configurable, true);
-            // Strict code has no `callee` at all, not a `callee` that is
-            // undefined: nothing owns the name.
+            // Strict code has an own `callee` that throws: the realm's
+            // %ThrowTypeError% as getter and setter of a non-enumerable,
+            // non-configurable accessor (Phase 938; test262
+            // `built-ins/ThrowTypeError` and `10.6-13-c-*-s`).
             function s() { 'use strict'; return Object.prototype.hasOwnProperty.call(arguments, 'callee'); }
-            ok('strict has no callee', s(), false);
+            ok('strict has own callee', s(), true);
+            function sd() { 'use strict'; return Object.getOwnPropertyDescriptor(arguments, 'callee'); }
+            var dd = sd();
+            ok('strict callee enumerable', dd.enumerable, false);
+            ok('strict callee configurable', dd.configurable, false);
+            ok('strict callee has getter', typeof dd.get, 'function');
+            ok('strict callee getter is setter', dd.get === dd.set, true);
+            function st() { 'use strict'; try { arguments.callee; return 'no-throw'; } catch (e) { return e.constructor.name; } }
+            ok('strict callee access throws', st(), 'TypeError');
             // An arrow's arguments is its parent's, so there is nothing of its
             // own to hold a callee.
             function outer() { var f = () => typeof arguments.callee; return f(); }

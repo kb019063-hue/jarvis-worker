@@ -1833,12 +1833,16 @@ void setup_window(Iface& I) {
         // CSSOM's second argument is the pseudo-element, and it is a string
         // or nothing: null, undefined, the empty string and anything that is
         // not a string ask for the element's own style, which is what
-        // Chromium 158 answers for each of them. `::backdrop` is
-        // ASCII case-insensitive, as a pseudo-element's name is.
+        // Chromium 158 answers for each of them. A pseudo-element's name is
+        // ASCII case-insensitive, and `::before` and `::after` keep their
+        // legacy single-colon spellings (Selectors 4 §3.2.2), as this
+        // engine's own selector parser does.
         std::string pseudo_element;
         if (args.size() > 1 && !args[1].is_nullish() && args[1].type == JsType::String) {
             const std::string text = ascii_lower(to_str(args[1]));
             if (text == "::backdrop") pseudo_element = "backdrop";
+            else if (text == "::before" || text == ":before") pseudo_element = "before";
+            else if (text == "::after" || text == ":after") pseudo_element = "after";
         }
         return computed_style(r, static_cast<Element&>(*node), pseudo_element);
     });

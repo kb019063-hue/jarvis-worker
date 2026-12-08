@@ -96,7 +96,8 @@ struct Compound {
     std::vector<AttributePart> attributes;
     std::vector<PseudoPart> pseudos;
     /// The pseudo-element this compound ends in, when it names one that has a
-    /// cascade of its own: `::backdrop` (CSS Positioned Layout 4 §7.2). A
+    /// cascade of its own: `::before` and `::after` (CSS Generated Content 3
+    /// §2.1) and `::backdrop` (CSS Positioned Layout 4 §7.2). A
     /// pseudo-element is the subject of its selector, so a compound that
     /// names one matches no element; `pseudo_element_index` is the entry of
     /// `pseudos` that stands for it, which the pseudo-element cascade leaves
@@ -142,7 +143,8 @@ public:
 
     /// For the cascade of a pseudo-element: the specificity of the most
     /// specific selector of the list whose *subject* compound names
-    /// `pseudo_element` (ASCII lower-case, no colons: "backdrop") and whose
+    /// `pseudo_element` (ASCII lower-case, no colons: "before", "after" or
+    /// "backdrop") and whose
     /// every other part `element` matches, or -1 when there is none. The
     /// pseudo-element itself is left out of the match, so the originating
     /// element is matched by everything else the selector says.

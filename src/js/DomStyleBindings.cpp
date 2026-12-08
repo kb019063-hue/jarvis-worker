@@ -2052,11 +2052,18 @@ public:
     /// property, and `inherit` itself, take the initial value, because there
     /// is no parent to ask.
     bool orphan{false};
+    /// The block of a generated pseudo-element -- `::before` or `::after`
+    /// (CSS Generated Content 3 §2.1): its originating element is its parent,
+    /// so an inherited property and `inherit` take that element's own computed
+    /// value, and every other property starts at the initial value.
+    bool generated{false};
 
     void clear() {
         entries.clear();
         user_agent.clear();
         next_cascade_order = 0;
+        orphan = false;
+        generated = false;
     }
 
     const Entry* find(const std::string& name) const {
@@ -4818,10 +4825,11 @@ private:
 // the `!important` ones of the same three; within the rules by specificity,
 // then by position.
 /// `pseudo_element` is the pseudo-element the block is for, when it is not
-/// the element's own: "backdrop" today. Then the block has no element to take
-/// defaults, presentational hints or an inline style from, no parent to
-/// inherit from, and the UA sheet's rules for that pseudo-element apply only
-/// while the element is in the top layer.
+/// the element's own: "before", "after" or "backdrop". Then the block has no
+/// element to take defaults, presentational hints or an inline style from. A
+/// generated box inherits from its originating element, which is the element
+/// itself; `::backdrop` has no parent to inherit from, and the UA sheet's
+/// rules for it apply only while the element is in the top layer.
 void compute_block(Realm& realm, const Element& element, Block& block, const Node* root = nullptr,
                    std::string_view pseudo_element = {}) {
     ReadScope scope;
@@ -4836,7 +4844,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
     block.clear();
-    block.orphan = !pseudo_element.empty();
+    block.generated = pseudo_element == "before" || pseudo_element == "after";
+    // A generated box has its originating element to inherit from; every
+    // other pseudo-element the reader computes (`::backdrop`) has nothing.
+    block.orphan = !pseudo_element.empty() && !block.generated;
     float viewport_width = 1024.0f;
     float viewport_height = 768.0f;
     if (auto document = element.owner_document()) {
@@ -5345,15 +5356,16 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
     std::shared_ptr<Node> keep;
     std::shared_ptr<Node> next;
     const Node* top = tree_root_of(element);
-    for (const Element* at = &element; at; at = parent_element_of(*at, next), keep = next) {
-        compute_block(realm, *at, scratch, top);
+    // What one block says about `font-size`, as the next link of the chain:
+    // true when the chain ends there.
+    const auto link = [&](const Block& source, const Element& at) -> bool {
         // `all` covers `font-size`, and an `all` written after a `font-size`
         // wins over it. The block keeps both entries, the earlier one first,
         // so `find` alone would answer the declaration the `all` replaced --
         // the read-back said 10px where the box drew at 16 (finding 817).
-        const Entry* entry = scratch.find("font-size");
+        const Entry* entry = source.find("font-size");
         const Entry* covering_all = nullptr;
-        for (const auto& kept : scratch.entries) {
+        for (const auto& kept : source.entries) {
             if (kept.name != "all") continue;
             if (!covering_all || kept.cascade_order > covering_all->cascade_order) covering_all = &kept;
         }
@@ -5368,24 +5380,24 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             // revert to" here and meant it, which is the defect).
             if (all_keyword == "initial") {
                 size = 16;
-                break;
+                return true;
             }
             if (all_keyword == "revert" || all_keyword == "revert-layer") {
                 // The reader's own sheet first: `h1 { font-size: 2em }` is
                 // 32px there, against this element's parent.
-                const auto in_sheet = scratch.user_agent.find("font-size");
-                if (in_sheet != scratch.user_agent.end()) {
+                const auto in_sheet = source.user_agent.find("font-size");
+                if (in_sheet != source.user_agent.end()) {
                     lower = ascii_lower(in_sheet->second);
-                    if (absolute_font_size(lower, size)) break;
+                    if (absolute_font_size(lower, size)) return true;
                     chain.push_back(lower);
-                    break;
+                    return true;
                 }
-                const std::string from_sheet = user_agent_value(*at, "font-size");
+                const std::string from_sheet = user_agent_value(at, "font-size");
                 if (!from_sheet.empty()) {
                     lower = ascii_lower(from_sheet);
-                    if (absolute_font_size(lower, size)) break;
+                    if (absolute_font_size(lower, size)) return true;
                     chain.push_back(lower);
-                    break;
+                    return true;
                 }
                 // The sheet says nothing: §7.3.1 makes the keyword `unset`,
                 // and `font-size` inherits, so the walk goes on to the parent
@@ -5397,8 +5409,19 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
         } else {
             lower = entry ? ascii_lower(entry->value) : std::string();
         }
-        if (absolute_font_size(lower, size)) break;
+        if (absolute_font_size(lower, size)) return true;
         chain.push_back(lower);
+        return false;
+    };
+    bool done = false;
+    if (own && own->generated) {
+        // A generated box's own declaration comes first, against its
+        // originating element's size (CSS Generated Content 3 §2.1).
+        done = link(*own, element);
+    }
+    for (const Element* at = &element; !done && at; at = parent_element_of(*at, next), keep = next) {
+        compute_block(realm, *at, scratch, top);
+        done = link(scratch, *at);
     }
     double root = -1;
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
@@ -5428,26 +5451,27 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     std::shared_ptr<Node> keep;
     std::shared_ptr<Node> next;
     const Node* top = tree_root_of(element);
-    for (const Element* at = &element; at; at = parent_element_of(*at, next), keep = next) {
-        compute_block(realm, *at, scratch, top);
-        const Entry* entry = scratch.find("font-weight");
+    // What one block says about `font-weight`, as the next step of the walk:
+    // true when the walk ends there.
+    const auto step = [&](const Block& source, const Element& at) -> bool {
+        const Entry* entry = source.find("font-weight");
         std::string lower = entry ? ascii_lower(entry->value) : std::string();
         // An `all` written after a `font-weight` wins over it, and `revert`
         // asks the user-agent sheet -- where an `h1` is 700 -- rather than
         // stepping to the parent (finding 893: this path had no `all` in it
         // at all, so the block's `revert` was read as a weight of 400).
         const Entry* covering_all = nullptr;
-        for (const auto& kept : scratch.entries) {
+        for (const auto& kept : source.entries) {
             if (kept.name != "all") continue;
             if (!covering_all || kept.cascade_order > covering_all->cascade_order) covering_all = &kept;
         }
         if (covering_all && (!entry || covering_all->cascade_order > entry->cascade_order)) {
             const std::string keyword = ascii_lower(covering_all->value);
             if (keyword == "revert" || keyword == "revert-layer") {
-                const auto in_sheet = scratch.user_agent.find("font-weight");
-                if (in_sheet != scratch.user_agent.end()) lower = in_sheet->second;
+                const auto in_sheet = source.user_agent.find("font-weight");
+                if (in_sheet != source.user_agent.end()) lower = in_sheet->second;
                 else {
-                    const std::string from_sheet = user_agent_value(*at, "font-weight");
+                    const std::string from_sheet = user_agent_value(at, "font-weight");
                     if (!from_sheet.empty()) lower = from_sheet;
                 }
             } else if (keyword == "initial") {
@@ -5456,11 +5480,22 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
                 lower = std::string();  // the parent's, by the walk
             }
         }
-        if (lower == "bolder") { steps.push_back(1); continue; }
-        if (lower == "lighter") { steps.push_back(-1); continue; }
-        if (lower == "normal" || lower == "initial") break;
-        if (lower == "bold") { weight = 700; break; }
-        if (is_plain_number(lower)) { weight = std::strtod(lower.c_str(), nullptr); break; }
+        if (lower == "bolder") { steps.push_back(1); return false; }
+        if (lower == "lighter") { steps.push_back(-1); return false; }
+        if (lower == "normal" || lower == "initial") return true;
+        if (lower == "bold") { weight = 700; return true; }
+        if (is_plain_number(lower)) { weight = std::strtod(lower.c_str(), nullptr); return true; }
+        return false;
+    };
+    bool done = false;
+    if (own && own->generated) {
+        // A generated box's own declaration comes first; its parent is its
+        // originating element, which the walk below starts at.
+        done = step(*own, element);
+    }
+    for (const Element* at = &element; !done && at; at = parent_element_of(*at, next), keep = next) {
+        compute_block(realm, *at, scratch, top);
+        done = step(scratch, *at);
     }
     for (auto it = steps.rbegin(); it != steps.rend(); ++it) {
         if (*it > 0) weight = weight < 350 ? 400 : weight < 550 ? 700 : std::max(weight, 900.0);
@@ -5826,7 +5861,13 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         CssColor cc;
         if (lower.find("currentcolor") != std::string::npos) {
             std::string cc_str = "rgb(0, 0, 0)";
-            if (name == "color" && !block.orphan) {
+            if (name == "color" && block.generated) {
+                // A generated box's parent is its originating element, which
+                // is asked for its own block.
+                Block own_block;
+                compute_block(realm, from, own_block, tree_root_of(from));
+                cc_str = computed_value(realm, from, own_block, "color", depth + 1);
+            } else if (name == "color" && !block.orphan) {
                 std::shared_ptr<Node> keep;
                 if (const Element* parent_el = parent_element_of(from, keep)) {
                     Block parent_block;
@@ -6141,11 +6182,13 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         kind = 2;
     } else if (kind == 1) {
         // Up the tree to the first ancestor that says something; a loop, for
-        // a tree of any depth.
+        // a tree of any depth. A generated box starts at its originating
+        // element, which is the element itself, asked for its own block.
         kind = 2;
         std::shared_ptr<Node> next;
         const Node* top = tree_root_of(element);
-        for (const Element* at = parent_element_of(element, next); at; at = parent_element_of(*at, next)) {
+        for (const Element* at = block.generated ? &element : parent_element_of(element, next); at;
+             at = parent_element_of(*at, next)) {
             keep = next;
             compute_block(realm, *at, above, top);
             found = declared_in(above, name, value);
@@ -6180,6 +6223,10 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // color; it resolves against the subject's color when read back.
     if (name == "text-decoration-color" && ascii_lower(trim(value)) == "currentcolor")
         return computed_value(realm, element, block, "color", depth + 1);
+    // CSS Generated Content 3 §2.1: `normal` "computes to `none` for ::before
+    // and ::after pseudo-elements". A generated box that no rule names has no
+    // content of its own, and says so.
+    if (name == "content" && block.generated && ascii_lower(trim(value)) == "normal") return "none";
     const std::string computed = resolved(realm, element, *from, *from_block, name, value, depth);
     if (name == "display") return display_serialisation(computed);
     return computed;
@@ -6205,7 +6252,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 // §10.3.1 leaves their width to the content), which is what a browser
 // reports.
 bool used_content_size(const Element& element, const Block& block, bool horizontal, float& out) {
-    if (block.orphan) return false;   // a pseudo-element's size is not the element's box
+    if (block.orphan || block.generated) return false;   // a pseudo-element's size is not the element's box
     if (!element.is_connected()) return false;
     if (element.is_foreign()) return false;                 // no CSS box model in SVG
     // A used size needs a layout, and asking for one is what a browser does
@@ -6260,6 +6307,13 @@ bool decoration_color_is_currentcolor(Realm& realm, const Element& element, cons
             lower == "revert" || lower == "revert-layer") return true;
         if (lower != "inherit") return false;
         if (current->orphan) return true;
+        if (current->generated) {
+            // A generated box's parent is its originating element, which is
+            // asked for its own block.
+            compute_block(realm, *at, above, root);
+            current = &above;
+            continue;
+        }
         std::shared_ptr<Node> next;
         at = parent_element_of(*at, next);
         if (!at) return true;
@@ -6472,7 +6526,8 @@ struct StyleState : JsExotic {
     std::shared_ptr<Element> element;
     bool computed{false};
     /// Computed: the pseudo-element the style is for, when it is not the
-    /// element's own -- "backdrop" for `getComputedStyle(el, "::backdrop")`.
+    /// element's own -- "before", "after" or "backdrop" for
+    /// `getComputedStyle(el, "::before")` and the names beside it.
     std::string pseudo_element;
     /// A style rule's declaration block: the declarations live in the rule,
     /// which `block` is built from and written back to.

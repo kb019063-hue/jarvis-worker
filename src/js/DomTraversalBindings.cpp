@@ -907,8 +907,17 @@ void setup_range(Iface& I) {
 struct SelectionState : JsExotic {
     /// The one range of the selection, or undefined.
     JsValue range;
+    // Selection order is separate from the Range's document order. Keeping
+    // only a direction bit lets the live Range remain the source of its ends.
+    bool backwards{false};
     void trace(Heap& heap) override { heap.mark_value(range); }
     RangeState* state() { return state_of<RangeState>(range); }
+    const Boundary& anchor(const RangeState& range_state) const {
+        return backwards ? range_state.end : range_state.start;
+    }
+    const Boundary& focus(const RangeState& range_state) const {
+        return backwards ? range_state.start : range_state.end;
+    }
 };
 
 SelectionState& this_selection() {
@@ -926,20 +935,29 @@ void setup_selection(Iface& I) {
         return str(!range ? "None" : (range->collapsed() ? "Caret" : "Range"));
     });
     I.getter("anchorNode", [](Realm& r) {
-        RangeState* range = this_selection().state();
-        return range ? wrap(r, range->start.node) : null();
+        SelectionState& selection = this_selection();
+        RangeState* range = selection.state();
+        return range ? boundary_container(r, selection.anchor(*range)) : null();
     });
     I.getter("anchorOffset", [](Realm&) {
-        RangeState* range = this_selection().state();
-        return num(range ? static_cast<double>(range->start.offset) : 0);
+        SelectionState& selection = this_selection();
+        RangeState* range = selection.state();
+        return num(range ? static_cast<double>(selection.anchor(*range).offset) : 0);
     });
     I.getter("focusNode", [](Realm& r) {
-        RangeState* range = this_selection().state();
-        return range ? wrap(r, range->end.node) : null();
+        SelectionState& selection = this_selection();
+        RangeState* range = selection.state();
+        return range ? boundary_container(r, selection.focus(*range)) : null();
     });
     I.getter("focusOffset", [](Realm&) {
-        RangeState* range = this_selection().state();
-        return num(range ? static_cast<double>(range->end.offset) : 0);
+        SelectionState& selection = this_selection();
+        RangeState* range = selection.state();
+        return num(range ? static_cast<double>(selection.focus(*range).offset) : 0);
+    });
+    I.getter("direction", [](Realm&) {
+        SelectionState& selection = this_selection();
+        RangeState* range = selection.state();
+        return str(!range || range->collapsed() ? "none" : (selection.backwards ? "backward" : "forward"));
     });
     I.method("getRangeAt", 1, [](Realm& r, Args args) {
         require_args(args, 1, "Selection.getRangeAt");
@@ -953,7 +971,10 @@ void setup_selection(Iface& I) {
         require_args(args, 1, "Selection.addRange");
         SelectionState& selection = this_selection();
         if (!state_of<RangeState>(args[0])) js_throw_type_error("Failed to execute 'addRange' on 'Selection': parameter 1 is not of type 'Range'.");
-        if (!selection.state()) selection.range = args[0];
+        if (!selection.state()) {
+            selection.range = args[0];
+            selection.backwards = false;
+        }
         return undefined();
     });
     I.method("removeRange", 1, [](Realm& r, Args args) {
@@ -963,10 +984,13 @@ void setup_selection(Iface& I) {
             throw_dom(r, "NotFoundError", "The range is not part of the selection.");
         }
         selection.range = JsValue();
+        selection.backwards = false;
         return undefined();
     });
     I.method("removeAllRanges", 0, [](Realm&, Args) {
-        this_selection().range = JsValue();
+        SelectionState& selection = this_selection();
+        selection.range = JsValue();
+        selection.backwards = false;
         return undefined();
     });
     I.alias("empty", "removeAllRanges");
@@ -974,12 +998,14 @@ void setup_selection(Iface& I) {
         SelectionState& selection = this_selection();
         if (js_arg(args, 0).is_nullish()) {
             selection.range = JsValue();
+            selection.backwards = false;
             return undefined();
         }
         auto node = range_node_argument(args, 0, "Selection.collapse");
         const std::size_t offset = to_ulong(js_arg(args, 1));
         if (offset > node_length(*node)) throw_dom(r, "IndexSizeError", "The offset is larger than the node's length.");
         selection.range = new_range(r, {node, offset}, {node, offset});
+        selection.backwards = false;
         return undefined();
     });
     I.alias("setPosition", "collapse");
@@ -987,12 +1013,14 @@ void setup_selection(Iface& I) {
         RangeState* range = this_selection().state();
         if (!range) throw_dom(r, "InvalidStateError", "There is no selection.");
         range->end = range->start;
+        this_selection().backwards = false;
         return undefined();
     });
     I.method("collapseToEnd", 0, [](Realm& r, Args) {
         RangeState* range = this_selection().state();
         if (!range) throw_dom(r, "InvalidStateError", "There is no selection.");
         range->start = range->end;
+        this_selection().backwards = false;
         return undefined();
     });
     I.method("selectAllChildren", 1, [](Realm& r, Args args) {
@@ -1000,6 +1028,7 @@ void setup_selection(Iface& I) {
         SelectionState& selection = this_selection();
         auto node = range_node_argument(args, 0, "Selection.selectAllChildren");
         selection.range = new_range(r, {node, 0}, {node, node->children().size()});
+        selection.backwards = false;
         return undefined();
     });
     I.method("setBaseAndExtent", 4, [](Realm& r, Args args) {
@@ -1010,8 +1039,53 @@ void setup_selection(Iface& I) {
         if (anchor.offset > node_length(*anchor.node) || focus.offset > node_length(*focus.node)) {
             throw_dom(r, "IndexSizeError", "An offset is larger than its node's length.");
         }
-        if (compare_points(anchor, focus) <= 0) selection.range = new_range(r, anchor, focus);
-        else selection.range = new_range(r, focus, anchor);
+        const bool backwards = compare_points(anchor, focus) > 0;
+        selection.range = backwards ? new_range(r, focus, anchor) : new_range(r, anchor, focus);
+        selection.backwards = backwards;
+        return undefined();
+    });
+    // The half of setBaseAndExtent that moves one end: extend(node, offset)
+    // puts the focus at (node, offset) and leaves the anchor where it is
+    // (Selection API §5.6.6), which is what shift-click and a keyboard
+    // extension do — so it keeps whichever end the direction model calls the
+    // anchor and stores the range in document order with `backwards` set
+    // when the focus landed before it, as setBaseAndExtent does. The offset
+    // is an optional argument: it defaults to 0, so the method's length is
+    // one, as both references report (measured 8 December 2026 — the row's
+    // line for `extend(b)` with no offset was this arity error). The checks
+    // run in the order the references run them: a node whose root is not
+    // the document is ignored before anything else, even on an empty
+    // selection (both references return without effect there); only then
+    // does an empty selection throw InvalidStateError; a doctype cannot be
+    // a boundary point, so it throws InvalidNodeTypeError before the offset
+    // is even looked at; and an offset past the end is IndexSizeError, as
+    // collapse's is.
+    I.method("extend", 1, [](Realm& r, Args args) {
+        require_args(args, 1, "Selection.extend");
+        auto node = range_node_argument(args, 0, "Selection.extend");
+        // Step 1: a node whose root is not the document is ignored. The root
+        // is the one scripts see, walking `script_parent` — a doctype's root
+        // is its document even though it has no parent in the raw tree.
+        std::shared_ptr<Node> root = node;
+        while (auto up = script_parent(*root)) root = std::move(up);
+        if (root != r.document) return undefined();
+        SelectionState& selection = this_selection();
+        RangeState* range = selection.state();
+        if (!range) {
+            throw_dom(r, "InvalidStateError", "This Selection object doesn't have any Ranges.");
+        }
+        if (node->is_document_type()) {
+            throw_dom(r, "InvalidNodeTypeError", "The node provided is a doctype.");
+        }
+        const std::size_t offset = to_ulong(js_arg(args, 1)); // absent: 0
+        if (offset > node_length(*node)) {
+            throw_dom(r, "IndexSizeError", "The offset is larger than the node's length.");
+        }
+        const Boundary focus{node, offset};
+        const Boundary anchor = selection.anchor(*range);
+        const bool backwards = compare_points(anchor, focus) > 0;
+        selection.range = backwards ? new_range(r, focus, anchor) : new_range(r, anchor, focus);
+        selection.backwards = backwards;
         return undefined();
     });
     I.method("containsNode", 1, [](Realm&, Args args) {
@@ -1067,6 +1141,7 @@ bool select_edit_text(Element& host, bool all) {
     if (!node) node = host.shared_from_this();
     size_t end = node_length(*node);
     selection->range = new_range(*r, {node, all ? 0 : end}, {node, end});
+    selection->backwards = false;
     return true;
 }
 
@@ -1114,6 +1189,7 @@ bool edit_selected_text(Element& host, const std::string& inserted, bool backspa
     }
     Boundary caret{node ? node : host.shared_from_this(), *start+addition.size()};
     selection->range = new_range(*r, caret, caret);
+    selection->backwards = false;
     send("input", false);
     return true;
 }

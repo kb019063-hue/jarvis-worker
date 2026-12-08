@@ -144,6 +144,16 @@ void register_layer_name(std::vector<std::string>& layers, const std::string& na
 
 } // namespace
 
+bool is_grid_property(const std::string& property) {
+    static const std::unordered_set<std::string> kNames = {
+        "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows",
+        "grid-template", "grid-template-areas", "grid", "grid-auto-flow",
+        "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
+        "grid-column", "grid-row", "grid-area",
+    };
+    return kNames.count(property) != 0;
+}
+
 bool css_keyword_value_is_valid(std::string_view property, std::string_view value) {
     using Keywords = std::unordered_set<std::string_view>;
     static const std::unordered_map<std::string_view, Keywords> s_keyword_values = [] {
@@ -208,6 +218,11 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         add("pointer-events", {"auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted",
                                 "fill", "stroke", "all", "bounding-box"});
         add("user-select", {"auto", "text", "none", "contain", "all"});
+        // CSS Flexbox §3.1.1 keeps the legacy `-webkit-box-orient` as a
+        // property of its own (Phase 962): the two axis keywords name the
+        // same orientations the physical ones do, and both references take
+        // all four and nothing else.
+        add("-webkit-box-orient", {"horizontal", "vertical", "inline-axis", "block-axis"});
         add("resize", {"none", "both", "horizontal", "vertical", "block", "inline"});
         add("list-style-type", {"none", "disc", "circle", "square", "decimal", "decimal-leading-zero", "lower-roman",
                                  "upper-roman", "lower-alpha", "upper-alpha", "lower-latin", "upper-latin", "lower-greek",
@@ -1710,7 +1725,18 @@ Declaration CssParser::parse_declaration() {
     Declaration decl;
 
     consume_whitespace_and_comments();
-    while (m_cursor < m_css.size() && peek() != ':' && peek() != ';' && peek() != '}' && !css_is_space(peek())) {
+    // The property name, escapes decoded as they are read (CSS Syntax 3
+    // §4.3.8): `\63 olor` is `color`, and the whitespace that ends its hex is
+    // part of the escape, not the space that ends the name (Phase 944).
+    while (m_cursor < m_css.size() && peek() != ':' && peek() != ';' && peek() != '}') {
+        if (peek() == '\\') {
+            const std::size_t from = m_cursor;
+            std::size_t escape = 0;
+            css_consume_escape(std::string_view(m_css).substr(from), escape, decl.property);
+            m_cursor = from + escape;
+            continue;
+        }
+        if (css_is_space(peek())) break;
         decl.property += advance();
     }
     std::transform(decl.property.begin(), decl.property.end(), decl.property.begin(),
@@ -1787,6 +1813,12 @@ Declaration CssParser::parse_declaration() {
             }
         }
     }
+
+    // The value, escapes decoded the same way and after the important test,
+    // which is the literal `!`'s to make; a quoted string keeps its source,
+    // and so does a grid property's value, which GridGrammar reads from the
+    // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
+    if (!is_grid_property(decl.property)) decl.value = css_decode_escapes(decl.value);
 
     if (peek() == ';') advance();
 

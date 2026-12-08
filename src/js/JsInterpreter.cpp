@@ -269,6 +269,12 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
         if (dom::document_base_url(dom::realm_of(*m_realm), *document, base)) {
             ctx.base_url = base.href();
         }
+        // A script is a page's subresource: it sends a `Referer` from the
+        // document, under the script's own `referrerpolicy` attribute when
+        // it names one, else the document's policy (Phase 919).
+        ctx.send_referrer = true;
+        ctx.referrer_url = ctx.document_url;
+        ctx.referrer_policy = Document::element_referrer_policy(*script, *document);
         if (script->has_attribute("crossorigin")) {
             ctx.mode = RequestMode::Cors;
             if (dom::ascii_lower(dom::strip_ascii_space(script->get_attribute("crossorigin"))) == "use-credentials") {
@@ -564,6 +570,12 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
         if (dom::document_base_url(dom::realm_of(*m_realm), *document, base)) {
             ctx.base_url = base.href();
         }
+        // A script is a page's subresource: it sends a `Referer` from the
+        // document, under the script's own `referrerpolicy` attribute when
+        // it names one, else the document's policy (Phase 919).
+        ctx.send_referrer = true;
+        ctx.referrer_url = ctx.document_url;
+        ctx.referrer_policy = Document::element_referrer_policy(*script, *document);
         if (script->has_attribute("crossorigin")) {
             ctx.mode = RequestMode::Cors;
             if (dom::ascii_lower(dom::strip_ascii_space(script->get_attribute("crossorigin"))) == "use-credentials") {
@@ -1114,6 +1126,10 @@ void JsInterpreter::init_builtins() {
             Url base;
             if (dom::document_base_url(dom::realm_of(*realm), *document, base))
                 context.base_url = base.href();
+            // The document's own referrer policy: the response header, else
+            // the meta of the parse. A request with no referrerPolicy of its
+            // own uses it (Phase 896).
+            context.document_referrer_policy = document->effective_referrer_policy();
         }
         return context;
     };
@@ -1558,6 +1574,17 @@ void JsInterpreter::init_language_builtins() {
                                 "mode functions or the arguments objects for calls to them");
         });
         js_mark_as_method(thrower);
+        // %ThrowTypeError% integrity (§9.2.9.1, §17 and the frozen-function
+        // shape test262 pins): `name` and `length` are non-configurable
+        // (`js_make_native` leaves them Configurable), and the function is
+        // non-extensible, so `Object.isFrozen(thrower)` holds. It is read
+        // back off this prototype by unmapped arguments objects, which is
+        // why the one function has to carry the final attributes here.
+        if (JsObject* thrower_cell = thrower.function_cell()) {
+            thrower_cell->properties.entry("length").flags = 0;
+            thrower_cell->properties.entry("name").flags = 0;
+            thrower_cell->extensible = false;
+        }
         JsValue function_proto = JsValue::make_object(m_realm->function_proto);
         for (const char* key : {"caller", "arguments"}) {
             function_proto.define_accessor(key, thrower, thrower, PropertyMap::Configurable);

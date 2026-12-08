@@ -957,6 +957,9 @@ void schedule_async_module_script(Realm& realm, const std::shared_ptr<Element>& 
 /// Nested frame browsing context hooks & accessors (`<iframe>`).
 void note_iframe_connected(Realm& realm, Element& iframe, bool connected);
 void note_iframe_attribute_changed(Realm& realm, Element& iframe, const std::string& name);
+/// HTML §4.12.5.1.1: setting, changing, or removing a `<canvas>` element's
+/// `width` or `height` attribute resizes its bitmap and resets its 2D context.
+void note_canvas_attribute_changed(Realm& realm, Element& canvas);
 JsValue iframe_content_window(Realm& caller_realm, Element& iframe);
 JsValue iframe_content_document(Realm& caller_realm, Element& iframe);
 Realm* browsing_realm_of(const Document& document);

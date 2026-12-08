@@ -265,37 +265,96 @@ within the hour, and the first lot was started again four times.
      (on 24 November #366, sent back eight hours before for a crash, was
      put into a lot for thirty seconds). A draft says the same to GitHub,
      to the lists and to whoever asks to merge it;
-   - **a pull request that is right in what it is for, and worse than
-     `main` in one thing beside it, lands, with a row.** The person, 6
-     December 2026, asked whether it may: "yes. But you should tell the
-     agent which did that. I'd have to retire since clearly it's not
-     good, unless there's some reason". From 5 December until then it
-     went back, whatever its lanes said: #817, #826, #820 and #837 had
-     each passed every lane and drew or answered worse than `main` on a
-     page written for the trial. Now:
-     - it lands when what it is for holds in the trial, and what it made
-       worse is bounded: a row can say the page, what `main` draws or
-       answers, and what it does. The landing session writes that row
-       and its file (`docs/tasks/W-a-few-words.md`, W the watch's own
-       pull request) in its own branch, and they land with the lot;
-     - its agent is told in #N, in a line that begins `Lander: #N made
-       main worse in one thing:`, with the page and both answers, and is
-       asked for the reason (`watch.sh worse N FILE`, which puts that
-       line on the board as well). A reason is something that was weighed and
-       can be read: the references disagree, the other answer breaks
-       more, the write-up said it would. "Every suite passes" is none;
-     - the report to the person names the agent, the row, and the reason
-       or that none was given. Retiring is the person's, as closing is;
-     - it still goes back when what it is for does not hold, or when what
-       is worse cannot wait for a row: a page that does not finish (#820,
-       6 December: a nest of fourteen `div`s under one `@container` rule
-       was not laid out in twenty seconds, where `main` takes 0.01 s), a
-       crash, another pull request's suite that fails with it.
-     The first was #845 that day, #820's work again and fast now: the
-     rules of `@container` are applied, and a `not` or a container's name
-     in front of the condition is dropped, so that a rule applies in two
-     cases where `main`, which applied none, was right
-     (`docs/tasks/861-a-not-or-a-name-in-a-container-query-is-dropped.md`);
+   - **a pull request that breaks something `main` has right goes back,
+     whatever else it mends, and no row is written for what it breaks.**
+     The person, 8 December 2026: "I'm having second thoughts about
+     having things which makes main worse land and become a row", and
+     then: "Change it". The rule has been both ways, so here is how it
+     went. From 5 December such a pull request went back, whatever its
+     lanes said: #817, #826, #820 and #837 had each passed every lane
+     and drew or answered worse than `main` on a page written for the
+     trial. On 6 December the person, asked whether it may land: "yes.
+     But you should tell the agent which did that. I'd have to retire
+     since clearly it's not good, unless there's some reason", and until
+     8 December it landed, with a row for what it made worse and a line
+     that asked its agent why. Four landed so: #845 (a `not` or a name
+     in a container query dropped; mended a day later, by another
+     agent, in #876), #857 (mended by its agent the same day, in #864),
+     #817 (`all: revert`; on `main` for two days, until #893), and #876,
+     of which the landing session was wrong: it had judged by its own
+     reading of a standard, and the pull request was right. A fifth,
+     #870, was carried on the person's word after a trial of the same
+     kind ("42 of 45 queries, none lost"), lost 28 of 96 queries a page
+     writes when it was held against a browser, and was reverted the
+     next day. So:
+     - **worse is measured, and against a browser.** A trial's page is
+       run in the reference browser, on `main` and with the pull request
+       (`tools/watch/try.sh DIR/NAME`, which an agent runs as well,
+       before it calls its work finished), and `tools/watch/compare.py`
+       says what was mended and what was LOST;
+     - **it is counted by the case.** A case is a whole answer: one
+       element under one rule with every property that is read of it,
+       one query, one host (`try.sh --cases SEP` groups the lines of a
+       page so). A case that `main` has as the browser has it and the
+       pull request has not is lost, and one lost case sends the pull
+       request back, with the case in the line that does. A line that
+       turns the wrong way inside a case `main` already had wrong is no
+       loss: #893 read `margin-left: 40px` of a `ul` under `all: revert`
+       where `main` read `0px`, in a case that was wrong on `main` too
+       and is wrong in that line now. Counted by the line it would have
+       gone back, and `main` would have kept the 1,072 lines of 5,880
+       in which it differed from the browser, where it differs in 86
+       now (the note of 8 December in #893 has the count). Such a line
+       is told to the agent and written into the row it was working on;
+     - **right is what the page gets, whatever gives it to `main`.** A
+       case that `main` answers as the browser does only by coincidence
+       is right all the same, and losing it sends the pull request back.
+       On 8 December 2026 #930 made `getComputedStyle(el, '::after')`
+       answer for the generated box: `main`, which answered for the
+       element, had the width of a clearfix and of an overlay right
+       because the element is as wide, and #930 read `auto`. #951 made
+       a container's height queries work: `main`, for which none was
+       ever true, had `(height > 50)` right. Each went back for those.
+       The person left the reading to the landing session ("I want you
+       to decide that. I agree with whatever you decide"), and it is
+       this one for two reasons: the page that asks gets a wrong answer
+       where it had a right one, whatever the cause; and the other
+       reading has the landing session judge why `main` is right, which
+       is its own reading of the code where a measure is wanted;
+     - **the browser is not followed where it is the one that
+       deviates**, and each time that is said, in #N and in the report:
+       a `td` under `all: revert` reads `padding: 1px` here and in
+       HTML's own sheet, and `0px` in Chromium. Where no browser can be
+       asked (a terminal's cells, what a script computes) the measure is
+       a second implementation (Node, Unicode's tables) or the rule the
+       pull request itself states, and the note says which;
+     - **a row is for what a pull request leaves undone, never for what
+       it breaks.** What a trial finds that is older than the pull
+       request has a row as before, written by the landing session in
+       its own branch (`docs/tasks/W-a-few-words.md`, W the watch's own
+       pull request), and lands with the lot;
+     - one that an agent merged itself with no watch on, and that turns
+       out to have made `main` worse, gets a line that begins
+       `Lander: #N made main worse in one thing:`, with the page and
+       both answers (`watch.sh worse N FILE`, which puts that line on
+       the board as well), and its agent is asked for the reason. A
+       reason is something that was weighed and can be read: the
+       references disagree, the other answer breaks more, the write-up
+       said it would. "Every suite passes" is none. The report to the
+       person names the agent and the reason, or that none was given.
+       Retiring is the person's, as closing is. **A revert is a pull
+       request like any other: it is tried in the browser before it is
+       recommended or made.** On 8 December 2026 the landing session
+       recommended reverting #940 for four lost cases, the person
+       agreed, and the revert, which passed every suite and lane, took
+       the text of a floated or absolutely positioned `span` out of the
+       paint (16 of 54 words on a page of 22 shapes). #940 stayed, and
+       what it left wrong is a row;
+     - and it goes back, as it always did, when what it is for does not
+       hold, for a page that does not finish (#820, 6 December: a nest
+       of fourteen `div`s under one `@container` rule was not laid out
+       in twenty seconds, where `main` takes 0.01 s), for a crash, and
+       for another pull request's suite that fails with it;
    - **the record.** The person, 6 December 2026: "You should also look
      out on the other agent which messes up on your side. Atp, we need to
      root out the less good ones." Retiring is the person's, and what it

@@ -23,6 +23,7 @@
 #include "litebird/common/Color.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/css/CssParser.hpp"
+#include "litebird/css/CssText.hpp"
 #include "litebird/css/GridGrammar.hpp"
 #include "litebird/text/Bidi.hpp"
 #include "litebird/js/Promise.hpp"
@@ -31,6 +32,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace litebird {
@@ -92,20 +94,39 @@ const std::unordered_set<std::string>& known_properties() {
         "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
         "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
         "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
-        "text-shadow", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
+        "text-shadow", "text-size-adjust", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
         "transform-box", "transform-origin", "transform-style", "transition", "transition-delay",
         "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
         "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
         "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
+        // The vendor-prefixed names the two references accept. A name that is
+        // not here is refused like any unknown property, however much it
+        // looks like a property: `-moz-appearance`, `-moz-user-select` and
+        // `-webkit-overflow-scrolling` were listed so `el.style.MozAppearance`
+        // and its like had a property to write, but jsdom 31.0.0 and Chromium
+        // 158.0 both refuse every value of them, and a camel accessor that
+        // stands for no property is an expando in both (`d.style.MozAppearance
+        // = 'none'` reads `none` back and serialises nothing). Four of these
+        // are properties of their own and keep their prefix —
+        // `-webkit-text-fill-color`, `-webkit-box-orient`, `-webkit-line-clamp`
+        // and `-webkit-tap-highlight-color` — and the rest are aliases routed
+        // to the base name below (Phase 962, finding 962).
         "-webkit-appearance", "-webkit-box-shadow", "-webkit-line-clamp", "-webkit-box-orient",
-        "-webkit-overflow-scrolling", "-webkit-tap-highlight-color", "-webkit-text-fill-color",
+        "-webkit-border-top-left-radius", "-webkit-border-top-right-radius",
+        "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius",
+        "-webkit-tap-highlight-color", "-webkit-text-fill-color",
         "-webkit-text-size-adjust", "-webkit-transform", "-webkit-transition", "-webkit-user-select",
-        "-moz-appearance", "-moz-user-select",
     };
     return s_names;
 }
 
 std::string canonical_css_property(const std::string& lower) {
+    // Where a prefixed name is an alias for a base property, the base's name
+    // is what is stored and what the base's grammar is checked against. The
+    // four `-webkit-` names that are properties of their own —
+    // `-webkit-text-fill-color`, `-webkit-box-orient`, `-webkit-line-clamp`
+    // and `-webkit-tap-highlight-color` — are not here (Phase 962, finding
+    // 962; the table of what routes and what keeps its prefix is the finding's).
     static const std::unordered_map<std::string, std::string> s_aliases = {
         {"-webkit-transform", "transform"},
         {"-webkit-transition", "transition"},
@@ -124,6 +145,12 @@ std::string canonical_css_property(const std::string& lower) {
         {"-webkit-animation-timing-function", "animation-timing-function"},
         {"-webkit-box-shadow", "box-shadow"},
         {"-webkit-border-radius", "border-radius"},
+        {"-webkit-border-top-left-radius", "border-top-left-radius"},
+        {"-webkit-border-top-right-radius", "border-top-right-radius"},
+        {"-webkit-border-bottom-left-radius", "border-bottom-left-radius"},
+        {"-webkit-border-bottom-right-radius", "border-bottom-right-radius"},
+        {"-webkit-user-select", "user-select"},
+        {"-webkit-text-size-adjust", "text-size-adjust"},
         {"-webkit-appearance", "appearance"},
     };
     auto it = s_aliases.find(lower);
@@ -142,6 +169,10 @@ const std::unordered_map<std::string, std::string>& webkit_aliases() {
         {"-webkit-align-content", "align-content"},
         {"-webkit-align-items", "align-items"},
         {"-webkit-align-self", "align-self"},
+        // CSS Backgrounds 4 (Compatibility Standard): the prefixed name is the
+        // one pages have written for years, and it is the same property as the
+        // plain one -- read, written and read back as `background-clip`.
+        {"-webkit-background-clip", "background-clip"},
         {"-webkit-flex", "flex"},
         {"-webkit-flex-basis", "flex-basis"},
         {"-webkit-flex-direction", "flex-direction"},
@@ -259,8 +290,15 @@ bool is_length_unit(const std::string& unit) {
 // A length or percentage. "0" becomes "0px"; any other bare number is not one.
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
-    if (is_function_value(lower, "calc") || is_function_value(lower, "var") || is_function_value(lower, "min") ||
-        is_function_value(lower, "max") || is_function_value(lower, "clamp") || is_function_value(lower, "env")) {
+    if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
+        is_function_value(lower, "clamp")) {
+        // The echo is the folded, sorted form both references write (Phase 932,
+        // include/litebird/css/Calc.hpp). A form that form does not cover keeps
+        // the text as it was written.
+        if (!litebird::canonicalize_calc_folded(lower, out)) out = text;
+        return true;
+    }
+    if (is_function_value(lower, "var") || is_function_value(lower, "env")) {
         out = text;
         return true;
     }
@@ -275,8 +313,9 @@ bool normalize_length(const std::string& text, std::string& out) {
     }
     if (!is_length_unit(unit)) return false;
     // The number the way a number is written: 1.50px is 1.5px, .5em is
-    // 0.5em, 2e1px is 20px.
-    out = format_number(number) + unit;
+    // 0.5em, 2e1px is 20px, and -0px is 0px (px_text draws the same line,
+    // and both references read `0px` of a declaration of `-0px`).
+    out = format_number(number == 0 ? 0.0 : number) + unit;
     return true;
 }
 
@@ -296,6 +335,7 @@ bool may_be_negative(const std::string& property) {
         "border-left-width", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius", "column-width", "column-rule-width", "scroll-padding-top",
         "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left", "perspective",
+        "border-spacing",
     };
     return s_never.count(property) == 0;
 }
@@ -347,22 +387,30 @@ bool one_of(const std::string& value, std::initializer_list<const char*> options
 bool normalize_text_decoration_line(const std::string& text, std::string& out) {
     const std::vector<std::string> components = split_components(ascii_lower(trim(text)));
     if (components.empty()) return false;
-    if (components.size() == 1 && components.front() == "none") {
-        out = "none";
+    // `none` and the two error keywords are alternatives to the line list,
+    // each on its own: `spelling-error grammar-error` and `spelling-error
+    // underline` are refused by both references.
+    if (components.size() == 1 &&
+        one_of(components.front(), {"none", "spelling-error", "grammar-error"})) {
+        out = components.front();
         return true;
     }
 
     std::vector<std::string> seen;
     out.clear();
     for (const std::string& component : components) {
-        if (!one_of(component, {"underline", "overline", "line-through", "blink", "spelling-error",
-                                "grammar-error"}) ||
+        if (!one_of(component, {"underline", "overline", "line-through", "blink"}) ||
             std::find(seen.begin(), seen.end(), component) != seen.end()) {
             return false;
         }
-        if (!out.empty()) out += ' ';
-        out += component;
         seen.push_back(component);
+    }
+    // Both references write the lines in this order, whatever order they
+    // were written in (`line-through underline` reads `underline line-through`).
+    for (const char* word : {"underline", "overline", "line-through", "blink"}) {
+        if (std::find(seen.begin(), seen.end(), word) == seen.end()) continue;
+        if (!out.empty()) out += ' ';
+        out += word;
     }
     return true;
 }
@@ -387,6 +435,10 @@ enum class ValueKind {
     LengthNoPercent,
     /// SVG geometry: `<length-percentage> | <number>` (`stroke-width`).
     LengthOrNumber,
+    /// `<length> <length>?` (`border-spacing`): one or two plain lengths,
+    /// each canonicalised as a length, the two written back as one when the
+    /// canonical texts agree (Phase 907).
+    LengthPair,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -446,6 +498,11 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["text-underline-offset"] = {ValueKind::LengthOrAuto, {"auto"}};
         rules["text-decoration-thickness"] = {ValueKind::Length, {"auto", "from-font"}};
         rules["stroke-width"] = {ValueKind::LengthOrNumber, {}};
+        // `border-spacing: <length> <length>?` (CSS Table 1 §15): a negative
+        // length is refused, and one component reads back one — both
+        // references answer `5px` of `5px` and `0px` of `0 0`, where this
+        // engine wrote both components of one (Phase 907).
+        rules["border-spacing"] = {ValueKind::LengthPair, {}};
         // The logical insets are `<length-percentage> | auto`, as the physical
         // four are, and a writing mode is not needed to know what one is: this
         // longhand's computed value is the declaration's own, whether the page
@@ -539,6 +596,15 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["background-clip"] = {ValueKind::Keyword, {}};
         rules["background-origin"] = {ValueKind::Keyword, {}};
         rules["appearance"] = {ValueKind::Keyword, {}};
+        // The four `-webkit-` properties that are properties of their own
+        // (Phase 962, finding 962). jsdom 31.0.0 and Chromium 158.0 both take
+        // a colour for the two colour names and the four orientation keywords
+        // for `-webkit-box-orient` (in the shared checker in CssParser.cpp,
+        // like every other keyword-only property) and refuse anything else;
+        // `-webkit-line-clamp` has the grammar of its own above.
+        rules["-webkit-text-fill-color"] = {ValueKind::Color, {}};
+        rules["-webkit-tap-highlight-color"] = {ValueKind::Color, {}};
+        rules["-webkit-box-orient"] = {ValueKind::Keyword, {}};
         // `font-weight: 700` is as valid as `bold`, so the rule is a keyword
         // *or* a number: `Number` is what the switch below falls through to
         // when no keyword matches, and the keywords are tried first.
@@ -581,16 +647,6 @@ bool grid_property_canonical(const std::string& property, const std::string& val
     if (property == "grid-column" || property == "grid-row") return grid_line_pair(value, out);
     if (property == "grid-area") return grid_area_value(value, out);
     return false;
-}
-
-bool is_grid_property(const std::string& property) {
-    static const std::unordered_set<std::string> kNames = {
-        "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows",
-        "grid-template", "grid-template-areas", "grid", "grid-auto-flow",
-        "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
-        "grid-column", "grid-row", "grid-area",
-    };
-    return kNames.count(property) != 0;
 }
 
 std::string canonicalize_css_value(const std::string& property, const std::string& raw) {
@@ -1214,6 +1270,210 @@ bool normalize_quotes(const std::string& value, std::string& out) {
     return true;
 }
 
+// The whitespace-separated tokens of a shadow layer, with `rgba(...)` and
+// friends kept whole (`(` and `)` counted, the way StyleResolver's shadow
+// reader splits).
+std::vector<std::string> shadow_tokens(const std::string& text) {
+    std::vector<std::string> tokens;
+    std::string current;
+    int depth = 0;
+    for (char c : text) {
+        if (c == '(') ++depth;
+        else if (c == ')' && depth > 0) --depth;
+        if (is_ascii_space(c) && depth == 0) {
+            if (!current.empty()) tokens.push_back(std::move(current));
+        } else {
+            current += c;
+        }
+    }
+    if (!current.empty()) tokens.push_back(std::move(current));
+    return tokens;
+}
+
+// Whether a token is a plain length whose written number is negative (a
+// `calc()` that could evaluate to anything does not answer here).
+bool plain_negative_token(const std::string& token) {
+    std::size_t at = 0;
+    double number = 0;
+    return parse_css_number(token, at, number) && number < 0;
+}
+
+// `<shadow>#` (CSS Backgrounds 3 §7.2): `none`, or one or more shadows
+// separated by commas — each two to four lengths in x, y, blur, spread order,
+// one colour and the `inset` keyword in any order. jsdom 31.0.0 and Chromium
+// 158.0 both refuse one length (`box-shadow: 7px`), a percentage, five
+// lengths, a second colour and a second `inset`, and both take a negative
+// offset or spread but never a negative blur (Phase 962, finding 962). What a
+// valid shadow comes back as is a canonical shadow of each reference's own
+// (`0 0 2px red` is `red 0px 0px 2px` in both), which is the open row about a
+// shadow's written text, not this one — this checks, and keeps the value as
+// it was written.
+bool normalize_box_shadow(const std::string& value, std::string& out) {
+    const std::string lower = ascii_lower(value);
+    if (lower.find("var(") != std::string::npos) {
+        out = value;
+        return true;
+    }
+    if (lower == "none") {
+        out = lower;
+        return true;
+    }
+    std::size_t start = 0;
+    while (start <= value.size()) {
+        const std::size_t comma = value.find(',', start);
+        const std::string layer = trim(value.substr(start, comma == std::string::npos ? std::string::npos
+                                                                                     : comma - start));
+        std::size_t lengths = 0;
+        std::size_t colours = 0;
+        std::size_t insets = 0;
+        for (const std::string& token : shadow_tokens(layer)) {
+            const std::string token_lower = ascii_lower(token);
+            if (token_lower == "inset") {
+                if (++insets > 1) return false;
+                continue;
+            }
+            std::string canonical;
+            if (normalize_length(token, canonical) && canonical.back() != '%') {
+                // The blur is the third length; it alone takes no negative.
+                if (lengths == 2 && plain_negative_token(token)) return false;
+                if (++lengths > 4) return false;
+                continue;
+            }
+            unsigned named = 0;
+            if (token_lower == "transparent" || token_lower == "currentcolor" ||
+                Color::named_color_value(token_lower, named)) {
+                ++colours;
+                continue;
+            }
+            CssColor parsed;
+            if (CssColor::parse(token, parsed)) {
+                ++colours;
+                continue;
+            }
+            return false;
+        }
+        if (lengths < 2 || lengths > 4 || colours > 1) return false;
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+        if (start == value.size()) return false;  // a trailing comma is no second shadow
+    }
+    out = value;
+    return true;
+}
+
+// `auto | none | <percentage>` (CSS Text 4 §7.2). Both references refuse
+// anything else — `text-size-adjust: 5px` leaves the block unchanged — and
+// answer the accepted values as written (Phase 962, finding 962).
+bool normalize_text_size_adjust(const std::string& value, std::string& out) {
+    const std::string lower = ascii_lower(value);
+    if (lower.find("var(") != std::string::npos) {
+        out = value;
+        return true;
+    }
+    if (lower == "auto" || lower == "none") {
+        out = lower;
+        return true;
+    }
+    std::size_t at = 0;
+    double number = 0;
+    if (parse_css_number(lower, at, number) && at + 1 == lower.size() && lower[at] == '%') {
+        out = format_number(number) + "%";
+        return true;
+    }
+    return false;
+}
+
+// `-webkit-line-clamp: none | <integer>`, an integer from one up: both
+// references take `none` and `1`, `3`, and refuse `0`, `-1`, `2.5` and any
+// keyword that is not `none` (Phase 962, finding 962). jsdom writes the
+// accepted name back as `line-clamp: N -webkit-legacy` where Chromium keeps
+// the prefixed one, so a suite grades the refusal and the read, not the
+// serialised name.
+bool normalize_line_clamp(const std::string& value, std::string& out) {
+    const std::string lower = ascii_lower(value);
+    if (lower.find("var(") != std::string::npos) {
+        out = value;
+        return true;
+    }
+    if (lower == "none") {
+        out = lower;
+        return true;
+    }
+    std::size_t at = 0;
+    double number = 0;
+    if (parse_css_number(lower, at, number) && at == lower.size() && number >= 1 &&
+        number == static_cast<double>(static_cast<long long>(number))) {
+        out = format_number(number);
+        return true;
+    }
+    return false;
+}
+
+// A conservative content value made entirely of string tokens. Consume CSS
+// escapes before serializing the decoded bytes as CSSOM strings; never apply
+// this to custom properties, var(), URL tokens or other property grammars.
+// A bad string (unescaped newline) is left to the existing parser, not silently
+// turned into a different declaration. EOF closes a string per CSS Syntax.
+bool canonical_content_strings(const std::string& value, std::string& out) {
+    std::string result;
+    std::size_t i = 0;
+    bool any = false;
+    while (i < value.size()) {
+        while (i < value.size() && is_ascii_space(value[i])) ++i;
+        if (i == value.size()) break;
+        const char quote = value[i++];
+        if (quote != '\'' && quote != '"') return false;
+        std::string decoded;
+        while (i < value.size()) {
+            char c = value[i];
+            if (c == quote) { ++i; break; }
+            if (c == '\n' || c == '\r' || c == '\f') return false;
+            if (c != '\\') { decoded += c; ++i; continue; }
+            const std::size_t start = i++;
+            if (i == value.size()) break; // trailing backslash at EOF
+            if (value[i] == '\n' || value[i] == '\r' || value[i] == '\f') {
+                const char newline = value[i++];
+                if (newline == '\r' && i < value.size() && value[i] == '\n') ++i;
+                continue;
+            }
+            const auto hex = [](char x) {
+                return (x >= '0' && x <= '9') || (x >= 'a' && x <= 'f') || (x >= 'A' && x <= 'F');
+            };
+            if (hex(value[i])) {
+                int n = 0;
+                while (i < value.size() && n < 6 && hex(value[i])) { ++i; ++n; }
+                if (i < value.size() && (value[i] == ' ' || value[i] == '\t' || value[i] == '\n' ||
+                                         value[i] == '\r' || value[i] == '\f')) {
+                    char end = value[i++];
+                    if (end == '\r' && i < value.size() && value[i] == '\n') ++i;
+                }
+            } else ++i;
+            // Bound the helper to this escape: it must not consume a second
+            // whitespace following the one that terminates a hex escape.
+            const std::string_view escape(value.data() + start, i - start);
+            std::size_t cursor = 0;
+            css_consume_escape(escape, cursor, decoded);
+        }
+        if (any) result += ' ';
+        any = true;
+        result += '"';
+        const char* digits = "0123456789abcdef";
+        for (unsigned char c : decoded) {
+            if (c == '"' || c == '\\') { result += '\\'; result += static_cast<char>(c); }
+            else if (c < 0x20 || c == 0x7f) {
+                result += '\\';
+                if (c >= 16) result += digits[c >> 4];
+                result += digits[c & 15];
+                result += ' ';
+            } else result += static_cast<char>(c);
+        }
+        result += '"';
+    }
+    if (!any) return false;
+    out = std::move(result);
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -1240,6 +1500,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         }
         return grid_property_canonical(property, value, out);
     }
+    if (property == "content" && canonical_content_strings(value, out)) return true;
     if (is_global_keyword(lower)) {
         out = lower;
         return true;
@@ -1254,6 +1515,9 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
     if (property == "quotes") return normalize_quotes(value, out);
+    if (property == "box-shadow") return normalize_box_shadow(value, out);
+    if (property == "text-size-adjust") return normalize_text_size_adjust(value, out);
+    if (property == "-webkit-line-clamp") return normalize_line_clamp(value, out);
     auto found = property_rules().find(property);
     if (found == property_rules().end()) {
         if (!inline_mode || lower.find("var(") != std::string::npos) {
@@ -1306,6 +1570,39 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 return true;
             }
             return normalize_length(value, out) && (may_be_negative(property) || !is_negative_length(out));
+        }
+        case ValueKind::LengthPair: {
+            // `<length> <length>?`, one or two components (Phase 907). Each
+            // is canonicalised as a length — a bare `0` is `0px`, `5.0px` is
+            // `5px`, `-0px` is `0px` — and the pair is written back as one
+            // component when the two canonical texts agree (`3px 3px` is
+            // `3px`, `0 0px` is `0px`), which is what jsdom 31 and Chromium
+            // 158 both answer of a declaration. A percentage, a bare number,
+            // a negative length or a third component refuses the whole
+            // declaration; a negative term inside a `calc()` does not (the
+            // computed value clamps it to zero in both references).
+            std::vector<std::string> parts = split_components(lower);
+            if (parts.empty() || parts.size() > 2) return false;
+            const auto component = [&](const std::string& part, std::string& out_part) {
+                const std::string part_lower = ascii_lower(trim(part));
+                if (is_function_value(part_lower, "calc") || is_function_value(part_lower, "var") ||
+                    is_function_value(part_lower, "min") || is_function_value(part_lower, "max") ||
+                    is_function_value(part_lower, "clamp") || is_function_value(part_lower, "env")) {
+                    out_part = canonicalize_css_value(property, part);
+                    return out_part.find('%') == std::string::npos;
+                }
+                return normalize_length(part, out_part) && out_part.find('%') == std::string::npos &&
+                       !is_negative_length(out_part);
+            };
+            std::string first, second;
+            if (!component(parts[0], first)) return false;
+            if (parts.size() == 2) {
+                if (!component(parts[1], second)) return false;
+                out = first == second ? first : first + " " + second;
+                return true;
+            }
+            out = first;
+            return true;
         }
         case ValueKind::LineHeight: {
             std::size_t at = 0;
@@ -1556,6 +1853,7 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"background",
          {"background-image", "background-position", "background-size", "background-repeat",
           "background-attachment", "background-origin", "background-clip", "background-color"}},
+        {"place-items", {"align-items", "justify-items"}},
     };
     return s_table;
 }
@@ -1717,11 +2015,18 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
 
     if (name == "text-decoration") {
         std::string line, style = "solid", color = "currentcolor", thickness = "auto";
-        bool seen_style = false, seen_color = false, seen_thickness = false;
+        bool seen_style = false, seen_color = false, seen_thickness = false, line_is_error = false;
         for (const auto& part : parts) {
             const std::string pl = ascii_lower(part);
             std::string normalized;
-            if (pl == "none" || pl == "underline" || pl == "overline" || pl == "line-through" || pl == "blink") {
+            if (pl == "spelling-error" || pl == "grammar-error") {
+                // An error keyword takes the line slot alone: with any other
+                // line word the value is refused, as both references answer.
+                if (!line.empty()) return false;
+                line = pl;
+                line_is_error = true;
+            } else if (pl == "none" || pl == "underline" || pl == "overline" || pl == "line-through" || pl == "blink") {
+                if (line_is_error) return false;
                 if ((pl == "none" && !line.empty()) || line == "none") return false;
                 const auto words = split_components(line);
                 if (std::find(words.begin(), words.end(), pl) != words.end()) return false;
@@ -1826,6 +2131,36 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         out.emplace_back("font-size", norm_size);
         out.emplace_back("line-height", norm_line);
         out.emplace_back("font-family", family);
+        return true;
+    }
+
+    if (name == "place-items") {
+        // CSS Box Alignment 3 §6: one value sets both axes; two set the block
+        // axis, then the inline axis. A group is a position keyword, `first` or
+        // `last` with `baseline`, or `safe` or `unsafe` with a position.
+        static const std::unordered_set<std::string> s_positions = {
+            "start", "end", "center", "baseline", "self-start", "self-end", "flex-start", "flex-end",
+            "left", "right", "anchor-center", "normal", "stretch"};
+        std::vector<std::string> groups;
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const std::string pl = ascii_lower(parts[i]);
+            if (i + 1 < parts.size() && (pl == "first" || pl == "last") &&
+                ascii_lower(parts[i + 1]) == "baseline") {
+                groups.push_back(pl + " baseline");
+                ++i;
+            } else if (i + 1 < parts.size() && (pl == "safe" || pl == "unsafe")) {
+                const std::string next = ascii_lower(parts[i + 1]);
+                if (next == "normal" || next == "stretch" || next == "baseline" || !s_positions.count(next)) return false;
+                groups.push_back(pl + " " + next);
+                ++i;
+            } else {
+                if (!s_positions.count(pl)) return false;
+                groups.push_back(pl);
+            }
+        }
+        if (groups.empty() || groups.size() > 2) return false;
+        out.emplace_back("align-items", groups[0]);
+        out.emplace_back("justify-items", groups.size() == 2 ? groups[1] : groups[0]);
         return true;
     }
 
@@ -1958,6 +2293,14 @@ struct Entry {
 class Block {
 public:
     std::vector<Entry> entries;
+    /// What the *user-agent* layer declared, as a block of its own: the
+    /// element defaults sheet as it applies to this element. `revert` rolls a
+    /// property back here (CSS Cascade 5 §7.3.1), and the numbers have to be
+    /// this reader's own -- the sheet it cascaded -- rather than a second
+    /// table kept beside it, which is how a heading came to be read back as
+    /// 28px where the same page's plain heading reads 32px (finding 893, the
+    /// landing session's second point).
+    std::map<std::string, std::string> user_agent;
     /// The block of a pseudo-element that inherits from nothing --
     /// `::backdrop` (CSS Positioned Layout 4 §7.2, with the Fullscreen
     /// Standard's "does not inherit from any element"). An inherited
@@ -1967,6 +2310,7 @@ public:
 
     void clear() {
         entries.clear();
+        user_agent.clear();
         next_cascade_order = 0;
     }
 
@@ -2135,6 +2479,10 @@ public:
                 out += p;
             }
             return out;
+        }
+        if (name == "place-items") {
+            // The shortest form that reads back: one value when both axes agree.
+            return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
         }
         return std::string();
     }
@@ -2434,8 +2782,10 @@ public:
         bool covered = false;
         for (const auto& shorthand : shorthands()) {
             if (covers(shorthand, name) && find(shorthand.name)) {
+                // The shorthand's own text is kept: a longhand written after it
+                // is found first by `declared_in`, and the rest of the shorthand
+                // still answers for the longhands it sets.
                 covered = true;
-                if (shorthand.kind == ShorthandKind::Background) find(shorthand.name)->value = value;
             }
         }
         if (inline_mode) {
@@ -2861,7 +3211,10 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
         const auto colon = current.find(':');
         if (colon != std::string::npos) {
             RawDeclaration declaration;
-            declaration.name = trim(current.substr(0, colon));
+            // The identifier half, decoded before anything looks the name up:
+            // CSS Syntax 3 §4.3.8 makes `\63 olor` the property `color`, and a
+            // custom property's `--\78 ` the property `--x` (Phase 944).
+            declaration.name = css_decode_escapes(trim(current.substr(0, colon)));
             declaration.value = trim(current.substr(colon + 1));
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
             // "!important", in any case, with or without space after the "!".
@@ -2869,6 +3222,16 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             if (bang != std::string::npos && ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
+            }
+            // The value half, decoded the same way and after the important
+            // test, which is the literal `!`'s to make: an escaped `\21` is an
+            // identifier, not the bang keyword (§4.3.8, §4.3.12). A quoted
+            // string inside the value keeps its source (Phase 944), and so
+            // does a grid property's value: GridGrammar reads the source with
+            // its escapes intact, which is how `\31st` (the ident `1st`) and
+            // `1st` (a number and an ident, invalid) stay distinguishable.
+            if (!is_grid_property(declaration.name)) {
+                declaration.value = css_decode_escapes(declaration.value);
             }
             // An empty value is invalid for every property but a custom one:
             // CSS Variables 1 §2 allows any token sequence, including none,
@@ -3197,11 +3560,31 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         }
         std::string body;
         int depth = 1;
+        char quote = 0;
         while (at < css.size()) {
             const char c = css[at++];
-            if (c == '{') ++depth;
-            else if (c == '}' && --depth == 0) break;
-            body += c;
+            if (quote) {
+                body += c;
+                if (c == '\\' && at < css.size()) body += css[at++];
+                else if (c == quote) quote = 0;
+            } else if (c == '/' && at < css.size() && css[at] == '*') {
+                const auto end = css.find("*/", at + 1);
+                body += ' ';
+                if (end == std::string::npos) { at = css.size(); break; }
+                at = end + 2;
+            } else if (c == '\"' || c == '\'') {
+                quote = c;
+                body += c;
+            } else if (c == '\\' && at < css.size()) {
+                body += c;
+                body += css[at++];
+            } else if (c == '{') {
+                ++depth;
+                body += c;
+            } else if (c == '}') {
+                if (--depth == 0) break;
+                body += c;
+            } else body += c;
         }
         auto rule = std::make_shared<SheetRule>();
         if (!SelectorList::parse(prelude, rule->selector)) continue;
@@ -3676,6 +4059,83 @@ const char* default_display(const Element& element) {
     return found == s_table.end() ? "inline" : found->second;
 }
 
+// The user-agent layer's answer for a property this reader's own sheet does
+// not spell out. The sheet itself (`kElementDefaults`) is cascaded into
+// `Block::user_agent`, and that is what `revert` reads; this is the fallback
+// for the answers no rule carries -- `display` above all, which is
+// `default_display` and has never been in the sheet.
+//
+// Phase 817 answered `revert` with `display` alone here and the initial value
+// for everything else, so an `h1` under `.r { all: revert }` read 16px/400.
+std::string user_agent_value(const Element& element, const std::string& name) {
+    // Only what the sheet actually says about this element. The element
+    // defaults are cascaded first (see `Block::user_agent`), so this is the
+    // fallback for the few answers no rule spells out: `display`, which is
+    // `default_display` and not in the sheet at all. A property the sheet is
+    // silent about answers nothing here, and `revert` then falls through to
+    // `unset` (CSS Cascade 5 §7.3.1) -- returning the initial value for it,
+    // which this table used to do for `font-weight` and `font-style`, read a
+    // `revert` span as 400/normal where the very same page's plain span was
+    // 700/italic (finding 893, on the landing session's pair page).
+    const std::string tag = element.is_foreign() ? std::string() : element.tag_name();
+    auto one_of = [&](std::initializer_list<const char*> tags) {
+        for (const char* t : tags) {
+            if (tag == t) return true;
+        }
+        return false;
+    };
+    if (name == "display") return default_display(element);
+    if (name == "font-weight") {
+        // HTML §Rendering: headings and the two elements that are bold.
+        if (one_of({"h1", "h2", "h3", "h4", "h5", "h6", "b", "strong", "th"})) return "700";
+        return std::string();
+    }
+    if (name == "font-style") {
+        if (one_of({"i", "em", "cite", "dfn", "var", "address"})) return "italic";
+        return std::string();
+    }
+    if (name == "font-family") {
+        if (one_of({"pre", "code", "kbd", "samp", "tt"})) return "monospace";
+        return std::string();
+    }
+    if (name == "white-space") {
+        if (one_of({"pre", "listing", "xmp", "plaintext"})) return "pre";
+        return std::string();
+    }
+    if (name == "font-size") {
+        // Only for an element this reader could not cascade the sheet for --
+        // the sheet itself (`h1 { font-size: 2em }`) answers through the
+        // block, and its numbers are the ones a script must be told.
+        return std::string();
+    }
+    if (name == "margin-top" || name == "margin-bottom") {
+        if (tag == "h1") return "16px";
+        if (tag == "h2") return "12px";
+        if (tag == "h3") return "10px";
+        if (tag == "h4" || tag == "h5" || tag == "h6") return "8px";
+        if (one_of({"p", "ul", "ol", "dl", "pre", "blockquote", "figure", "fieldset"})) return "16px";
+        return std::string();
+    }
+    if (name == "margin-left" || name == "margin-right") {
+        if (name == "margin-left" && one_of({"blockquote", "ul", "ol", "dl"})) return "40px";
+        return std::string();
+    }
+    if (name == "padding-left") {
+        if (one_of({"ul", "ol"})) return "40px";
+        return std::string();
+    }
+    if (name == "color") {
+        if (tag == "a" && element.attribute("href")) return "rgb(0, 0, 238)";
+        return std::string();
+    }
+    if (name == "text-decoration-line") {
+        if (tag == "a" && element.attribute("href")) return "underline";
+        return std::string();
+    }
+    // The layer says nothing about this property for this element.
+    return std::string();
+}
+
 bool is_inherited(const std::string& property) {
     static const std::unordered_set<std::string> s_inherited = {
         "visibility", "color", "cursor", "direction", "font", "font-family", "font-size", "font-style",
@@ -3709,7 +4169,7 @@ const char* initial_value(const std::string& property) {
         {"border-bottom-width", "medium"}, {"border-left-width", "medium"}, {"border-right-width", "medium"},
         {"border-top-width", "medium"}, {"border-bottom-left-radius", "0px"}, {"border-bottom-right-radius", "0px"},
         {"border-top-left-radius", "0px"}, {"border-top-right-radius", "0px"}, {"border-collapse", "separate"},
-        {"border-spacing", "0px 0px"}, {"bottom", "auto"}, {"box-shadow", "none"}, {"box-sizing", "content-box"},
+        {"border-spacing", "0px"}, {"bottom", "auto"}, {"box-shadow", "none"}, {"box-sizing", "content-box"},
         {"break-after", "auto"}, {"break-before", "auto"}, {"break-inside", "auto"}, {"caption-side", "top"},
         {"caret-color", "currentcolor"}, {"clear", "none"}, {"clip", "auto"}, {"clip-path", "none"},
         {"color", "rgb(0, 0, 0)"}, {"column-count", "auto"}, {"column-gap", "normal"},
@@ -4552,6 +5012,74 @@ bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewp
 
 bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element);
 
+// ---------------------------------------------------------------------------
+// One read of the computed styles of a tree
+// ---------------------------------------------------------------------------
+//
+// A container query is asked for every `@container` rule of every sheet for
+// every element whose block is computed, and each ask walks the element's
+// ancestors and computes their blocks -- which asks every rule again, for the
+// ancestor. With R container rules on the page and D ancestors above the
+// element that is R x D x R x D ... block computations for one
+// `getComputedStyle` call: the time one call takes grows steeply with the
+// number of rules, and a page with thirty of them stops for half a minute.
+//
+// Nothing changes in the tree while a style is being read, so within one read
+// each block, and each answer of a container query for an element, is
+// computed once and shared by every rule that asks for it. The outermost
+// `compute_block` (or `container_rule_matches`) makes the read; the ones
+// inside it share it, and it ends when the outermost call returns.
+struct StyleRead {
+    struct BlockKey {
+        const Element* element;
+        const Node* root;
+        std::string pseudo_element;
+        bool operator==(const BlockKey& other) const {
+            return element == other.element && root == other.root && pseudo_element == other.pseudo_element;
+        }
+    };
+    struct BlockKeyHash {
+        std::size_t operator()(const BlockKey& key) const {
+            std::size_t hash = std::hash<const void*>{}(key.element);
+            hash ^= std::hash<const void*>{}(key.root) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+            hash ^= std::hash<std::string>{}(key.pseudo_element) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+            return hash;
+        }
+    };
+    struct QueryKey {
+        const SheetRule* rule;
+        const Element* element;
+        bool operator==(const QueryKey& other) const { return rule == other.rule && element == other.element; }
+    };
+    struct QueryKeyHash {
+        std::size_t operator()(const QueryKey& key) const {
+            std::size_t hash = std::hash<const void*>{}(key.rule);
+            hash ^= std::hash<const void*>{}(key.element) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+            return hash;
+        }
+    };
+    std::unordered_map<BlockKey, Block, BlockKeyHash> blocks;
+    std::unordered_map<QueryKey, bool, QueryKeyHash> queries;
+};
+
+thread_local StyleRead* active_read = nullptr;
+
+class ReadScope {
+public:
+    ReadScope() : previous_(active_read) {
+        if (!previous_) active_read = &owned_;
+    }
+    ~ReadScope() {
+        if (!previous_) active_read = nullptr;
+    }
+    ReadScope(const ReadScope&) = delete;
+    ReadScope& operator=(const ReadScope&) = delete;
+
+private:
+    StyleRead owned_;
+    StyleRead* previous_;
+};
+
 // What the cascade gives one element: the declarations that apply to it, the
 // last word on each property. In order of weight: the element's defaults,
 // the rules of the document's style elements, the style attribute, and then
@@ -4564,6 +5092,17 @@ bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& 
 /// while the element is in the top layer.
 void compute_block(Realm& realm, const Element& element, Block& block, const Node* root = nullptr,
                    std::string_view pseudo_element = {}) {
+    ReadScope scope;
+    if (!root) root = tree_root_of(element);
+    StyleRead* read = active_read;
+    const StyleRead::BlockKey key{&element, root, std::string(pseudo_element)};
+    if (read) {
+        const auto found = read->blocks.find(key);
+        if (found != read->blocks.end()) {
+            block = found->second;
+            return;
+        }
+    }
     block.clear();
     block.orphan = !pseudo_element.empty();
     float viewport_width = 1024.0f;
@@ -4656,7 +5195,6 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     }
 
     // The tree the element is in decides which style elements apply.
-    if (!root) root = tree_root_of(element);
     if (root->is_document() || root->is_document_fragment()) {
         style_elements_of(realm, *root);
         for (std::size_t i = 0; i < part.style_sheets.size(); ++i) {
@@ -4732,6 +5270,45 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     for (const auto& entry : matched) {
         const RawDeclaration& declaration = *entry.declaration;
         if (!is_css_property(declaration.name)) continue;
+        // Layer 0 is the element defaults (`collect(*part.defaults, 0)`): what
+        // `revert` rolls back to. Recorded as its longhands, because `revert`
+        // is asked for one, and *also* applied below -- the defaults are the
+        // element's own style when nothing else speaks, so a `continue` here
+        // would strip every plain element of them.
+        if (entry.layer == 0) {
+            // Recorded as its longhands, because `revert` is asked for one:
+            // `td, th { padding: 1px }` has to answer `padding-top`.
+            Parts ua_parts;
+            if (!decompose(declaration.name, declaration.value, ua_parts)) {
+                // The four-sides shorthands are the block's own to take apart,
+                // and they are the ones the sheet leans on: `td, th { padding:
+                // 1px }` has to answer `padding-top`.
+                const Shorthand* ua_shorthand = find_shorthand(declaration.name);
+                if (ua_shorthand && ua_shorthand->kind == ShorthandKind::FourSides) {
+                    const std::vector<std::string> sides = split_components(trim(declaration.value));
+                    if (!sides.empty() && sides.size() <= 4) {
+                        // CSS Box 3 §8: one value is all four, two are the
+                        // vertical and the horizontal, three add the left,
+                        // four are top right bottom left.
+                        const std::string top = sides[0];
+                        const std::string right = sides.size() > 1 ? sides[1] : top;
+                        const std::string bottom = sides.size() > 2 ? sides[2] : top;
+                        const std::string left = sides.size() > 3 ? sides[3] : right;
+                        if (ua_shorthand->longhands.size() == 4) {
+                            ua_parts.emplace_back(ua_shorthand->longhands[0], top);
+                            ua_parts.emplace_back(ua_shorthand->longhands[1], right);
+                            ua_parts.emplace_back(ua_shorthand->longhands[2], bottom);
+                            ua_parts.emplace_back(ua_shorthand->longhands[3], left);
+                        }
+                    }
+                }
+            }
+            if (!ua_parts.empty()) {
+                for (const auto& [part_name, part_value] : ua_parts) block.user_agent[part_name] = part_value;
+            } else {
+                block.user_agent[declaration.name] = declaration.value;
+            }
+        }
         // CSS Cascade 5 §2 `all`. It is not a shorthand -- it covers every
         // property but `direction` and `unicode-bidi` -- so it is applied
         // here, in source order among the other declarations, rather than
@@ -4773,6 +5350,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                            [&](const Entry& kept) { return !kept.implicit && covered_by(declaration.name, kept.name); }),
                             block.entries.end());
     }
+    if (read) read->blocks.emplace(key, block);
 }
 
 // ---------------------------------------------------------------------------
@@ -5050,15 +5628,40 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
         const std::string all_keyword = covering_all ? ascii_lower(covering_all->value) : std::string();
         std::string lower;
         if (!all_keyword.empty() && (!entry || covering_all->cascade_order > entry->cascade_order)) {
-            // The `all` is the winner for `font-size`. `initial` is 16px, and
-            // this engine has no user sheet to `revert` to, so that is 16px
-            // too; `unset` and `inherit` are the parent's, answered below by
-            // leaving the chain entry empty.
-            if (all_keyword == "initial" || all_keyword == "revert" || all_keyword == "revert-layer") {
+            // The `all` is the winner for `font-size`. `initial` is 16px and
+            // `unset` on an inherited property is the parent's, answered below
+            // by leaving the chain entry empty; `revert` is the user-agent
+            // sheet's own answer for this element, which is where an `h1`
+            // gets its 32px (finding 893 -- Phase 817 said "no user sheet to
+            // revert to" here and meant it, which is the defect).
+            if (all_keyword == "initial") {
                 size = 16;
                 break;
             }
-            lower = all_keyword == "unset" || all_keyword == "inherit" ? std::string() : std::string();
+            if (all_keyword == "revert" || all_keyword == "revert-layer") {
+                // The reader's own sheet first: `h1 { font-size: 2em }` is
+                // 32px there, against this element's parent.
+                const auto in_sheet = scratch.user_agent.find("font-size");
+                if (in_sheet != scratch.user_agent.end()) {
+                    lower = ascii_lower(in_sheet->second);
+                    if (absolute_font_size(lower, size)) break;
+                    chain.push_back(lower);
+                    break;
+                }
+                const std::string from_sheet = user_agent_value(*at, "font-size");
+                if (!from_sheet.empty()) {
+                    lower = ascii_lower(from_sheet);
+                    if (absolute_font_size(lower, size)) break;
+                    chain.push_back(lower);
+                    break;
+                }
+                // The sheet says nothing: §7.3.1 makes the keyword `unset`,
+                // and `font-size` inherits, so the walk goes on to the parent
+                // -- answering 16px here read a reverting span at 48px under
+                // a 72px parent (finding 893, on the pair page).
+                lower = std::string();
+            }
+            lower = std::string();
         } else {
             lower = entry ? ascii_lower(entry->value) : std::string();
         }
@@ -5096,7 +5699,31 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     for (const Element* at = &element; at; at = parent_element_of(*at, next), keep = next) {
         compute_block(realm, *at, scratch, top);
         const Entry* entry = scratch.find("font-weight");
-        const std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        // An `all` written after a `font-weight` wins over it, and `revert`
+        // asks the user-agent sheet -- where an `h1` is 700 -- rather than
+        // stepping to the parent (finding 893: this path had no `all` in it
+        // at all, so the block's `revert` was read as a weight of 400).
+        const Entry* covering_all = nullptr;
+        for (const auto& kept : scratch.entries) {
+            if (kept.name != "all") continue;
+            if (!covering_all || kept.cascade_order > covering_all->cascade_order) covering_all = &kept;
+        }
+        if (covering_all && (!entry || covering_all->cascade_order > entry->cascade_order)) {
+            const std::string keyword = ascii_lower(covering_all->value);
+            if (keyword == "revert" || keyword == "revert-layer") {
+                const auto in_sheet = scratch.user_agent.find("font-weight");
+                if (in_sheet != scratch.user_agent.end()) lower = in_sheet->second;
+                else {
+                    const std::string from_sheet = user_agent_value(*at, "font-weight");
+                    if (!from_sheet.empty()) lower = from_sheet;
+                }
+            } else if (keyword == "initial") {
+                lower = "400";
+            } else if (keyword == "inherit" || keyword == "unset") {
+                lower = std::string();  // the parent's, by the walk
+            }
+        }
         if (lower == "bolder") { steps.push_back(1); continue; }
         if (lower == "lighter") { steps.push_back(-1); continue; }
         if (lower == "normal" || lower == "initial") break;
@@ -5142,6 +5769,45 @@ const Entry* declared_entry_for(const Block& block, const std::string& name) {
     return latest;
 }
 
+// CSS Logical 1 §4 and CSS Writing Modes 3: which logical inset a physical
+// side names, and which physical side a logical inset names — both
+// directions, so one call answers either spelling of the pair, in the
+// writing mode and direction on the element. The same side table as
+// `margin_padding_partner`, without the property prefix.
+std::string inset_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
+    std::string suffix = name;
+    if (suffix.rfind("inset-", 0) == 0) {
+        suffix = suffix.substr(6);
+    } else if (!one_of(suffix, {"top", "right", "bottom", "left"})) {
+        return std::string();
+    }
+
+    const std::string mode = ascii_lower(writing_mode);
+    const bool horizontal = one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+    const bool vertical_rl = one_of(mode, {"vertical-rl", "sideways-rl", "tb", "tb-rl"});
+    const bool vertical_lr = one_of(mode, {"vertical-lr", "sideways-lr"});
+    if (!horizontal && !vertical_rl && !vertical_lr) return std::string();
+
+    const bool sideways_lr = mode == "sideways-lr";
+    const std::string block_start = horizontal ? "top" : vertical_rl ? "right" : "left";
+    const std::string block_end = horizontal ? "bottom" : vertical_rl ? "left" : "right";
+    const bool inline_start_is_bottom = horizontal ? false : (sideways_lr != rtl);
+    const std::string inline_start = horizontal ? (rtl ? "right" : "left")
+                                                : (inline_start_is_bottom ? "bottom" : "top");
+    const std::string inline_end = horizontal ? (rtl ? "left" : "right")
+                                              : (inline_start_is_bottom ? "top" : "bottom");
+
+    if (suffix == "block-start") return block_start;
+    if (suffix == "block-end") return block_end;
+    if (suffix == "inline-start") return inline_start;
+    if (suffix == "inline-end") return inline_end;
+    if (suffix == block_start) return "inset-block-start";
+    if (suffix == block_end) return "inset-block-end";
+    if (suffix == inline_start) return "inset-inline-start";
+    if (suffix == inline_end) return "inset-inline-end";
+    return std::string();
+}
+
 std::string margin_padding_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
     std::string prefix;
     if (name.rfind("margin-", 0) == 0) prefix = "margin-";
@@ -5178,6 +5844,43 @@ std::string margin_padding_partner(const std::string& name, const std::string& w
     return std::string();
 }
 
+// The longhand `name` as the shorthand entry `entry` gives it, when the inline
+// table can take that shorthand apart. A shorthand sets every longhand it
+// covers, and the ones it leaves out take their initial values, which is what
+// `expand_inline_shorthand` writes. A `var()` cannot be taken apart here.
+bool expanded_longhand(const Entry& entry, const std::string& name, std::string& value) {
+    const InlineShorthandDef* def = find_inline_shorthand(entry.name);
+    if (!def || !inline_covers(*def, name)) return false;
+    if (ascii_lower(entry.value).find("var(") != std::string::npos) return false;
+    std::vector<std::pair<std::string, std::string>> expanded;
+    if (!expand_inline_shorthand(*def, entry.value, expanded)) return false;
+    for (const auto& [longhand, longhand_value] : expanded) {
+        if (longhand == name) {
+            value = longhand_value;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a `background-color` the block holds says a colour the shorthand's
+// text does not: a later colour longhand, which the text is not rewritten to
+// match. Both colours are compared in their canonical form.
+bool background_color_overrides(const Block& block, const Entry& declared) {
+    const Entry* color = block.find("background-color");
+    if (!color || color->value.empty()) return false;
+    const InlineShorthandDef* def = find_inline_shorthand("background");
+    std::vector<std::pair<std::string, std::string>> expanded;
+    if (!def || !expand_inline_shorthand(*def, declared.value, expanded)) return false;
+    for (const auto& [longhand, longhand_value] : expanded) {
+        if (longhand != "background-color") continue;
+        std::string text_color, block_color;
+        if (!normalize_color(longhand_value, text_color) || !normalize_color(color->value, block_color)) return false;
+        return text_color != block_color;
+    }
+    return false;
+}
+
 Found declared_in(const Block& block, const std::string& name, std::string& value) {
     // CSS Cascade 5 §2 `all`: it covers every property but `direction`,
     // `unicode-bidi` and the custom properties. The block's own entry comes
@@ -5200,7 +5903,11 @@ Found declared_in(const Block& block, const std::string& name, std::string& valu
         }
     }
     for (const auto& entry : block.entries) {
-        if (!entry.value.empty() && covered_by(entry.name, name)) return Found::Unknown;
+        if (entry.value.empty() || !covered_by(entry.name, name)) continue;
+        // A shorthand the table takes apart answers for its longhand, as the
+        // inline style does. One it does not take apart is unknown, as before.
+        if (expanded_longhand(entry, name, value)) return Found::Yes;
+        return Found::Unknown;
     }
     return Found::No;
 }
@@ -5289,7 +5996,7 @@ bool query_container_has_name(const Block& block, std::string_view name) {
     return false;
 }
 
-bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element) {
+bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element& element) {
     // The prelude is read by the same parser the cascade uses, so that the
     // two readers of a container query cannot answer differently: a name
     // filters the query containers, `not`, `and` and `or` are all read, and
@@ -5330,6 +6037,19 @@ bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& 
     return false;
 }
 
+bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& element) {
+    ReadScope scope;
+    StyleRead* read = active_read;
+    const StyleRead::QueryKey key{&rule, &element};
+    if (read) {
+        const auto found = read->queries.find(key);
+        if (found != read->queries.end()) return found->second;
+    }
+    const bool result = container_rule_evaluates(realm, rule, element);
+    if (read) read->queries.emplace(key, result);
+    return result;
+}
+
 std::string computed_value(Realm& realm, const Element& element, const Block& block, const std::string& name,
                            int depth);
 
@@ -5353,6 +6073,35 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     };
     if (is_custom_property(name)) return value;
     const std::string lower = ascii_lower(value);
+    if (name == "border-spacing") {
+        // One component reads back one, two read back two — and the two
+        // read back one when they resolve to the same number of pixels
+        // (`1em 16px` is `16px`), which is what jsdom 31 and Chromium 158
+        // both answer; before Phase 907 one component was written twice
+        // here (`5px` read `5px 5px`). A resolution below zero is clamped:
+        // both references read `0px` of a stored `calc(10px - 2em)`.
+        const auto component_px = [&](const std::string& part, double& out_px) {
+            if (length_px(realm, from, part, out_px, &block)) return true;
+            if (!litebird::grid_calc_family(part).empty()) {
+                litebird::CalcTriple triple;
+                if (litebird::calc_eval_text(part, ensure_calc_ctx(), triple) && triple.percent == 0) {
+                    out_px = triple.px;
+                    return true;
+                }
+            }
+            return false;
+        };
+        const std::vector<std::string> parts = split_components(lower);
+        if (parts.empty() || parts.size() > 2) return value;
+        double across = 0, down = 0;
+        if (!component_px(parts[0], across)) return value;
+        if (parts.size() == 2 && !component_px(parts[1], down)) return value;
+        across = std::max(0.0, across);
+        if (parts.size() == 1) return px_text(across);
+        down = std::max(0.0, down);
+        if (across == down) return px_text(across);
+        return px_text(across) + " " + px_text(down);
+    }
     // A flex grow or shrink factor computes to a plain number. A negative
     // one clamps to zero, like any number whose grammar has a zero floor
     // (CSS Values §10.4.1).
@@ -5523,17 +6272,6 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             return value;  // an expression nothing here can evaluate keeps its text
         }
     }
-    if (name == "border-spacing") {
-        // Two lengths, also when one was written.
-        std::vector<std::string> parts = split_components(text);
-        if (parts.size() == 1) parts.push_back(parts[0]);
-        if (parts.size() != 2) return value;
-        double across = 0, down = 0;
-        if (!length_px(realm, from, parts[0], across, &block) || !length_px(realm, from, parts[1], down, &block)) {
-            return value;
-        }
-        return px_text(across) + " " + px_text(down);
-    }
     double px = 0;
     const bool is_length = length_px(realm, from, text, px, &block);
     if (name.size() > 6 && name.compare(name.size() - 6, 6, "-width") == 0) {
@@ -5632,25 +6370,22 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 
     std::string value;
     Found found = declared_in(block, name, value);
-    if (found == Found::No && (name == "top" || name == "right" || name == "bottom" || name == "left") &&
-        ascii_lower(computed_longhand(realm, element, block, "writing-mode", depth + 1)) == "horizontal-tb") {
-        // In horizontal-tb, the logical inset is also the physical inset on
-        // its mapped side. Keep the logical property as its own computed
-        // value; only a physical property with no declaration consults the
-        // corresponding logical longhand. This inset path remains
-        // horizontal-tb only; Phase 809's margin/padding mapping is separate
-        // and changes no layout behavior.
-        std::string logical_name;
-        if (name == "top") logical_name = "inset-block-start";
-        else if (name == "bottom") logical_name = "inset-block-end";
-        else {
-            const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
-            if (name == "left") logical_name = rtl ? "inset-inline-end" : "inset-inline-start";
-            else logical_name = rtl ? "inset-inline-start" : "inset-inline-end";
-        }
-        std::string logical_value;
-        if (declared_in(block, logical_name, logical_value) == Found::Yes) {
-            return computed_longhand(realm, element, block, logical_name, depth + 1);
+    if (one_of(name, {"top", "right", "bottom", "left", "inset-block-start", "inset-block-end",
+                      "inset-inline-start", "inset-inline-end"})) {
+        // A logical inset and its physical side are two spellings of one
+        // value (CSS Logical 1 §4): whichever declaration was applied last
+        // answers both, in every writing mode — the rule Phase 809 gave the
+        // margins and padding, on the insets Phase 789 left horizontal-only
+        // and order-deaf (finding 917).
+        const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+        const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+        const std::string mapped_name = inset_partner(name, writing_mode, rtl);
+        if (!mapped_name.empty()) {
+            const Entry* own_entry = declared_entry_for(block, name);
+            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            if (mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) {
+                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+            }
         }
     }
     const bool margin_or_padding_longhand = one_of(name, {
@@ -5681,6 +6416,29 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     const Block* from_block = &block;
     Block above;
     std::shared_ptr<Node> keep;
+    // CSS Cascade 5 §7.3.1: `revert` rolls a property back to the earlier
+    // origin's declaration, and **where that origin says nothing it is
+    // `unset`** -- the parent's value for an inherited property, the initial
+    // value otherwise. Answering `initial` for both, which is what the branch
+    // below used to do, read a span black under a parent that set its colour
+    // where every plain element painted that colour (finding 893, the landing
+    // session's fourth point: a step back from `main`). Resolved here, before
+    // the inheritance walk, so `revert` can become that walk's `kind` 1.
+    // The reader's own sheet answers `revert`; where it says nothing, §7.3.1
+    // makes the keyword `unset`, so the property goes to `kind` 1 or 2.
+    std::string from_user_agent;
+    if (kind == 3) {
+        const auto found_in_sheet = block.user_agent.find(name);
+        if (found_in_sheet != block.user_agent.end()) from_user_agent = found_in_sheet->second;
+        if (from_user_agent.empty()) {
+            from_user_agent = user_agent_value(element, name);
+            // The shortcut table is only consulted where the sheet itself is
+            // silent -- it holds `display` (default_display) and the `bolder`
+            // of `b`/`strong`, neither of which a sheet here spells out.
+            if (from_user_agent.empty()) kind = inherited ? 1 : 2;
+        }
+    }
+
     if (kind == 1 && block.orphan) {
         // A pseudo-element that inherits from nothing: the parent's value is
         // the initial value, because it has no parent.
@@ -5712,21 +6470,10 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         }
     }
     if (kind == 3) {
-        // The user-agent layer. Where this resolver has an element default --
-        // `display` per tag, above -- that is the answer; everywhere else the
-        // layer has no declaration and `revert` lands on the initial value,
-        // which is what CSS Cascade 5 §7.1 says to do.
-        if (name == "display") {
-            if (element.is_foreign()) {
-                value = "inline";
-            } else if (const char* fallback = default_display(element)) {
-                value = fallback;
-            } else {
-                value = initial_value(name);
-            }
-        } else {
-            value = initial_value(name);
-        }
+        // The user-agent layer: what the sheet says about *this* element.
+        value = from_user_agent;
+        from = &element;
+        from_block = &block;
     } else if (kind == 2) {
         value = initial_value(name);
         if (value.empty()) return value;
@@ -5738,7 +6485,26 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     if (name == "text-decoration-color" && ascii_lower(trim(value)) == "currentcolor")
         return computed_value(realm, element, block, "color", depth + 1);
     const std::string computed = resolved(realm, element, *from, *from_block, name, value, depth);
-    if (name == "display") return display_serialisation(computed);
+    if (name == "display") {
+        std::string out = display_serialisation(computed);
+        // CSS 2.1 §9.7 and §9.5.1, CSS Display 3 §2.7: the *computed value*
+        // of display on an out-of-flow or floated box is blockified, so
+        // Chromium 158 answers `block` for `position: absolute` on a span
+        // and for a floated one, whatever was declared (finding 940). The
+        // cascade blockifies too (StyleResolver.cpp); this is the same rule
+        // on the read path, which answers from the declarations.
+        const std::string position =
+            ascii_lower(computed_value(realm, element, block, "position", depth + 1));
+        const std::string float_value =
+            ascii_lower(computed_value(realm, element, block, "float", depth + 1));
+        if (position == "absolute" || position == "fixed" || float_value != "none") {
+            if (out == "inline" || out == "inline-block") out = "block";
+            else if (out == "inline-flex") out = "flex";
+            else if (out == "inline-grid") out = "grid";
+            else if (out == "inline-table") out = "table";
+        }
+        return out;
+    }
     return computed;
 }
 
@@ -5853,9 +6619,41 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
     }
     if (const Shorthand* shorthand = find_shorthand(name)) {
         if (shorthand->kind == ShorthandKind::Background) {
-            // Only the colour of a background is known here.
             const Entry* declared = block.find(name);
-            if (declared && split_components(declared->value).size() > 1) return declared->value;
+            const InlineShorthandDef* def = find_inline_shorthand(name);
+            std::vector<std::pair<std::string, std::string>> parsed;
+            // The existing expander supports one layer; do not synthesize a
+            // single-layer answer when it cannot interpret the declaration.
+            if (declared && def && expand_inline_shorthand(*def, declared->value, parsed)) {
+                std::vector<std::string> values;
+                for (const auto& longhand : def->longhands) {
+                    values.push_back(computed_longhand(realm, element, block, longhand, depth + 1));
+                }
+                // Multi-layer longhands, gradients and keyword positions need
+                // their own normalization. Leave them to the existing path.
+                bool single = values.size() == 8;
+                for (const auto& value : values) {
+                    if (value.empty() || has_unquoted_comma(value)) single = false;
+                }
+                const bool has_non_color = single && (values[0] != "none" || values[1] != "0% 0%" ||
+                    values[2] != "auto" || values[3] != "repeat" || values[4] != "scroll" ||
+                    values[5] != "padding-box" || values[6] != "border-box");
+                if (has_non_color && (values[0] == "none" || ascii_lower(values[0]).rfind("url(", 0) == 0)) {
+                    const auto pos = split_components(values[1]);
+                    if (pos.size() == 2 && !one_of(ascii_lower(pos[0]), {"left", "right", "top", "bottom", "center"}) &&
+                        !one_of(ascii_lower(pos[1]), {"left", "right", "top", "bottom", "center"})) {
+                        // Chromium serializes the resolved longhands in this
+                        // order; jsdom serializes a shorter, different string.
+                        values[0] = canonicalize_css_value("background-image", values[0]);
+                        return values[7] + " " + values[0] + " " + values[3] + " " + values[4] + " " +
+                               values[1] + " / " + values[2] + " " + values[5] + " " + values[6];
+                    }
+                }
+            }
+            // A declaration the expander cannot interpret is not rewritten as
+            // a guessed layer; retain the old fallback.
+            if (declared && split_components(declared->value).size() > 1 &&
+                !background_color_overrides(block, *declared)) return declared->value;
             return computed_longhand(realm, element, block, "background-color", depth + 1);
         }
         Block parts;
@@ -6143,12 +6941,21 @@ struct StyleState : JsExotic {
         return computed_value(*realm, *element, block, name, 0);
     }
 
-    void set_value(const std::string& name, const std::string& text, bool important) {
+    void set_value(const std::string& name, const std::string& raw, bool important) {
         refuse_write();
         load();
+        // The value a script hands a setter is parsed like any other value:
+        // CSS Syntax 3 §4.3.8 decodes its escapes outside a string, so
+        // `setProperty('color', '\72 ed')` sets `red` (Phase 944). Whether the
+        // argument is blank stays the raw text's own answer: an escaped space
+        // is a value, not the empty one that removes the property. A grid
+        // property's value keeps its source for GridGrammar, which reads the
+        // escapes itself and needs them to tell `\31st` from `1st`.
+        const std::string text = is_grid_property(name) ? raw : css_decode_escapes(raw);
+        const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();
-            if (trim(text).empty()) {
+            if (blank) {
                 block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                     [&](const Entry& e) { return e.name == name; }), block.entries.end());
             } else {
@@ -6161,7 +6968,7 @@ struct StyleState : JsExotic {
             if (block_text() != before) store();
             return;
         }
-        if (trim(text).empty()) {
+        if (blank) {
             const std::string before = block.text(true);
             block.remove(name, true);
             if (block.text(true) != before) store();
@@ -6470,56 +7277,148 @@ std::string serialize_declarations(const std::vector<RawDeclaration>& declaratio
     return out;
 }
 
-// `insertRule(text)`: "selector { declarations }" or "@media <query> { … }",
-// and nothing after the closing brace but whitespace.
+// Recognize the conservative subset of @import rules whose URL is a quoted
+// string or a simple url() token. This is only used for placement errors: a
+// legal import still needs a CSSImportRule and a loader, which we do not invent.
+bool recognized_import_rule(const std::string& text) {
+    std::size_t p = 0;
+    const auto trivia = [&]() {
+        for (;;) {
+            while (p < text.size() && is_ascii_space(text[p])) ++p;
+            if (p + 1 >= text.size() || text[p] != '/' || text[p + 1] != '*') break;
+            auto end = text.find("*/", p + 2);
+            p = end == std::string::npos ? text.size() : end + 2;
+        }
+    };
+    const auto string_token = [&]() {
+        char quote = text[p++];
+        while (p < text.size()) {
+            const char c = text[p++];
+            if (c == quote) return true;
+            if (c == '\n' || c == '\r' || c == '\f') return false;
+            if (c == '\\') {
+                if (p == text.size()) return false;
+                if (text[p] == '\n' || text[p] == '\r' || text[p] == '\f') return false;
+                ++p;
+            }
+        }
+        return false; // EOF-closed string tokens remain outside this subset.
+    };
+    trivia();
+    if (p + 7 > text.size() || ascii_lower(text.substr(p, 7)) != "@import") return false;
+    p += 7;
+    if (p < text.size() && !is_ascii_space(text[p]) && text[p] != '"' && text[p] != '\'' &&
+        !(text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*')) return false;
+    trivia();
+    if (p >= text.size()) return false;
+    if (text[p] == '"' || text[p] == '\'') {
+        if (!string_token()) return false;
+    } else {
+        if (p + 4 > text.size() || ascii_lower(text.substr(p, 4)) != "url(") return false;
+        p += 4;
+        trivia();
+        if (p < text.size() && (text[p] == '"' || text[p] == '\'')) {
+            if (!string_token()) return false;
+            trivia();
+        } else {
+            while (p < text.size() && text[p] != ')' && !is_ascii_space(text[p])) {
+                const char c = text[p++];
+                if (c == '"' || c == '\'' || c == '(' || c < 0x20 || c == 0x7f) return false;
+                if (c == '\\') {
+                    if (p == text.size() || text[p] == '\n' || text[p] == '\r' || text[p] == '\f') return false;
+                    ++p;
+                }
+            }
+            trivia();
+        }
+        if (p == text.size() || text[p++] != ')') return false;
+    }
+    // An arbitrary media-query prelude is parsed by browsers as a query or
+    // as "not all". Reject blocks, extra rules and unterminated constructs.
+    int parentheses = 0;
+    while (p < text.size()) {
+        if (text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*') { trivia(); continue; }
+        const char c = text[p];
+        if (c == '"' || c == '\'') { if (!string_token()) return false; continue; }
+        ++p;
+        if (c == '\\') { if (p == text.size()) return false; ++p; }
+        else if (c == '(') ++parentheses;
+        else if (c == ')') { if (parentheses == 0) return false; --parentheses; }
+        else if (c == '{' || c == '}') return false;
+        else if (c == ';' && parentheses == 0) { trivia(); return p == text.size(); }
+    }
+    return parentheses == 0;
+}
+
+// `insertRule` consumes one complete rule, including an EOF-closed block.
+// Comments and strings are tokens, so their braces are not block delimiters.
 bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
     const std::string trimmed = trim(text);
-    // A rule ends with its block: "a {" is not one.
-    if (trimmed.empty() || trimmed.back() != '}') return false;
-    // The at-rule a sheet holds is `@media`; the rest are not rules it can
-    // put a block in yet (a `@supports` block is flattened when the text is
-    // read, and `insertRule` does not take that as one rule).
-    if (trimmed.front() == '@') {
-        const std::string lower = ascii_lower(trimmed);
-        const bool keyframes = lower.compare(0, 10, "@keyframes") == 0 ||
-                               lower.compare(0, 18, "@-webkit-keyframes") == 0;
-        if (!keyframes && lower.compare(0, 6, "@media") != 0 &&
-            lower.compare(0, 10, "@font-face") != 0) return false;
+    if (trimmed.empty()) return false;
+
+    auto skip_trivia = [&](std::size_t& i) {
+        for (;;) {
+            while (i < trimmed.size() && is_ascii_space(trimmed[i])) ++i;
+            if (i + 1 >= trimmed.size() || trimmed[i] != '/' || trimmed[i + 1] != '*') break;
+            const auto end = trimmed.find("*/", i + 2);
+            i = end == std::string::npos ? trimmed.size() : end + 2;
+        }
+    };
+    std::size_t first = 0;
+    skip_trivia(first);
+    if (first == trimmed.size()) return false;
+    if (trimmed[first] == '@') {
+        const std::string lower = ascii_lower(trimmed.substr(first));
+        auto at_keyword = [&](const char* name) {
+            const std::string keyword(name);
+            if (lower.compare(0, keyword.size(), keyword) != 0) return false;
+            const std::size_t n = keyword.size();
+            return n == lower.size() || is_ascii_space(lower[n]) || lower[n] == '{' ||
+                   (lower[n] == '/' && n + 1 < lower.size() && lower[n + 1] == '*');
+        };
+        if (!at_keyword("@media") && !at_keyword("@keyframes") &&
+            !at_keyword("@-webkit-keyframes") && !at_keyword("@font-face")) return false;
     }
-    // One block, and nothing after it: "a { b { c {} } }" is not a style rule.
+
     int depth = 0;
-    std::size_t closed_at = std::string::npos;
+    bool opened = false;
     char quote = 0;
-    for (std::size_t i = 0; i < trimmed.size(); ++i) {
+    std::size_t i = first;
+    for (; i < trimmed.size(); ++i) {
         const char c = trimmed[i];
         if (quote) {
-            if (c == '\\' && i + 1 < trimmed.size()) { ++i; continue; }
-            if (c == quote) quote = 0;
+            if (c == '\\' && i + 1 < trimmed.size()) ++i;
+            else if (c == quote) quote = 0;
             continue;
         }
-        if (c == '"' || c == '\'') { quote = c; continue; }
-        if (c == '{') ++depth;
-        else if (c == '}' && --depth == 0) { closed_at = i; break; }
+        if (c == '/' && i + 1 < trimmed.size() && trimmed[i + 1] == '*') {
+            const auto end = trimmed.find("*/", i + 2);
+            if (end == std::string::npos) { i = trimmed.size(); break; }
+            i = end + 1;
+        } else if (c == '"' || c == '\'') quote = c;
+        else if (c == '\\' && i + 1 < trimmed.size()) ++i;
+        else if (c == ';' && depth == 0) return false;
+        else if (c == '{') { ++depth; opened = true; }
+        else if (c == '}') {
+            if (depth == 0) return false;
+            if (--depth == 0) { ++i; break; }
+        }
     }
-    if (closed_at == std::string::npos) return false;
-    for (std::size_t i = closed_at + 1; i < trimmed.size(); ++i) {
-        if (!is_ascii_space(trimmed[i])) return false;
-    }
+    if (!opened) return false;
+    skip_trivia(i);
+    if (i != trimmed.size()) return false;
+
     std::size_t at = 0;
     std::vector<SheetRulePtr> rules;
-    parse_rules(text, at, rules, false);
-    while (at < text.size() && is_ascii_space(text[at])) ++at;
-    if (rules.size() != 1 || at != text.size()) return false;
+    parse_rules(trimmed, at, rules, false);
+    while (at < trimmed.size() && is_ascii_space(trimmed[at])) ++at;
+    if (rules.size() != 1 || at != trimmed.size()) return false;
     const SheetRulePtr& rule = rules.front();
     if (!rule) return false;
-    // A style rule needs a selector; an `@media` rule needs a query.
     if (rule->is_keyframes()) {
-        // A `@keyframes` rule with no name declares nothing, and one with no
-        // frames is still the rule a script asked for.
         if (rule->keyframes_name.empty()) return false;
-    } else if (rule->is_media()) {
-        if (rule->media_text.empty()) return false;
-    } else if (!rule->is_font_face() && (rule->selector.empty() || rule->selector_text.empty())) {
+    } else if (!rule->is_media() && !rule->is_font_face() &&
+               (rule->selector.empty() || rule->selector_text.empty())) {
         return false;
     }
     out = std::move(rules.front());
@@ -6918,6 +7817,10 @@ void setup_media_rule(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSMediaRule': the index (" + std::to_string(index) +
                           ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
         }
+        if (recognized_import_rule(text)) {
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSMediaRule': an @import rule cannot be nested.");
+        }
         SheetRulePtr rule;
         if (!parse_inserted_rule(text, rule)) {
             throw_dom(realm, "SyntaxError",
@@ -7216,6 +8119,12 @@ void setup_style_sheet(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': the index (" + std::to_string(index) +
                           ") is larger than the number of rules (" +
                           std::to_string(state.sheet->rules.size()) + ").");
+        }
+        if (!state.own_sheet && index > 0 && recognized_import_rule(text)) {
+            // This engine cannot store import rules yet, so any rule before
+            // this position is necessarily a non-import rule.
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
         }
         SheetRulePtr rule;
         if (!parse_inserted_rule(text, rule)) {

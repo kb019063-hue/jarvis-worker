@@ -779,6 +779,9 @@ private:
         // 14.15 — and the sticky "last value" this replaces answered for them.
         bool completion_empty : 1{false};
         bool is_async_generator_body : 1{false};
+        /// Annex B.3.3 block-function names skipped at runtime because an
+        /// intervening lexical scope or global lexical declaration shadowed them.
+        const std::vector<std::string>* annex_b_skipped{nullptr};
     };
 
     /// An evaluated assignment target: a variable, `base[key]`, or `super.x`.
@@ -884,6 +887,18 @@ private:
     /// or hoisted inner functions. Keeps `invoke_function`'s common frame small.
     [[gnu::noinline]] EnvPtr prepare_function_env(const FunctionNode& node, const EnvPtr& env,
                                                   const std::vector<JsValue>& args);
+    [[gnu::noinline]] void bind_non_arrow_special_slots(const FunctionNode& node, const EnvPtr& env,
+                                                        const JsValue& callee, const JsValue& this_val,
+                                                        bool is_construct, const std::vector<JsValue>& args,
+                                                        const JsValue* new_target);
+    [[gnu::noinline]] void prepare_sync_call(const std::shared_ptr<const AstNode>& node_holder,
+                                             const EnvPtr& closure, const JsValue& callee,
+                                             const JsValue& this_val, const std::vector<JsValue>& args);
+    [[gnu::noinline]] void enter_pending_sync_call_into(JsValue& out);
+    [[gnu::noinline]] JsValue invoke_sync_function_slow(const FunctionNode& node, const EnvPtr& env,
+                                                        const JsValue& callee, const JsValue& this_val,
+                                                        bool is_construct, const std::vector<JsValue>& args);
+    [[gnu::noinline]] JsValue finalize_derived_constructor(const EnvPtr& env, JsValue result);
     EnvPtr acquire_env(EnvPtr parent, bool is_var_scope, bool is_strict, std::size_t reserve_cap);
     void release_env(EnvPtr& env);
     std::vector<JsValue> acquire_args(std::size_t count);
@@ -896,6 +911,7 @@ private:
     JsValue make_arguments_object(const FunctionNode& node, const JsValue& callee,
                                   const std::vector<JsValue>& args, const EnvPtr& env);
     JsValue run_function_body(const FunctionNode& node, const EnvPtr& env);
+    [[gnu::noinline]] void run_function_body_into(const FunctionNode& node, const EnvPtr& env, JsValue& out);
     JsValue run_async_body(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env);
     JsValue make_generator(const std::shared_ptr<const FunctionNode>& node, const EnvPtr& env,
                            const JsValue& callee);
@@ -914,6 +930,7 @@ private:
                                                       const EnvPtr& env, bool is_coroutine);
     void bind_parameters(const FunctionNode& node, const EnvPtr& env, const std::vector<JsValue>& args);
     void hoist_functions(const std::vector<const FunctionDeclStmt*>& functions, const EnvPtr& env);
+    void exec_annex_b_function_decl(const FunctionDeclStmt* decl, const EnvPtr& env, const Frame& frame);
     /// `name_hint` is the binding a `ClassExpression` is being evaluated for
     /// (`var A = class {}`), which names an anonymous class the way NamedEvaluation
     /// names an anonymous function; empty when nothing names it.
@@ -950,6 +967,16 @@ private:
     void settle_construct_completion(Frame& frame, bool wrote_a_value);
     Flow exec_list_impl(const std::vector<std::unique_ptr<Stmt>>& list, const EnvPtr& env,
                         Frame& frame, bool is_clause);
+    [[gnu::noinline]] Flow exec_list_tracked(const std::vector<std::unique_ptr<Stmt>>& list,
+                                             const EnvPtr& env, Frame& frame, bool is_clause);
+    [[gnu::noinline]] Flow exec_expr_stmt(const ExprStmt* stmt, const EnvPtr& env, Frame& frame);
+    [[gnu::noinline]] Flow exec_if_tracked(const IfStmt* stmt, const EnvPtr& env, Frame& frame);
+    [[gnu::noinline]] Flow exec_return_stmt(const ReturnStmt* stmt, const EnvPtr& env, Frame& frame);
+    [[gnu::noinline]] Flow exec_throw_stmt(const ThrowStmt* stmt, const EnvPtr& env);
+    [[gnu::noinline]] Flow exec_labeled_entry(const Stmt* stmt, const EnvPtr& env, Frame& frame);
+    [[gnu::noinline]] Flow exec_class_decl(const ClassDeclStmt* stmt, const EnvPtr& env);
+    [[gnu::noinline]] void exec_var_decl_with(const std::string& name, const Pattern& target,
+                                              const Expr* init, const EnvPtr& env);
     Flow exec_labeled(const Stmt* stmt, const EnvPtr& env, Frame& frame,
                       std::vector<const std::string*>& labels);
     Flow exec_for(const ForStmt* stmt, const EnvPtr& env, Frame& frame,
@@ -967,6 +994,12 @@ private:
 
     // --- Expressions --------------------------------------------------------
     JsValue evaluate(const Expr* expr, const EnvPtr& env);
+    /// Writes the result of `expr` into `out` and returns `void` so the
+    /// compiler can emit genuine sibling tail calls (`jmp`) across expression
+    /// dispatchers instead of pinning frames behind x86-64 `sret` returns.
+    void eval_into(const Expr* expr, const EnvPtr& env, JsValue& out);
+    [[gnu::noinline]] void eval_other_into(const Expr* expr, const EnvPtr& env, JsValue& out);
+    [[gnu::noinline]] void lookup_identifier_into(const std::string& name, const EnvPtr& env, JsValue& out);
     JsValue evaluate_named(const Expr* expr, const EnvPtr& env, const std::string& name_hint);
     // The expression dispatcher is the frame every nested expression pays for,
     // and a JS call chain nests it several times over. Anything that keeps a
@@ -983,11 +1016,33 @@ private:
     JsValue eval_super_member(const SuperMemberExpr* expr, const EnvPtr& env);
     JsValue eval_array_literal(const ArrayLiteralExpr* expr, const EnvPtr& env);
     JsValue eval_binary_chain(const BinaryExpr* expr, const EnvPtr& env);
+    [[gnu::noinline]] void eval_binary_short_circuit_into(const BinaryExpr* expr, const EnvPtr& env,
+                                                          JsValue& out);
+    [[gnu::noinline]] void eval_binary_expr_into(const BinaryExpr* expr, const EnvPtr& env, JsValue& out);
+    [[gnu::noinline]] void eval_binary_num_left_into(JsTokenType op, double left_num,
+                                                     const Expr* right_expr, const EnvPtr& env, JsValue& out);
+    [[gnu::noinline]] void apply_binary_num_left_in_place(JsTokenType op, double left_num, JsValue& right);
+    [[gnu::noinline]] void combine_binary_non_number_into(JsTokenType op, const JsValue& left,
+                                                          const Expr* right_expr, const EnvPtr& env,
+                                                          JsValue& out);
+    [[gnu::noinline]] bool eval_truthy(const Expr* expr, const EnvPtr& env);
+    [[gnu::noinline]] void eval_discard(const Expr* expr, const EnvPtr& env);
+    [[gnu::noinline]] JsValue eval_optional_chain(const OptionalChainExpr* expr, const EnvPtr& env);
+    [[gnu::noinline]] JsValue eval_function_expr(const FunctionExpr* expr, const EnvPtr& env);
+    [[gnu::noinline]] JsValue eval_await_expr(const AwaitExpr* expr, const EnvPtr& env);
+    [[gnu::noinline]] JsValue eval_regex_expr(const RegexLiteralExpr* expr);
+    [[gnu::noinline]] JsValue eval_spread_error();
     JsValue combine_binary(const BinaryExpr* expr, JsValue left, const EnvPtr& env);
     JsValue apply_binary(JsTokenType op, const JsValue& left, const JsValue& right);
     JsValue eval_unary(const UnaryExpr* expr, const EnvPtr& env);
     JsValue eval_assign(const AssignExpr* expr, const EnvPtr& env);
     JsValue eval_call(const CallExpr* expr, const EnvPtr& env);
+    [[gnu::noinline]] void eval_call_into(const CallExpr* expr, const EnvPtr& env, JsValue& out);
+    [[gnu::noinline]] void eval_call_identifier_into(const CallExpr* expr, const EnvPtr& env, JsValue& out);
+    [[gnu::noinline]] void eval_call_member_into(const CallExpr* expr, const EnvPtr& env, JsValue& out);
+    [[gnu::noinline]] void eval_call_general_into(const CallExpr* expr, const EnvPtr& env, JsValue& out);
+    [[gnu::noinline]] void eval_spread_argument(const SpreadExpr* spread, const EnvPtr& env,
+                                                std::vector<JsValue>& values);
     /// The `import()` arm, out of `evaluate` so the frame every expression
     /// level pays for stays small; the arm builds its error and its promise
     /// only when a script writes `import()` at all.

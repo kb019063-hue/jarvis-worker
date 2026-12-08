@@ -42,24 +42,37 @@ private:
     void end_scope();
 
     void add_local(const std::string& name);
-    /// Pre-allocates a switch lexical binding in TDZ at `m_scope_depth`.
+    /// Pre-allocates a lexical binding in TDZ at `m_scope_depth`.
     void add_predeclared_local(const std::string& name, bool is_const);
+    /// Pre-allocates deduplicated lexical declarations in TDZ and hoists
+    /// function declarations at the current scope depth.
+    void instantiate_scope_lexicals(const std::vector<LexicalDecl>& lexicals,
+                                    const std::vector<const FunctionDeclStmt*>& functions,
+                                    size_t search_start);
     void emit_local_get(int slot, const std::string& name);
     void emit_local_set(int slot, const std::string& name);
-    void emit_function_value(const FunctionNode& node, const std::string* name_hint = nullptr);
+    void emit_function_value(const FunctionNode& node, const std::string* name_hint = nullptr,
+                             bool is_function_expr = false);
+    /// Throws a compiler refusal if `name` refers to this named function
+    /// expression's own binding or to any local in an enclosing compiler frame.
+    void reject_enclosing_local(const std::string& name) const;
+    /// Finds a function-scoped `var` slot at depth 0 for Annex B.3.3 updates.
+    int resolve_var_local(const std::string& name) const;
     /// The BindingIdentifier case of a declarator: `var a = v`, including
     /// where the binding lives (a function's local slot, or the global
     /// object's property at the script level). Consumes the value on top of
     /// the stack exactly once.
     void compile_binding(const std::string& name, JsDeclKind kind);
-    /// Dispatch on the shape of a binding target: a name, or an array
-    /// pattern. An object pattern is refused here, loudly, rather than
-    /// compiled wrongly.
+    /// Dispatch on the shape of a binding target: a name, an array pattern,
+    /// or an object pattern. Assignment targets (`a.b`) are refused here,
+    /// loudly, rather than compiled wrongly.
     void compile_pattern(const Pattern& pattern, JsDeclKind kind);
     /// The BindingPattern case of a declarator: `var [a, b = 1, ...rest] = v`,
-    /// recursively. The value is on top of the stack; it consumes it. Array
-    /// patterns only — object patterns stay refused rather than half-done.
+    /// recursively. The value is on top of the stack; it consumes it.
     void compile_array_binding(const Pattern& pattern, JsDeclKind kind);
+    /// The ObjectBindingPattern case: `var { a, b: [c] = [1], ...rest } = v`,
+    /// recursively. The value is on top of the stack; it consumes it.
+    void compile_object_binding(const Pattern& pattern, JsDeclKind kind);
     /// Records a local at `depth` rather than at the scope being compiled, for
     /// a `var` nested in a block: it belongs to the enclosing function.
     void add_local_at(const std::string& name, int depth);
@@ -119,27 +132,24 @@ private:
     };
 
     std::shared_ptr<BytecodeFunction> m_function;
+    const BytecodeCompiler* m_parent{nullptr};
+    std::string m_self_expr_name;
+    // Sibling hoisted function names in the scope currently being instantiated,
+    // visible to earlier sibling functions so self/mutual recursion refuses
+    // instead of silently emitting a global lookup.
+    std::vector<std::string> m_pending_locals;
     std::vector<Local> m_locals;
     int m_scope_depth{0};
     bool m_is_function{false};
     int m_protected_depth{0};
     int m_catch_depth{0};
-    // Direct eval cannot see VM catch-array lexical slots. Each binding also
-    // records its catch-body scope depth, for guarded nested lexical shadows.
+    // Direct eval cannot see VM destructuring catch lexical slots.
     int m_array_catch_depth{0};
-    std::vector<std::string> m_array_catch_names;
-    std::vector<int> m_array_catch_body_depths;
-    // Only a declaration that is the first direct statement in a block may
-    // shadow a catch name: earlier statements could observe its TDZ.
-    const VarDeclStmt* m_first_block_declaration{nullptr};
     int m_finalizer_depth{0};
     // Inlined return finalizers run with a pending return value on the stack.
-    // Keep track of switch contexts removed while unwinding so nested
-    // array-catch shadow guards stay conservative inside switches.
     int m_inlined_finalizer_depth{0};
-    int m_inlined_switch_depth{0};
-    // Switch case functions already hoisted on switch entry.
-    std::vector<const FunctionDeclStmt*> m_hoisted_switch_functions;
+    // Functions already hoisted on block, switch, function, or script entry.
+    std::vector<const FunctionDeclStmt*> m_hoisted_functions;
     // Active runtime handlers, outermost first. A null body denotes catch.
     // Loop depth orders the handlers and iterator closes on a return.
     struct ReturnHandler {
@@ -151,8 +161,6 @@ private:
         int inlined_finalizer_depth{0};
         int catch_depth{0};
         int array_catch_depth{0};
-        std::vector<std::string> array_catch_names;
-        std::vector<int> array_catch_body_depths;
     };
     std::vector<ReturnHandler> m_return_handlers;
     int m_completion_slot{-1};

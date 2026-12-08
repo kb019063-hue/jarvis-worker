@@ -1,6 +1,6 @@
 # `all: revert` drops what the user-agent sheet sets, except `display`
 
-**Still open, and a step back from `main` as it was before Phase 817.**
+**Still open.** Phase 893 made `all` and a property written alone answer from the user-agent layer in both cascades, and the numbers the reader answers are now its own sheet's -- an `h1` reads `32px` and `21.44px`, a link `rgb(0, 0, 238)`, a `td` `1px`, as the plain element of the same page does, where the row's table measured 28px/16px/`#0066cc`/`0px`. See [the phase](../phases/893-all-revert-reaches-the-user-agent-sheet.md). What is left is the 26-kinds page: 30 of its 78 elements laid out as the plain element on `a3f2a3d` (10 on `main`), and it has not been brought to 78.
 `all: revert` gives a subtree its default look back: every property rolls
 back to what the user-agent sheet says of that element. Until Phase 817
 `all` was read by nobody, so the element kept that look. Since then
@@ -36,6 +36,46 @@ and `margin: revert` on a `p` `0px`, where the sheet says `700`, `32px` and
 `16px`. `revert` is answered like `unset` for every property but `display`.
 What Phase 817 changed is that `all` now reaches every property with it,
 where before it reached none.
+
+**Also open: what the element inherits.** `revert` of a property the
+user-agent sheet does not set is `unset`, so an inherited property takes its
+parent's value. Measured on 7 December 2026 by the landing session, `main` at
+`79f3e55`: in `<div style="color: rgb(200,0,0); font-size: 30px; font-style:
+italic; text-align: right; line-height: 50px; letter-spacing: 2px">` a
+`<span class=r>` is told `rgb(0, 0, 0)`, `16px`, `normal`, `start`, `normal`
+and `normal`, the initial values, and is painted in the parent's colour 59.5
+wide where the plain `span` beside it is 54.2. Of thirty pairs, each `all`
+case beside the element it should equal in such a parent, 5 are told as their
+pair, 6 are laid out as it and 3 painted as it. Whoever mends this row asks
+in a parent that sets what is inherited, and not only directly under `body`:
+#893 answered a property missing from the sheet with its initial value in
+both cascades, and the text that was painted `#c80000` at 30px came out
+`#000000` at 16px (sent back on 7 December, in #893).
+
+**With Phase 893, and what it leaves.** Measured on 8 December 2026 by the
+landing session against Chromium 158 (`tools/watch/try.sh`): 280 cases, an
+element of thirty kinds under `all: revert`, `all: unset` or one property
+reverted, alone, over an author rule and after earlier declarations of its
+own rule, in a parent that sets what is inherited; 21 properties read of
+each, and its text as painted. Whole cases as the browser has them: 149
+before Phase 893 and 232 with it. Text painted in the browser's colour: 134
+of 280 and 264. Laid out as the plain element beside it: 21 of 39 and 36.
+The author's rectangle and border are no longer painted under `revert` and
+`unset`. Left, each in a case that was wrong before it as well:
+
+- an `h1`, `h2` or `h3` under `all: revert` in a parent of 30px reads
+  `32px`, `24px`, `18.72px` and margins to match, the sizes of a 16px
+  parent, where the plain element beside it reads `60px`, `45px`, `35.1px`
+  and both are laid out so; `small`, `sub` and `sup` read `13.3333px` where
+  `25px`. The reader's table holds lengths where the sheet has `em`;
+- a `ul` or `ol` under `all: revert` reads `margin-left: 40px` beside its
+  `padding-left: 40px`, where the plain one reads `0px` and `40px`;
+- a `td` or `th` reads `vertical-align: inherit` where `middle`;
+- `all: inherit` over an author rule reads `border-top-width: 3px` where
+  `0px`, and still paints the author's border and background.
+
+(A `td` under `all: revert` reads `padding: 1px`, as the plain `td` does
+and as HTML's sheet has it; Chromium reads `0px` there, and is not followed.)
 
 How it was seen:
 

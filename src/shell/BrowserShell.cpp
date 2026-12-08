@@ -89,6 +89,9 @@ void BrowserShell::show_page(const std::string& html, const std::string& content
     m_document = std::make_shared<Document>();
     m_document->set_url(ResourceLoader::address_of(m_current_url));
     m_document->set_viewport_size(m_viewport_w, m_viewport_h);
+    // The referrer the navigation to this page carried, if any (Phase 919).
+    m_document->set_referrer_url(m_pending_referrer);
+    m_pending_referrer.clear();
 
     MimeType mime;
     const bool parsed_mime = MimeType::parse(content_type, mime);
@@ -155,9 +158,18 @@ bool BrowserShell::back() {
     m_history_index--;
     std::string prev_url = m_history[m_history_index];
 
+    // A traversal re-sends the entry's referrer, the way the session
+    // history entry keeps it (Phase 919).
+    const std::string& entry_referrer = m_history_referrers[m_history_index];
+    const std::string& entry_policy = m_history_policies[m_history_index];
+    m_pending_referrer = entry_referrer.empty()
+        ? std::string()
+        : ResourceLoader::referrer_for_request(entry_referrer, prev_url, entry_policy);
+
     // Load without altering history vector
-    auto resp = ResourceLoader::load_navigation(prev_url);
+    auto resp = ResourceLoader::load_navigation(prev_url, entry_referrer, entry_policy);
     if (!resp.success) {
+        m_pending_referrer.clear();
         m_status_message = "Failed to load: " + resp.error_message;
         return false;
     }
@@ -166,6 +178,7 @@ bool BrowserShell::back() {
                         ? resp.url
                         : prev_url;
     show_page(resp.body, resp.content_type);
+    apply_response_referrer_policy(resp);
 
     m_scroll_y = 0.0f;
     m_scroll_x = 0.0f;
@@ -181,8 +194,16 @@ bool BrowserShell::forward() {
     m_history_index++;
     std::string next_url = m_history[m_history_index];
 
-    auto resp = ResourceLoader::load_navigation(next_url);
+    // A traversal re-sends the entry's referrer (Phase 919).
+    const std::string& entry_referrer = m_history_referrers[m_history_index];
+    const std::string& entry_policy = m_history_policies[m_history_index];
+    m_pending_referrer = entry_referrer.empty()
+        ? std::string()
+        : ResourceLoader::referrer_for_request(entry_referrer, next_url, entry_policy);
+
+    auto resp = ResourceLoader::load_navigation(next_url, entry_referrer, entry_policy);
     if (!resp.success) {
+        m_pending_referrer.clear();
         m_status_message = "Failed to load: " + resp.error_message;
         return false;
     }
@@ -191,6 +212,7 @@ bool BrowserShell::forward() {
                         ? resp.url
                         : next_url;
     show_page(resp.body, resp.content_type);
+    apply_response_referrer_policy(resp);
 
     m_scroll_y = 0.0f;
     m_scroll_x = 0.0f;
@@ -203,7 +225,15 @@ bool BrowserShell::forward() {
 
 bool BrowserShell::reload() {
     if (m_current_url.empty()) return false;
-    auto resp = ResourceLoader::load_navigation(m_current_url);
+    // A reload sends the same referrer the page's own navigation sent
+    // (Phase 919): it is the page's, under the page's policy.
+    std::string reload_referrer;
+    std::string reload_policy;
+    if (m_document && !m_document->referrer_url().empty()) {
+        reload_referrer = m_document->referrer_url();
+        reload_policy = m_document->effective_referrer_policy();
+    }
+    auto resp = ResourceLoader::load_navigation(m_current_url, reload_referrer, reload_policy);
     if (!resp.success) {
         m_status_message = "Reload failed: " + resp.error_message;
         return false;
@@ -213,6 +243,7 @@ bool BrowserShell::reload() {
         m_current_url = resp.url;
     }
     show_page(resp.body, resp.content_type);
+    apply_response_referrer_policy(resp);
 
     rebuild_layout();
     m_status_message = "Reloaded " + m_current_url;
@@ -221,8 +252,22 @@ bool BrowserShell::reload() {
 }
 
 bool BrowserShell::navigate_to(const std::string& url) {
-    auto resp = ResourceLoader::load_navigation(url);
+    // A navigation with no referrer behind it: a typed address, a reload
+    // the shell started on its own. `document.referrer` answers "".
+    return navigate_to(url, "", "");
+}
+
+bool BrowserShell::navigate_to(const std::string& url, const std::string& referrer_url,
+                               const std::string& referrer_policy) {
+    // What the navigation carries: the policy works the `Referer` out of the
+    // referrer, and the page built from the response answers
+    // `document.referrer` with the same string (Phase 919).
+    m_pending_referrer = referrer_url.empty()
+        ? std::string()
+        : ResourceLoader::referrer_for_request(referrer_url, url, referrer_policy);
+    auto resp = ResourceLoader::load_navigation(url, referrer_url, referrer_policy);
     if (!resp.success) {
+        m_pending_referrer.clear();
         m_status_message = "Error loading " + url + ": " + resp.error_message;
         std::string error_html = "<html><head><title>Error</title><style>body{font-size:16px;color:#ef4444;background-color:#0f172a;margin:20px;}h1{color:#f87171;}</style></head><body><h1>Navigation Error</h1><p>" + resp.error_message + "</p></body></html>";
         m_document = HtmlParser::parse(error_html);
@@ -241,12 +286,17 @@ bool BrowserShell::navigate_to(const std::string& url) {
     // Update history
     if (!m_history.empty() && m_history_index + 1 < m_history.size()) {
         m_history.erase(m_history.begin() + m_history_index + 1, m_history.end());
+        m_history_referrers.erase(m_history_referrers.begin() + m_history_index + 1, m_history_referrers.end());
+        m_history_policies.erase(m_history_policies.begin() + m_history_index + 1, m_history_policies.end());
     }
     m_history.push_back(final_url);
+    m_history_referrers.push_back(referrer_url);
+    m_history_policies.push_back(referrer_policy);
     m_history_index = m_history.size() - 1;
     m_current_url = final_url;
 
     show_page(resp.body, resp.content_type);
+    apply_response_referrer_policy(resp);
 
     m_scroll_y = 0.0f;
     m_scroll_x = 0.0f;
@@ -271,6 +321,16 @@ void BrowserShell::set_viewport_size(float width, float height) {
     }
     rebuild_layout();
     m_dirty = true;
+}
+
+void BrowserShell::apply_response_referrer_policy(const ResourceResponse& response) {
+    if (!m_document) return;
+    const auto it = response.headers.find("referrer-policy");
+    if (it == response.headers.end()) return;
+    m_document->set_header_referrer_policy(Document::parse_referrer_policy(it->second));
+    // A `<meta name="referrer">` of the parse outranks the header, which is
+    // the meta tree builder stored first and `effective_referrer_policy()`
+    // answers.
 }
 
 void BrowserShell::rebuild_layout() {
@@ -585,6 +645,16 @@ bool BrowserShell::activate_focused() {
     if (item.is_link && !item.href.empty()) {
         std::string next_url = ResourceLoader::resolve_url(m_current_url, item.href);
         m_status_message = "Following link to " + next_url;
+        // Keyboard activation carries the referrer a click carries: the
+        // anchor's `noreferrer` keyword, else its `referrerpolicy`
+        // attribute or the document's own (Phase 919).
+        if (m_document && el) {
+            if (Document::element_sends_no_referrer(*el)) {
+                return navigate_to(next_url, "", "");
+            }
+            const std::string policy = Document::element_referrer_policy(*el, *m_document);
+            return navigate_to(next_url, m_document->url(), policy);
+        }
         return navigate_to(next_url);
     }
 
@@ -768,6 +838,20 @@ bool BrowserShell::click_at(float x, float y) {
                                                      : m_current_url;
                     const std::string next_url = ResourceLoader::resolve_url(base_url, target);
                     if (!next_url.empty()) {
+                        // The anchor's referrer: its `noreferrer` keyword
+                        // (HTML §4.2.5.3, a token of the whitespace-
+                        // separated `rel` list) sends nothing at all, and
+                        // otherwise its `referrerpolicy` attribute names
+                        // the policy, else the navigating document's own
+                        // (Phase 919).
+                        if (m_document) {
+                            if (Document::element_sends_no_referrer(*elem)) {
+                                return navigate_to(next_url, "", "");
+                            }
+                            const std::string policy =
+                                Document::element_referrer_policy(*elem, *m_document);
+                            return navigate_to(next_url, m_document->url(), policy);
+                        }
                         return navigate_to(next_url);
                     }
                     break;

@@ -78,12 +78,14 @@ TEST(the_bytecode_vm_binds_a_catch_array) {
         }
         assert(refused);
     }
-    // Defaults, object patterns and closures remain refused.
+    // Catch parameter defaults and computed keys now execute on the VM.
+    agree("try{throw []}catch([a=1]){String(a)}", "1");
+    agree("try{throw [[]]}catch([[a=1]]){String(a)}", "1");
+    agree("try{throw {}}catch({a=1}){String(a)}", "1");
+    agree("try{throw {a:1}}catch({['a']:a}){String(a)}", "1");
+    // Direct eval and closures inside destructuring catch remain refused.
     for (const char* source : {
         "var x=1;try{throw [2]}catch([x]){eval(\"x\")}",
-        "try{throw []}catch([a=1]){a}",
-        "try{throw [[]]}catch([[a=1]]){a}",
-        "try{throw {a:1}}catch({a}){a}",
         "try{throw [1]}catch([a]){function f(){return a}f()}",
     }) {
         TestPage page;

@@ -1046,6 +1046,9 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, hash_float(max_width_percent));
     hash_combine(h, hash_float(min_height_percent));
     hash_combine(h, hash_float(max_height_percent));
+    hash_combine(h, hash_float(text_indent));
+    hash_combine(h, hash_float(text_indent_percent));
+    hash_combine(h, hash_float(text_indent_calc));
     hash_edges(h, margin_percent);
     hash_edges(h, padding_percent);
     // The length part of a `calc()` that kept its percentage. Not part of the
@@ -1107,6 +1110,7 @@ std::size_t ComputedStyle::hash() const {
         (static_cast<uint32_t>(direction) << 25) |
         (static_cast<uint32_t>(unicode_bidi) << 26);
     hash_combine(h, flags);
+    if (!writing_mode.empty()) hash_combine(h, std::hash<std::string>{}(writing_mode));
     hash_combine(h, (static_cast<std::size_t>(text_decoration_style) << 8) |
                     (static_cast<std::size_t>(text_decoration_thickness_kind) << 1) |
                     (text_decoration_color_set ? 1u : 0u));
@@ -1394,6 +1398,12 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.line_height = key->line_height;
     s.line_height_number = key->line_height_number;
     s.text_align = key->text_align;
+    // Inherited (CSS Text 3 §2.1): an anonymous block wrapping a run of inline
+    // content establishes the formatting context the first line's indent is
+    // read from, so the share travels here with the rest of the copy.
+    s.text_indent = key->text_indent;
+    s.text_indent_percent = key->text_indent_percent;
+    s.text_indent_calc = key->text_indent_calc;
     s.copy_text_decoration_from(*key);
     // Inherited, but not a longhand of the shorthand, so not in the copy above.
     s.text_underline_position = key->text_underline_position;
@@ -1404,6 +1414,7 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // here because the wrap the line pass puts around this text is chosen
     // from this style, not from an ancestor's.
     s.direction = key->direction;
+    s.writing_mode = key->writing_mode;
     s.unicode_bidi = key->unicode_bidi;
     s.white_space = key->white_space;
     s.visibility = key->visibility;
@@ -2468,7 +2479,9 @@ static bool defers_its_percentage(std::string_view prop) {
         "min-height",  "max-height",  "margin-top",     "margin-right",
         "margin-bottom", "margin-left", "padding-top",  "padding-right",
         "padding-bottom", "padding-left", "top",        "right",
-        "bottom",      "left",
+        "bottom",      "left",        "text-indent",
+        "inset-block-start", "inset-block-end", "inset-inline-start",
+        "inset-inline-end",
     };
     for (const std::string_view name : kBoxLengths) {
         if (prop == name) return true;
@@ -3055,6 +3068,18 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 out.emplace_back(bottom, tokens[2]); out.emplace_back(left, tokens[3]);
                 break;
         }
+        return true;
+    }
+
+    // The logical inset shorthands: `inset-block` is block-start block-end,
+    // `inset-inline` inline-start inline-end, one value for both sides (CSS
+    // Logical 1 §3). They expand to the *logical* longhands, which map to
+    // their physical sides where the cascade applies them.
+    if (prop == "inset-block" || prop == "inset-inline") {
+        auto tokens = split_tokens(trim(val));
+        if (tokens.empty() || tokens.size() > 2) return false;
+        out.emplace_back(prop + "-start", tokens[0]);
+        out.emplace_back(prop + "-end", tokens.size() == 1 ? tokens[0] : tokens[1]);
         return true;
     }
 
@@ -3913,6 +3938,7 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
         "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end",
         "display", "position", "float", "clear", "visibility", "overflow",
+        "writing-mode",
         "overflow-x", "overflow-y", "box-sizing", "aspect-ratio", "contain",
         "object-fit", "object-position", "isolation", "mix-blend-mode",
         "clip", "clip-path", "z-index", "order",
@@ -3957,19 +3983,30 @@ void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& p
         style.custom_properties[prop] = raw_val;
         return;
     }
+    // `-webkit-background-clip` is the name pages write for `background-clip`
+    // (CSS Backgrounds 4; the Compatibility Standard lists it as an alias), and
+    // every browser reads it as one property with the plain name. Read here,
+    // before the shorthands and the cascade's order decide anything, so that a
+    // prefixed and a plain declaration of the same element compete in one
+    // property rather than the prefixed one being dropped as unknown -- which
+    // is what left `-webkit-background-clip: text` filling the whole box while
+    // the `color: transparent` beside it made the headline unreadable.
+    static const std::string kPrefixedBackgroundClip = "-webkit-background-clip";
+    static const std::string kBackgroundClip = "background-clip";
+    const std::string& name = prop == kPrefixedBackgroundClip ? kBackgroundClip : prop;
     std::string resolved_val = raw_val;
     if (resolved_val.find("var(") != std::string::npos) {
         resolved_val = resolve_var_functions(resolved_val, style.custom_properties);
     }
     // CSS custom properties are not shorthands.
     std::vector<std::pair<std::string, std::string>> longhands;
-    if (expand_shorthand(prop, resolved_val, longhands)) {
+    if (expand_shorthand(name, resolved_val, longhands)) {
         for (const auto& [longhand, longhand_value] : longhands) {
             apply_longhand(style, longhand, longhand_value);
         }
         return;
     }
-    apply_longhand(style, prop, resolved_val);
+    apply_longhand(style, name, resolved_val);
 }
 
 bool StyleResolver::parse_underline_offset(std::string_view val, UnderlineOffset& kind, float& value) const {
@@ -4115,6 +4152,39 @@ bool StyleResolver::apply_text_decoration_shorthand(ComputedStyle& style, std::s
         style.text_decoration_thickness = 0.0f;
     }
     return true;
+}
+
+// CSS Logical 1 §4 and CSS Writing Modes 3: the physical side a logical
+// inset names, in the writing mode and direction on the style. The same
+// side table as `margin_padding_partner` in the read path
+// (DomStyleBindings.cpp), without the property prefix: `inset-block-start`
+// answers `top` in a horizontal block and `right` in `vertical-rl`.
+static std::string inset_physical_side(const std::string& logical,
+                                       const std::string& writing_mode,
+                                       bool rtl) {
+    std::string mode = writing_mode;
+    for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    // The legacy SVG keywords are the modern modes they were renamed to
+    // (CSS Writing Modes 3 §3.1), as the read path reads them.
+    const bool horizontal = mode == "horizontal-tb" || mode == "lr" || mode == "lr-tb" ||
+                            mode == "rl" || mode == "rl-tb";
+    const bool vertical_rl = mode == "vertical-rl" || mode == "sideways-rl" ||
+                             mode == "tb" || mode == "tb-rl";
+    const bool vertical_lr = mode == "vertical-lr" || mode == "sideways-lr";
+    if (!horizontal && !vertical_rl && !vertical_lr) return std::string();
+    const bool sideways_lr = mode == "sideways-lr";
+    const std::string block_start = horizontal ? "top" : vertical_rl ? "right" : "left";
+    const std::string block_end = horizontal ? "bottom" : vertical_rl ? "left" : "right";
+    const bool inline_start_is_bottom = horizontal ? false : (sideways_lr != rtl);
+    const std::string inline_start = horizontal ? (rtl ? "right" : "left")
+                                                : (inline_start_is_bottom ? "bottom" : "top");
+    const std::string inline_end = horizontal ? (rtl ? "left" : "right")
+                                              : (inline_start_is_bottom ? "top" : "bottom");
+    if (logical == "inset-block-start") return block_start;
+    if (logical == "inset-block-end") return block_end;
+    if (logical == "inset-inline-start") return inline_start;
+    if (logical == "inset-inline-end") return inline_end;
+    return std::string();
 }
 
 void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& raw_val) const {
@@ -4473,9 +4543,24 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "background-color" || prop == "background") {
         // The `background` shorthand never reaches here as one value: the
         // shorthand expander above has already split it into these longhands.
-        Color parsed;
-        if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
-            style.background_color = parsed;
+        //
+        // The CSS-wide keywords, which this branch had no answer for at all:
+        // `initial`, `unset` and `revert` all fell into the colour parser,
+        // which refused them, so an earlier `background-color` in the same
+        // block survived an `all` written after it. `background-color` does
+        // not inherit, so all three are `transparent` and `inherit` keeps the
+        // copy from the parent, which is already in `style` (finding 893, the
+        // landing session's third point -- it is not a `revert` fault:
+        // `all: initial` was painting the same rectangle).
+        if (val_lower == "initial" || val_lower == "unset" || is_revert_value(val_lower)) {
+            style.background_color = Color(0, 0, 0, 0);
+        } else if (val_lower == "inherit") {
+            // Nothing to do: the inherited copy is already in `style`.
+        } else {
+            Color parsed;
+            if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
+                style.background_color = parsed;
+            }
         }
     } else if (prop == "background-image") {
         // One layer per comma-separated image (CSS Backgrounds 3 §3.3): each
@@ -4568,10 +4653,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (valid && !layers.empty()) style.background_attachment_layers = std::move(layers);
         }
     } else if (prop == "background-origin") {
-        // The same list grammar as background-clip, and the same refusal of `inherit`.
+        // The same list grammar as background-clip. `inherit` takes the parent's
+        // list, one entry per layer (CSS Cascade 4 §7.3), as text-decoration does.
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_origin_layers = {BackgroundOrigin::PaddingBox};
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            if (m_inherit_parent) style.background_origin_layers = m_inherit_parent->background_origin_layers;
+        } else {
             std::vector<BackgroundOrigin> layers;
             bool valid = true;
             for (const auto& item : split_top_level_commas(val_lower)) {
@@ -4583,12 +4671,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (valid && !layers.empty()) style.background_origin_layers = std::move(layers);
         }
     } else if (prop == "background-clip") {
-        // Not inherited, so `inherit` is refused like the other background longhands.
         // A list is one entry per layer; any entry it cannot read drops the whole
-        // declaration, as an invalid value does.
+        // declaration, as an invalid value does. `inherit` takes the parent's list.
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_clip_layers = {BackgroundClip::BorderBox};
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            if (m_inherit_parent) style.background_clip_layers = m_inherit_parent->background_clip_layers;
+        } else {
             std::vector<BackgroundClip> layers;
             bool valid = true;
             for (const auto& item : split_top_level_commas(val_lower)) {
@@ -4684,7 +4773,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val == "relative") style.position = Position::Relative;
         else if (val == "absolute") style.position = Position::Absolute;
         else if (val == "fixed") style.position = Position::Fixed;
-    } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left") {
+    } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left" ||
+               prop == "inset-block-start" || prop == "inset-block-end" ||
+               prop == "inset-inline-start" || prop == "inset-inline-end") {
+        // A logical inset is a spelling of the physical side it names (CSS
+        // Logical 1 §4): both spellings write the same fields here, in
+        // cascade order, so whichever was written later wins and layout
+        // reads one value either way. The side depends on the writing mode
+        // and direction the element ends up with — `resolve_style` settles
+        // both before the block is applied (finding 917).
+        std::string side = prop;
+        if (prop.starts_with("inset-")) {
+            side = inset_physical_side(prop, style.writing_mode,
+                                       style.direction == Direction::Rtl);
+            if (side.empty()) return;
+        }
         auto inset = [&](float& px, float& percent, bool& set, float& calc_static) {
             set = val != "auto";
             if (deferred) {
@@ -4701,9 +4804,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             px = pct ? 0.0f : number;
             percent = pct ? number : 0.0f;
         };
-        if (prop == "top") inset(style.top, style.inset_percent.top, style.has_top, style.calc_parts.inset.top);
-        else if (prop == "right") inset(style.right, style.inset_percent.right, style.has_right, style.calc_parts.inset.right);
-        else if (prop == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom, style.calc_parts.inset.bottom);
+        if (side == "top") inset(style.top, style.inset_percent.top, style.has_top, style.calc_parts.inset.top);
+        else if (side == "right") inset(style.right, style.inset_percent.right, style.has_right, style.calc_parts.inset.right);
+        else if (side == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom, style.calc_parts.inset.bottom);
         else inset(style.left, style.inset_percent.left, style.has_left, style.calc_parts.inset.left);
     } else if (prop == "z-index") {
         try {
@@ -5082,6 +5185,34 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.font_family = val;
     } else if (prop == "text-align") {
         parse_text_align(val_lower, style.text_align);
+    } else if (prop == "text-indent") {
+        // CSS Text 3 §2.1: the first line of a block starts this far in.
+        // Inherited, so `inherit` keeps the copy of the parent's style that is
+        // already here; `initial` and `unset` are the initial value, 0.
+        // A share of the containing block's width is layout's to resolve, and
+        // a `calc()` that kept one is split above into the share and the
+        // length beside it (the way `margin-left` carries its own). A share
+        // below zero is kept raw: the line hangs out, and `non_negative_share`
+        // is for the properties that cannot say that.
+        if (val_lower == "initial" || val_lower == "unset") {
+            style.text_indent = 0.0f;
+            style.text_indent_percent = kNoPercent;
+            style.text_indent_calc = 0.0f;
+        } else if (val_lower != "inherit") {
+            if (deferred) {
+                style.text_indent = 0.0f;
+                style.text_indent_percent = deferred_percent;
+                style.text_indent_calc = deferred_pixels;
+            } else if (is_percentage_value(val)) {
+                style.text_indent = 0.0f;
+                style.text_indent_percent = parse_length(val, 0.0f);
+                style.text_indent_calc = 0.0f;
+            } else {
+                style.text_indent = parse_length(val, 0.0f);
+                style.text_indent_percent = kNoPercent;
+                style.text_indent_calc = 0.0f;
+            }
+        }
     } else if (prop == "direction") {
         // Inherited, so `inherit`/`unset` need no branch: the value copied
         // from the parent is already here. `initial` is ltr (CSS Writing
@@ -5089,6 +5220,19 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "initial") style.direction = Direction::Ltr;
         else if (val_lower != "inherit" && val_lower != "unset") {
             parse_direction(val_lower, style.direction);
+        }
+    } else if (prop == "writing-mode") {
+        // Inherited, so `inherit`/`unset` keep the value copied from the
+        // parent; `initial` is `horizontal-tb` (CSS Writing Modes 3 §3.1).
+        // Stored lowercased: layout lays every mode as horizontal, but the
+        // side a logical inset names is read off this as the cascade applies
+        // it (finding 917), so the declaration has to reach the style.
+        if (val_lower == "initial") style.writing_mode = "horizontal-tb";
+        else if (val_lower != "inherit" && val_lower != "unset") {
+            static const std::unordered_set<std::string> kWritingModes = {
+                "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl",
+                "sideways-lr", "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"};
+            if (kWritingModes.count(val_lower)) style.writing_mode = val_lower;
         }
     } else if (prop == "unicode-bidi") {
         // Not inherited: `initial`/`unset`/`normal` all land on Normal, and
@@ -6380,10 +6524,14 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_kerning = parent_style->font_kerning;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
+        style.text_indent = parent_style->text_indent;
+        style.text_indent_percent = parent_style->text_indent_percent;
+        style.text_indent_calc = parent_style->text_indent_calc;
         style.text_underline_position = parent_style->text_underline_position;
         style.text_underline_offset_kind = parent_style->text_underline_offset_kind;
         style.text_underline_offset = parent_style->text_underline_offset;
         style.direction = parent_style->direction;
+        style.writing_mode = parent_style->writing_mode;
         style.white_space = parent_style->white_space;
         style.visibility = parent_style->visibility;
         if (!parent_style->custom_properties.empty()) style.custom_properties = parent_style->custom_properties;
@@ -6572,15 +6720,31 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     //
     // One value per covered property, the winning one, in the order the sheet
     // writes them, so a later UA rule still wins over an earlier one.
+    // The sheet writes shorthands (`h1 { margin: 16px 0 }`), and `revert`
+    // answers a *longhand*, so each shorthand is expanded here into the
+    // longhands it sets. Without this a `margin-top` under `all: revert` found
+    // nothing in the map and took the initial value, which is why the margins
+    // read back and were not laid out (finding 893, the landing session's
+    // first point).
     std::unordered_map<std::string, std::string> ua_values;
     std::vector<std::string> ua_order;
+    auto remember = [&](const std::string& property, const std::string& value) {
+        if (property.rfind("--", 0) == 0) return;
+        if (ua_values.find(property) == ua_values.end()) ua_order.push_back(property);
+        ua_values[property] = value;
+    };
     for (const auto& m : matched) {
         if (m.tier != 0) continue;
         const std::string& property = m.decl->property;
         if (property.rfind("--", 0) == 0) continue;
-        auto found = ua_values.find(property);
-        if (found == ua_values.end()) ua_order.push_back(property);
-        ua_values[property] = m.decl->value;
+        std::vector<std::pair<std::string, std::string>> parts;
+        if (expand_shorthand(property, m.decl->value, parts) && !parts.empty()) {
+            for (const auto& [longhand, longhand_value] : parts) remember(longhand, longhand_value);
+            // The shorthand itself is kept too, for a `revert` asked of it.
+            remember(property, m.decl->value);
+        } else {
+            remember(property, m.decl->value);
+        }
     }
 
     std::vector<const Declaration*> cascade_order;
@@ -6631,6 +6795,13 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // declaration written before it either. Source order is the cascade's
     // first rule after importance, so the block is replayed in order below and
     // the shorthand takes its turn in the sequence it was written in.
+    // What the element inherits, taken before any of the passes below writes
+    // to the style: `font_decls` applies the block's own `font-size` first, so
+    // a copy taken after it is the block's value and not the parent's --
+    // which is why `font-size: 30px; all: unset` kept its 30px (finding 893,
+    // the landing session's third point).
+    const Color inherited_color = style.color;
+    const float inherited_font_size = style.font_size;
     for (const auto* declaration : font_decls) {
         std::string value = declaration->value;
         if (value.find("var(") != std::string::npos) {
@@ -6649,6 +6820,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         m_root_font_size = style.font_size;
     }
     m_em_base = style.font_size;
+    const bool inherited_dark_color_scheme = style.dark_color_scheme;
     apply_all(scheme_decls);
     apply_all(color_decls);
     // ...and then the block in source order, once, with the size left out of it
@@ -6749,6 +6921,47 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             }
         }
     };
+    // `writing-mode` and `direction` are settled before the block is applied:
+    // a logical inset is mapped to its physical side as the cascade applies
+    // it, and the side it names is the mode and direction the element ends
+    // up with, wherever in the block they were written (CSS Logical 1 §4;
+    // finding 917). The loop below applies both again in order, so the
+    // cascade's own answer is unchanged either way.
+    auto settle_axis = [&](const char* target) {
+        const bool covers_writing_mode = std::string_view(target) == "writing-mode";
+        for (const auto* declaration : cascade_order) {
+            const std::string& p = declaration->property;
+            // `all` covers `writing-mode` and not `direction` (CSS Cascade 5
+            // §2 excludes direction, unicode-bidi and custom properties).
+            const bool is_all = covers_writing_mode && p == "all";
+            if (p != target && !is_all) continue;
+            std::string value = declaration->value;
+            if (value.find("var(") != std::string::npos) {
+                value = resolve_var_functions(value, style.custom_properties);
+            }
+            if (is_revert(keyword_of(value))) {
+                apply_reverted(target);
+                continue;
+            }
+            if (is_all) {
+                std::string keyword;
+                for (char ch : value) {
+                    if (!std::isspace(static_cast<unsigned char>(ch))) {
+                        keyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+                    }
+                }
+                if (keyword != "initial" && keyword != "unset" && keyword != "inherit" &&
+                    keyword != "revert" && keyword != "revert-layer") {
+                    continue;
+                }
+                apply_longhand(style, target, keyword);
+                continue;
+            }
+            apply_declaration(style, p, value);
+        }
+    };
+    settle_axis("writing-mode");
+    settle_axis("direction");
     for (const auto* declaration : cascade_order) {
         const std::string& prop = declaration->property;
         if (prop.rfind("--", 0) == 0 || prop == "color" || prop == "color-scheme") continue;
@@ -6773,20 +6986,78 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 keyword != "revert-layer") {
                 continue;
             }
-            if (is_revert(keyword)) {
-                // `all: revert` gives the element back the user-agent sheet's
-                // look, not the initial values: a block stays a block.
-                for (const auto& longhand : all_longhands()) {
-                    if (longhand == "color" || longhand == "color-scheme" || longhand == "font-size") continue;
-                    const auto found = ua_values.find(longhand);
-                    apply_longhand(style, longhand,
-                                   found == ua_values.end() ? std::string("initial") : found->second);
+            // `all` covers `font-size`, `color` and `color-scheme` too, and
+            // those three are settled *above* this loop, which then skips
+            // them -- so they must be answered here or the `all` would not
+            // reach them at all. That was this phase's own defect: an `h1`
+            // under `.r { all: revert }` kept the whole cascade's 28px and
+            // its inherited colour, because the loop skipped them and
+            // `reapply_after` only puts back declarations written *after*
+            // the `all`, of which there were none (finding 893).
+            // `unset` on an inherited property is `inherit`, on any other the
+            // initial value; leaving the value alone is only right when nothing
+            // earlier in the same block set it, and something earlier usually
+            // did. `inherit` is answered by `apply_longhand` keeping the copy
+            // taken from the parent, which is what the element must get back.
+            auto inherited = [](const char* name) {
+                static const std::unordered_set<std::string> s_inherited = {
+                    "color", "font-size", "font-family", "font-weight", "font-style",
+                    "font-variant", "font-stretch", "line-height", "letter-spacing",
+                    "word-spacing", "text-align", "text-transform", "text-indent",
+                    "white-space", "visibility", "cursor", "direction", "quotes",
+                    "list-style-type", "list-style-position", "list-style-image",
+                    "color-scheme", "text-rendering", "text-wrap", "word-break",
+                    "overflow-wrap", "hyphens", "caption-side", "empty-cells",
+                    "border-collapse", "border-spacing",
+                };
+                return s_inherited.count(name) != 0;
+            };
+            auto value_for = [&](const char* name) -> std::string {
+                if (keyword == "unset") return inherited(name) ? "inherit" : "initial";
+                if (!is_revert(keyword)) return keyword;
+                // CSS Cascade 5 §7.3.1: `revert` rolls the property back to
+                // the earlier origin's declaration, and **where that origin
+                // says nothing it is `unset`** -- which for an inherited
+                // property is the parent's value. Answering `initial` there
+                // was a step back from `main`: a span under a parent that set
+                // its colour read black instead of the parent's, and one under
+                // `body` read black instead of `body`'s (finding 893, the
+                // landing session's fourth point).
+                const auto found = ua_values.find(name);
+                if (found != ua_values.end()) return found->second;
+                return inherited(name) ? "inherit" : "initial";
+            };
+            for (const auto& longhand : all_longhands()) {
+                // `inherit` inside this loop means "put back what the element
+                // inherits", and `apply_longhand` answers that by leaving the
+                // value alone -- which by now is the block's own. `font-size`
+                // and `color` are the two the loop carries that the element
+                // inherits and that an earlier declaration can have set, so
+                // they are restored from the copies taken above rather than
+                // left (finding 893, the landing session's third point:
+                // `font-size: 30px; all: unset` was still laid out at 30px).
+                const std::string value = value_for(longhand.c_str());
+                if (value == "inherit") {
+                    if (longhand == "font-size") style.font_size = inherited_font_size;
+                    else if (longhand == "color") style.color = inherited_color;
+                    else if (longhand == "color-scheme") style.dark_color_scheme = inherited_dark_color_scheme;
+                    else apply_longhand(style, longhand, value);
+                    continue;
                 }
-            } else {
-                for (const auto& longhand : all_longhands()) {
-                    apply_longhand(style, longhand, keyword);
-                }
+                apply_longhand(style, longhand, value);
             }
+            // The three the loop above skips are applied here, in the same
+            // source-order position, then anything written after the `all`
+            // is re-applied over them.
+            const std::string font_size_value = value_for("font-size");
+            const std::string color_value = value_for("color");
+            const std::string scheme_value = value_for("color-scheme");
+            if (font_size_value == "inherit") style.font_size = inherited_font_size;
+            else apply_longhand(style, "font-size", font_size_value);
+            if (color_value == "inherit") style.color = inherited_color;
+            else apply_longhand(style, "color", color_value);
+            if (scheme_value == "inherit") style.dark_color_scheme = inherited_dark_color_scheme;
+            else apply_longhand(style, "color-scheme", scheme_value);
             reapply_after(declaration, "color");
             reapply_after(declaration, "color-scheme");
             reapply_font_size_after(declaration);
@@ -6827,6 +7098,22 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             value = resolve_var_functions(value, style.custom_properties);
         }
         apply_declaration(style, declaration->property, value);
+    }
+
+    // CSS 2.1 §9.7 (`position`) and §9.5.1 (`float`), CSS Display 3 §2.7:
+    // an out-of-flow or floated box is **blockified**, and `inline` computes
+    // to `block`. It runs after the whole cascade, when `display` and
+    // `position` are both final, because the two declarations may come in
+    // any order. The engine's `Display` enum has no separate `inline-flex`
+    // or `inline-grid` (both parse to the block-level keyword), so the two
+    // inline forms of box are the ones that change here: without it a
+    // `position: absolute` span stayed `Display::Inline`, `build_boxes`
+    // made it an `InlineNode`, and a block child split the span out of the
+    // tree -- Chromium 158 reports `display: block` and a real box for the
+    // same element (finding 940).
+    if ((style.is_out_of_flow() || style.is_floated()) &&
+        (style.display == Display::Inline || style.display == Display::InlineBlock)) {
+        style.display = Display::Block;
     }
 
     if (style.border_radius_percent >= 0.0f && style.width > 0.0f) {

@@ -627,6 +627,19 @@ struct ComputedStyle {
     /// `text-align: start` is the initial value (CSS Text 3 §2.1) and what a
     /// `dir`-aware line resolves: `Start` follows `direction`, `Left` does not.
     TextAlign text_align{TextAlign::Start};
+    /// `text-indent` (CSS Text 3 §2.1): the first line of a block starts this
+    /// far in from the content edge, and later lines start at the edge again.
+    /// Inherited. `text_indent` is the used pixels; a share of the block's
+    /// own inline-axis inner size is kept apart in `text_indent_percent`
+    /// (`kNoPercent` when there is none — and a negative share is a share,
+    /// since `text-indent: -10%` hangs the line out) with `text_indent_calc`
+    /// the length a `calc()` carried beside it. The share is resolved where
+    /// the lines are broken, `layout_inline_formatting_context`, because
+    /// that inner size is not named until then — not in
+    /// `resolve_percentages`, whose basis is the containing block's width.
+    float text_indent{0.0f};
+    float text_indent_percent{kNoPercent};
+    float text_indent_calc{0.0f};
     TextDecoration text_decoration{TextDecoration::None};
     TextDecorationStyle text_decoration_style{TextDecorationStyle::Solid};
     /// `text-decoration-color: currentcolor` (the initial value) is "not set":
@@ -644,6 +657,12 @@ struct ComputedStyle {
     UnderlineOffset text_underline_offset_kind{UnderlineOffset::Auto};
     float text_underline_offset{0.0f};
     Direction direction{Direction::Ltr};
+    /// The computed `writing-mode` (CSS Writing Modes 3), lowercased. The
+    /// engine lays every mode as horizontal — no layout pass reads this —
+    /// but a logical inset is mapped to its physical side from it as the
+    /// cascade applies the declaration (finding 917), so it has to be part
+    /// of the style the mapping reads.
+    std::string writing_mode{"horizontal-tb"};
     UnicodeBidi unicode_bidi{UnicodeBidi::Normal};
     WhiteSpace white_space{WhiteSpace::Normal};
     VerticalAlign vertical_align{VerticalAlign::Baseline};

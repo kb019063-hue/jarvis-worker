@@ -1193,9 +1193,13 @@ void perform(Realm& r, const RequestState& state, RequestResponse& out) {
     context.mode = RequestMode::Cors;
     context.include_credentials = state.with_credentials;
     context.allow_local_files = false;
-    // XMLHttpRequest's referrer is the document, under its default policy.
+    // XMLHttpRequest's referrer is the document, under the document's own
+    // policy — the response header, else the meta of the parse (Phase 896):
+    // an XHR has no referrerPolicy of its own, so its request's policy is
+    // the policy container's.
     context.send_referrer = true;
     context.referrer_url = context.document_url;
+    context.referrer_policy = r.document ? r.document->effective_referrer_policy() : "";
 
     std::unordered_map<std::string, std::string> combined_headers;
     for (const auto& [name, val] : state.request_headers) {
@@ -2471,6 +2475,11 @@ void navigate_to(Realm& r, const JsValue& value, bool replace) {
 void navigate_form(Realm& realm, const Url& target, const std::string& method, const std::string& body,
                    const std::string& content_type, bool replace) {
     if (!realm.document || !realm.window.is_object()) return;
+    // The referrer a form navigation carries is worked out from the
+    // submitting document — captured before `location` moves to the
+    // target (Phase 919).
+    const std::string submitting_url = realm.document->url();
+    const std::string submitting_policy = realm.document->effective_referrer_policy();
     std::string method_lc = method;
     for (char& c : method_lc) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     if (!method_lc.empty() && method_lc != "get" && method_lc != "post") method_lc = "get";
@@ -2513,7 +2522,8 @@ void navigate_form(Realm& realm, const Url& target, const std::string& method, c
     const uint64_t realm_id = realm.id;
     std::string fetch_body = body;
     std::string fetch_ct = content_type;
-    EventLoop::default_loop().post_task([realm_id, fetch_url, fetch_method, fetch_body, fetch_ct]() {
+    EventLoop::default_loop().post_task([realm_id, fetch_url, fetch_method, fetch_body, fetch_ct,
+                                         submitting_url, submitting_policy]() {
         Realm* r = find_realm(realm_id);
         if (!r || !r->alive) return;
         ResourceRequestContext ctx;
@@ -2528,6 +2538,14 @@ void navigate_form(Realm& realm, const Url& target, const std::string& method, c
             ctx.base_url = fetch_url;
         }
         ctx.mode = RequestMode::NoCors;
+        // A form submission is a navigation too: its `Referer` is worked
+        // out of the submitting document under its effective policy,
+        // captured before `location` moved (Phase 919).
+        if (r->document) {
+            ctx.send_referrer = true;
+            ctx.referrer_url = submitting_url;
+            ctx.referrer_policy = submitting_policy;
+        }
         std::unordered_map<std::string, std::string> headers;
         if (!fetch_ct.empty()) headers["Content-Type"] = fetch_ct;
         (void)ResourceLoader::load_for_page(fetch_url, ctx, fetch_method, headers, fetch_body);
@@ -2580,6 +2598,12 @@ ResourceRequestContext make_module_request_context(Realm& realm, const Document&
         ascii_lower(strip_ascii_space(script.get_attribute("crossorigin"))) == "use-credentials") {
         ctx.include_credentials = true;
     }
+    // A module script is a subresource too: `Referer` from the document,
+    // under the script's `referrerpolicy` attribute when it names one
+    // (Phase 919).
+    ctx.send_referrer = true;
+    ctx.referrer_url = ctx.document_url;
+    ctx.referrer_policy = Document::element_referrer_policy(script, document);
     return ctx;
 }
 
@@ -3126,6 +3150,15 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
         }
         ctx.base_url = ctx.document_url;
         ctx.mode = RequestMode::NoCors;
+        // The iframe's navigation is a page load of its own: it sends a
+        // `Referer` from the parent document, under the iframe's own
+        // `referrerpolicy` attribute when it names one, else the parent's
+        // policy (Phase 919).
+        ctx.send_referrer = true;
+        ctx.referrer_url = ctx.document_url;
+        if (pr->document) {
+            ctx.referrer_policy = Document::element_referrer_policy(*iframe_ptr, *pr->document);
+        }
 
         const std::string fetch_href = target_url.href(true);
         std::string fetch_method = navigation_method.empty() ? std::string("GET") : navigation_method;
@@ -3153,6 +3186,10 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
 
         auto new_doc = std::make_shared<Document>();
         new_doc->set_url(final_url);
+        // The frame's `document.referrer` is what its navigation carried,
+        // worked out by the policy above (Phase 919).
+        new_doc->set_referrer_url(ResourceLoader::referrer_for_request(
+            ctx.referrer_url, final_url, ctx.referrer_policy));
         init_iframe_document_context(*pr, *iframe_ptr, *new_doc, sandbox);
         iframe_ptr->set_content_document(new_doc);
         child_interp->navigate_document(new_doc);

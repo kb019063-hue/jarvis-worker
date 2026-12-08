@@ -22,7 +22,18 @@ one or two container rules does not feel it. A design system with a dozen
 does: a script that reads styles in a loop stops for seconds, and with
 thirty rules for most of a minute.
 
-**Still open:** all of it. It is on `main` since Phase 845, which gave the
+**Done in Phase 906** ([phase](../phases/906-getcomputedstyle-shares-one-reads-work.md),
+[finding](../findings/906-every-container-rule-asked-for-every-ancestor-again.md)):
+one read of the styles of a tree computes each block and each answer of a
+container query once and shares them with every rule that asks. The 32 calls
+of the table below take 10 ms with 32 rules (21,693 ms before), and 13 ms
+with 32 rules on a page of three nested query containers (88,434 ms with 12
+rules before). The answers are the same as before: the suite
+`tests/suites/906-getcomputedstyle-with-many-container-rules.cpp` reads every
+box in both readers and after every kind of change a page makes between two
+reads.
+
+**Still open:** nothing of it. It is on `main` since Phase 845, which gave the
 computed reader its container queries, and Phase 876 made it slower by a
 third at 4 rules, three times at 8 and 1.8 times at 32: its condition tree
 is evaluated the same way, once for each rule at each call. Not profiled.

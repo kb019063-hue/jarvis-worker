@@ -197,7 +197,7 @@ DEEP_RANDOM ?= 300
 DEEP_ASAN_RANDOM ?= 150
 DEEP_ASAN_DEPTH ?= 10000
 
-.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
+.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-svg-ctm verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
 
 all: $(TARGET)
 
@@ -832,6 +832,136 @@ walkers-selftest:
 	@python3 tools/computed/diff_walkers.py --self-test
 	@python3 tools/computed/walkers.py --vocabulary
 
+## a selection — `window.getSelection()`: its anchor and its focus (which need not
+## be in document order), the ranges it holds, `collapse`, `setBaseAndExtent`,
+## `extend`, `selectAllChildren`, `addRange`/`removeRange`, `isCollapsed`, `type`,
+## and what `deleteFromDocument` leaves. Graded only where jsdom and Chromium agree,
+## with a ledger (`tests/computed/selection-ledger.txt`) that may only fall. Three
+## shapes are excluded because the references disagree: a selection's `toString()`
+## across a block boundary, `direction`, and `containsNode(node, true)`.
+## `--mutation` changes one text node on the page the engine alone reads.
+.PHONY: diff-selection diff-selection-write diff-selection-mutation selection-selftest
+diff-selection: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET)
+
+diff-selection-write: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET) --write
+
+diff-selection-mutation: $(TARGET)
+	@python3 tools/computed/diff_selection.py --binary $(TARGET) --mutation
+
+selection-selftest:
+	@python3 tools/computed/diff_selection.py --self-test
+	@python3 tools/computed/selection.py --vocabulary
+
+## the objects a tree hands out — `classList` and `relList` (`DOMTokenList`), the
+## `attributes` map (`NamedNodeMap`), `dataset` (`DOMStringMap`), and the live
+## collections (`children`, `getElementsByClassName`, `childNodes`) against the
+## static one `querySelectorAll` returns. Graded only where jsdom and Chromium
+## agree, with a ledger (`tests/computed/collections-ledger.txt`) that may only
+## fall — this lane found nothing to put in it. `--mutation` renames a token on the
+## page the engine alone reads.
+.PHONY: diff-collections diff-collections-write diff-collections-mutation collections-selftest
+diff-collections: $(TARGET)
+	@python3 tools/computed/diff_collections.py --binary $(TARGET)
+
+diff-collections-write: $(TARGET)
+	@python3 tools/computed/diff_collections.py --binary $(TARGET) --write
+
+diff-collections-mutation: $(TARGET)
+	@python3 tools/computed/diff_collections.py --binary $(TARGET) --mutation
+
+collections-selftest:
+	@python3 tools/computed/diff_collections.py --self-test
+	@python3 tools/computed/collection_objects.py --vocabulary
+
+## a dispatch — the three phases, listeners in order, `stopPropagation` against
+## `stopImmediatePropagation`, `once`, a listener added or removed mid-dispatch,
+## `preventDefault` and the return value, `composedPath`, an event dispatched from
+## inside its own dispatch, the `AbortSignal` option and the three throws. Graded
+## only where jsdom and Chromium agree. Every listener is wrapped: a listener that
+## throws does not propagate out of `dispatchEvent`, so an unwrapped one would
+## answer `''` and agree with itself in all three implementations.
+.PHONY: diff-events diff-events-write diff-events-mutation events-selftest
+diff-events: $(TARGET)
+	@python3 tools/computed/diff_events.py --binary $(TARGET)
+
+diff-events-write: $(TARGET)
+	@python3 tools/computed/diff_events.py --binary $(TARGET) --write
+
+diff-events-mutation: $(TARGET)
+	@python3 tools/computed/diff_events.py --binary $(TARGET) --mutation
+
+events-selftest:
+	@python3 tools/computed/diff_events.py --self-test
+	@python3 tools/computed/events_corpus.py --vocabulary
+
+## a form's state — `value` against `defaultValue` and the dirty flag, `type` changed
+## under a live control, the validity flags (`valueMissing`, `typeMismatch`,
+## `badInput`, `stepMismatch`, `rangeOverflow`, `customError`), `checkValidity` on a
+## control and on its form, `willValidate` and a disabled `fieldset`, `<select>`
+## single and multiple, radio groups, `label.control`, `<output>`, `stepUp`,
+## `setSelectionRange`, the live `elements` list, `requestSubmit` and the submit
+## event, and `FormData`. Every question builds its own form from one template, so
+## nothing one question does is visible to another. Graded only where jsdom and
+## Chromium agree.
+.PHONY: diff-forms diff-forms-write diff-forms-mutation forms-selftest
+diff-forms: $(TARGET)
+	@python3 tools/computed/diff_forms.py --binary $(TARGET)
+
+diff-forms-write: $(TARGET)
+	@python3 tools/computed/diff_forms.py --binary $(TARGET) --write
+
+diff-forms-mutation: $(TARGET)
+	@python3 tools/computed/diff_forms.py --binary $(TARGET) --mutation
+
+forms-selftest:
+	@python3 tools/computed/diff_forms.py --self-test
+	@python3 tools/computed/forms_corpus.py --vocabulary
+
+## a refusal — what a DOM call throws and with what: the `DOMException` name
+## (`NotFoundError`, `HierarchyRequestError`, `SyntaxError`, `InvalidCharacterError`,
+## `NamespaceError`, `NotSupportedError`, `InUseAttributeError`, `IndexSizeError`),
+## whether it is a `DOMException` at all (a `TypeError` is not), and its legacy
+## code — plus the calls that are silent where a neighbour throws. Ten lanes found
+## their defects in exactly this strictness. Graded only where jsdom and Chromium
+## agree, and the one string the mutation control rewrites is refused by every
+## question that uses it.
+.PHONY: diff-refusals diff-refusals-write diff-refusals-mutation refusals-selftest
+diff-refusals: $(TARGET)
+	@python3 tools/computed/diff_refusals.py --binary $(TARGET)
+
+diff-refusals-write: $(TARGET)
+	@python3 tools/computed/diff_refusals.py --binary $(TARGET) --write
+
+diff-refusals-mutation: $(TARGET)
+	@python3 tools/computed/diff_refusals.py --binary $(TARGET) --mutation
+
+refusals-selftest:
+	@python3 tools/computed/diff_refusals.py --self-test
+	@python3 tools/computed/refusals_corpus.py --vocabulary
+
+## the values a declaration gives back — `getPropertyValue` after `setProperty`,
+## after `cssText`, after the `style` attribute and after `insertRule`, plus
+## `getComputedStyle`, `length`/`item`, the priority and a `cssText` fixed point.
+## Shorthands that must be reordered (`columns`), split (`grid-area`, `overflow`),
+## normalised (`0` to `0px`, `RED` to `rgb()`) or promoted (`flex: 1` to `1 1 0%`),
+## and two-axis `border-radius`. Graded only where jsdom and Chromium agree; the
+## ledger holds 1,081 answers in three causes and may only fall.
+.PHONY: diff-values diff-values-write diff-values-mutation values-selftest
+diff-values: $(TARGET)
+	@python3 tools/computed/diff_values.py --binary $(TARGET)
+
+diff-values-write: $(TARGET)
+	@python3 tools/computed/diff_values.py --binary $(TARGET) --write
+
+diff-values-mutation: $(TARGET)
+	@python3 tools/computed/diff_values.py --binary $(TARGET) --mutation
+
+values-selftest:
+	@python3 tools/computed/diff_values.py --self-test
+	@python3 tools/computed/values_corpus.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned
@@ -1270,6 +1400,13 @@ fuzz-media: $(MEDIA_CHECK_TARGET)
 ## and upstream WPT CSS Color 4/5 valid/invalid computed vectors.
 verify-color: $(COLOR_CHECK_TARGET)
 	@python3 tools/verify_color.py --binary $(COLOR_CHECK_TARGET)
+
+## SVG getCTM()/getScreenCTM() against pinned headless Chromium. jsdom has no
+## getCTM, so Chromium is the only reference; the script measures the quarter
+## turns, the preserveAspectRatio modes, the nesting order and the screen
+## offset, and every mismatch is nonzero.
+verify-svg-ctm: $(TARGET)
+	@python3 tools/conformance/verify_svg_ctm.py --binary $(BUILD_DIR)/litebird
 
 ## Adversarial grammar + mutation fuzzing of the CSS Color 4/5 parser, math
 ## evaluator, color-mix(), relative colors, and space conversions.

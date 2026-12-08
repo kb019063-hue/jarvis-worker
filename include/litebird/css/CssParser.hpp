@@ -11,6 +11,13 @@ namespace litebird {
 /// var() are accepted for resolution by the cascade.
 bool css_keyword_value_is_valid(std::string_view property, std::string_view value);
 
+/// Whether the property is one whose value GridGrammar.hpp parses from the
+/// source text with its escapes intact: `grid-column-end: \31st` is the
+/// ident `1st` and `grid-column-end: 1st` is a number and an ident and
+/// invalid, and only the source says which was written. A value of one of
+/// these is not decoded before the grammar sees it (Phase 944).
+bool is_grid_property(const std::string& property);
+
 /// The prelude of an `@container` at-rule, read whole (CSS Containment 3
 /// §4.4): an optional `<container-name>` and a `<container-condition>` of
 /// `not`, `and` and `or` over size features, or a list of such conditions of

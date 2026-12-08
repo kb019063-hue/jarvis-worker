@@ -422,8 +422,89 @@ void Heap::mark_object(HeapObject* obj) {
     m_gray_stack.push_back(obj);
 }
 
+/// Runs the gray work list to exhaustion. Returns true when a cell was
+/// actually traced, which is what the ephemeron drain uses to tell a pass
+/// that found something from one that did not.
+bool Heap::drain_gray() {
+    bool progress = false;
+    while (!m_gray_stack.empty() || !m_gray_environments.empty() || !m_gray_maps.empty()) {
+        if (!m_gray_stack.empty()) {
+            HeapObject* obj = m_gray_stack.back();
+            m_gray_stack.pop_back();
+            obj->trace(*this);
+            progress = true;
+        } else if (!m_gray_environments.empty()) {
+            void* env = m_gray_environments.back();
+            m_gray_environments.pop_back();
+            // Walk outwards; a scope already seen in this collection ends the walk.
+            while (env) {
+                void* parent = g_environment_tracer.trace(*this, env);
+                env = (parent && g_environment_tracer.enter(parent, m_epoch)) ? parent : nullptr;
+                progress = true;
+            }
+        } else {
+            const PropertyMap* map = m_gray_maps.back();
+            m_gray_maps.pop_back();
+            for (const auto& entry : *map) {
+                mark_value(entry.second);
+                if (entry.setter) mark_value(*entry.setter);
+            }
+            progress = true;
+        }
+    }
+    return progress;
+}
+
+/// Marks `value` and answers true when it was not already marked. A function
+/// counts as newly marked when its own cell or its closure was.
+bool Heap::mark_value_reporting(const JsValue& value) {
+    bool was_new = false;
+    if (value.object_val) was_new |= !value.object_val->is_marked;
+    if (const JsObject* own = value.payload_cell()) was_new |= !own->is_marked;
+    if (!was_new && value.type != JsType::Function) return false;
+    mark_value(value);
+    return was_new;
+}
+
 bool Heap::first_visit(const void* storage) {
     return m_visited_storage.insert(storage).second;
+}
+
+/// True when `value` is reachable in the pass that has just run: a live cell
+/// carrying the mark, or a function keeping its own cell. An unmarked cell is
+/// not reachable even when a stale handle count keeps its memory alive -- the
+/// count is a memory question, the mark is the reach question, and a weak key
+/// is asked the second (Phase 931).
+bool Heap::is_marked_reachable(const JsValue& value) const {
+    if (value.type == JsType::Function) {
+        if (const JsObject* own = value.payload_cell()) {
+            if (own->is_marked) return true;
+        }
+    }
+    if (value.object_val) return value.object_val->is_marked;
+    // A symbol is not a cell: its identity is the shared extra block that
+    // carries its description, and a weak-keyed entry must follow the
+    // symbol's own lifetime, or a key the script still holds would have its
+    // entry dropped (Phase 931, suite 914's GC block). Nothing marks a
+    // symbol, so asking whether one is reachable is asking whether it still
+    // exists -- true for every symbol a table can name.
+    if (value.type == JsType::Symbol) return true;
+    // Anything else reaches nothing. A WeakMap refuses a primitive key, so
+    // this answer only decides entries a broken table could not have made.
+    return false;
+}
+
+Heap::WeakEntryDropper Heap::s_weak_entry_dropper{};
+
+void Heap::set_weak_entry_dropper(WeakEntryDropper dropper) {
+    s_weak_entry_dropper = dropper;
+}
+
+void Heap::mark_ephemeron(const JsValue& key, const JsValue& value, void* owner) {
+    // The count pass is not a mark: an entry is storage a native holder may
+    // keep alive, and must not be counted as a reference (Phase 931).
+    if (m_counting) return;
+    m_ephemerons.push_back(Ephemeron{key, value, owner});
 }
 
 void Heap::for_each_cell(const std::function<void(const JsObject&)>& visit) const {
@@ -591,29 +672,40 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
         }
 
         // 3. Mark everything reachable from the roots.
-        while (!m_gray_stack.empty() || !m_gray_environments.empty() || !m_gray_maps.empty()) {
-            if (!m_gray_stack.empty()) {
-                HeapObject* obj = m_gray_stack.back();
-                m_gray_stack.pop_back();
-                obj->trace(*this);
-            } else if (!m_gray_environments.empty()) {
-                void* env = m_gray_environments.back();
-                m_gray_environments.pop_back();
-                // Walk outwards; a scope already seen in this collection ends the walk.
-                while (env) {
-                    void* parent = g_environment_tracer.trace(*this, env);
-                    env = (parent && g_environment_tracer.enter(parent, m_epoch)) ? parent : nullptr;
-                }
-            } else {
-                const PropertyMap* map = m_gray_maps.back();
-                m_gray_maps.pop_back();
-                for (const auto& entry : *map) {
-                    mark_value(entry.second);
-                    if (entry.setter) mark_value(*entry.setter);
-                }
+        drain_gray();
+        m_visited_storage.clear();
+
+        // 3b. Drain the ephemerons (Phase 931). A weak collection's value is
+        //     reachable only when its key is. Each pass marks the values whose
+        //     keys are already marked and then finishes the ordinary drain,
+        //     because that value may reach a cell whose trace reports another
+        //     entry. A pass that marked nothing ends the loop; a pass always
+        //     either marks a cell or leaves the next pass with nothing to do,
+        //     so this terminates.
+        m_draining_ephemerons = true;
+        bool marked_in_pass = true;
+        while (marked_in_pass) {
+            marked_in_pass = false;
+            for (auto& entry : m_ephemerons) {
+                if (entry.done) continue;
+                if (!is_marked_reachable(entry.key)) continue;
+                entry.done = true;
+                // Only a cell newly marked by the value counts: mark_value is
+                // idempotent, so asking the cell first is what tells us.
+                marked_in_pass |= mark_value_reporting(entry.value);
+            }
+            marked_in_pass |= drain_gray();
+        }
+        // A key nothing reached takes its whole entry with it, which is the
+        // only way the collection's storage shrinks (Phase 931).
+        if (s_weak_entry_dropper.drop) {
+            for (const auto& entry : m_ephemerons) {
+                if (is_marked_reachable(entry.key)) continue;
+                s_weak_entry_dropper.drop(entry.owner, entry.key);
             }
         }
-        m_visited_storage.clear();
+        m_ephemerons.clear();
+        m_draining_ephemerons = false;
 
         // 4. Take the garbage off the cell list and note the dead scopes. Both
         //    are torn down below, once the heap is unlocked.

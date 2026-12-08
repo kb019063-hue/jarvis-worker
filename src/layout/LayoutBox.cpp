@@ -614,6 +614,10 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     apply(updated.max_height, updated.max_height_percent, updated.calc_parts.max_height, height_basis, true);
     apply_edges(updated.margin, updated.margin_percent, updated.calc_parts.margin, width_basis, false);
     apply_edges(updated.padding, updated.padding_percent, updated.calc_parts.padding, width_basis, true);
+    // `text-indent` is not resolved here: its share is of the block's own
+    // inline-axis inner size (CSS Text 3, `text-indent`), which is not named
+    // until the block lays its lines out — `layout_inline_formatting_context`
+    // asks for it there.
 
     if (!(updated == *style)) {
         style = std::make_shared<const ComputedStyle>(std::move(updated));
@@ -803,14 +807,20 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.width = std::min(dimensions.content.width, max_w);
     }
 
-    // Margin: auto centering (in-flow block-level only; inline-block auto margins
-    // compute to 0 per CSS 2.1 §10.3.9, and out-of-flow auto margins are solved
-    // against the insets per §10.3.7 in resolve_out_of_flow_positions, not §10.3.3).
-    if (!s.is_inline_block() && !s.is_out_of_flow()) {
+    // Resolve the horizontal block equation for in-flow block-level boxes
+    // (CSS 2.1 §10.3.3). Inline-block auto margins compute to zero per §10.3.9;
+    // floats use §10.3.5, and out-of-flow margins are solved against the insets
+    // in resolve_out_of_flow_positions rather than here. When all terms are
+    // specified and the equation is over-constrained, the containing block's
+    // direction decides which physical margin is adjusted.
+    if (!s.is_inline_block() && !s.is_out_of_flow() && !s.is_floated() &&
+        !parent_is_flex_or_grid) {
         float fixed_margins = 0.0f;
         if (!s.margin_left_auto) fixed_margins += dimensions.margin.left;
         if (!s.margin_right_auto) fixed_margins += dimensions.margin.right;
-        float remaining_h = std::max(0.0f, containing_width - (dimensions.content.width + h_padding_border + fixed_margins));
+        const float free_space = containing_width -
+            (dimensions.content.width + h_padding_border + fixed_margins);
+        const float remaining_h = std::max(0.0f, free_space);
         if (s.margin_left_auto && s.margin_right_auto) {
             dimensions.margin.left = remaining_h / 2.0f;
             dimensions.margin.right = remaining_h / 2.0f;
@@ -818,6 +828,15 @@ void LayoutBox::layout_block(float containing_width) {
             dimensions.margin.left = remaining_h;
         } else if (s.margin_right_auto) {
             dimensions.margin.right = remaining_h;
+        } else if (free_space != 0.0f) {
+            const auto containing_block = parent.lock();
+            const bool containing_block_is_rtl =
+                containing_block && containing_block->style->direction == Direction::Rtl;
+            if (containing_block_is_rtl) {
+                dimensions.margin.left += free_space;
+            } else {
+                dimensions.margin.right += free_space;
+            }
         }
     }
 
@@ -1307,7 +1326,15 @@ void LayoutBox::layout_flex(float containing_width) {
                                       ? cs.width
                                       : (cs.is_inline_block() ? dimensions.content.width
                                                               : (dimensions.content.width / in_flow.size()));
+            // CSS Flexbox 1 §4.2: a flex item's own percentage margins,
+            // paddings, and widths resolve against the flex container's inner
+            // inline size, not against the item's own width or the equal-split
+            // probe width. Descendants still resolve against the item's own
+            // content width because `width_basis_override` is not inherited.
+            const float saved_width_basis = child->width_basis_override;
+            child->width_basis_override = dimensions.content.width;
             child->layout(child_avail_w);
+            child->width_basis_override = saved_width_basis;
         }
 
         // The flex base size and the hypothetical main size of every item
@@ -2795,8 +2822,37 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         return std::max(1.0f, available_width - left - right);
     };
 
+    // The first line starts at the block's `text-indent` (CSS Text 3 §2.1);
+    // every later line starts at the content edge again, which is what the
+    // two `current_x = 0.0f` resets below are for. A negative indent hangs
+    // the line out, so this start may be below zero and the wrap check
+    // `current_x + item.width > line_capacity` gives the first line the
+    // room a negative indent lends it.
+    //
+    // A share is of *this* block's own inline-axis inner size — the content
+    // width step 1 just settled — and not of the containing block's width,
+    // so it is resolved here and not in `resolve_percentages` (Chromium 158
+    // lays `text-indent: 10%` of a 400px block in an 800px body as 40).
+    float text_indent = s.text_indent;
+    if (s.text_indent_percent != kNoPercent) {
+        text_indent = dimensions.content.width * s.text_indent_percent / 100.0f +
+                      s.text_indent_calc;
+    }
+    // CSS 2.1 §16.1: the indentation is the element's first line box, so an
+    // anonymous block carries the inherited indent only when it is its
+    // parent's first child — `<div style="text-indent:40px">aaa<div>…</div>
+    // after</div>` indents `aaa` and starts `after` at the edge, as Chromium
+    // does. The element's own box (a block with inline content) is never
+    // anonymous and always takes the indent.
+    if (box_type == BoxType::AnonymousBlock) {
+        const auto p = parent.lock();
+        if (!p || p->children.empty() || p->children[0].get() != this) {
+            text_indent = 0.0f;
+        }
+    }
+
     LineBox current_line;
-    float current_x = 0.0f;
+    float current_x = text_indent;
     float line_top = 0.0f;              // running y used for band queries
     float line_left = 0.0f;
     float line_right = 0.0f;

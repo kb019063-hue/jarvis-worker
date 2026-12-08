@@ -1,5 +1,6 @@
 #include "litebird/layout/LayoutTree.hpp"
 #include "litebird/css/DocumentStyles.hpp"
+#include "litebird/dom/Document.hpp"
 #include "litebird/dom/FormState.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/TreeWalk.hpp"
@@ -394,10 +395,22 @@ void normalize_block_children(
         box->box_type != BoxType::TableCellNode) return;
     if (box->children.empty()) return;
 
+    // An out-of-flow box is not part of the flow: it neither joins an inline
+    // run nor splits one (finding 940). `establishes_ifc` skips such children
+    // the same way, so a blockified `position: absolute` span among text
+    // leaves the paragraph one line -- Chromium 158 keeps `abcd efgh` on a
+    // single line with the span at (100,120) above it. Counting it as a
+    // block here would wrap each side of it into its own anonymous block and
+    // break the line in two.
+    auto in_flow = [](const std::shared_ptr<LayoutBox>& ch) {
+        return !(ch && ch->style && ch->style->is_out_of_flow());
+    };
+
     bool has_block = false;
     bool has_inline = false;
 
     for (const auto& ch : box->children) {
+        if (!in_flow(ch)) continue;
         if (is_block_level_box(*ch)) {
             has_block = true;
         } else {
@@ -412,6 +425,13 @@ void normalize_block_children(
     SharedComputedStyle anon_style;
 
     for (const auto& ch : box->children) {
+        if (!in_flow(ch)) {
+            // Kept where it is, between the runs: the box is out of the flow
+            // and the inline formatting context skips it when it lays the
+            // runs out (finding 940).
+            normalized.push_back(ch);
+            continue;
+        }
         bool is_block_level = is_block_level_box(*ch);
         if (is_block_level) {
             current_anon = nullptr;
@@ -751,11 +771,22 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
     for (std::size_t i = 0; i < images.size(); ++i) {
         const std::string& url_spec = style.background_layers[i].url;
         if (url_spec.empty()) continue;
-        if (starts_with_data_scheme(url_spec)) {
-            images[i] = load_data_uri(url_spec);
+        std::string raw_url;
+        const CssUrlOrigin* sheet_origin = nullptr;
+        DocumentStyles::untag_sheet_url(*doc, url_spec, raw_url, sheet_origin);
+        if (raw_url.empty()) continue;
+        if (starts_with_data_scheme(raw_url)) {
+            images[i] = load_data_uri(raw_url);
             continue;
         }
-        const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, url_spec);
+        ResourceRequestContext layer_ctx = ctx;
+        if (sheet_origin) {
+            layer_ctx.base_url = sheet_origin->base_url;
+            layer_ctx.send_referrer = true;
+            layer_ctx.referrer_url = sheet_origin->referrer_url;
+            layer_ctx.referrer_policy = sheet_origin->referrer_policy;
+        }
+        const std::string resolved = ResourceLoader::resolve_url(layer_ctx.base_url, raw_url);
         if (resolved.empty()) continue;
         bool in_cache = false;
         auto cached = doc->find_cached_image(resolved, in_cache);
@@ -764,7 +795,7 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
             continue;
         }
         if (!doc->allow_external_image_fetch()) continue;
-        ResourceResponse resp = ResourceLoader::load_for_page(url_spec, ctx);
+        ResourceResponse resp = ResourceLoader::load_for_page(raw_url, layer_ctx);
         std::shared_ptr<ImageData> image;
         if (resp.success && !resp.body.empty()) {
             const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());
@@ -824,6 +855,9 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
             if (co == "use-credentials") creds = true;
         }
         ctx = DocumentStyles::request_context(*doc, mode, creds);
+        // The img's own `referrerpolicy` attribute overrides the document's
+        // for this one request (Phase 919).
+        ctx.referrer_policy = Document::element_referrer_policy(element, *doc);
     } else {
         ctx.document_url = "about:blank";
         ctx.base_url = "about:blank";

@@ -1,10 +1,12 @@
 #pragma once
 
 #include "litebird/dom/Node.hpp"
+#include "litebird/dom/Element.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -14,6 +16,14 @@ namespace litebird {
 struct ImageData;
 struct AnimatedImage;
 struct StyleSheetCache;
+
+/// Originating external stylesheet metadata for CSS `url()` loads
+/// (Referrer Policy §7.3; Chromium `CSSStyleSheetResource::GetReferrer()`).
+struct CssUrlOrigin {
+    std::string base_url;        ///< Final post-redirect stylesheet URL for relative URL resolution.
+    std::string referrer_url;    ///< Pre-stripping referrer URL (`final_url` if CORS-same-origin, else request URL).
+    std::string referrer_policy; ///< Stylesheet `Referrer-Policy` header, or `"strict-origin-when-cross-origin"` when absent.
+};
 
 /// Document type information retained from the tokenizer.
 struct Doctype {
@@ -143,6 +153,59 @@ public:
     const std::string& fallback_base_url() const { return m_fallback_base_url; }
     void set_fallback_base_url(std::string url) { m_fallback_base_url = std::move(url); }
 
+    /// The document's referrer policy (Referrer Policy §6, HTML §6.5): the
+    /// `<meta name="referrer">` directives of the parse, and the response's
+    /// `Referrer-Policy` header. Each is stored already parsed —
+    /// `parse_referrer_policy` — so an unknown or absent one is the empty
+    /// string, which leaves the default policy
+    /// (`strict-origin-when-cross-origin`, the empty answer of
+    /// `ResourceRequestContext::referrer_policy`).
+    ///
+    /// The parse is the one the Referrer Policy gives a policy list: split on
+    /// commas, trim the ASCII whitespace around each piece, and keep the last
+    /// piece that names a policy — an unknown name is ignored, not kept, and
+    /// a list with no known name answers "". `legacy` adds HTML §4.2.5's
+    /// meta-only keywords: `never` is `no-referrer`, `default` is
+    /// `no-referrer-when-downgrade`, `always` is `unsafe-url` (Chromium 158
+    /// maps them; the header does not take them).
+    static std::string parse_referrer_policy(std::string_view text, bool legacy = false);
+    const std::string& meta_referrer_policy() const { return m_meta_referrer_policy; }
+    void set_meta_referrer_policy(std::string policy) { m_meta_referrer_policy = std::move(policy); }
+    const std::string& header_referrer_policy() const { return m_header_referrer_policy; }
+    void set_header_referrer_policy(std::string policy) { m_header_referrer_policy = std::move(policy); }
+    /// What the document's own requests use when they carry no
+    /// `referrerPolicy` of their own: the meta's policy when the parse gave
+    /// one, else the header's. The meta wins where both are present, in
+    /// whatever order the page wrote them — the policy container is the
+    /// response header's first and the meta updates it as the parse goes,
+    /// which is what Chromium 158 answers (measured by the landing watch on
+    /// 7 December 2026, both orders; the row's "the header takes
+    /// precedence" was wrong there).
+    std::string effective_referrer_policy() const {
+        return m_meta_referrer_policy.empty() ? m_header_referrer_policy : m_meta_referrer_policy;
+    }
+
+    /// Whether the element's `rel` list carries the `noreferrer` keyword
+    /// (HTML §4.2.5.3): a whitespace-separated token list, matched
+    /// case-insensitively. An anchor or area that has it sends no referrer
+    /// on its navigation, whatever its `referrerpolicy` attribute says.
+    static bool element_sends_no_referrer(const Element& element);
+
+    /// The policy an element's own requests use (Phase 919): the
+    /// `referrerpolicy` attribute when it names one of the eight canonical
+    /// policies — the attribute takes HTML §4.2.5's canonical names, not the
+    /// meta's legacy keywords — and the document's effective policy when the
+    /// attribute is absent or junk.
+    static std::string element_referrer_policy(const Element& element, const Document& document);
+
+    /// The referrer this document was loaded with, already processed by the
+    /// policy its navigation used: the address of the page that navigated
+    /// here, its origin alone for a cross-origin one under the default
+    /// policy, "" when the policy said none. `document.referrer` answers
+    /// it (Phase 919).
+    const std::string& referrer_url() const { return m_referrer_url; }
+    void set_referrer_url(std::string url) { m_referrer_url = std::move(url); }
+
     /// "text/html" for a document the HTML parser made and for one made by
     /// createHTMLDocument(); an XML type ("application/xml",
     /// "application/xhtml+xml", "image/svg+xml", ...) for one the XML parser
@@ -258,6 +321,14 @@ public:
     bool allow_external_image_fetch();
     void clear_subresource_caches();
 
+    /// Per-document registry of external stylesheet origins referenced by
+    /// tagged `url()` background layers built in `DocumentStyles::build_resolver`.
+    /// Entries are deduplicated and keyed with a per-document monotonic nonce so
+    /// author-supplied control bytes in inline CSS cannot spoof an entry.
+    std::uint64_t css_url_origin_nonce() const;
+    std::size_t register_css_url_origin(const CssUrlOrigin& origin) const;
+    const CssUrlOrigin* css_url_origin(std::size_t index) const;
+
 protected:
     void dump_open(std::ostream& os, const std::string& indent, bool has_content) const override;
 
@@ -278,6 +349,13 @@ private:
     bool m_opaque_origin{false};
     std::string m_inherited_origin_url;
     std::string m_fallback_base_url;
+    /// The document's referrer policy, from `<meta name="referrer">` and from
+    /// the response's `Referrer-Policy` header (Document's comment above).
+    std::string m_meta_referrer_policy;
+    std::string m_header_referrer_policy;
+    /// What the navigation to this document carried as its referrer, after
+    /// the policy; `document.referrer` answers it.
+    std::string m_referrer_url;
     std::string m_content_type{"text/html"};
     bool m_scripting_enabled{false};
     std::string m_character_set{"UTF-8"};
@@ -301,6 +379,8 @@ private:
     std::vector<std::shared_ptr<AdoptedStyleSheet>> m_adopted_sheets;
 
     std::unique_ptr<StyleSheetCache> m_stylesheet_cache;
+    mutable std::uint64_t m_css_url_origin_nonce{0};
+    mutable std::vector<CssUrlOrigin> m_css_url_origins;
     std::unordered_map<std::string, std::shared_ptr<ImageData>> m_image_cache;
     std::unordered_map<std::string, std::shared_ptr<AnimatedImage>> m_animation_cache;
     std::size_t m_external_image_fetches{0};

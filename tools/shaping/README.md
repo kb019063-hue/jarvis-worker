@@ -954,3 +954,99 @@ Generator regenerates byte-identically. On `7870ba8f4`, CLI **273/360 →
 no report. Full **858-suite** gates, all **22** earlier font CLI controls,
 strict **119-page** pixels, fuzzing and isolated costs pass. General ScriptExtensions, Hebrew shaping/reordering, bidi/browser
 parity, matching and discovery remain open. No speedup claim.
+
+## Arabic Extended-C itemization (Phase 912, finding 912; in progress)
+
+`tests/font/912-make-arabic-script-fixtures.py` independently exhausts
+Unicode 17 Script=Arabic (Node/fontTools4.61.1 inventories agree over all
+scalars), selecting **21** assigned Extended-C characters and guarding all
+**43** holes in four contexts. **213** explicit HarfBuzz12.1.0 contracts
+include RTL Arabic, named/installed marks and Arabic-digit policy controls.
+CLI expectations use Unicode17 unicodedata2 bidi classes with Python UAX9
+source-index tracking, cross-checked by Rust UAX9 on distinct older
+class-equivalent representatives; these paragraphs have no brackets, explicit
+formatting or mirroring. This is not a claim that Rust knows every new
+Unicode17 assignment. Font outlines and visual clusters, never engine
+screenshots/tables, predict ink/area. Wider Arabic repertoire remains open.
+
+```sh
+PYTHONPATH=build/912-python-deps python3 tests/font/912-make-arabic-script-fixtures.py
+make suite SUITE=tests/suites/912-arabic-script-itemization.cpp
+python3 tests/font/912-build-cli-fixture.py
+python3 tests/font/912-check-arabic-script-render.py
+# Push first; run exclusively:
+make -j2 asan-suite SUITE=tests/suites/912-arabic-script-itemization.cpp
+# Alone, preserved pristine configured host:
+python3 tests/font/912-measure-arabic-script-cost.py --before build/912-cli-before --reps 31
+```
+
+CLI **180/213 → 213/213**, native **7752 checks** pass on `5c838436d` with
+fixture head `b089c33b3`. Sanitizer, broad gates, prior CLI controls and costs
+are pending. No general joining/bidi/matching, discovery or loading claim.
+
+Phase 912 bidi provenance: the committed, SHA256-pinned Unicode17
+`912-DerivedBidiClass-17.0.0.txt` supplies explicit classes and normative
+`@missing` defaults; unicodedata2 17.0.0 must independently agree on assigned
+fixture scalars. Source revision:
+`unicode-org/unicodetools@48afe632bf194a20bcd27c3488b49dc23274b684`,
+`unicodetools/data/ucd/17.0.0/extracted/DerivedBidiClass.txt`. Original header
+and Unicode License V3 are retained (`912-Unicode-LICENSE.txt`). Thus the
+AL default is checked from upstream data, not assumed from engine behavior.
+
+
+## Phase 927: local danda context without losing Indic boundaries
+
+`tests/font/927-make-devanagari-script-fixtures.py` pins fontTools4.61.1
+(Unicode17) and uharfbuzz0.52.0/HarfBuzz12.1.0. Independent Node Unicode17
+inventory agrees over every scalar:164 Script=Devanagari; both danda are
+Common with Devanagari ScriptExtensions membership. Four deterministic
+Ahem-derived fonts specify211 explicit font/script contracts. A nominal
+font without nukta coverage isolates ten precomposed scalar plan witnesses
+from the separate known normalization gap. Rich-font
+`927-check-devanagari-script-render.py --diagnostic-normalization` remains
+0/10, exit1; `--diagnostic-context` remains0/2 for Latin word-spaced danda.
+Neither red diagnostic is converted into a passing floor.
+
+Run `927-build-cli-fixture.py` after `make all`, then the checker. The native
+`tests/suites/927-devanagari-script-itemization.cpp` additionally guards
+owners, UTF8 clusters, bounded matching, source/style/range/member order and
+actual layout. The final Common resolver preserves Dev2 at either Indic
+boundary and retains its legacy no-boundary plan for isolated word shaping;
+this is bounded compatibility, not general ScriptExtensions/browser parity.
+
+`927-build-browser-trial.py` plus `tools/watch/try.sh` independently compares
+209 real browser/main/PR geometry questions: ten mended, zero LOST; eight
+existing mismatches remain. The initial Common-only draft lost four mixed
+cases and was rejected before landing. See
+[Phase 927](../../docs/phases/927-devanagari-script-itemization.md),
+[the normalization task](../../docs/tasks/927-devanagari-nukta-normalization.md)
+and [the word/digit-context task](../../docs/tasks/927-danda-loses-paragraph-context.md).
+
+## Font-aware Devanagari normalization (Phase 955)
+
+The prior927 rich-font diagnostic is now10/10 rather than0/10. Dev2 uses
+HarfBuzz12.1's no-short-circuit canonical normalization, not blanket NFD:
+original mark-bearing runs may recompose, U+0931 never decomposes, missing
+components block expansion, variation clusters retain cmap14, and mark-first
+composition is forbidden. Original CGJ context survives absent nominal
+coverage only in a selected face fragment with strong Devanagari. A mark-only
+fallback fragment keeps its previous matching policy. Non-Indic
+normalization and paintable-character fallback policy are unchanged.
+
+When the selected Dev2 face has no space glyph, surviving default-ignorables
+are omitted only after GSUB/GPOS and attachment resolution, avoiding visible
+notdef while retaining normalization barriers and mark indices. This does
+not suppress real missing visible characters. The
+[unchanged non-Indic counterpart](../../docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)
+remains open.
+
+Seven pinned fixtures,237 direct contracts and six two-face ink controls
+live under `tests/font/955-*`;10273 native/sanitizer checks and CLI
+89/162→162/162 pass. The375-question Chromium trial mends73, loses none and
+leaves14 unchanged disagreements: eight old927 context questions plus six
+newly exposed inherited-only fragment geometries (browser52px, engine32px).
+Rejected draft-only regressions are fixed and retained as controls, not
+assigned to later work. Full published-source broad gates, strict119-page
+pixels, exclusive fuzz and isolated costs are recorded in
+[Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md)
+and [finding955](../../docs/findings/955-covered-indic-composites-skipped-normalization.md).

@@ -93,6 +93,12 @@ struct ResourceRequestContext {
     bool send_referrer{false};
     std::string referrer_url;
     std::string referrer_policy;
+    /// The loading document's own policy (HTML §6.5: the response's
+    /// `Referrer-Policy` header, else `<meta name="referrer">`). What a
+    /// request uses when its own `referrer_policy` is empty — the host
+    /// fills this in from the document; a worker or an empty context
+    /// leaves it "", which is the default policy.
+    std::string document_referrer_policy;
 };
 
 class ResourceLoader {
@@ -169,7 +175,12 @@ public:
     /// Embedder-only navigation (CLI/TUI/GUI address bar, history, reload). A
     /// bare path is a local file here. Never call this with a URL a page
     /// supplied without first going through load_for_page and its context.
-    static ResourceResponse load_navigation(const std::string& url);
+    /// A navigation's load: no CORS gate, cookies and authentication as a
+    /// person's browser does them. `referrer_url` non-empty sends a
+    /// `Referer` on every hop, stripped by `referrer_policy` (Phase 919).
+    static ResourceResponse load_navigation(const std::string& url,
+                                            const std::string& referrer_url = "",
+                                            const std::string& referrer_policy = "");
 
     static ResourceResponse load_file(const std::string& file_path);
 
@@ -181,7 +192,9 @@ public:
         const std::string& url,
         const std::string& method = "GET",
         const std::unordered_map<std::string, std::string>& headers = {},
-        const std::string& body = ""
+        const std::string& body = "",
+        const std::string& referrer_url = "",
+        const std::string& referrer_policy = ""
     );
 
     /// Single-hop HTTP/HTTPS wire request without redirect following, cookie

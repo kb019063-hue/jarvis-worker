@@ -85,25 +85,30 @@ TEST(the_bytecode_vm_enforces_const_catch_shadows) {
         }
         assert(refused);
     }
-    // Keep TDZ-sensitive and structurally unsafe forms guarded.
-    for (const char* source : {
-        "try{throw [1]}catch([a]){{const a=a;a}}",
-        "try{throw [1]}catch([a]){{a;const a=3;a}}",
-        "try{throw [1]}catch([a]){{const a=String(3);a}}",
-        "try{throw [1]}catch([a]){{const [a]=[a];a}}",
-        "try{throw [1]}catch([a]){{const [,a=a]=[3];a}}",
-        "try{throw [1]}catch([a]){{const [...a]=[a];a}}",
-        "try{throw [1]}catch([a]){{const [a,b]=[3,4];a}}",
-        "try{throw [1]}catch([a]){{const [[a]]=[[3]];a}}",
-        "try{throw [1]}catch([a]){{const a=3,b=4;a}}",
-        "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{const a=3;a}}}",
-        "try{throw [1]}catch([a]){{const [...a]=String(3);a}}",
-    }) {
-        TestPage page; bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
+    // Phase 936 added block/switch const TDZ and general destructuring; these now agree.
+    auto throws_ref = [](const char* source) {
+        {
+            TestPage page; bool threw = false;
+            try { page.js.run(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
         }
-        assert(refused);
-    }
+        {
+            TestPage page; bool threw = false;
+            try { page.js.eval_bytecode(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
+        }
+    };
+    throws_ref("try{throw [1]}catch([a]){{const a=a;a}}");
+    throws_ref("try{throw [1]}catch([a]){{a;const a=3;a}}");
+    throws_ref("try{throw [1]}catch([a]){{const [a]=[a];a}}");
+    throws_ref("try{throw [1]}catch([a]){{const [,a=a]=[3];a}}");
+    throws_ref("try{throw [1]}catch([a]){{const [...a]=[a];a}}");
+    agree("try{throw [1]}catch([a]){{const a=String(3);a}}", "3");
+    agree("try{throw [1]}catch([a]){{const [a,b]=[3,4];a}}", "3");
+    agree("try{throw [1]}catch([a]){{const [[a]]=[[3]];a}}", "3");
+    agree("try{throw [1]}catch([a]){{const a=3,b=4;a}}", "3");
+    agree("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{const a=3;a}}}", "3");
+    agree("try{throw [1]}catch([a]){{const [...a]=String(3);a}}", "3");
 }

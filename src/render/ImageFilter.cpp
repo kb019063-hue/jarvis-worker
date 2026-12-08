@@ -334,10 +334,47 @@ void ImageFilter::drop_shadow(std::vector<Color>& pixels, int width, int height,
     }
 }
 
+void ImageFilter::offset(std::vector<Color>& pixels, int width, int height, int dx, int dy) {
+    if (width <= 0 || height <= 0 || pixels.size() != static_cast<std::size_t>(width) *
+                                                        static_cast<std::size_t>(height) ||
+        (dx == 0 && dy == 0)) return;
+
+    std::vector<Color> shifted(pixels.size(), Color::transparent());
+    for (int y = 0; y < height; ++y) {
+        const long long source_y = static_cast<long long>(y) - static_cast<long long>(dy);
+        if (source_y < 0 || source_y >= height) continue;
+        for (int x = 0; x < width; ++x) {
+            const long long source_x = static_cast<long long>(x) - static_cast<long long>(dx);
+            if (source_x < 0 || source_x >= width) continue;
+            shifted[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                    static_cast<std::size_t>(x)] =
+                pixels[static_cast<std::size_t>(source_y) * static_cast<std::size_t>(width) +
+                       static_cast<std::size_t>(source_x)];
+        }
+    }
+    pixels.swap(shifted);
+}
+
+// `feFlood` (§15.24) ignores its input: the answer is a rectangle covering the
+// filter region, in one colour at one opacity. Chromium was asked rather than
+// the prose read, because "ignores its input" is the kind of sentence that
+// could mean "paints only where the source was opaque": a `fillRect(2,2,4,4)`
+// under `feFlood` with `#00ff00` answers green at (4,4) *and* at (9,9), so the
+// whole buffer is filled and the source is not read at all.
+void ImageFilter::flood(std::vector<Color>& pixels, const Color& colour) {
+    std::fill(pixels.begin(), pixels.end(), colour);
+}
+
 void ImageFilter::apply_filter(std::vector<Color>& pixels, int width, int height, const FilterFunction& filter) {
     switch (filter.type) {
         case FilterType::Blur:
             blur(pixels, width, height, filter.amount);
+            break;
+        case FilterType::Offset:
+            offset(pixels, width, height, filter.offset_x, filter.offset_y);
+            break;
+        case FilterType::Flood:
+            flood(pixels, filter.color);
             break;
         case FilterType::Brightness:
             brightness(pixels, filter.amount);

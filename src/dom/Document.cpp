@@ -7,12 +7,114 @@
 #include "litebird/layout/LayoutTree.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include <algorithm>
+#include <atomic>
 #include <queue>
 
 namespace litebird {
 
 Document::Document() : Node(NodeType::Document) {}
 Document::~Document() = default;
+
+bool Document::element_sends_no_referrer(const Element& element) {
+    if (!element.has_attribute("rel")) return false;
+    const std::string rel(element.get_attribute("rel"));
+    auto lower_equal = [](const std::string& token, std::string_view word) {
+        if (token.size() != word.size()) return false;
+        for (std::size_t i = 0; i < word.size(); ++i) {
+            char a = token[i];
+            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+            if (a != word[i]) return false;
+        }
+        return true;
+    };
+    std::size_t at = 0;
+    while (at <= rel.size()) {
+        const std::size_t space = rel.find_first_of(" \t\r\n\f", at);
+        const std::string token =
+            rel.substr(at, space == std::string::npos ? std::string::npos : space - at);
+        if (!token.empty() && lower_equal(token, "noreferrer")) return true;
+        if (space == std::string::npos) break;
+        at = space + 1;
+    }
+    return false;
+}
+
+std::string Document::element_referrer_policy(const Element& element, const Document& document) {
+    // HTML §4.2.5's `referrerpolicy` attribute: the value trimmed and
+    // matched against the seven canonical names, case-insensitively — the
+    // legacy meta keywords (`never`, `default`, `always`) are not the
+    // attribute's, and an unknown value is the document's policy.
+    const std::string raw(element.get_attribute("referrerpolicy"));
+    std::size_t begin = 0;
+    std::size_t end = raw.size();
+    auto is_space = [](char ch) {
+        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f';
+    };
+    while (begin < end && is_space(raw[begin])) ++begin;
+    while (end > begin && is_space(raw[end - 1])) --end;
+    const std::string named = parse_referrer_policy(std::string_view(raw).substr(begin, end - begin));
+    if (!named.empty()) return named;
+    return document.effective_referrer_policy();
+}
+
+std::string Document::parse_referrer_policy(std::string_view text, bool legacy) {
+    // Referrer Policy §6.6's parse of a policy list, which HTML §6.5 gives
+    // `<meta name="referrer">` too: split on commas, trim the ASCII
+    // whitespace around each piece, and keep the last one that names a
+    // policy. An unknown name is ignored — not kept — so a list with no
+    // known name answers "" and the default policy stands. `legacy` adds
+    // HTML §4.2.5's meta-only keywords, which Chromium maps: `never` is
+    // `no-referrer`, `default` is `no-referrer-when-downgrade`, `always` is
+    // `unsafe-url`. The header does not take them.
+    auto lower_char = [](char ch) {
+        return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
+    };
+    auto is_word = [](std::string_view piece, std::string_view word) {
+        if (piece.size() != word.size()) return false;
+        for (std::size_t i = 0; i < word.size(); ++i) {
+            char a = piece[i];
+            char b = word[i];
+            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+            if (a != b) return false;
+        }
+        return true;
+    };
+    // The canonical name a piece names, or nothing.
+    auto names_a_policy = [legacy, &is_word](std::string_view piece) -> std::string_view {
+        static constexpr std::string_view policies[] = {
+            "no-referrer", "no-referrer-when-downgrade", "origin",
+            "origin-when-cross-origin", "same-origin", "strict-origin",
+            "strict-origin-when-cross-origin", "unsafe-url"};
+        if (legacy) {
+            if (is_word(piece, "never")) return "no-referrer";
+            if (is_word(piece, "default")) return "no-referrer-when-downgrade";
+            if (is_word(piece, "always")) return "unsafe-url";
+        }
+        for (const std::string_view known : policies) {
+            if (is_word(piece, known)) return known;
+        }
+        return {};
+    };
+    auto is_space = [](char ch) {
+        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f';
+    };
+    std::string_view best;
+    std::size_t at = 0;
+    while (at <= text.size()) {
+        const std::size_t comma = text.find(',', at);
+        std::string_view piece = text.substr(at, comma == std::string_view::npos
+                                                     ? text.size() - at
+                                                     : comma - at);
+        while (!piece.empty() && is_space(piece.front())) piece.remove_prefix(1);
+        while (!piece.empty() && is_space(piece.back())) piece.remove_suffix(1);
+        if (const std::string_view named = names_a_policy(piece); !named.empty()) best = named;
+        if (comma == std::string_view::npos) break;
+        at = comma + 1;
+    }
+    std::string policy(best);
+    for (char& ch : policy) ch = lower_char(ch);
+    return policy;
+}
 
 std::shared_ptr<Element> Document::document_element() const {
     for (const auto& ch : m_children) {
@@ -246,10 +348,38 @@ bool Document::allow_external_image_fetch() {
 
 void Document::clear_subresource_caches() {
     if (m_stylesheet_cache) m_stylesheet_cache->clear();
+    m_css_url_origins.clear();
+    m_css_url_origin_nonce = 0;
     m_image_cache.clear();
     m_animation_cache.clear();
     m_external_image_fetches = 0;
     m_layout_tree_version = 0;
+}
+
+std::uint64_t Document::css_url_origin_nonce() const {
+    if (m_css_url_origin_nonce == 0) {
+        static std::atomic<std::uint64_t> next_nonce{1};
+        m_css_url_origin_nonce = next_nonce.fetch_add(1, std::memory_order_relaxed);
+    }
+    return m_css_url_origin_nonce;
+}
+
+std::size_t Document::register_css_url_origin(const CssUrlOrigin& origin) const {
+    for (std::size_t i = 0; i < m_css_url_origins.size(); ++i) {
+        const CssUrlOrigin& existing = m_css_url_origins[i];
+        if (existing.base_url == origin.base_url &&
+            existing.referrer_url == origin.referrer_url &&
+            existing.referrer_policy == origin.referrer_policy) {
+            return i;
+        }
+    }
+    m_css_url_origins.push_back(origin);
+    return m_css_url_origins.size() - 1;
+}
+
+const CssUrlOrigin* Document::css_url_origin(std::size_t index) const {
+    if (index >= m_css_url_origins.size()) return nullptr;
+    return &m_css_url_origins[index];
 }
 
 void Document::dump_open(std::ostream& os, const std::string& indent, bool) const {

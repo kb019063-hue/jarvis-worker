@@ -5,7 +5,6 @@
 # against web-platform-tests at d4717eda0cb8, 502 pairs graded.
 css-backgrounds/background-334.html -> css-backgrounds/reference/background-334-ref.xht
 css-backgrounds/background-attachment-local-hidden.html -> css-backgrounds/reference/background-attachment-local-hidden-ref.html
-css-backgrounds/background-clip-006.html -> css-backgrounds/reference/background-clip-005-ref.html
 css-backgrounds/background-clip-border-area-and-blend-mode.html -> css-backgrounds/reference/background-clip-border-area-and-blend-mode-ref.html
 css-backgrounds/background-clip-color-repaint.html -> css-backgrounds/background-clip-color-repaint-ref.html
 css-backgrounds/background-clip-content-box-with-border-radius-002.html -> css-backgrounds/reference/background-clip-content-box-with-border-radius-002-ref.html
@@ -30,7 +29,6 @@ css-backgrounds/background-image-gradient-currentcolor-visited.html -> css-backg
 css-backgrounds/background-image-none-gradient-repaint.html -> css-backgrounds/background-clip-color-repaint-ref.html
 css-backgrounds/background-image-shared-stylesheet.html -> css-backgrounds/background-image-shared-stylesheet-ref.html
 css-backgrounds/background-multiple-layers-table-cell.html -> css-backgrounds/background-multiple-layers-table-cell-ref.html
-css-backgrounds/background-origin-008.html -> css-backgrounds/reference/background-origin-005-ref.html
 css-backgrounds/background-position-calc-minmax-001.html -> css-backgrounds/reference/ref-filled-green-100px-square.xht
 css-backgrounds/background-position-negative-percentage-comparison-002.html -> css-backgrounds/reference/background-position-negative-percentage-comparison-ref.html
 css-backgrounds/background-position-negative-percentage-comparison.html -> css-backgrounds/reference/background-position-negative-percentage-comparison-ref.html
@@ -112,29 +110,6 @@ css-color/currentcolor-002.html -> css-color/greensquare-ref.html
 css-color/currentcolor-003.html -> css-color/currentcolor-003-ref.html
 css-color/currentcolor-005.html -> css-color/currentcolor-005-ref.html
 css-color/currentcolor-visited-fallback.html -> css-color/currentcolor-visited-fallback-ref.html
-css-color/deprecated-sameas-001.html -> css-color/deprecated-sameas-ButtonBorder-ref.html
-css-color/deprecated-sameas-002.html -> css-color/deprecated-sameas-Canvas-ref.html
-css-color/deprecated-sameas-003.html -> css-color/deprecated-sameas-Canvas-ref.html
-css-color/deprecated-sameas-004.html -> css-color/deprecated-sameas-Canvas-ref.html
-css-color/deprecated-sameas-005.html -> css-color/deprecated-sameas-ButtonFace-ref.html
-css-color/deprecated-sameas-006.html -> css-color/deprecated-sameas-ButtonFace-ref.html
-css-color/deprecated-sameas-007.html -> css-color/deprecated-sameas-CanvasText-ref.html
-css-color/deprecated-sameas-008.html -> css-color/deprecated-sameas-ButtonBorder-ref.html
-css-color/deprecated-sameas-009.html -> css-color/deprecated-sameas-Canvas-ref.html
-css-color/deprecated-sameas-010.html -> css-color/deprecated-sameas-GrayText-ref.html
-css-color/deprecated-sameas-011.html -> css-color/deprecated-sameas-Canvas-ref.html
-css-color/deprecated-sameas-012.html -> css-color/deprecated-sameas-CanvasText-ref.html
-css-color/deprecated-sameas-013.html -> css-color/deprecated-sameas-Canvas-ref.html
-css-color/deprecated-sameas-014.html -> css-color/deprecated-sameas-CanvasText-ref.html
-css-color/deprecated-sameas-015.html -> css-color/deprecated-sameas-Canvas-ref.html
-css-color/deprecated-sameas-016.html -> css-color/deprecated-sameas-ButtonBorder-ref.html
-css-color/deprecated-sameas-017.html -> css-color/deprecated-sameas-ButtonFace-ref.html
-css-color/deprecated-sameas-018.html -> css-color/deprecated-sameas-ButtonBorder-ref.html
-css-color/deprecated-sameas-019.html -> css-color/deprecated-sameas-ButtonBorder-ref.html
-css-color/deprecated-sameas-020.html -> css-color/deprecated-sameas-ButtonBorder-ref.html
-css-color/deprecated-sameas-021.html -> css-color/deprecated-sameas-Canvas-ref.html
-css-color/deprecated-sameas-022.html -> css-color/deprecated-sameas-ButtonBorder-ref.html
-css-color/deprecated-sameas-023.html -> css-color/deprecated-sameas-CanvasText-ref.html
 css-color/filters-under-will-change-opacity.html -> css-color/composited-filters-under-opacity-ref.html
 css-color/oklab-l-almost-1.html -> css-color/oklab-l-almost-1-ref.html
 css-color/oklch-l-almost-1.html -> css-color/oklch-l-almost-1-ref.html
@@ -154,6 +129,8 @@ css-color/rec2020-gamma-008.html -> css-color/rec2020-gamma-008-ref.html
 css-color/rec2020-gamma-009.html -> css-color/rec2020-gamma-009-ref.html
 css-color/rec2020-gamma-010.html -> css-color/rec2020-gamma-010-ref.html
 css-color/relative-currentcolor-rec2020-02.html -> css-color/relative-rec2020-ref.html
+css-color/system-color-hightlights-vs-getSelection-001.html -> css-color/reference/system-color-hightlights-vs-getSelection-001-ref.html
+css-color/system-color-hightlights-vs-getSelection-002.html -> css-color/reference/system-color-hightlights-vs-getSelection-002-ref.html
 css-color/t31-color-currentColor-b.xht -> css-color/t31-color-currentColor-b-ref.html
 css-color/t32-opacity-offscreen-multiple-boxes-1-c.xht -> css-color/t32-opacity-offscreen-multiple-boxes-1-c-ref.html
 css-color/t32-opacity-offscreen-multiple-boxes-2-c.xht -> css-color/t32-opacity-offscreen-multiple-boxes-2-c-ref.html

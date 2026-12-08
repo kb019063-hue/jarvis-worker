@@ -1,0 +1,71 @@
+# A `calc()` in a declaration is echoed as written where the references write its canonical form
+
+Found while measuring [Phase 907](../phases/907-a-one-component-border-spacing-reads-back-one-component.md)'s
+`border-spacing` table (row 33): jsdom 31.0.0 and Chromium 158.0 both write a
+**canonical form** of a `calc()` where this engine echoes the declaration's
+text. The two references agree on every case below.
+
+| written | both references read back | this engine reads back |
+| --- | --- | --- |
+| `calc(10px + 2em)` | `calc(2em + 10px)` | `calc(10px + 2em)` |
+| `calc(10px + 2em + 3px)` | `calc(2em + 13px)` | `calc(10px + 2em + 3px)` |
+| `calc(10px + 2em + 3vh)` | `calc(2em + 10px + 3vh)` | `calc(10px + 2em + 3vh)` |
+| `calc(2em + 2em)` | `calc(4em)` | `calc(2em + 2em)` |
+| `calc(10px * 2)` | `calc(20px)` | `calc(10px * 2)` |
+| `calc(2em*2)` | `calc(4em)` | `calc(2em*2)` |
+| `calc(0px - 5px)` | `calc(-5px)` | `calc(0px - 5px)` |
+| `calc(10px - 2em)` | `calc(-2em + 10px)` | `calc(10px - 2em)` |
+
+The shape of the rule the two agree on: like terms are folded, a product of a
+number and a length is folded, a subtraction is written as the sum of a
+negative (`10px - 2em` becomes `-2em + 10px`), and the sum's terms are sorted
+(so far observed: `em` before `px` before `vh` — the order needs its own
+measurement round before any fix). A one-term `calc()` is kept as `calc(…)`
+(`calc(1px)` stays `calc(1px)`, `calc( 1px )` and `CALC(1px)` read `calc(1px)`),
+and the engine already matches those and the as-written cases (`calc(2em +
+10px)`, `calc(2em - 10px)`).
+
+The declaration's echo is what this is about; the computed value already
+resolves `calc()` to pixels (`42px`) and the engine agrees there. The echo
+runs through `normalize_length`'s function branch and `canonicalize_css_value`
+(`src/js/DomStyleBindings.cpp`), which keep the text as written.
+
+## What is left
+
+Phase 932 folds the echo: like terms, bare numbers, absolute units at 96px per
+inch, subtraction as a sum of negatives, the sort by unit name, six significant
+digits, a single term kept wrapped, nested `calc()` flattened, and
+`min()`, `max()` and `clamp()` folded or kept with their arguments folded (see
+its header in `include/litebird/css/Calc.hpp`). What is still open, each
+measured against jsdom 31.0.0 and Chromium 158.0:
+
+- **Exponent forms** (`calc(1234567px)`, `calc(1e6px + 1em)`, `calc(1e15px)`,
+  `calc(1px * 0.00001)`, `calc(1px * 0.0000001)`). The references disagree
+  about the form (`1234570px` against `1.23457e+06px`, and so on). They are
+  left as written.
+- **`min(1px, 2em, 3px)`**: jsdom writes `min(1px, 2em)`, Chromium writes
+  `min(1px, 2em, 3px)`. Left as written.
+- **`calc(min(10px, 2em) * 2)`**: both references write `calc(2 * min(10px, 2em))`.
+  The engine keeps the text as written. A product with a `min()` is not folded
+  yet.
+- **`calc(1px - min(10px, 2em))`, `calc(2 * min(10px, 2em))`,
+  `calc(min(10px, 2em) + min(1px, 2em))`**: the references write them as
+  written, and the engine does too. Negative and two-function sums are not
+  reordered; their order is not measured.
+- **The full unit order**. The measured pairs are `vmax` before `vmin`, `vh`
+  before `vw`, `lvh` before `svh`, `lvw` before `vw`, `dvh` before `px`,
+  `px` before `vh`, `em` before `rem`, and `ch` before `ex`. The engine sorts
+  by unit name, which matches every measured pair. `rem` against `px`, and
+  `dvh` against `vmin`, are not measured.
+- **Division by zero** (`calc(10px / 0)`, which the references write as
+  `calc(infinity * 1px)`). Left as written.
+- **Forms both references refuse** (`calc(10px+2em)`, `calc(1px + )`,
+  `calc(-(1px + 2em))`, `calc(1px + 2px) + 3px`) and `margin-left: calc(...)`
+  with an unparseable value. Left as written.
+
+Phase 932's suite pins the rest.
+
+## Described in
+
+CSS Values 4 §10 (`calc()` and its serialisation),
+[Phase 907](../phases/907-a-one-component-border-spacing-reads-back-one-component.md)

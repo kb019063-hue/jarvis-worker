@@ -1233,6 +1233,9 @@ inline double clamp_min(double v, double lo) {
 // ============================================================================
 
 bool parse_color_impl(std::string_view text, CssColor& out, const ColorResolveContext& ctx, int depth);
+// CSS Color 4 §6.2's system colours: their values, beside the named colours
+// (the table is further down, with the named-colour one).
+bool system_color_value(const std::string& lower, unsigned& out);
 
 bool parse_predefined_space(const std::string& lower, ColorSpace& out) {
     if (lower == "srgb") { out = ColorSpace::Srgb; return true; }
@@ -2040,7 +2043,7 @@ bool parse_color_impl(std::string_view text, CssColor& out, const ColorResolveCo
         return true;
     }
     unsigned named = 0;
-    if (Color::named_color_value(lower, named)) {
+    if (system_color_value(lower, named) || Color::named_color_value(lower, named)) {
         out = CssColor{};
         out.space = ColorSpace::Srgb;
         out.legacy_srgb = true;
@@ -2072,6 +2075,61 @@ const char* color_space_css_name(ColorSpace space) {
         case ColorSpace::Hwb: return "hwb";
     }
     return "srgb";
+}
+
+
+// The system colours (CSS Color 4 §6.2), in the light scheme this engine
+// paints. The deprecated names are the *same colours* as the ones they were
+// replaced by -- that is what their reftests ask:
+// `deprecated-sameas-001`..`-023` each paint a box in a deprecated name beside
+// the reference page's box in its replacement, and CSS Color 4 §6.2's table is
+// where each pair is spelled out. Twenty-three pairs in the reftest ledger
+// failed because these names reached neither path (finding 714 §1).
+//
+// The engine has one scheme, so a name that differs only by scheme -- `Canvas`
+// and `ButtonFace` -- has one value. `ActiveBorder` and `ThreeDHighlight` are
+// both `ButtonBorder`, `ThreeDShadow` and `ButtonShadow` both `ButtonBorder`'s
+// darker ink, `Scrollbar` and `Menu` both `Canvas`: §6.2's table, read down.
+bool system_color_value(const std::string& lower, unsigned& out) {
+    static const std::unordered_map<std::string, unsigned> s_system = {
+        // The five the specification still has.
+        {"canvas", 0xffffff},        {"canvastext", 0x000000},
+        {"field", 0xffffff}, {"fieldtext", 0x000000},
+        {"graytext", 0x6d6d6d},      {"highlight", 0x3399ff},
+        {"highlighttext", 0xffffff},
+        {"linktext", 0x0000ee},      {"visitedtext", 0x551a8b},
+        {"mark", 0xffff00},          {"marktext", 0x000000},
+        {"buttonface", 0xf0f0f0},    {"buttonborder", 0x767676},
+        {"buttontext", 0x000000},
+        // The deprecated ones, each the colour its replacement is (§6.2).
+        {"activeborder", 0x767676},        // = ButtonBorder
+        {"activecaption", 0xffffff},       // = Canvas
+        {"appworkspace", 0xffffff},        // = Canvas
+        {"background", 0xffffff},          // = Canvas
+        {"buttonhighlight", 0xf0f0f0},     // = ButtonFace
+        {"buttonshadow", 0xf0f0f0},        // = ButtonFace (`-006` is the pair)
+        {"captiontext", 0x000000},         // = CanvasText
+        {"inactiveborder", 0x767676},      // = ButtonBorder
+        {"inactivecaption", 0xffffff},     // = Canvas
+        {"inactivecaptiontext", 0x6d6d6d}, // = GrayText
+        {"infobackground", 0xffffff},      // = Canvas
+        {"infotext", 0x000000},            // = CanvasText
+        {"menu", 0xffffff},                // = Canvas
+        {"menutext", 0x000000},            // = CanvasText
+        {"scrollbar", 0xffffff},           // = Canvas
+        {"threeddarkshadow", 0x767676},    // = ButtonBorder
+        {"threedface", 0xf0f0f0},          // = ButtonFace
+        {"threedhighlight", 0x767676},     // = ButtonBorder
+        {"threedlightshadow", 0x767676},   // = ButtonBorder
+        {"threedshadow", 0x767676},        // = ButtonBorder
+        {"window", 0xffffff},              // = Canvas
+        {"windowframe", 0x767676},         // = ButtonBorder
+        {"windowtext", 0x000000},          // = CanvasText
+    };
+    const auto found = s_system.find(lower);
+    if (found == s_system.end()) return false;
+    out = found->second;
+    return true;
 }
 
 } // namespace
@@ -2149,7 +2207,7 @@ bool Color::looks_like_color(std::string_view token) {
     const std::string lower = ascii_lower(token);
     if (lower == "transparent" || lower == "currentcolor") return true;
     unsigned named = 0;
-    return named_color_value(lower, named);
+    return system_color_value(lower, named) || named_color_value(lower, named);
 }
 
 bool Color::try_parse(std::string_view str, Color& out) {

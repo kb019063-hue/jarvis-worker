@@ -1050,3 +1050,22 @@ assigned to later work. Full published-source broad gates, strict119-page
 pixels, exclusive fuzz and isolated costs are recorded in
 [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md)
 and [finding955](../../docs/findings/955-covered-indic-composites-skipped-normalization.md).
+
+## Default-ignorable output without a space glyph (Phase 977)
+
+The missing-space rule now applies to every script and both output orders:
+only surviving default-ignorable slots are deleted, after GSUB/GPOS and
+attachment propagation. A real U+0020 preserves the existing zero-advance
+space slot. GSUB-consumed controls have their invisible flag cleared and
+remain paintable; genuine missing visible glyphs still keep notdef. An
+in-place compaction follows HB12.1's deletion cluster-merging policy, with
+no normalization, script-context or matching/discovery/API policy change.
+
+Six deterministic fonts/690 HB contracts,16992 native/public checks and
+CLI367/516→516/516 cover this policy. Chromium ink—not just already-correct
+widths—mends149 of526 questions with zero LOST. Ten pre-existing RTL joiner
+paint/context cases remain as explicit diagnostics and in both trials;
+[their task](../../docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)
+is separate. Final published-source acceptance and isolated costs are in
+[Phase977](../../docs/phases/977-default-ignorables-without-space.md) and
+[finding977](../../docs/findings/977-invisible-controls-painted-missing-glyphs.md).

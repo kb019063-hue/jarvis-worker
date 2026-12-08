@@ -930,3 +930,29 @@ fallback fragments keep their old matching policy. The
 remains open. Final-source broad915 suites, earlier CLI controls, strict119
 same-main pixel pages, exclusive fuzz and isolated main/copy/candidate costs
 are tracked in [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md).
+
+## Phase 977: invisible output without a space glyph
+
+`977-make-ignorable-fixtures.py` builds six tiny CC0 geometric fonts from
+scratch using fontTools4.61.1 and pins uharfbuzz0.52.0/HarfBuzz12.1.0 for690
+independent contracts. The native suite checks690 direct and576 public
+cases (16992 checks), including real missing notdef, real-space slots,
+GSUB-consumed controls, cmap14, source clusters, owners, marks/ligatures,
+16 script witnesses and both logical/visual RTL. No Unicode classification,
+normalization or font matching policy changes.
+
+After `make all`, use `927-build-cli-fixture.py --output build/977-cli`.
+`977-check-ignorable-render.py` gives367/516 main→516/516 candidate against
+HB-derived spatial ink. `--diagnostic-fragments` keeps ten intentionally red
+pre-existing RTL joiner paint/context cases separately; they are not
+output-policy failures or converted to a passing floor.
+
+`977-build-browser-trial.py` with `tools/watch/try.sh` asks526 independent
+geometry questions; all widths already agree on main and candidate.
+`977-check-browser-ink.py` independently materializes all526 pages and
+compares full-viewport Chromium PNGs with main/candidate ink (Pillow11.3.0
+for RGB/RGBA decoding). The actual ink trial finds149 mended, zero LOST,
+with ten unchanged paint/context mismatches; it does not clip ink to the
+advance width. Do not replace it with the width trial. See
+[Phase977](../../docs/phases/977-default-ignorables-without-space.md) for final
+published sanitizer, broad/fuzz/pixel gates, costs and completion status.

@@ -2,34 +2,28 @@
 
 **Found in [Phase 840](../phases/840-a-zero-length-is-read-back-with-its-unit.md) while measuring
 the zero-length row** (`docs/tasks/806-a-zero-length-is-read-back-0.md`), and left open because it
-is a different cause: the read-back's shape, not the zero's unit.
+is a different cause: the read-back's shape, not the zero's unit. **Done in
+[Phase 907](../phases/907-a-one-component-border-spacing-reads-back-one-component.md)**
+([finding](../findings/907-the-read-back-doubled-a-single-component.md)).
 
-`border-spacing: 5px` reads back `5px 5px` here; jsdom 31.0.0 and Chromium 158.0 both read `5px`.
-`border-spacing: 0 0` reads `0 0` here and `0px` in both. `border-spacing: 0` reads `0` here and
-`0px` in both — the same symptom as the zero-length row, but the engine writes its read-back as
-two components (`resolved()` special-cases the property: "two lengths, also when one was written"),
-so even a converted zero would read `0px 0px` where the references read `0px`. The references
-agree with each other on every shape above — one written, one read back; two written
-(`5px 3px`), two read back — and the engine doubles a single value.
+One component reads back one (`5px` is `5px` in both references, where this engine read
+`5px 5px`), two read back two (`5px 3px`), and the two read back one when they carry the same
+canonical text in the declaration (`3px 3px` is `3px`, `0 0px` is `0px`) or resolve to the same
+pixels in the computed value (`1em 16px` is `16px`). A zero length reads with its unit (`0` and
+`0 0` are `0px` in both references — their answer, whatever the standard's own serialisation
+says — and `0em 0px` keeps two in the declaration). The grammar refuses a negative length, a bare
+number, a percentage, a colour and a third component whole; a negative term inside a `calc()` is
+stored and clamps to zero at computed. A `table`'s UA `2px 2px` reads `2px`, and the property
+inherits the computed value.
 
-**Still open:** the serialisation of what was written. One component in, one component out, and a
-zero length in either component reads with its unit (`border-spacing: 0 0` reading `0px` in both
-references is their answer, whatever the standard's own serialisation says — the two references
-agreeing are this engine's oracle). The full measured table (values, negatives, bare numbers, what
-each reference answers) is in the Phase 840 probes; the zero-length conversion the same
-measurement set drove is Phase 840 itself.
+**Still open, of what this row's measurements touched:** nothing of the component count. Two
+neighbouring rows hold the rest, and Phase 907's suite names both and pins them out:
 
-## Files
-
-`src/js/DomStyleBindings.cpp` (`resolved()`, the `border-spacing` branch), the property's
-canonicalisation wherever a declaration is stored
+- the declaration's echo of a many-term `calc()` (`docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md`);
+- a `var()` or `env()` computed to the text that was written ("`var()` is answered as the text
+  that was written").
 
 ## Described in
 
 CSS Backgrounds 3 §2.6 (`border-spacing`), CSS Table 1 §15 (its computed value),
-[Phase 840](../phases/840-a-zero-length-is-read-back-with-its-unit.md)
-
-## Note
-
-Do not fold this into a zero-length fix: the engine's `0 0` would become `0px 0px` and still
-disagree. The component count is the cause.
+[Phase 907](../phases/907-a-one-component-border-spacing-reads-back-one-component.md)

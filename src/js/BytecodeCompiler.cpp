@@ -27,15 +27,16 @@ static bool has_empty_script_completion(const Stmt* stmt) {
            dynamic_cast<const ContinueStmt*>(stmt) || dynamic_cast<const ThrowStmt*>(stmt);
 }
 
-// Catch bindings are lexical. Defaults can observe uninitialised bindings,
-// which the VM does not yet model, so admit only arrays without defaults.
-// Object patterns and assignment targets remain outside this compiler's slice.
+// Catch bindings are lexical. Defaults and computed keys can observe
+// uninitialised bindings, which the VM does not yet model outside switch
+// clauses, so admit array and object patterns without defaults or computed keys.
+// Assignment targets remain outside this compiler's slice.
 static bool supported_catch_pattern(const Pattern& pattern) {
     js_check_stack();
     if (pattern.kind == Pattern::Kind::Identifier) return true;
-    if (pattern.kind != Pattern::Kind::Array) return false;
+    if (pattern.kind != Pattern::Kind::Array && pattern.kind != Pattern::Kind::Object) return false;
     for (const auto& element : pattern.elements) {
-        if (element.default_value ||
+        if (element.default_value || element.computed_key ||
             (element.target && !supported_catch_pattern(*element.target)))
             return false;
     }
@@ -139,8 +140,11 @@ void BytecodeCompiler::compile_pattern(const Pattern& pattern, JsDeclKind kind) 
         case Pattern::Kind::Array:
             compile_array_binding(pattern, kind);
             return;
-        // Object patterns and `Target`s (`a.b` in an assignment pattern) are
-        // out of this phase's scope: refuse rather than compile them wrongly.
+        case Pattern::Kind::Object:
+            compile_object_binding(pattern, kind);
+            return;
+        // `Target` (`a.b` in an assignment pattern) is out of this phase's
+        // scope: refuse rather than compile it wrongly.
         default:
             throw std::runtime_error(
                 "Destructuring declarations are not supported by the bytecode compiler");
@@ -173,10 +177,10 @@ void BytecodeCompiler::compile_array_binding(const Pattern& pattern, JsDeclKind 
         if (element.default_value) {
             // ECMA-262 destructuring: the default is used only when the
             // pulled value is undefined — never when it is absent-but-0, or
-            // `null`, or a hole in the source's storage.
-            emit_opcode(OpCode::OpIteratorNext);
-            emit_opcode(OpCode::OpDup);
-            emit_opcode(OpCode::OpIsUndefined);
+            // `null`, or a hole in the source's storage. OpIsUndefined peeks
+            // the pulled value and pushes the boolean on top of it.
+            emit_opcode(OpCode::OpIteratorNext);             // [pulled]
+            emit_opcode(OpCode::OpIsUndefined);              // [pulled, is_undef]
             size_t keep = emit_jump(OpCode::OpJumpIfFalse);  // not undefined: keep it
             emit_opcode(OpCode::OpPop);                      // drop the condition
             emit_opcode(OpCode::OpPop);                      // drop the undefined
@@ -186,7 +190,7 @@ void BytecodeCompiler::compile_array_binding(const Pattern& pattern, JsDeclKind 
             size_t joined = emit_jump(OpCode::OpJump);
             patch_jump(keep);                                // [pulled, condition]
             emit_opcode(OpCode::OpPop);                      // drop the condition [pulled]
-            patch_jump(joined);                              // jejoin: one value either way
+            patch_jump(joined);                              // rejoin: one value either way
         } else {
             emit_opcode(OpCode::OpIteratorNext);
         }
@@ -196,6 +200,52 @@ void BytecodeCompiler::compile_array_binding(const Pattern& pattern, JsDeclKind 
     // does after the last element. An abrupt completion never reaches here:
     // `VM::interpret` closes every open cursor quietly on the way out.
     emit_opcode(OpCode::OpIteratorClose);
+}
+
+void BytecodeCompiler::compile_object_binding(const Pattern& pattern, JsDeclKind kind) {
+    js_check_stack();   // patterns nest: {a:{b:c}} = v
+    // Keep the coerced source and picked keys on VM::m_object_patterns rather
+    // than the operand stack so block `let`/`const` bindings line up 1:1 with
+    // `m_locals`, even across defaults, computed keys, getters, and nesting.
+    const bool has_rest = !pattern.elements.empty() && pattern.elements.back().rest;
+    emit_opcode(has_rest ? OpCode::OpObjectPatternInitRest : OpCode::OpObjectPatternInit);
+    for (const auto& element : pattern.elements) {
+        if (element.rest) {
+            emit_opcode(OpCode::OpObjectRest);
+            if (!element.target) {
+                emit_opcode(OpCode::OpPop);
+                continue;
+            }
+            compile_pattern(*element.target, kind);
+            continue;
+        }
+        if (element.computed_key) {
+            compile_expr(element.computed_key.get());
+        } else {
+            emit_constant(JsValue::make_string(element.key));
+        }
+        emit_opcode(OpCode::OpObjectPropGet);                // [pulled]
+        if (element.default_value) {
+            emit_opcode(OpCode::OpIsUndefined);              // [pulled, is_undef]
+            size_t keep = emit_jump(OpCode::OpJumpIfFalse);
+            emit_opcode(OpCode::OpPop);                      // drop the condition
+            emit_opcode(OpCode::OpPop);                      // drop the undefined
+            const std::string* hint =
+                element.target && element.target->kind == Pattern::Kind::Identifier
+                    ? &element.target->name : nullptr;
+            compile_expr(element.default_value.get(), hint); // [default]
+            size_t joined = emit_jump(OpCode::OpJump);
+            patch_jump(keep);                                // [pulled, condition]
+            emit_opcode(OpCode::OpPop);                      // drop the condition [pulled]
+            patch_jump(joined);
+        }
+        if (!element.target) {
+            emit_opcode(OpCode::OpPop);
+            continue;
+        }
+        compile_pattern(*element.target, kind);
+    }
+    emit_opcode(OpCode::OpObjectPatternClose);
 }
 
 OpCode BytecodeCompiler::compound_opcode(JsTokenType op) {
@@ -526,10 +576,8 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     }
                 }
             }
-            // Only a plain name used to be a binding this compiler could
-            // place. Array patterns are handled now (with what the source
-            // does not have to give, bound as undefined); an object pattern
-            // stays refused rather than half-done.
+            // Both array and object binding patterns are compiled now (with
+            // missing properties or elements bound as `undefined` or default).
             if (var_decl->kind == JsDeclKind::Var && !declarator.init) {
                 continue;
             }
@@ -548,7 +596,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             (statement->param && !supported_catch_pattern(*statement->param))) {
             throw std::runtime_error("This try form is not supported by the bytecode compiler");
         }
-        if (statement->param && statement->param->kind == Pattern::Kind::Array) {
+        if (statement->param &&
+            (statement->param->kind == Pattern::Kind::Array ||
+             statement->param->kind == Pattern::Kind::Object)) {
             std::vector<std::string> names;
             statement->param->collect_names(names);
             std::sort(names.begin(), names.end());
@@ -604,11 +654,12 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             // as the binding expects it.
             emit_empty_completion();
             // The thrown value is on the stack. Identifiers keep that slot;
-            // array patterns consume it and leave one slot per bound name.
+            // destructuring patterns consume it and leave one slot per bound name.
             if (statement->param) compile_pattern(*statement->param, JsDeclKind::Let);
             else emit_opcode(OpCode::OpPop);
             const bool array_catch = statement->param &&
-                statement->param->kind == Pattern::Kind::Array;
+                (statement->param->kind == Pattern::Kind::Array ||
+                 statement->param->kind == Pattern::Kind::Object);
             const size_t saved_array_names = m_array_catch_names.size();
             if (array_catch) {
                 ++m_array_catch_depth;

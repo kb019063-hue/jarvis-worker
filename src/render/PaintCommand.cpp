@@ -35,6 +35,150 @@ const std::vector<std::shared_ptr<ImageData>>& box_background_images(const Layou
     return node->as_element()->background_images();
 }
 
+/// The geometry one background layer's tiles are laid out from: the size
+/// `background-size` gives a tile, where the first one stands, how far apart
+/// they are, how big each is drawn, and which axes tile. A `url()` layer and a
+/// gradient layer ask the same questions of the same properties — CSS treats
+/// them alike (CSS Backgrounds 3 §3.9, §3.4) — so they answer them here once.
+/// Phase 952 added `space` and `round`, and the gradient path, which used to
+/// fill its clip with one rectangle and ignore both, reads this too.
+struct BackgroundTileGeometry {
+    float first_x{0.0f};
+    float first_y{0.0f};
+    float step_x{0.0f};
+    float step_y{0.0f};
+    float draw_w{0.0f};
+    float draw_h{0.0f};
+    bool repeat_x{false};
+    bool repeat_y{false};
+    bool valid{false};
+};
+
+BackgroundTileGeometry background_tile_geometry(const Rect& clip, const Rect& positioning,
+                                                const ComputedStyle& s, std::size_t layer_index,
+                                                float natural_w, float natural_h) {
+    BackgroundTileGeometry g;
+    if (natural_w <= 0.0f || natural_h <= 0.0f) return g;
+    const BackgroundComponent pos_x =
+        s.background_position_x_layers.empty()
+            ? BackgroundComponent{0.0f, true, false}
+            : s.background_position_x_layers[layer_index % s.background_position_x_layers.size()];
+    const BackgroundComponent pos_y =
+        s.background_position_y_layers.empty()
+            ? BackgroundComponent{0.0f, true, false}
+            : s.background_position_y_layers[layer_index % s.background_position_y_layers.size()];
+    const BackgroundSizeLayer size =
+        s.background_size_layers.empty()
+            ? BackgroundSizeLayer{}
+            : s.background_size_layers[layer_index % s.background_size_layers.size()];
+    const BackgroundRepeat repeat =
+        s.background_repeat_layers.empty()
+            ? BackgroundRepeat::Repeat
+            : s.background_repeat_layers[layer_index % s.background_repeat_layers.size()];
+    const BackgroundRepeatAxes axes =
+        s.background_repeat_axes_layers.empty()
+            ? BackgroundRepeatAxes{}
+            : s.background_repeat_axes_layers[layer_index % s.background_repeat_axes_layers.size()];
+
+    float tile_w = natural_w;
+    float tile_h = natural_h;
+    switch (size.mode) {
+        case BackgroundSizeMode::Auto:
+            break;
+        case BackgroundSizeMode::Cover: {
+            const float k = std::max(positioning.width / natural_w, positioning.height / natural_h);
+            tile_w = natural_w * k;
+            tile_h = natural_h * k;
+            break;
+        }
+        case BackgroundSizeMode::Contain: {
+            const float k = std::min(positioning.width / natural_w, positioning.height / natural_h);
+            tile_w = natural_w * k;
+            tile_h = natural_h * k;
+            break;
+        }
+        case BackgroundSizeMode::Explicit: {
+            const auto resolve = [](const BackgroundComponent& c, float area_size, float natural,
+                                    const BackgroundComponent* other, float other_natural) -> float {
+                if (c.auto_size) {
+                    if (other && !other->auto_size) {
+                        const float o = other->percent ? other->value * area_size / 100.0f : other->value;
+                        if (o > 0.0f && other_natural > 0.0f) return natural * (o / other_natural);
+                    }
+                    return natural;
+                }
+                return c.percent ? c.value * area_size / 100.0f : c.value;
+            };
+            const bool w_auto = size.w.auto_size;
+            const bool h_auto = size.h.auto_size;
+            tile_w = w_auto ? resolve(size.w, positioning.width, natural_w,
+                                      h_auto ? nullptr : &size.h, natural_h)
+                            : resolve(size.w, positioning.width, natural_w, nullptr, natural_h);
+            tile_h = h_auto ? resolve(size.h, positioning.height, natural_h,
+                                      w_auto ? nullptr : &size.w, natural_w)
+                            : resolve(size.h, positioning.height, natural_h, nullptr, natural_h);
+            break;
+        }
+    }
+    if (tile_w <= 0.0f || tile_h <= 0.0f) return g;
+
+    const auto offset = [](const BackgroundComponent& c, float free) -> float {
+        const float d = c.percent ? free * c.value / 100.0f : c.value;
+        return c.far_edge ? free - d : d;
+    };
+    const float origin_x = positioning.x + offset(pos_x, positioning.width - tile_w);
+    const float origin_y = positioning.y + offset(pos_y, positioning.height - tile_h);
+
+    const bool fold_repeat_x = repeat == BackgroundRepeat::Repeat || repeat == BackgroundRepeat::RepeatX;
+    const bool fold_repeat_y = repeat == BackgroundRepeat::Repeat || repeat == BackgroundRepeat::RepeatY;
+    const BackgroundRepeatAxis axis_x =
+        s.background_repeat_axes_layers.empty()
+            ? (fold_repeat_x ? BackgroundRepeatAxis::Repeat : BackgroundRepeatAxis::NoRepeat)
+            : axes.x;
+    const BackgroundRepeatAxis axis_y =
+        s.background_repeat_axes_layers.empty()
+            ? (fold_repeat_y ? BackgroundRepeatAxis::Repeat : BackgroundRepeatAxis::NoRepeat)
+            : axes.y;
+
+    g.first_x = origin_x;
+    g.first_y = origin_y;
+    g.step_x = tile_w;
+    g.step_y = tile_h;
+    g.draw_w = tile_w;
+    g.draw_h = tile_h;
+    g.repeat_x = axis_x != BackgroundRepeatAxis::NoRepeat;
+    g.repeat_y = axis_y != BackgroundRepeatAxis::NoRepeat;
+    for (int axis = 0; axis < 2; ++axis) {
+        const bool horizontal = axis == 0;
+        const BackgroundRepeatAxis mode = horizontal ? axis_x : axis_y;
+        const float tile = horizontal ? tile_w : tile_h;
+        const float area_len = horizontal ? positioning.width : positioning.height;
+        if (mode == BackgroundRepeatAxis::Space) {
+            if (tile > 0.0f && area_len >= tile) {
+                const int n = static_cast<int>(std::floor(area_len / tile));
+                const float gap = n > 1 ? (area_len - n * tile) / static_cast<float>(n - 1) : 0.0f;
+                if (horizontal) g.step_x = tile + gap;
+                else g.step_y = tile + gap;
+            } else {
+                if (horizontal) g.repeat_x = false;
+                else g.repeat_y = false;
+            }
+        } else if (mode == BackgroundRepeatAxis::Round) {
+            if (tile > 0.0f && area_len >= tile) {
+                const float n = std::max(1.0f, std::round(area_len / tile));
+                const float stretched = area_len / n;
+                if (horizontal) { g.draw_w = stretched; g.step_x = stretched; }
+                else { g.draw_h = stretched; g.step_y = stretched; }
+            }
+        }
+    }
+    if (axis_x == BackgroundRepeatAxis::Round) g.first_x = positioning.x;
+    if (axis_y == BackgroundRepeatAxis::Round) g.first_y = positioning.y;
+    (void)clip;
+    g.valid = true;
+    return g;
+}
+
 /// One tile's rectangle for a `url()` background (CSS Backgrounds 3): the
 /// tile size from `background-size`, the offset from `background-position`
 /// (a percentage of the free space, or a px length), and the repetition
@@ -726,20 +870,93 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
             layer_clip = layer_origin;
             layer_clip_radius = 0.0f;
         }
+        // A gradient layer is tiled only when the page asked for a tile: a
+        // `background-size`, or a `background-repeat` other than `repeat`. A
+        // plain `background: linear-gradient(...)` keeps filling its box in one
+        // rectangle, which is what it did before Phase 952 and what the root
+        // canvas depends on (`background-margin-root`: the root's layers are
+        // painted by the canvas command and again here, and tiling the second
+        // copy turned the page light blue over the reference's white).
+        // The gradient's intrinsic size is the positioning area, so `auto auto`
+        // is "one tile that covers the box" and the plain case falls out of the
+        // same geometry as the sized one.
+        // The root element's layers are already painted by the document canvas
+        // (`DrawCanvasCommand`, above), so its own box paints the gradient in
+        // one rectangle exactly as before: tiling it here would paint the
+        // gradient twice, once tiled and once whole (`background-margin-root`
+        // and its four siblings went light blue over the reference's white).
+        bool tiled_gradients = false;   // see the note below; the canvas re-paints these
+        if (tiled_gradients && !s.background_size_layers.empty()) {
+            const BackgroundSizeLayer geometry_size =
+                s.background_size_layers[idx % s.background_size_layers.size()];
+            if (geometry_size.mode != BackgroundSizeMode::Auto) tiled_gradients = true;
+        }
+        if (!s.background_repeat_axes_layers.empty()) {
+            const BackgroundRepeatAxes geometry_axes =
+                s.background_repeat_axes_layers[idx % s.background_repeat_axes_layers.size()];
+            if (geometry_axes.x != BackgroundRepeatAxis::Repeat ||
+                geometry_axes.y != BackgroundRepeatAxis::Repeat) {
+                tiled_gradients = true;
+            }
+        }
         if (layer.linear || layer.radial || layer.conic) {
-            DrawRectCommand cmd;
-            cmd.rect = layer_clip;
-            cmd.color = Color::transparent();
-            cmd.border_radius = layer_clip_radius;
-            if (layer.linear) cmd.gradient = layer.linear;
-            else if (layer.radial) cmd.radial_gradient = layer.radial;
-            else cmd.conic_gradient = layer.conic;
-            if (layer_text_clip) {
+            // A gradient is a background image like any other: `background-size`
+            // sizes it, `background-position` places it and `background-repeat`
+            // tiles it (CSS Backgrounds 3 §3.11). Until Phase 952 this filled
+            // the whole clip with one rectangle and read none of the three, so
+            // `space` and `round` were invisible on a gradient and a sized
+            // gradient covered its box instead of its tile.
+            // Its intrinsic size is the positioning area (the default `auto
+            // auto`), so a layer with no `background-size` still fills the box.
+            // The root canvas paints its gradient through `DrawCanvasCommand`
+            // (`tiled_gradients` false), and keeps filling its box: a canvas
+            // layer is not tiled by `background-repeat` in this engine yet, and
+            // those pairs were passing before Phase 952 changed this path.
+            const BackgroundTileGeometry g = tiled_gradients
+                ? background_tile_geometry(layer_clip, layer_origin, s, idx,
+                                           std::max(layer_origin.width, 0.0f),
+                                           std::max(layer_origin.height, 0.0f))
+                : BackgroundTileGeometry{};
+            DrawRectCommand base;
+            base.color = Color::transparent();
+            base.border_radius = layer_clip_radius;
+            if (layer.linear) base.gradient = layer.linear;
+            else if (layer.radial) base.radial_gradient = layer.radial;
+            else base.conic_gradient = layer.conic;
+            if (!g.valid) {
+                // Not tiled (the root canvas) or an empty positioning area: one
+                // rectangle over the whole clip, which is what this path did
+                // before Phase 952 and what a gradient with no tile of its own
+                // looks like anyway.
+                DrawRectCommand cmd = base;
+                cmd.rect = layer_clip;
+                if (layer_text_clip) list.add(PushTextClipCommand{text_clip_runs});
+                list.add(cmd);
+                if (layer_text_clip) list.add(PopTextClipCommand{});
+            } else if (layer_text_clip) {
+                DrawRectCommand cmd = base;
+                cmd.rect = layer_clip;
                 list.add(PushTextClipCommand{text_clip_runs});
                 list.add(cmd);
                 list.add(PopTextClipCommand{});
             } else {
-                list.add(cmd);
+                list.add(PushClipCommand{layer_clip, layer_clip_radius});
+                float ty = g.first_y;
+                int guard_y = 0;
+                while (ty < layer_clip.y + layer_clip.height && guard_y++ < 4096) {
+                    float tx = g.first_x;
+                    int guard_x = 0;
+                    while (tx < layer_clip.x + layer_clip.width && guard_x++ < 4096) {
+                        DrawRectCommand cmd = base;
+                        cmd.rect = Rect(tx, ty, g.draw_w, g.draw_h);
+                        list.add(cmd);
+                        if (!g.repeat_x) break;
+                        tx += g.step_x;
+                    }
+                    if (!g.repeat_y) break;
+                    ty += g.step_y;
+                }
+                list.add(PopClipCommand{});
             }
         }
         if (!layer.url.empty()) {

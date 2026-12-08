@@ -139,7 +139,7 @@ Phase 954's read-back leaves them.
   alpha at once, two half-covered diagonal pixels, and the half-covered clip
   edge. Every one was measured from Chromium on a fresh canvas first and then
   asserted; all 21 assertions pass.
-- `make -j2 test`: **921 engine test suites passed**, plus **114/114**
+- `make -j2 test`: **925 engine test suites passed**, plus **114/114**
   cross-origin Window/Location and MessageChannel checks — including Phase 954's
   store suite and `571-drop-shadow-reads-the-css-color-grammar`, both of which
   pin the premultiplied store from their own side.

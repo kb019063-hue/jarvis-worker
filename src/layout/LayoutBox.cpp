@@ -1642,12 +1642,21 @@ void LayoutBox::layout_flex(float containing_width) {
                                 // (the equal-split probe width of pass 1 is
                                 // overwritten by placement there, but nothing
                                 // overwrites it here — an item of a 300px row
-                                // would come back 100 wide). The override
-                                // keeps the child's own percentage margins
-                                // resolving against the container's inner
-                                // width, as pass 1 resolved them (Box
-                                // Alignment 3 §8.3 via Flexbox §921).
-                                float child_avail_w = child->dimensions.content.width;
+                                // would come back 100 wide), and
+                                // `layout_flex` reads its `containing_width`
+                                // as the border box — passing the content
+                                // width would subtract the padding and border
+                                // a second time. The override keeps the
+                                // child's own percentage margins resolving
+                                // against the container's inner width, as
+                                // pass 1 resolved them (Box Alignment 3 §8.3
+                                // via Flexbox §921).
+                                float child_avail_w =
+                                    child->dimensions.content.width +
+                                    child->dimensions.padding.left +
+                                    child->dimensions.padding.right +
+                                    child->dimensions.border.left +
+                                    child->dimensions.border.right;
                                 const float saved_width_basis = child->width_basis_override;
                                 child->width_basis_override = dimensions.content.width;
                                 child->needs_layout = true;

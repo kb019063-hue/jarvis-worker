@@ -12,7 +12,9 @@ unknown keyword is still refused and computes to `auto`.
 The declared value is not changed. `style.getPropertyValue` on a style attribute
 still returns `url("../e.png")` as written; only the computed read is absolute.
 A `url()` that is already absolute, a `data:` address, and a `url()` in a
-property that does not take an image (`clip-path`) are unchanged. A space in an
+property that does not take an image (`clip-path`) are unchanged. A fragment on its own (`url(#frag)`) and an empty `url()` are kept as written, `url("#frag")` and
+`url("")`, and are not resolved against the base; resolving them gave the page's address, which
+the review of this phase found and this change corrects. A space in an
 address is encoded (`x y.png` reads back as `x%20y.png`), and a list of images
 keeps their order.
 
@@ -57,13 +59,18 @@ clone:
 
 ## Verification
 
-- Probe on the exact suite markup (`/tmp/url963/probe-id.py`, both references
-  and the engine): 15 cases, all three agree on the computed value, including
-  every pinned string in suite 963.
-- `make -j2 suite SUITE=tests/suites/963-…` passed.
-- `make -j2 test`: exit 0, 913 engine suites passed. The first run after the
-  edit stopped at suite 910, and then at 934 and `test_suite.cpp`; each was a
-  pin of the old relative form, and each is corrected above.
+- Probe on the exact suite markup, both references and the engine: all three
+  agree on the computed value of every pinned string in suite 963, and on the
+  fragment-only, empty and query addresses reported in review (base
+  `http://example.test/dir/page.html`).
+- `make -j2 test` on the tree with `main` merged in: exit 0, 921 engine suites
+  passed. Before the merge, 914 passed; the first run after the edit stopped at
+  suite 910, and then at 934 and `test_suite.cpp`, each a pin of the old
+  relative form, and each is corrected above.
+- Conformance lanes on the merged tree: HTML 1973/1973, JS 1154/1158, DOM
+  678/678, URL 1188/1188, XML 1718/1718, WPT 9570/9824, with `diff-computed`,
+  `diff-declarations`, `diff-style-api`, `diff-rules` and `check-numbers` exact.
+- `make -j2 asan-suite SUITE=tests/suites/963-…` passed.
 
 ## Still open
 

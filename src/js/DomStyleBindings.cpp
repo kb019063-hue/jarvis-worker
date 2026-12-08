@@ -5886,6 +5886,14 @@ std::string absolute_url_tokens(Realm& realm, const Element& subject, const std:
         if (inner.size() >= 2 && (inner.front() == '"' || inner.front() == '\'') && inner.back() == inner.front()) {
             inner = inner.substr(1, inner.size() - 2);
         }
+        // A fragment on its own, and an empty address, name the document or
+        // nothing, and a browser keeps them as written: `url("#frag")`, `url("")`.
+        // Resolving them would give the whole page address, which is wrong.
+        if (inner.empty() || inner.front() == '#') {
+            out += "url(\"" + inner + "\")";
+            i = j + 1;
+            continue;
+        }
         Url url;
         if (parse_url(realm, subject, inner, url)) {
             out += "url(\"" + url.href() + "\")";

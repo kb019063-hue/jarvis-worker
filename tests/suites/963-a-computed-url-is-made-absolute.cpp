@@ -22,11 +22,16 @@ TEST(a_computed_url_is_made_absolute_and_a_cursor_keeps_its_url) {
               "#abs {background-image: url(http://other.test/z.png)}"
               "#data {background-image: url(data:image/png;base64,AAAA)}"
               "#clip {clip-path: url(#clip)}"
+              "#frag {background-image: url(#frag)}"
+              "#empty {background-image: url()}"
+              "#fragbg {background: url(#frag) red; background-color: blue}"
+              "#filter {filter: url(#frag)}"
               "</style></head><body>"
               "<div id='bg'></div><div id='li'></div><div id='bi'></div><div id='cur'></div>"
               "<div id='hot'></div><div id='nokw'></div><div id='badhot'></div><div id='badkw'></div>"
               "<div id='space'></div><div id='multi'></div><div id='abs'></div><div id='data'></div>"
               "<div id='clip'></div>"
+              "<div id='frag'></div><div id='empty'></div><div id='fragbg'></div><div id='filter'></div>"
               "<div id='attr' style='background: url(../e.png)'></div>"
               "<div id='lattr' style='list-style: url(m.png) square'></div>"
               "</body></html>");
@@ -54,6 +59,12 @@ TEST(a_computed_url_is_made_absolute_and_a_cursor_keeps_its_url) {
     assert(read("data", "background-image") == "url(\"data:image/png;base64,AAAA\")");
     // `clip-path` is not one of the properties whose url is made absolute.
     assert(read("clip", "clip-path") == "url(\"#clip\")");
+    // A fragment on its own and an empty url() name the document, or nothing, and
+    // are kept as written, not resolved against the base: resolving them gives the page's address.
+    assert(read("frag", "background-image") == "url(\"#frag\")");
+    assert(read("empty", "background-image") == "url(\"\")");
+    assert(read("fragbg", "background") == "rgb(0, 0, 255) url(\"#frag\") repeat scroll 0% 0% / auto padding-box border-box");
+    assert(read("filter", "filter") == "url(\"#frag\")");
     assert(read("lattr", "list-style") == "outside url(\"http://example.test/dir/m.png\") square");
     // The declared value is what the author wrote; only the computed value is absolute.
     assert(page.js.eval("document.getElementById('attr').style.getPropertyValue('background')").to_string()

@@ -121,6 +121,19 @@ struct ParsedCanvasFont {
     std::string family{"sans-serif"};
 };
 
+/// The nine Canvas `fontStretch` keywords correspond directly to the nine
+/// OpenType `OS/2.usWidthClass` values. Invalid direct member writes retain the
+/// property's initial normal width instead of requesting an impossible class.
+int canvas_width_class(const std::string& stretch) {
+    static const char* const kStretch[] = {"ultra-condensed", "extra-condensed", "condensed",
+                                           "semi-condensed",  "normal",          "semi-expanded",
+                                           "expanded",        "extra-expanded",  "ultra-expanded"};
+    for (int i = 0; i < 9; ++i) {
+        if (stretch == kStretch[i]) return i + 1;
+    }
+    return 5;
+}
+
 inline bool canvas_is_space(unsigned char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
@@ -740,7 +753,9 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     // `ctx.font = "italic 16px serif"` -- the canvas font grammar has had a
     // slant in it all along; this is the first thing to use it.
     const bool italic = parsed.style == "italic" || parsed.style == "oblique";
-    const auto metrics = FontRenderer::instance().em_ascent_descent(size_px, parsed.weight, parsed.family, italic);
+    const int width_class = canvas_width_class(font_stretch);
+    const auto metrics = FontRenderer::instance().em_ascent_descent(
+        size_px, parsed.weight, parsed.family, italic, width_class);
     layout.ascent = metrics.first;
     layout.descent = metrics.second;
 
@@ -763,7 +778,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     std::vector<FontRenderer::ShapedGlyph> shaped =
         (size_px > 0.0f && !text.empty())
             ? FontRenderer::instance().shape_text(text, size_px, parsed.weight, parsed.family, italic,
-                                                  kern)
+                                                  kern, true, false, width_class)
             : std::vector<FontRenderer::ShapedGlyph>{};
     // And the spacing, after shaping and before anything is measured: one call
     // for both, which is what keeps `measureText` and the painter in step.
@@ -4827,7 +4842,8 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
                 // public measurement the font layer already answers.
                 const bool italic_setter = parsed.style == "italic" || parsed.style == "oblique";
                 const float x_height = FontRenderer::instance().decoration_lines(
-                    std::max(0.0f, parsed.size_px), parsed.weight, parsed.family, italic_setter).first;
+                    std::max(0.0f, parsed.size_px), parsed.weight, parsed.family, italic_setter,
+                    canvas_width_class(get_ctx()->font_stretch)).first;
                 float px = 0.0f;
                 if (!parse_css_length_px(asked, std::max(0.0f, parsed.size_px), std::max(0.0f, x_height), px)) {
                     return JsValue::make_undefined();

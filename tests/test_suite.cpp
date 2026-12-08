@@ -11382,7 +11382,9 @@ TEST(computed_style_answers_for_every_property) {
     assert(cs("b", "text-decoration") == "none" && cs("b", "box-shadow") == "none");
     assert(cs("b", "list-style") == "outside none disc" && cs("b", "flex-flow") == "row nowrap");
     assert(cs("a", "word-spacing") == "10px" && cs("b", "word-spacing") == "0px");
-    assert(cs("b", "border-spacing") == "2px 2px" && cs("a", "border-spacing") == "0px 0px");
+    // One component reads back one since Phase 907 (both references: the UA
+    // `2px 2px` reads `2px`, and the initial reads `0px`).
+    assert(cs("b", "border-spacing") == "2px" && cs("a", "border-spacing") == "0px");
     assert(cs("t", "display") == "inline-block");
 
     // A shorthand nothing here takes apart keeps its text, and its parts are

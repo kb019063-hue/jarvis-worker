@@ -236,8 +236,8 @@ def main(probe: str, check_node: bool = False) -> int:
                 raise AssertionError(f'{source!r}: unexpected Node result {node.stdout!r}')
 
     # A real refusal is marked at compilation, never guessed from a throw.
-    refused = oracle.run_probe(probe, 'try{throw []}catch([a=1]){a}')
-    if refused.get('ast') != 'ok:number:1' or not oracle.is_refusal(refused.get('vm', '')):
+    refused = oracle.run_probe(probe, 'try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}')
+    if refused.get('ast') != 'ok:object:3' or not oracle.is_refusal(refused.get('vm', '')):
         raise AssertionError(f'compiler refusal not recognised: {refused!r}')
     thrown = cases[5][1]['vm']
     if oracle.is_refusal(thrown):

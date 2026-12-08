@@ -1,0 +1,300 @@
+"""The forms differential's cases: a form's state, its validity and its data.
+
+A form is a state machine. A control has a *value* and a *default value*, a
+*dirty* flag that decides which one wins after a reset, a `type` that can be
+changed underneath it, a validity made of many independent flags, and a form that
+collects the controls through `elements`, `FormData` and submission. This lane asks
+about that machine: `elements` and `namedItem`, `value` against `defaultValue`,
+`valueAsNumber` and the four validity flags a number can raise, `required`,
+`setCustomValidity`, `checkValidity` on a control and on its form, `<select>` single
+and multiple with `options` and `selectedOptions`, radio groups, `reset` and the
+dirty flag, `willValidate` and a disabled `fieldset`, `label.control`, `<output>`,
+`type` switched under a live control, `stepUp`, the selection range, and `FormData`
+(`append`/`set`/`delete`/`getAll`, and one built from a form).
+
+**Every question makes its own form** — a fresh one, from the template `FORM`,
+appended to the page — so no question can see another's dirty flag, a `reset`
+another ran, or a `fieldset` another disabled. Lists in a form (`elements`, `options`,
+`selectedOptions`) are live, and that is asked with a control added after the list
+was taken.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+
+CANARY = (("canary", "cssText", "margin-top: 7px;"),
+          ("canary-off", "cssText", ""),
+          ("canary-off", "length", "0"))
+
+CANARY_HTML = '<div id="canary" style="margin-top: 7px"></div><div id="canary-off"></div>'
+
+CANARY_CODE = (
+    "OUT('canary:cssText | hits=' + document.getElementById('canary').style.cssText);",
+    "OUT('canary-off:cssText | hits=' + document.getElementById('canary-off').style.cssText);",
+    "OUT('canary-off:length | hits=' + document.getElementById('canary-off').style.length);",
+)
+
+#: The template every question builds its form from: a text control, a number with
+#: a range and a step, an email, a checkbox, two radios, a single and a multiple
+#: `<select>`, a textarea, a required control, a `fieldset`, a submit button, an
+#: output, and a label that wraps its control.
+FORM = ("<form><input name='a' value='x'>"
+        "<input type='number' name='n' value='5' min='1' max='10' step='2'>"
+        "<input type='email' name='e' value='bad'>"
+        "<input type='checkbox' name='c' checked>"
+        "<input type='radio' name='r' value='1'><input type='radio' name='r' value='2'>"
+        "<select name='s'><option value='p'>P</option><option value='q' selected>Q</option></select>"
+        "<select name='m' multiple><option>a</option><option selected>b</option>"
+        "<option selected>c</option></select>"
+        "<textarea name='t'>hi</textarea>"
+        "<input name='req' required>"
+        "<fieldset><input name='fd' value='x'></fieldset>"
+        "<input type='submit' value='go'>"
+        "<output name='o'>z</output>"
+        "<label>W<input name='lc'></label></form>")
+
+HELPERS = (
+    "var FORM = " + repr(FORM).replace("\\'", "'") + ";",
+    "var FID = 0;",
+    "function form() { var d = document.createElement('div');"
+    " d.innerHTML = FORM; var f = d.firstElementChild; f.id = 'f' + (++FID);"
+    " document.getElementById('pile').appendChild(f); return f; }",
+    "function q(f, n) { return f.querySelector('[name=\"' + n + '\"]'); }",
+    "function safe(f) { try { var v = f(); return v === undefined ? 'undefined'"
+    " : String(v); } catch (x) { return '!' + x.name; } }",
+    "function el(i) { return document.getElementById(i); }",
+)
+
+READS: list[tuple[str, str]] = [
+    # -- the form's list of controls
+    ("elements-length", "var f = form();"
+                        " return f.elements.length + ' ' + f.elements[0].name + ' '"
+                        " + String(f.elements['a'] === q(f, 'a'));"),
+    ("elements-named", "var f = form();"
+                       " return f.elements.namedItem('n').type + ' '"
+                       " + String(f.elements.namedItem('nope')) + ' '"
+                       " + f.elements['r'].length;"),
+    ("elements-live", "var f = form(); var e = f.elements; var before = e.length;"
+                      " var i = document.createElement('input'); i.name = 'new';"
+                      " f.appendChild(i); return before + '->' + e.length;"),
+    ("form-attribute", "var f = form();"
+                       " var i = document.createElement('input');"
+                       " i.setAttribute('form', f.id);"
+                       " document.getElementById('pile').appendChild(i);"
+                       " return String(i.form === f) + ' ' + String(i.form.id === f.id);"),
+    # -- a value and the default it falls back to
+    ("text-value", "var f = form(); var a = q(f, 'a');"
+                   " return a.value + ' ' + a.defaultValue + ' ' + String(a.dirty);"),
+    ("value-mode", "var f = form(); var a = q(f, 'a');"
+                   " a.value = 'new'; a.setAttribute('value', 'attr');"
+                   " return a.value + ' ' + a.defaultValue + ' '"
+                   " + a.getAttribute('value');"),
+    ("reset", "var f = form(); var a = q(f, 'a'); var c = q(f, 'c');"
+              " a.value = 'changed'; c.checked = false; f.reset();"
+              " return a.value + ' ' + String(c.checked) + ' '"
+              " + String(c.defaultChecked);"),
+    ("type-switch", "var f = form(); var a = q(f, 'a');"
+                    " a.type = 'checkbox'; var mid = a.value + ' ' + String(a.checked);"
+                    " a.type = 'text'; return mid + ' ' + a.value;"),
+    # -- a number, its value and its validity
+    ("number-value", "var f = form(); var n = q(f, 'n');"
+                     " return n.value + ' ' + String(n.valueAsNumber) + ' '"
+                     " + String(n.validity.valid) + ' ' + String(n.validity.stepMismatch)"),
+    ("number-bad", "var f = form(); var n = q(f, 'n'); n.value = 'abc';"
+                   " return '[' + n.value + '] ' + String(n.valueAsNumber) + ' '"
+                   " + String(n.validity.badInput) + ' ' + String(n.validity.valid)"),
+    ("number-range", "var f = form(); var n = q(f, 'n'); n.value = '99';"
+                     " return String(n.validity.rangeOverflow) + ' '"
+                     " + String(n.validity.rangeUnderflow) + ' '"
+                     " + String(n.validity.valid)"),
+    ("number-empty", "var f = form(); var n = q(f, 'n'); n.value = '';"
+                     " return '[' + n.value + '] ' + String(n.valueAsNumber) + ' '"
+                     " + String(n.validity.valid)"),
+    ("step-up", "var f = form(); var n = q(f, 'n'); n.stepUp(); var a = n.value;"
+                " n.stepUp(2); return a + ' ' + n.value;"),
+    ("email", "var f = form(); var e = q(f, 'e');"
+              " return String(e.validity.typeMismatch) + ' '"
+              " + String(e.validity.valid) + ' ' + String(e.checkValidity())"),
+    # -- validity as a whole
+    ("required", "var f = form(); var r = q(f, 'req');"
+                 " return String(r.validity.valueMissing) + ' '"
+                 " + String(r.willValidate) + ' ' + String(f.checkValidity())"),
+    ("custom-validity", "var f = form(); var a = q(f, 'a');"
+                        " a.setCustomValidity('boom');"
+                        " var said = String(a.validity.customError) + ' '"
+                        " + a.validationMessage; a.setCustomValidity('');"
+                        " return said + ' ' + String(a.validity.customError)"),
+    ("novalidate", "var f = form(); var r = q(f, 'req'); f.noValidate = true;"
+                   " return String(f.checkValidity()) + ' ' + String(f.noValidate) + ' '"
+                   " + String(r.validity.valid)"),
+    ("fieldset-disabled", "var f = form(); var fs = f.querySelector('fieldset');"
+                          " fs.disabled = true; var fd = q(f, 'fd');"
+                          " return String(fd.willValidate) + ' '"
+                          " + String(fd.matches(':disabled')) + ' '"
+                          " + String(f.checkValidity())"),
+    ("will-validate", "var f = form();"
+                      " return String(q(f, 'c').willValidate) + ' '"
+                      " + String(q(f, 'r').willValidate) + ' '"
+                      " + String(f.querySelector('[type=submit]').willValidate) + ' '"
+                      " + String(f.querySelector('output').willValidate)"),
+    # -- a select
+    ("select-value", "var f = form(); var s = q(f, 's');"
+                     " return s.value + ' ' + s.selectedIndex + ' ' + s.options.length"
+                     " + ' ' + s.options[0].value + ' ' + s.options[1].selected"),
+    ("select-set", "var f = form(); var s = q(f, 's'); s.value = 'p';"
+                   " return s.selectedIndex + ' ' + String(s.options[1].selected) + ' '"
+                   " + String(s.value)"),
+    ("select-multiple", "var f = form(); var s = q(f, 'm');"
+                        " return s.value + ' ' + s.selectedIndex + ' '"
+                        " + s.selectedOptions.length + ' '"
+                        " + Array.from(s.selectedOptions).map(function (o) {"
+                        " return o.text; }).join('')"),
+    ("select-options-live", "var f = form(); var s = q(f, 'm'); var o = s.options;"
+                            " var before = o.length;"
+                            " s.appendChild(document.createElement('option'));"
+                            " return before + '->' + o.length + ' ' + s.options.length"),
+    # -- radios and checkboxes
+    ("radio", "var f = form(); var a = q(f, 'r'); a.checked = true;"
+              " return String(a.checked) + ' '"
+              " + String(f.querySelectorAll('[name=r]')[1].checked) + ' '"
+              " + f.elements['r'].length"),
+    ("checkbox", "var f = form(); var c = q(f, 'c');"
+                 " return String(c.checked) + ' ' + c.value + ' '"
+                 " + String(c.defaultChecked)"),
+    # -- the rest of the form
+    ("textarea", "var f = form(); var t = q(f, 't');"
+                 " return t.value + ' ' + t.defaultValue + ' ' + String(t.textContent)"),
+    ("label", "var f = form(); var l = f.querySelector('label');"
+              " return String(l.control === q(f, 'lc')) + ' ' + l.control.name"),
+    ("output", "var f = form(); var o = f.querySelector('output');"
+               " return o.value + ' ' + o.type + ' ' + String(o.willValidate) + ' '"
+               " + String(o.htmlFor.length)"),
+    ("selection-range", "var f = form(); var a = q(f, 'a'); a.value = 'abcdef';"
+                        " a.setSelectionRange(2, 4);"
+                        " return a.selectionStart + ' ' + a.selectionEnd"),
+    ("submit-event", "var f = form(); var seen = [];"
+                     " f.addEventListener('submit', function (e) {"
+                     " e.preventDefault(); seen.push('s'); });"
+                     " var r = 'none'; try {"
+                     " f.requestSubmit(f.querySelector('[type=submit]')); r = 'ok'; }"
+                     " catch (x) { r = '!' + x.name; } return r + ' ' + seen.join(',');"),
+]
+
+MUTATIONS: list[tuple[str, str]] = [
+    ("formdata-from-form", "var f = form(); var fd = new FormData(f); var out = [];"
+                           " fd.forEach(function (v, k) { out.push(k + '=' + v); });"
+                           " return out.join('|')"),
+    ("formdata-own", "var fd = new FormData(); fd.append('k', '1');"
+                     " fd.append('k', '2'); fd.set('k', '9');"
+                     " return fd.getAll('k').join(',') + ' ' + fd.get('k') + ' '"
+                     " + String(fd.has('zz'))"),
+]
+
+ERRORS: list[tuple[str, str]] = [
+    ("formdata-not-a-form", "new FormData(document.createElement('div')); return 'ok';"),
+    ("selection-range-on-number", "var f = form();"
+                                  " q(f, 'n').setSelectionRange(0, 1); return 'ok';"),
+    ("step-up-on-text", "var f = form(); q(f, 'a').stepUp(); return 'ok';"),
+    ("value-as-number-not-a-number", "var f = form(); var n = q(f, 'n');"
+                                     " n.valueAsNumber = NaN;"
+                                     " return String(n.valueAsNumber) + ' '"
+                                     " + JSON.stringify(n.value);"),
+    ("formdata-no-argument", "var fd = new FormData();"
+                             " return String(fd.has('x')) + ' ' + String(fd);"),
+    ("named-item-missing", "var f = form();"
+                           " return String(f.elements.namedItem('nope'));"),
+]
+
+
+def vocabulary() -> list[dict]:
+    entries: list[dict] = []
+    for name, _ in READS:
+        entries.append({"group": "read", "kind": "read", "text": name})
+    for name, _ in MUTATIONS:
+        entries.append({"group": "mutation", "kind": "mutation", "text": name})
+    for name, _ in ERRORS:
+        entries.append({"group": "error", "kind": "error", "text": name})
+    return entries
+
+
+def make_case(seed: int, index: int, size: int = 0) -> dict:
+    rng = random.Random(f"forms:{seed}:{index}")
+    wanted = size or rng.randint(10, 14)
+    chosen = rng.sample(READS, min(wanted, len(READS)))
+    mutation = rng.choice(MUTATIONS)
+
+    lines = ["function OUT(s) { console.log(s); }", *HELPERS]
+    asks: list[list[str]] = []
+    decl: dict[str, str] = {}
+    for name, body in chosen:
+        lines.append(f"OUT('fm:read:{name} | hits=' + safe(function () {{ {body} }}));")
+        asks.append(["fm", f"read:{name}"])
+        decl[f"fm:read:{name}"] = name
+    name, body = mutation
+    lines.append(f"OUT('fm:mut:{name} | hits=' + safe(function () {{ {body} }}));")
+    asks.append(["fm", f"mut:{name}"])
+    decl[f"fm:mut:{name}"] = name
+    for name, body in ERRORS:
+        lines.append(f"OUT('fm:err:{name} | hits=' + safe(function () {{ {body} }}));")
+        asks.append(["fm", f"err:{name}"])
+        decl[f"fm:err:{name}"] = name
+
+    for element, suffix, _ in CANARY:
+        asks.append([element, suffix])
+        decl[f"{element}:{suffix}"] = "the canary"
+    lines.extend(CANARY_CODE)
+
+    html = ("<!DOCTYPE html><html><head><title>forms case</title></head><body>"
+            '<div id="pile"></div>' + CANARY_HTML + "</body></html>")
+    code = "\n".join(lines) + "\n"
+
+    # The mutation control's move: the number control's value in the template, which
+    # is on the page once — every question that reads it sees 4 where it saw 5.
+    perturb = None
+    old, new = "name='n' value='5'", "name='n' value='4'"
+    if code.count(old) == 1:
+        perturb = {"field": "code", "old": old, "new": new,
+                   "asks": [[element, key] for element, key in asks
+                            if element == "fm"]}
+
+    return {"name": f"case-{index:04d}", "html": html, "code": code,
+            "asks": asks, "decl": decl, "perturb": perturb}
+
+
+def make_cases(count: int, seed: int = 1, size: int = 0) -> list[dict]:
+    return [make_case(seed, number, size) for number in range(1, count + 1)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="the forms differential's cases")
+    parser.add_argument("--count", type=int, default=200)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--size", type=int, default=0, help="read questions per case")
+    parser.add_argument("--case", type=int, default=0)
+    parser.add_argument("--vocabulary", action="store_true")
+    args = parser.parse_args(argv)
+    if args.vocabulary:
+        entries = vocabulary()
+        groups: dict[str, int] = {}
+        for entry in entries:
+            groups[entry["group"]] = groups.get(entry["group"], 0) + 1
+        print(f"{len(entries)} entries: " + ", ".join(f"{n} {c}" for n, c in groups.items()))
+        for entry in entries:
+            print(f"  {entry['kind']:8s} {entry['group']:14s} {entry['text']!r}")
+        return 0
+    cases = make_cases(args.count, args.seed, args.size)
+    if args.case:
+        case = cases[args.case - 1]
+        print(case["html"])
+        print(case["code"])
+        print(f"{len(case['asks'])} answers")
+        return 0
+    print(f"{len(cases)} cases, {sum(len(c['asks']) for c in cases)} answers")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

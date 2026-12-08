@@ -70,14 +70,29 @@ TEST(the_bytecode_vm_drains_a_catch_shadow_rest) {
         }
         assert(refused);
     }
+    // Phase 936 added block TDZ and general rest patterns; these former refusals now agree.
+    auto throws_ref = [](const char* source) {
+        {
+            TestPage page; bool threw = false;
+            try { page.js.run(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
+        }
+        {
+            TestPage page; bool threw = false;
+            try { page.js.eval_bytecode(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
+        }
+    };
+    throws_ref("try{throw [1]}catch([a]){{let [...a]=[a];a}}");
+    throws_ref("try{throw [1]}catch([a]){{let [,...a]=[3,a];a}}");
+    throws_ref("try{throw [1]}catch([a]){{a;let [...a]=[3];a}}");
+    agree("try{throw [1]}catch([a]){{let [...a]=String(3);a}}", "3");
+    agree("try{throw [1]}catch([a]){{let [b,...a]=[3,4];a}}", "4");
+    agree("try{throw [1]}catch([a]){{let [...[a]]=[3];a}}", "3");
+    agree("try{throw [1]}catch([a]){{let [...a]=[3],b=4;a}}", "3");
     for (const char* source : {
-        "try{throw [1]}catch([a]){{let [...a]=[a];a}}",
-        "try{throw [1]}catch([a]){{let [,...a]=[3,a];a}}",
-        "try{throw [1]}catch([a]){{let [...a]=String(3);a}}",
-        "try{throw [1]}catch([a]){{let [b,...a]=[3,4];a}}",
-        "try{throw [1]}catch([a]){{let [...[a]]=[3];a}}",
-        "try{throw [1]}catch([a]){{a;let [...a]=[3];a}}",
-        "try{throw [1]}catch([a]){{let [...a]=[3],b=4;a}}",
         "try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}",
         too_large.c_str(),
     }) {

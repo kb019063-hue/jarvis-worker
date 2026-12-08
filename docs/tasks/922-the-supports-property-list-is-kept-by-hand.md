@@ -5,25 +5,37 @@
 half fixed there.
 
 Phase 922 made `CSS.supports` ask `CssParser::supports_condition`, the evaluator
-`@supports` uses, so the two surfaces answer alike. That turned the at-rule's
-property list into the load-bearing part, and it was 28 names behind the
-cascade: `supports_declaration`'s `supported_props` set had 143 names and was
-missing 28 of the 147 declarations `StyleResolver::apply_longhand` reads, among
-them `background-clip`, `text-indent`, `grid-auto-columns`, `grid`,
-`grid-template`, `caption-side`, `table-layout`, `direction` and the four
-`-webkit-` flex aliases. `make wpt` fell to 9497/9824 (73 unlisted failures, all
-in five `css/css-grid/parsing/` files gated on `CSS.supports`) until the set was
-brought up to the cascade.
+`@supports` uses, so the two surfaces answer alike. That turned the property
+lists into the load-bearing part, and they did not agree with each other or with
+what the engine keeps. Twice over, and both measured:
+
+- `supports_declaration`'s `supported_props` had 143 names and was missing 28 of
+  the 147 declarations `StyleResolver::apply_longhand` reads (`background-clip`,
+  `text-indent`, `grid-auto-columns`, `grid`, `grid-template`, `caption-side`,
+  `direction`, the four `-webkit-` flex aliases, …). `make wpt` fell to
+  9497/9824, 73 unlisted failures in five `css/css-grid/parsing/` files gated on
+  `CSS.supports`, until that list was brought up to the cascade's 147 (175
+  names with the aliases and the shorthands).
+- The style object's table — `known_properties()` in
+  `src/js/DomStyleBindings.cpp`, **308** names — is what the declaration API
+  keeps, and CSS Conditional Rules 3 §6 asks about exactly that. At the first
+  head of #922 the answer was false of **81 of the 148** declarations the
+  landing session measured through `style.setProperty`, including `writing-mode:
+  vertical-rl`, `aspect-ratio: 16 / 9`, `display: flow-root`, `object-fit: cover`
+  and `clip-path: circle(5px)`. The table moved to `src/css/CssParser.cpp` as
+  `css_property_is_known()`, read by `dom::is_css_property` and by
+  `supports_declaration`, which now says yes if **either** list has the name.
 
 **Still open.**
 
-- **Nothing keeps the list true.** There are three lists of the engine's
-  properties: this one (`src/css/CssParser.cpp`, `supported_props`),
-  `known_properties()` in `src/js/DomStyleBindings.cpp`, and the branches of
-  `StyleResolver::apply_longhand`. A phase that teaches the cascade a property
-  does not teach either of the other two, and the drift is silent until a page
-  features a rule it has. One source of truth — something a `StyleResolver` can
-  answer and `supports_declaration` can read — is the fix.
+- **Two lists, and each is hand-kept.** 308 names in the style object's, 175 in
+  the cascade's, 8 in one and not the other (`-webkit-background-clip` and the
+  four `-webkit-` flex names are cascade-side; `-moz-appearance` and the
+  `-webkit-` text ones are style-side). A phase that teaches `apply_longhand` a
+  property teaches neither list, and the drift is silent until a page features a
+  rule it has — the suite pins the agreement over 61 pairs, and no pair is a
+  property nobody has written yet. One source of truth, something a
+  `StyleResolver` can answer and `supports_declaration` can read, is the fix.
 - **A value is checked only where a keyword table names one.**
   `css_keyword_value_is_valid` has a table for some 40 properties; the rest
   accept any non-empty value. `CSS.supports('width', 'nonsense')` and
@@ -37,11 +49,11 @@ brought up to the cascade.
 
 ## Files
 
-`src/css/CssParser.cpp` (`supports_declaration`, `supported_props`),
-`src/css/StyleResolver.cpp` (`apply_longhand`),
-`src/js/DomStyleBindings.cpp` (`known_properties`)
+`src/css/CssParser.cpp` (`supports_declaration`, `supported_props`,
+`css_property_is_known`), `src/css/StyleResolver.cpp` (`apply_longhand`),
+`src/js/DomStyleBindings.cpp` (`is_css_property`)
 
 ## Described in
 
-CSSOM §3.2, CSS Conditional Rules 3 §3, §3.1,
+CSSOM §3.2, CSS Conditional Rules 3 §3, §3.1, §6,
 `docs/findings/922-css-supports-was-not-asking-the-parser.md`

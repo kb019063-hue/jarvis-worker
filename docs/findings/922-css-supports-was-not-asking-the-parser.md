@@ -1,4 +1,4 @@
-# `CSS.supports` answered from its own argument list, and the engine's list of properties it had was behind the cascade
+# `CSS.supports` answered from its own argument list, and the lists of properties the engine has did not agree with what it keeps
 
 **Finding 922.** `CSS.supports` was a stub with a shape that made it look
 plausible:
@@ -12,8 +12,7 @@ Two arguments and a non-empty value was "yes". So the answer was about the
 was supported, `bogus-prop: 1` was supported, and every one-argument condition —
 `(display: grid)`, `selector(a > b)` — was not, because the one-argument form
 has no `args[1]` to be non-empty. A page that featured a rule and then wrote it
-took the wrong branch in both directions, and a page that did both got an
-engine whose script API disagreed with its own cascade.
+took the wrong branch in both directions.
 
 **Why it is one evaluator or none.** CSSOM §3.2 defines `CSS.supports()` over
 the `<supports-condition>` of CSS Conditional Rules 3 §3: the one-argument form
@@ -21,11 +20,10 @@ the `<supports-condition>` of CSS Conditional Rules 3 §3: the one-argument form
 one declaration. The engine had `CssParser::evaluate_supports_condition`, which
 decides whether an `@supports` block applies; the binding was a second
 implementation that had never been introduced to the first. Phase 922 makes the
-binding call `CssParser::supports_condition` — a stateless front door to that
-evaluator — for both forms, so the two surfaces cannot answer differently for
-one declaration. The suite pins the agreement itself (both script forms and the
-cascade, over nine `(property, value)` pairs), not a table of expected answers
-copied from anywhere.
+binding call `CssParser::supports_condition` for both forms, so the two surfaces
+cannot answer differently for one declaration. The suite pins the agreement
+itself (both script forms and the cascade, over nine `(property, value)` pairs),
+not a table of expected answers copied from anywhere.
 
 **The `not` that was true when nothing parsed.** `evaluate_supports_condition`
 treated everything after a leading `not` as a condition and negated it. Text
@@ -35,47 +33,64 @@ of it. Conditional Rules 3 §3.1 is explicit that `not` takes a
 `<supports-in-parens>`; the branch now refuses anything that is not `(`- or
 `selector(`-led, in the prelude and in the script alike.
 
-**The second bug the first one was hiding.** Answering honestly turned the
-evaluator on declarations it had never been asked about, and it was wrong about
-28 of them: `supports_declaration`'s `supported_props` set had 143 names and was
-missing 28 of the 147 declarations `StyleResolver::apply_longhand` reads —
-`background-clip`, `text-indent`, `grid-auto-columns`, `grid-auto-rows`,
-`grid-auto-flow`, `grid`, `grid-template`, `caption-side`, `table-layout`,
-`direction`, `unicode-bidi`, and the four `-webkit-` flex aliases among them. For each, the cascade applied the declaration and both `@supports` and
-`CSS.supports` said the engine did not support it.
+**The half-answer the first fix gave, and the landing session's review.** Asking
+the real evaluator turned it on declarations it had never been asked about, and
+it had three lists to be wrong beside. First measured: `supports_declaration`'s
+`supported_props` was missing 28 of the 147 declarations `apply_longhand` reads
+(`background-clip`, `text-indent`, `grid-auto-columns`, `caption-side`, …), and
+`make wpt` fell from 9570/9824 to 9497/9824 — 73 unlisted subtests in five
+`css/css-grid/parsing/` files, all gated on `assert_true(CSS.supports(property,
+specified), …)`.
 
-WPT found it: the CSS Grid computed-value tests gate every subtest on
-`assert_true(CSS.supports(property, specified), …)`
-(`css/support/computed-testcommon.js`), and with the stub fixed the run fell
-from 9570/9824 to 9497/9824 — 73 subtests in five files in
-`css/css-grid/parsing/`, none of them listed, all of them the feature-test
-answering false for a property the engine paints. The set now holds every
-declaration the cascade reads, and WPT is 9570/9824 with 0 unlisted.
+Then, on 8 December, the landing session ran the page that matters, 148
+declarations through `element.style.setProperty(p, v)`, `style.length`,
+`getComputedStyle(d).getPropertyValue(p)` and `CSS.supports(p, v)`, on `main`
+`3b6e1d5`, on #922 at `6a52156`, and in Chromium 158 (`tools/watch/chrome.sh`).
+At `6a52156` the answer was false of **81 of the 148** — `writing-mode:
+vertical-rl`, `aspect-ratio: 16 / 9`, `display: flow-root`, `object-fit: cover`,
+`text-overflow: ellipsis`, `clip-path: circle(5px)`, `mix-blend-mode: multiply`,
+`fill: red` and 73 more — where `main` said true of all 148 (by the stub, right
+by accident) and Chromium 158 of 79 of the 81. CSS Conditional Rules 3 §6
+defines a supported declaration as one the processor accepts in a style rule,
+and this engine's style object accepts those: the declaration API's table
+(`known_properties()` in `src/js/DomStyleBindings.cpp`) has **308** names, the
+cascade's list had 143 and has 175 now.
 
-**The measurement that pinned the stub.** With the binding put back and the test
-binary relinked, `tests/suites/922-css-supports-reads-the-engines-own-answers.cpp`
-fails at line 86 on `!supports("display", "nonsense")`; with the `not` branch put
-back it fails at line 122 on `!supports_condition("not garbage")`; with the
-property-list additions removed it fails at line 99 on
-`supports("background-clip", "text")`. Each was a separate build.
+So the table moved: `css_property_is_known()` in `src/css/CssParser.cpp`, the
+same 308 names, is what `dom::is_css_property` asks and what
+`supports_declaration` asks — one table, two readers — beside the cascade's own
+`supported_props`. `CSS.supports(p, v)` and `@supports (p: v)` say yes of a
+declaration if either list has the name, so neither can now be false of
+something the style object keeps. A second `display` keyword list inside
+`supports_declaration` went at the same time — it was missing `flow-root`, which
+is how `display: flow-root` was kept and answered false — and `!important` is
+stripped before the grammar sees the value.
 
-**Seen and not fixed here** — neither is new, both are one row,
+**The measurement that pinned it.** Three hunks, three builds of the test binary,
+three failures: with the binding put back,
+`tests/suites/922-css-supports-reads-the-engines-own-answers.cpp` fails at line
+86 on `!supports("display", "nonsense")`; with the `not` branch put back, at line
+122 on `!supports_condition("not garbage")`; with `supports_declaration` asking
+only the cascade's list, at line 194 on `disagreements.empty()` — 61 pairs where
+the style object's "kept" and the answer must agree, including the 16 the review
+named.
+
+**Seen and not fixed here**, on
 `docs/tasks/922-the-supports-property-list-is-kept-by-hand.md`:
 
-- The list is hand-kept and there are three of them: `supported_props` here,
-  `known_properties()` in `src/js/DomStyleBindings.cpp`, and the branches of
-  `StyleResolver::apply_longhand`. It drifted 28 names behind the cascade and
-  only a corpus noticed; nothing keeps it true.
 - A value is checked only where `css_keyword_value_is_valid` has a keyword table
   for the property. On `#a { width: nonsense } #b { width: 100px }` the cascade
   computes `a` 784px (`auto`) and `b` 100px, and `CSS.supports('width',
   'nonsense')` says true.
+- There are still two lists — the style object's 308 and the cascade's 175, 8
+  names in one and not the other — and each is hand-kept. The suite pins their
+  agreement where it is asked; one source of truth is the row's.
 
-And one already on row 14: `getComputedStyle` reads a stylesheet whose
-`@supports` blocks are flattened into their children
-(`docs/tasks/853-a-group-rule-is-serialised-on-one-line.md`), so it is not the
-oracle for this phase's answers; the suite asks `DocumentStyles::build_resolver`
-instead.
+And one that is the landing session's row, older than this phase:
+`getComputedStyle` reads a stylesheet whose `@supports` blocks are flattened
+into their children (`@supports (display: nonsense) { #s2 { color: rgb(2, 2, 2)
+} }` is read `rgb(2, 2, 2)`), so it is not the oracle for these answers; the
+suite asks `DocumentStyles::build_resolver` instead.
 
 Task: the row this phase adds,
 `docs/tasks/922-the-supports-property-list-is-kept-by-hand.md`. Phase:

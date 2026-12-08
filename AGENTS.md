@@ -869,7 +869,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
 | | | | |
-| **What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address** ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
+| ~~**What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address**~~ **Done in Phase 971** ([phase](docs/phases/971-stylesheet-loads-send-the-stylesheets-address-as-referrer.md), [finding](docs/findings/971-stylesheet-loads-carried-no-referrer-or-the-pages.md)) ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |

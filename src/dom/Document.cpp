@@ -7,6 +7,7 @@
 #include "litebird/layout/LayoutTree.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include <algorithm>
+#include <atomic>
 #include <queue>
 
 namespace litebird {
@@ -82,7 +83,8 @@ std::string Document::parse_referrer_policy(std::string_view text, bool legacy) 
     auto names_a_policy = [legacy, &is_word](std::string_view piece) -> std::string_view {
         static constexpr std::string_view policies[] = {
             "no-referrer", "no-referrer-when-downgrade", "origin",
-            "origin-when-cross-origin", "same-origin", "strict-origin", "unsafe-url"};
+            "origin-when-cross-origin", "same-origin", "strict-origin",
+            "strict-origin-when-cross-origin", "unsafe-url"};
         if (legacy) {
             if (is_word(piece, "never")) return "no-referrer";
             if (is_word(piece, "default")) return "no-referrer-when-downgrade";
@@ -346,10 +348,38 @@ bool Document::allow_external_image_fetch() {
 
 void Document::clear_subresource_caches() {
     if (m_stylesheet_cache) m_stylesheet_cache->clear();
+    m_css_url_origins.clear();
+    m_css_url_origin_nonce = 0;
     m_image_cache.clear();
     m_animation_cache.clear();
     m_external_image_fetches = 0;
     m_layout_tree_version = 0;
+}
+
+std::uint64_t Document::css_url_origin_nonce() const {
+    if (m_css_url_origin_nonce == 0) {
+        static std::atomic<std::uint64_t> next_nonce{1};
+        m_css_url_origin_nonce = next_nonce.fetch_add(1, std::memory_order_relaxed);
+    }
+    return m_css_url_origin_nonce;
+}
+
+std::size_t Document::register_css_url_origin(const CssUrlOrigin& origin) const {
+    for (std::size_t i = 0; i < m_css_url_origins.size(); ++i) {
+        const CssUrlOrigin& existing = m_css_url_origins[i];
+        if (existing.base_url == origin.base_url &&
+            existing.referrer_url == origin.referrer_url &&
+            existing.referrer_policy == origin.referrer_policy) {
+            return i;
+        }
+    }
+    m_css_url_origins.push_back(origin);
+    return m_css_url_origins.size() - 1;
+}
+
+const CssUrlOrigin* Document::css_url_origin(std::size_t index) const {
+    if (index >= m_css_url_origins.size()) return nullptr;
+    return &m_css_url_origins[index];
 }
 
 void Document::dump_open(std::ostream& os, const std::string& indent, bool) const {

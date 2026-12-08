@@ -771,11 +771,22 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
     for (std::size_t i = 0; i < images.size(); ++i) {
         const std::string& url_spec = style.background_layers[i].url;
         if (url_spec.empty()) continue;
-        if (starts_with_data_scheme(url_spec)) {
-            images[i] = load_data_uri(url_spec);
+        std::string raw_url;
+        const CssUrlOrigin* sheet_origin = nullptr;
+        DocumentStyles::untag_sheet_url(*doc, url_spec, raw_url, sheet_origin);
+        if (raw_url.empty()) continue;
+        if (starts_with_data_scheme(raw_url)) {
+            images[i] = load_data_uri(raw_url);
             continue;
         }
-        const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, url_spec);
+        ResourceRequestContext layer_ctx = ctx;
+        if (sheet_origin) {
+            layer_ctx.base_url = sheet_origin->base_url;
+            layer_ctx.send_referrer = true;
+            layer_ctx.referrer_url = sheet_origin->referrer_url;
+            layer_ctx.referrer_policy = sheet_origin->referrer_policy;
+        }
+        const std::string resolved = ResourceLoader::resolve_url(layer_ctx.base_url, raw_url);
         if (resolved.empty()) continue;
         bool in_cache = false;
         auto cached = doc->find_cached_image(resolved, in_cache);
@@ -784,7 +795,7 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
             continue;
         }
         if (!doc->allow_external_image_fetch()) continue;
-        ResourceResponse resp = ResourceLoader::load_for_page(url_spec, ctx);
+        ResourceResponse resp = ResourceLoader::load_for_page(raw_url, layer_ctx);
         std::shared_ptr<ImageData> image;
         if (resp.success && !resp.body.empty()) {
             const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());

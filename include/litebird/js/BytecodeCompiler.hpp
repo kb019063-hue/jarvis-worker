@@ -42,8 +42,13 @@ private:
     void end_scope();
 
     void add_local(const std::string& name);
-    /// Pre-allocates a switch lexical binding in TDZ at `m_scope_depth`.
+    /// Pre-allocates a lexical binding in TDZ at `m_scope_depth`.
     void add_predeclared_local(const std::string& name, bool is_const);
+    /// Pre-allocates deduplicated lexical declarations in TDZ and hoists
+    /// function declarations at the current scope depth.
+    void instantiate_scope_lexicals(const std::vector<LexicalDecl>& lexicals,
+                                    const std::vector<const FunctionDeclStmt*>& functions,
+                                    size_t search_start);
     void emit_local_get(int slot, const std::string& name);
     void emit_local_set(int slot, const std::string& name);
     void emit_function_value(const FunctionNode& node, const std::string* name_hint = nullptr);
@@ -126,22 +131,13 @@ private:
     bool m_is_function{false};
     int m_protected_depth{0};
     int m_catch_depth{0};
-    // Direct eval cannot see VM catch-array lexical slots. Each binding also
-    // records its catch-body scope depth, for guarded nested lexical shadows.
+    // Direct eval cannot see VM destructuring catch lexical slots.
     int m_array_catch_depth{0};
-    std::vector<std::string> m_array_catch_names;
-    std::vector<int> m_array_catch_body_depths;
-    // Only a declaration that is the first direct statement in a block may
-    // shadow a catch name: earlier statements could observe its TDZ.
-    const VarDeclStmt* m_first_block_declaration{nullptr};
     int m_finalizer_depth{0};
     // Inlined return finalizers run with a pending return value on the stack.
-    // Keep track of switch contexts removed while unwinding so nested
-    // array-catch shadow guards stay conservative inside switches.
     int m_inlined_finalizer_depth{0};
-    int m_inlined_switch_depth{0};
-    // Switch case functions already hoisted on switch entry.
-    std::vector<const FunctionDeclStmt*> m_hoisted_switch_functions;
+    // Functions already hoisted on block, switch, function, or script entry.
+    std::vector<const FunctionDeclStmt*> m_hoisted_functions;
     // Active runtime handlers, outermost first. A null body denotes catch.
     // Loop depth orders the handlers and iterator closes on a return.
     struct ReturnHandler {
@@ -153,8 +149,6 @@ private:
         int inlined_finalizer_depth{0};
         int catch_depth{0};
         int array_catch_depth{0};
-        std::vector<std::string> array_catch_names;
-        std::vector<int> array_catch_body_depths;
     };
     std::vector<ReturnHandler> m_return_handlers;
     int m_completion_slot{-1};

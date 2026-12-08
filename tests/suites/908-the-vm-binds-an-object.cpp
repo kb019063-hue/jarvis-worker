@@ -141,13 +141,15 @@ TEST(the_bytecode_vm_binds_an_object_pattern) {
         assert(refused);
     }
 
+    // Phase 936 enabled catch defaults, computed keys, and nested object shadows.
+    agree("try{throw {}}catch({a=1}){String(a)}", "1");
+    agree("try{throw {a:1}}catch({['a']:a}){String(a)}", "1");
+    agree("try{throw {a:1}}catch({a}){{let {a}={a:2};String(a)}}", "2");
+
     // Retained boundary refusals stay explicitly refused.
     for (const char* source : {
-        "try{throw {}}catch({a=1}){a}",
-        "try{throw {a:1}}catch({['a']:a}){a}",
         "var x=1;try{throw {x:2}}catch({x}){eval(\"x\")}",
         "try{throw {a:1}}catch({a}){function f(){return a}f()}",
-        "try{throw {a:1}}catch({a}){{let {a}={a:2};a}}",
         "({a}={a:1})",
         "for(var {a} of [{a:1}]){}",
     }) {

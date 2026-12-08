@@ -4,30 +4,36 @@
 [finding](docs/findings/814-what-a-style-declaration-does.md)): Phase 814 built the
 declaration-API differential — one script of operations on `element.style`, run by this engine, by
 jsdom 31.0.0's cssstyle and by Chromium 158.0.0, graded only where the two references agree — and
-this is one of the four causes it found behind the 69 answers both references refuse. Nothing is
-fixed yet.
+this is one of the four causes it found behind the 69 answers both references refuse.
 
-`text-decoration` expands to `-line`, `-style` and `-color` here (the table at
-`src/js/DomStyleBindings.cpp:1406`) and to those three plus `text-decoration-thickness` in jsdom 31
-and Chromium 158. Three answers of Phase 814's differential, and the property is not unknown to
-this engine: `text-decoration-thickness` is in the known-property list at line 94 and reads back
-correctly when it is written on its own. What is missing is one row of the shorthand's table.
+**Done in Phase 838 and closed by the review of
+[Phase 933](../phases/933-text-decoration-expands-to-four-longhands.md)
+([finding](../findings/933-one-canonical-line-order-in-two-paths.md)).** Phase 838 made the
+inline and computed expansion set all four longhands (the reset values are `auto`, `solid` and
+`currentcolor`) and serialise the shorthand in line, thickness, style, colour order, omitting
+initial components and writing no thickness nobody set — and left this row open for its own full
+review. The review measured jsdom 31.0.0 and Chromium 158.0 on the whole shorthand story —
+expansion, resets, serialisation order and omissions, write-through of a later longhand,
+`removeProperty`, `!important`, `item()`, the values the grammar refuses — and fixed what it
+found: the line longhand echoed the written word order where both references write the canonical
+`underline overline line-through blink`; `spelling-error` and `grammar-error` were accepted beside
+other line words where both references refuse the value; and the shorthand refused an error
+keyword alone where both references take one. The row's own checks are pinned in
+`tests/suites/933-text-decoration-expands-to-four-longhands.cpp` (the declaration side) beside
+`tests/suites/838-text-decoration-computes-its-shortest-shorthand.cpp` (the computed side).
 
-**Still open:** The row, with its reset value and its place in the shorthand's serialisation, and a check
-that the shorthand's own serialisation does not then write a thickness nobody set (Phase 806's
-cause 8 is the same shorthand expanding too far in the computed style — the two have to agree).
+**Still open:** nothing of this row. The declaration-API differential's remaining disagreement debt
+is two neighbouring rows: `docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md` and
+`docs/tasks/814-font-sets-six-longhands-not-nineteen.md`.
 
 ## Files
 
-`src/js/DomStyleBindings.cpp` (`text-decoration` table at 1406 and 3538, the shorthand's
-serialisation at 1553), `tests/computed/style-ledger.txt`
+`src/js/DomStyleBindings.cpp` (`text-decoration`'s shorthand table and its serialisation;
+`normalize_text_decoration_line`), `tests/computed/style-ledger.txt` (Phase 838 removed the row's
+three lines as they began to agree)
 
 ## Described in
 
 CSS Text Decoration 3 §2, `docs/findings/814-what-a-style-declaration-does.md` (cause 4),
-`docs/findings/806-what-three-implementations-answer.md` (cause 8)
-
-## Note
-
-Phase 806 already has a row for `text-decoration` expanding too far when it is *read*;
-this is the other end of the same property, and one fix may close both.
+`docs/findings/806-what-three-implementations-answer.md` (cause 8),
+[Phase 933](../phases/933-text-decoration-expands-to-four-longhands.md)

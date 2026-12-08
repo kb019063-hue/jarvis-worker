@@ -16,9 +16,11 @@ what a stylesheet itself loads, under every policy:
 | an `@import` in a stylesheet, to the other origin (48 of the 60) | none | none | the stylesheet's address, or its origin when the stylesheet is of the page's origin and the policy trims |
 | the `background-image: url(…)` in a stylesheet of the other origin (12) | the page's address as the page's policy trims it (`http://127.0.0.1:8131/` under the default) | none | the stylesheet's address |
 
-CSS Cascade 4 §6.1 and Fetch: a request made for a stylesheet has that
-stylesheet as its referrer, under the policy the stylesheet's response
-carried; the page's address is not sent.
+In Chromium a request that a stylesheet makes, for an `@import` or a
+`url()` in it, carries that stylesheet's address as its referrer, trimmed by
+the policy in force; the page's address is not sent. (Which specification
+says so, and where, was not looked up: the landing session cannot open them
+from where it runs. The measure is the browser's requests.)
 
 Not asked, because neither `--run-script` nor `--dump-layout` follows a
 navigation: the 40 requests of a link that is clicked (plain, `noreferrer`,

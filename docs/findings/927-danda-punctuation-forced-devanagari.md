@@ -22,8 +22,10 @@ Production `3ca1f64` changes only the core predicate: **179/195 →195/195**
 CLI and **5209 native checks** pass; exactly16 danda contexts repaired.
 Canonical own **5209 ASan/UBSan checks** pass with no report, exclusively
 after push. All **890 native suites**, broad conformance/differentials, strict
-**119-page** pixels and exclusive full fuzz pass. Earlier CLI controls and
-isolated costs pending. See
+**119-page** pixels and exclusive full fuzz pass. All **24** earlier font CLI controls pass. Two exclusive31-repetition cost
+runs preserve nine invariant RGBA rows; first-run slower controls (up to3.4%)
+do not reproduce in the second, but are recorded without a speedup or
+zero-overhead claim. Binary sizes unchanged. Bounded task complete. See
 [Phase 927](../phases/927-devanagari-script-itemization.md) for dependencies,
 commands, limits and completion status. Complex Indic syllable reordering,
 general ScriptExtensions and cluster matching remain open.

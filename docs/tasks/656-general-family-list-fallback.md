@@ -273,12 +273,14 @@ general joining/bidi/matching. See
 [phase](../phases/912-arabic-extended-c-itemization.md) and
 [finding](../findings/912-arabic-extended-c-lost-its-script.md).
 
-**Phase 927 (finding 927, in progress)** makes the core Devanagari
+**Phase 927 (finding 927)** makes the core Devanagari
 predicate exact without a new ScriptExtensions algorithm. Shared danda
 U+0964/U+0965 are Common, not strong Dev2: Latin/Greek/mixed/edge contexts
 are repaired while identical Dev2 neighbors retain that plan. All164
 Unicode17 Devanagari scalars and Inherited U+0951..0954 are guarded;
-CLI **179/195 →195/195**, **5209 native checks** pass. Further gates pending.
+CLI **179/195 →195/195**, **5209 native checks** pass. Canonical own5209-check sanitizer, all890 native suites, broad gates,
+strict119-page pixels, exclusive fuzz and24 earlier CLI controls pass; two
+isolated31-repetition cost runs are recorded without an optimization claim.
 A separate pre-existing nukta-normalization gap remains red and is recorded
 in [task927](927-devanagari-nukta-normalization.md); nominal-only witnesses
 isolate script identity, not general Indic shaping parity. See

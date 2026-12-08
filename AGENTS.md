@@ -904,11 +904,11 @@ was when the last watch ended.
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
-| **Covered Devanagari nukta composites do not decompose for shaping** ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
-| | | | |
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
+| | | | |
+| **Covered Devanagari nukta composites do not decompose for shaping** ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
 | | | | |
 | **The page's own referrer policy is not read; since Phase 896 the response's `Referrer-Policy` header and `<meta name="referrer">` are read onto the document — the meta outranking the header, as Chromium answers — and its fetch/XHR use them; the `referrerpolicy` attribute, `noreferrer`, `document.referrer` and subresource `Referer` remain open.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
 | | | | |

@@ -18,7 +18,7 @@ Danda has Script_Extensions including Devanagari and other Indic scripts;
 this task must not claim punctuation can never shape with Dev2. Identical
 Devanagari neighbors must keep it in that plan.
 
-## Independent fixtures (verification pending)
+## Independent fixtures
 
 `tests/font/927-make-devanagari-script-fixtures.py` generates four deterministic
 Ahem-derived fonts and **195** explicit HarfBuzz contracts: **164** individual
@@ -54,7 +54,7 @@ danda and Inherited/matching controls are unchanged. Canonical own **ASan/UBSan5
 `make -j2 asan-suite SUITE=tests/suites/927-devanagari-script-itemization.cpp`
 ran exclusively after production/fixture push (`3ca1f64` production,
 `37fbf11` behavior fixtures; documentation/provenance head `e97061f`).
-Broad regression and isolated cost gates pending. No performance
+Broad regression, earlier CLI and isolated cost gates pass below. No performance
 claim. General ScriptExtensions, Indic syllable reordering and broader
 cluster matching remain open.
 
@@ -110,4 +110,64 @@ BEFORE=build/litebird-before-927 AFTER=build/litebird`, then repeat with
 `PYTHONPATH=build/927-python-deps make -j1 fuzz`. Pinned dependencies live
 only in excluded `build/927-python-deps`; no runtime dependency added.
 
-Earlier configured-host CLI controls and isolated costs remain pending.
+Earlier configured-host CLI controls and isolated costs are complete below.
+
+## Earlier CLI controls and measured costs
+
+All **24** earlier real CLI checks pass after rebuilding **19** configured
+hosts:661 12/12;669 3/3;684 11/11;686 14/14;693 14/14;707 14/14;
+718 15/15;721 20/20;734 26/26;742 26/26;753 83/83;768 194/194;
+777 153/153;788 672/672;796 732/732;807 255/255;821 122/122;
+825 292/292;833 303/303;854 134/134;863 96/96;871 162/162;
+890 360/360;912 213/213. Rebuild `tests/font/N-build-cli-fixture.py` for
+N=693,718,721,734,742,753,768,777,788,796,807,821,825,833,854,863,871,890,912;
+then run each numbered `*-check-*-render.py` (669 instead uses
+`669-check-failed-font-loading.py`;684 uses `684-check-variation-render.py`).
+
+Two exclusive cost runs on `d48c25feb` (production `3ca1f64`) versus preserved
+pristine configured CLI from `3b6e1d5e5`. Each uses **31 repetitions**, one
+warmup, rotating pristine/copied-pristine/current native child order and
+**200 lines** per workload. Median wall milliseconds, each cell
+**pristine / pristine-copy / current**:
+
+| Workload | Run 1 ms | Run 2 ms |
+| --- | --- | --- |
+| system | 46.523 / 46.541 / 45.538 | 45.074 / 45.118 / 44.787 |
+| ordinary | 48.401 / 48.834 / 46.604 | 47.904 / 48.229 / 47.836 |
+| greek-control | 43.383 / 44.469 / 44.499 | 45.686 / 44.365 / 45.289 |
+| latin-danda | 46.322 / 48.736 / 45.721 | 45.945 / 45.910 / 45.547 |
+| deva-danda | 46.142 / 46.584 / 46.351 | 45.891 / 44.848 / 45.880 |
+| greek-danda | 46.197 / 45.973 / 45.230 | 44.960 / 45.983 / 45.630 |
+| mixed-danda | 46.002 / 45.486 / 45.352 | 48.028 / 50.661 / 47.951 |
+| inherited | 45.379 / 42.967 / 43.376 | 44.798 / 45.331 / 45.263 |
+| deva-inherited | 45.279 / 45.060 / 44.085 | 46.172 / 46.684 / 45.534 |
+| extension | 44.154 / 44.226 / 45.107 | 46.422 / 47.675 / 46.007 |
+| named-mark | 44.271 / 45.303 / 45.445 | 45.170 / 45.746 / 45.224 |
+| installed | 43.381 / 43.222 / 44.872 | 45.377 / 45.476 / 45.258 |
+
+All **nine invariant** pixel rows retain exact RGBA equality. Only the three
+intended Latin/Greek/mixed danda rows differ; those do **different work**,
+not a speedup. The first run includes slower invariant controls: installed
+**1.491ms /3.4%**, named mark **1.174ms /2.7%**, Greek **1.116ms /2.6%**,
+extension **0.953ms /2.2%** against pristine. These slowdowns do not reproduce
+in run2 (named **+0.054ms /0.1%**, the others faster), but remain recorded.
+This is whole-process startup/render/PNG, not isolated shaping. There is
+**no speedup, no zero-overhead claim, no changed performance floor**.
+
+Peak-RSS median ranges (pristine /copy /current):
+- Run1: **26344–27112 / 26360–27120 / 26312–27100KiB**.
+- Run2: **26340–27128 / 26332–27140 / 26320–27112KiB**.
+
+These differences are not an attributable memory saving; no production
+allocation was added. Normal binary bytes **17448216 →17448216**;
+configured CLI **17465728 →17465728**. Build-file sizes are not resident size.
+
+Reproduce alone:
+`python3 tests/font/927-measure-devanagari-script-cost.py --before build/927-cli-before --reps 31`.
+Preserve the pristine configured host with
+`927-build-cli-fixture.py --output build/927-cli-before` before applying the
+predicate repair. Source/font/oracle generation is deterministic at pinned
+versions. All final documentation/suite-shape, number, Python compilation
+and whitespace checks pass. The bounded task is complete; CI and
+watch-aware landing follow. General ScriptExtensions, Indic normalization/
+reordering, broader clusters and discovery/loading/cache policies remain open.

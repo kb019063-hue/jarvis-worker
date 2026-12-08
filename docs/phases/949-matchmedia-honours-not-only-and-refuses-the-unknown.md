@@ -23,7 +23,14 @@ reverted Phase 870 lost.
   type or group, so `screen screen`, `screen (color)` and `screen or print`
   do not parse. A query that does not parse is `not all` — false whatever
   `not` stands before it (`not not screen` is false), which is the piece of
-  the parsing row this evaluator keeps on the `matchMedia` side.
+  the parsing row this evaluator keeps on the `matchMedia` side. Where the
+  *text* of a query ends with a group still open, the group is closed where
+  the text ends and the query is the one that results — a CSS token stream
+  closes its constructs at the end of input — so `screen and (min-width:
+  100px` and `((color)` match, in `matchMedia` and in a sheet's `media`
+  attribute alike (the landing watch's matrix caught the first cut calling
+  them malformed); anything but the text's end standing where the group
+  ends is still a query that does not parse.
 - An unknown media type is **valid** and matches nothing, so `bogus` is
   false and `not bogus` true; the known non-matching types (`print`,
   `speech`, the legacy names) answer the same way. A media condition gives
@@ -65,14 +72,17 @@ false, `screen and (bogus-feature)` false, `only screen` true,
 `not all and (max-width: 10px)` true, `not bogus` true), the malformed
 queries of the parsing row staying false under `not` (`screen and`,
 `not not screen`, `screen screen`, `screen or print`, `not(min-width:
-100px)`), the list any-of and the empty query matching everything, the
+100px)`), the text ending inside a group closed where the text ends (the
+watch's two, and the negation and the bad value inside them), the list
+any-of and the empty query matching everything, the
 landing session's keep-true table (resolution, a ratio, the device width,
 `(width)` and `(height)`, the usual-value features, `or`, the nested group,
 `not` over a group, `calc()` in a value), the false side of the same
 families, the level-4 range form in both directions, and the second table
 read through the cascade: a sheet under `not print` applies, one under
 `not all`, `not screen`, `bogus` or `screen and (bogus-feature)` does not,
-and a mediaText write re-evaluates the sheet (Phase 857's path).
+and a mediaText write re-evaluates the sheet (Phase 857's path) — with the
+watch's two as sheet `media` attributes applying too.
 
 ## Checks
 

@@ -107,7 +107,12 @@ bool evaluate_media_query(const std::string& query) {
             return true;
         }
         // The text from the cursor to the `)` that closes the group the
-        // caller has already taken, balanced over nested parens.
+        // caller has already taken, balanced over nested parens. Where the
+        // text ends with the group still open, the group is closed where
+        // the text ends — a CSS token stream closes its constructs at the
+        // end of input, and the query is the one that results, not a
+        // malformed one (the landing watch's matrix, 8 December 2026:
+        // `screen and (min-width: 100px` and `((color)` match).
         std::string balanced_inner() {
             std::string out;
             int depth = 0;
@@ -122,7 +127,6 @@ bool evaluate_media_query(const std::string& query) {
                 out += ch;
                 ++i;
             }
-            failed = true;
             return out;
         }
     };
@@ -496,7 +500,9 @@ bool evaluate_media_query(const std::string& query) {
     };
 
     // One `(...)` group the cursor stands at: the text between its
-    // parentheses, read balanced.
+    // parentheses, read balanced. A group the text ends inside is closed
+    // where the text ends; anything else standing where the group ends is
+    // a query that does not parse.
     auto read_group = [](Cursor& c) -> std::string {
         c.skip_ws();
         if (c.i >= c.s.size() || c.s[c.i] != '(') {
@@ -507,8 +513,12 @@ bool evaluate_media_query(const std::string& query) {
         const std::string inner = c.balanced_inner();
         if (!c.failed) {
             c.skip_ws();
-            if (c.i < c.s.size() && c.s[c.i] == ')') ++c.i;
-            else c.failed = true;
+            if (c.i < c.s.size()) {
+                if (c.s[c.i] == ')') ++c.i;
+                else c.failed = true;
+            }
+            // The text ending inside the group is no failure: the group is
+            // closed there and the query read as it stands.
         }
         return inner;
     };

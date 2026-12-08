@@ -168,6 +168,27 @@ TEST(matchmedia_honours_not_only_and_refuses_the_unknown) {
     }
 
     // ----------------------------------------------------------------
+    // 2b. A query whose text ends inside a parenthesis is the query that
+    //     results when what is open is closed where the text ends — a CSS
+    //     token stream closes its constructs at the end of input — not a
+    //     malformed one. The landing watch's matrix named the first two,
+    //     8 December 2026: Chromium 158 matches both, and the phase's
+    //     first cut called them malformed.
+    // ----------------------------------------------------------------
+    {
+        assert(page.js.eval("matchMedia('screen and (min-width: 100px').matches").to_string() == "true");
+        assert(page.js.eval("matchMedia('((color)').matches").to_string() == "true");
+        assert(page.js.eval("matchMedia('(min-width: 100px').matches").to_string() == "true");
+        // The negation of the query the EOF-closed group makes does not
+        // match, and a value that does not fit inside the unclosed group
+        // is still no match.
+        assert(page.js.eval("matchMedia('not (min-width: 100px').matches").to_string() == "false");
+        assert(page.js.eval("matchMedia('screen and (min-width: 100px x').matches").to_string() == "false");
+        // Nothing was opened where the text ends: still no parse.
+        assert(page.js.eval("matchMedia('screen and').matches").to_string() == "false");
+    }
+
+    // ----------------------------------------------------------------
     // 3. The row's second table, one sheet under each `media` attribute as
     //    `getComputedStyle` reads it. `not print`, `not all and
     //    (max-width: 10px)` and `only screen` apply — the last one wins —
@@ -199,4 +220,29 @@ TEST(matchmedia_honours_not_only_and_refuses_the_unknown) {
     page.js.eval("document.styleSheets[1].media.mediaText = ''");
     assert(page.js.eval("getComputedStyle(document.getElementById('p')).color")
                .to_string() == "rgb(1, 1, 1)");
+
+    // ----------------------------------------------------------------
+    // 3b. The same two queries of the landing watch's matrix as a sheet's
+    //     `media` attribute: the sheet applies, where the first cut left
+    //     it out of the cascade.
+    // ----------------------------------------------------------------
+    {
+        TestPage eof_page;
+        eof_page.load("<!doctype html><html><head>"
+                      "<style>#p { color: rgb(0, 0, 255); }</style>"
+                      "<style media='screen and (min-width: 100px'>"
+                      "#p { color: rgb(1, 1, 1); }</style>"
+                      "</head><body><p id='p'>probe</p></body></html>");
+        assert(eof_page.js.eval("getComputedStyle(document.getElementById('p')).color")
+                   .to_string() == "rgb(1, 1, 1)");
+    }
+    {
+        TestPage eof_page;
+        eof_page.load("<!doctype html><html><head>"
+                      "<style>#p { color: rgb(0, 0, 255); }</style>"
+                      "<style media='((color)'>#p { color: rgb(2, 2, 2); }</style>"
+                      "</head><body><p id='p'>probe</p></body></html>");
+        assert(eof_page.js.eval("getComputedStyle(document.getElementById('p')).color")
+                   .to_string() == "rgb(2, 2, 2)");
+    }
 }

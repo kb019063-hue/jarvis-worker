@@ -31,6 +31,12 @@ orientation, the preference features, `color-gamut`, `color`, `monochrome`,
 `grid`, `update`, `overflow-*`, `hover`, `pointer` (`none` — the headless
 screen's answer), `scan`, `display-mode`, `scripting`, `forced-colors`,
 each in the boolean context, and the level-4 range form in both directions.
+The landing watch's first matrix (8 December 2026, 226 queries six ways
+against Chromium 158 and `main`) caught one loss and sent the phase back:
+a query whose text ends inside a parenthesis — `screen and (min-width:
+100px`, `((color)` — was called malformed, where Chromium and `main` close
+what is open where the text ends and match it; the mend closes the group at
+the text's end, in `matchMedia` and in a sheet's `media` attribute alike.
 The evaluator's window stays 1024x768 — row
 [`915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800`](../tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)
 owns that gap, and the one keep-true line whose answer turns on it

@@ -683,7 +683,9 @@ was when the last watch ended.
 | | | | |
 | ~~**A logical inset moves no box, and loses to a physical one written before it**~~ **Done in Phase 917** ([phase](docs/phases/917-logical-insets-move-the-box.md), [finding](docs/findings/917-a-logical-inset-was-computed-and-never-moved.md)) ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
 | | | | |
-| **In an `rtl` container a narrower block stands at the left, and a table's columns run left to right** ([task](docs/tasks/873-in-an-rtl-container-a-narrower-block-stands-at-the-left.md)) | | | |
+| ~~**In an `rtl` container a narrower block stands at the left, and a table's columns run left to right**~~ **Done in Phase 929** ([phase](docs/phases/929-rtl-block-equations-and-table-columns.md), [finding](docs/findings/929-the-rtl-block-equation-and-table-grid-were-left-to-right.md)) ([task](docs/tasks/873-in-an-rtl-container-a-narrower-block-stands-at-the-left.md)) | | | |
+| | | | |
+| **An explicitly sized caption widens the table wrapper but not the grid** ([task](docs/tasks/929-an-explicit-caption-widens-the-table-wrapper-but-not-the-grid.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |

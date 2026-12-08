@@ -1,6 +1,6 @@
-# Finding 947 — the canvas forgot what it stored
+# Finding 954 — the canvas forgot what it stored
 
-Status: **closed by Phase 947**. A colour written to a canvas with partial alpha
+Status: **closed by Phase 954**. A colour written to a canvas with partial alpha
 came back a different colour: `#11223344` was stored as `[17,34,51,68]` and
 should have been `[19,34,52,68]`. It is the defect Phase 926 found while adding
 `feFlood`, fixed the one place it was working in, and named as a gap.

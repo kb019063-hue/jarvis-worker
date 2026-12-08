@@ -1576,7 +1576,7 @@ bool parse_svg_filter_reference(const std::string& argument,
         // filter graph works in the same premultiplied buffer the store keeps,
         // so `#11223344` filters to [19,34,*] and not [17,34,51]. Phase 926
         // applied that round trip here, at parse time, because the ordinary
-        // fill path did not do it anywhere; Phase 947 moved it into
+        // fill path did not do it anywhere; Phase 954 moved it into
         // `stored_pixel()`, where every pixel write gets it once. Applying it
         // here as well would move the colour twice and put it off Chromium by a
         // channel, so the flood now leaves its colour alone and lets the store

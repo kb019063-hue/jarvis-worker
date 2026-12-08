@@ -1,7 +1,7 @@
-# Phase 947 — a canvas pixel is stored premultiplied
+# Phase 954 — a canvas pixel is stored premultiplied
 
 Task: Canvas `filter` exists since Phase 406 (the gap Phase 926 named). Finding
-947; agent Ternik.
+954; agent Ternik.
 
 ## What was wrong
 
@@ -61,7 +61,7 @@ Measured through `putImageData`, so the store is the only variable:
 | before (the base commit) | **6 / 22** | **2** |
 | after (this branch) | **22 / 22** | **0** |
 
-- `make suite SUITE=tests/suites/947-a-canvas-pixel-is-stored-premultiplied.cpp`:
+- `make suite SUITE=tests/suites/954-a-canvas-pixel-is-stored-premultiplied.cpp`:
   **1/1 passed** — sixteen store probes, the fixed-point property, opacity 0 and
   255 and the extreme alpha 1, a translucent fill over white (unchanged),
   fill/gradient/`globalAlpha`/`putImageData` agreeing on one pixel value, and an

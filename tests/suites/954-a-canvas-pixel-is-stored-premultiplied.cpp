@@ -1,4 +1,4 @@
-// Phase 947, finding 947: a canvas keeps its pixels premultiplied, so a colour
+// Phase 954, finding 954: a canvas keeps its pixels premultiplied, so a colour
 // written with partial alpha reads back changed. Every constant here was
 // measured against Chromium 158 through `putImageData`, which §4.12.5.1 says
 // writes the given bytes *without compositing* -- so what comes back is the
@@ -67,7 +67,7 @@ TEST(canvas_pixels_are_stored_premultiplied_and_read_back_canonically) {
     // The store is canonical: a value that is already a fixed point of the
     // round trip does not move again, however many times it is written. This
     // is what keeps a filter from moving a colour twice -- Phase 926 applied
-    // the rule at parse time, and Phase 947 moved it into the store, so the
+    // the rule at parse time, and Phase 954 moved it into the store, so the
     // flood must not do it as well.
     js.eval("put(19, 34, 53, 68)");
     assert(js.eval("read(5, 5)").to_string() == "19,34,53,68");

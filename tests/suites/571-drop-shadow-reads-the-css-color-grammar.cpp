@@ -54,10 +54,17 @@ TEST(canvas_filter_drop_shadow_reads_the_full_css_color_grammar) {
     // Alpha survives, from `rgba()` and from `transparent`: half alpha over
     // the transparent backdrop is the colour at alpha 128, and no alpha at
     // all is nothing — but the value parsed, which the setter echo pins.
+    //
+    // The green is 135 and not 136 since Phase 947, and that is the measured
+    // value rather than a change of mind: a canvas keeps its pixels
+    // premultiplied, so 136 at alpha 128 rounds to 68 and back to 135, and
+    // Chromium answers `[255,135,0,128]` here — through `drop-shadow` and
+    // through a raw `putImageData` of the same colour alike. This assertion
+    // pinned 136 because nothing implemented the round trip.
     js.eval("ck.filter = 'none'");
     js.eval("ck.clearRect(0, 0, 40, 16)");
     draw_square_and_shadow(js, "'drop-shadow(12px 0 rgba(255, 136, 0, 0.5))'");
-    assert(js.eval("cp(16, 5)").to_string() == "255,136,0,128");
+    assert(js.eval("cp(16, 5)").to_string() == "255,135,0,128");
     js.eval("ck.filter = 'none'");
     js.eval("ck.clearRect(0, 0, 40, 16)");
     draw_square_and_shadow(js, "'drop-shadow(12px 0 transparent)'");

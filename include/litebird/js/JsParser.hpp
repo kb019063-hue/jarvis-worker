@@ -551,6 +551,10 @@ public:
 class Program : public BlockStmt {
 public:
     std::vector<std::string> var_names;
+    /// Plain block/switch function names eligible for Annex B.3.3.2 / B.3.3.3
+    /// hoisting. Kept distinct from `var_names` because runtime lexical
+    /// collisions silently skip hoisting rather than throwing SyntaxError.
+    std::vector<std::string> annex_b_var_names;
     bool is_strict{false};
     bool has_top_level_await{false};
 };
@@ -687,6 +691,10 @@ public:
 class FunctionDeclStmt : public Stmt {
 public:
     std::shared_ptr<FunctionNode> fn;
+    /// True when this plain sloppy-mode block/switch FunctionDeclaration writes
+    /// its block binding to the enclosing variable environment on evaluation
+    /// (ECMA-262 Annex B.3.3).
+    bool annex_b_hoist{false};
     explicit FunctionDeclStmt(std::shared_ptr<FunctionNode> f)
         : Stmt(NodeKind::FunctionDecl), fn(std::move(f)) {}
 };

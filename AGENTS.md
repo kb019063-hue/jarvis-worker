@@ -894,7 +894,7 @@ was when the last watch ended.
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
 | | | | |
-| **A flex item's percentage margin and padding are shares of its own width** ([task](docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md)) | | | |
+| ~~**A flex item's percentage margin and padding are shares of its own width**~~ **Done in Phase 921** ([phase](docs/phases/921-flex-item-percentage-basis.md), [finding](docs/findings/921-flex-row-layout-passed-the-probe-width-as-percentage-basis.md)) ([task](docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md)) | | | |
 | | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
 | | | | |

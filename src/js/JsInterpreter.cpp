@@ -269,6 +269,12 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
         if (dom::document_base_url(dom::realm_of(*m_realm), *document, base)) {
             ctx.base_url = base.href();
         }
+        // A script is a page's subresource: it sends a `Referer` from the
+        // document, under the script's own `referrerpolicy` attribute when
+        // it names one, else the document's policy (Phase 919).
+        ctx.send_referrer = true;
+        ctx.referrer_url = ctx.document_url;
+        ctx.referrer_policy = Document::element_referrer_policy(*script, *document);
         if (script->has_attribute("crossorigin")) {
             ctx.mode = RequestMode::Cors;
             if (dom::ascii_lower(dom::strip_ascii_space(script->get_attribute("crossorigin"))) == "use-credentials") {
@@ -564,6 +570,12 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
         if (dom::document_base_url(dom::realm_of(*m_realm), *document, base)) {
             ctx.base_url = base.href();
         }
+        // A script is a page's subresource: it sends a `Referer` from the
+        // document, under the script's own `referrerpolicy` attribute when
+        // it names one, else the document's policy (Phase 919).
+        ctx.send_referrer = true;
+        ctx.referrer_url = ctx.document_url;
+        ctx.referrer_policy = Document::element_referrer_policy(*script, *document);
         if (script->has_attribute("crossorigin")) {
             ctx.mode = RequestMode::Cors;
             if (dom::ascii_lower(dom::strip_ascii_space(script->get_attribute("crossorigin"))) == "use-credentials") {

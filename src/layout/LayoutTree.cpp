@@ -1,5 +1,6 @@
 #include "litebird/layout/LayoutTree.hpp"
 #include "litebird/css/DocumentStyles.hpp"
+#include "litebird/dom/Document.hpp"
 #include "litebird/dom/FormState.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/dom/TreeWalk.hpp"
@@ -824,6 +825,9 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
             if (co == "use-credentials") creds = true;
         }
         ctx = DocumentStyles::request_context(*doc, mode, creds);
+        // The img's own `referrerpolicy` attribute overrides the document's
+        // for this one request (Phase 919).
+        ctx.referrer_policy = Document::element_referrer_policy(element, *doc);
     } else {
         ctx.document_url = "about:blank";
         ctx.base_url = "about:blank";

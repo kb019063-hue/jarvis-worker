@@ -17413,9 +17413,24 @@ TEST(floats_of_no_height_cost_nothing_and_still_count) {
         assert(r1->dimensions.content.x == left_edge + 300.0f - 50.0f);
         assert(r2->dimensions.content.x == left_edge + 300.0f - 50.0f - 35.0f);
         assert(para->float_bands.size() == 4);
-        assert(!para->line_boxes.empty());
-        assert(para->line_boxes.front().left_intrusion == 65.0f);
-        assert(para->line_boxes.front().right_intrusion == 85.0f);
+        // Finding 940 blockifies the floated spans, so they are block-level
+        // children and the text sits in the anonymous block that wraps the
+        // inline run of a mixed block -- the same place `float_shrinks_
+        // inline_line_boxes` reads a floated `div`'s text. The lines and
+        // their intrusions are there.
+        std::shared_ptr<LayoutBox> text_block;
+        std::function<void(const std::shared_ptr<LayoutBox>&)> walk =
+            [&](const std::shared_ptr<LayoutBox>& b) {
+                if (!b) return;
+                if (b->box_type == BoxType::AnonymousBlock && !b->line_boxes.empty()) {
+                    text_block = b;
+                }
+                for (const auto& ch : b->children) walk(ch);
+            };
+        walk(para);
+        assert(text_block != nullptr);
+        assert(text_block->line_boxes.front().left_intrusion == 65.0f);
+        assert(text_block->line_boxes.front().right_intrusion == 85.0f);
     }
 
     // And many with no height there.
@@ -17429,8 +17444,21 @@ TEST(floats_of_no_height_cost_nothing_and_still_count) {
         assert(para && last);
         assert(para->float_bands.size() == 1);
         assert(last->dimensions.content.x == para->dimensions.content.x);
-        assert(!para->line_boxes.empty());
-        assert(para->line_boxes.front().left_intrusion == 40.0f);
+        // Finding 940 blockifies the floated spans: the text sits in the
+        // anonymous block of the mixed block, where the line narrows beside
+        // the float.
+        std::shared_ptr<LayoutBox> text_block;
+        std::function<void(const std::shared_ptr<LayoutBox>&)> walk =
+            [&](const std::shared_ptr<LayoutBox>& b) {
+                if (!b) return;
+                if (b->box_type == BoxType::AnonymousBlock && !b->line_boxes.empty()) {
+                    text_block = b;
+                }
+                for (const auto& ch : b->children) walk(ch);
+            };
+        walk(para);
+        assert(text_block != nullptr);
+        assert(text_block->line_boxes.front().left_intrusion == 40.0f);
     }
 }
 

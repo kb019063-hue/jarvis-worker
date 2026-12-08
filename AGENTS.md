@@ -677,7 +677,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| **An out-of-flow `display: inline` element is not blockified and loses its box around blocks** ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
+| ~~**An out-of-flow `display: inline` element is not blockified and loses its box around blocks**~~ **Done in Phase 940** ([phase](docs/phases/940-out-of-flow-inline-boxes-are-blockified.md), [finding](docs/findings/940-the-cascade-never-blockified-an-out-of-flow-box.md)) ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
 | | | | |
 | ~~**`text-indent` moves no line**~~ **Done in Phase 900** ([phase](docs/phases/900-text-indent-moves-the-first-line.md), [finding](docs/findings/900-text-indent-was-read-and-never-laid.md)) ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
 | | | | |
@@ -856,8 +856,6 @@ was when the last watch ended.
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
 | **`Selection.extend(node)` with no offset throws, a doctype is taken, and a node of no document is taken** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
-| | | | |
-| **Setting a canvas's `width` does not reset the context's transform** ([task](docs/tasks/935-setting-a-canvas-width-does-not-reset-the-transform.md)) | | | |
 | | | | |
 | **An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty** ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |

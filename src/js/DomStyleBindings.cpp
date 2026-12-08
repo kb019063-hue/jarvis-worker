@@ -6217,7 +6217,26 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     if (name == "text-decoration-color" && ascii_lower(trim(value)) == "currentcolor")
         return computed_value(realm, element, block, "color", depth + 1);
     const std::string computed = resolved(realm, element, *from, *from_block, name, value, depth);
-    if (name == "display") return display_serialisation(computed);
+    if (name == "display") {
+        std::string out = display_serialisation(computed);
+        // CSS 2.1 §9.7 and §9.5.1, CSS Display 3 §2.7: the *computed value*
+        // of display on an out-of-flow or floated box is blockified, so
+        // Chromium 158 answers `block` for `position: absolute` on a span
+        // and for a floated one, whatever was declared (finding 940). The
+        // cascade blockifies too (StyleResolver.cpp); this is the same rule
+        // on the read path, which answers from the declarations.
+        const std::string position =
+            ascii_lower(computed_value(realm, element, block, "position", depth + 1));
+        const std::string float_value =
+            ascii_lower(computed_value(realm, element, block, "float", depth + 1));
+        if (position == "absolute" || position == "fixed" || float_value != "none") {
+            if (out == "inline" || out == "inline-block") out = "block";
+            else if (out == "inline-flex") out = "flex";
+            else if (out == "inline-grid") out = "grid";
+            else if (out == "inline-table") out = "table";
+        }
+        return out;
+    }
     return computed;
 }
 

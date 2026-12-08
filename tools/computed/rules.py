@@ -154,14 +154,21 @@ WRITES = [
                 ("m:attr", "document.querySelector('style') ?"
                  " document.querySelector('style').getAttribute('media') : 'no-el'")]},
     {"group": "media", "name": "attr-change-print",
-     "try": "document.querySelector('style').setAttribute('media', 'print');",
-     "probes": [("m:color", "getComputedStyle(document.getElementById('p')).color"),
+     # A repeated attribute write must replace a list edit even when its text
+     # equals the attribute's old text. Read the live list before the cascade.
+     "try": "document.querySelector('style').setAttribute('media', 'print'); "
+            "sheet.media.mediaText = 'screen'; "
+            "document.querySelector('style').setAttribute('media', 'print');",
+     "probes": [("m:early", "sheet.media.mediaText"),
+                ("m:earlyItem", "String(sheet.media.item(0))"),
+                ("m:color", "getComputedStyle(document.getElementById('p')).color"),
                 ("m:mediaText", "sheet.media ? sheet.media.mediaText : 'none'"),
                 ("m:attr", "document.querySelector('style') ?"
                  " document.querySelector('style').getAttribute('media') : 'no-el'")]},
     {"group": "media", "name": "attr-remove",
      "try": "document.querySelector('style').removeAttribute('media');",
-     "probes": [("m:color", "getComputedStyle(document.getElementById('p')).color"),
+     "probes": [("m:early", "sheet.media.mediaText"),
+                ("m:color", "getComputedStyle(document.getElementById('p')).color"),
                 ("m:mediaText", "sheet.media ? sheet.media.mediaText : 'none'"),
                 ("m:attr", "document.querySelector('style') ?"
                  " document.querySelector('style').getAttribute('media') : 'no-el'")]},

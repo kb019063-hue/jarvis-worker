@@ -12,8 +12,8 @@ in `src/js/DomEventBindings.cpp`:
 
 The first is the one that matters: a closed tree is closed so the page
 outside cannot reach into it, and `composedPath()` was handing it the
-nodes anyway (DOM §2.9: a node the current target cannot see is left
-out of the path). The last is `[LegacyUnforgeable]`: `isTrusted` belongs
+nodes anyway (the DOM's own rule: a node the current target cannot
+see is left out of the path). The last is `[LegacyUnforgeable]`: `isTrusted` belongs
 to the event object itself, not to `Event.prototype`.
 
 ## What changed

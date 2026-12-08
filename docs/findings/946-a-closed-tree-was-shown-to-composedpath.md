@@ -7,7 +7,7 @@ against Chromium 158 on 8 December 2026, all from the same place —
 1. **`composedPath()` returned the whole stored path.** The dispatch
    algorithm builds the path through a closed shadow root (it must: the
    event travels), and `composedPath()` handed every listener the same
-   clone, whatever the listener could see. DOM §2.9 takes out the nodes
+   clone, whatever the listener could see. The DOM takes out the nodes
    the *current target* cannot see: for a listener on the host of a
    closed tree that is the tree's root and its contents, so Chromium
    answers `div > body > html > document > window` where this engine

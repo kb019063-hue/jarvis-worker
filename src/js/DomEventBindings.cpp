@@ -163,7 +163,8 @@ const ShadowRoot* closed_shadow_of(Node* node) {
     return nullptr;
 }
 
-// DOM §2.9: whether `entry` is a node the event's current target can see.
+// Whether `entry` is a node the event's current target can see: the DOM's
+// own rule for what `composedPath()` keeps.
 // Everything that is not a node (the window) and everything in the light is
 // visible; a node of a closed shadow tree is visible only from inside that
 // same tree, so a listener on the host is handed the path from the host
@@ -321,7 +322,7 @@ void setup_event(Iface& I) {
     });
     I.method("composedPath", 0, [](Realm&, Args) {
         EventState& state = this_event();
-        // DOM §2.9: the path with the nodes the current target cannot see
+        // The path with the nodes the current target cannot see
         // taken out — a closed shadow tree's root and its contents from
         // outside the tree (finding 946).
         std::vector<JsValue> visible;

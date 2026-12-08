@@ -52,7 +52,7 @@ followed: the row says it is Chromium on a machine with no touch screen.
 
 ## Described in
 
-- DOM Standard §2.9 (`composedPath()`), HTML Standard (event handlers
+- DOM Standard (`composedPath()`), HTML Standard (event handlers
   named for their attribute), DOM Standard (`Event.isTrusted`,
   `[LegacyUnforgeable]`).
 

@@ -80,7 +80,7 @@ TEST(composedpath_hides_a_closed_tree_and_events_name_their_parts) {
 
     // The row's first line: a listener on the host of a closed tree is
     // handed the path from the host outwards — the `<b>` and the shadow
-    // root are not its to see (DOM §2.9).
+    // root are not its to see.
     assert(ask("closedHost") == "div > body > html > document > window");
     // Controls: from inside the same closed tree everything is visible,
     // and an open tree shows all of itself to its host.

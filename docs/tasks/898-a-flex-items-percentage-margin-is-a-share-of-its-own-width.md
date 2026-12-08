@@ -19,8 +19,7 @@ the item's own width. Measured on 7 December 2026 by the landing session,
 A gutter written `margin: 0 2%` between the cards of a row is the common
 case, and it comes out a tenth of what it should be for a narrow card.
 
-**Still open:** the first five rows. Since Phase 892 a negative share is
-taken the same way: `margin-left: -5%` on the 50px item is -2.5 where -20.
+**Status:** Done in Phase 921 ([phase](../phases/921-flex-item-percentage-basis.md), [finding](../findings/921-flex-row-layout-passed-the-probe-width-as-percentage-basis.md), PR #921). All rows above and `margin-left: -5%` now resolve against `dimensions.content.width` of the flex container.
 
 How it was seen:
 

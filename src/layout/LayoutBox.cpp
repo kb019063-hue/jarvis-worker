@@ -1311,7 +1311,15 @@ void LayoutBox::layout_flex(float containing_width) {
                                       ? cs.width
                                       : (cs.is_inline_block() ? dimensions.content.width
                                                               : (dimensions.content.width / in_flow.size()));
+            // CSS Flexbox 1 §4.2: a flex item's own percentage margins,
+            // paddings, and widths resolve against the flex container's inner
+            // inline size, not against the item's own width or the equal-split
+            // probe width. Descendants still resolve against the item's own
+            // content width because `width_basis_override` is not inherited.
+            const float saved_width_basis = child->width_basis_override;
+            child->width_basis_override = dimensions.content.width;
             child->layout(child_avail_w);
+            child->width_basis_override = saved_width_basis;
         }
 
         // The flex base size and the hypothetical main size of every item

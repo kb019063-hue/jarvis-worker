@@ -409,10 +409,11 @@ bool TrueTypeFont::read_names(const std::string& path, Names& out) {
     out.family = best[kNameTypoFamily].empty() ? best[kNameFamily] : best[kNameTypoFamily];
     out.subfamily = best[kNameTypoSubfamily].empty() ? best[kNameSubfamily] : best[kNameTypoSubfamily];
 
-    // The two bits that say what the face *is*, which its name only claims.
-    // `usWeightClass` is at 4 and `fsSelection` at 62 in every version of the
-    // table (0 through 5), and the shortest table is 78 bytes, so a 64-byte read
-    // is enough for both and short files are refused rather than guessed at.
+    // The OS/2 fields that say what the face *is*, which its name only claims.
+    // `usWeightClass` and `usWidthClass` are at 4 and 6; `fsSelection` is at 62
+    // in every version of the table (0 through 5), and the shortest table is 78
+    // bytes, so a 64-byte read is enough for all three and short files are
+    // refused rather than guessed at.
     const auto read_table = [&file](uint32_t off, uint32_t len, std::size_t want) {
         std::vector<uint8_t> bytes;
         if (len < want) return bytes;
@@ -428,6 +429,10 @@ bool TrueTypeFont::read_names(const std::string& path, Names& out) {
         const uint16_t weight = read_u16_be(os2, 4);
         // 1..1000 is the scale; anything else is a table this cannot trust.
         if (weight >= 1 && weight <= 1000) out.weight = weight;
+        const uint16_t width_class = read_u16_be(os2, 6);
+        // OpenType defines the nine width classes, with 5 as normal. Zero and
+        // out-of-range values are not values CSS can ask for.
+        if (width_class >= 1 && width_class <= 9) out.width_class = width_class;
         if ((read_u16_be(os2, 62) & 0x0001u) != 0) out.italic = true;
     }
     if (const std::vector<uint8_t> head = read_table(head_off, head_len, 46); head.size() == 46) {
@@ -5067,13 +5072,13 @@ FontRenderer::FaceEntry FontRenderer::describe(const std::string& path) {
     bool named_slant = false;
     weight_and_slant(names.subfamily, named_weight, named_slant);
     // The font's own table wins where it has one. `usWeightClass` is the same
-    // 1..1000 scale CSS asks in, so there is no translation to get wrong; the
-    // subfamily name is a word, and a word has to be guessed at. The guess
-    // stays as the fallback because a font with no `OS/2` table is old, and old
-    // is not the same as unnameable.
+    // 1..1000 scale CSS asks in, and `usWidthClass` is the same 1..9 scale the
+    // Canvas `fontStretch` keyword maps to. A subfamily name is a word and has
+    // to be guessed at for weight; absent width metadata defaults to normal.
     const int weight = names.weight > 0 ? names.weight : named_weight;
     e.weight_min = weight;
     e.weight_max = weight;
+    e.width_class = names.width_class > 0 ? names.width_class : 5;
     e.italic = names.italic || named_slant;
     return e;
 }
@@ -5221,7 +5226,7 @@ std::string FontRenderer::face_path(std::string_view css_family_list) const {
     // rule declared". A rule that declares italic and is answered from
     // `local()` gets the upright file, which is then sheared like any other
     // upright that has to stand in for an italic.
-    const std::size_t index = pick_face(family, 400, false, /*italic=*/false);
+    const std::size_t index = pick_face(family, 400, false, /*italic=*/false, /*width_class=*/5);
     if (index == static_cast<std::size_t>(-1)) return {};
     // A webfont has no path: its bytes were never on this disk. `local()` is
     // asking for a font the host already has, so a webfont is the one thing it
@@ -5273,18 +5278,45 @@ void FontRenderer::clear_webfonts() {
     m_resolved.clear();
 }
 
-std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold, bool italic) const {
+std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold, bool italic,
+                                    int width_class) const {
     if (family.faces.empty()) return static_cast<std::size_t>(-1);
 
-    // Whether this family has any slanted face at all, decided once for the
-    // family rather than once per face: it is the question that decides
-    // whether an upright face may answer a slanted request. A family with no
-    // italic is not a dead end -- a browser slants what it has rather than
-    // leave the text upright -- so the answer changes eligibility, not success.
-    bool family_has_slant = false;
+    const int wanted_width = std::clamp(width_class, 1, 9);
+    // CSS Fonts 4 searches width classes directionally, not by absolute
+    // distance. At or below normal it tries narrower classes first; above
+    // normal it tries wider classes first. Class 5 is normal on both sides.
+    const auto width_rank = [wanted_width](int candidate) {
+        if (wanted_width <= 5) {
+            if (candidate <= wanted_width) return std::pair{0, wanted_width - candidate};
+            return std::pair{1, candidate - wanted_width};
+        }
+        if (candidate >= wanted_width) return std::pair{0, candidate - wanted_width};
+        return std::pair{1, wanted_width - candidate};
+    };
+    std::pair<int, int> best_width_rank{std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
     for (const std::size_t index : family.faces) {
-        if (m_face_entries[index].italic) {
-            family_has_slant = true;
+        const int candidate = std::clamp(m_face_entries[index].width_class, 1, 9);
+        best_width_rank = std::min(best_width_rank, width_rank(candidate));
+    }
+
+    // Stretch is matched before style and weight. Within the preferred width
+    // class, an upright face answers a normal request when available; a slanted
+    // face answers an italic request, and an upright-only class can be
+    // synthetically slanted by the caller.
+    bool class_has_slant = false;
+    for (const std::size_t index : family.faces) {
+        const FaceEntry& entry = m_face_entries[index];
+        if (width_rank(std::clamp(entry.width_class, 1, 9)) == best_width_rank && entry.italic) {
+            class_has_slant = true;
+            break;
+        }
+    }
+    bool class_has_upright = false;
+    for (const std::size_t index : family.faces) {
+        const FaceEntry& entry = m_face_entries[index];
+        if (width_rank(std::clamp(entry.width_class, 1, 9)) == best_width_rank && !entry.italic) {
+            class_has_upright = true;
             break;
         }
     }
@@ -5314,23 +5346,18 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     bool best_is_webfont = false;
     for (const std::size_t index : family.faces) {
         const FaceEntry& e = m_face_entries[index];
-        // A slanted face answers only a slanted request: `font-style: normal`
-        // inside an italic paragraph must not land on the italic face. And an
-        // upright face answers a slanted request only when the family has no
-        // slanted one to offer -- then the caller shears it.
-        if (e.italic && !italic) continue;
-        if (!e.italic && italic && family_has_slant) continue;
+        if (width_rank(std::clamp(e.width_class, 1, 9)) != best_width_rank) continue;
+        // Keep the existing style fallback, but only among faces at the
+        // preferred stretch: don't trade the requested width for another slant.
+        if (!italic && e.italic && class_has_upright) continue;
+        if (italic && !e.italic && class_has_slant) continue;
         // A face that declares a range containing the weight asked for is an
-        // exact answer, whatever the range is: a variable font serving
-        // `100 900` answers 600 exactly. Otherwise the nearest end of its range
-        // stands for the face, because a static face is one weight.
+        // exact answer. Otherwise the nearest end of its range stands for it.
         const int candidate = wanted < e.weight_min   ? e.weight_min
                               : wanted > e.weight_max ? e.weight_max
                                                       : wanted;
         const std::pair<int, int> rank = rank_in_search_order(candidate);
-        // A webfont outranks a host family it shares a name with, so it wins
-        // ties outright -- and, having won, it is not displaced by a host face
-        // that happens to be nearer the weight asked for.
+        // A webfont outranks a host face in the same selected width/weight.
         const bool better = rank < best_rank || (rank == best_rank && e.webfont && !best_is_webfont);
         if (better) {
             best_rank = rank;
@@ -5338,26 +5365,31 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
             best_is_webfont = e.webfont;
         }
     }
-    // Nothing answered the slant. That happens when the family's only faces
-    // are slanted and upright was asked for -- a family with one italic file
-    // and no regular one, which real pages do ship. The family the element
-    // named is still the right family, so its first face is a better answer
-    // than dropping to the default: the wrong slant is a smaller error than
-    // the wrong typeface.
-    if (best == static_cast<std::size_t>(-1)) best = family.faces.front();
+    // Nothing answered the slant (a family with only italic faces requested
+    // upright). Stay in the preferred width class rather than dropping to a
+    // different typeface or width.
+    if (best == static_cast<std::size_t>(-1)) {
+        for (const std::size_t index : family.faces) {
+            if (width_rank(std::clamp(m_face_entries[index].width_class, 1, 9)) == best_width_rank) {
+                best = index;
+                break;
+            }
+        }
+    }
     return best;
 }
 
 const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bold, bool italic,
-                                              bool* synthetic_oblique, uint32_t codepoint,
-                                              bool require_glyph, uint32_t variation_selector,
+                                              int width_class, bool* synthetic_oblique,
+                                              uint32_t codepoint, bool require_glyph,
+                                              uint32_t variation_selector,
                                               std::span<const uint32_t> combining_marks, uint32_t canonical_composite,
                                               bool* canonical_match) const {
     if (canonical_match) *canonical_match = false;
     if (synthetic_oblique) *synthetic_oblique = false;
     if (const auto chain = m_family_chains.find(family_id); chain != m_family_chains.end()) {
         for (int id : chain->second) {
-            if (const auto* face = family_face(id, weight, bold, italic, synthetic_oblique,
+            if (const auto* face = family_face(id, weight, bold, italic, width_class, synthetic_oblique,
                                                codepoint, require_glyph, variation_selector,
                                                combining_marks, canonical_composite, canonical_match)) return face;
         }
@@ -5365,7 +5397,7 @@ const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bo
     }
     if (family_id < 0 || static_cast<std::size_t>(family_id) >= m_families.size()) return nullptr;
     const Family& family = m_families[static_cast<std::size_t>(family_id)];
-    const std::size_t chosen = pick_face(family, weight, bold, italic);
+    const std::size_t chosen = pick_face(family, weight, bold, italic, width_class);
     if (chosen == static_cast<std::size_t>(-1)) return nullptr;
     const FaceEntry& style = m_face_entries[chosen];
     // Match style/weight BEFORE coverage. Only the matching composite face's
@@ -5373,7 +5405,8 @@ const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bo
     for (const auto index : family.faces) {
         const FaceEntry& entry = m_face_entries[index];
         if (entry.webfont != style.webfont || entry.italic != style.italic ||
-            entry.weight_min != style.weight_min || entry.weight_max != style.weight_max) continue;
+            entry.weight_min != style.weight_min || entry.weight_max != style.weight_max ||
+            entry.width_class != style.width_class) continue;
         const auto covers = [&entry](uint32_t cp) {
             return std::any_of(entry.unicode_ranges.begin(), entry.unicode_ranges.end(),
                                [cp](const auto& r) { return cp >= r.first && cp <= r.second; });
@@ -5542,7 +5575,8 @@ void FontRenderer::set_fallbacks(std::vector<std::string> paths) {
 }
 
 const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, int family_id,
-                                           bool italic, bool* synthetic_oblique) const {
+                                           bool italic, bool* synthetic_oblique,
+                                           int width_class) const {
     if (synthetic_oblique) *synthetic_oblique = false;
     const int weight = std::clamp(font_weight, 1, 1000);
     const bool bold = weight >= 600;
@@ -5551,7 +5585,8 @@ const TrueTypeFont* FontRenderer::face_for(uint32_t codepoint, int font_weight, 
     // whole of `font-family`: before it, the primary answered for every element
     // on the page and a `<pre>` was drawn in the same face as a heading.
     bool named_upright = false;
-    if (const TrueTypeFont* named = family_face(family_id, weight, bold, italic, &named_upright, codepoint, true)) {
+    if (const TrueTypeFont* named = family_face(family_id, weight, bold, italic, width_class,
+                                                 &named_upright, codepoint, true)) {
         if (named->has_glyph(codepoint)) {
             if (synthetic_oblique) *synthetic_oblique = named_upright;
             return named;
@@ -5610,11 +5645,11 @@ const TrueTypeFont* FontRenderer::installed_face(uint32_t codepoint, bool bold,
 
 std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int font_weight,
                                                         std::string_view css_family,
-                                                        bool italic) const {
+                                                        bool italic, int width_class) const {
     if (!(font_size > 0.0f)) return {0.0f, 0.0f};
     const bool want_bold = font_weight >= 600;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
-    const TrueTypeFont* font = family_face(family_id, font_weight, want_bold, italic);
+    const TrueTypeFont* font = family_face(family_id, font_weight, want_bold, italic, width_class);
     if (!font) {
         font = (want_bold && m_bold.is_loaded())
                    ? &m_bold
@@ -5628,8 +5663,10 @@ std::pair<float, float> FontRenderer::em_ascent_descent(float font_size, int fon
 }
 
 std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font_weight,
-                                                      std::string_view css_family, bool italic) {
-    const auto [ascent, descent] = em_ascent_descent(font_size, font_weight, css_family, italic);
+                                                      std::string_view css_family, bool italic,
+                                                      int width_class) {
+    const auto [ascent, descent] =
+        em_ascent_descent(font_size, font_weight, css_family, italic, width_class);
     // The bitmap the painter will use, so the ink measured here is the ink
     // drawn: `draw_text` rounds to the same pixel size.
     const int px_size = std::clamp(static_cast<int>(std::lround(font_size)), 6, 160);
@@ -5641,7 +5678,7 @@ std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font
     // `coverage` rows run down from there; the first row with enough coverage
     // is where the shape starts.
     auto ink_top = [&](uint32_t codepoint, float fallback) -> float {
-        const GlyphBitmap& g = get_glyph(codepoint, px_size, font_weight, family_id, italic);
+        const GlyphBitmap& g = get_glyph(codepoint, px_size, font_weight, family_id, italic, width_class);
         if (g.width <= 0 || g.height <= 0) return fallback;
         for (int r = 0; r < g.height; ++r) {
             for (int c = 0; c < g.width; ++c) {
@@ -5664,39 +5701,41 @@ std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font
 }
 
 float FontRenderer::glyph_advance_px(uint32_t codepoint, float font_size, int font_weight,
-                                     std::string_view css_family, bool italic) const {
+                                     std::string_view css_family, bool italic,
+                                     int width_class) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
-    return advance_in_family(codepoint, font_size, font_weight, family_id, italic);
+    return advance_in_family(codepoint, font_size, font_weight, family_id, italic, width_class);
 }
 
 float FontRenderer::kerning_px(uint32_t left, uint32_t right, float font_size, int font_weight,
-                               std::string_view css_family, bool italic) const {
+                               std::string_view css_family, bool italic, int width_class) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
-    return kerning_in_family(left, right, font_size, font_weight, family_id, italic);
+    return kerning_in_family(left, right, font_size, font_weight, family_id, italic, width_class);
 }
 
 float FontRenderer::kerning_in_family(uint32_t left, uint32_t right, float font_size, int font_weight,
-                                      int family_id, bool italic) const {
+                                      int family_id, bool italic, int width_class) const {
     if (!(font_size > 0.0f)) return 0.0f;
     // Both glyphs have to come from the same face: a pair split across a
     // family and a fallback was never a pair the font had an opinion about.
-    const TrueTypeFont* left_face = face_for(left, font_weight, family_id, italic);
+    const TrueTypeFont* left_face = face_for(left, font_weight, family_id, italic, nullptr, width_class);
     if (!left_face || !left_face->has_kerning()) return 0.0f;
     std::shared_ptr<const TrueTypeFont> owner;
     for (const auto& loaded : m_family_faces) {
         if (loaded.get() == left_face) { owner = loaded; break; }
     }
-    if (face_for(right, font_weight, family_id, italic) != left_face) return 0.0f;
+    if (face_for(right, font_weight, family_id, italic, nullptr, width_class) != left_face) return 0.0f;
     const float units = static_cast<float>(left_face->kerning_units(left, right));
     if (units == 0.0f) return 0.0f;
     return units * font_size / static_cast<float>(left_face->units_per_em());
 }
 
-bool FontRenderer::font_kerning(std::string_view css_family, int font_weight, bool italic) const {
+bool FontRenderer::font_kerning(std::string_view css_family, int font_weight, bool italic,
+                                int width_class) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     // `'M'` stands for "some codepoint this face covers": the question is
     // whether the face has a table, not what it says about one pair.
-    const TrueTypeFont* face = face_for('M', font_weight, family_id, italic);
+    const TrueTypeFont* face = face_for('M', font_weight, family_id, italic, nullptr, width_class);
     return face && face->has_kerning();
 }
 
@@ -5704,7 +5743,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                 float font_size, int font_weight,
                                                                 int family_id, bool italic,
                                                                 bool kerning, bool visual_rtl,
-                                                                bool pre_reversed) const {
+                                                                bool pre_reversed, int width_class) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
 
@@ -5851,8 +5890,8 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 const int weight = std::clamp(font_weight, 1, 1000);
                 const uint32_t composite = canonical_cluster(cluster);
                 bool canonical_match = false;
-                face = family_face(family_id, weight, weight >= 600, italic, &shear,
-                                   cp, true, 0, marks, composite, &canonical_match);
+                face = family_face(family_id, weight, weight >= 600, italic, width_class,
+                                   &shear, cp, true, 0, marks, composite, &canonical_match);
                 if (!face) {
                     // Optional installed combining-cluster search, within the
                     // existing discovery order and valid active-face cap.
@@ -5874,8 +5913,8 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         if (!face && !is_variation_selector(cp) && !is_join_control(cp) &&
             (selector == 0xfe0e || selector == 0xfe0f)) {
             const int weight = std::clamp(font_weight, 1, 1000);
-            face = family_face(family_id, weight, weight >= 600, italic, &shear,
-                               cp, true, selector);
+            face = family_face(family_id, weight, weight >= 600, italic, width_class,
+                               &shear, cp, true, selector);
             if (!face) {
                 face = installed_face(cp, weight >= 600, selector);
                 if (face) shear = italic;
@@ -5888,7 +5927,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             face = cur_face;
             shear = cur_shear;
         } else if (!face) {
-            face = face_for(cp, font_weight, family_id, italic, &shear);
+            face = face_for(cp, font_weight, family_id, italic, &shear, width_class);
         }
 
         if (runs.empty() || face != cur_face || shear != cur_shear || rtl != cur_rtl) {
@@ -6029,10 +6068,11 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                std::string_view css_family,
                                                                bool italic, bool kerning,
                                                                bool visual_rtl,
-                                                               bool pre_reversed) const {
+                                                               bool pre_reversed,
+                                                               int width_class) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                      visual_rtl, pre_reversed);
+                      visual_rtl, pre_reversed, width_class);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -6052,7 +6092,7 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int 
     const bool bold = weight >= 600;
     // Full face identity: folding pointer bits aliases simultaneously live
     // family faces, now commonplace when one list spans many fonts.
-    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, glyph.shear, true};
+    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, 5, glyph.shear, true};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
     if (m_cache.size() >= kMaxCachedGlyphs) m_cache.clear();
@@ -6070,21 +6110,23 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int 
 }
 
 float FontRenderer::advance_in_family(uint32_t codepoint, float font_size, int font_weight,
-                                      int family_id, bool italic) const {
-    // The slant reaches `face_for` because it can change which face answers,
-    // and an italic face has advances of its own. A synthesised oblique does
-    // not: shear moves the ink, not the pen.
-    const TrueTypeFont* font = face_for(codepoint, font_weight, family_id, italic);
+                                      int family_id, bool italic, int width_class) const {
+    // Slant and width both reach `face_for`: an italic or condensed face can
+    // have its own advances. Synthetic oblique changes ink, not pen movement.
+    const TrueTypeFont* font = face_for(codepoint, font_weight, family_id, italic,
+                                        nullptr, width_class);
     if (font) return font->glyph_advance(codepoint, font_size);
     return std::max(1.0f, font_size * 0.55f);
 }
 
 float FontRenderer::measure_text(std::string_view utf8_text, float font_size, int font_weight,
-                                 std::string_view css_family, bool italic, bool kerning) {
+                                 std::string_view css_family, bool italic, bool kerning,
+                                 int width_class) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     const std::vector<ShapedGlyph> shaped =
-        shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning);
+        shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
+                   true, false, width_class);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
@@ -6093,13 +6135,14 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
 }
 
 const GlyphBitmap& FontRenderer::get_glyph(uint32_t codepoint, int pixel_size, int font_weight,
-                                           int family_id, bool italic) {
+                                           int family_id, bool italic, int width_class) {
     const int px = std::clamp(pixel_size, 6, 160);
     const int weight = std::clamp(font_weight, 1, 1000);
+    const int stretch_class = std::clamp(width_class, 1, 9);
     const bool bold = weight >= 600;
     // Keep every family/list id bit. Expanded lists must not collide with
     // each other, the public sentinels, or families 8192 positions apart.
-    const GlyphCacheKey key{nullptr, codepoint, family_id, px, weight, italic, false};
+    const GlyphCacheKey key{nullptr, codepoint, family_id, px, weight, stretch_class, italic, false};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
 
@@ -6109,7 +6152,7 @@ const GlyphBitmap& FontRenderer::get_glyph(uint32_t codepoint, int pixel_size, i
 
     GlyphBitmap bmp;
     bool shear = false;
-    const TrueTypeFont* face = face_for(codepoint, weight, family_id, italic, &shear);
+    const TrueTypeFont* face = face_for(codepoint, weight, family_id, italic, &shear, stretch_class);
     if (face) {
         bmp = face->rasterize_glyph(codepoint, px);
     } else {
@@ -6132,7 +6175,8 @@ void FontRenderer::draw_text(
     bool italic,
     bool kerning,
     bool visual_rtl,
-    bool pre_reversed
+    bool pre_reversed,
+    int width_class
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -6144,7 +6188,7 @@ void FontRenderer::draw_text(
     // face the line builder measured with. It used to come from the primary
     // whatever the family was, so text in a named family sat a little higher
     // or lower than the box that had been laid out around it.
-    const TrueTypeFont* font = family_face(family_id, font_weight, bold, italic);
+    const TrueTypeFont* font = family_face(family_id, font_weight, bold, italic, width_class);
     if (!font) {
         font = (bold && m_bold.is_loaded())
                    ? &m_bold
@@ -6169,7 +6213,7 @@ void FontRenderer::draw_text(
     // ink agree to the pixel.
     const std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed);
+                   visual_rtl, pre_reversed, width_class);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
         const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
         if (g.width > 0 && g.height > 0) {

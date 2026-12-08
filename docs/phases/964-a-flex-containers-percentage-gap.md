@@ -77,9 +77,13 @@ pass with the change. The controls that must not move — a fixed `gap: 5px`, an
 item with a height of its own inside a stretched container, `align-items:
 flex-start`, a fixed grid gap — pass both ways.
 
-- `make -j2 test` **914/914**, cross-origin **114/114**.
-- `make reftests` **359 agree, 143 disagree of 502**, the ledger exactly those —
-  the same figures as `main`, so no vendored pair moved.
+- `make -j2 test` **917/917** and cross-origin **114/114**, measured on the
+  merged tree (`main` at `0870c98d` plus this pull request; 914/914 on this
+  branch's own base, `5ada25f`, before the merge added three suites of
+  `main`'s).
+- `make reftests` **359 agree, 143 disagree of 502**, the ledger exactly those,
+  measured on the merged tree — the same figures `main` reports, so no vendored
+  pair moved.
 - `sizeof(LayoutBox)` **392**, under suite 423's 400-byte guard.
 
 ## 4. What is left

@@ -39,6 +39,8 @@ Measured on `main` at `5ada25f`, engine against Chromium 158 through
 | `display:grid;grid-template-columns:50px 50px;gap:5%` in 400px, second track | `55 0 50 10` | `70 0 50 10` | `70 0 50 10` |
 
 `tests/suites/964-a-flex-containers-percentage-gap.cpp` has 16 assertions, 8 of
-them red on the unmodified engine; `make -j2 test` 914/914 with 114/114
-cross-origin; `make reftests` 359 agree and 143 disagree of 502, the ledger
-exactly those; `sizeof(LayoutBox)` 392, under suite 423's 400-byte guard.
+them red on the unmodified engine; `make -j2 test` **917/917** with **114/114**
+cross-origin and `make reftests` **359 agree, 143 disagree** of 502, the ledger
+exactly those — both measured on the merged tree (`main` at `0870c98d` plus
+this pull request; 914/914 on this branch's own base, `5ada25f`);
+`sizeof(LayoutBox)` 392, under suite 423's 400-byte guard.

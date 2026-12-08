@@ -31,7 +31,7 @@ literal/call/tagged-template counts as compiler refusals.
 - `python3 tools/conformance/verify_bytecode_agreement.py --self-test` and
   `python3 tools/conformance/test_bytecode_probe.py build/bytecode_probe --node`:
   both pass.
-- `make -j2 test`: **895 engine suites** and **114 cross-origin checks** pass,
+- `make -j2 test`: **896 engine suites** and **114 cross-origin checks** pass,
   including `tests/suites/936-the-vm-enforces-block-and-catch-tdz.cpp` and updated
   suites `613`, `622`, `634`, `637`, `648`, `650`, `666`, `678`, and `908`.
 - `make -j2 js-conformance`: **90/90** everyday probe and **1154/1158** full corpus.

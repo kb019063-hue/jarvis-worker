@@ -4493,9 +4493,24 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "background-color" || prop == "background") {
         // The `background` shorthand never reaches here as one value: the
         // shorthand expander above has already split it into these longhands.
-        Color parsed;
-        if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
-            style.background_color = parsed;
+        //
+        // The CSS-wide keywords, which this branch had no answer for at all:
+        // `initial`, `unset` and `revert` all fell into the colour parser,
+        // which refused them, so an earlier `background-color` in the same
+        // block survived an `all` written after it. `background-color` does
+        // not inherit, so all three are `transparent` and `inherit` keeps the
+        // copy from the parent, which is already in `style` (finding 893, the
+        // landing session's third point -- it is not a `revert` fault:
+        // `all: initial` was painting the same rectangle).
+        if (val_lower == "initial" || val_lower == "unset" || is_revert_value(val_lower)) {
+            style.background_color = Color(0, 0, 0, 0);
+        } else if (val_lower == "inherit") {
+            // Nothing to do: the inherited copy is already in `style`.
+        } else {
+            Color parsed;
+            if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
+                style.background_color = parsed;
+            }
         }
     } else if (prop == "background-image") {
         // One layer per comma-separated image (CSS Backgrounds 3 §3.3): each
@@ -6604,15 +6619,31 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     //
     // One value per covered property, the winning one, in the order the sheet
     // writes them, so a later UA rule still wins over an earlier one.
+    // The sheet writes shorthands (`h1 { margin: 16px 0 }`), and `revert`
+    // answers a *longhand*, so each shorthand is expanded here into the
+    // longhands it sets. Without this a `margin-top` under `all: revert` found
+    // nothing in the map and took the initial value, which is why the margins
+    // read back and were not laid out (finding 893, the landing session's
+    // first point).
     std::unordered_map<std::string, std::string> ua_values;
     std::vector<std::string> ua_order;
+    auto remember = [&](const std::string& property, const std::string& value) {
+        if (property.rfind("--", 0) == 0) return;
+        if (ua_values.find(property) == ua_values.end()) ua_order.push_back(property);
+        ua_values[property] = value;
+    };
     for (const auto& m : matched) {
         if (m.tier != 0) continue;
         const std::string& property = m.decl->property;
         if (property.rfind("--", 0) == 0) continue;
-        auto found = ua_values.find(property);
-        if (found == ua_values.end()) ua_order.push_back(property);
-        ua_values[property] = m.decl->value;
+        std::vector<std::pair<std::string, std::string>> parts;
+        if (expand_shorthand(property, m.decl->value, parts) && !parts.empty()) {
+            for (const auto& [longhand, longhand_value] : parts) remember(longhand, longhand_value);
+            // The shorthand itself is kept too, for a `revert` asked of it.
+            remember(property, m.decl->value);
+        } else {
+            remember(property, m.decl->value);
+        }
     }
 
     std::vector<const Declaration*> cascade_order;
@@ -6663,6 +6694,13 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // declaration written before it either. Source order is the cascade's
     // first rule after importance, so the block is replayed in order below and
     // the shorthand takes its turn in the sequence it was written in.
+    // What the element inherits, taken before any of the passes below writes
+    // to the style: `font_decls` applies the block's own `font-size` first, so
+    // a copy taken after it is the block's value and not the parent's --
+    // which is why `font-size: 30px; all: unset` kept its 30px (finding 893,
+    // the landing session's third point).
+    const Color inherited_color = style.color;
+    const float inherited_font_size = style.font_size;
     for (const auto* declaration : font_decls) {
         std::string value = declaration->value;
         if (value.find("var(") != std::string::npos) {
@@ -6681,6 +6719,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         m_root_font_size = style.font_size;
     }
     m_em_base = style.font_size;
+    const bool inherited_dark_color_scheme = style.dark_color_scheme;
     apply_all(scheme_decls);
     apply_all(color_decls);
     // ...and then the block in source order, once, with the size left out of it
@@ -6805,20 +6844,78 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 keyword != "revert-layer") {
                 continue;
             }
-            if (is_revert(keyword)) {
-                // `all: revert` gives the element back the user-agent sheet's
-                // look, not the initial values: a block stays a block.
-                for (const auto& longhand : all_longhands()) {
-                    if (longhand == "color" || longhand == "color-scheme" || longhand == "font-size") continue;
-                    const auto found = ua_values.find(longhand);
-                    apply_longhand(style, longhand,
-                                   found == ua_values.end() ? std::string("initial") : found->second);
+            // `all` covers `font-size`, `color` and `color-scheme` too, and
+            // those three are settled *above* this loop, which then skips
+            // them -- so they must be answered here or the `all` would not
+            // reach them at all. That was this phase's own defect: an `h1`
+            // under `.r { all: revert }` kept the whole cascade's 28px and
+            // its inherited colour, because the loop skipped them and
+            // `reapply_after` only puts back declarations written *after*
+            // the `all`, of which there were none (finding 893).
+            // `unset` on an inherited property is `inherit`, on any other the
+            // initial value; leaving the value alone is only right when nothing
+            // earlier in the same block set it, and something earlier usually
+            // did. `inherit` is answered by `apply_longhand` keeping the copy
+            // taken from the parent, which is what the element must get back.
+            auto inherited = [](const char* name) {
+                static const std::unordered_set<std::string> s_inherited = {
+                    "color", "font-size", "font-family", "font-weight", "font-style",
+                    "font-variant", "font-stretch", "line-height", "letter-spacing",
+                    "word-spacing", "text-align", "text-transform", "text-indent",
+                    "white-space", "visibility", "cursor", "direction", "quotes",
+                    "list-style-type", "list-style-position", "list-style-image",
+                    "color-scheme", "text-rendering", "text-wrap", "word-break",
+                    "overflow-wrap", "hyphens", "caption-side", "empty-cells",
+                    "border-collapse", "border-spacing",
+                };
+                return s_inherited.count(name) != 0;
+            };
+            auto value_for = [&](const char* name) -> std::string {
+                if (keyword == "unset") return inherited(name) ? "inherit" : "initial";
+                if (!is_revert(keyword)) return keyword;
+                // CSS Cascade 5 §7.3.1: `revert` rolls the property back to
+                // the earlier origin's declaration, and **where that origin
+                // says nothing it is `unset`** -- which for an inherited
+                // property is the parent's value. Answering `initial` there
+                // was a step back from `main`: a span under a parent that set
+                // its colour read black instead of the parent's, and one under
+                // `body` read black instead of `body`'s (finding 893, the
+                // landing session's fourth point).
+                const auto found = ua_values.find(name);
+                if (found != ua_values.end()) return found->second;
+                return inherited(name) ? "inherit" : "initial";
+            };
+            for (const auto& longhand : all_longhands()) {
+                // `inherit` inside this loop means "put back what the element
+                // inherits", and `apply_longhand` answers that by leaving the
+                // value alone -- which by now is the block's own. `font-size`
+                // and `color` are the two the loop carries that the element
+                // inherits and that an earlier declaration can have set, so
+                // they are restored from the copies taken above rather than
+                // left (finding 893, the landing session's third point:
+                // `font-size: 30px; all: unset` was still laid out at 30px).
+                const std::string value = value_for(longhand.c_str());
+                if (value == "inherit") {
+                    if (longhand == "font-size") style.font_size = inherited_font_size;
+                    else if (longhand == "color") style.color = inherited_color;
+                    else if (longhand == "color-scheme") style.dark_color_scheme = inherited_dark_color_scheme;
+                    else apply_longhand(style, longhand, value);
+                    continue;
                 }
-            } else {
-                for (const auto& longhand : all_longhands()) {
-                    apply_longhand(style, longhand, keyword);
-                }
+                apply_longhand(style, longhand, value);
             }
+            // The three the loop above skips are applied here, in the same
+            // source-order position, then anything written after the `all`
+            // is re-applied over them.
+            const std::string font_size_value = value_for("font-size");
+            const std::string color_value = value_for("color");
+            const std::string scheme_value = value_for("color-scheme");
+            if (font_size_value == "inherit") style.font_size = inherited_font_size;
+            else apply_longhand(style, "font-size", font_size_value);
+            if (color_value == "inherit") style.color = inherited_color;
+            else apply_longhand(style, "color", color_value);
+            if (scheme_value == "inherit") style.dark_color_scheme = inherited_dark_color_scheme;
+            else apply_longhand(style, "color-scheme", scheme_value);
             reapply_after(declaration, "color");
             reapply_after(declaration, "color-scheme");
             reapply_font_size_after(declaration);

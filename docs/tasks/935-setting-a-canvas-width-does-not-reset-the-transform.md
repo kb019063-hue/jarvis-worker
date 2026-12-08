@@ -19,5 +19,4 @@ to its default state. The bitmap is cleared here and the clip is dropped;
 the transform stays. Whether `fillStyle`, `filter`, `globalAlpha`, the
 line styles and the saved states are reset was not asked.
 
-**Still open:** the transform, and the rest of the state, which is to be
-measured first.
+**Status:** Done in Phase 941 ([phase](../phases/941-canvas-resize-resets-context.md), [finding](../findings/941-canvas-resize-resets-context.md), PR #941). Setting `width`/`height` (via IDL setter or content attribute mutation, including to the same value or removing a present attribute) now resizes the bitmap and resets the full 2D rendering context state (transform, path, clip, saved stack, `filter`, paints, shadows, text/line/smoothing properties, and the four mirrored own JS properties) on both `HTMLCanvasElement` and `OffscreenCanvas`, while keeping `OffscreenCanvas.transferToImageBitmap()` bitmap-only. Verified against Chromium 158 (`131` lines mended, `0` lost across `156` lines).

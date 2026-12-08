@@ -16,11 +16,21 @@ throw that; this engine throws `SyntaxError`, so a page that catches one name an
 `e.name === 'HierarchyRequestError'` is the documented way to tell "wrong place" from "not a rule" —
 takes the wrong branch here. 200 answers.
 
-**Still open:** The refusal path of `insertRule`: which of CSSOM's three errors a text gets, by the same order
-the specification gives them (`SyntaxError` for a text that does not parse, `HierarchyRequestError`
-for one that parses but may not go there, `IndexSizeError` for an index past the end). The corpus asks
-the first two; `IndexSizeError` — `insertRule(text, length + 1)` — is one more question of the same
-shape and wants adding when the path is touched.
+Phase 928 recognizes a conservative set of import URL tokens and reports
+`HierarchyRequestError` when those are inserted after an existing rule in an
+ordinary stylesheet, or inside a media rule. It preserves `IndexSizeError`
+precedence, malformed-rule `SyntaxError`, and the constructed-sheet rejection.
+The measured rule-list ledger falls from 200 to zero; see
+[phase 928](docs/phases/928-misplaced-css-import-errors.md).
+
+**Still open:** Valid imports inserted at a legal position are still refused:
+this engine has neither a CSSImportRule object nor stylesheet import loading.
+The recognizer also deliberately excludes EOF-closed strings and URL functions,
+complex CSS escapes, and other valid forms not proven by the subset parser;
+their error and behavior still need full CSS Syntax parsing. The order of
+imports relative to existing import and namespace rules cannot be modeled
+until those rules exist. Namespace insertion and its `InvalidStateError` are
+separate unimplemented CSSOM behavior.
 
 ## Files
 

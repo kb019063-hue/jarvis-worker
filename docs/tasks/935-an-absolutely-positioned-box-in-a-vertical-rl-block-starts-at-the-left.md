@@ -16,9 +16,9 @@ With no `left` and no `right` the box is at its static position, which in a
 left.
 
 The other thing is older and wider. `getComputedStyle` of `left`, `top`,
-`right` and `bottom` of a positioned box is the used value (CSSOM §9, the
-resolved value of the inset properties); here an inset that was not
-written reads `auto`:
+`right` and `bottom` of a positioned box is the used length in Chromium
+(what CSSOM calls the resolved value); here an inset that was not written
+reads `auto`:
 
 | the box, in a horizontal block | `left top right bottom` here | Chromium |
 | :--- | :--- | :--- |

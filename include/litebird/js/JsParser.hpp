@@ -312,6 +312,10 @@ class TaggedTemplateExpr : public Expr {
 public:
     std::unique_ptr<Expr> tag;
     std::vector<std::string> cooked;
+    /// Non-zero when the corresponding template segment contained an invalid
+    /// escape sequence (ECMA-262 §12.9.6.1 Template Literal Revision), so its
+    /// cooked entry evaluates to `undefined` while `raw` is kept verbatim.
+    std::vector<uint8_t> cooked_invalid;
     std::vector<std::string> raw;
     std::vector<std::unique_ptr<Expr>> expressions;
     TaggedTemplateExpr() : Expr(NodeKind::TaggedTemplate) {}

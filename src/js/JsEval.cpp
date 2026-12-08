@@ -587,6 +587,31 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
     const bool global_var_target = (var_target == m_global_env);
     JsObject* global_cell = global_var_target ? m_global_object.object_val : nullptr;
 
+    // GlobalDeclarationInstantiation (ECMA-262 §16.1.7 step 5.a/c): reject any
+    // top-level lexical declaration colliding with a permanent global binding
+    // (`undefined`, `NaN`, `Infinity`) or a non-configurable own property of
+    // the global object (prior script `var`/`function` or `Object.defineProperty`
+    // with `configurable: false`) before hoisting or mutating anything.
+    // (Cross-`js.eval()` lexical re-declarations stay REPL-like because existing
+    // `TestPage` unit suites reuse names like `class C {}` across calls.)
+    if (!eval_mode && body == m_global_env) {
+        for (const auto& decl : program.lexical_decls) {
+            if (auto* b = m_global_env->find_own(decl.name)) {
+                if (!b->is_lexical && !m_global_env->is_configurable_binding(*b)) {
+                    js_throw_error(JsErrorKind::SyntaxError,
+                                   "Identifier '" + decl.name + "' has already been declared");
+                }
+            }
+            if (global_cell) {
+                auto it = global_cell->properties.find(decl.name);
+                if (it != global_cell->properties.end() && !(it->flags & PropertyMap::Configurable)) {
+                    js_throw_error(JsErrorKind::SyntaxError,
+                                   "Identifier '" + decl.name + "' has already been declared");
+                }
+            }
+        }
+    }
+
     auto check_global_lexical_conflict = [&](const std::string& name) {
         if (auto* b = m_global_env->find_own(name); b && b->is_lexical) {
             js_throw_error(JsErrorKind::SyntaxError, "Identifier '" + name + "' has already been declared");
@@ -750,6 +775,23 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
                 var_target->define(name, JsValue::make_undefined());
                 if (eval_mode) {
                     if (auto* b = var_target->find_own(name)) b->is_deletable = true;
+                }
+            }
+        }
+    }
+
+    // Preserve configurable built-in/host global bindings on `m_global_object`
+    // before a top-level lexical declaration shadows the name in `m_global_env`
+    // (ECMA-262 §9.1.1.4 separates declarative and object global records, so
+    // `let Array;` leaves `globalThis.Array` intact with its descriptor).
+    if (!eval_mode && body == m_global_env && global_cell) {
+        for (const auto& decl : program.lexical_decls) {
+            if (auto* b = m_global_env->find_own(decl.name); b && !b->is_lexical) {
+                if (global_cell->properties.find(decl.name) == global_cell->properties.end()) {
+                    uint8_t flags = PropertyMap::Configurable;
+                    if (!b->is_readonly) flags |= PropertyMap::Writable;
+                    if (!b->is_builtin) flags |= PropertyMap::Enumerable;
+                    m_global_object.define_property(decl.name, b->value, flags);
                 }
             }
         }
@@ -5643,7 +5685,13 @@ JsValue JsInterpreter::eval_tagged_template(const TaggedTemplateExpr* expr, cons
 
     std::vector<JsValue> cooked;
     std::vector<JsValue> raw;
-    for (const auto& s : expr->cooked) cooked.push_back(JsValue::make_string(s));
+    for (size_t i = 0; i < expr->cooked.size(); ++i) {
+        if (i < expr->cooked_invalid.size() && expr->cooked_invalid[i]) {
+            cooked.push_back(JsValue::make_undefined());
+        } else {
+            cooked.push_back(JsValue::make_string(expr->cooked[i]));
+        }
+    }
     for (const auto& s : expr->raw) raw.push_back(JsValue::make_string(s));
     JsValue strings = JsValue::make_array(cooked);
     strings.define_property("raw", JsValue::make_array(raw), PropertyMap::Hidden);

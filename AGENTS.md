@@ -820,7 +820,7 @@ was when the last watch ended.
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
 | | | | |
-| **A declaration in a single-statement body is refused** ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
+| ~~**A declaration in a single-statement body is refused**~~ **Done in Phase 978** ([phase](docs/phases/978-for-heads-templates-sloppy-let-and-restricted-globals.md), [finding](docs/findings/978-remaining-early-errors-and-restricted-globals.md)) ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
 | | | | |
 | **An async or generator function redeclared in a sloppy block is refused** ([task](docs/tasks/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md)) | | | |
 | | | | |

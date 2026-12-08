@@ -6,15 +6,19 @@
 exists beside `setBaseAndExtent` — it converts the Node argument (`TypeError`),
 refuses an empty selection (`InvalidStateError`, as the Selection API and both
 references do; the row's guess of `TypeError` was wrong), refuses an offset
-past the end (`IndexSizeError`), and moves the focus while the anchor (the
-range's start) stays, storing the range in order the way `setBaseAndExtent`
-does. The lane's ledger fell 632 → 171: every one of the 461 extend answers
-Phase 894 counted now agrees with both references.
+past the end (`IndexSizeError`), and moves the focus while the anchor —
+`SelectionState::anchor`'s end — stays, storing the range in order and
+setting `backwards` the way `setBaseAndExtent` does (Phase 911's direction
+model, landed on `main` while this was in flight). The lane's ledger is
+empty — 632 → 0: Phase 911 took the 171 backwards answers, and this one
+every one of the 461 extend answers Phase 894 counted, all now agreeing
+with both references.
 
-**Still open:** which end reads as `anchorNode`/`focusNode` after a backwards
-extend — the direction model, row 21 of the table (open as #911); and the
-step-1 root check (a node outside the selection's document aborting the
-call), unmeasured and shared with `setBaseAndExtent` and `collapse`.
+**Still open:** the step-1 root check (a node outside the selection's
+document aborting the call), unmeasured and shared with `setBaseAndExtent`
+and `collapse`; the lane's corpus asks no `extend`-on-empty question (the
+suite pins it). The direction model is not open: Phase 911 landed it while
+this work was in flight, and `extend` keeps its anchor through it.
 
 ## Files
 

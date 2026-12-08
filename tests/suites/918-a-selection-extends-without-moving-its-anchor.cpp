@@ -59,14 +59,16 @@ TEST(a_selection_extends_without_moving_its_anchor) {
             out.push(String(s.anchorNode === first && s.focusNode === last));
 
             // The focus landing before the anchor stores the range start
-            // before end, the same normalisation setBaseAndExtent makes.
-            // (Which end reads as the anchor of such a selection is the
-            // direction model's question, not this method's.)
+            // before end, the same normalisation setBaseAndExtent makes, and
+            // the direction model keeps reading the ends right: the anchor
+            // is the caret's point, the focus is where extend put it.
             s.collapse(last, 2);
             s.extend(first, 1);
             var range = s.getRangeAt(0);
             out.push(String(range.startContainer === first && range.startOffset === 1 &&
                             range.endContainer === last && range.endOffset === 2));
+            out.push(String(s.anchorNode === last && s.anchorOffset === 2 &&
+                            s.focusNode === first && s.focusOffset === 1));
 
             // Extending onto the caret's own point keeps it a caret.
             s.collapse(first, 1);
@@ -93,6 +95,7 @@ TEST(a_selection_extends_without_moving_its_anchor) {
            "|1|Range"
            "|true"
            "|IndexSizeError"
+           "|true"
            "|true"
            "|true"
            "|true|Caret"

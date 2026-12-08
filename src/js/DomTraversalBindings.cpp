@@ -1047,18 +1047,18 @@ void setup_selection(Iface& I) {
     // The half of setBaseAndExtent that moves one end: extend(node, offset)
     // puts the focus at (node, offset) and leaves the anchor where it is
     // (Selection API §5.6.6), which is what shift-click and a keyboard
-    // extension do. The selection stores a range, so the anchor is the
-    // range's start and a focus that lands before it stores the two swapped —
-    // the same normalisation setBaseAndExtent makes; which end is the anchor
-    // of a backwards selection is the direction model (row 21), not this
-    // method. An empty selection throws InvalidStateError, as both
-    // references do, and an offset past the end is IndexSizeError, as
-    // collapse's is.
+    // extension do — so it keeps whichever end the direction model calls the
+    // anchor and stores the range in document order with `backwards` set
+    // when the focus landed before it, as setBaseAndExtent does. An empty
+    // selection throws InvalidStateError, as both references do (the row's
+    // guess of TypeError was the missing method's answer), and an offset
+    // past the end is IndexSizeError, as collapse's is.
     I.method("extend", 2, [](Realm& r, Args args) {
         require_args(args, 2, "Selection.extend");
         auto node = range_node_argument(args, 0, "Selection.extend");
         SelectionState& selection = this_selection();
-        if (!selection.state()) {
+        RangeState* range = selection.state();
+        if (!range) {
             throw_dom(r, "InvalidStateError", "This Selection object doesn't have any Ranges.");
         }
         const std::size_t offset = to_ulong(js_arg(args, 1));
@@ -1066,9 +1066,10 @@ void setup_selection(Iface& I) {
             throw_dom(r, "IndexSizeError", "The offset is larger than the node's length.");
         }
         const Boundary focus{node, offset};
-        const Boundary anchor = selection.state()->start;
-        if (compare_points(anchor, focus) <= 0) selection.range = new_range(r, anchor, focus);
-        else selection.range = new_range(r, focus, anchor);
+        const Boundary anchor = selection.anchor(*range);
+        const bool backwards = compare_points(anchor, focus) > 0;
+        selection.range = backwards ? new_range(r, focus, anchor) : new_range(r, anchor, focus);
+        selection.backwards = backwards;
         return undefined();
     });
     I.method("containsNode", 1, [](Realm&, Args args) {

@@ -99,8 +99,11 @@ Measured with `build/litebird --run-js` (the six of them):
 
 ## 4. Verification
 
-- `make -j2 all`: exit 0. `make -j2 test`: **879/879 suites** pass (878 before
-  this phase), 114 cross-origin checks, 0 failures.
+- `make -j2 all`: exit 0. `make -j2 test`: **889/889 suites** pass (888 on
+  `main` after the merge below: this phase adds the 889th), 114 cross-origin
+  checks, 0 failures.
+- `main` moved eleven pull requests ahead while this was open; it was merged and
+  every line below was re-run on the merged tree.
 - `make -j2 asan-suite SUITE=tests/suites/922-css-supports-reads-the-engines-own-answers.cpp`:
   PASSED.
 - **The suite fails on each reverted hunk, in its own build** — three hunks, three

@@ -120,7 +120,7 @@ Three things the pairs proved, in the order they were got wrong:
 
 ```
 $ make reftests
-  502 pairs from 808 pages rendered once each: 361 agree, 141 disagree, 0 could not be graded
+  502 pairs from 808 pages rendered once each: 363 agree, 139 disagree, 0 could not be graded
 
 $ python3 tools/reftests/vendor.py --check
   881 files match the blob ids the manifest lists

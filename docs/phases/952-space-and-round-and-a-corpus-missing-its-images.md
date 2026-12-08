@@ -16,7 +16,7 @@ unread"
 | `src/css/CssParser.cpp` | the two-keyword `background-repeat` values in the declaration validator |
 | `src/render/PaintCommand.cpp` | `background_tile_geometry`, one place that answers size, position and repetition for a layer; the `url()` tiler reads it |
 | `tests/suites/952-background-repeat-space-and-round.cpp` | one suite: `space` shares its gap, `round` stretches, `repeat space` differs per axis, `right 25px` measures in from the right |
-| `tests/wpt-reftests/ledger.txt` | rewritten by `make reftests-write` (145 lines → 141) |
+| `tests/wpt-reftests/ledger.txt` | rewritten by `make reftests-write` (145 lines → 139) |
 
 ## What changed
 
@@ -105,7 +105,7 @@ checked, `has_document_canvas` is not enough — and then turn the tiler on.
 
 ```
 $ make reftests
-  502 pairs from 808 pages rendered once each: 361 agree, 141 disagree, 0 could not be graded
+  502 pairs from 808 pages rendered once each: 363 agree, 139 disagree, 0 could not be graded
 
 $ python3 tools/reftests/vendor.py --check
   web-platform-tests/wpt at d4717eda0cb87a9e36c0e15b11f0f43f266321f3 (from MANIFEST.txt, not from a request)
@@ -120,7 +120,7 @@ $ make diff-computed
 ```
 
 `make reftests` was **357 agree / 145 disagree** at the start of this phase and
-is **361 / 141** at the end. The ledger moved by four lines and the pairs moved
+is **363 / 139** at the end. The ledger moved by four lines and the pairs moved
 by twenty-four:
 
 - **14 pairs that were in the ledger now pass** — the `space`/`round` families,

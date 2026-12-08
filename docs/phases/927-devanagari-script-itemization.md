@@ -50,8 +50,11 @@ context. Configured real CLI **179/195**, exactly16 failed danda rows;
 all164 strong repertoire witnesses, both Dev2-surrounded danda and all
 Inherited/matching/ordinary controls pass. Production `3ca1f64` repairs exactly those16 contracts: **195/195 CLI**,
 **5209 native checks** pass. All164 repertoire guards, equal-Devanagari
-danda and Inherited/matching controls are unchanged. Canonical own sanitizer,
-broad regression and isolated cost gates pending. No performance
+danda and Inherited/matching controls are unchanged. Canonical own **ASan/UBSan5209 checks pass**, no report. Exact command
+`make -j2 asan-suite SUITE=tests/suites/927-devanagari-script-itemization.cpp`
+ran exclusively after production/fixture push (`3ca1f64` production,
+`37fbf11` behavior fixtures; documentation/provenance head `e97061f`).
+Broad regression and isolated cost gates pending. No performance
 claim. General ScriptExtensions, Indic syllable reordering and broader
 cluster matching remain open.
 
@@ -68,3 +71,10 @@ unaltered independent HarfBuzz expectations: **0/10**, exit1, before repair.
 [Open task](../tasks/927-devanagari-nukta-normalization.md) records exact
 reproduction. This is not all-Indic shaping parity and the gap is not hidden
 in a passing floor. The same ten diagnostic failures remain after repair. All164 single-scalar script plans remain guarded.
+
+The final provenance-only manifest refinement records danda ScriptExtensions
+and inherited core lists explicitly. Node confirms Script=Common and
+Script_Extensions=Devanagari for both danda; independent fontTools agrees.
+The five exact Devanagari ranges are asserted. No shaping contract changed.
+Regeneration is byte-identical for all four fonts and the full manifest;
+Python compilation, docs/suite shape, numbers and whitespace checks pass.

@@ -1343,10 +1343,66 @@
       72457
     ]
   ],
-  "non_devanagari_core": [
+  "common_danda": [
     2404,
     2405
   ],
+  "inherited_core": [
+    2385,
+    2386,
+    2387,
+    2388
+  ],
+  "danda_script_extensions": {
+    "964": [
+      "Beng",
+      "Deva",
+      "Dogr",
+      "Gong",
+      "Gonm",
+      "Gran",
+      "Gujr",
+      "Guru",
+      "Knda",
+      "Mahj",
+      "Mlym",
+      "Nand",
+      "Onao",
+      "Orya",
+      "Sind",
+      "Sinh",
+      "Sylo",
+      "Takr",
+      "Taml",
+      "Telu",
+      "Tirh"
+    ],
+    "965": [
+      "Beng",
+      "Deva",
+      "Dogr",
+      "Gong",
+      "Gonm",
+      "Gran",
+      "Gujr",
+      "Gukh",
+      "Guru",
+      "Knda",
+      "Limb",
+      "Mahj",
+      "Mlym",
+      "Nand",
+      "Onao",
+      "Orya",
+      "Sind",
+      "Sinh",
+      "Sylo",
+      "Takr",
+      "Taml",
+      "Telu",
+      "Tirh"
+    ]
+  },
   "fonts": {
     "base": {
       "sha256": "e2fbe5303e780422d30b9267e48cc2b093e599e79e2df013ed49f1f42d19ced2",

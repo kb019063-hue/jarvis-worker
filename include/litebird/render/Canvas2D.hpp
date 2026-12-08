@@ -290,12 +290,18 @@ public:
     // State stack
     void save();
     void restore();
-    /// HTML §4.12.5.1's `reset()`: the drawing state back to its initial
-    /// values, the current default path emptied, the transformation matrix
-    /// identity, the clip region empty, and the state stack emptied. It is
-    /// not `restore()`, which puts back the state that `save()` recorded:
-    /// `reset()` ignores what was saved.
+    /// HTML §4.12.5.1.1's `reset()`: clears the output bitmap to transparent
+    /// black and restores every drawing state field, path, transform, clip
+    /// region and saved state stack entry to its initial value. It is not
+    /// `restore()`, which puts back the state that `save()` recorded: `reset()`
+    /// ignores what was saved.
     void reset();
+    /// Resets the drawing state, current default path, transformation matrix,
+    /// clip region, state stack and any active shadow/filter capture to their
+    /// initial values without touching the output bitmap. Used by `reset()`
+    /// after clearing the bitmap and by canvas `width`/`height` changes after
+    /// `resize()` replaces the bitmap.
+    void reset_drawing_state();
 
     // Current Transformation Matrix (CTM)
     void translate(float tx, float ty);

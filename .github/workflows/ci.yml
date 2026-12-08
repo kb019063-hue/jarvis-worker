@@ -453,6 +453,9 @@ jobs:
           # what main has as the browser has it and a pull request has not
           # is lost, and is why it goes back (8 December 2026).
           python3 tools/watch/compare.py --self-test
+          # paint_lines.py reads what a page is painted with, for the same
+          # comparison: what is drawn, not what the engine tells of it.
+          python3 tools/watch/paint_lines.py --self-test
       - name: The same tests of the tools, 400 days from now
         # A test with a date written into it passes until the clock has gone
         # far enough, and then fails in every run at once: on 6 December
@@ -1839,6 +1842,30 @@ jobs:
         # answer whose value moved must be reported, and nothing else may change its
         # report.
         run: make diff-collections-mutation
+      - name: The events' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the text to move is on it once, every page
+        # carries its ten three-deep hosts, and a page whose three answers agree is
+        # clean.
+        run: python3 tools/computed/diff_events.py --self-test
+      - name: A dispatch, its three phases and its listeners, by three implementations
+        # 200 pages of ten three-deep hosts, ten to fourteen questions each from 28:
+        # the capture, target and bubble order; listeners in registration order and a
+        # capture listener before a bubble one at the target; stopPropagation against
+        # stopImmediatePropagation; preventDefault, the return value and
+        # defaultPrevented; once, and a listener added or removed while dispatching;
+        # composedPath, currentTarget against target, an event dispatched from inside
+        # its own dispatch, CustomEvent, the constructor's defaults, the AbortSignal
+        # option, and the three throws: 4,448 graded answers, graded only where jsdom
+        # and Blink agree. Every listener is wrapped, because a listener that throws
+        # is an uncaught page error and would answer '' in all three implementations.
+        run: make diff-events
+      - name: The events' perturbed-page control
+        # An extra wrapper is put around one host's button on the page the engine
+        # alone reads: every answer whose value moved must be reported, and nothing
+        # else may change its report.
+        run: make diff-events-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

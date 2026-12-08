@@ -1680,23 +1680,25 @@ JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsV
         }
     }
     // §10.4.4.6: an own `callee` holding the function being run. It is
-    // writable and configurable and does not enumerate, and in strict
-    // code the object does not have it at all — which the `else` below
-    // leaves alone, so `arguments.callee` there is `undefined` because
-    // nothing has the name, not because it was set to undefined.
+    // writable and configurable and does not enumerate — but only for a
+    // sloppy function with simple parameters. Strict code, and sloppy
+    // code with non-simple parameters, get unmapped arguments, whose own
+    // `callee` is a non-enumerable, non-configurable accessor whose getter
+    // and setter are the realm's %ThrowTypeError% (the `else` below).
+    // `caller` is deliberately absent on both: test262's
+    // `arguments-caller.js` is titled "arguments.caller does not exist".
     //
-    // §10.4.4.2's mapping comes with it, for the sloppy case only: a
-    // strict function's parameters and its `arguments` are separate
-    // from the first line. It needs simple parameters (an identifier
-    // each) because §10.4.4 says so, and a function value to name.
-    if (!node.is_strict) {
+    // §10.4.4.2's mapping comes with the data `callee`, for the sloppy
+    // simple case only: a strict function's parameters and its `arguments`
+    // are separate from the first line. It needs simple parameters (an
+    // identifier each) because §10.4.4 says so, and a function value to name.
+    if (!node.is_strict && node.simple_params) {
         if (callee.is_function()) {
             auto& callee_entry = arguments.object_val->properties.entry("callee");
             callee_entry.second = callee;
             callee_entry.flags = PropertyMap::Writable | PropertyMap::Configurable;
         }
-        if (node.simple_params && !node.is_arrow && !node.is_method && !node.is_generator &&
-            !node.is_async) {
+        if (!node.is_arrow && !node.is_method && !node.is_generator && !node.is_async) {
             std::vector<std::string> parameter_names;
             parameter_names.reserve(node.params.size());
             for (const auto& param : node.params) {
@@ -1706,6 +1708,18 @@ JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsV
             }
             arguments.object_val->exotic =
                 std::make_shared<MappedArguments>(env, std::move(parameter_names));
+        }
+    } else {
+        // The thrower is read back off %Function.prototype%'s installed
+        // `caller` accessor, so the realm keeps exactly one %ThrowTypeError%
+        // and the arguments object's `get`/`set` are identical to the
+        // prototype's pair (`unique-per-realm-function-proto.js`).
+        JsObject* function_proto = JsIntrinsics::get().function_proto;
+        if (function_proto != nullptr) {
+            const auto found = function_proto->properties.find("caller");
+            if (found != function_proto->properties.end()) {
+                arguments.define_accessor("callee", found->second, found->second, 0);
+            }
         }
     }
     return arguments;

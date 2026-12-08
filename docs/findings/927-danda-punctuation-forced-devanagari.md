@@ -34,7 +34,10 @@ parity. No matching/discovery/loading/cache/API/allocation change.
 
 Final published production `3f81a426d` passes canonical exclusive own
 **5917 ASan/UBSan checks**, no report; **895 suites**, broad conformance/
-differentials, strict119-page pixels and exclusive full fuzz pass. Earlier
-CLI controls and isolated costs remain pending on this corrected candidate. See
+differentials, strict119-page pixels and exclusive full fuzz pass. All24 earlier font CLI controls pass on the corrected candidate. Two
+exclusive31-repetition cost runs retain ten invariant RGBA rows; slower
+controls (including first-run Devanagari Inherited+6.2%, second-run+0.2%)
+are recorded without a speedup/zero-overhead or memory-saving claim. The
+bounded task is complete. See
 [Phase 927](../phases/927-devanagari-script-itemization.md) for exact commits,
 reproduction, rejected-trial evidence, remaining wrong cases and status.

@@ -116,7 +116,7 @@ and matching controls are preserved. Final native **5917 checks** pass,
 including face owners across reset/eviction, source/slant/weight/range/member
 ordering, discovery cap,32-scalar bound, UTF8 clusters and actual layout.
 Final browser trial has **zero LOST** as above. Final canonical sanitizer, broad gates and exclusive fuzz pass below.
-Earlier CLI controls and isolated costs are pending on the corrected
+Earlier CLI controls and isolated costs are complete below on the corrected
 production/fixtures; prior-draft numbers are not substituted.
 
 ## Reproduce
@@ -180,3 +180,65 @@ BEFORE=build/litebird-main-refresh-927 AFTER=build/litebird`, repeated with
 `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`; exclusive
 `PYTHONPATH=build/927-python-deps make -j1 fuzz`. All four fonts and the full
 manifest regenerate byte-identically at pinned versions.
+
+## Final earlier CLI controls and isolated costs
+
+All **24** earlier CLI checks pass after rebuilding **19** configured hosts:
+661 12/12;669 3/3;684 11/11;686 14/14;693 14/14;707 14/14;
+718 15/15;721 20/20;734 26/26;742 26/26;753 83/83;768 194/194;
+777 153/153;788 672/672;796 732/732;807 255/255;821 122/122;
+825 292/292;833 303/303;854 134/134;863 96/96;871 162/162;
+890 360/360;912 213/213. Run each numbered `tests/font/*-build-cli-fixture.py`
+where present, then its `*-check-*-render.py` (669 uses
+`669-check-failed-font-loading.py`). These are final production results,
+not the superseded draft's earlier controls.
+
+Two exclusive cost runs on documentation head `138718aba`, production
+`3f81a426d`, fixtures `ed98d84f1`, compared with guarded same-main
+`014eabf7b` configured CLI. **31 repetitions each**, one warmup, rotating
+main/copied-main/current native child order; **200 lines** per workload.
+Median wall milliseconds; each cell is **main /main-copy /current**:
+
+| Workload | Run1 ms | Run2 ms |
+| --- | --- | --- |
+| system | 51.864 / 49.080 / 51.837 | 46.423 / 46.382 / 47.702 |
+| ordinary | 50.012 / 50.054 / 48.100 | 49.681 / 50.121 / 50.195 |
+| greek-control | 44.625 / 43.974 / 45.257 | 45.364 / 45.908 / 45.187 |
+| latin-danda | 48.231 / 45.250 / 44.891 | 46.931 / 45.478 / 46.895 |
+| deva-danda | 46.580 / 45.292 / 46.494 | 47.255 / 46.435 / 46.086 |
+| greek-danda | 45.934 / 45.461 / 44.999 | 45.605 / 45.282 / 45.643 |
+| mixed-danda | 46.384 / 46.512 / 46.276 | 47.700 / 45.769 / 45.448 |
+| inherited | 43.899 / 43.926 / 44.853 | 44.883 / 45.086 / 45.109 |
+| deva-inherited | 44.200 / 44.796 / 46.961 | 44.365 / 44.686 / 44.446 |
+| extension | 45.721 / 44.996 / 46.179 | 46.011 / 45.477 / 46.282 |
+| named-mark | 45.364 / 45.606 / 44.614 | 46.023 / 44.641 / 44.439 |
+| installed | 44.570 / 45.474 / 43.646 | 45.383 / 44.535 / 44.258 |
+
+All **ten invariant** rows retain exact RGBA equality, including mixed
+Indic/Latin danda. Only the two intended Latin/Greek danda rows differ;
+those do different work and are **not speedups**. Slower invariant controls
+are not hidden: Devanagari Inherited **+2.761ms /6.2%** in run1,
+**+0.081ms /0.2%** in run2; Latin Inherited **+0.954ms /2.2%** and
+**+0.226ms /0.5%**; extension **+0.458ms /1.0%** and **+0.271ms /0.6%**.
+System control is **+1.279ms /2.8%** in run2 (essentially equal in run1).
+These are whole-process startup/render/PNG, not isolated shaping. There is
+**no speedup, no zero-overhead claim, no lowered performance floor**.
+
+Median peak-RSS ranges (main /copy /current):
+- Run1: **26444–27116 / 26372–27180 / 26024–26784KiB**.
+- Run2: **26440–27184 / 26468–27116 / 25996–26836KiB**.
+
+These are not an attributable memory saving; no production allocation added.
+Normal binary file bytes **17482912 →17482888**, configured CLI
+**17504472 →17504472**, build/layout size noise, not an optimization claim.
+
+The final fresh browser trial again reports **209 questions, ten mended,
+zero LOST**, eight existing wrong answers retained. Both separate red CLI
+diagnostics were also rerun on **main and current**: normalization **0/10**,
+word context **0/2**, both exit1 before/after. The browser/main baseline copy
+is byte-identical to the guarded same-main normal executable.
+
+All four fonts and the manifest regenerate byte-identically; final docs/
+suite shape, numbers, Python compilation and whitespace pass. Bounded task
+complete, with the two named open tasks, no browser-loss tradeoff and no
+performance optimization claim. CI and watch-aware landing follow.

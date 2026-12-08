@@ -851,6 +851,22 @@ was when the last watch ended.
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
+| **A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height** ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
+| | | | |
+| **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
+| | | | |
+| **`Selection.extend(node)` with no offset throws, a doctype is taken, and a node of no document is taken** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
+| | | | |
+| **Setting a canvas's `width` does not reset the context's transform** ([task](docs/tasks/935-setting-a-canvas-width-does-not-reset-the-transform.md)) | | | |
+| | | | |
+| **An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty** ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
+| | | | |
+| **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
+| | | | |
+| **`composedPath()` shows the inside of a closed shadow tree, a handler from an attribute is named `anonymous`, and `isTrusted` is no own property** ([task](docs/tasks/935-composedpath-shows-the-inside-of-a-closed-shadow-tree.md)) | | | |
+| | | | |
+| **What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address** ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
+| | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
 | **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |

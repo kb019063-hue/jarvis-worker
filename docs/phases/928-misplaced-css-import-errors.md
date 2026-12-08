@@ -41,3 +41,7 @@ also not claimed as handled. This is not a full CSS Syntax parser.
 * An outside-corpus `tools/conformance/compare_with_jsdom.py` page covering
   quoted and URL imports, invalid syntax, index precedence and unchanged rule
   count had 5/7 matching lines before and 7/7 after.
+* After merging main, `tools/watch/try.sh` compared a separate 40-line page in
+  Chromium, on main and on this branch: 10 differences on main, two with the
+  fix, eight healed, **zero lost**. The remaining two are the unsupported
+  valid import at a legal position and its list length.

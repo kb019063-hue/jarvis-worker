@@ -95,7 +95,7 @@ const std::unordered_set<std::string>& known_properties() {
         "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
         "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
         "text-shadow", "text-size-adjust", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
-        "transform-box", "transform-origin", "transform-style", "transition", "transition-delay",
+        "transform-box", "transform-origin", "transform-style", "transition", "transition-behavior", "transition-delay",
         "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
         "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
         "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
@@ -1509,6 +1509,18 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         out = value;
         return true;
     }
+    if (property == "transition-behavior") {
+        const auto parts = split_top_level_commas(value);
+        if (parts.empty()) return false;
+        std::vector<std::string> normalized;
+        for (const auto& part : parts) {
+            const std::string keyword = ascii_lower(trim(part));
+            if (keyword != "normal" && keyword != "allow-discrete") return false;
+            normalized.push_back(keyword);
+        }
+        out = join_strings(normalized, ", ");
+        return true;
+    }
     if (property == "contain") return normalize_contain(value, out);
     if (property == "filter") return normalize_filter(value, out);
     if (property == "mask") return normalize_mask(value, out);
@@ -1849,7 +1861,7 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"}},
         {"outline", {"outline-width", "outline-style", "outline-color"}},
         {"transition",
-         {"transition-property", "transition-duration", "transition-timing-function", "transition-delay"}},
+         {"transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"}},
         {"background",
          {"background-image", "background-position", "background-size", "background-repeat",
           "background-attachment", "background-origin", "background-clip", "background-color"}},
@@ -1884,6 +1896,47 @@ std::string canonical_decoration_lines(const std::string& lines) {
         result += word;
     }
     return result.empty() ? "none" : result;
+}
+
+// Validate the timing-function forms this shorthand already accepts. Without
+// this check a malformed function would spuriously set the new behavior
+// longhand even though a browser rejects the entire shorthand.
+bool transition_function_valid(const std::string& value) {
+    const bool cubic = value.rfind("cubic-bezier(", 0) == 0;
+    const bool steps = value.rfind("steps(", 0) == 0;
+    if (!cubic && !steps) return false;
+    if (value.empty() || value.back() != ')') return false;
+    const std::size_t open = value.find('(');
+    const auto args = split_top_level_commas(value.substr(open + 1, value.size() - open - 2));
+    if (cubic) {
+        if (args.size() != 4) return false;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            const std::string arg = trim(args[i]);
+            // Complex CSS math is handled by the existing parser path; this
+            // narrow check does not claim to evaluate it.
+            if (arg.rfind("calc(", 0) == 0 || arg.rfind("var(", 0) == 0) continue;
+            std::size_t pos = 0;
+            double n = 0;
+            if (!parse_css_number(arg, pos, n) || pos != arg.size() || !std::isfinite(n)) return false;
+            if ((i == 0 || i == 2) && (n < 0 || n > 1)) return false;
+        }
+        return true;
+    }
+    if (args.empty() || args.size() > 2) return false;
+    const std::string count = trim(args[0]);
+    if (count.rfind("calc(", 0) == 0 || count.rfind("var(", 0) == 0) return true;
+    std::size_t pos = 0;
+    if (pos < count.size() && count[pos] == '+') ++pos;
+    const std::size_t start = pos;
+    while (pos < count.size() && count[pos] >= '0' && count[pos] <= '9') ++pos;
+    if (pos == start || pos != count.size()) return false;
+    std::size_t npos = 0;
+    double n = 0;
+    if (!parse_css_number(count, npos, n) || npos != count.size() || n < 1 || !std::isfinite(n)) return false;
+    if (args.size() == 1) return true;
+    const std::string position = ascii_lower(trim(args[1]));
+    if (!one_of(position, {"start", "end", "jump-start", "jump-end", "jump-none", "jump-both"})) return false;
+    return position != "jump-none" || n >= 2;
 }
 
 bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& text,
@@ -2166,21 +2219,41 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
 
     if (name == "transition") {
         if (has_unquoted_comma(value)) return false;
-        std::string prop = "all", dur = "0s", tim = "ease", del = "0s";
-        bool seen_dur = false, seen_del = false, seen_tim = false, seen_prop = false;
+        std::string prop = "all", dur = "0s", tim = "ease", del = "0s", behavior = "normal";
+        bool seen_dur = false, seen_del = false, seen_tim = false, seen_prop = false, seen_behavior = false;
         for (const auto& part : parts) {
             const std::string pl = ascii_lower(part);
+            // A CSS-wide keyword can only be the entire shorthand, handled
+            // above; it is not a transition property beside other tokens.
+            if (is_global_keyword(pl)) return false;
             std::string tnorm;
-            if (normalize_css_time(pl, !seen_dur, tnorm)) {
-                if (!seen_dur) { dur = tnorm; seen_dur = true; }
+            if (normalize_css_time(pl, false, tnorm)) {
+                // The first nonnegative time is duration; a negative time can
+                // only be delay. The duration and delay may appear in either
+                // order when one of them is negative.
+                if (!seen_dur && tnorm[0] != '-') { dur = tnorm; seen_dur = true; }
                 else if (!seen_del) { del = tnorm; seen_del = true; }
                 else return false;
             } else if (!seen_tim && (pl == "ease" || pl == "linear" || pl == "ease-in" || pl == "ease-out" ||
                                      pl == "ease-in-out" || pl == "step-start" || pl == "step-end" ||
                                      pl.rfind("cubic-bezier(", 0) == 0 || pl.rfind("steps(", 0) == 0)) {
+                if ((pl.rfind("cubic-bezier(", 0) == 0 || pl.rfind("steps(", 0) == 0) &&
+                    !transition_function_valid(pl)) return false;
                 tim = canonicalize_css_value("transition-timing-function", part);
                 seen_tim = true;
+            } else if (!seen_behavior && (pl == "normal" || pl == "allow-discrete")) {
+                behavior = pl;
+                seen_behavior = true;
             } else if (!seen_prop) {
+                // Transition property names are identifiers, not dimensions,
+                // numbers, strings, or arbitrary functions. Keep non-ASCII
+                // and escaped names; those are identifiers too.
+                if (pl.empty() || (pl[0] >= '0' && pl[0] <= '9') || pl[0] == '.' ||
+                    (pl[0] == '-' && (pl.size() == 1 || (pl[1] >= '0' && pl[1] <= '9') || pl[1] == '.'))) return false;
+                for (unsigned char c : pl) {
+                    if (!(c >= 0x80 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                          c == '-' || c == '_' || c == '\\')) return false;
+                }
                 prop = pl;
                 seen_prop = true;
             } else {
@@ -2191,6 +2264,7 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         out.emplace_back("transition-duration", dur);
         out.emplace_back("transition-timing-function", tim);
         out.emplace_back("transition-delay", del);
+        out.emplace_back("transition-behavior", behavior);
         return true;
     }
 
@@ -2443,13 +2517,17 @@ public:
             return result.empty() ? "none" : result;
         }
         if (name == "transition") {
-            if (values[0] == "none" && values[1] == "0s" && values[2] == "ease" && values[3] == "0s") return "none";
-            if (values[0] == "all" && values[1] == "0s" && values[2] == "ease" && values[3] == "0s") return "all";
+            // Multi-layer shorthand assembly remains unsupported. Do not
+            // pretend a list is a single transition when a longhand changed.
+            for (const auto& value : values) if (has_unquoted_comma(value)) return std::string();
+            if (values[0] == "none" && values[1] == "0s" && values[2] == "ease" && values[3] == "0s" && values[4] == "normal") return "none";
+            if (values[0] == "all" && values[1] == "0s" && values[2] == "ease" && values[3] == "0s" && values[4] == "normal") return "all";
             std::vector<std::string> parts;
             if (values[0] != "all") parts.push_back(values[0]);
-            if (values[1] != "0s" || values[3] != "0s") parts.push_back(values[1]);
+            if (values[1] != "0s") parts.push_back(values[1]);
             if (values[2] != "ease") parts.push_back(values[2]);
             if (values[3] != "0s") parts.push_back(values[3]);
+            if (values[4] != "normal") parts.push_back(values[4]);
             std::string out;
             for (const auto& p : parts) {
                 if (!out.empty()) out += ' ';
@@ -4213,7 +4291,7 @@ const char* initial_value(const std::string& property) {
         {"text-rendering", "auto"}, {"text-shadow", "none"}, {"text-transform", "none"},
         {"text-underline-offset", "auto"}, {"text-underline-position", "auto"}, {"top", "auto"},
         {"touch-action", "auto"}, {"transform", "none"}, {"transform-style", "flat"}, {"transition-delay", "0s"},
-        {"transition-duration", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
+        {"transition-duration", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"}, {"transition-behavior", "normal"},
         {"unicode-bidi", "normal"}, {"user-select", "auto"}, {"vertical-align", "baseline"},
         {"visibility", "visible"}, {"white-space", "normal"}, {"widows", "2"}, {"width", "auto"},
         {"will-change", "auto"}, {"word-break", "normal"}, {"word-spacing", "0px"},

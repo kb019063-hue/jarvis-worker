@@ -180,10 +180,14 @@ struct MediaQuery {
     bool max_height_exclusive{false};
     bool negated{false};
     bool always_false{false};
+    /// A malformed query is `not all`: unlike a valid false media type, it
+    /// cannot be made to match by a leading `not`.
+    bool syntax_invalid{false};
     int orientation{0}; // 0 = any, 1 = portrait, 2 = landscape
     std::vector<MediaQuery> alternatives;
 
     bool matches_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
+        if (syntax_invalid) return false;
         bool ok = true;
         if (always_false) ok = false;
         if (ok && !media_type.empty() && media_type != "all" && media_type != type) ok = false;

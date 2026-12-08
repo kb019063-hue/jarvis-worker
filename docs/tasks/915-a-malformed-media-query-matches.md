@@ -24,8 +24,9 @@ The serialisation of a query that does parse is not canonical either:
 as written where `(min-width: 100px)`, `(aspect-ratio: 4/3)` as written
 where `(aspect-ratio: 4 / 3)`.
 
-**Still open:** every line of the table but the one for comparison, the two
-sheets, and the serialisation.
+**Phase 924** ([phase](../phases/924-malformed-media-query-is-not-all.md), [finding](../findings/924-malformed-media-query-grammar-was-ignored.md)) makes malformed single-query syntax fail before negation: a dangling `and`, repeated modifier, extra media type, or misplaced `or` no longer matches. `matchMedia`, sheet media, and `@media` all share the parser. It leaves valid unknown media types negatable and preserves valid `only` types, feature conjunctions, and comma alternatives.
+
+**Still open:** empty comma-list alternatives (`screen, , print`), canonical serialization of malformed queries to `not all`, and the rest of the measured table and serialization gaps.
 
 How it was seen:
 

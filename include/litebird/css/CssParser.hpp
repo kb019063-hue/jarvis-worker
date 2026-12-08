@@ -23,6 +23,8 @@ ContainerPrelude parse_container_prelude(std::string_view prelude);
 class CssParser {
 public:
     static StyleSheet parse(std::string_view css);
+    /// Parse a media query list using the same grammar as stylesheet rules.
+    static MediaQuery parse_media_query_list(std::string_view str);
 
 private:
     explicit CssParser(std::string_view css);
@@ -53,8 +55,8 @@ private:
     bool m_backdrop_invalid{false};
     Declaration parse_declaration();
     Rule parse_rule();
-    MediaQuery parse_media_query(std::string_view str);
-    MediaQuery parse_single_media_query(std::string_view str);
+    static MediaQuery parse_media_query(std::string_view str);
+    static MediaQuery parse_single_media_query(std::string_view str);
     KeyframesRule parse_keyframes();
     FontFaceRule parse_font_face();
 

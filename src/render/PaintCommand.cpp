@@ -1136,7 +1136,12 @@ void paint_stacking_contexts(const std::shared_ptr<LayoutBox>& box, DisplayList&
     std::vector<std::pair<int, const LayoutBox*>> order;
     std::function<void(const std::shared_ptr<LayoutBox>&)> collect =
         [&](const std::shared_ptr<LayoutBox>& parent) {
-            if (!parent->line_boxes.empty()) return;
+            // A box with line boxes painted its inline children into those
+            // lines, so its in-flow subtree is not walked again -- but an
+            // out-of-flow child is in no line of that IFC: it still takes
+            // its step here (finding 940), and the top layer's `take` still
+            // finds a modal dialog that is a direct child of the box.
+            const bool has_lines = !parent->line_boxes.empty();
             for (const auto& child : parent->children) {
                 if (top.take(child)) continue;   // the modal dialog: painted last
                 if (paint_role(*child) == PaintRole::OutOfFlow) {
@@ -1145,7 +1150,7 @@ void paint_stacking_contexts(const std::shared_ptr<LayoutBox>& box, DisplayList&
                         pending.push_back(child);
                         order.emplace_back(z, child.get());
                     }
-                } else if (paint_role(*child) == PaintRole::Block) {
+                } else if (!has_lines && paint_role(*child) == PaintRole::Block) {
                     collect(child);
                 }
             }
@@ -1202,8 +1207,16 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     }
     emit_contents(box, list, top);
     // A box that established an inline formatting context painted all of its
-    // children into its lines; there is nothing left to walk.
-    if (box->line_boxes.empty()) paint_phases(box, list, top);
+    // in-flow children into its lines; there is nothing left to walk of them.
+    // Its out-of-flow children are in no line and still take their steps
+    // (finding 940): without them a modal dialog that is a direct child of a
+    // box with lines was never `take`n for the top layer and never painted.
+    if (box->line_boxes.empty()) {
+        paint_phases(box, list, top);
+    } else {
+        paint_stacking_contexts(box, list, /*negative=*/true, top);   // step 2
+        paint_stacking_contexts(box, list, /*negative=*/false, top);  // steps 8 and 9
+    }
 
     if (clips) list.add(PopClipCommand{});
     if (has_t) list.add(PopTransformCommand{});

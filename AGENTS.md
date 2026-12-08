@@ -677,7 +677,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| **An out-of-flow `display: inline` element is not blockified and loses its box around blocks** ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
+| ~~**An out-of-flow `display: inline` element is not blockified and loses its box around blocks**~~ **Done in Phase 940** ([phase](docs/phases/940-out-of-flow-inline-boxes-are-blockified.md), [finding](docs/findings/940-the-cascade-never-blockified-an-out-of-flow-box.md)) ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
 | | | | |
 | ~~**`text-indent` moves no line**~~ **Done in Phase 900** ([phase](docs/phases/900-text-indent-moves-the-first-line.md), [finding](docs/findings/900-text-indent-was-read-and-never-laid.md)) ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
 | | | | |

@@ -868,3 +868,32 @@ fixture scalars. Source revision:
 `unicodetools/data/ucd/17.0.0/extracted/DerivedBidiClass.txt`. Original header
 and Unicode License V3 are retained (`912-Unicode-LICENSE.txt`). Thus the
 AL default is checked from upstream data, not assumed from engine behavior.
+
+
+## Phase 927: local danda context without losing Indic boundaries
+
+`tests/font/927-make-devanagari-script-fixtures.py` pins fontTools4.61.1
+(Unicode17) and uharfbuzz0.52.0/HarfBuzz12.1.0. Independent Node Unicode17
+inventory agrees over every scalar:164 Script=Devanagari; both danda are
+Common with Devanagari ScriptExtensions membership. Four deterministic
+Ahem-derived fonts specify211 explicit font/script contracts. A nominal
+font without nukta coverage isolates ten precomposed scalar plan witnesses
+from the separate known normalization gap. Rich-font
+`927-check-devanagari-script-render.py --diagnostic-normalization` remains
+0/10, exit1; `--diagnostic-context` remains0/2 for Latin word-spaced danda.
+Neither red diagnostic is converted into a passing floor.
+
+Run `927-build-cli-fixture.py` after `make all`, then the checker. The native
+`tests/suites/927-devanagari-script-itemization.cpp` additionally guards
+owners, UTF8 clusters, bounded matching, source/style/range/member order and
+actual layout. The final Common resolver preserves Dev2 at either Indic
+boundary and retains its legacy no-boundary plan for isolated word shaping;
+this is bounded compatibility, not general ScriptExtensions/browser parity.
+
+`927-build-browser-trial.py` plus `tools/watch/try.sh` independently compares
+209 real browser/main/PR geometry questions: ten mended, zero LOST; eight
+existing mismatches remain. The initial Common-only draft lost four mixed
+cases and was rejected before landing. See
+[Phase 927](../../docs/phases/927-devanagari-script-itemization.md),
+[the normalization task](../../docs/tasks/927-devanagari-nukta-normalization.md)
+and [the word/digit-context task](../../docs/tasks/927-danda-loses-paragraph-context.md).

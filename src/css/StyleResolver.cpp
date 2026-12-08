@@ -4603,10 +4603,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (valid && !layers.empty()) style.background_attachment_layers = std::move(layers);
         }
     } else if (prop == "background-origin") {
-        // The same list grammar as background-clip, and the same refusal of `inherit`.
+        // The same list grammar as background-clip. `inherit` takes the parent's
+        // list, one entry per layer (CSS Cascade 4 §7.3), as text-decoration does.
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_origin_layers = {BackgroundOrigin::PaddingBox};
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            if (m_inherit_parent) style.background_origin_layers = m_inherit_parent->background_origin_layers;
+        } else {
             std::vector<BackgroundOrigin> layers;
             bool valid = true;
             for (const auto& item : split_top_level_commas(val_lower)) {
@@ -4618,12 +4621,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (valid && !layers.empty()) style.background_origin_layers = std::move(layers);
         }
     } else if (prop == "background-clip") {
-        // Not inherited, so `inherit` is refused like the other background longhands.
         // A list is one entry per layer; any entry it cannot read drops the whole
-        // declaration, as an invalid value does.
+        // declaration, as an invalid value does. `inherit` takes the parent's list.
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_clip_layers = {BackgroundClip::BorderBox};
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            if (m_inherit_parent) style.background_clip_layers = m_inherit_parent->background_clip_layers;
+        } else {
             std::vector<BackgroundClip> layers;
             bool valid = true;
             for (const auto& item : split_top_level_commas(val_lower)) {

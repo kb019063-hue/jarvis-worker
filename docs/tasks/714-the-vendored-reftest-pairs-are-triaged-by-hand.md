@@ -27,7 +27,7 @@ the rest are rounded corners, images, `text` and blend modes),
 `background-origin` beside it (7; one is fixed in
 [Phase 759](../phases/759-background-origin-positions-the-image.md), [finding](../findings/759-background-origin-was-parsed-and-never-read.md)
 and the rest wait on [the static position of an absolutely positioned box](759-absolutely-positioned-boxes-ignore-their-static-position.md)
-and on `background-origin: inherit`), and PNG `iCCP` profiles
+and `background-origin: inherit` and `background-clip: inherit` are fixed in [Phase 942](../phases/942-background-clip-and-origin-take-inherit.md), [finding 942](../findings/942-the-parser-refused-inherit-on-two-background-longhands.md)), and PNG `iCCP` profiles
 ignored (4).
 
 **Still open:**

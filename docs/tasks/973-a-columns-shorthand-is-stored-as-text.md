@@ -14,7 +14,7 @@ keeps the shorthand's text as given and expands nothing:
 | `columns: 2 3` | dropped — two counts is not a `columns` | kept, `2 3` |
 | `x { columns: 2 100px }` inserted as a rule | `x { columns: 100px 2; }` | `x { columns: 2 100px; }` |
 
-Measured by Phase 973 at **467 graded answers**: `make diff-values`,
+Measured by Phase 973 at **479 graded answers**: `make diff-values`,
 `tests/computed/values-ledger.txt`, questions `columns-two-then-width`,
 `columns-width-then-two`, `columns-count-only`, `columns-auto-width`,
 `columns-two-counts`, `columns-in-a-rule`.
@@ -30,4 +30,4 @@ its two components (an integer to `column-count`, a length or `auto` to
 `column-width`), refuse a value with two counts, serialize as
 `column-width column-count` with an absent component omitted, and wire the shorthand
 to set and read the two longhands. The corpus is the test: `make diff-values` must
-report 467 fewer disagreements and the ledger must fall by the same number.
+report 479 fewer disagreements and the ledger must fall by the same number.

@@ -13,7 +13,7 @@ unchanged through every door; this engine deletes the declaration:
 | `getComputedStyle(el).getPropertyValue('border-radius')` | `50% / 25%` | `0px` |
 | `border-top-left-radius: 50% 25%` (the longhand alone) | `50% 25%` | `''` |
 
-Measured by Phase 973 at **408 graded answers**: `make diff-values`,
+Measured by Phase 973 at **402 graded answers**: `make diff-values`,
 `tests/computed/values-ledger.txt`, questions `radius-slash`, `radius-slash-four`,
 `radius-longhand-two`, `radius-slash-csstext`, `radius-slash-attribute`,
 `radius-slash-rule`, `radius-slash-computed`.
@@ -33,5 +33,5 @@ told `0px`, which is a *different* answer from "I do not support this".
 **The fix** is to keep the two radius lists in the declaration, serialize them as
 `h1 h2 h3 h4 / v1 v2 v3 v4` with the repeated forms collapsed (one value for all
 four, two for the corners in pairs), and set the four `border-*-radius` longhands to
-their two-value forms. Until it lands, the ledger keeps the 408 and the finding
+their two-value forms. Until it lands, the ledger keeps the 402 and the finding
 records that this is the deferral `ARCHITECTURE.md` already names.

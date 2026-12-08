@@ -1,13 +1,13 @@
 # Finding 973 — what a value gives back
 
-Status: **open — three causes, 1,075 answers, and the ledger may only fall.** The
+Status: **open — three causes, 1,081 answers, and the ledger may only fall.** The
 lane is Phase 973's (`docs/phases/973-one-declaration-every-door.md`): 200 pages,
-**4,426 answers graded, 0 excluded, 1,075 disagreements, 0 unanswered, 0 refusals**.
+**4,626 answers graded, 0 excluded, 1,081 disagreements, 0 unanswered, 0 refusals**.
 
 jsdom 31.0.0 and Chromium 158.0.0 agree on every graded answer. This engine agrees
-with neither on 1,075 of them, and all of the disagreements fall in three causes.
+with neither on 1,081 of them, and all of the disagreements fall in three causes.
 
-## Cause 1 — a `columns` shorthand is kept as text, and its longhands stay empty (467)
+## Cause 1 — a `columns` shorthand is kept as text, and its longhands stay empty (479)
 
 `columns` is `column-width || column-count` in the grammar. Both references
 **reorder** it to `width count` and set the two longhands from it:
@@ -29,7 +29,7 @@ as `2 100px` where both references produce `x { columns: 100px 2; }`.
 Row: **a `columns` shorthand is stored as text, and its longhands stay empty**
 (`docs/tasks/973-a-columns-shorthand-is-stored-as-text.md`).
 
-## Cause 2 — a two-axis `border-radius` is dropped (408)
+## Cause 2 — a two-axis `border-radius` is dropped (402)
 
 `border-radius: 50% / 25%` gives each corner *two* radii — the horizontal ones before
 the slash and the vertical ones after. Both references keep it and hand it back
@@ -47,7 +47,7 @@ unchanged through every door. This engine drops the declaration entirely:
 `ARCHITECTURE.md` lists this under **Known gaps** — "two-axis elliptical
 `border-radius` (`50% / 25%`) remains deferred" — so the lane did not discover it; it
 **measured** it, through five doors and the computed style, and put a number on it:
-408 graded answers, 47 of them from `getComputedStyle` alone. The single-axis forms
+402 graded answers, 45 of them from `getComputedStyle` alone. The single-axis forms
 (`50%`, `10px`) are correct, which is why this hid: the common case works.
 
 Row: **an elliptical `border-radius` is dropped, and a rule loses the declaration**

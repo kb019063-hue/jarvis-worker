@@ -144,6 +144,9 @@ READS: list[tuple[str, str]] = [
                     " return read(e, 'width');"),
     ("length-var", "var e = mk(); e.style.setProperty('width', 'var(--w)');"
                    " return read(e, 'width') + '|' + e.style.cssText;"),
+    ("indexed-access", "var e = mk();"
+                        " e.style.cssText = 'margin-top: 1px; color: blue';"
+                        " return e.style[0] + '|' + e.style[1] + '|' + e.style.length;"),
     ("property-case", "var e = mk(); e.style.setProperty('FONT-SIZE', '12PX');"
                       " return read(e, 'font-size') + '|' + e.style.cssText;"),
     # -- the doors themselves
@@ -198,6 +201,9 @@ ERRORS: list[tuple[str, str]] = [
                                  " e.style.setProperty('margin', '1px 2px', 'important');"
                                  " return read(e, 'margin') + ' '"
                                  "+ e.style.getPropertyPriority('margin');"),
+    ("item-past-the-end", "var e = mk(); e.style.cssText = 'color: red';"
+                           " return '[' + String(e.style.item(5)) + ']'"
+                           " + ' ' + String(e.style[5]) + ' ' + e.style.length;"),
     ("empty-value", "var e = mk(); e.style.setProperty('color', 'red');"
                     " e.style.setProperty('color', '');"
                     " return '[' + e.style.getPropertyValue('color') + ']';"),

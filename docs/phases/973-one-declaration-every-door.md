@@ -36,14 +36,14 @@ A value is interesting where it is not one token but a **structure**:
 
 ## The result
 
-[Finding 973](../findings/973-what-a-value-gives-back.md) records it: **4,426
-answers graded, 0 excluded, 1,075 disagreements**, in three causes — the first two
+[Finding 973](../findings/973-what-a-value-gives-back.md) records it: **4,626
+answers graded, 0 excluded, 1,081 disagreements**, in three causes — the first two
 of which are the rows this lane opens.
 
 | cause | answers | refs | engine |
 | :--- | ---: | :--- | :--- |
-| a `columns` shorthand is kept as text and its longhands stay empty | 467 | `2 100px` reads `100px 2`, `column-count` `2`, `column-width` `100px` | `2 100px` reads `2 100px`, both longhands `''`; `columns: 2 3` is kept where the references drop it |
-| a two-axis `border-radius` is dropped | 408 | `50% / 25%` reads back as itself, through every door | `''` — and in a rule the declaration is deleted |
+| a `columns` shorthand is kept as text and its longhands stay empty | 479 | `2 100px` reads `100px 2`, `column-count` `2`, `column-width` `100px` | `2 100px` reads `2 100px`, both longhands `''`; `columns: 2 3` is kept where the references drop it |
+| a two-axis `border-radius` is dropped | 402 | `50% / 25%` reads back as itself, through every door | `''` — and in a rule the declaration is deleted |
 | an unclosed `calc(1px` is dropped | 200 | kept as `calc(1px)` | `''` |
 
 The third is the one to read twice. **The specification is on the engine's side** —
@@ -82,4 +82,4 @@ causes above.
 `make diff-values`, `make diff-values-write`, `make diff-values-mutation`,
 `make values-selftest`. CI's job — *CSS and DOM object models, against two
 implementations* — runs all thirteen lanes: 2,600 pages, about four minutes. The
-ledger `tests/computed/values-ledger.txt` holds 1,075 lines and may only fall.
+ledger `tests/computed/values-ledger.txt` holds 1,081 lines and may only fall.

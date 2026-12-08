@@ -233,6 +233,64 @@ def vendor(set_name: str, extra: list[str], ref: str, dest: str, limit: int) -> 
     return {"set": set_name, "out": out_root, "files": len(files), "tests": tests, "manifest": manifest}
 
 
+# A target upstream itself does not have. `fetch_bytes` answers None for a 404
+# and vendoring goes on ("a dangling reference is a fact about the corpus, not a
+# reason to stop vendoring"), so the page that names it paints a fallback in
+# the reference engine too — it is one of the pairs the ledger is allowed to
+# keep. Listed here so the check can say "these and no others".
+UPSTREAM_ABSENT = {
+    "css-backgrounds/resources/blue.png",
+}
+
+
+def check_references(dest: str) -> list[str]:
+    """Every file a vendored page names, that the tree does not have.
+
+    The closure walk is what this phase fixed, so the check that it worked is
+    the closure itself: read every page in the tree the way `references()` does
+    and say which targets are absent. A page whose support image is missing
+    paints its fallback colour, and every pair it is in then disagrees for a
+    reason that is not the engine's -- 27 ledger lines said so before Phase 952.
+    """
+    missing: list[str] = []
+    for set_name in SETS:
+        root = os.path.join(dest, set_name.split("/")[-1])
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for filename in filenames:
+                if not filename.endswith(MARKUP):
+                    continue
+                full = os.path.join(dirpath, filename)
+                try:
+                    with open(full, "r", encoding="utf-8", errors="replace") as handle:
+                        markup = handle.read()
+                except OSError:
+                    continue
+                for target in references(markup):
+                    clean = target.strip()
+                    if not clean or clean.startswith(("data:", "http", "//", "#", "/")):
+                        continue
+                    if "${" in clean or clean.split("?")[0].split("#")[0] == "location.href":
+                        continue
+                    if ":" in clean.split("/")[0]:
+                        continue
+                    resolved = os.path.normpath(
+                        os.path.join(os.path.dirname(full), clean.split("?")[0].split("#")[0]))
+                    # A target that climbs out of the set is upstream's own
+                    # arrangement (`../reference/x.html` from a test: the
+                    # `reference/` directory sits beside the tests, and the
+                    # `..` is noise). `relative()` refuses it, so vendoring
+                    # never held it and this check must not ask for it.
+                    if not os.path.abspath(resolved).startswith(os.path.abspath(root)):
+                        continue
+                    if not os.path.exists(resolved):
+                        rel = os.path.relpath(resolved, dest)
+                        if rel not in UPSTREAM_ABSENT:
+                            missing.append(rel)
+    return sorted(set(missing))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dest", default="tests/wpt-reftests")
@@ -250,7 +308,16 @@ def main() -> int:
         print(f"  {len(checked)} files match the blob ids the manifest lists")
         for problem in problems[:10]:
             print(f"  {problem}")
-        return 1 if problems else 0
+        # The closure itself: a page whose support image was never vendored
+        # paints its fallback colour, so a pair it is in disagrees for a reason
+        # that is not the engine's. Phase 952 found 27 ledger lines in exactly
+        # that state, because the walk matched no `url()` and stopped after two
+        # hops; this is the check that says it cannot happen again.
+        absent = check_references(args.dest)
+        print(f"  {len(absent)} file(s) a vendored page names are absent")
+        for name in absent[:10]:
+            print(f"  missing: {name}")
+        return 1 if (problems or absent) else 0
 
     sha = gh(f"repos/{WPT_REPO}/commits/{args.ref}")["sha"]
     print(f"{WPT_REPO} at {sha}")

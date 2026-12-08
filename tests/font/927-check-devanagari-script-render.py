@@ -16,23 +16,25 @@ sys.path.insert(0,str(ROOT/'tools/conformance'))
 from render_check import read_png
 
 
-def cases():
-    return json.loads((ROOT/'tests/font/927-devanagari-script-oracle.json').read_text())['cases']
+def cases(diagnostic=False):
+    return json.loads((ROOT/'tests/font/927-devanagari-script-oracle.json').read_text())['normalization_diagnostic' if diagnostic else 'cases']
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary',default='build/927-cli')
+    parser.add_argument('--diagnostic-normalization',action='store_true',help='run the separate known dev2 normalization gap; expected to fail, not a passing floor')
     args=parser.parse_args()
+    selected=cases(args.diagnostic_normalization)
     directory=ROOT/'build/927-render';directory.mkdir(parents=True,exist_ok=True)
     definitions=''
-    for label in ['base','whole','features']:
+    for label in ['base','whole','features','nominal']:
         encoded=base64.b64encode((ROOT/f'tests/font/927-{label}.ttf').read_bytes()).decode()
         definitions+='@font-face{font-family:'+label+';src:url(data:font/ttf;base64,'+encoded+')}'
     encoded=base64.b64encode((ROOT/'tests/font/927-base.ttf').read_bytes()).decode()
     definitions+='@font-face{font-family:trap;src:url(data:font/ttf;base64,'+encoded+');unicode-range:U+E000}'
     passed=0
-    for case in cases():
+    for case in selected:
         name,text,expected=case["name"],case["text"],case["ink_extent"]
         families=case['families']
         extra=''
@@ -48,8 +50,8 @@ def main():
         ok=ink==expected and len(black)==case["black_area"]
         passed+=ok
         print(f'{name}: ink={ink}/{expected}, black-area={len(black)}/{case["black_area"]}: {"PASS" if ok else "FAIL"}',flush=True)
-    print(f'Devanagari script CLI fixture: {passed}/{len(cases())}',flush=True)
-    return passed!=len(cases())
+    print(f'Devanagari script CLI fixture: {passed}/{len(selected)}',flush=True)
+    return passed!=len(selected)
 
 
 if __name__=='__main__':

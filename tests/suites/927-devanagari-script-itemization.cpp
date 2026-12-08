@@ -4,7 +4,7 @@ TEST(devanagari_uses_script_not_block_membership) {
     auto require=[&](bool ok){++checks;if(!ok)std::cerr<<"Devanagari check "<<checks<<" failed\n";assert(ok);};
     auto equal=[&](float a,float b){require(std::fabs(a-b)<0.01f);};
     auto read=[](const std::string& path){std::ifstream f(path,std::ios::binary|std::ios::ate);assert(f);auto n=f.tellg();assert(n>0);std::vector<uint8_t>b(static_cast<std::size_t>(n));f.seekg(0);f.read(reinterpret_cast<char*>(b.data()),n);assert(f);return b;};
-    auto base=read("tests/font/927-base.ttf"),whole=read("tests/font/927-whole.ttf"),features=read("tests/font/927-features.ttf");
+    auto base=read("tests/font/927-base.ttf"),whole=read("tests/font/927-whole.ttf"),features=read("tests/font/927-features.ttf"),nominal=read("tests/font/927-nominal.ttf");
     auto bytes=read("tests/font/927-devanagari-script-oracle.json");auto oracle=Json::parse(std::string(bytes.begin(),bytes.end()));
     auto utf8=[](uint32_t cp){std::string s;if(cp<0x80)s+=char(cp);else if(cp<0x800){s+=char(0xc0|(cp>>6));s+=char(0x80|(cp&63));}else if(cp<0x10000){s+=char(0xe0|(cp>>12));s+=char(0x80|((cp>>6)&63));s+=char(0x80|(cp&63));}else{s+=char(0xf0|(cp>>18));s+=char(0x80|((cp>>12)&63));s+=char(0x80|((cp>>6)&63));s+=char(0x80|(cp&63));}return s;};
     auto& fr=FontRenderer::instance();
@@ -18,7 +18,7 @@ TEST(devanagari_uses_script_not_block_membership) {
         fr.clear_webfonts();fr.set_fallbacks(paths);int full_loads=0;
         fr.register_webfont("base",{[&]{return base;}});fr.register_webfont("trap",{[&]{return base;}},400,400,false,{{0xe000,0xe000}});
         if(paths.empty())fr.register_webfont("whole",{[&]{++full_loads;return whole;}});
-        fr.register_webfont("features",{[&]{return features;}});
+        fr.register_webfont("features",{[&]{return features;}});fr.register_webfont("nominal",{[&]{return nominal;}});
         const auto text=c.get_property("text").to_string(),families=c.get_property("families").to_string();
         auto g=fr.shape_text(text,20,400,families,false);auto rows=c.get_property("rows");require(g.size()==rows.array_elements().size());
         for(std::size_t i=0;i<g.size();++i){const auto& x=g[i];const auto& r=rows.array_elements()[i];require(x.face!=nullptr);require(x.face_owner.get()==x.face);require(x.glyph!=0);require(x.glyph==r.get_property("glyph").to_number());equal(x.advance,r.get_property("advance").to_number());equal(x.x_offset,r.get_property("x_offset").to_number());equal(x.y_offset,r.get_property("y_offset").to_number());require(x.cluster==r.get_property("cluster").to_number());equal(x.face->glyph_advance('Q',20),r.get_property("font").to_string()=="base"?20:40);}

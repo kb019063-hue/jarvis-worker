@@ -1750,6 +1750,199 @@
         "1F600": 280
       },
       "sentinel": 40.0
+    },
+    "nominal": {
+      "sha256": "93b10e5b5e06cf7e10815b8a4635206c27a6671667ebda0179508d0f8b4a3ffc",
+      "cmap": {
+        "41": 59,
+        "3E2": 59,
+        "42": 59,
+        "410": 59,
+        "3B1": 59,
+        "51": 59,
+        "915": 59,
+        "58": 58,
+        "20": 3,
+        "900": 278,
+        "901": 278,
+        "902": 278,
+        "903": 278,
+        "904": 280,
+        "905": 280,
+        "906": 280,
+        "907": 280,
+        "908": 280,
+        "909": 280,
+        "90A": 280,
+        "90B": 280,
+        "90C": 280,
+        "90D": 280,
+        "90E": 280,
+        "90F": 280,
+        "910": 280,
+        "911": 280,
+        "912": 280,
+        "913": 280,
+        "914": 280,
+        "916": 280,
+        "917": 280,
+        "918": 280,
+        "919": 280,
+        "91A": 280,
+        "91B": 280,
+        "91C": 280,
+        "91D": 280,
+        "91E": 280,
+        "91F": 280,
+        "920": 280,
+        "921": 280,
+        "922": 280,
+        "923": 280,
+        "924": 280,
+        "925": 280,
+        "926": 280,
+        "927": 280,
+        "928": 280,
+        "929": 280,
+        "92A": 280,
+        "92B": 280,
+        "92C": 280,
+        "92D": 280,
+        "92E": 280,
+        "92F": 280,
+        "930": 280,
+        "931": 280,
+        "932": 280,
+        "933": 280,
+        "934": 280,
+        "935": 280,
+        "936": 280,
+        "937": 280,
+        "938": 280,
+        "939": 280,
+        "93A": 278,
+        "93B": 278,
+        "93D": 280,
+        "93E": 278,
+        "93F": 278,
+        "940": 278,
+        "941": 278,
+        "942": 278,
+        "943": 278,
+        "944": 278,
+        "945": 278,
+        "946": 278,
+        "947": 278,
+        "948": 278,
+        "949": 278,
+        "94A": 278,
+        "94B": 278,
+        "94C": 278,
+        "94D": 278,
+        "94E": 278,
+        "94F": 278,
+        "950": 280,
+        "955": 278,
+        "956": 278,
+        "957": 278,
+        "958": 280,
+        "959": 280,
+        "95A": 280,
+        "95B": 280,
+        "95C": 280,
+        "95D": 280,
+        "95E": 280,
+        "95F": 280,
+        "960": 280,
+        "961": 280,
+        "962": 278,
+        "963": 278,
+        "966": 280,
+        "967": 280,
+        "968": 280,
+        "969": 280,
+        "96A": 280,
+        "96B": 280,
+        "96C": 280,
+        "96D": 280,
+        "96E": 280,
+        "96F": 280,
+        "970": 280,
+        "971": 280,
+        "972": 280,
+        "973": 280,
+        "974": 280,
+        "975": 280,
+        "976": 280,
+        "977": 280,
+        "978": 280,
+        "979": 280,
+        "97A": 280,
+        "97B": 280,
+        "97C": 280,
+        "97D": 280,
+        "97E": 280,
+        "97F": 280,
+        "A8E0": 278,
+        "A8E1": 278,
+        "A8E2": 278,
+        "A8E3": 278,
+        "A8E4": 278,
+        "A8E5": 278,
+        "A8E6": 278,
+        "A8E7": 278,
+        "A8E8": 278,
+        "A8E9": 278,
+        "A8EA": 278,
+        "A8EB": 278,
+        "A8EC": 278,
+        "A8ED": 278,
+        "A8EE": 278,
+        "A8EF": 278,
+        "A8F0": 278,
+        "A8F1": 278,
+        "A8F2": 280,
+        "A8F3": 280,
+        "A8F4": 280,
+        "A8F5": 280,
+        "A8F6": 280,
+        "A8F7": 280,
+        "A8F8": 280,
+        "A8F9": 280,
+        "A8FA": 280,
+        "A8FB": 280,
+        "A8FC": 280,
+        "A8FD": 280,
+        "A8FE": 280,
+        "A8FF": 278,
+        "11B00": 280,
+        "11B01": 280,
+        "11B02": 280,
+        "11B03": 280,
+        "11B04": 280,
+        "11B05": 280,
+        "11B06": 280,
+        "11B07": 280,
+        "11B08": 280,
+        "11B09": 280,
+        "E0100": 278,
+        "301": 278,
+        "1D242": 278,
+        "200C": 278,
+        "200D": 278,
+        "34F": 278,
+        "FE0F": 278,
+        "951": 278,
+        "952": 278,
+        "953": 278,
+        "954": 278,
+        "1F3FB": 278,
+        "20DD": 278,
+        "964": 280,
+        "965": 280,
+        "1F600": 280
+      },
+      "sentinel": 40.0
     }
   },
   "cases": [
@@ -3478,18 +3671,18 @@
     {
       "name": "feature-929",
       "text": "ऩX",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "ऩ",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -3497,7 +3690,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -3505,15 +3698,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -3523,7 +3708,7 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-92A",
@@ -3948,18 +4133,18 @@
     {
       "name": "feature-934",
       "text": "ऴX",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "ऴ",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -3967,7 +4152,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -3975,15 +4160,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -3993,7 +4170,7 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-935",
@@ -5300,18 +5477,18 @@
     {
       "name": "feature-958",
       "text": "क़X",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "क़",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -5319,7 +5496,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -5327,15 +5504,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -5345,23 +5514,23 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-959",
       "text": "ख़X",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "ख़",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -5369,7 +5538,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -5377,15 +5546,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -5395,23 +5556,23 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-95A",
       "text": "ग़X",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "ग़",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -5419,7 +5580,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -5427,15 +5588,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -5445,23 +5598,23 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-95B",
       "text": "ज़X",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "ज़",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -5469,7 +5622,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -5477,15 +5630,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -5495,23 +5640,23 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-95C",
       "text": "ड़X",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "ड़",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -5519,7 +5664,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -5527,15 +5672,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -5545,23 +5682,23 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-95D",
       "text": "ढ़X",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "ढ़",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -5569,7 +5706,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -5577,15 +5714,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -5595,23 +5724,23 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-95E",
       "text": "फ़X",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "फ़",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -5619,7 +5748,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -5627,15 +5756,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -5645,23 +5766,23 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-95F",
       "text": "य़X",
-      "families": "features",
+      "families": "nominal",
       "installed": [],
       "direction": "ltr",
       "script_runs": [
         {
-          "font": "features",
+          "font": "nominal",
           "text": "य़",
           "start": 0,
           "script": "Deva"
         },
         {
-          "font": "features",
+          "font": "nominal",
           "text": "X",
           "start": 1,
           "script": "Latn"
@@ -5669,7 +5790,7 @@
       ],
       "rows": [
         {
-          "font": "features",
+          "font": "nominal",
           "glyph": 281,
           "advance": 60.0,
           "x_offset": 0.0,
@@ -5677,15 +5798,7 @@
           "cluster": 0
         },
         {
-          "font": "features",
-          "glyph": 279,
-          "advance": 0.0,
-          "x_offset": -50.0,
-          "y_offset": 20.0,
-          "cluster": 0
-        },
-        {
-          "font": "features",
+          "font": "nominal",
           "glyph": 58,
           "advance": 20.0,
           "x_offset": 0.0,
@@ -5695,7 +5808,7 @@
       ],
       "advance": 80.0,
       "ink_extent": 80,
-      "black_area": 1032
+      "black_area": 1000
     },
     {
       "name": "feature-960",
@@ -10120,6 +10233,508 @@
       "advance": 60.0,
       "ink_extent": 60,
       "black_area": 1200
+    }
+  ],
+  "normalization_diagnostic": [
+    {
+      "name": "normalization-diagnostic-929",
+      "text": "ऩX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "ऩ",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
+    },
+    {
+      "name": "normalization-diagnostic-934",
+      "text": "ऴX",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "ऴ",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
+    },
+    {
+      "name": "normalization-diagnostic-958",
+      "text": "क़X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "क़",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
+    },
+    {
+      "name": "normalization-diagnostic-959",
+      "text": "ख़X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "ख़",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
+    },
+    {
+      "name": "normalization-diagnostic-95A",
+      "text": "ग़X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "ग़",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
+    },
+    {
+      "name": "normalization-diagnostic-95B",
+      "text": "ज़X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "ज़",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
+    },
+    {
+      "name": "normalization-diagnostic-95C",
+      "text": "ड़X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "ड़",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
+    },
+    {
+      "name": "normalization-diagnostic-95D",
+      "text": "ढ़X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "ढ़",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
+    },
+    {
+      "name": "normalization-diagnostic-95E",
+      "text": "फ़X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "फ़",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
+    },
+    {
+      "name": "normalization-diagnostic-95F",
+      "text": "य़X",
+      "families": "features",
+      "installed": [],
+      "direction": "ltr",
+      "script_runs": [
+        {
+          "font": "features",
+          "text": "य़",
+          "start": 0,
+          "script": "Deva"
+        },
+        {
+          "font": "features",
+          "text": "X",
+          "start": 1,
+          "script": "Latn"
+        }
+      ],
+      "rows": [
+        {
+          "font": "features",
+          "glyph": 281,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 279,
+          "advance": 0.0,
+          "x_offset": -50.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "features",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80,
+      "black_area": 1032
     }
   ]
 }

@@ -12,7 +12,13 @@ Devanagari scalars and the six non-Devanagari core values. HarfBuzz contracts
 cover the strong repertoire, both danda in nine contexts, all four inherited
 marks in Latin/Devanagari contexts, and existing named/installed matching.
 
-Verification is pending; production unchanged. See
+Baseline native fails check4116, first Latin U+0964 contract; real CLI
+**179/195**, exactly16 danda failures. The initial rich font also exposes
+ten pre-existing Dev2 nukta-normalization mismatches; their independent
+diagnostic remains red, separately recorded in
+[task927](../tasks/927-devanagari-nukta-normalization.md). A separate nominal
+font without nukta coverage isolates those ten scalar script-plan guards.
+Production unchanged; repair and further verification pending. See
 [Phase 927](../phases/927-devanagari-script-itemization.md) for dependencies,
 commands, limits and completion status. Complex Indic syllable reordering,
 general ScriptExtensions and cluster matching remain open.

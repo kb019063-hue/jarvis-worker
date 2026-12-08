@@ -38,7 +38,7 @@ base_cps={0x3b1,0x3e2,0x915,0x41,0x42,0x51,0x58,0x410}
 extra_marks={0x951,0x952,0x953,0x954,0x1d242,0x301,0x20dd,0x34f,0x200c,0x200d,0xfe0f,0xe0100,0x1f3fb}
 manifest={'fonttools':version,'uharfbuzz':hb.__version__,'harfbuzz':hb.version_string(),'node':properties['node'],'unicode':properties['unicode'],
           'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'all_devanagari':all_devanagari,'extensions':extensions,'extension_ranges':ranges,'non_devanagari_core':negative,'fonts':{},'cases':[]}
-for label in ['base','whole','features']:
+for label in ['base','whole','features','nominal']:
     f=TTFont(source,recalcTimestamp=False);old=f.getBestCmap();x,y,z,space=[old[ord(c)] for c in 'XYZ '];upem=f['head'].unitsPerEm
     for name,(_,bearing) in list(f['hmtx'].metrics.items()):f['hmtx'].metrics[name]=(upem,bearing)
     f['hmtx'].metrics[y]=(upem*2,0);f['hmtx'].metrics[z]=(upem*3,0)
@@ -57,8 +57,12 @@ for label in ['base','whole','features']:
 markClass mark927 <anchor 0 0> @TOP; markClass altmark927 <anchor 0 0> @TOP;
 feature mark { pos base '''+y+''' <anchor 500 1000> mark @TOP; pos base alt927 <anchor 500 1000> mark @TOP; } mark;
 feature mkmk { pos mark mark927 <anchor 0 300> mark @TOP; pos mark altmark927 <anchor 0 300> mark @TOP; } mkmk;'''
-        if label=='features':feature+='''feature ccmp { script dev2; language dflt; sub extension927 by alt927; sub mark927 by altmark927; sub '''+y+''' by alt927; } ccmp;'''
+        if label in ('features','nominal'):feature+='''feature ccmp { script dev2; language dflt; sub extension927 by alt927; sub mark927 by altmark927; sub '''+y+''' by alt927; } ccmp;'''
         addOpenTypeFeaturesFromString(f,feature)
+    # Isolate script identity from the separate, pre-existing dev2 nukta
+    # normalization gap: a covered precomposed scalar cannot decompose if
+    # its nukta is absent. Keep the rich font as a failing diagnostic too.
+    if label=='nominal': del mapping[0x93c]
     tables=[]
     for fmt,enc in [(4,1),(12,10)]:
         t=CmapSubtable.newSubtable(fmt);t.platformID,t.platEncID,t.language=3,enc,0;t.cmap={cp:g for cp,g in mapping.items() if fmt==12 or cp<=0xffff};tables.append(t)
@@ -71,6 +75,7 @@ feature mkmk { pos mark mark927 <anchor 0 300> mark @TOP; pos mark altmark927 <a
 # Explicit font/script runs. Every character in these contracts is bidi L or
 # NSM, with no formatting or mirrored glyphs; paragraph visual order is logical.
 contracts=[]
+normalization_scalars={0x929,0x934,*range(0x958,0x960)}
 def add(name,text,runs,families='features',installed=()):
     contracts.append((name,text,runs,families,list(installed)))
 for r in extensions:
@@ -78,7 +83,8 @@ for r in extensions:
     # Isolate each scalar's plan from Indic syllable reordering, which is a
     # different open task. No dotted-circle glyph exists in these fonts.
     text=chr(cp)+'X'
-    add('feature-'+f'{cp:X}',text,[('features',text[:1],0,'Deva'),('features','X',1,'Latn')])
+    label='nominal' if cp in normalization_scalars else 'features'
+    add('feature-'+f'{cp:X}',text,[(label,text[:1],0,'Deva'),(label,'X',1,'Latn')],label)
 for cp in negative:
     c=chr(cp)
     for context,left,right,ls,rs in [
@@ -115,6 +121,10 @@ for name,left,cp in [('inherited','\u0915',0x301),('extension','\u0915',0xa8ff)]
         add(mode+'-'+name,text,[('whole',text[:2],0,'Deva'),('base','X',2,'Latn')],
             'base,whole' if mode=='named' else 'base,trap',['whole'] if mode=='installed' else [])
 add('ordinary','XXX',[('base','XXX',0,'Latn')],'base,whole')
+for cp in sorted(normalization_scalars):
+    text=chr(cp)+'X'
+    add('normalization-diagnostic-'+f'{cp:X}',text,[('features',text[:1],0,'Deva'),('features','X',1,'Latn')])
+manifest['normalization_diagnostic']=[]
 for name,text,runs,families,paths in contracts:
     offsets=[];off=0
     for ch in text:offsets.append(off);off+=len(ch.encode())
@@ -132,7 +142,9 @@ for name,text,runs,families,paths in contracts:
                 bot,top=[round(yo+v*20/face.upem) for v in (glyph.yMin,glyph.yMax)]
                 pixels.update((x,y) for x in range(l,r) for y in range(bot,top))
             pen+=adv
-    manifest['cases'].append({'name':name,'text':text,'families':families,'installed':paths,'direction':'ltr','script_runs':[{'font':f,'text':t,'start':start,'script':sc} for f,t,start,sc in runs],'rows':rows,'advance':pen,
+    destination='normalization_diagnostic' if name.startswith('normalization-diagnostic-') else 'cases'
+    manifest[destination].append({'name':name,'text':text,'families':families,'installed':paths,'direction':'ltr','script_runs':[{'font':f,'text':t,'start':start,'script':sc} for f,t,start,sc in runs],'rows':rows,'advance':pen,
         'ink_extent':max(x for x,y in pixels)-min(x for x,y in pixels)+1,'black_area':len(pixels)})
 (HERE/'927-devanagari-script-oracle.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
+assert len(manifest['cases'])==195 and len(manifest['normalization_diagnostic'])==10
 print('fontTools',version,'HarfBuzz',hb.version_string(),'Unicode',properties['unicode'],len(extensions),'characters,',len(manifest['cases']),'expected runs')

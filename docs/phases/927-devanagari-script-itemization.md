@@ -20,7 +20,7 @@ Devanagari neighbors must keep it in that plan.
 
 ## Independent fixtures (verification pending)
 
-`tests/font/927-make-devanagari-script-fixtures.py` generates three deterministic
+`tests/font/927-make-devanagari-script-fixtures.py` generates four deterministic
 Ahem-derived fonts and **195** explicit HarfBuzz contracts: **164** individual
 scalar plans, **18** danda contracts (two characters in nine contexts),
 **8** Inherited-mark contracts, **4** named/installed matching controls and
@@ -45,7 +45,24 @@ make -j2 asan-suite SUITE=tests/suites/927-devanagari-script-itemization.cpp
 
 ## Status
 
-Claimed under draft PR927; production unchanged. Native/CLI baseline,
-repair, sanitizer, broad regression and cost gates pending. No performance
+Pristine `3b6e1d5e5` native fails check **4116**, first Latin U+0964
+context. Configured real CLI **179/195**, exactly16 failed danda rows;
+all164 strong repertoire witnesses, both Dev2-surrounded danda and all
+Inherited/matching/ordinary controls pass. Production unchanged; repair,
+sanitizer, broad regression and cost gates pending. No performance
 claim. General ScriptExtensions, Indic syllable reordering and broader
 cluster matching remain open.
+
+## Independent oracle refinement and separate normalization finding
+
+The initial full-coverage font exposed **ten pre-existing Indic normalization
+mismatches** in addition to the16 targeted danda rows: U+0929/U+0934 and
+U+0958..095F. HarfBuzz decomposes those into a covered nukta; the engine's
+Dev2 path does not. Do not change that algorithm in this task. A fourth
+`nominal` font has identical features but no U+093C cmap entry, isolating
+these ten scalar script-plan witnesses from the separate normalization gap.
+The rich font remains committed and `--diagnostic-normalization` runs the
+unaltered independent HarfBuzz expectations: **0/10**, exit1, before repair.
+[Open task](../tasks/927-devanagari-nukta-normalization.md) records exact
+reproduction. This is not all-Indic shaping parity and the gap is not hidden
+in a passing floor. All164 single-scalar script plans remain guarded.

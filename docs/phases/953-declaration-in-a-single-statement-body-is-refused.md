@@ -43,12 +43,14 @@ across the newline, which Node throws.
 ## Verification
 
 - **test262, targeted:** `python3 tools/conformance/run_test262.py --binary
-  before=/tmp/litebird-base-6558 --binary now=build/litebird --jobs 2
+  before=/tmp/litebird-base-985a --binary now=build/litebird --jobs 2
   language/statements language/block-scope language/expressions
   language/global-code` —
-  **19,511 → 19,645 of 20,653 (95.1%), 134 gained, 0 lost.**
+  **19,511 → 19,645 of 20,653 (95.1%), 134 gained, 0 lost** (identical
+  figures before the merge to `985ac87d`, whose own +15 fell outside
+  these directories).
 - **test262, whole suite:** the paired run over `built-ins language annexB`
-  with frozen binaries reads **38,058 → 38,192 of 47,967 (79.6%), 134
+  with frozen binaries reads **38,073 → 38,207 of 47,967 (79.7%), 134
   gained, 0 lost**: the same 134 (the set diff against the targeted run is
   empty), all `language/statements/*` except five `language/block-scope`
   `in-statement-position-*` cases — 122 negative refuses (expected
@@ -56,10 +58,11 @@ across the newline, which Node throws.
   `let-array-with-newline` lookahead cases, `labelled-fn-stmt`) plus 12
   positive ASI readings: the 8 `let-block-with-newline` cases and 4
   `let-identifier-with-newline` cases (for-await-of, for-in, for-of,
-  with). The `main` baseline reproduces
-  the ledger's 38,058 to the test (one flaky
-  `length-excessive-throws` timeout on the before tree, failing content on
-  both). Recorded in `docs/metrics.json` (`make metrics` republishes
+  with). Against the pre-merge base the same run read 38,058 → 38,192
+  (the base reproducing the ledger to the test apart from one flaky
+  `length-excessive-throws` timeout, failing content on both); the merge
+  to `985ac87d` moved the base to 38,073 and the tree by the same 15.
+  Recorded in `docs/metrics.json` (`make metrics` republishes
   `t262.full`).
 - **Node v22.22.3 differential probes:** a 40-file matrix
   (single-statement bodies of every kind, labels, `with`, plus strict-octal
@@ -76,7 +79,8 @@ across the newline, which Node throws.
   labels, `let`-newline arrays) and the accepts (sloppy B.3.4/B.3.5
   functions, `var`, blocks, bare `let` per shape, strict `let`-identifier
   refusal) and passes alone; 246's suite passes unchanged. `make -j2 test`:
-  all 907 suites pass, with 114/114 cross-origin checks.
+  all 912 suites pass (907 before the merge to `985ac87d`, whose five new
+  suites pass with it), with 114/114 cross-origin checks.
 - **Unmoved:** `make js-conformance` stays 1154/1158 (its 4 misses are
   `Proxy`, BigInt, and the two symbol-key cases); `make dom-conformance`
   stays 678/678.

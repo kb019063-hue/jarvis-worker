@@ -117,7 +117,11 @@ ones they printed.
 - `make diff-style-api`: exit 0. 25 disagreements, exact ledger.
 - `python3 tools/ci/check_suites.py`: exit 0. `python3 tools/ci/check_docs.py
   --base origin/main`: exit 0.
-- After the push: `make -j2 asan-suite SUITE=tests/suites/932-a-calc-in-a-declaration-is-echoed-in-canonical-form.cpp`.
+- `make xml-conformance` (W3C suite): 1718/1718. `make diff-xml` (in a virtual environment
+  with `lxml`, as Phase 910 did): 4000 documents, 0 DIFFER; the XML round trip 3000 of
+  3000 come back the same. `make fuzz`: 0 crashes; the XML fuzzer reports 0 findings.
+- `make -j2 asan-suite SUITE=tests/suites/932-a-calc-in-a-declaration-is-echoed-in-canonical-form.cpp`,
+  after the push: PASSED, with no sanitizer report (`/tmp/calc932/asan932.log`, exit 0).
 
 ## 4. What is still open
 

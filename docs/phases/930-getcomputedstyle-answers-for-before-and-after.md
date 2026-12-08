@@ -76,7 +76,9 @@ them apart, all in the computed reader (`src/js/DomStyleBindings.cpp`):
   and `parse_list` takes a flag that lets `:is()`, `:where()` and `:matches()`
   hold one and no other functional pseudo-class. `querySelectorAll(s).length`
   on `<p id=x class=a>t<span>s</span></p><dialog>d</dialog>`, `main` being the
-  merge's second parent (`5b54aed3`):
+  four engine files as `main` `5b54aed3` has them. Nothing `main` has merged
+  since changes the four: not #950 (`24e9063c`), which `1d12453c` carries, and
+  not #946, #948, #953 and #954 (`5ada25f3`), which it does not:
 
   | selector | `main` | now | Chromium 158 | jsdom 31 |
   |---|---|---|---|---|
@@ -123,8 +125,8 @@ task's page through `::after`.
   PASSED, exit 0, and it prints
   `[930] 237 answers on the generated boxes, 24 of them rules read by getComputedStyle and by the layout, agree with Chromium 158 and jsdom 31`.
 - The suite was made to fail first. With the four engine files taken back to
-  `main`'s own (`5b54aed3`, the merge's second parent) and the engine rebuilt,
-  it fails with 132 wrong answers, the first of them
+  `main`'s own (`5b54aed3`, the second parent of the merge it was run on) and
+  the engine rebuilt, it fails with 132 wrong answers, the first of them
   `task: ::before color: got rgb(4, 4, 4), want rgb(1, 1, 1)`; with the files
   back it passes again. That build is also where `main`'s answers in the table
   of §2 were read.
@@ -145,9 +147,9 @@ task's page through `::after`.
   each on the `display` and `inline` pages. `main` has since merged #917
   (logical insets) and #940 (blockification), which answer two of those
   causes as the references do.
-- On the tree this pull request lands with (`main` `5b54aed3` in it), six
-  pages of the same kind: 294 answers, the references agree on 273, the engine
-  gives 215 of those. The 58: 27 are the second argument's other forms (below),
+- On `1d12453c` (`main` `24e9063c` in it), six pages of the same kind: 294
+  answers, the references agree on 273, the engine gives 215 of those. The 58:
+  27 are the second argument's other forms (below),
   8 are `content` values (`'y'` is not `"y"`, `attr(data-x)` is not `"hello"`,
   `var(--v)` is not `"z"`, `"\201C"` is not `"“"`, `5` and
   `url("x.png") alt` are not `none`, a gradient keeps its colour names), 4 are
@@ -164,8 +166,9 @@ task's page through `::after`.
   `block`, `"x"`, `rgb(1, 1, 1)` for the first and `inline`, `"x"`,
   `rgb(1, 1, 1)` for the other three, in the engine and in both references.
 
-- The twenty gates, on the tree this pull request lands with (`main`
-  `5b54aed3` in it), each exiting 0: `make test` — all 909 engine test suites,
+- The twenty gates, each exiting 0 on `1d12453c` (`main` `24e9063c` in it),
+  14:01–14:12 UTC; the commit after it, the last of this pull request, changes
+  comments and these documents only: `make test` — all 910 engine test suites,
   and the cross-origin suite's 114 checks with 0 failures; `make conformance`
   — DOM tree construction 1973/1973; `make js-conformance` — 1154/1158, 0
   crashes and 0 timeouts; `make dom-conformance` — 678/678; `make
@@ -184,14 +187,25 @@ task's page through `::after`.
   the ledger has them; `make diff-ranges` — 5402 graded answers, 0
   disagreements; `make diff-walkers` — 4387 graded answers, 0 disagreements;
   `make verify-svg-ctm` — 72/72 match Chromium. `make fuzz` is not one of
-  them: it wants the sanitizer build, which this sandbox has not the memory
-  to make, and CI runs it.
-- The eighteen of them that need no download and no extra module were run
-  before on the head with `main` `d0c8f7a1` in it, and each exited 0. `main`
-  moved by #927, #929, #933, #934, #936, #942, #945 and #947 between the two
-  runs, and `src/js/DomStyleBindings.cpp` is among what they changed.
+  them: it was not run here, and CI runs it.
+- They were run before on two earlier heads, and each exited 0 every time:
+  with `main` `d0c8f7a1` in it (the eighteen that need no download and no
+  extra module) and with `main` `5b54aed3` in it (all twenty, 13:12–13:21
+  UTC). `main` moved by #927, #929, #933, #934, #936, #942, #945, #947 and
+  #950 between the first run and this one, and `src/js/DomStyleBindings.cpp`
+  is among what they changed, which is why they were run again on the head
+  that carries them all. It has moved again since `1d12453c`, by #946, #948,
+  #953 and #954, which change `src/js/DomEventBindings.cpp`,
+  `src/js/DomTraversalBindings.cpp`, `src/js/JsParser.cpp`,
+  `src/render/Canvas2D.cpp` and six suites, and none of this pull request's
+  files.
 - `python3 tools/ci/check_suites.py` and
   `python3 tools/ci/check_docs.py --base origin/main`: 0 failures.
+- `make -j1 asan-suite SUITE=tests/suites/930-getcomputedstyle-answers-for-before-and-after.cpp`:
+  PASSED, exit 0; `make -j1 asan-suite SUITE=tests/suites/776-backdrop-is-author-addressable.cpp`:
+  PASSED, exit 0. One compile at a time: under the sanitizer flags
+  `tests/test_suite.cpp` holds 2.1 GB and `src/js/DomStyleBindings.cpp` 1.7 GB,
+  which is all this sandbox's 3.9 GB between them.
 
 ## 4. What is still open
 

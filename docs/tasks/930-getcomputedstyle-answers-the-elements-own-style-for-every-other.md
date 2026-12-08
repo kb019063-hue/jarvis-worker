@@ -57,7 +57,7 @@ is `rgb(255, 0, 0)` in the engine and `rgb(0, 0, 0)` in both references.
 
 ## Described in
 
-CSSOM 1 §6.5 (`getComputedStyle(elt, pseudoElt)`); CSS Pseudo-Elements 4
+CSSOM 1 §7 (`getComputedStyle(elt, pseudoElt)`); CSS Pseudo-Elements 4
 (Editor's Draft of 20 November 2026) §2.1 (`::first-line`), §2.2
 (`::first-letter`), §3 (`::selection`, `::target-text`, `::highlight()`), §4.2
 (`::marker`), §4.3 (`::placeholder`), §5.1 (`::file-selector-button`), §5.2

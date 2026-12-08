@@ -1,7 +1,7 @@
 // Phase 930, finding 930: `getComputedStyle(el, "::before")` and
 // `getComputedStyle(el, "::after")` answer the computed style of the
 // generated pseudo-element, with the element as its originating element
-// (CSSOM 1 §6.5).
+// (CSSOM 1 §7).
 //
 // The oracle is Chromium 158.0.8127.0 and jsdom 31.0.0, measured on 8 December
 // 2026 with the two installs `make diff-selectors` uses (`build/jsdom`,
@@ -71,7 +71,7 @@ TEST(getcomputedstyle_answers_for_before_and_after) {
              "String(getComputedStyle(document.getElementById('x'),'::before') ==="
              " getComputedStyle(document.getElementById('x'),'::before'))",
              "false"},
-            // CSSOM 1 §6.5: a `CSSStyleDeclaration`, as Chromium 158 gives
+            // CSSOM 1 §7: a `CSSStyleDeclaration`, as Chromium 158 gives
             // it; jsdom 31 answers `no`, an object of another prototype.
             {"a CSSStyleDeclaration",
              "Object.getPrototypeOf(cs('x','::before')) === CSSStyleDeclaration.prototype ? 'yes' : 'no'", "yes"},
@@ -198,7 +198,7 @@ TEST(getcomputedstyle_answers_for_before_and_after) {
         });
 
     // Part 5: `content`. `normal` computes to `none` on a generated box (CSS
-    // Generated Content 3 §2.1), and so do `inherit` from an element with no
+    // Generated Content 3 §1), and so do `inherit` from an element with no
     // content of its own, `initial`, `unset` and `revert`; any other value
     // reads back as it was declared. (`attr()`, `var()`, a single-quoted
     // string, an escape and two strings in a row are not here: the reader
@@ -242,7 +242,7 @@ TEST(getcomputedstyle_answers_for_before_and_after) {
 
     // Part 6: the forms of the second argument. `::before` and `::after` are
     // ASCII case-insensitive and keep their legacy single-colon spellings
-    // (Selectors 4 §3.2.2), as this engine's own selector parser reads them.
+    // (Selectors 4 §3.6.1), as this engine's own selector parser reads them.
     // What is not a string, and what is a string that is none of the six
     // spellings, is the element's own style, as it was before this phase;
     // `before`, with no colon, is one of those: jsdom 31 answers the
@@ -377,7 +377,7 @@ TEST(getcomputedstyle_answers_for_before_and_after) {
     // names one matches no element, and nothing may follow it; `:is()` and
     // `:where()` take one and match nothing with it, `:not()` and `:has()`
     // do not take one at all. The legacy one-colon spellings are the same
-    // two pseudo-elements (Selectors 4 §3.2.2).
+    // two pseudo-elements (Selectors 4 §3.6.1).
     run("selectors",
         R"HTML(<!doctype html><style>#x::before{content:"x"}</style>)HTML"
         R"HTML(<p id=x class="a">t<span>s</span></p><dialog id=d>d</dialog>)HTML",
@@ -454,7 +454,7 @@ TEST(getcomputedstyle_answers_for_before_and_after) {
         // class; `:is()` takes the specificity of its most specific argument;
         // `:not()` the same, matched or not; `:where()` takes nothing;
         // `:has()` takes the specificity of its most specific argument too
-        // (Selectors 4 §17), which is not a pseudo-class's own.
+        // (Selectors 4 §15), which is not a pseudo-class's own.
         {"p.c1::before{color:rgb(1,1,1)} .c1::before{color:rgb(2,2,2)}", "rgb(1, 1, 1)"},
         {".c2::before{color:rgb(1,1,1)} #e2::before{color:rgb(2,2,2)}", "rgb(2, 2, 2)"},
         {"#e3::before{color:rgb(1,1,1)} :is(#e3)::before{color:rgb(2,2,2)}", "rgb(2, 2, 2)"},

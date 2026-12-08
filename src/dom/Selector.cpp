@@ -359,7 +359,7 @@ struct SelectorParser {
     /// `pseudo_element`, when given, is set to the name of the pseudo-element
     /// the text names: `::before` and `::after` (CSS Pseudo-Elements 4 §4.1,
     /// with their legacy single-colon spellings, Selectors 4 §3.6.1) and
-    /// `::backdrop` (CSS Positioned Layout 4 §7.2) -- the three this matcher
+    /// `::backdrop` (CSS Positioned Layout 4 §3.2) -- the three this matcher
     /// gives a cascade of their own. The others stay what they were -- valid
     /// to write, and nothing an element is.
     bool parse_pseudo(PseudoPart& out, std::string* pseudo_element) {
@@ -376,7 +376,7 @@ struct SelectorParser {
                                                  "placeholder", "marker", "backdrop", "file-selector-button",
                                                  "slotted", "part", "cue"};
             if (std::find(std::begin(known), std::end(known), name) == std::end(known)) return false;
-            // CSS Positioned Layout 4 §7.2: `::backdrop`, the pseudo-element
+            // CSS Positioned Layout 4 §3.2: `::backdrop`, the pseudo-element
             // of an element in the top layer. It has no argument, and neither
             // has `::before` or `::after` (CSS Pseudo-Elements 4 §4.1).
             if (name == "backdrop" || name == "before" || name == "after") {

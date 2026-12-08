@@ -57,9 +57,10 @@ originating element for a generated box, nobody for `::backdrop`), and where
 each walk to a parent starts (at the element, with the box's own block
 first). `getComputedStyle(el, "::before")` and `"::after"` now answer the
 computed style of the generated box, with the element as its originating
-element, as Chromium 158 and jsdom 31 do; the suite reads 237 answers from
-the two references' own pages, and the layout's `resolve_pseudo_element`
-picks the same rule as the script for each of 24 cascades.
+element, as Chromium 158 and jsdom 31 do; the suite reads 237 answers, each
+the answer the two references give on the suite's own pages, and the layout's
+`resolve_pseudo_element` picks the same rule as the script for each of 24
+cascades.
 
 Making the matcher record `::before` and `::after` changed what it accepts,
 as it should: nothing may follow a pseudo-element (`p::before span` is a

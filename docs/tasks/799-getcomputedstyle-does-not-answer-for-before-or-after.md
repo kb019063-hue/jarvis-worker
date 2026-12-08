@@ -13,7 +13,7 @@ and `:not()` arguments, which the two references read through this call.
 **`getComputedStyle` answers for `::before` and `::after`** since Phase 930 ([phase](../phases/930-getcomputedstyle-answers-for-before-and-after.md),
 [finding](../findings/930-a-generated-box-had-a-cascade-no-script-could-read.md)): the two names, with their legacy
 single-colon spellings, answer the computed style of the generated pseudo-element, with the element as its
-originating element (CSSOM 1 §6.5). On the page above the engine answers `rgb(1, 1, 1)` and `"x"`, as the two
+originating element (CSSOM 1 §7, CSS Pseudo-Elements 4 §4.1). On the page above the engine answers `rgb(1, 1, 1)` and `"x"`, as the two
 references do. The suite of Phase 930 reads 237 answers from pages of its own, and the layout's
 `resolve_pseudo_element` picks the same rule as the script for each of 24 cascades.
 
@@ -27,8 +27,8 @@ references do. The suite of Phase 930 reads 237 answers from pages of its own, a
 
 ## Described in
 
-CSSOM 1 §6.5 (`getComputedStyle(elt, pseudoElt)`: the computed style of the pseudo-element, with the element as
-its originating element); jsdom 31.0.0 and Chromium 158.0.8127.0, measured on 5 December 2026 with the two installs
+CSSOM 1 §7 (`getComputedStyle(elt, pseudoElt)`: the resolved values computed for the given pseudo-element of
+`elt`; CSS Pseudo-Elements 4 §4.1 names `elt` its originating element); jsdom 31.0.0 and Chromium 158.0.8127.0, measured on 5 December 2026 with the two installs
 `make diff-selectors` uses (`build/jsdom`, `build/reference`)
 
 ## Note

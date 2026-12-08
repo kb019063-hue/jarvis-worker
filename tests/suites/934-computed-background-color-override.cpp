@@ -10,11 +10,18 @@ TEST(computed_background_color_override_keeps_its_components) {
               "#priority {background: url(x.png) red !important; background-color: blue}"
               "#position {background: url(x.png) no-repeat 10px 20px / 30px 40px red; background-color: blue}"
               "#current {background: url(x.png) red; background-color: currentcolor; color: green}"
+              "#imp {background: url(x.png) red; background-color: blue !important}"
+              "#other {background: url(x.png) red; background-color: blue; background-repeat: no-repeat; background-attachment: fixed}"
+              "#layer {background: url(x.png),url(y.png) red; background-color: blue}"
+              "#gradient {background: linear-gradient(red, blue) yellow; background-color: green}"
+              "#inherited {background: url(x.png) red; background-color: inherit}"
               "#reset {background: url(x.png) red; background-color: blue; background-image: none}"
               "#color {background: red; background-color: blue}"
               "</style></head><body>"
               "<div id='sheet'></div><div id='same'></div><div id='priority'></div>"
               "<div id='position'></div><div id='current'></div><div id='reset'></div><div id='color'></div>"
+              "<div id='imp'></div><div id='other'></div><div id='layer'></div><div id='gradient'></div>"
+              "<div style='background-color: green'><div id='inherited'></div></div>"
               "<div id='inline' style='background: url(x.png) red; background-color: blue'></div>"
               "</body></html>");
     auto read = [&](const char* id, const char* property) {
@@ -27,6 +34,13 @@ TEST(computed_background_color_override_keeps_its_components) {
     assert(read("inline", "background") == blue);
     assert(read("same", "background") == red);
     assert(read("priority", "background") == red);
+    assert(read("imp", "background") == blue);
+    assert(read("other", "background") == "rgb(0, 0, 255) url(\"x.png\") no-repeat fixed 0% 0% / auto padding-box border-box");
+    assert(read("inherited", "background") == "rgb(0, 128, 0) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box");
+    // Unsupported layers and gradients retain the pre-existing fallback, not a
+    // misleading single-layer reconstruction.
+    assert(read("layer", "background") == "url(x.png),url(y.png) red");
+    assert(read("gradient", "background") == "rgb(0, 128, 0)");
     assert(read("position", "background") == "rgb(0, 0, 255) url(\"x.png\") no-repeat scroll 10px 20px / 30px 40px padding-box border-box");
     assert(read("current", "background") == "rgb(0, 128, 0) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box");
     assert(read("sheet", "background-image") == "url(\"x.png\")");

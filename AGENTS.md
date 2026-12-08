@@ -703,6 +703,14 @@ was when the last watch ended.
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
+| **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
+| | | | |
+| **A `columns` shorthand is stored as text, and its longhands stay empty** ([task](docs/tasks/973-a-columns-shorthand-is-stored-as-text.md)) | | | |
+| | | | |
+| **An elliptical `border-radius` is dropped, and a rule loses the declaration** ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
+| | | | |
+| **An unclosed `calc(` is dropped here, and both references keep it** ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
+| | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |

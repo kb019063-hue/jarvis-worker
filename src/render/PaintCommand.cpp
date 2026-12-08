@@ -885,20 +885,32 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
         // one rectangle exactly as before: tiling it here would paint the
         // gradient twice, once tiled and once whole (`background-margin-root`
         // and its four siblings went light blue over the reference's white).
-        bool tiled_gradients = false;   // see the note below; the canvas re-paints these
-        if (tiled_gradients && !s.background_size_layers.empty()) {
-            const BackgroundSizeLayer geometry_size =
-                s.background_size_layers[idx % s.background_size_layers.size()];
-            if (geometry_size.mode != BackgroundSizeMode::Auto) tiled_gradients = true;
-        }
-        if (!s.background_repeat_axes_layers.empty()) {
-            const BackgroundRepeatAxes geometry_axes =
-                s.background_repeat_axes_layers[idx % s.background_repeat_axes_layers.size()];
-            if (geometry_axes.x != BackgroundRepeatAxis::Repeat ||
-                geometry_axes.y != BackgroundRepeatAxis::Repeat) {
-                tiled_gradients = true;
-            }
-        }
+        // A gradient layer fills its clip with one rectangle, and tiles only
+        // when its own `background-repeat` asks for something other than plain
+        // `repeat` on both axes (Phase 952).
+        //
+        // This is the shape `main` had, and two families of pairs are why it
+        // has to keep it. `background-margin-root` and its five siblings put
+        // one gradient on the root and one on a `top/left/right/bottom: 0`
+        // div, and that div's layer clip is the whole viewport -- so one
+        // rectangle over the clip is the viewport, which is exactly what the
+        // canvas draws for the page; reading a `background-size` here tiled
+        // that rectangle into 300px squares and took all six. And the
+        // reference of `background-repeat-space-1a` draws its spaced gradient
+        // with flexbox, which no tiling of the gradient reproduces.
+        //
+        // The landing session turned #952 back on this (8 December 2026): with
+        // `background-size` deciding, `background-repeat-round-1c` -- 36px
+        // tiles in a 72px box, `repeat round` against the reference's `repeat`
+        // -- painted its gradient apart from its reference by 5,135 pixels.
+        // Tiling on `space`/`round` alone instead is the flexbox problem above.
+        // So the tiling waits for the canvas, this path and those references to
+        // be changed together, which is a phase of its own; the gradient half
+        // of every `space`/`round` pair is named as open in
+        // `docs/phases/952-...`. The geometry below is kept, unused, so that
+        // phase turns one flag.
+        const bool tiled_gradients = false;
+        (void)idx;
         if (layer.linear || layer.radial || layer.conic) {
             // A gradient is a background image like any other: `background-size`
             // sizes it, `background-position` places it and `background-repeat`

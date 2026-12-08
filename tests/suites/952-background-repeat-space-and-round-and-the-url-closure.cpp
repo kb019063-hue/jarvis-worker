@@ -139,4 +139,49 @@ TEST(background_repeat_space_and_round) {
         assert(inside.r > 200 && inside.b < 60);
     }
 
+
+    // 6. What CSSOM keeps for `background-repeat`, which is not the pair as it
+    //    was written. The landing session measured these on Chromium 158 on
+    //    8 December 2026 and turned the pull request back on two of them:
+    //    `repeat repeat` read back as `repeat repeat` where a browser says
+    //    `repeat`, and a list longer than the list of images read back whole
+    //    where a browser keeps one entry per image. The rest of the fold is
+    //    held with them, since it is the same rule.
+    {
+        TestPage page(TestPage::WithUrl{});
+        JsInterpreter& js = page.js;
+        js.load_page(
+            "<!DOCTYPE html><html><head><style>"
+            "#a{background-repeat:repeat repeat}"
+            "#b{background-repeat:repeat, space round}"
+            "#c{background-repeat:space space}"
+            "#d{background-repeat:no-repeat repeat}"
+            "#e{background-repeat:repeat no-repeat}"
+            "#f{background-repeat:round round}"
+            // Two images, so the two-entry list is the one read back whole:
+            // the rule is one entry per image, not one entry.
+            "#g{background-image:url(data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mP4z8CAFTEMLQkAKP8/wc53yE8AAAAASUVORK5CYII=),"
+            "url(data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mP4z8CAFTEMLQkAKP8/wc53yE8AAAAASUVORK5CYII=);"
+            "background-repeat:space, round}"
+            "</style></head><body>"
+            "<div id=a></div><div id=b></div><div id=c></div><div id=d></div>"
+            "<div id=e></div><div id=f></div><div id=g></div>"
+            "</body></html>");
+        js.notify_document_loaded();
+        const auto computed = [&](const char* id) {
+            return js.eval(std::string("getComputedStyle(document.getElementById('") + id +
+                           "')).getPropertyValue('background-repeat')")
+                .to_string();
+        };
+        assert(computed("a") == "repeat");
+        assert(computed("b") == "repeat");
+        assert(computed("c") == "space");
+        assert(computed("d") == "repeat-y");
+        assert(computed("e") == "repeat-x");
+        assert(computed("f") == "round");
+        assert(computed("g") == "space, round");
+    }
+
 }

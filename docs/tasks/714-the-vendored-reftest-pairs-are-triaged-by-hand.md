@@ -42,7 +42,7 @@ ignored (4).
   14 fixed and 10 that had been passing only because their pictures were
   missing, the `space`/`round` work of Phase 952 -- `docs/phases/952-space-and-round-and-a-corpus-missing-its-images.md`,
   which also found that `vendor.py` matched no `url()` and so had never fetched
-  the support images 27 of those pairs were waiting on: ledger 145 down to 139,
+  the support images 27 of those pairs were waiting on: ledger 145 down to 140,
   corpus 856 files up to 881.)
 - **A gradient layer is not sized, positioned or tiled.** `background-size`,
   `background-position` and `background-repeat` are read for a `url()` layer

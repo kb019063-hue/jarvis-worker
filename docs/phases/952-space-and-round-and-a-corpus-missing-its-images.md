@@ -16,7 +16,7 @@ unread"
 | `src/css/CssParser.cpp` | the two-keyword `background-repeat` values in the declaration validator |
 | `src/render/PaintCommand.cpp` | `background_tile_geometry`, one place that answers size, position and repetition for a layer; the `url()` tiler reads it |
 | `tests/suites/952-background-repeat-space-and-round.cpp` | one suite: `space` shares its gap, `round` stretches, `repeat space` differs per axis, `right 25px` measures in from the right |
-| `tests/wpt-reftests/ledger.txt` | rewritten by `make reftests-write` (145 lines → 139) |
+| `tests/wpt-reftests/ledger.txt` | rewritten by `make reftests-write` (145 lines → 140) |
 
 ## What changed
 
@@ -101,11 +101,82 @@ shipped half-working. The obvious next step is to stop the root box from
 re-painting layers the canvas already painted — `background_propagated` is
 checked, `has_document_canvas` is not enough — and then turn the tiler on.
 
+## The landing session's two points
+
+Phase 952 was finished and green when the landing session tested it on 8
+December 2026, in one binary with six other pull requests, against a tree of
+`main`'s own. It sent the pull request back for three things: one pair that
+`main` passed and this had started to fail, and two computed values that had
+moved away from Chromium 158. Both are recorded here because they are the shape
+of mistake this phase is most likely to make — accepting the value the page
+wrote is not the same as painting the picture the page asked for, and the
+corpus cannot tell the difference until the path underneath is right.
+
+**The pair: `background-repeat-round-1c`.**
+`css-backgrounds/background-repeat-round-1c.html` is 36px tiles in a 72px box,
+twice over: once with `support/aqua-yellow-32x32.png` and once with a
+`linear-gradient`. Two 36px tiles fill 72px, so `round` has nothing to do and
+the reference — the same page with `repeat` in place of `repeat round` — is the
+same picture. This phase had moved the gradient path onto
+`background_tile_geometry` behind a `tiled_gradients` flag, and the flag was set
+from a `background-size`, which *both* pages carry: the test tiled two stretched
+tiles, the reference filled its box, and 5,135 pixels of the gradient differed.
+
+The tiling is off again, `tiled_gradients` is `false`, and the comment in
+`src/render/PaintCommand.cpp` says why at length, because turning it on is the
+next phase's work and the next agent will be tempted. Three separate ways of
+turning it on were measured and all three were worse:
+
+| the flag set from | pairs this took red |
+| :--- | :--- |
+| a `background-size` | `background-margin-root`, `background-margin-transformed-root`, `background-margin-will-change-root`, `background-margin-iframe-root`, `background-attachment-margin-root-001`, `-002` |
+| a `background-repeat` of `space`/`round` | `background-repeat-space-1a`, `-1c`, `-4`, `-5`, `-6`, `-7` |
+| both | the six `-margin-root` pairs come back only if the box path also stops painting what the canvas painted; `round-1c` is still 5,135 pixels apart |
+
+The two families fail for opposite reasons, which is the finding. The
+`-margin-root` references scale one gradient over a 300px box and let it tile
+across an 800×600 viewport, and the tiled div's layer clip *is* the viewport, so
+one rectangle over the clip is the reference's picture. The
+`-space-` references draw their spaced gradient with **flexbox**, which no
+tiling of the gradient reproduces at all. And the canvas has no tiling of its
+own — `DrawCanvasCommand` samples each gradient over the whole bitmap — so a
+propagated gradient cannot be tiled until that changes first. The three parts
+have to move together.
+
+The pair passes now, but for the older reason: both sides fill their box, so
+they agree. That is the honest state and it is why `round-1c` left the ledger
+and the six `-space-` pairs stayed in it.
+
+**The computed values.** A 374-answer page of `background-repeat` (and the other
+background longhands) against Chromium 158: `main` answered 229, this phase
+answered 249, and **two of the 22 it mended were losses** — `repeat repeat` read
+back as `repeat repeat` where a browser says `repeat`, and
+`repeat, space round` on one image read back whole where a browser keeps one
+entry per image. Both are CSSOM's computed value, not the declaration: the
+resolver now collapses the pair (`collapse_repeat` in `StyleResolver.cpp`) and
+the read path folds a list to the number of images
+(`src/js/DomStyleBindings.cpp`). That gives
+
+| written | computed here, and in Chromium 158 |
+| :--- | :--- |
+| `repeat repeat` | `repeat` |
+| `space space` | `space` |
+| `round round` | `round` |
+| `no-repeat repeat` | `repeat-y` |
+| `repeat no-repeat` | `repeat-x` |
+| `space, round` (one image) | `space` |
+| `space, round` (two images) | `space, round` |
+
+The list rule is one entry per image and is applied when the value is *read*,
+not when it is set: the resolver keeps the list whole, because a
+`background-image` later in the same rule may still name a second image. Section
+6 of the suite holds all seven rows.
+
 ## Verified
 
 ```
 $ make reftests
-  502 pairs from 808 pages rendered once each: 363 agree, 139 disagree, 0 could not be graded
+  502 pairs from 808 pages rendered once each: 362 agree, 140 disagree, 0 could not be graded
 
 $ python3 tools/reftests/vendor.py --check
   web-platform-tests/wpt at d4717eda0cb87a9e36c0e15b11f0f43f266321f3 (from MANIFEST.txt, not from a request)
@@ -113,15 +184,18 @@ $ python3 tools/reftests/vendor.py --check
     0 file(s) a vendored page names are absent
 
 $ make -j2 build/test_suite && ./build/test_suite
-  All 901 engine test suites passed successfully!
+  All 917 engine test suites passed successfully!
 
 $ make diff-computed
   ok: every graded answer agrees, and the ledger is exact
 ```
 
 `make reftests` was **357 agree / 145 disagree** at the start of this phase and
-is **363 / 139** at the end. The ledger moved by four lines and the pairs moved
-by twenty-four:
+is **362 / 140** at the end. (An earlier revision of this document said 363 /
+139. The landing session turned #952 back on 8 December 2026 for one pair and
+two computed values that the first version of it broke; the fixes are recorded
+below, and they moved the ledger one line the other way.) The ledger moved by
+five lines and the pairs moved by twenty-four:
 
 - **14 pairs that were in the ledger now pass** — the `space`/`round` families,
   `background-size-006`, `-021`, `-025`, `-027`, `-031`,
@@ -141,9 +215,11 @@ Both happened here and `make reftests-write` recorded both.
 
 ## Still open
 
-- **The gradient layer.** Above: sized, positioned and tiled gradients. Nine
-  `background-repeat-space-*`/`-round-*` pairs and `background-gradient-*` are
-  waiting on it.
+- **The gradient layer.** Above: sized, positioned and tiled gradients. Six
+  `background-repeat-space-*` pairs sit in the ledger because their references
+  draw the spaced gradient with flexbox, and the gradient half of every
+  `round` pair waits with them. It is blocked on the canvas learning to tile a
+  propagated gradient *first* — see "The landing session's two points".
 - **`background-repeat-round-2` and `-4`** differ by a fraction of a pixel per
   edge (608 and 8039 pixels, largest delta 255 on a nearly-equal channel): the
   accumulated rounding of a 33.33px tile against the reference's own arithmetic.

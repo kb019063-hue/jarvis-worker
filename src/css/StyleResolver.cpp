@@ -403,6 +403,35 @@ bool parse_background_repeat_axes(std::string_view val_lower, BackgroundRepeatAx
     return true;
 }
 
+/// The one value CSSOM's computed `background-repeat` keeps for a pair of axes
+/// (CSS Backgrounds 3 §3.4; Chromium 158 reads them all back this way).
+///
+///     repeat repeat       repeat        no-repeat no-repeat   no-repeat
+///     space space         space         round round           round
+///     repeat no-repeat    repeat-x      no-repeat repeat      repeat-y
+///
+/// `space repeat` and `round no-repeat` take a value the four older keywords
+/// cannot spell, and are the pair itself; that is not a loss, only the axis
+/// enum's smaller alphabet, and so is every pair with `space` or `round` on an
+/// axis. The landing session measured the two that `main` and this disagreed
+/// on (8 December 2026): `repeat repeat` computes `repeat`, not the pair, and a
+/// list is as long as the list of images.
+BackgroundRepeat collapse_repeat(const BackgroundRepeatAxes& axes) {
+    if (axes.x == axes.y) {
+        if (axes.x == BackgroundRepeatAxis::NoRepeat) return BackgroundRepeat::NoRepeat;
+        if (axes.x == BackgroundRepeatAxis::Repeat) return BackgroundRepeat::Repeat;
+        return BackgroundRepeat::Repeat;   // `space space` / `round round`: no enum spelling
+    }
+    if (axes.x == BackgroundRepeatAxis::Repeat && axes.y == BackgroundRepeatAxis::NoRepeat) {
+        return BackgroundRepeat::RepeatX;
+    }
+    if (axes.x == BackgroundRepeatAxis::NoRepeat && axes.y == BackgroundRepeatAxis::Repeat) {
+        return BackgroundRepeat::RepeatY;
+    }
+    // `space` or `round` on one axis: not one of the four older values.
+    return BackgroundRepeat::Repeat;
+}
+
 /// One component of `background-position` (or `background-size`). A keyword
 /// is the percentage it names; a length is px; a percentage is itself. `auto`
 /// is only valid for size and is reported through `out.auto_size`.
@@ -4756,28 +4785,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 // enum, so the pair is what is stored and the fold is a view
                 // of it: parse the pair, then derive the collapse from it.
                 if (!parse_background_repeat_axes(item, axes)) { valid = false; break; }
-                if (axes.x == BackgroundRepeatAxis::NoRepeat &&
-                    axes.y == BackgroundRepeatAxis::Repeat) {
-                    repeat = BackgroundRepeat::RepeatY;
-                } else if (axes.x == BackgroundRepeatAxis::Repeat &&
-                           axes.y == BackgroundRepeatAxis::NoRepeat) {
-                    repeat = BackgroundRepeat::RepeatX;
-                } else if (axes.x == BackgroundRepeatAxis::Repeat &&
-                           axes.y == BackgroundRepeatAxis::Repeat) {
-                    repeat = BackgroundRepeat::Repeat;
-                } else if (axes.x == BackgroundRepeatAxis::NoRepeat &&
-                           axes.y == BackgroundRepeatAxis::NoRepeat) {
-                    repeat = BackgroundRepeat::NoRepeat;
-                } else {
-                    // `space` or `round` on an axis: not one of the four older
-                    // values, and the reader that asks the enum only tiles if
-                    // that axis repeats — `Repeat` says "there is more than one
-                    // tile", which the tiling loop reads off the pair anyway.
-                    repeat = BackgroundRepeat::Repeat;
-                }
+                repeat = collapse_repeat(axes);
                 layers.push_back(repeat);
                 axes_layers.push_back(axes);
             }
+            // The two lists are matched up entry by entry and the shorter one
+            // is cycled (CSS Backgrounds 3 §3.4), so a list is never a reason
+            // to refuse the declaration and the stored list is kept whole: the
+            // list of images may still be on its way. Trimming it here would
+            // read the declarations out of order; CSSOM trims when the value is
+            // read back, not when it is set (Chromium 158, by the landing
+            // session on 8 December 2026).
             if (valid && !layers.empty()) {
                 style.background_repeat_layers = std::move(layers);
                 style.background_repeat_axes_layers = std::move(axes_layers);

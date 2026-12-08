@@ -6073,6 +6073,43 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     };
     if (is_custom_property(name)) return value;
     const std::string lower = ascii_lower(value);
+    if (name == "background-repeat") {
+        // CSSOM's computed value for `background-repeat` is not the text that
+        // was written. A pair of axes folds to the four keywords where it can
+        // -- `repeat repeat` is `repeat`, `no-repeat repeat` is `repeat-y` --
+        // and the list is one entry per image, so a list longer than the
+        // images keeps only the first entry. Both were measured against
+        // Chromium 158 by the landing session on 8 December 2026, on a page
+        // that asked 30 values of it; `space space` reading `space` and
+        // `round round` reading `round` is the same fold, and `space, round`
+        // on one image reading `space` is the list rule.
+        //
+        // A value this does not recognise is answered as it stands: an
+        // unrecognised `background-repeat` is not this function's to refuse.
+        const std::vector<std::string> items = split_top_level_commas(lower);
+        if (items.empty()) return value;
+        std::string joined;
+        for (const auto& item : items) {
+            const std::vector<std::string> words = split_components(item);
+            if (words.empty() || words.size() > 2) return value;
+            const std::string& x = words[0];
+            const std::string& y = words.size() == 2 ? words[1] : words[0];
+            std::string folded;
+            if (x == y) folded = x;                                   // repeat, space, round, no-repeat
+            else if (x == "repeat" && y == "no-repeat") folded = "repeat-x";
+            else if (x == "no-repeat" && y == "repeat") folded = "repeat-y";
+            else folded = x + " " + y;                                // space repeat, round no-repeat, ...
+            if (!joined.empty()) joined += ", ";
+            joined += folded;
+        }
+        const std::vector<std::string> images = split_top_level_commas(
+            computed_value(realm, subject, block, "background-image", depth + 1));
+        if (!images.empty() && images.size() < items.size()) {
+            const auto first = joined.find(", ");
+            if (first != std::string::npos) joined.resize(first);
+        }
+        return joined;
+    }
     if (name == "border-spacing") {
         // One component reads back one, two read back two — and the two
         // read back one when they resolve to the same number of pixels

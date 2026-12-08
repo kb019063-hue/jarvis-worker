@@ -1,6 +1,15 @@
 # A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has
 
-**Still open.** Since Phase 864 a `<style>`'s `media` attribute is the live
+**Done in Phase 966.** A connected stylesheet owner's null-namespace `media`
+attribute write now updates its existing sheet's list immediately, even when
+the text has not changed; removal updates it too. A removal of an absent
+attribute and writes of unrelated or namespaced attributes do not reset the
+list. The computed cascade and a previously held list see the same value.
+See [Phase 966](../phases/966-a-sheet-media-list-updates-on-an-attribute-write.md)
+and [finding 966](../findings/966-comparing-the-attribute-text-missed-writes.md).
+The account below describes the old behavior.
+
+Since Phase 864 a `<style>`'s `media` attribute is the live
 source of its sheet's `media` list again, and `getComputedStyle` follows it
 (the step back of Phase 857 is mended). Two things are left, neither a step
 back, measured on 6 December 2026 by the landing session on `main` with

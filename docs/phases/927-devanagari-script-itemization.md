@@ -171,3 +171,56 @@ versions. All final documentation/suite-shape, number, Python compilation
 and whitespace checks pass. The bounded task is complete; CI and
 watch-aware landing follow. General ScriptExtensions, Indic normalization/
 reordering, broader clusters and discovery/loading/cache policies remain open.
+
+## Main refresh for the documentation conflict
+
+The first finished head `e30557fed` became conflicting only in AGENTS.md's
+neighboring referrer-policy task row, so GitHub never started its CI. Took
+it back to draft before pushing. Merged main `a1e5c52ec` in `3493b36a9`,
+retaining main's updated row text and only our two new normalization-task
+lines. No script/matching production change was needed.
+
+On pushed `bba144e34`, all normal gates rerun: **895 engine suites +114
+cross-origin checks**, the same conformance/corpus/tree/XML/render results,
+strict same-main **119-page** pixels unchanged. The guarded
+`927-build-main-control.py` asserts **only FontRenderer.cpp differs in all
+executable sources/headers**, compiles main's exact version and relinks
+against the same other objects. Same-main configured CLI **179/195 →195/195**,
+exactly16 repaired rows; the separate normalization diagnostic remains
+**0/10**, exit1. Canonical own **ASan/UBSan5209 checks** rerun exclusively
+after push, no report; complete exclusive `make -j1 fuzz` rerun, zero findings.
+The earlier24 CLI results above are historical on the pre-refresh head;
+refreshed native gates cover their suites again.
+
+A third exclusive **31-repetition** cost run, same methodology, medians
+**main /main-copy /current** milliseconds:
+
+| Workload | Refreshed ms |
+| --- | --- |
+| system | 48.469 / 46.123 / 46.872 |
+| ordinary | 47.988 / 49.151 / 47.956 |
+| greek-control | 44.531 / 43.122 / 43.617 |
+| latin-danda | 46.411 / 46.110 / 45.290 |
+| deva-danda | 47.654 / 47.288 / 46.513 |
+| greek-danda | 45.175 / 44.885 / 44.682 |
+| mixed-danda | 46.583 / 46.165 / 45.994 |
+| inherited | 44.069 / 43.627 / 44.216 |
+| deva-inherited | 45.037 / 43.803 / 44.353 |
+| extension | 44.832 / 44.694 / 44.904 |
+| named-mark | 45.439 / 46.027 / 45.334 |
+| installed | 47.637 / 47.462 / 46.037 |
+
+Nine invariant pixel rows remain exactly equal, three intended rows differ.
+Inherited control **+0.147ms /0.3%** and extension **+0.072ms /0.2%** are slower
+in this run; earlier installed/named/Greek slowdowns do not reproduce, but
+remain recorded. No speedup or zero-overhead claim. Median peak-RSS ranges
+**26452–27120 / 26356–27116 / 26052–26772KiB**, not an attributable saving.
+Normal binary file bytes **17482912 →17482888**, configured CLI
+**17504472 →17504472** (build/layout noise, not an optimization).
+
+Reproduce after `make all` and `927-build-cli-fixture.py`:
+`python3 tests/font/927-build-main-control.py --main-ref a1e5c52ec58a348970ce36f1189fac88def835f7`;
+use `build/litebird-main-refresh-927` as strict diff BEFORE and
+`build/927-cli-main-refresh` as CLI `--binary` /cost `--before`. No build
+artifacts committed. Final docs/suite shape, numbers, Python compilation,
+fixture determinism and whitespace checks pass before handback.

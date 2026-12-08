@@ -25,7 +25,10 @@ after push. All **890 native suites**, broad conformance/differentials, strict
 **119-page** pixels and exclusive full fuzz pass. All **24** earlier font CLI controls pass. Two exclusive31-repetition cost
 runs preserve nine invariant RGBA rows; first-run slower controls (up to3.4%)
 do not reproduce in the second, but are recorded without a speedup or
-zero-overhead claim. Binary sizes unchanged. Bounded task complete. See
+zero-overhead claim. The documentation-conflict main refresh passes **895 suites**, same-main
+**179/195 →195/195**, strict119-page pixels, canonical own5209 sanitizer
+checks and exclusive fuzz again. Third31-repetition costs and build sizes
+are recorded in the phase, with no optimization claim. Bounded task complete. See
 [Phase 927](../phases/927-devanagari-script-itemization.md) for dependencies,
 commands, limits and completion status. Complex Indic syllable reordering,
 general ScriptExtensions and cluster matching remain open.

@@ -549,9 +549,10 @@ struct SvgAnimatedRectState : JsExotic {
 // SVG 2 §7.6: `SVGMatrix` is a plain 2x3. Chromium's members are writable on
 // the instance -- `m.a = 99` reads back 99 -- so this holds the six values in
 // the object and lets a page write them, which is what `SVGRect` does with its
-// four. The mutators the old spec had (`multiply`, `inverse`, `scale`) are gone
-// from SVG 2 and are not here; a page that wants them gets `DOMMatrix`, which
-// this engine does not implement, so `typeof DOMMatrix` is still `undefined`.
+// four. The five operations SVG 2 §7.6 points a page at DOMMatrix for are on
+// this interface instead: Chromium's SVGMatrix *is* DOMMatrix and answers
+// them, measured in the phase. `DOMMatrix` itself is still not here, so
+// `typeof DOMMatrix` is still `undefined`.
 struct SvgMatrixState : JsExotic {
     std::array<float, 6> values{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
 };
@@ -691,6 +692,72 @@ void setup_svg_matrix(Iface& I) {
             state.values[i] = static_cast<float>(to_double(value));
         });
     }
+
+    // The five operations, as Chromium 158 answers them (measured in the
+    // phase): each returns a fresh SVGMatrix and post-multiplies -- `m` then
+    // the argument, so `m.translate(1,2)` adds `m`'s own scale to its
+    // translation. A quarter turn goes through plain cosine and sine without
+    // the exact zeroes `transform="rotate(90)"` is snapped to (Chromium's
+    // `rotate(90)` on a matrix answers 1.2e-15 where the attribute answers
+    // 0), `translate` demands both of its arguments, `scale` takes one and
+    // ignores the rest, and a matrix with no inverse throws the
+    // `InvalidStateError` the standard names rather than a TypeError.
+    static const auto fresh = [](Realm& r, const std::array<float, 6>& values) {
+        auto out = std::make_shared<SvgMatrixState>();
+        out->values = values;
+        return r.make("SVGMatrix", out);
+    };
+    static const auto as_matrix = [](const JsValue& value, const char* what) -> SvgMatrixState* {
+        SvgMatrixState* state = state_of<SvgMatrixState>(value);
+        if (!state)
+            js_throw_type_error(std::string("Failed to execute '") + what +
+                                "' on 'SVGMatrix': parameter 1 is not of type 'SVGMatrix'.");
+        return state;
+    };
+    static const auto mine = []() {
+        auto& state = this_state<SvgMatrixState>("SVGMatrix");
+        return TransformMatrix2D(state.values[0], state.values[1], state.values[2],
+                                 state.values[3], state.values[4], state.values[5]);
+    };
+    static const auto six = [](const TransformMatrix2D& m) {
+        return std::array<float, 6>{m.a, m.b, m.c, m.d, m.e, m.f};
+    };
+
+    I.method("inverse", 0, [](Realm& r, Args) {
+        const TransformMatrix2D m = mine();
+        const float det = m.a * m.d - m.b * m.c;
+        if (det == 0.0f || !std::isfinite(det))
+            throw_dom(r, "InvalidStateError", "The matrix is not invertible.");
+        return fresh(r, {m.d / det, -m.b / det, -m.c / det, m.a / det,
+                         (m.c * m.f - m.d * m.e) / det, (m.b * m.e - m.a * m.f) / det});
+    });
+    I.method("multiply", 1, [](Realm& r, Args args) {
+        SvgMatrixState* other = as_matrix(args[0], "multiply");
+        const TransformMatrix2D theirs(other->values[0], other->values[1], other->values[2],
+                                       other->values[3], other->values[4], other->values[5]);
+        return fresh(r, six(mine().multiply(theirs)));
+    });
+    I.method("translate", 2, [](Realm& r, Args args) {
+        require_args(args, 2, "SVGMatrix.translate");
+        const auto tx = static_cast<float>(to_double(args[0]));
+        const auto ty = static_cast<float>(to_double(args[1]));
+        return fresh(r, six(mine().multiply(TransformMatrix2D::translation(tx, ty))));
+    });
+    I.method("scale", 1, [](Realm& r, Args args) {
+        require_args(args, 1, "SVGMatrix.scale");
+        const auto s = static_cast<float>(to_double(args[0]));
+        return fresh(r, six(mine().multiply(TransformMatrix2D::scale(s, s))));
+    });
+    I.method("rotate", 1, [](Realm& r, Args args) {
+        require_args(args, 1, "SVGMatrix.rotate");
+        const double rad = to_double(args[0]) * 3.14159265358979323846 / 180.0;
+        const double cs = std::cos(rad);
+        const double sn = std::sin(rad);
+        const TransformMatrix2D turn(static_cast<float>(cs), static_cast<float>(sn),
+                                     static_cast<float>(-sn), static_cast<float>(cs),
+                                     0.0f, 0.0f);
+        return fresh(r, six(mine().multiply(turn)));
+    });
 }
 
 void setup_svg_rect(Iface& I) {
@@ -1723,7 +1790,10 @@ void setup_svg_graphics_element(Iface& I) {
     I.node_method(&is_svg_graphics_element, "getScreenCTM", 0, [](Realm& realm, Node& node, Args) {
         const SvgCtm ctm = svg_element_ctm(shared(static_cast<Element&>(node)));
         auto matrix = std::make_shared<SvgMatrixState>();
-        matrix->values = {ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f};
+        // Not `getCTM()`'s matrix with the box added: a nested `<svg>` is a
+        // viewport `getCTM()` stops at, and the way to the page runs through
+        // every viewport, so the full composition is the one to offset.
+        matrix->values = {ctm.full_a, ctm.full_b, ctm.full_c, ctm.full_d, ctm.full_e, ctm.full_f};
         // The viewport's own place on the page. An element *inside* an SVG has
         // no layout box, so the offset comes from the `<svg>` root, which does:
         // its client box plus any scroll, exactly as `getBoundingClientRect`

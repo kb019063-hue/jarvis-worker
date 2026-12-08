@@ -678,7 +678,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`text-indent` moves no line**~~ **Done in Phase 900** ([phase](docs/phases/900-text-indent-moves-the-first-line.md), [finding](docs/findings/900-text-indent-was-read-and-never-laid.md)) ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
 | | | | |
-| **A logical inset moves no box, and loses to a physical one written before it** ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
+| ~~**A logical inset moves no box, and loses to a physical one written before it**~~ **Done in Phase 917** ([phase](docs/phases/917-logical-insets-move-the-box.md), [finding](docs/findings/917-a-logical-inset-was-computed-and-never-moved.md)) ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
 | | | | |
 | **In an `rtl` container a narrower block stands at the left, and a table's columns run left to right** ([task](docs/tasks/873-in-an-rtl-container-a-narrower-block-stands-at-the-left.md)) | | | |
 | | | | |
@@ -700,7 +700,7 @@ was when the last watch ended.
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
-| **A selection has no `extend()`** ([task](docs/tasks/894-a-selection-has-no-extend.md)) | | | |
+| ~~**A selection has no `extend()`**~~ **Done in Phase 918** ([phase](docs/phases/918-selection-extend-moves-the-focus.md), [finding](docs/findings/918-a-selection-could-not-extend.md)) ([task](docs/tasks/894-a-selection-has-no-extend.md)) | | | |
 | | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
@@ -890,7 +890,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` does not apply a `:host` rule to the host** ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
 | | | | |
-| **`getCTM()` of a nested `<svg>`, and of what is in it, is the outer one's; the matrix has no `inverse()`** ([task](docs/tasks/915-getctm-of-a-nested-svg-is-the-outer-ones.md)) | | | |
+| ~~**`getCTM()` of a nested `<svg>`, and of what is in it, is the outer one's; the matrix has no `inverse()`**~~ **Done in Phase 920** ([phase](docs/phases/920-the-nested-viewport-composes-and-the-matrix-answers-inverse.md), [finding](docs/findings/920-the-nested-viewport-was-invisible-and-the-matrix-had-no-inverse.md)) ([task](docs/tasks/915-getctm-of-a-nested-svg-is-the-outer-ones.md)) | | | |
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
@@ -908,5 +908,5 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **The page's own referrer policy is not read; since Phase 896 the response's `Referrer-Policy` header and `<meta name="referrer">` are read onto the document — the meta outranking the header, as Chromium answers — and its fetch/XHR use them; the `referrerpolicy` attribute, `noreferrer`, `document.referrer` and subresource `Referer` remain open.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
+| **The page's own referrer policy is read since Phase 896, and since Phase 919 its subresources and navigations work a `Referer` out from it — the `referrerpolicy` attribute, the `noreferrer` keyword, `document.referrer` and per-hop navigation `Referer` included.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
 | | | | |

@@ -1,5 +1,6 @@
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/css/CssParser.hpp"
+#include "litebird/dom/Document.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/ProcessingInstruction.hpp"
 #include "litebird/dom/TreeWalk.hpp"
@@ -394,6 +395,15 @@ ResourceRequestContext DocumentStyles::request_context(
     ctx.base_url = ctx.document_url;
     ctx.mode = mode;
     ctx.include_credentials = include_credentials;
+    // A page's subresources — its images, its background layers, its
+    // stylesheets, its fonts — send a `Referer` the way its fetch() and
+    // XMLHttpRequest have since Phase 878: from the document, worked out by
+    // the policy container's policy (Phase 919; the policy itself is read
+    // since Phase 896). The element sites override it with their own
+    // `referrerpolicy` attribute where one is given.
+    ctx.send_referrer = true;
+    ctx.referrer_url = ctx.document_url;
+    ctx.referrer_policy = doc.effective_referrer_policy();
 
     // HTML Standard §4.2.3: first `<base href>` in tree order sets document base URL.
     Url doc_url;
@@ -506,6 +516,9 @@ StyleResolver DocumentStyles::build_resolver(
                     link_ctx.include_credentials = true;
                 }
             }
+            // The link's own `referrerpolicy` attribute overrides the
+            // document's for this one request (Phase 919).
+            link_ctx.referrer_policy = Document::element_referrer_policy(el, doc);
 
             std::string link_env_cs = encoding_name_for_label(el.get_attribute("charset"));
             if (link_env_cs.empty()) link_env_cs = doc.character_set();
@@ -605,6 +618,9 @@ bool DocumentStyles::load_linked_stylesheet(
             ctx.include_credentials = true;
         }
     }
+    // The link's own `referrerpolicy` attribute overrides the document's
+    // for this one request (Phase 919).
+    ctx.referrer_policy = Document::element_referrer_policy(link, doc);
     std::string env_cs = encoding_name_for_label(link.get_attribute("charset"));
     if (env_cs.empty()) env_cs = doc.character_set();
 

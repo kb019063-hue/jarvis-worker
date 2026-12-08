@@ -749,8 +749,6 @@ was when the last watch ended.
 | | | | |
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) | | | |
 | | | | |
-| **Mapped places lose their value on a partial redefine** ([task](docs/tasks/938-mapped-places-lose-their-value-on-a-partial-redefine.md)) | | | |
-| | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
@@ -849,7 +847,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
-| **`Selection.extend(node)` with no offset throws, a doctype is taken, and a node of no document is taken** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
+| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` is still open** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
 | | | | |
 | **An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty** ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |

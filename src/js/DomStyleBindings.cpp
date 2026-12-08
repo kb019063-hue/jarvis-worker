@@ -354,22 +354,30 @@ bool one_of(const std::string& value, std::initializer_list<const char*> options
 bool normalize_text_decoration_line(const std::string& text, std::string& out) {
     const std::vector<std::string> components = split_components(ascii_lower(trim(text)));
     if (components.empty()) return false;
-    if (components.size() == 1 && components.front() == "none") {
-        out = "none";
+    // `none` and the two error keywords are alternatives to the line list,
+    // each on its own: `spelling-error grammar-error` and `spelling-error
+    // underline` are refused by both references.
+    if (components.size() == 1 &&
+        one_of(components.front(), {"none", "spelling-error", "grammar-error"})) {
+        out = components.front();
         return true;
     }
 
     std::vector<std::string> seen;
     out.clear();
     for (const std::string& component : components) {
-        if (!one_of(component, {"underline", "overline", "line-through", "blink", "spelling-error",
-                                "grammar-error"}) ||
+        if (!one_of(component, {"underline", "overline", "line-through", "blink"}) ||
             std::find(seen.begin(), seen.end(), component) != seen.end()) {
             return false;
         }
-        if (!out.empty()) out += ' ';
-        out += component;
         seen.push_back(component);
+    }
+    // Both references write the lines in this order, whatever order they
+    // were written in (`line-through underline` reads `underline line-through`).
+    for (const char* word : {"underline", "overline", "line-through", "blink"}) {
+        if (std::find(seen.begin(), seen.end(), word) == seen.end()) continue;
+        if (!out.empty()) out += ' ';
+        out += word;
     }
     return true;
 }
@@ -1767,11 +1775,18 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
 
     if (name == "text-decoration") {
         std::string line, style = "solid", color = "currentcolor", thickness = "auto";
-        bool seen_style = false, seen_color = false, seen_thickness = false;
+        bool seen_style = false, seen_color = false, seen_thickness = false, line_is_error = false;
         for (const auto& part : parts) {
             const std::string pl = ascii_lower(part);
             std::string normalized;
-            if (pl == "none" || pl == "underline" || pl == "overline" || pl == "line-through" || pl == "blink") {
+            if (pl == "spelling-error" || pl == "grammar-error") {
+                // An error keyword takes the line slot alone: with any other
+                // line word the value is refused, as both references answer.
+                if (!line.empty()) return false;
+                line = pl;
+                line_is_error = true;
+            } else if (pl == "none" || pl == "underline" || pl == "overline" || pl == "line-through" || pl == "blink") {
+                if (line_is_error) return false;
                 if ((pl == "none" && !line.empty()) || line == "none") return false;
                 const auto words = split_components(line);
                 if (std::find(words.begin(), words.end(), pl) != words.end()) return false;

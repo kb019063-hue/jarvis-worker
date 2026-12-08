@@ -86,7 +86,9 @@ TEST(a_value_the_property_grammar_does_not_take_is_not_stored) {
     assert(length() == "0");
     assert(css_text().empty());
     set("text-decoration-line", "OVERLINE underline");
-    assert(value("text-decoration-line") == "overline underline");
+    // Both references write the lines in their canonical order, whatever
+    // order they were written in (Phase 933's review).
+    assert(value("text-decoration-line") == "underline overline");
     clear();
     set("text-decoration-line", "spelling-error");
     assert(value("text-decoration-line") == "spelling-error");

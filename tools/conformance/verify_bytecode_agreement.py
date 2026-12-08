@@ -1137,6 +1137,28 @@ AGREES: list[Case] = [
     Case("var s='';var it={};it[Symbol.iterator]=function(){return {next:function(){s+='n';return {value:undefined,done:false}},return:function(){s+='r';return {}}}};try{try{throw it}catch([a=b,b]){s+='body'}}catch(e){s+=':'+e.name}s", "abrupt catch TDZ closes iterator quietly"),
     Case("var k=function(){throw 'K'};try{throw null}catch({[k()]:a}){'bad'}", "nullish catch throws TypeError before computed key"),
     Case("function g(){gc();return 5}try{throw [undefined,undefined]}catch([a=g(),b=a+2]){a+':'+b}", "GC across catch default keeps catch slots aligned"),
+    # Phase 958: Annex B.3.3 sloppy block/switch/if function hoisting and
+    # non-capturing (shadowed / top-level) nested functions.
+    Case("{ function g() { return 1; } } typeof g", "sloppy block function visible after block"),
+    Case("{ function g() { return 1; } } g()", "sloppy block function callable after block"),
+    Case("var b = typeof g; { function g() { return 1; } } b + ':' + g()", "sloppy block function initialized to undefined before block"),
+    Case("if (false) { function g() { return 1; } } typeof g + ':' + g", "skipped block function leaves outer var undefined"),
+    Case("if (true) function g() { return 1; } g()", "Annex B.3.4 if-arm function declaration executes and hoists"),
+    Case("if (false) function g() { return 1; } else function g() { return 2; } g()", "Annex B.3.4 else-arm function declaration executes and hoists"),
+    Case("if (false) function g() { return 1; } typeof g + ':' + g", "Annex B.3.4 untaken if-arm leaves var undefined"),
+    Case("let g = 1; if (true) function g() { return 2; } g", "Annex B.3.4 if-arm function does not clash with outer let"),
+    Case("function h() { var b = g; { function g() { return 9; } } return typeof b + ':' + g(); } h()", "sloppy block function inside function initializes undefined then updates"),
+    Case("function h(g) { { function g() { return 2; } } return g; } h(1)", "block function skips hoisting when parameter shares name"),
+    Case("switch (1) { case 1: function g() { return 4; } } g()", "switch case function hoists when clause runs"),
+    Case("switch (2) { case 1: function g() { return 4; } } typeof g + ':' + g", "switch case function stays undefined when clause skipped"),
+    Case("'use strict'; { function g() { return 1; } } typeof g", "strict block function does not hoist"),
+    Case("let g = 10; { function g() { return 20; } } g", "block function skips hoisting when script let shares name"),
+    Case("var f = 1; { f = 2; function f() { return 3; } } f", "block function copies current block binding value on evaluation"),
+    Case("var f = 1; { function f() { return 2; } f = 3; } typeof f + ':' + f()", "later mutation of block binding leaves hoisted var untouched"),
+    Case("function o() { { function f() { return 1; } { function f() { return 2; } } } return f(); } o()", "nested block function skips hoisting when outer block declares same name"),
+    Case("function o() { let x = 1; function f() { var x = 2; return x; } return f() + ':' + x; } o()", "inner var shadowing outer let does not capture"),
+    Case("function o() { let x = 1; function f(x) { return x; } return f(2) + ':' + x; } o()", "inner parameter shadowing outer let does not capture"),
+    Case("function fact(n) { return n <= 1 ? 1 : n * fact(n - 1); } fact(4)", "top-level script recursion stays on VM"),
 ]
 
 # Whole methods/classes are not yet compiled; the compiler-body test is not
@@ -1173,6 +1195,27 @@ REFUSES: list[Case] = [
     Case("try{throw 3}catch(e){function f(){return e}f()}", "function in catch would capture its binding"),
     Case("while(true){try{1;throw 2}catch(e){break}}", "script catch jump with expression completion"),
     Case("while(true){try{1;try{break}finally{}}catch(e){}}", "script live-handler jump with expression completion"),
+    # Phase 958: closures over enclosing local bindings and named function
+    # expression self-references (the VM has no closure cells and must refuse
+    # rather than fall back to globals).
+    Case("{ function f() { return x; } let x = 1; f() }", "block function reading block let"),
+    Case("{ var f = function () { return x; }; let x = 2; f() }", "function expression reading block let"),
+    Case("{ let f = () => x; let x = 3; f() }", "arrow function reading block let"),
+    Case("{ let x = 1; var f = () => { x++; return x; }; f(); f() }", "arrow function updating block let"),
+    Case("function f() { let x = 1; function g() { return x; } x = 7; return g(); } f()", "nested function reading enclosing function let"),
+    Case("{ let x = 1; function f() { return typeof x; } f() }", "typeof on enclosing block let"),
+    Case("{ let x = 1; function f() { x = 9; } f(); x }", "assignment to enclosing block let"),
+    Case("{ let x = 1; function f() { x += 2; } f(); x }", "compound assignment to enclosing block let"),
+    Case("{ let x = 1; function f() { for (x of [4, 5]) {} } f(); x }", "for-of assignment to enclosing block let"),
+    Case("{ const x = 5; function f() { return x; } f() }", "block function reading block const"),
+    Case("function f(a) { function g() { return a; } return g(); } f(4)", "nested function reading enclosing parameter"),
+    Case("function f() { var a = 4; function g() { return a; } return g(); } f()", "nested function reading enclosing function var"),
+    Case("function f() { let x = 1; function g() { function h() { return x; } return h(); } return g(); } f()", "multi-level closure reading outer let"),
+    Case("{ function f() { return g(); } function g() { return 42; } f() }", "sibling hoisted block function capture"),
+    Case("{ function f() { return typeof f; } f() }", "self-referencing block function"),
+    Case("function o() { function f() { return g(); } function g() { return 42; } return f(); } o()", "sibling hoisted inner function capture"),
+    Case("switch (1) { case 1: let x = 9; function f() { return x; } f(); }", "function reading switch-scope let"),
+    Case("var f = function self(n) { return n <= 1 ? 1 : n * self(n - 1); }; f(4)", "named function expression self-reference"),
 ]
 
 

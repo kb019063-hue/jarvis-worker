@@ -333,15 +333,19 @@ board_lines() { grep -c "^pr comment 1 " "$W/calls"; }
 printf 'Lander: #7 is worse than main, I think\n\nThe page.\n' > "$W/worse.md"; b0="$(board_lines)"
 say7 "\`worse\` with a first line that is not the line: nothing is posted" 3 "has to begin \"Lander: #7 made main worse in one thing: \"" 4 worse 7 "$W/worse.md"
 printf 'Lander: #7 made main worse in one thing: a `not` is dropped.\n\nThe page, and both answers.\n' > "$W/worse.md"
-echo "0000000000000000000000000000000000000000" > "$W/state/read/7"
-say7 "...the line, of a pull request that was not read at its head: nothing is posted" 3 "was not read at that head" 4 worse 7 "$W/worse.md"
+# The person, 8 December 2026: one that breaks something main has right goes
+# back. `worse` is left for a pull request that is on main already.
+say7 "...the line, and #7 is still open: nothing is posted, the word is \`sendback\`" 3 "is still open, and a pull request that breaks something main has right goes back" 4 worse 7 "$W/worse.md"
 same "...nor on the board" "$(board_lines)" "$b0"
-echo "$H7" > "$W/state/read/7"
-say7 "...read: the note in #7" 0 "" 5 worse 7 "$W/worse.md"
+pr 7 state '"CLOSED"'
+say7 "...closed and not merged: nothing either" 3 "GitHub did not say that #7 is merged (it said: 'CLOSED')" 4 worse 7 "$W/worse.md"
+pr 7 state '"MERGED"'
+say7 "...merged by its agent: the note in #7" 0 "" 5 worse 7 "$W/worse.md"
 same "...and its first line, alone, on the board" "$(board_lines) $(cat "$W/state/land/worse7.md")" "$((b0 + 1)) Lander: #7 made main worse in one thing: a \`not\` is dropped."
 printf 'Lander: #7 was merged against a rule: while a watch was on.\n' > "$W/rule.md"
 say7 "\`rule\`, with \`board\`: the board alone" 0 "" 5 rule 7 "$W/rule.md" board
 same "...its line" "$(board_lines) $(cat "$W/state/land/rule7.md")" "$((b0 + 2)) Lander: #7 was merged against a rule: while a watch was on."
+pr 7 state '"OPEN"'
 unset CHECK_PR
 
 # Whether GitHub will merge the watch's own pull request after `land last`

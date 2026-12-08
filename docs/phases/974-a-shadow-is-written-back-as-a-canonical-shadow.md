@@ -6,9 +6,10 @@ valid `box-shadow` was checked but its text echoed as written, where both refere
 canonical shadow of their own. `setProperty('box-shadow', '0 0 2px red')` read back
 `0 0 2px red`; both jsdom 31.0.0 and Chromium 158.0 write `red 0px 0px 2px`.
 
-The review of the row measured eighty-two shapes in both references, at every write path
-(`setProperty`, `cssText`, the `style` attribute, the camel accessor), and the two agree on
-every graded field ([finding](../findings/974-what-a-canonical-shadow-writes.md)): per comma
+The review of the row measured seventy shapes in both references, eighteen of them at every
+write path (`setProperty`, `cssText`, the `style` attribute, the camel accessor), and the two
+agree on every graded field
+([finding](../findings/974-what-a-canonical-shadow-writes.md)): per comma
 layer, the colour first in the form a colour is written back as, the lengths in x, y, blur,
 spread order in their own canonical text, `inset` last; no colour is invented where the layer
 has none; layers join with a comma and one space.

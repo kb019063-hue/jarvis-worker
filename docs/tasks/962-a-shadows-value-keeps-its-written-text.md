@@ -21,8 +21,9 @@ taken — and left the text as it was written, which is this row.
 
 **Done in Phase 974 and closed by the review of
 [Phase 974](../phases/974-a-shadow-is-written-back-as-a-canonical-shadow.md)
-([finding](../findings/974-what-a-canonical-shadow-writes.md)).** Eighty-two shapes were
-measured in both references at every write path, and the two agree on every graded field: a
+([finding](../findings/974-what-a-canonical-shadow-writes.md)).** Seventy shapes were
+measured in both references — eighteen of them at every write path — and the two agree on
+every graded field: a
 valid shadow is written back per comma layer with the colour first in the form a colour is
 written back as, the lengths in their own canonical text, `inset` last — `0 0 2px red` is
 `red 0px 0px 2px`, `inset 0 0 2px red` is `red 0px 0px 2px inset`, and a layer with no colour

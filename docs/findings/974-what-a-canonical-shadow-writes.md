@@ -1,9 +1,10 @@
 # What a canonical shadow writes
 
 **What a canonical shadow writes.** jsdom 31.0.0 and Chromium 158.0 were measured field by
-field on `0 0 2px red` and eighty further shapes — every colour spelling, length spelling,
-`calc()` and `inset` position, through `setProperty`, `cssText`, the `style` attribute and the
-camel accessor. The two agree on every graded field, and the shape they write is this:
+field on `0 0 2px red` and sixty-nine further shapes — every colour spelling, length spelling,
+`calc()` and `inset` position — eighteen of them through `setProperty`, `cssText`, the `style`
+attribute and the camel accessor, the rest through `setProperty`. The two agree on every
+graded field, and the shape they write is this:
 
 **Per comma layer, one entry: the colour first, then the lengths in x, y, blur, spread order,
 then `inset`.** A layer with no colour keeps none — no colour is invented. Layers are joined

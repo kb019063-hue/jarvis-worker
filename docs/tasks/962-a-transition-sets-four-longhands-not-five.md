@@ -14,9 +14,18 @@ take, `cssText` `transition: 1s allow-discrete;` and `transition-behavior` readi
 `allow-discrete` — is refused here outright. `animation`'s family is not part of this row
 (`animation-behavior` does not exist yet in either reference's shorthand).
 
-**Still open:** add the `transition-behavior` longhand to the transition shorthand's expansion,
-its reset value `normal`, and the `allow-discrete` (and `allow-discrete normal`) keyword the
-shorthand takes in CSS Transitions 2.
+Phase 970 adds `transition-behavior`, its initial value and the fifth
+longhand of a single-layer shorthand, including `normal`, `allow-discrete` and
+CSS-wide keywords. It measures 12 healed declaration-list answers and a
+separate browser matrix with no lost answers. See
+[phase 970](../phases/970-transition-behavior.md).
+
+**Still open:** Multi-layer `transition` shorthands remain unsupported, and
+lists of longhands cannot be recomposed into a shorthand. Existing timing-function
+normalization and comprehensive transition grammar are incomplete. `var()`
+resolution is a separate engine-wide task. This only covers CSSOM/computed
+values; it does not implement discrete-property animation. The task remains
+open for those parts rather than claiming all transition behavior works.
 
 ## Files
 

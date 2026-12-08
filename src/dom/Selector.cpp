@@ -182,16 +182,22 @@ struct SelectorParser {
         return true;
     }
 
-    bool parse_list(SelectorList& out, bool relative, char closing) {
+    bool parse_list(SelectorList& out, bool relative, char closing, bool allows_pseudo_element = false) {
         if (++depth > 64) return false;
         out.m_relative = relative;
         for (;;) {
             Complex complex;
             if (!parse_complex(complex, relative)) return false;
-            // A pseudo-element is the subject of a selector, never a part of
-            // one that another selector is matched by (Selectors 4 §3.2), so
-            // `:not(::backdrop)` and `:is(::backdrop)` are not selectors.
-            if (closing && !complex.compounds.back().pseudo_element.empty()) return false;
+            // A pseudo-element is featureless, and so cannot be matched by
+            // any other selector (Selectors 4 §3.6.1): `:not(::before)` and
+            // `:has(::before)` are not selectors (§4.3, §4.5). Selectors 4
+            // §4.2 says one is not valid within `:is()` either; Chromium 158
+            // and jsdom 31 both take `::before` and `::after` there and match
+            // nothing, and so does this. `::backdrop` is not one inside them:
+            // that is what Phase 776 decided and its suite holds, and this
+            // matcher leaves it alone.
+            const std::string& subject = complex.compounds.back().pseudo_element;
+            if (closing && !subject.empty() && (!allows_pseudo_element || subject == "backdrop")) return false;
             out.m_selectors.push_back(std::move(complex));
             skip_space();
             if (peek() == ',') { ++pos; continue; }
@@ -351,9 +357,11 @@ struct SelectorParser {
     }
 
     /// `pseudo_element`, when given, is set to the name of the pseudo-element
-    /// the text names: `::backdrop`, the one pseudo-element this matcher
-    /// gives a cascade of its own. The others stay what they were -- valid to
-    /// write, and nothing an element is.
+    /// the text names: `::before` and `::after` (CSS Pseudo-Elements 4 §4.1,
+    /// with their legacy single-colon spellings, Selectors 4 §3.6.1) and
+    /// `::backdrop` (CSS Positioned Layout 4 §3.2) -- the three this matcher
+    /// gives a cascade of their own. The others stay what they were -- valid
+    /// to write, and nothing an element is.
     bool parse_pseudo(PseudoPart& out, std::string* pseudo_element) {
         bool element = false;
         if (peek() == ':') { ++pos; element = true; }
@@ -368,9 +376,10 @@ struct SelectorParser {
                                                  "placeholder", "marker", "backdrop", "file-selector-button",
                                                  "slotted", "part", "cue"};
             if (std::find(std::begin(known), std::end(known), name) == std::end(known)) return false;
-            // CSS Positioned Layout 4 §7.2: `::backdrop`, the pseudo-element
-            // of an element in the top layer. It has no argument.
-            if (name == "backdrop") {
+            // CSS Positioned Layout 4 §3.2: `::backdrop`, the pseudo-element
+            // of an element in the top layer. It has no argument, and neither
+            // has `::before` or `::after` (CSS Pseudo-Elements 4 §4.1).
+            if (name == "backdrop" || name == "before" || name == "after") {
                 if (functional) return false;
                 if (pseudo_element) *pseudo_element = name;
             }
@@ -401,7 +410,13 @@ struct SelectorParser {
         };
         if (!functional) {
             for (const auto& entry : simple) {
-                if (name == entry.name) { out.kind = entry.kind; return true; }
+                if (name != entry.name) continue;
+                out.kind = entry.kind;
+                // `:before` and `:after` are the legacy spellings of the two
+                // generated pseudo-elements (Selectors 4 §3.6.1), as this
+                // engine's own style parser reads them.
+                if (pseudo_element && (name == "before" || name == "after")) *pseudo_element = name;
+                return true;
             }
             return false;
         }
@@ -426,7 +441,11 @@ struct SelectorParser {
             out.kind = name == "not" ? Pseudo::Not : name == "has" ? Pseudo::Has : Pseudo::Is;
             out.no_specificity = name == "where";
             out.list = std::make_shared<SelectorList>();
-            return parse_list(*out.list, out.kind == Pseudo::Has, ')');
+            // Phase 930: `::before` and `::after` are pseudo-elements here
+            // as `::backdrop` has been since Phase 776, so `:not(::before)`
+            // and `:has(::before)` are not selectors; `:is()` and `:where()`
+            // take them, as both references do, and match nothing with them.
+            return parse_list(*out.list, out.kind == Pseudo::Has, ')', out.kind == Pseudo::Is);
         }
         if (name == "lang") {
             // Selectors 4: `:lang( <language-range> )`. Phase 735: this used

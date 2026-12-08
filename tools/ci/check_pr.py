@@ -2838,7 +2838,7 @@ def show_watch() -> int:
     return 0 if watch.on else 1
 
 
-def write_status(first: str, rest: str, until: datetime | None) -> int:
+def write_status(first: str, rest: str, until: datetime | None, name: str) -> int:
     """Write the status comment of the board: rewrite the one of this watch, or add one."""
     prs = gh_json("pr", "list", "--state", "open", "--limit", "100", "--json", "number,title")
     board = board_number(prs)
@@ -2847,6 +2847,9 @@ def write_status(first: str, rest: str, until: datetime | None) -> int:
         sys.exit("the board could not be read (an open pull request whose title begins with BOARD:)")
     body = first + ("\n\n" + rest if rest else "")
     last = watch_state(comments, now_utc())
+    refusal = anothers_watch(last, name)
+    if refusal:
+        sys.exit(refusal)
     stray = stray_status(comments, last.comment) if rewrites(last, until) else None
     if stray is not None:
         # Written anew at the foot, where every reader looks (`stray_status`).
@@ -2897,6 +2900,33 @@ def not_the_landing_session(environment: dict, end: datetime | None, now: dateti
     return None
 
 
+def anothers_watch(last: Watch, name: str) -> str | None:
+    """Why `watch --beat` or `watch --off` under `name` writes nothing: the watch that is on is another's.
+
+    Since 8 December 2026 there are two landing sessions
+    (docs/rules/landing.md, "The two landing sessions"): Lander, and Junco,
+    which lands and changes nothing. There is still one status comment, and every
+    agent's answer hangs on its last line. Two sessions that each write it
+    would take it from one another at every look: the name and the hour would
+    flip, and the first of the two to end would tell every agent "no watch is
+    on" while the other's lot was in its run, which is how #547 came to merge
+    `main` into heads that a lot was testing on 28 November (#478, #481).
+
+    So a watch that is on is the one's whose name it bears, until that one
+    ends it, its hour comes, or it has not looked for half an hour. The other
+    is told so here, and works beside the watch without the status: it
+    builds no lot and merges nothing.
+    """
+    if last.state == "on" and last.name and last.name != name:
+        return (f"nothing was written. {last.name}'s watch is on until {last.until:{STAMP}} UTC (last look "
+                f"{last.looked:{STAMP}}), and one watch at a time holds `main`: the one whose name the status "
+                f"bears. Beside it you read, try and write notes, and you build no lot and merge nothing "
+                f"(docs/rules/landing.md, \"The two landing sessions\"). It is yours to start when the "
+                f"board says OFF, when that hour has come, or when {last.name} has not looked for "
+                f"{QUIET_AFTER_MINUTES} minutes")
+    return None
+
+
 def beat(until: str, name: str) -> int:
     """The landing session's: say that a watch is on until `until`, and that it has just looked."""
     try:
@@ -2907,7 +2937,7 @@ def beat(until: str, name: str) -> int:
     if refusal:
         sys.exit(refusal)
     first = f"{name}: WATCH ON until {end:{STAMP}} UTC. Last look {now_utc():{STAMP}} UTC."
-    return write_status(first, WATCH_ON_TEXT.format(quiet=QUIET_AFTER_MINUTES, name=name), end)
+    return write_status(first, WATCH_ON_TEXT.format(quiet=QUIET_AFTER_MINUTES, name=name), end, name)
 
 
 def watch_off(text: str, name: str) -> int:
@@ -2916,7 +2946,7 @@ def watch_off(text: str, name: str) -> int:
     if refusal:
         sys.exit(refusal)
     first = f"{name}: WATCH OFF since {now_utc():{STAMP}} UTC. {text}".rstrip()
-    return write_status(first, "", None)
+    return write_status(first, "", None, name)
 
 
 def check_landed(number: int, wait: int) -> int:
@@ -3810,6 +3840,15 @@ def self_test() -> int:
                      at("2026-11-23 05:10")).state, "none"),
         ("the name in the status comment is the landing session's",
          watch_state([said("Osprey: WATCH OFF since 2026-11-23 06:01 UTC.")], at("2026-11-23 07:00")).name, "Osprey"),
+        ("two landing sessions, one status: a watch that is on is its own name's to write (8 December); "
+         "one that is off, over or quiet is anybody's to follow",
+         [(anothers_watch(watch_state(board, at("2026-11-23 05:10")), "Junco") or "")[:44],
+          anothers_watch(watch_state(board, at("2026-11-23 05:10")), "Lander"),
+          anothers_watch(watch_state(board, at("2026-11-23 05:40")), "Junco"),
+          anothers_watch(watch_state(board, at("2026-11-23 13:00")), "Junco"),
+          anothers_watch(watch_state([off], at("2026-11-23 07:00")), "Junco"),
+          anothers_watch(watch_state([], at("2026-11-23 07:00")), "Junco")],
+         ["nothing was written. Lander's watch is on un", None, None, None, None, None]),
         ("a look of the same watch rewrites its status comment; so does its end",
          [rewrites(watch_state(board, at("2026-11-23 05:10")), at("2026-11-23 12:00")),
           rewrites(watch_state(board, at("2026-11-23 05:10")), None),

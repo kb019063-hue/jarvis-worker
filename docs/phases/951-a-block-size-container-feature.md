@@ -65,10 +65,14 @@ so they cannot disagree about what the prelude says.
   `(min-width: 400px) or (min-height: 100px)`.
 - **test262 is unmoved**: container queries are CSS, not ECMAScript, so the
   subset this engine runs does not reach them.
-- **The reftest ledger is unmoved**, measured both ways rather than assumed:
-  `make reftests` gives **357 agree, 145 disagree of 502 pairs** and "ledger: 145
-  pair(s) recorded, and exactly those this run" — byte-identical on the build
-  before this phase and the build after it.
+- **The reftest ledger is unmoved by this change**, measured both ways rather
+  than assumed. On the tree this was written against — `main` at `d0c8f7a`, before
+  Phase 942 landed — `make reftests` gave **357 agree, 145 disagree of 502 pairs**
+  and "ledger: 145 pair(s) recorded, and exactly those this run", the same on the
+  build before this phase and the build after it. On the merged tree, with
+  Phase 942's two background-clip inherit pairs in it, the same run gives
+  **359 agree, 143 disagree**, again matching the ledger exactly: the gain is
+  Phase 942's and this phase moves neither number.
 - **Unit suites:** new `tests/suites/951-a-block-size-container-feature.cpp`
   (22 cases: the repro, both sides of min/max, `min-block-size`,
   `max-block-size`, the range forms, `height = 400px`, a chained range, the

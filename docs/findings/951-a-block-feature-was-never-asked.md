@@ -38,9 +38,11 @@ before proximity is consulted.
 **Measured.** The task file's repro reads `rgb(0, 0, 0)` before and
 `rgb(1, 2, 3)` after, through `getComputedStyle`; an `inline-size` container of the
 same size still declines the block axis. The reftest ledger was measured both
-ways rather than presumed: **357 agree, 145 disagree of 502 pairs**, identical on
-the build before and after, which matters because a change to which container
-answers a rule can repaint any page that holds one. Suite 951 fails 12 of 22
+ways rather than presumed: **357 agree, 145 disagree of 502 pairs** on the tree
+the work was done on, identical on the build before and after the change, and
+**359 / 143** once Phase 942's two pairs landed, with the ledger matching exactly
+in both runs. That matters because a change to which container answers a rule can
+repaint any page that holds one. Suite 951 fails 12 of 22
 cases on the old build and passes all 22 after; `make -j2 test` 901/901.
 
 **The rule it leaves.** *A feature's axis decides which containers may answer it,

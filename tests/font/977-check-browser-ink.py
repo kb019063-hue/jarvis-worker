@@ -5,6 +5,7 @@ Run after 977-check-ignorable-render.py has materialized case pages. Browser
 screenshots capture the complete page (not a clipped text advance box).
 Normalized black-pixel shape/area/extent, not baseline placement, is tested.
 The real CLI host configures only existing public font fallback APIs.
+Requires Pillow11.3.0 to decode Chromium RGB and engine RGBA PNGs.
 """
 import argparse
 import hashlib
@@ -15,12 +16,13 @@ import subprocess
 import sys
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'tools/conformance'),str(ROOT/'tools/selectors'),str(ROOT/'tools/reference')]
-from render_check import read_png
+from PIL import Image
 from diff_selectors import reference_root
 
 def signature(path):
-    im=read_png(path)
-    points=[(x,y) for y in range(im.height) for x in range(im.width) if im.at(x,y)==(0,0,0,255)]
+    with Image.open(path) as image:
+        rgba=image.convert('RGBA');width=rgba.width
+        points=[(i%width,i//width) for i,pixel in enumerate(rgba.getdata()) if pixel==(0,0,0,255)]
     xmin=min((x for x,y in points),default=0);ymax=max((y for x,y in points),default=0)
     digest=hashlib.sha256(';'.join(f'{x}:{y}' for x,y in sorted((x-xmin,ymax-y) for x,y in points)).encode()).hexdigest()
     return [len(points),max((x for x,y in points),default=xmin-1)-xmin+1,digest]

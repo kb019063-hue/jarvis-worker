@@ -34,6 +34,20 @@ bytes and the extra float took it to exactly 400). An auto height is
 then definite for the child's own line sizing, so its item stretches to
 it: `#c` is 20 tall, as Chromium has it.
 
+Lander's watch sent the first cut back: the re-flow passed the
+equal-split probe width of pass 1, which placement overwrites there but
+nothing overwrites after it, so an auto-width nested container came back
+as an equal share of its row — 100px where Chromium and `main` give 24.
+The re-flow now passes the border box placement gave the box (and
+`layout_flex` reads its `containing_width` as a border box, so the
+content width alone would subtract a padded item's padding twice).
+Every row of the watch's two pages re-measured as Chromium has it.
+Sedge's #964, stood down in favour of this claim, named the third
+reader: `layout_grid()` reads the gap fields too, and a grid's
+percentage `gap` is still the raw number here as on `main` — out of
+this row's two lines (a *flex* container's gap), left for the row that
+takes it.
+
 **Measured:** both table rows off `--dump-layout` — `#b` `70 0 50 20`,
 `#c` `20 0 20 20` — pinned by
 `tests/suites/956-a-percentage-gap-is-a-share-of-the-width.cpp` with a

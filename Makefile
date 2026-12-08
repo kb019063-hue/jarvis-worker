@@ -896,6 +896,29 @@ events-selftest:
 	@python3 tools/computed/diff_events.py --self-test
 	@python3 tools/computed/events_corpus.py --vocabulary
 
+## a form's state — `value` against `defaultValue` and the dirty flag, `type` changed
+## under a live control, the validity flags (`valueMissing`, `typeMismatch`,
+## `badInput`, `stepMismatch`, `rangeOverflow`, `customError`), `checkValidity` on a
+## control and on its form, `willValidate` and a disabled `fieldset`, `<select>`
+## single and multiple, radio groups, `label.control`, `<output>`, `stepUp`,
+## `setSelectionRange`, the live `elements` list, `requestSubmit` and the submit
+## event, and `FormData`. Every question builds its own form from one template, so
+## nothing one question does is visible to another. Graded only where jsdom and
+## Chromium agree.
+.PHONY: diff-forms diff-forms-write diff-forms-mutation forms-selftest
+diff-forms: $(TARGET)
+	@python3 tools/computed/diff_forms.py --binary $(TARGET)
+
+diff-forms-write: $(TARGET)
+	@python3 tools/computed/diff_forms.py --binary $(TARGET) --write
+
+diff-forms-mutation: $(TARGET)
+	@python3 tools/computed/diff_forms.py --binary $(TARGET) --mutation
+
+forms-selftest:
+	@python3 tools/computed/diff_forms.py --self-test
+	@python3 tools/computed/forms_corpus.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

@@ -707,6 +707,8 @@ was when the last watch ended.
 | | | | |
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
+| **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
+| | | | |
 | ~~**A selection has no `extend()`**~~ **Done in Phase 918** ([phase](docs/phases/918-selection-extend-moves-the-focus.md), [finding](docs/findings/918-a-selection-could-not-extend.md)) ([task](docs/tasks/894-a-selection-has-no-extend.md)) | | | |
 | | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |

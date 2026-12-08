@@ -13,7 +13,9 @@ complete-text shaper give the base only,160 black pixels/10px; layout/CLI
 paints328/22. Arabic, Syriac, Nko and Thaana counterparts do the same.
 `977-check-ignorable-render.py --diagnostic-fragments` keeps these ten
 intentionally red questions separately from the output-policy acceptance.
-The independent browser/main/candidate width and ink trials still ask them.
+The independent526-case browser/main/candidate trials still ask them:
+all widths agree (20px), but Chromium paints160/10 versus328/22 on both
+main and candidate. This is a paint-only script-fragment disagreement.
 
 Repair script-context propagation across layout shaping fragments without
 changing named matching or incorrectly suppressing GSUB-consumed controls.

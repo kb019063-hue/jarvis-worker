@@ -26,7 +26,7 @@ script context, API/loading/cache or resource bound changes.
 `977-make-ignorable-fixtures.py` builds six CC0 geometric fonts from scratch
 with fontTools4.61.1; uharfbuzz0.52.0/HarfBuzz12.1.0 generates690 contracts.
 Space/no-space, mapped/unmapped controls and a Latin ccmp-consuming font
-separate output deletion from coverage and GSUB behavior. All16 supported
+separate output deletion from coverage and GSUB behavior. Sixteen supported
 script witnesses,33 control representatives, selectors/default/nondefault
 cmap14, mark-base/mark-ligature/mark-mark positioning, visible missing glyphs,
 leading/only controls and logical/visual RTL are represented. Source cluster
@@ -49,3 +49,37 @@ Draft/WIP until complete.
 
 - [HB12.1 hide policy](https://github.com/harfbuzz/harfbuzz/blob/12.1.0/src/hb-ot-shape.cc#L828-L851)
 - [HB12.1 deletion/cluster policy](https://github.com/harfbuzz/harfbuzz/blob/12.1.0/src/hb-buffer.cc#L656-L700)
+
+
+## Targeted independent results on32f024b main vs019c4721 production
+
+- Clean native main rebuilt against the final new suite: **829 failed
+  assertions**. Candidate: **690 direct +576 public,16992 checks**, all pass.
+- Configured real CLI: **367/516 →516/516** exact spatial-ink contracts.
+  These are HB12.1+geometric-outline expectations, not candidate snapshots.
+- Independent Chromium158 geometry trial: **526/526 main and candidate**.
+  It mends nothing because advances were already correct: this is why a
+  width-only browser trial was insufficient for this task.
+- Independent actual Chromium PNG trial: **526 cases, main159 wrong,
+  candidate10 wrong;149 mended, zero LOST**. It compares black-pixel area,
+  extent and normalized spatial digest, not just dimensions or text color.
+  Images include the whole800×600 viewport, not the advance-width crop that
+  could conceal trailing ink. Pillow11.3 decodes browser RGB and engine RGBA.
+- The remaining ten wrong ink answers are unchanged RTL joiner paint
+  fragments in the consuming font: browser160 black pixels/10px,
+  main/candidate328/22, despite all giving20px width. Full-text native/public
+  shaping and explicit-Hebr HB return the base alone; layout paint splits
+  the ZWJ into a Latin-shaped fragment and runs Latin ccmp. Both space and
+  no-space fonts, across Hebrew/Arabic/Syriac/Nko/Thaana, are retained as
+  `--diagnostic-fragments` and in both browser trials. This pre-existing
+  context issue has its own [task](../tasks/977-rtl-joiner-loses-its-script-in-layout.md),
+  not a regression moved out of acceptance.
+
+The full native run passes **921 engine suites +114 cross-origin checks**.
+One old Arabic synthetic-face assertion block assumed joiners always keep
+an invisible slot even without space, and explicitly accepted notdef there.
+It now asserts the same visible joining forms but omits those no-space
+control outputs. The adjacent real-space DejaVu slot assertions are unchanged.
+No suite is removed, no new suite is put into `tests/test_suite.cpp`, and no
+floor is lowered. Full broad/fuzz/cost and published own sanitizer completion
+remain pending below.

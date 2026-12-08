@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Real Chromium/main/candidate ink trial, independent of HB expected answers.
 
-Run after 977-check-ignorable-render.py has materialized case pages. Browser
-screenshots capture the complete page (not a clipped text advance box).
+Materializes its own pages from text/fonts, without HB expected metrics.
+Browser screenshots capture the complete page (not a clipped text advance box).
 Normalized black-pixel shape/area/extent, not baseline placement, is tested.
 The real CLI host configures only existing public font fallback APIs.
 Requires Pillow11.3.0 to decode Chromium RGB and engine RGBA PNGs.
 """
 import argparse
+import base64
+import html
 import hashlib
 import json
 import os
@@ -34,9 +36,15 @@ def main():
     oracle=json.loads((ROOT/'tests/font/977-ignorable-oracle.json').read_text())
     cases=[c for c in oracle['cases'] if c['public'] and c['cli']]
     out=ROOT/'build/977-browser-ink';out.mkdir(parents=True,exist_ok=True)
+    pages=out/'pages';pages.mkdir(parents=True,exist_ok=True)
+    css=''
+    for label in oracle['fonts']:
+        data=base64.b64encode((ROOT/f'tests/font/977-{label}.ttf').read_bytes()).decode()
+        css+='@font-face{font-family:f'+label+';src:url(data:font/ttf;base64,'+data+')}'
     config=[]
     for c in cases:
-        page=ROOT/'build/977-render'/(c['name']+'.html');assert page.exists(),page
+        page=pages/(c['name']+'.html')
+        page.write_text('<!doctype html><meta charset=utf-8><style>body{margin:30px;background:white}'+css+'div{font-size:20px;line-height:60px;color:black}</style><div style="font-family:f'+c['font']+'">'+html.escape(c['text'])+'</div>')
         config.append({'name':c['name'],'url':page.as_uri(),'png':str(out/(c['name']+'-chrome.png'))})
     ref=ROOT/'build/reference'
     version=reference_root(str(ref));assert version,'reference browser unavailable'
@@ -53,7 +61,7 @@ await browser.close();})().catch(e=>{console.error(e);process.exit(1)});
     subprocess.run(['node',str(driver),str(config_path)],cwd=ROOT,env=env,check=True,timeout=300)
     mended=lost=old_wrong=new_wrong=0;answers=[]
     for c in cases:
-        name=c['name'];page=ROOT/'build/977-render'/(name+'.html')
+        name=c['name'];page=pages/(name+'.html')
         reference=signature(out/(name+'-chrome.png'));got={}
         for kind,binary in [('main',a.before),('now',a.after)]:
             png=out/(name+'-'+kind+'.png')

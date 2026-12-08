@@ -24,13 +24,31 @@ The first two are the ones that stop the leak above, and they should land before
 
 **Phase 896** ([phase](../phases/896-the-page-s-referrer-policy-is-read.md), [finding](../findings/896-the-page-s-policy-was-never-read.md)) lands those two: the response's `Referrer-Policy` header is read onto the document wherever one is built from a navigation response (the shell's navigation sites and the command-line one-run page load, which is the path this row's leak was measured through), `<meta name="referrer">` is read as the parse inserts it (a later meta replacing an earlier one's answer, an invalid one leaving it), both through the Referrer Policy §6.6 parse — the last valid directive of the comma list wins, an unknown one ignored, and the meta's list takes HTML §4.2.5's legacy `never`/`default`/`always` — with the **meta** outranking the header where both are present, in both orders, as Chromium 158 answers (the landing watch measured it; the "the header takes precedence" this row wrote above was wrong there); and a `fetch()` or `XMLHttpRequest` with no `referrerPolicy` of its own works its `Referer` out from the document's policy instead of the default, the request's own `referrerPolicy` still winning. A page with neither a header nor a meta keeps Phase 878's default answers; `tests/suites/896-the-page-s-referrer-policy-is-read.cpp` holds the parse table, the meta and header precedence, and the wire over a loopback server, including a real `BrowserShell` navigation.
 
+**Phase 919** ([phase](../phases/919-subresources-and-navigations-send-a-referer-under-the-page-s-policy.md),
+[finding](../findings/919-subresources-and-navigations-sent-no-referer.md)) lands the rest: the element
+attribute `referrerpolicy` is read wherever that element originates a load — the Referrer Policy's seven
+canonical names, ASCII-trimmed and case-insensitive, an absent or unknown one falling to the document's
+effective policy (the meta's legacy `never`/`default`/`always` are not the attribute's) — and the `noreferrer`
+keyword is read as a token of the `rel` list, case-insensitive, not a substring. Every page-originated
+subresource load sends a `Referer` worked out from the document — image, background image, stylesheet, font,
+`@import`, classic script, module — each overridable by its own element's attribute (the stylesheet `<link>`'s
+at both fetch sites, the `<img>`'s and the scripts' at theirs). Every navigation sends one per redirect hop
+under the policy: an anchor click and keyboard activation (the anchor's `noreferrer` sends nothing, else its
+`referrerpolicy`, else the document's), a reload re-sending the page's referrer under its policy, a back or
+forward re-sending the entry's referrer (each history entry keeps the referrer and policy its navigation
+carried), a child frame's `location` navigation, and a form submission (the submitting document's URL and
+policy captured before `location` moves); a typed address sends none. `document.referrer` answers with what
+the page's own navigation carried after the policy — the full URL same-origin, the origin alone cross-origin
+under the default, `""` where the policy refused or no referrer was behind the navigation — instead of the
+hardcoded `""`. `tests/suites/919-subresources-and-navigations-send-a-referer-under-the-page-s-policy.cpp`
+holds the attribute table, the token test, and the wire over loopback servers, clicks, keyboard activation,
+a form submission and a back/forward traversal.
+
 **Still open:**
 
-- the element attribute `referrerpolicy` on `<a>`, `<area>`, `<link>`, `<img>`, `<iframe>`, `<script>`, and the
-  `noreferrer` keyword on `<a>` and `<area>` (which also drops `Referer` on the navigation);
-- `document.referrer`, which still answers `""` (it is the referrer of the page's own navigation, and the
-  navigation sends none today);
-- `Referer` on subresource loads (scripts, stylesheets, images, modules), which send none.
+- nothing of the row. An `<area>`'s `noreferrer` is read by the same helper, but an `<area>` click is not a
+  navigation in this engine yet (the shell's link walk and its interactive ring are `<a>`-only), so the
+  keyword has no navigation to act on there.
 
 ## Files
 

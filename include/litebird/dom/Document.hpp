@@ -1,6 +1,7 @@
 #pragma once
 
 #include "litebird/dom/Node.hpp"
+#include "litebird/dom/Element.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -176,6 +177,27 @@ public:
         return m_meta_referrer_policy.empty() ? m_header_referrer_policy : m_meta_referrer_policy;
     }
 
+    /// Whether the element's `rel` list carries the `noreferrer` keyword
+    /// (HTML §4.2.5.3): a whitespace-separated token list, matched
+    /// case-insensitively. An anchor or area that has it sends no referrer
+    /// on its navigation, whatever its `referrerpolicy` attribute says.
+    static bool element_sends_no_referrer(const Element& element);
+
+    /// The policy an element's own requests use (Phase 919): the
+    /// `referrerpolicy` attribute when it names one of the seven policies —
+    /// the attribute takes HTML §4.2.5's canonical names, not the meta's
+    /// legacy keywords — and the document's effective policy when the
+    /// attribute is absent or junk.
+    static std::string element_referrer_policy(const Element& element, const Document& document);
+
+    /// The referrer this document was loaded with, already processed by the
+    /// policy its navigation used: the address of the page that navigated
+    /// here, its origin alone for a cross-origin one under the default
+    /// policy, "" when the policy said none. `document.referrer` answers
+    /// it (Phase 919).
+    const std::string& referrer_url() const { return m_referrer_url; }
+    void set_referrer_url(std::string url) { m_referrer_url = std::move(url); }
+
     /// "text/html" for a document the HTML parser made and for one made by
     /// createHTMLDocument(); an XML type ("application/xml",
     /// "application/xhtml+xml", "image/svg+xml", ...) for one the XML parser
@@ -315,6 +337,9 @@ private:
     /// the response's `Referrer-Policy` header (Document's comment above).
     std::string m_meta_referrer_policy;
     std::string m_header_referrer_policy;
+    /// What the navigation to this document carried as its referrer, after
+    /// the policy; `document.referrer` answers it.
+    std::string m_referrer_url;
     std::string m_content_type{"text/html"};
     bool m_scripting_enabled{false};
     std::string m_character_set{"UTF-8"};

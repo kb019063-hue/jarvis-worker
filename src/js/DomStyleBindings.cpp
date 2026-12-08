@@ -23,6 +23,7 @@
 #include "litebird/common/Color.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/css/CssParser.hpp"
+#include "litebird/css/CssText.hpp"
 #include "litebird/css/GridGrammar.hpp"
 #include "litebird/text/Bidi.hpp"
 #include "litebird/js/Promise.hpp"
@@ -2956,7 +2957,10 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
         const auto colon = current.find(':');
         if (colon != std::string::npos) {
             RawDeclaration declaration;
-            declaration.name = trim(current.substr(0, colon));
+            // The identifier half, decoded before anything looks the name up:
+            // CSS Syntax 3 §4.3.8 makes `\63 olor` the property `color`, and a
+            // custom property's `--\78 ` the property `--x` (Phase 944).
+            declaration.name = css_decode_escapes(trim(current.substr(0, colon)));
             declaration.value = trim(current.substr(colon + 1));
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
             // "!important", in any case, with or without space after the "!".
@@ -2965,6 +2969,11 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
             }
+            // The value half, decoded the same way and after the important
+            // test, which is the literal `!`'s to make: an escaped `\21` is an
+            // identifier, not the bang keyword (§4.3.8, §4.3.12). A quoted
+            // string inside the value keeps its source (Phase 944).
+            declaration.value = css_decode_escapes(declaration.value);
             // An empty value is invalid for every property but a custom one:
             // CSS Variables 1 §2 allows any token sequence, including none,
             // so `--x: ` is a declaration (Phase 888).
@@ -6624,12 +6633,19 @@ struct StyleState : JsExotic {
         return computed_value(*realm, *element, block, name, 0);
     }
 
-    void set_value(const std::string& name, const std::string& text, bool important) {
+    void set_value(const std::string& name, const std::string& raw, bool important) {
         refuse_write();
         load();
+        // The value a script hands a setter is parsed like any other value:
+        // CSS Syntax 3 §4.3.8 decodes its escapes outside a string, so
+        // `setProperty('color', '\72 ed')` sets `red` (Phase 944). Whether the
+        // argument is blank stays the raw text's own answer: an escaped space
+        // is a value, not the empty one that removes the property.
+        const std::string text = css_decode_escapes(raw);
+        const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();
-            if (trim(text).empty()) {
+            if (blank) {
                 block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                     [&](const Entry& e) { return e.name == name; }), block.entries.end());
             } else {
@@ -6642,7 +6658,7 @@ struct StyleState : JsExotic {
             if (block_text() != before) store();
             return;
         }
-        if (trim(text).empty()) {
+        if (blank) {
             const std::string before = block.text(true);
             block.remove(name, true);
             if (block.text(true) != before) store();

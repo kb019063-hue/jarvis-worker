@@ -1704,7 +1704,18 @@ Declaration CssParser::parse_declaration() {
     Declaration decl;
 
     consume_whitespace_and_comments();
-    while (m_cursor < m_css.size() && peek() != ':' && peek() != ';' && peek() != '}' && !css_is_space(peek())) {
+    // The property name, escapes decoded as they are read (CSS Syntax 3
+    // §4.3.8): `\63 olor` is `color`, and the whitespace that ends its hex is
+    // part of the escape, not the space that ends the name (Phase 944).
+    while (m_cursor < m_css.size() && peek() != ':' && peek() != ';' && peek() != '}') {
+        if (peek() == '\\') {
+            const std::size_t from = m_cursor;
+            std::size_t escape = 0;
+            css_consume_escape(std::string_view(m_css).substr(from), escape, decl.property);
+            m_cursor = from + escape;
+            continue;
+        }
+        if (css_is_space(peek())) break;
         decl.property += advance();
     }
     std::transform(decl.property.begin(), decl.property.end(), decl.property.begin(),
@@ -1781,6 +1792,11 @@ Declaration CssParser::parse_declaration() {
             }
         }
     }
+
+    // The value, escapes decoded the same way and after the important test,
+    // which is the literal `!`'s to make; a quoted string keeps its source
+    // (CSS Syntax 3 §4.3.8, Phase 944).
+    decl.value = css_decode_escapes(decl.value);
 
     if (peek() == ';') advance();
 

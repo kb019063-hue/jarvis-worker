@@ -709,7 +709,7 @@ was when the last watch ended.
 | | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
-| **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
+| ~~**An escape in a property name or a value is not decoded**~~ **Done in Phase 944** ([phase](docs/phases/944-escapes-decode-before-the-name-is-looked-up.md), [finding](docs/findings/944-an-escape-was-not-decoded.md)) ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |

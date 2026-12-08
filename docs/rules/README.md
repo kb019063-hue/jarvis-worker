@@ -13,6 +13,7 @@ is not clear, when it looks wrong, when a tool or a note names a passage that
 | `how-to-read.md` | its first lines |
 | `notice.md` | "Notice — read this first" |
 | `working-together.md` | "Working together: a name, the watch, the landing session"; point 4 is the landing session's whole procedure |
+| `landing.md` | none: how a watch is run and who lands, for the two landing sessions (8 December 2026) |
 | `before-starting.md` | "Before starting" |
 | `files.md` | "The files every pull request changes" and "The numbers are generated, not copied" |
 | `done.md` | "What "done" means" |

@@ -676,8 +676,6 @@ was when the last watch ended.
 | | | | |
 | **An out-of-flow `display: inline` element is not blockified and loses its box around blocks** ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
 | | | | |
-| ~~**A negative percentage is dropped: `margin-left: -5%` is 0, and `width: calc(300px - 25%)` is `auto`**~~ **Done in Phase 892** ([phase](docs/phases/892-a-negative-percentage-is-a-share.md), [finding](docs/findings/892-a-negative-percentage-was-read-as-no-percentage.md)) ([task](docs/tasks/873-a-negative-percentage-is-dropped.md)) | | | |
-| | | | |
 | ~~**`text-indent` moves no line**~~ **Done in Phase 900** ([phase](docs/phases/900-text-indent-moves-the-first-line.md), [finding](docs/findings/900-text-indent-was-read-and-never-laid.md)) ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
 | | | | |
 | **A logical inset moves no box, and loses to a physical one written before it** ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
@@ -687,8 +685,6 @@ was when the last watch ended.
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
-| | | | |
-| **`insertRule` refuses a rule both references take** ([task](docs/tasks/853-insert-rule-refuses-a-rule-both-references-take.md)) | | | |
 | | | | |
 | **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | | |
 | | | | |
@@ -724,7 +720,7 @@ was when the last watch ended.
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
-| **`transition`, `place-items` and `background` expand to nothing when they are read back** ([task](docs/tasks/806-three-shorthands-expand-to-nothing.md)) | | | |
+| **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | | | |
 | | | | |
 | **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
 | | | | |
@@ -767,8 +763,6 @@ was when the last watch ended.
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
-| | | | |
-| ~~**An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object**~~ **Done in Phase 899** ([phase](docs/phases/899-the-report-keeps-the-symbols-description.md), [finding](docs/findings/899-the-report-hid-the-symbol-and-the-event-said-nothing.md)) ([task](docs/tasks/873-an-uncaught-symbol-is-reported-without-its-description.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -890,9 +884,11 @@ was when the last watch ended.
 | | | | |
 | **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
 | | | | |
-| **A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
+| ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
 | | | | |
 | **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
+| | | | |
+| **`getComputedStyle` does not apply a `:host` rule to the host** ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
 | | | | |
 | **`getCTM()` of a nested `<svg>`, and of what is in it, is the outer one's; the matrix has no `inverse()`** ([task](docs/tasks/915-getctm-of-a-nested-svg-is-the-outer-ones.md)) | | | |
 | | | | |
@@ -903,6 +899,8 @@ was when the last watch ended.
 | **A flex item's percentage margin and padding are shares of its own width** ([task](docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md)) | | | |
 | | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
+| | | | |
+| **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |

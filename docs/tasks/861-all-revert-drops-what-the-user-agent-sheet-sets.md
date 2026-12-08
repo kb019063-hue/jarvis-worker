@@ -52,6 +52,31 @@ in a parent that sets what is inherited, and not only directly under `body`:
 both cascades, and the text that was painted `#c80000` at 30px came out
 `#000000` at 16px (sent back on 7 December, in #893).
 
+**With Phase 893, and what it leaves.** Measured on 8 December 2026 by the
+landing session against Chromium 158 (`tools/watch/try.sh`): 280 cases, an
+element of thirty kinds under `all: revert`, `all: unset` or one property
+reverted, alone, over an author rule and after earlier declarations of its
+own rule, in a parent that sets what is inherited; 21 properties read of
+each, and its text as painted. Whole cases as the browser has them: 149
+before Phase 893 and 232 with it. Text painted in the browser's colour: 134
+of 280 and 264. Laid out as the plain element beside it: 21 of 39 and 36.
+The author's rectangle and border are no longer painted under `revert` and
+`unset`. Left, each in a case that was wrong before it as well:
+
+- an `h1`, `h2` or `h3` under `all: revert` in a parent of 30px reads
+  `32px`, `24px`, `18.72px` and margins to match, the sizes of a 16px
+  parent, where the plain element beside it reads `60px`, `45px`, `35.1px`
+  and both are laid out so; `small`, `sub` and `sup` read `13.3333px` where
+  `25px`. The reader's table holds lengths where the sheet has `em`;
+- a `ul` or `ol` under `all: revert` reads `margin-left: 40px` beside its
+  `padding-left: 40px`, where the plain one reads `0px` and `40px`;
+- a `td` or `th` reads `vertical-align: inherit` where `middle`;
+- `all: inherit` over an author rule reads `border-top-width: 3px` where
+  `0px`, and still paints the author's border and background.
+
+(A `td` under `all: revert` reads `padding: 1px`, as the plain `td` does
+and as HTML's sheet has it; Chromium reads `0px` there, and is not followed.)
+
 How it was seen:
 
 ```

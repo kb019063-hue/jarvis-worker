@@ -28,7 +28,7 @@ the reader found no rule for the box at all.
 The reader's model of a pseudo-element was one flag, `Block::orphan`: no
 element to take defaults, hints or an inline style from, and no parent to
 inherit from. That is what the Fullscreen definition says of `::backdrop`, and
-the opposite of what CSS Generated Content 3 §2.1 says of `::before` and
+the opposite of what CSS Pseudo-Elements 4 §4.1 says of `::before` and
 `::after`, whose originating element is their parent. Every walk to a parent
 in the reader — the inherited value, the `font-size` chain, the `font-weight`
 walk, `currentcolor`, `text-decoration-color` — began at the element's parent
@@ -81,7 +81,5 @@ of Phase 776's suite said `::before span` parses; it says the opposite now.
 - The computed `content` value keeps its single quotes, its escapes, its
   `attr()` and `var()` unevaluated, and takes `5` and `url("x.png") alt` as
   they are written — on the element as on the box.
-- A box is answered for an element that generates none (`display: none`, a
-  replaced element, a `br`), as both references answer.
 - `::backdrop` still inherits from nothing, which is Phase 776's reading of
   the Fullscreen definition against both references.

@@ -2066,7 +2066,7 @@ public:
     /// is no parent to ask.
     bool orphan{false};
     /// The block of a generated pseudo-element -- `::before` or `::after`
-    /// (CSS Generated Content 3 §2.1): its originating element is its parent,
+    /// (CSS Pseudo-Elements 4 §4.1): its originating element is its parent,
     /// so an inherited property and `inherit` take that element's own computed
     /// value, and every other property starts at the initial value.
     bool generated{false};
@@ -5442,7 +5442,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
     bool done = false;
     if (own && own->generated) {
         // A generated box's own declaration comes first, against its
-        // originating element's size (CSS Generated Content 3 §2.1).
+        // originating element's size (CSS Pseudo-Elements 4 §4.1).
         done = link(*own, element);
     }
     for (const Element* at = &element; !done && at; at = parent_element_of(*at, next), keep = next) {
@@ -6285,7 +6285,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // color; it resolves against the subject's color when read back.
     if (name == "text-decoration-color" && ascii_lower(trim(value)) == "currentcolor")
         return computed_value(realm, element, block, "color", depth + 1);
-    // CSS Generated Content 3 §2.1: `normal` "computes to `none` for ::before
+    // CSS Generated Content 3 §1: `normal` "computes to `none` for ::before
     // and ::after pseudo-elements". A generated box that no rule names has no
     // content of its own, and says so.
     if (name == "content" && block.generated && ascii_lower(trim(value)) == "normal") return "none";

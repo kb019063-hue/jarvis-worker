@@ -188,14 +188,14 @@ struct SelectorParser {
         for (;;) {
             Complex complex;
             if (!parse_complex(complex, relative)) return false;
-            // A pseudo-element is the subject of a selector, never a part of
-            // one that another selector is matched by (Selectors 4 §3.2), so
-            // `:not(::before)` and `:has(::before)` are not selectors.
-            // `:is()` and `:where()` take `::before` and `::after` and match
-            // nothing with them, which is what Chromium 158 and jsdom 31
-            // both do. `::backdrop` is not one inside them either: that is
-            // what Phase 776 decided and its suite holds, and this matcher
-            // leaves it alone.
+            // A pseudo-element is featureless, and so cannot be matched by
+            // any other selector (Selectors 4 §3.6.1): `:not(::before)` and
+            // `:has(::before)` are not selectors (§4.3, §4.5). Selectors 4
+            // §4.2 says one is not valid within `:is()` either; Chromium 158
+            // and jsdom 31 both take `::before` and `::after` there and match
+            // nothing, and so does this. `::backdrop` is not one inside them:
+            // that is what Phase 776 decided and its suite holds, and this
+            // matcher leaves it alone.
             const std::string& subject = complex.compounds.back().pseudo_element;
             if (closing && !subject.empty() && (!allows_pseudo_element || subject == "backdrop")) return false;
             out.m_selectors.push_back(std::move(complex));
@@ -357,11 +357,11 @@ struct SelectorParser {
     }
 
     /// `pseudo_element`, when given, is set to the name of the pseudo-element
-    /// the text names: `::before` and `::after` (CSS Generated Content 3
-    /// §2.1, with their legacy single-colon spellings) and `::backdrop`
-    /// (CSS Positioned Layout 4 §7.2) -- the three this matcher gives a
-    /// cascade of their own. The others stay what they were -- valid to
-    /// write, and nothing an element is.
+    /// the text names: `::before` and `::after` (CSS Pseudo-Elements 4 §4.1,
+    /// with their legacy single-colon spellings, Selectors 4 §3.6.1) and
+    /// `::backdrop` (CSS Positioned Layout 4 §7.2) -- the three this matcher
+    /// gives a cascade of their own. The others stay what they were -- valid
+    /// to write, and nothing an element is.
     bool parse_pseudo(PseudoPart& out, std::string* pseudo_element) {
         bool element = false;
         if (peek() == ':') { ++pos; element = true; }
@@ -378,7 +378,7 @@ struct SelectorParser {
             if (std::find(std::begin(known), std::end(known), name) == std::end(known)) return false;
             // CSS Positioned Layout 4 §7.2: `::backdrop`, the pseudo-element
             // of an element in the top layer. It has no argument, and neither
-            // has `::before` or `::after` (CSS Generated Content 3 §2.1).
+            // has `::before` or `::after` (CSS Pseudo-Elements 4 §4.1).
             if (name == "backdrop" || name == "before" || name == "after") {
                 if (functional) return false;
                 if (pseudo_element) *pseudo_element = name;
@@ -413,7 +413,7 @@ struct SelectorParser {
                 if (name != entry.name) continue;
                 out.kind = entry.kind;
                 // `:before` and `:after` are the legacy spellings of the two
-                // generated pseudo-elements (Selectors 4 §3.2.2), as this
+                // generated pseudo-elements (Selectors 4 §3.6.1), as this
                 // engine's own style parser reads them.
                 if (pseudo_element && (name == "before" || name == "after")) *pseudo_element = name;
                 return true;

@@ -1835,7 +1835,7 @@ void setup_window(Iface& I) {
         // not a string ask for the element's own style, which is what
         // Chromium 158 answers for each of them. A pseudo-element's name is
         // ASCII case-insensitive, and `::before` and `::after` keep their
-        // legacy single-colon spellings (Selectors 4 §3.2.2), as this
+        // legacy single-colon spellings (Selectors 4 §3.6.1), as this
         // engine's own selector parser does.
         std::string pseudo_element;
         if (args.size() > 1 && !args[1].is_nullish() && args[1].type == JsType::String) {

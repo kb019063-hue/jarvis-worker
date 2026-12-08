@@ -63,7 +63,8 @@ mode handling, `return` forwarding, abrupt-completion closing.
   zipkeyed-exist.cpp` pins the shapes, the lazy/eager split, the three
   modes, per-key padding, both close states and GC cycle reclamation,
   and passes alone and under `make -j2 asan-suite` with no ASan/UBSan
-  findings. `make -j2 test`: all 921 suites pass (920 on main plus the
-  new one), with 114/114 cross-origin checks.
+  findings. `make -j2 test`: all 926 suites pass (921 with this phase's
+  suite, plus main's five — 930, 956, 966, 970, 974 — all passing with
+  it), with 114/114 cross-origin checks.
 - **Unmoved:** `make js-conformance` stays 1154/1158; `make
   dom-conformance` stays 678/678.

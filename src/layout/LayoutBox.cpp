@@ -1252,10 +1252,23 @@ JustifyContent flip_justify_for_reverse(JustifyContent mode) {
     return mode;
 }
 
+// The cross size a flex parent stretched its item to, carried to the one
+// re-layout that follows the stretch (row 89's nested container): a single
+// slot, set immediately before the child's `layout()` call, consumed at
+// `layout_flex`'s entry, and cleared again afterwards in case that call
+// returned before reaching it. Thread-local because a worker lays out its
+// own document on its own thread.
+thread_local float g_stretched_cross = -1.0f;
+
 } // namespace
 
 void LayoutBox::layout_flex(float containing_width) {
     const ComputedStyle& s = *style;
+    // The cross size our flex parent stretched us to, recorded for this one
+    // pass (row 89): an auto height is then definite for the line sizing
+    // below, so our own items stretch to it too. Consumed on entry.
+    const float stretched_cross = g_stretched_cross;
+    g_stretched_cross = -1.0f;
     float h_padding_border = dimensions.border.left + dimensions.border.right +
                             dimensions.padding.left + dimensions.padding.right;
     float v_padding_border = dimensions.border.top + dimensions.border.bottom +
@@ -1292,7 +1305,7 @@ void LayoutBox::layout_flex(float containing_width) {
     }
 
     if (in_flow.empty()) {
-        float h = (s.height >= 0.0f) ? s.height : 0.0f;
+        float h = (s.height >= 0.0f) ? s.height : std::max(0.0f, stretched_cross);
         if (s.box_sizing == BoxSizing::BorderBox && s.height >= 0.0f) {
             h = std::max(0.0f, h - v_padding_border);
         }
@@ -1313,6 +1326,20 @@ void LayoutBox::layout_flex(float containing_width) {
         container_inner_h = (s.box_sizing == BoxSizing::BorderBox)
                                 ? std::max(0.0f, s.height - v_padding_border)
                                 : s.height;
+    } else if (stretched_cross >= 0.0f) {
+        // Our flex parent stretched our cross size; the auto height is then
+        // definite for this pass (row 89's nested container).
+        container_inner_h = stretched_cross;
+    }
+
+    // Box Alignment 3 §8.3: a percentage gap is a share of the content box
+    // in the gap's own axis — `gap: 5%` of a 400px container is 20px, not
+    // the raw number `parse_length` had to leave behind (row 89).
+    if (s.grid_column_gap_percent != kNoPercent) {
+        col_gap = dimensions.content.width * s.grid_column_gap_percent / 100.0f;
+    }
+    if (s.grid_row_gap_percent != kNoPercent && container_inner_h >= 0.0f) {
+        row_gap = container_inner_h * s.grid_row_gap_percent / 100.0f;
     }
 
     if (is_row) {
@@ -1600,7 +1627,46 @@ void LayoutBox::layout_flex(float containing_width) {
                             float child_v_extra = child->dimensions.margin.top + child->dimensions.margin.bottom +
                                                   child->dimensions.border.top + child->dimensions.border.bottom +
                                                   child->dimensions.padding.top + child->dimensions.padding.bottom;
-                            child->dimensions.content.height = std::max(0.0f, lh - child_v_extra);
+                            float stretched = std::max(0.0f, lh - child_v_extra);
+                            if (child->box_type == BoxType::FlexNode &&
+                                stretched != child->dimensions.content.height) {
+                                // A flex item that is itself a flex container
+                                // was laid out at its hypothetical size;
+                                // re-flow it at the stretched size, which its
+                                // own line sizing then reads as definite, so
+                                // its items stretch to it too (row 89's
+                                // nested item, which read 0 without this).
+                                child->dimensions.content.height = stretched;
+                                // The width is the one placement already gave
+                                // the box: an auto-width item must keep it
+                                // (the equal-split probe width of pass 1 is
+                                // overwritten by placement there, but nothing
+                                // overwrites it here — an item of a 300px row
+                                // would come back 100 wide), and
+                                // `layout_flex` reads its `containing_width`
+                                // as the border box — passing the content
+                                // width would subtract the padding and border
+                                // a second time. The override keeps the
+                                // child's own percentage margins resolving
+                                // against the container's inner width, as
+                                // pass 1 resolved them (Box Alignment 3 §8.3
+                                // via Flexbox §921).
+                                float child_avail_w =
+                                    child->dimensions.content.width +
+                                    child->dimensions.padding.left +
+                                    child->dimensions.padding.right +
+                                    child->dimensions.border.left +
+                                    child->dimensions.border.right;
+                                const float saved_width_basis = child->width_basis_override;
+                                child->width_basis_override = dimensions.content.width;
+                                child->needs_layout = true;
+                                g_stretched_cross = stretched;
+                                child->layout(child_avail_w);
+                                g_stretched_cross = -1.0f;
+                                child->width_basis_override = saved_width_basis;
+                            } else {
+                                child->dimensions.content.height = stretched;
+                            }
                         }
                         break;
                     case AlignItems::FlexEnd:

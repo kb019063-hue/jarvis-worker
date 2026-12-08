@@ -720,7 +720,9 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| **A shadow's value keeps its written text where both references write a canonical shadow** ([task](docs/tasks/962-a-shadows-value-keeps-its-written-text.md)) | | | |
+| ~~**A vendor-prefixed property is stored, and its value never checked**~~ **Done in Phase 962** ([phase](docs/phases/962-a-vendor-prefixed-property-is-routed-and-checked.md), [finding](docs/findings/962-what-a-vendor-prefix-names.md)) ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
+| | | | |
+| ~~**A shadow's value keeps its written text where both references write a canonical shadow**~~ **Done in Phase 974** ([phase](docs/phases/974-a-shadow-is-written-back-as-a-canonical-shadow.md), [finding](docs/findings/974-what-a-canonical-shadow-writes.md)) ([task](docs/tasks/962-a-shadows-value-keeps-its-written-text.md)) | | | |
 | | | | |
 | **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |

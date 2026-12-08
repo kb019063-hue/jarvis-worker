@@ -683,7 +683,9 @@ was when the last watch ended.
 | | | | |
 | ~~**A logical inset moves no box, and loses to a physical one written before it**~~ **Done in Phase 917** ([phase](docs/phases/917-logical-insets-move-the-box.md), [finding](docs/findings/917-a-logical-inset-was-computed-and-never-moved.md)) ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
 | | | | |
-| **In an `rtl` container a narrower block stands at the left, and a table's columns run left to right** ([task](docs/tasks/873-in-an-rtl-container-a-narrower-block-stands-at-the-left.md)) | | | |
+| ~~**In an `rtl` container a narrower block stands at the left, and a table's columns run left to right**~~ **Done in Phase 929** ([phase](docs/phases/929-rtl-block-equations-and-table-columns.md), [finding](docs/findings/929-the-rtl-block-equation-and-table-grid-were-left-to-right.md)) ([task](docs/tasks/873-in-an-rtl-container-a-narrower-block-stands-at-the-left.md)) | | | |
+| | | | |
+| **An explicitly sized caption widens the table wrapper but not the grid** ([task](docs/tasks/929-an-explicit-caption-widens-the-table-wrapper-but-not-the-grid.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
@@ -705,6 +707,8 @@ was when the last watch ended.
 | | | | |
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
+| **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
+| | | | |
 | ~~**A selection has no `extend()`**~~ **Done in Phase 918** ([phase](docs/phases/918-selection-extend-moves-the-focus.md), [finding](docs/findings/918-a-selection-could-not-extend.md)) ([task](docs/tasks/894-a-selection-has-no-extend.md)) | | | |
 | | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
@@ -721,7 +725,7 @@ was when the last watch ended.
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
-| **`text-decoration` sets three longhands where both references set four** ([task](docs/tasks/814-text-decoration-misses-its-thickness.md)) | | | |
+| ~~**`text-decoration` sets three longhands where both references set four**~~ **Done in Phase 933** ([task](docs/tasks/814-text-decoration-misses-its-thickness.md)) ([phase](docs/phases/933-text-decoration-expands-to-four-longhands.md), [finding](docs/findings/933-one-canonical-line-order-in-two-paths.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
@@ -922,6 +926,10 @@ was when the last watch ended.
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
+| | | | |
+| **Covered Devanagari nukta composites do not decompose for shaping** ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
+| | | | |
+| **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
 | **The page's own referrer policy is read since Phase 896, and since Phase 919 its subresources and navigations work a `Referer` out from it — the `referrerpolicy` attribute, the `noreferrer` keyword, `document.referrer` and per-hop navigation `Referer` included.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
 | | | | |

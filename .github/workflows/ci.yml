@@ -1866,6 +1866,30 @@ jobs:
         # alone reads: every answer whose value moved must be reported, and nothing
         # else may change its report.
         run: make diff-events-mutation
+      - name: The forms' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the text to move is in the template once, every
+        # page carries its pile and its template once, and a page whose three answers
+        # agree is clean.
+        run: python3 tools/computed/diff_forms.py --self-test
+      - name: A form's state, its validity and its data, by three implementations
+        # 200 pages, ten to fourteen questions each from 30, every question building
+        # its own form from one template: `value` against `defaultValue` and the dirty
+        # flag a reset decides by, `type` changed under a live control, the validity
+        # flags (`valueMissing`, `typeMismatch`, `badInput`, `stepMismatch`,
+        # `rangeOverflow`, `customError`), `checkValidity` on a control and on its
+        # form, `willValidate` and a disabled fieldset, `<select>` single and multiple,
+        # radio groups, `label.control`, `<output>`, `stepUp`, `setSelectionRange`, the
+        # live `elements` list, `requestSubmit` and the submit event, and `FormData`:
+        # 4,389 graded answers, graded only where jsdom and Blink agree. The ledger is
+        # empty and stays there.
+        run: make diff-forms
+      - name: The forms' perturbed-page control
+        # The number control's value in the template changes on the page the engine
+        # alone reads: every answer whose value moved must be reported, and nothing
+        # else may change its report.
+        run: make diff-forms-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

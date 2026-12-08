@@ -26,6 +26,12 @@
     "slack_px": 4,
     "note": "how many lines this paragraph makes, and so where the next box lands, depends on the advances DejaVu gives at 16 px. Both engines were measured with their own copy of that face. Nothing was needed: the page agrees without it."
   },
+  "rtl-block-margin-equation": {
+    "note": "No slack. The 784px containing block starts at x=8: direction:rtl places a 50px child at x=742, and with margins 20px and 30px solves the left margin to x=704 (x=712). A child direction override does not change the containing block's equation; the LTR control stays at x=28."
+  },
+  "rtl-table-column-order": {
+    "note": "No slack. The table starts at x=8: with 50px cells and 2px border spacing, both dir=rtl and CSS direction:rtl place source-first/second cells at x=62/10; the LTR control stays at x=10/62. The spanning cell covers both columns."
+  },
   "table-cells": {
     "note": "No slack. The reference carries a legacy `td{padding:1px}` hint that the HTML standard does not define; the page pins `padding: 0` on the cells so that what is compared is the grid, and this page agrees with Chromium box for box. The UA border-spacing default is graded by table-ua-spacing."
   },

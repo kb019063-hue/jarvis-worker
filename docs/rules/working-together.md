@@ -279,9 +279,9 @@ within the hour, and the first lot was started again four times.
      8 December it landed, with a row for what it made worse and a line
      that asked its agent why. Four landed so: #845 (a `not` or a name
      in a container query dropped; mended a day later, by another
-     agent), #857 (mended by its agent in half an hour), #817
-     (`all: revert`; on `main` for two days, until #893), and #876, of
-     which the landing session was wrong: it had judged by its own
+     agent, in #876), #857 (mended by its agent the same day, in #864),
+     #817 (`all: revert`; on `main` for two days, until #893), and #876,
+     of which the landing session was wrong: it had judged by its own
      reading of a standard, and the pull request was right. A fifth,
      #870, was carried on the person's word after a trial of the same
      kind ("42 of 45 queries, none lost"), lost 28 of 96 queries a page
@@ -300,11 +300,12 @@ within the hour, and the first lot was started again four times.
        request back, with the case in the line that does. A line that
        turns the wrong way inside a case `main` already had wrong is no
        loss: #893 read `margin-left: 40px` of a `ul` under `all: revert`
-       where `main` read `0px`, in a case that was wrong on `main` in
-       twelve other properties and is wrong in that one now. Counted by
-       the line it would have gone back, and `main` would have kept
-       1,072 wrong lines for six. Such a line is told to the agent and
-       written into the row it was working on;
+       where `main` read `0px`, in a case that was wrong on `main` too
+       and is wrong in that line now. Counted by the line it would have
+       gone back, and `main` would have kept the 1,072 lines of 5,880
+       in which it differed from the browser, where it differs in 86
+       now (the note of 8 December in #893 has the count). Such a line
+       is told to the agent and written into the row it was working on;
      - **the browser is not followed where it is the one that
        deviates**, and each time that is said, in #N and in the report:
        a `td` under `all: revert` reads `padding: 1px` here and in

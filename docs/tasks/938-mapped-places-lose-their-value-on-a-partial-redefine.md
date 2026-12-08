@@ -23,11 +23,7 @@ after the redefine the descriptor and the read disagree with the parameter
 redefine is not this defect — it keeps the mapping here as in Node (row
 47's note) — and neither is anything about `callee`.
 
-**Still open:** the define path of the `MappedArguments` exotic drops a
-mapped place's value when the new descriptor carries attributes without a
-value (or an accessor shape the mapping should shed). The fourteen mapped
-cases above are the measure; suite 372's mapping blocks and suite 938's
-sloppy blocks must keep passing while they are fixed.
+**Status:** Done in Phase 950 ([phase](../phases/950-mapped-arguments-partial-redefine.md), [finding](../findings/950-mapped-arguments-partial-redefine.md), PR #950). `MappedArguments::remove` now checks `frozen`/`sealed` and `PropertyMap::Configurable` before clearing `m_names[index]` (§10.4.4.5), `define_parsed_descriptor` and `descriptor_for` query `exotic->host_value` so partial redefines and dense descriptors never read stale elements or the `undefined` placeholder (§10.4.4.1–§10.4.4.2), `MappedArguments::defining` preserves prior attribute flags, `Object.seal`/`Object.freeze` validate before punching holes and snapshot/unmap frozen mapped indices (§7.3.15), and `make_arguments_object` maps only passed arguments and only the final occurrence of duplicate parameter names (§10.4.4.7). Verified on test262 `language/arguments-object` (`243 → 257` of `263`, `+14` gained, `0` lost; all 43 `mapped/*` cases pass) and Node v22.22.3 differential probes.
 
 ## Files
 

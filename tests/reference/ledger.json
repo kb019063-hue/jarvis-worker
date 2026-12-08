@@ -135,6 +135,16 @@
       "disagree": 0,
       "max_dev": 0.0
     },
+    "rtl-block-margin-equation": {
+      "boxes": 9,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
+    "rtl-table-column-order": {
+      "boxes": 10,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
     "table-cells": {
       "boxes": 7,
       "disagree": 0,
@@ -182,6 +192,6 @@
     "version": "158.0.8127.0"
   },
   "font_probe_px": 138.109,
-  "measured": "2026-12-07",
+  "measured": "2026-12-08",
   "refused": {}
 }

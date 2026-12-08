@@ -11387,14 +11387,15 @@ TEST(computed_style_answers_for_every_property) {
     assert(cs("b", "border-spacing") == "2px" && cs("a", "border-spacing") == "0px");
     assert(cs("t", "display") == "inline-block");
 
-    // A shorthand keeps its text, and its longhands answer for what it sets
-    // (Phase 910): `transition` and `background` are taken apart, so `#b`'s
+    // Longhands answer for what a shorthand sets (Phase 910). A supported
+    // `background` read composes those longhands since Phase 934. `transition`
+    // and `background` are taken apart, so `#b`'s
     // `transition-duration` is `1s` and its `background-image` is the url, and
     // the initial values stand where a shorthand leaves a longhand out. A
     // shorthand the table does not take apart still answers "" for its parts.
     assert(cs("b", "transition") == "opacity 1s" && cs("b", "transition-duration") == "1s");
     assert(cs("a", "transition") == "all" && cs("a", "transition-duration") == "0s");
-    assert(cs("b", "background") == "url(x.png) red" && cs("b", "background-color") == "rgb(255, 0, 0)");
+    assert(cs("b", "background") == "rgb(255, 0, 0) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box" && cs("b", "background-color") == "rgb(255, 0, 0)");
     assert(cs("b", "background-image") == "url(\"x.png\")" && cs("a", "background-image") == "none");
 
     // calc(): lengths are added up; a percentage needs layout and stays; a
@@ -11404,7 +11405,9 @@ TEST(computed_style_answers_for_every_property) {
     // but a `calc()` still keeps its text: a percentage in it needs a layout
     // basis this code does not have, which stays a gap.
     assert(cs("c", "width") == "calc(100% - 20px)" && cs("c", "margin-top") == "calc(10% + 10px)");
-    assert(cs("c", "top") == "calc(100vh - 1px)");
+    // The declared form, folded and sorted as both references write it (Phase
+    // 932: `px` sorts before `vh`), and not the text as written.
+    assert(cs("c", "top") == "calc(-1px + 100vh)");
     // Eight bits of alpha that two decimals give back exactly.
     assert(cs("e", "color") == "rgba(17, 34, 51, 0.5)");
 

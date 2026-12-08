@@ -481,7 +481,33 @@ std::unique_ptr<Stmt> JsParser::parse_declaration_or_statement() {
                                           target_tok == JsTokenType::Do ||
                                           target_tok == JsTokenType::For;
                 LabelScope label_guard(m_functions, label, is_iteration);
-                auto body = parse_declaration_or_statement();
+                // A label takes a LabelledItem: an async or generator
+                // function, a class, `const`, and `let [` are refused in both
+                // modes, and a plain `function` in strict mode (sloppy takes
+                // it per Annex B.3.5). Any other `let` is an identifier here
+                // — `lbl: let` plus ASI — and parses as a statement.
+                std::unique_ptr<Stmt> body;
+                auto [label_target, label_labels] = classify_body_target();
+                switch (label_target) {
+                    case BodyTarget::AsyncFunction:
+                        fail("Async function declaration cannot be labelled");
+                    case BodyTarget::GeneratorFunction:
+                        fail("Generator function declaration cannot be labelled");
+                    case BodyTarget::Class:
+                        fail("Class declaration cannot be labelled");
+                    case BodyTarget::Lexical:
+                        fail("Lexical declaration cannot be labelled");
+                    case BodyTarget::Function:
+                        if (is_strict()) fail("Function declaration cannot be labelled in strict mode");
+                        body = parse_declaration_or_statement();
+                        break;
+                    case BodyTarget::LetIdentifier:
+                        body = label_labels == 0 ? parse_statement() : parse_declaration_or_statement();
+                        break;
+                    case BodyTarget::Other:
+                        body = parse_declaration_or_statement();
+                        break;
+                }
                 result = std::make_unique<LabeledStmt>(std::move(label), std::move(body));
                 break;
             }
@@ -781,15 +807,78 @@ std::unique_ptr<VarDeclStmt> JsParser::parse_var_declaration(JsDeclKind kind, bo
     return decl;
 }
 
+/// What follows in a body-or-label position, seen through `name :` labels.
+/// A body takes a Statement and a label a LabelledItem, and neither goal
+/// includes a declaration, so `function`, `class` and `const` are declarations
+/// wherever they stand — but `let` is one only before `[`: the
+/// ExpressionStatement lookahead excludes `let [` whatever the newline, while
+/// any other `let` is the identifier, with ASI doing the rest (`if (x) let`
+/// then a newline and `y = 1` is the body `let;` and a second statement).
+/// Only `Identifier` labels are looked through; `let`, `yield` and `await`
+/// never became labels in this parser, and still do not.
+std::pair<JsParser::BodyTarget, size_t> JsParser::classify_body_target() {
+    size_t look = 0;
+    while (peek(look).type == JsTokenType::Identifier && peek(look + 1).type == JsTokenType::Colon) {
+        look += 2;
+    }
+    const size_t labels = look / 2;
+    const JsTokenType target = peek(look).type;
+    if (target == JsTokenType::Function) {
+        if (peek(look + 1).type == JsTokenType::Star) return {BodyTarget::GeneratorFunction, labels};
+        return {BodyTarget::Function, labels};
+    }
+    if (target == JsTokenType::Identifier && peek(look).text == "async" && !peek(look).has_escape &&
+        peek(look + 1).type == JsTokenType::Function && !peek(look + 1).newline_before) {
+        return {BodyTarget::AsyncFunction, labels};
+    }
+    if (target == JsTokenType::Class) return {BodyTarget::Class, labels};
+    if (target == JsTokenType::Const) return {BodyTarget::Lexical, labels};
+    if (target == JsTokenType::Let) {
+        if (peek(look + 1).type == JsTokenType::OpenBracket) return {BodyTarget::Lexical, labels};
+        return {BodyTarget::LetIdentifier, labels};
+    }
+    return {BodyTarget::Other, labels};
+}
+
+/// A body that takes one statement: `if`/`else`, `do`, `while`, `for`.
+/// The grammar takes a Statement there, and a declaration is not one, so a
+/// `function` of any kind, a class, `const` and `let [` are refused in both
+/// modes — except the bare sloppy `if`/`else` plain function (Annex B.3.4),
+/// which parses exactly as before. Any other `let` is the identifier and
+/// parses as a statement, ASI and all. `with` keeps its own guard from Phase
+/// 246; case clauses take a StatementList and are not guarded at all.
+std::unique_ptr<Stmt> JsParser::parse_single_statement_body(bool is_if_body) {
+    auto [target, labels] = classify_body_target();
+    switch (target) {
+        case BodyTarget::Function:
+            if (is_if_body && labels == 0 && !is_strict()) return parse_declaration_or_statement();
+            fail("Function declaration cannot appear in a single-statement context");
+        case BodyTarget::AsyncFunction:
+            fail("Async function declaration cannot appear in a single-statement context");
+        case BodyTarget::GeneratorFunction:
+            fail("Generator function declaration cannot appear in a single-statement context");
+        case BodyTarget::Class:
+            fail("Class declaration cannot appear in a single-statement context");
+        case BodyTarget::Lexical:
+            fail("Lexical declaration cannot appear in a single-statement context");
+        case BodyTarget::LetIdentifier:
+            if (labels == 0) return parse_statement();
+            return parse_declaration_or_statement();
+        case BodyTarget::Other:
+            return parse_declaration_or_statement();
+    }
+    return parse_declaration_or_statement();
+}
+
 std::unique_ptr<Stmt> JsParser::parse_if_statement() {
     consume(JsTokenType::OpenParen, "Expected '(' after if.");
     auto condition = parse_expression();
     consume(JsTokenType::CloseParen, "Expected ')' after if condition.");
 
-    auto then_branch = parse_declaration_or_statement();
+    auto then_branch = parse_single_statement_body(/*is_if_body=*/true);
     std::unique_ptr<Stmt> else_branch = nullptr;
     if (match(JsTokenType::Else)) {
-        else_branch = parse_declaration_or_statement();
+        else_branch = parse_single_statement_body(/*is_if_body=*/true);
     }
     return std::make_unique<IfStmt>(std::move(condition), std::move(then_branch), std::move(else_branch));
 }
@@ -846,7 +935,7 @@ std::unique_ptr<Stmt> JsParser::parse_while_statement() {
     auto condition = parse_expression();
     consume(JsTokenType::CloseParen, "Expected ')' after while condition.");
     DepthGuard loop_guard(m_functions, &FunctionContext::loop_depth);
-    auto body = parse_declaration_or_statement();
+    auto body = parse_single_statement_body(/*is_if_body=*/false);
     return std::make_unique<WhileStmt>(std::move(condition), std::move(body));
 }
 
@@ -859,11 +948,12 @@ std::unique_ptr<Stmt> JsParser::parse_with_statement() {
     consume(JsTokenType::CloseParen, "Expected ')' after with expression.");
     // ECMA-262 §14.11: WithStatement : with ( Expression ) Statement.
     // Lexical, class, and function declarations are StatementListItems, not Statements.
+    // `let` starts one here only before `[`: the ExpressionStatement lookahead
+    // excludes `let [` whatever the newline, while any other `let` is the
+    // identifier, with ASI doing the rest (`with (o) let` then a newline and
+    // `x = 1` is the body `let;` and a second statement).
     auto is_let_decl_start = [&](size_t offset) {
-        const JsTokenType after = peek(offset + 1).type;
-        return after == JsTokenType::OpenBracket || after == JsTokenType::OpenBrace ||
-               after == JsTokenType::Identifier || after == JsTokenType::Yield ||
-               after == JsTokenType::Await || after == JsTokenType::Let;
+        return peek(offset + 1).type == JsTokenType::OpenBracket;
     };
     const JsTokenType next = peek().type;
     if (next == JsTokenType::Const || next == JsTokenType::Class || next == JsTokenType::Function) {
@@ -905,7 +995,7 @@ std::unique_ptr<Stmt> JsParser::parse_do_while_statement() {
     std::unique_ptr<Stmt> body;
     {
         DepthGuard loop_guard(m_functions, &FunctionContext::loop_depth);
-        body = parse_declaration_or_statement();
+        body = parse_single_statement_body(/*is_if_body=*/false);
     }
     consume(JsTokenType::While, "Expected 'while' after do body.");
     consume(JsTokenType::OpenParen, "Expected '(' after while.");
@@ -959,7 +1049,7 @@ std::unique_ptr<Stmt> JsParser::parse_for_statement() {
             m_scope_names.emplace_back();
             for (const auto& name : head_names) m_scope_names.back().lexical.push_back(name);
         }
-        stmt->body = parse_declaration_or_statement();
+        stmt->body = parse_single_statement_body(/*is_if_body=*/false);
         if (head_scope) {
             // The body's own `var`s were noted on this scope as they were parsed.
             BlockStmt head;
@@ -1005,7 +1095,7 @@ std::unique_ptr<Stmt> JsParser::parse_for_statement() {
     consume(JsTokenType::CloseParen, "Expected ')' after for-loop clauses.");
     {
         DepthGuard loop_guard(m_functions, &FunctionContext::loop_depth);
-        stmt->body = parse_declaration_or_statement();
+        stmt->body = parse_single_statement_body(/*is_if_body=*/false);
     }
 
     if (init && init->kind == NodeKind::VarDecl) {

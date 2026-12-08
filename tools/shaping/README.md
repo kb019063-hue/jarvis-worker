@@ -1022,7 +1022,7 @@ cases and was rejected before landing. See
 [the normalization task](../../docs/tasks/927-devanagari-nukta-normalization.md)
 and [the word/digit-context task](../../docs/tasks/927-danda-loses-paragraph-context.md).
 
-## Font-aware Devanagari normalization (Phase 955; in progress)
+## Font-aware Devanagari normalization (Phase 955)
 
 The prior927 rich-font diagnostic is now10/10 rather than0/10. Dev2 uses
 HarfBuzz12.1's no-short-circuit canonical normalization, not blanket NFD:
@@ -1036,6 +1036,8 @@ Six pinned fixtures and218 independent contracts live under `tests/font/955-*`;
 9472 native checks and CLI79/137→137/137 pass. The350-question real Chromium
 trial mends60 and loses none; eight old927 context mismatches remain. An
 earlier two-LOST draft was rejected, not accepted as follow-up work.
-Sanitizer/broad-gate/cost completion is still pending. See
+Published sanitizer9472 checks, broad914 engine suites, 27 earlier CLI
+controls, strict119-page pixels and exclusive fuzz pass. Costs and
+remaining broader gaps are recorded in the phase file. See
 [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md)
 and [finding955](../../docs/findings/955-covered-indic-composites-skipped-normalization.md).

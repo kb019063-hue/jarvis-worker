@@ -1,7 +1,8 @@
 # Phase 955: font-aware Devanagari nukta normalization
 
-**In progress; PR955 remains draft/WIP.** Published sanitizer, broad
-conformance, earlier CLI controls and fuzz pass; isolated costs are pending.
+The bounded repair is complete. Published sanitizer, broad conformance,
+earlier CLI controls, exclusive fuzz and two isolated cost runs pass.
+CI and watch-aware landing follow.
 
 ## What was wrong
 
@@ -135,7 +136,7 @@ xml-conformance wpt diff-trees diff-xml render-conformance`;
 `make diff-render BEFORE=build/litebird-before-955 AFTER=build/litebird`,
 repeated with `DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`.
 
-Isolated main/copy/candidate costs are pending. Cost harness: `955-measure-nukta-cost.py --before
+Cost harness: `955-measure-nukta-cost.py --before
 build/955-cli-before --after build/955-cli --reps 31`.
 No optimization or general Indic/browser parity claim.
 An additional Chromium check confirms all nine used embedded faces are
@@ -145,3 +146,46 @@ Wider discovery, general cluster matching, WOFF2/CFF, Indic matra/syllable
 reordering and [paragraph/digit danda context](../tasks/927-danda-loses-paragraph-context.md)
 remain open. [Finding955](../findings/955-covered-indic-composites-skipped-normalization.md)
 records the policy sources and rejected draft.
+
+
+## Two isolated main/copy/candidate cost runs
+
+Two runs,31 repetitions plus one warmup each, rotating main/copied-main/
+candidate order;200 lines per workload. Native child median wall ms, not
+Python PNG decoding time. Same preserved configured main executable in both
+runs; no build, fuzz, sanitizer or other benchmark runs alongside it.
+Each cell below is **main / main-copy / candidate**, milliseconds.
+
+| Workload | Run1 ms | Run2 ms |
+| --- | --- | --- |
+| system | 47.496 / 47.143 / 47.597 | 46.402 / 47.239 / 46.579 |
+| ordinary | 53.403 / 54.968 / 53.578 | 54.985 / 53.504 / 52.910 |
+| greek-control | 50.108 / 48.923 / 50.467 | 48.133 / 48.713 / 48.911 |
+| covered | 49.708 / 49.007 / 51.873 | 46.484 / 46.864 / 48.377 |
+| excluded | 50.877 / 50.821 / 50.887 | 51.440 / 50.867 / 53.121 |
+| expanded | 51.700 / 51.949 / 49.929 | 49.535 / 49.072 / 47.911 |
+| mark-bearing | 53.404 / 51.553 / 53.050 | 48.052 / 48.333 / 49.787 |
+| missing-nukta | 49.722 / 50.326 / 49.816 | 46.670 / 46.630 / 46.664 |
+| nominal | 48.730 / 48.971 / 48.890 | 46.863 / 48.356 / 48.368 |
+| variation | 48.670 / 49.298 / 50.690 | 50.281 / 49.712 / 48.140 |
+| absent-cgj | 48.588 / 49.065 / 48.233 | 49.149 / 49.784 / 47.784 |
+| rra-exempt | 48.198 / 47.793 / 47.860 | 47.951 / 48.437 / 48.023 |
+| reorder | 46.078 / 46.499 / 47.607 | 46.342 / 46.982 / 47.324 |
+
+All nine invariant workloads retain exact RGBA equality. The four changed
+workloads (covered, excluded, expanded and reorder) intentionally do different
+work and are not speedups. Slower invariant controls are disclosed: variation
++2.020ms/4.2% in run1, -2.141ms/-4.3% in run2; mark-bearing -0.354ms/-0.7%
+in run1, +1.735ms/3.6% in run2; nominal +0.160ms/0.3% and +1.505ms/3.2%;
+Greek control +0.359ms/0.7% and +0.778ms/1.6%. These are whole-process
+startup/layout/render/PNG measurements, not isolated shaping. No optimization,
+zero-overhead, memory-saving or performance-floor claim.
+
+Median peak RSS ranges (main / copy / candidate), KiB:
+- Run1: **26608–27220 / 26552–27124 / 26360–26968**.
+- Run2: **26556–27112 / 26620–27124 / 26380–26896**.
+
+Normal binary bytes17539832→17539832; configured CLI17557312→17557320,
+link/code-alignment scale, not an optimization. The separate927 word-context
+diagnostic was rerun and remains0/2 (exit1), while its original normalization
+diagnostic is10/10. No remaining failure is relabeled as browser parity.

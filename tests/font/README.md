@@ -898,7 +898,7 @@ cases and was rejected before landing. See
 [the normalization task](../../docs/tasks/927-devanagari-nukta-normalization.md)
 and [the word/digit-context task](../../docs/tasks/927-danda-loses-paragraph-context.md).
 
-## Phase 955: font-aware Indic normalization (in progress)
+## Phase 955: font-aware Indic normalization
 
 `955-make-nukta-fixtures.py` pins fontTools4.61.1, unicodedata2 17.0.0 and
 uharfbuzz0.52.0/HarfBuzz12.1.0. Six Ahem-derived fonts distinguish nominal
@@ -915,6 +915,8 @@ diagnostic is not declared fixed. `955-build-browser-trial.py` and
 `tools/watch/try.sh` ask350 independent Chromium/main/candidate questions:
 60 mended, zero LOST, eight old context mismatches. The first draft LOST two
 absent-CGJ cases and was rejected; both remain in the trial and native/CLI
-controls. Published sanitizer, broad gates and costs are still pending;
+controls. Published sanitizer9472 checks, broad914 engine suites, all27 earlier CLI
+controls, strict119-page pixels and exclusive fuzz pass; isolated costs
+are recorded in the phase file.
 [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md)
-holds the commands and completion status. PR remains draft/WIP.
+holds the commands and completion status.

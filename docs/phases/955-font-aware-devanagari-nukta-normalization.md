@@ -63,7 +63,8 @@ make -j2 asan-suite SUITE=tests/suites/955-devanagari-nukta-normalization.cpp
 Measured so far: initial direct-face suite on main failed107 of195 cases;
 after policy implementation195/195 (4146 checks), then199/199 (5162
 checks) including bounded sorting. Final216-case direct/public-owner suite: **9346 checks pass**; the same
-suite linked against main fails. Final retained CLI **78/135 →135/135**;
+suite linked against main fails100 direct contracts and59 public matcher
+cases. Final retained CLI **78/135 →135/135**;
 earlier118-case version75/118 on main and118/118 with the patch. Prior927 script contracts211/211 and its
 normalization diagnostic **10/10** (formerly0/10).
 

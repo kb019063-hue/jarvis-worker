@@ -215,6 +215,26 @@ struct CollectionData {
 // The anonymous namespace ends here so that these three can be declared in
 // JsBuiltins.hpp; the rest of the file's helpers stay private.
 
+
+// The collector finds a weak entry's key unreachable and asks this to take
+// the entry out. `owner` is the CollectionData the trace reported; a pointer
+// that is not one of ours is refused rather than cast, because the collector
+// calls this for every weak collection it saw and has no way to check.
+bool drop_weak_entry(void* owner, const JsValue& key) {
+    if (!owner) return false;
+    auto* data = static_cast<CollectionData*>(owner);
+    return data->remove(key);
+}
+
+/// Registers the dropper once, on first construction of any collection.
+void ensure_weak_dropper() {
+    static const bool registered = [] {
+        Heap::set_weak_entry_dropper({&drop_weak_entry});
+        return true;
+    }();
+    (void)registered;
+}
+
 } // namespace
 
 bool is_keyed_collection(const JsValue& value, bool& entries) {
@@ -282,6 +302,7 @@ void require_new(const char* name) {
 
 
 JsValue make_collection(ObjectClass klass, JsObject* proto, const JsValue* derived = nullptr) {
+    ensure_weak_dropper();
     JsObject* cell = (derived && derived->object_val) ? derived->object_val.get()
                                                        : Heap::default_heap().allocate_object();
     // A derived constructor already received an object with new.target's
@@ -293,13 +314,42 @@ JsValue make_collection(ObjectClass klass, JsObject* proto, const JsValue* deriv
     cell->internal = data;
     // The entries live outside the property table; tell the collector about them.
     std::weak_ptr<CollectionData> weak = data;
-    cell->trace_extra = [weak](Heap& heap) {
+    // A Map or Set holds its entries the ordinary way. A WeakMap or WeakSet
+    // does not: its value is reachable only through its key, so the key is
+    // marked and the pair becomes an ephemeron the collector replays once the
+    // mark settles (Phase 931). Marking the value here would make every entry
+    // live as long as the collection does, which is the opposite of weak.
+    const bool is_weak = klass == ObjectClass::WeakMap || klass == ObjectClass::WeakSet;
+    const bool key_only = klass == ObjectClass::WeakSet;
+    cell->trace_extra = [weak, is_weak, key_only](Heap& heap) {
         if (auto d = weak.lock()) {
             // After `class X extends Map` two cells share these entries.
             if (!heap.first_visit(d.get())) return;
             for (const auto& entry : d->entries) {
-                heap.mark_value(entry.key);
-                heap.mark_value(entry.value);
+                if (entry.deleted) continue;
+                if (!is_weak) {
+                    heap.mark_value(entry.key);
+                    heap.mark_value(entry.value);
+                    continue;
+                }
+                // The counting pass still counts the entry: the handle in the
+                // table is a real owner, and a count that skipped it would
+                // leave the entry's cell looking externally held, which makes
+                // it a root and keeps it alive for good. What changes is the
+                // mark, which must not reach a weak key -- reaching it is the
+                // whole question the drain is trying to answer.
+                if (heap.counting()) {
+                    heap.mark_value(entry.key);
+                    heap.mark_value(entry.value);
+                } else {
+                    if (key_only) {
+                        // A WeakSet reports its key alone: the member is the
+                        // value of nothing, so only the ephemeron applies.
+                        heap.mark_ephemeron(entry.key, entry.key, d.get());
+                    } else {
+                        heap.mark_ephemeron(entry.key, entry.value, d.get());
+                    }
+                }
             }
         }
     };

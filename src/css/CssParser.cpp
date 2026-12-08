@@ -2,6 +2,7 @@
 #include "litebird/css/CssText.hpp"
 #include "litebird/dom/Selector.hpp"
 #include <cctype>
+#include <limits>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -89,16 +90,33 @@ std::string collapse_unquoted_space(std::string_view text) {
 
 float parse_media_length(std::string_view raw) {
     std::string_view sv = css_trim_view(raw);
-    if (sv.empty()) return -1.0f;
+    const float invalid = std::numeric_limits<float>::quiet_NaN();
+    if (sv.empty()) return invalid;
+    if (sv.size() > 6 && sv.substr(0, 5) == "calc(" && sv.back() == ')') {
+        const auto body = css_trim_view(sv.substr(5, sv.size() - 6));
+        int depth = 0;
+        for (std::size_t i = 0; i < body.size(); ++i) {
+            if (body[i] == '(') ++depth;
+            else if (body[i] == ')') --depth;
+            else if (depth == 0 && (body[i] == '+' || body[i] == '-') && i > 0 &&
+                     css_is_space(body[i - 1]) && i + 1 < body.size() && css_is_space(body[i + 1])) {
+                const float left = parse_media_length(body.substr(0, i));
+                const float right = parse_media_length(body.substr(i + 1));
+                if (!std::isfinite(left) || !std::isfinite(right)) return invalid;
+                return body[i] == '+' ? left + right : left - right;
+            }
+        }
+        return invalid;
+    }
     std::string s(sv);
     std::size_t consumed = 0;
     float number = 0.0f;
     try {
         number = std::stof(s, &consumed);
     } catch (...) {
-        return -1.0f;
+        return invalid;
     }
-    if (!std::isfinite(number) || number < 0.0f) return -1.0f;
+    if (!std::isfinite(number)) return invalid;
     std::string unit = ascii_lower(css_trim_view(std::string_view(s).substr(consumed)));
     if (unit.empty() || unit == "px") return number;
     if (unit == "em" || unit == "rem") return number * 16.0f;
@@ -108,7 +126,25 @@ float parse_media_length(std::string_view raw) {
     if (unit == "cm") return number * (96.0f / 2.54f);
     if (unit == "mm") return number * (96.0f / 25.4f);
     if (unit == "q") return number * (96.0f / 101.6f);
-    return -1.0f;
+    return invalid;
+}
+
+float parse_media_ratio(std::string_view raw) {
+    const auto slash = raw.find('/');
+    if (slash == std::string_view::npos) return std::numeric_limits<float>::quiet_NaN();
+    const auto numerator_text = css_trim_view(raw.substr(0, slash));
+    const std::string denominator_text(css_trim_view(raw.substr(slash + 1)));
+    try {
+        std::size_t n_used = 0, d_used = 0;
+        const float numerator = std::stof(std::string(numerator_text), &n_used);
+        const float denominator = std::stof(denominator_text, &d_used);
+        if (n_used != numerator_text.size() || d_used != denominator_text.size() ||
+            !std::isfinite(numerator) || !std::isfinite(denominator) || denominator == 0.0f)
+            return std::numeric_limits<float>::quiet_NaN();
+        return numerator / denominator;
+    } catch (...) {
+        return std::numeric_limits<float>::quiet_NaN();
+    }
 }
 
 std::vector<std::string_view> split_top_level(std::string_view text, char sep) {
@@ -133,6 +169,70 @@ std::vector<std::string_view> split_top_level(std::string_view text, char sep) {
     }
     parts.push_back(text.substr(start));
     return parts;
+}
+
+std::vector<std::string_view> split_top_level_keyword(std::string_view text, std::string_view keyword) {
+    std::vector<std::string_view> parts;
+    int depth = 0;
+    char quote = '\0';
+    size_t start = 0;
+    for (size_t i = 0; i + keyword.size() <= text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(' || c == '[') { ++depth; continue; }
+        if ((c == ')' || c == ']') && depth > 0) { --depth; continue; }
+        if (depth != 0 || text.substr(i, keyword.size()) != keyword) continue;
+        const bool left_space = i > 0 && css_is_space(text[i - 1]);
+        const size_t end = i + keyword.size();
+        const bool right_space = end < text.size() && css_is_space(text[end]);
+        if (!left_space || !right_space) continue;
+        parts.push_back(css_trim_view(text.substr(start, i - start)));
+        start = end;
+        i = end - 1;
+    }
+    if (!parts.empty()) parts.push_back(css_trim_view(text.substr(start)));
+    return parts;
+}
+
+bool has_unclosed_parenthesis(std::string_view text) {
+    const std::string cleaned = strip_css_comments(text);
+    int depth = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < cleaned.size(); ++i) {
+        const char c = cleaned[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < cleaned.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') quote = c;
+        else if (c == '(') ++depth;
+        else if (c == ')' && depth > 0) --depth;
+    }
+    return depth > 0;
+}
+
+bool outer_parentheses_wrap(std::string_view text) {
+    if (text.size() < 2 || text.front() != '(' || text.back() != ')') return false;
+    int depth = 0;
+    char quote = '\0';
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')' && --depth == 0 && i + 1 != text.size()) return false;
+    }
+    return depth == 0;
 }
 
 void register_layer_name(std::vector<std::string>& layers, const std::string& name) {
@@ -395,7 +495,7 @@ std::string CssParser::read_prelude_before_brace_or_semicolon() {
         }
         if (c == '(') { ++paren; out += advance(); continue; }
         if (c == ')' && paren > 0) { --paren; out += advance(); continue; }
-        if (paren == 0 && (c == '{' || c == ';')) break;
+        if (c == '{' || (paren == 0 && c == ';')) break;
         out += advance();
     }
     return out;
@@ -1178,7 +1278,17 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                     std::string key(css_trim_view(media_query_str));
                     bool already = std::find(active_media_keys.begin(), active_media_keys.end(), key) != active_media_keys.end();
                     if (!already && active_media.size() < 64) {
-                        active_media.push_back(parse_media_query(media_query_str));
+                        MediaQuery media_query = parse_media_query(media_query_str);
+                        // In an @media prelude, an unclosed simple block runs
+                        // through the opening brace and makes the condition
+                        // invalid. matchMedia/media attributes use CSSOM's
+                        // query parser, whose EOF recovery is intentionally
+                        // different.
+                        if (has_unclosed_parenthesis(media_query_str)) {
+                            media_query.syntax_invalid = true;
+                            for (auto& alternative : media_query.alternatives) alternative.syntax_invalid = true;
+                        }
+                        active_media.push_back(std::move(media_query));
                         active_media_keys.push_back(key);
                     }
                     frames.push_back({current_layer, emit_rules, false, true, before_len, already ? "" : std::move(key), active_container.size(), ""});
@@ -1820,6 +1930,26 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
     std::string s = ascii_lower(css_trim_view(str));
     if (s.empty()) return mq;
 
+    // CSS tokenization closes an unclosed function/simple block at EOF. Media
+    // query text uses the same recovery: an unfinished feature parenthesis at
+    // the end is not by itself an invalid query.
+    {
+        int depth = 0;
+        char quote = '\0';
+        for (std::size_t i = 0; i < s.size(); ++i) {
+            const char c = s[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < s.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') quote = c;
+            else if (c == '(') ++depth;
+            else if (c == ')' && depth > 0) --depth;
+        }
+        if (depth > 0) s.append(static_cast<std::size_t>(depth), ')');
+    }
+
     // A media query has at most one modifier. `not` negates a single type or
     // condition; `only` is a modifier for a media type, not a way to make an
     // otherwise malformed condition match. A second modifier is not parsed as
@@ -1835,6 +1965,9 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
     }
     if (s.empty() || s.rfind("not ", 0) == 0 || s.rfind("only ", 0) == 0) {
         mq.syntax_invalid = true;
+    }
+    while (s.size() > 2 && s[0] == '(' && s[1] == '(' && outer_parentheses_wrap(s)) {
+        s = std::string(css_trim_view(std::string_view(s).substr(1, s.size() - 2)));
     }
 
     // Media type before the first feature. The old parser took only the first
@@ -1878,6 +2011,41 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
     }
     if (!has_feature && prefix_words.size() == 2) mq.syntax_invalid = true;
 
+    // Media Queries 5 permits `or` between parenthesized conditions, but not
+    // as a replacement for the media-type `and` (`screen or print`). A query
+    // that mixes top-level `and` and `or` must group the OR condition.
+    if (prefix_words.empty() && !only_modifier) {
+        std::string_view condition = s;
+        for (;;) {
+            if (!outer_parentheses_wrap(condition)) break;
+            const auto inner = css_trim_view(condition.substr(1, condition.size() - 2));
+            if (split_top_level_keyword(inner, "or").size() > 1) {
+                condition = inner;
+                break;
+            }
+            condition = inner;
+        }
+        const auto disjuncts = split_top_level_keyword(condition, "or");
+        if (disjuncts.size() > 1) {
+            std::vector<MediaQuery> group;
+            for (const auto disjunct : disjuncts) {
+                if (!outer_parentheses_wrap(disjunct) ||
+                    split_top_level_keyword(disjunct, "and").size() > 1) {
+                    mq.syntax_invalid = true;
+                    return mq;
+                }
+                MediaQuery branch = parse_single_media_query(disjunct);
+                if (branch.syntax_invalid) {
+                    mq.syntax_invalid = true;
+                    return mq;
+                }
+                group.push_back(std::move(branch));
+            }
+            mq.condition_or_groups.push_back(std::move(group));
+            return mq;
+        }
+    }
+
     // Validate the separators between feature expressions and reject trailing
     // tokens. A feature list is joined by `and`; `or`, a dangling operator or
     // arbitrary text is not silently ignored.
@@ -1889,8 +2057,12 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             if (!css_trim_view(std::string_view(s).substr(structural_pos)).empty()) mq.syntax_invalid = true;
             break;
         }
-        if (saw_feature && css_trim_view(std::string_view(s).substr(structural_pos, open - structural_pos)) != "and") {
-            mq.syntax_invalid = true;
+        if (saw_feature) {
+            const auto separator = std::string_view(s).substr(structural_pos, open - structural_pos);
+            if (css_trim_view(separator) != "and" || separator.empty() ||
+                !css_is_space(separator.front()) || !css_is_space(separator.back())) {
+                mq.syntax_invalid = true;
+            }
         }
         int depth = 1;
         size_t close = open + 1;
@@ -1908,7 +2080,10 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
     if (mq.syntax_invalid) return mq;
 
     auto apply_width_bound = [&](bool is_min, bool exclusive, float val) {
-        if (val < 0.0f) return;
+        if (val < 0.0f) {
+            mq.ranges.push_back({"width", is_min ? (exclusive ? ">" : ">=") : (exclusive ? "<" : "<="), val});
+            return;
+        }
         if (is_min) {
             if (mq.min_width < 0.0f || val > mq.min_width) {
                 mq.min_width = val;
@@ -1922,7 +2097,10 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         }
     };
     auto apply_height_bound = [&](bool is_min, bool exclusive, float val) {
-        if (val < 0.0f) return;
+        if (val < 0.0f) {
+            mq.ranges.push_back({"height", is_min ? (exclusive ? ">" : ">=") : (exclusive ? "<" : "<="), val});
+            return;
+        }
         if (is_min) {
             if (mq.min_height < 0.0f || val > mq.min_height) {
                 mq.min_height = val;
@@ -1952,13 +2130,33 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
         pos = i;
         if (expr.empty()) { mq.syntax_invalid = true; continue; }
 
+        const auto disjuncts = split_top_level_keyword(expr, "or");
+        if (disjuncts.size() > 1) {
+            std::vector<MediaQuery> group;
+            for (const auto disjunct : disjuncts) {
+                if (!outer_parentheses_wrap(disjunct) ||
+                    split_top_level_keyword(disjunct, "and").size() > 1) {
+                    mq.syntax_invalid = true;
+                    break;
+                }
+                MediaQuery branch = parse_single_media_query(disjunct);
+                if (branch.syntax_invalid) {
+                    mq.syntax_invalid = true;
+                    break;
+                }
+                group.push_back(std::move(branch));
+            }
+            if (!mq.syntax_invalid) mq.condition_or_groups.push_back(std::move(group));
+            continue;
+        }
+
         auto colon = expr.find(':');
         if (colon != std::string_view::npos) {
             std::string_view name = css_trim_view(expr.substr(0, colon));
             std::string_view val = css_trim_view(expr.substr(colon + 1));
             auto read_length = [&]() {
                 float px = parse_media_length(val);
-                if (px < 0.0f) mq.syntax_invalid = true;
+                if (!std::isfinite(px)) mq.syntax_invalid = true;
                 return px;
             };
             if (name == "max-width" || name == "max-inline-size") apply_width_bound(false, false, read_length());
@@ -1974,17 +2172,33 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
                 apply_height_bound(true, false, px);
                 apply_height_bound(false, false, px);
             } else if (name == "prefers-color-scheme") {
-                if (val == "dark") mq.always_false = true;
+                if (val != "light") mq.always_false = true;
             } else if (name == "prefers-reduced-motion") {
-                if (val == "reduce") mq.always_false = true;
+                if (val != "no-preference") mq.always_false = true;
             } else if (name == "pointer" || name == "any-pointer") {
-                if (val == "coarse" || val == "none") mq.always_false = true;
+                if (val != "fine") mq.always_false = true;
             } else if (name == "hover" || name == "any-hover") {
-                if (val == "none") mq.always_false = true;
+                if (val != "hover") mq.always_false = true;
             } else if (name == "orientation") {
                 if (val == "portrait") mq.orientation = 1;
                 else if (val == "landscape") mq.orientation = 2;
-                else mq.syntax_invalid = true;
+                else mq.always_false = true;
+            } else if (name == "aspect-ratio" || name == "min-aspect-ratio" || name == "max-aspect-ratio") {
+                const float ratio = parse_media_ratio(val);
+                if (!std::isfinite(ratio)) mq.always_false = true;
+                else {
+                    const std::string op = name == "min-aspect-ratio" ? ">=" :
+                                           name == "max-aspect-ratio" ? "<=" : "=";
+                    mq.ranges.push_back({"aspect-ratio", op, ratio});
+                }
+            } else if (name == "color") {
+                try {
+                    std::size_t used = 0;
+                    const int bits = std::stoi(std::string(val), &used);
+                    if (used != val.size() || bits != 8) mq.always_false = true;
+                } catch (...) { mq.always_false = true; }
+            } else {
+                mq.always_false = true;
             }
             continue;
         }
@@ -2006,18 +2220,42 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             }
         }
         auto apply_range = [&](const std::string& dim, const std::string& op, const std::string& val_tok) {
-            float px = parse_media_length(val_tok);
-            if (px < 0.0f) { mq.syntax_invalid = true; return; }
-            bool is_w = (dim == "width" || dim == "inline-size");
-            bool is_h = (dim == "height");
-            if (!is_w && !is_h) return;
-            auto set_bound = [&](bool is_min, bool excl) {
-                if (is_w) apply_width_bound(is_min, excl, px);
-                else apply_height_bound(is_min, excl, px);
-            };
-            if (op == ">=" || op == ">") set_bound(true, op == ">");
-            else if (op == "<=" || op == "<") set_bound(false, op == "<");
-            else if (op == "=") { set_bound(true, false); set_bound(false, false); }
+            if (op != "<" && op != "<=" && op != ">" && op != ">=" && op != "=") {
+                mq.syntax_invalid = true;
+                return;
+            }
+            float px = 0.0f;
+            if (dim == "aspect-ratio") px = parse_media_ratio(val_tok);
+            else if (dim == "resolution") {
+                std::string value = ascii_lower(css_trim_view(val_tok));
+                std::size_t consumed = 0;
+                try {
+                    px = std::stof(value, &consumed);
+                    const std::string unit = value.substr(consumed);
+                    if (unit == "dppx" || unit.empty()) {}
+                    else if (unit == "dpi") px /= 96.0f;
+                    else if (unit == "dpcm") px *= (2.54f / 96.0f);
+                    else px = std::numeric_limits<float>::quiet_NaN();
+                } catch (...) { px = std::numeric_limits<float>::quiet_NaN(); }
+            } else px = parse_media_length(val_tok);
+            if (!std::isfinite(px)) { mq.syntax_invalid = true; return; }
+            const bool is_w = (dim == "width" || dim == "inline-size");
+            const bool is_h = (dim == "height");
+            if (is_w || is_h) {
+                auto set_bound = [&](bool is_min, bool excl) {
+                    if (is_w) apply_width_bound(is_min, excl, px);
+                    else apply_height_bound(is_min, excl, px);
+                };
+                if (op == ">=" || op == ">") set_bound(true, op == ">");
+                else if (op == "<=" || op == "<") set_bound(false, op == "<");
+                else if (op == "=") { set_bound(true, false); set_bound(false, false); }
+                return;
+            }
+            if (dim == "device-width" || dim == "device-height" || dim == "resolution" || dim == "aspect-ratio") {
+                mq.ranges.push_back({dim, op, px});
+                return;
+            }
+            mq.syntax_invalid = true;
         };
         auto invert_op = [](const std::string& op) -> std::string {
             if (op == "<=") return ">=";
@@ -2026,13 +2264,43 @@ MediaQuery CssParser::parse_single_media_query(std::string_view str) {
             if (op == ">") return "<";
             return op;
         };
-        if (tokens.size() == 3) {
-            if (tokens[0] == "width" || tokens[0] == "height" || tokens[0] == "inline-size") apply_range(tokens[0], tokens[1], tokens[2]);
-            else if (tokens[2] == "width" || tokens[2] == "height" || tokens[2] == "inline-size") apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
+        const auto range_feature = [](const std::string& feature) {
+            return feature == "width" || feature == "height" || feature == "inline-size" ||
+                   feature == "device-width" || feature == "device-height" ||
+                   feature == "resolution" || feature == "aspect-ratio";
+        };
+        if (tokens.size() == 1) {
+            const auto& feature = tokens[0];
+            if (feature == "min-width" || feature == "max-width" || feature == "min-height" ||
+                feature == "max-height" || feature == "min-aspect-ratio" || feature == "max-aspect-ratio") {
+                mq.syntax_invalid = true;
+            } else if (feature == "color" || feature == "hover" || feature == "any-hover" ||
+                       feature == "pointer" || feature == "any-pointer" || feature == "width" ||
+                       feature == "height" || feature == "inline-size" || feature == "device-width" ||
+                       feature == "device-height" || feature == "aspect-ratio" || feature == "resolution" ||
+                       feature == "orientation") {
+                // These boolean features are present in this engine's default
+                // media environment.
+            } else {
+                // An unsupported feature has a valid-looking condition but
+                // its value is false; it must not turn into an always-match.
+                mq.always_false = true;
+            }
+        } else if (tokens.size() == 3) {
+            if (range_feature(tokens[0])) apply_range(tokens[0], tokens[1], tokens[2]);
+            else if (range_feature(tokens[2])) apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
             else mq.syntax_invalid = true;
-        } else if (tokens.size() == 5 && (tokens[2] == "width" || tokens[2] == "height" || tokens[2] == "inline-size")) {
-            apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
-            apply_range(tokens[2], tokens[3], tokens[4]);
+        } else if (tokens.size() == 5 && range_feature(tokens[2])) {
+            const bool first_is_less = tokens[1] == "<" || tokens[1] == "<=";
+            const bool second_is_less = tokens[3] == "<" || tokens[3] == "<=";
+            const bool first_is_greater = tokens[1] == ">" || tokens[1] == ">=";
+            const bool second_is_greater = tokens[3] == ">" || tokens[3] == ">=";
+            if (!((first_is_less && second_is_less) || (first_is_greater && second_is_greater))) {
+                mq.syntax_invalid = true;
+            } else {
+                apply_range(tokens[2], invert_op(tokens[1]), tokens[0]);
+                apply_range(tokens[2], tokens[3], tokens[4]);
+            }
         } else if (tokens.size() > 1) {
             mq.syntax_invalid = true;
         }

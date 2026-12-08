@@ -4,12 +4,13 @@
 
 ## What changed
 
-`CssParser::parse_single_media_query` validates modifiers, media-type prefixes, feature separators, empty/unclosed feature expressions, and malformed values for supported size and orientation features. It stores syntax invalidity separately from a valid-but-false unknown media type, so invalid input stays false even under `not`, while `not bogus` remains valid and true. The list parser preserves valid comma alternatives. `matchMedia`, stylesheet media, and `@media` evaluation now use this parser and the `MediaQuery` evaluator.
+`CssParser::parse_single_media_query` validates modifiers, media-type prefixes, feature separators, and malformed supported size/orientation values. Syntax invalidity stays false under `not`, while valid unknown media types such as `not bogus` remain negatable. It preserves parenthesized `or` conditions, rejects `or` in a media-type prefix and ungrouped mixtures of `and` and `or`, and evaluates ranges for width, height, device dimensions, aspect ratio, and resolution (including simple `calc()` lengths and negative bounds). Unsupported features and unsupported values for the supported preference/input features evaluate false. `matchMedia` and stylesheet media share this evaluator; the CSSOM `@media` path also rejects an unclosed parenthesis in its prelude, while the query API's EOF recovery remains available to `matchMedia` and a media attribute.
 
-Canonical `MediaList` serialization and empty comma-list alternatives are not part of this change. Invalid feature values also remain open.
+Canonical `MediaList` serialization and empty comma-list alternatives remain out of scope. Broader media feature/value coverage remains open.
 
 ## Verification
 
 - `make -j2 all` — **Build complete: `build/litebird`**.
 - `make -j2 suite SUITE=tests/suites/924-malformed-media-query-is-not-all.cpp` — **1 suite passed**. The suite covers malformed input under negation, valid media types/features/conjunctions/list alternatives, and matching behavior in `matchMedia`, stylesheet `media`, and `@media`.
-- `make -j2 test` — **all 889 engine test suites passed; 114/114 cross-origin checks passed**.
+- `make -j2 test` — **all 914 engine test suites passed; 114/114 cross-origin checks passed** on the merged tree.
+- `tools/watch/try.sh` on 28 representative media queries (including the nine browser regressions from the landing feedback), checking `matchMedia`, media attributes, `@media` computed styles, and paint — **0 lost lines/cases** against Chromium 158. The trial also reproduced expected query-API EOF recovery versus the stricter `@media` prelude behavior.

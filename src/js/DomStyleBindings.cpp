@@ -4571,6 +4571,29 @@ bool media_query_matches(const std::string& query, float viewport_width, float v
     return parsed.matches(viewport_width, viewport_height);
 }
 
+bool media_query_has_unclosed_parenthesis(std::string_view query) {
+    int depth = 0;
+    char quote = '\0';
+    for (std::size_t i = 0; i < query.size(); ++i) {
+        const char c = query[i];
+        if (!quote && c == '/' && i + 1 < query.size() && query[i + 1] == '*') {
+            const auto end = query.find("*/", i + 2);
+            if (end == std::string_view::npos) break;
+            i = end + 1;
+            continue;
+        }
+        if (quote) {
+            if (c == '\\' && i + 1 < query.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') quote = c;
+        else if (c == '(') ++depth;
+        else if (c == ')' && depth > 0) --depth;
+    }
+    return depth > 0;
+}
+
 /// Whether a `@media` rule's query holds for this window, read once per
 /// window: a sheet's block is asked about by every element the cascade
 /// computes, and its text does not change between them.
@@ -4581,7 +4604,8 @@ const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
 const Node* tree_root_of(const Node& n);
 bool media_rule_matches(const SheetRule& rule, float viewport_width, float viewport_height) {
     if (rule.cached_match < 0 || rule.cached_width != viewport_width || rule.cached_height != viewport_height) {
-        rule.cached_match = media_query_matches(rule.media_text, viewport_width, viewport_height) ? 1 : 0;
+        rule.cached_match = !media_query_has_unclosed_parenthesis(rule.media_text) &&
+                                    media_query_matches(rule.media_text, viewport_width, viewport_height) ? 1 : 0;
         rule.cached_width = viewport_width;
         rule.cached_height = viewport_height;
     }

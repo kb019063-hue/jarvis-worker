@@ -24,9 +24,9 @@ The serialisation of a query that does parse is not canonical either:
 as written where `(min-width: 100px)`, `(aspect-ratio: 4/3)` as written
 where `(aspect-ratio: 4 / 3)`.
 
-**Phase 924** ([phase](../phases/924-malformed-media-query-is-not-all.md), [finding](../findings/924-malformed-media-query-grammar-was-ignored.md)) makes malformed single-query syntax fail before negation: a dangling `and`, repeated modifier, extra media type, or misplaced `or` no longer matches. `matchMedia`, sheet media, and `@media` all share the parser. It leaves valid unknown media types negatable and preserves valid `only` types, feature conjunctions, and comma alternatives.
+**Phase 924** ([phase](../phases/924-malformed-media-query-is-not-all.md), [finding](../findings/924-malformed-media-query-grammar-was-ignored.md)) implements the parsing/evaluation slice: dangling `and`, repeated modifiers, extra media types, misplaced `or`, unsupported features and the tested invalid values no longer match accidentally. It preserves valid unknown media types under negation, valid `only` types, parenthesized `or`, feature conjunctions, comma alternatives, common range comparisons, and the browser's query-API recovery for an unfinished parenthesis. The query API and media attributes share the evaluator; `@media` rejects an unclosed prelude.
 
-**Still open:** empty comma-list alternatives (`screen, , print`), canonical serialization of malformed queries to `not all`, and the rest of the measured table and serialization gaps.
+**Still open:** empty comma-list alternatives (`screen, , print`), canonical `MediaList` serialization (including malformed queries serializing to `not all`), and broader media-feature/value coverage outside this parsing/evaluation slice.
 
 How it was seen:
 

@@ -168,6 +168,12 @@ struct Declaration {
     bool important{false};
 };
 
+struct MediaRangeCondition {
+    std::string feature;
+    std::string op;
+    float value{0.0f};
+};
+
 struct MediaQuery {
     float max_width{-1.0f};
     float min_width{-1.0f};
@@ -184,7 +190,9 @@ struct MediaQuery {
     /// cannot be made to match by a leading `not`.
     bool syntax_invalid{false};
     int orientation{0}; // 0 = any, 1 = portrait, 2 = landscape
-    std::vector<MediaQuery> alternatives;
+    std::vector<MediaQuery> alternatives; // comma-separated media-query list
+    std::vector<std::vector<MediaQuery>> condition_or_groups;
+    std::vector<MediaRangeCondition> ranges;
 
     bool matches_single(float viewport_w, float viewport_h = 0.0f, const std::string& type = "screen") const {
         if (syntax_invalid) return false;
@@ -197,6 +205,25 @@ struct MediaQuery {
         if (ok && min_height >= 0.0f && (min_height_exclusive ? (viewport_h <= min_height) : (viewport_h < min_height))) ok = false;
         if (ok && orientation == 1 && viewport_h < viewport_w) ok = false;
         if (ok && orientation == 2 && viewport_w < viewport_h) ok = false;
+        for (const auto& range : ranges) {
+            float actual = 0.0f;
+            if (range.feature == "resolution") actual = 1.0f;
+            else if (range.feature == "width" || range.feature == "device-width") actual = viewport_w;
+            else if (range.feature == "height" || range.feature == "device-height") actual = viewport_h;
+            else if (range.feature == "aspect-ratio") actual = viewport_h > 0.0f ? viewport_w / viewport_h : 0.0f;
+            const bool pass = range.op == ">" ? actual > range.value :
+                              range.op == ">=" ? actual >= range.value :
+                              range.op == "<" ? actual < range.value :
+                              range.op == "<=" ? actual <= range.value : actual == range.value;
+            if (ok && !pass) ok = false;
+        }
+        for (const auto& group : condition_or_groups) {
+            bool any = false;
+            for (const auto& condition : group) {
+                if (condition.matches_single(viewport_w, viewport_h, type)) { any = true; break; }
+            }
+            if (!any) ok = false;
+        }
         return negated ? !ok : ok;
     }
 

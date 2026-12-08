@@ -32,11 +32,13 @@ ignored (4).
 
 **Still open:**
 
-- **139 pairs are named and unread.** `make reftests` prints 40 of them and
+- **118 pairs are named and unread.** `make reftests` prints 40 of them and
   `--explain <test>` says what one pair paints; a fix is worth more than a
   pattern here, because a `glob:` over a family forgives the pairs it does not
-  understand. (144 when the finding was written: five of them were the
-  one-pixel edge that Phase 736 fixed.)
+  understand. (144 when the finding was written, of which five were the
+  one-pixel edge Phase 736 fixed, and 21 the system colours Phase 937 gave a
+  table to -- `docs/phases/937-the-deprecated-system-colours.md`, the
+  `deprecated-sameas-*` family, 166 lines of the ledger down to 145.)
 - **The painted edge is fixed.** `hsl-clamp-negative-saturation` and
   `hsla-clamp-negative-saturation` used to differ from their references in the
   pixel column `x = 112`, where two table cells painted beside each other ended

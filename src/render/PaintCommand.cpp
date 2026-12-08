@@ -180,7 +180,7 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
         const bool horizontal = axis == 0;
         const BackgroundRepeatAxis mode = horizontal ? axis_x : axis_y;
         const float tile = horizontal ? tile_w : tile_h;
-        const float area_start = horizontal ? positioning.x : positioning.y;
+
         const float area_len = horizontal ? positioning.width : positioning.height;
         if (mode == BackgroundRepeatAxis::Space) {
             // The whole number of tiles that fit, and the gap that shares out
@@ -188,14 +188,14 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
             if (tile > 0.0f && area_len >= tile) {
                 const int n = static_cast<int>(std::floor(area_len / tile));
                 const float gap = n > 1 ? (area_len - n * tile) / static_cast<float>(n - 1) : 0.0f;
-                if (horizontal) { first_x = area_start; step_x = tile + gap; }
-                else { first_y = area_start; step_y = tile + gap; }
+                if (horizontal) { step_x = tile + gap; }
+                else { step_y = tile + gap; }
             } else {
                 // A tile that cannot fit is drawn once, at the position it was
                 // given, which is what `no-repeat` does (and what the
                 // specification's fallback says).
-                if (horizontal) { repeat_x = false; }
-                else { repeat_y = false; }
+                if (horizontal) repeat_x = false;
+                else repeat_y = false;
             }
         } else if (mode == BackgroundRepeatAxis::Round) {
             if (tile > 0.0f && area_len >= tile) {
@@ -208,12 +208,14 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     }
     // `space` and `round` place their first tile against the area's own edge;
     // `repeat` keeps the positioned one and extends both ways from it.
-    if (axis_x == BackgroundRepeatAxis::Space || axis_x == BackgroundRepeatAxis::Round) {
-        first_x = positioning.x;
-    }
-    if (axis_y == BackgroundRepeatAxis::Space || axis_y == BackgroundRepeatAxis::Round) {
-        first_y = positioning.y;
-    }
+    // `round` always starts at the edge it stretched to fill, and `space`
+    // starts at the edge only when it has space to share out. A `space` that
+    // cannot fit two tiles falls back to `no-repeat` at the spot the position
+    // put it (CSS Backgrounds 3 §3.4: "if the value is space and the tile is
+    // too large ... it behaves as no-repeat"), so its first tile is the
+    // positioned one, not the area's corner.
+    if (axis_x == BackgroundRepeatAxis::Round) first_x = positioning.x;
+    if (axis_y == BackgroundRepeatAxis::Round) first_y = positioning.y;
     (void)fold_repeat_x;
     (void)fold_repeat_y;
     auto first_below = [](float origin, float tile, float area_min) -> float {

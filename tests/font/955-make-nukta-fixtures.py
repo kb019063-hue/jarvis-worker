@@ -104,5 +104,7 @@ for name,text in [('order','\u0958\u0315\u0323'),('block','\u0928\u0301\u093c'),
                   ('matra-barrier','\u0929\u093e'),('mixed','\u0958\u0929'),
                   ('zero-width-nonmark','\u0929\u200d'),('zwnj','\u0929\u200c')]:
     add('full',name,text+'X')
+for count in [31,32,33,64]:
+    add('full',f'long-{count}', '\u0958'+'\u0315'*(count-2)+'\u0323'+'X')
 (HERE/'955-nukta-oracle.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
 print(len(manifest['cases']), 'pinned HarfBuzz contracts')

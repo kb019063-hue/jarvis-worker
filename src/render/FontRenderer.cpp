@@ -4171,6 +4171,12 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         }
         std::size_t end = i + 1u;
         while (end < input.size() && input[end].script == script && effective_class[end]) ++end;
+        // Keep Indic normalization bounded as in HB_OT_SHAPE_MAX_COMBINING_MARKS.
+        // Other scripts retain their existing normalization policy here.
+        if (script == kTagDev2 && end - i > 32u) {
+            i = end;
+            continue;
+        }
         // HarfBuzz `hb_buffer_t::sort` (`hb-buffer.cc:592-614`): stable insertion
         // sort that merges clusters `[q, p + 1)` only when out-of-order marks move.
         for (std::size_t p = i + 1u; p < end; ++p) {

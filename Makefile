@@ -941,6 +941,27 @@ refusals-selftest:
 	@python3 tools/computed/diff_refusals.py --self-test
 	@python3 tools/computed/refusals_corpus.py --vocabulary
 
+## the values a declaration gives back — `getPropertyValue` after `setProperty`,
+## after `cssText`, after the `style` attribute and after `insertRule`, plus
+## `getComputedStyle`, `length`/`item`, the priority and a `cssText` fixed point.
+## Shorthands that must be reordered (`columns`), split (`grid-area`, `overflow`),
+## normalised (`0` to `0px`, `RED` to `rgb()`) or promoted (`flex: 1` to `1 1 0%`),
+## and two-axis `border-radius`. Graded only where jsdom and Chromium agree; the
+## ledger holds 1,081 answers in three causes and may only fall.
+.PHONY: diff-values diff-values-write diff-values-mutation values-selftest
+diff-values: $(TARGET)
+	@python3 tools/computed/diff_values.py --binary $(TARGET)
+
+diff-values-write: $(TARGET)
+	@python3 tools/computed/diff_values.py --binary $(TARGET) --write
+
+diff-values-mutation: $(TARGET)
+	@python3 tools/computed/diff_values.py --binary $(TARGET) --mutation
+
+values-selftest:
+	@python3 tools/computed/diff_values.py --self-test
+	@python3 tools/computed/values_corpus.py --vocabulary
+
 ## Twenty-one directories of test262, the suite of the language's standard:
 ## what a change to functions, classes, prototypes or property definition
 ## can move. Downloaded the first time into build/test262, at a pinned

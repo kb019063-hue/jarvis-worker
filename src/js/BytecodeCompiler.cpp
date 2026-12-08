@@ -27,44 +27,17 @@ static bool has_empty_script_completion(const Stmt* stmt) {
            dynamic_cast<const ContinueStmt*>(stmt) || dynamic_cast<const ThrowStmt*>(stmt);
 }
 
-// Catch bindings are lexical. Defaults and computed keys can observe
-// uninitialised bindings, which the VM does not yet model outside switch
-// clauses, so admit array and object patterns without defaults or computed keys.
+// Catch bindings are lexical: simple names, arrays, and objects (including
+// defaults and computed keys, with all catch parameters predeclared in TDZ).
 // Assignment targets remain outside this compiler's slice.
 static bool supported_catch_pattern(const Pattern& pattern) {
     js_check_stack();
     if (pattern.kind == Pattern::Kind::Identifier) return true;
     if (pattern.kind != Pattern::Kind::Array && pattern.kind != Pattern::Kind::Object) return false;
     for (const auto& element : pattern.elements) {
-        if (element.default_value || element.computed_key ||
-            (element.target && !supported_catch_pattern(*element.target)))
-            return false;
+        if (element.target && !supported_catch_pattern(*element.target)) return false;
     }
     return true;
-}
-
-// This narrow nested-shadow slice has no expressions in the binding pattern
-// and no identifier references in its source. It therefore cannot read the
-// shadow before initialization; iterator callbacks still run and close as for
-// every other array binding. Elisions may surround the one identifier, or
-// precede it when it is a rest target. Defaults, nested patterns and
-// additional bindings remain refused.
-static bool safe_single_array_shadow(const Pattern& pattern, const Expr* init) {
-    if (pattern.kind != Pattern::Kind::Array) return false;
-    size_t names = 0;
-    for (size_t i = 0; i < pattern.elements.size(); ++i) {
-        const auto& element = pattern.elements[i];
-        if (element.default_value) return false;
-        if (element.rest && (i + 1 != pattern.elements.size() || !element.target)) return false;
-        if (!element.target) continue;
-        if (element.target->kind != Pattern::Kind::Identifier || ++names > 1) return false;
-    }
-    if (names != 1) return false;
-    const auto* array = dynamic_cast<const ArrayLiteralExpr*>(init);
-    // OpNewArray's element-count operand is one byte.
-    if (!array || array->elements.size() > 255) return false;
-    return std::all_of(array->elements.begin(), array->elements.end(),
-                       [](const auto& item) { return dynamic_cast<const LiteralExpr*>(item.get()) != nullptr; });
 }
 
 BytecodeCompiler::BytecodeCompiler(std::shared_ptr<BytecodeFunction> function)
@@ -74,10 +47,6 @@ BytecodeCompiler::BytecodeCompiler(std::shared_ptr<BytecodeFunction> function)
 }
 
 void BytecodeCompiler::compile_binding(const std::string& name, JsDeclKind kind) {
-    if (kind == JsDeclKind::Var &&
-        std::find(m_array_catch_names.begin(), m_array_catch_names.end(), name) !=
-            m_array_catch_names.end())
-        throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");
     // ECMA-262 14.3.2: a `let`/`const` belongs to the block it is declared
     // in, and `end_scope` pops it when that block ends. A `var` belongs to
     // the enclosing *function*, however deeply it is nested, so it is not a
@@ -388,6 +357,49 @@ void BytecodeCompiler::add_predeclared_local(const std::string& name, bool is_co
     m_locals.push_back({name, m_scope_depth, true, is_const});
 }
 
+void BytecodeCompiler::instantiate_scope_lexicals(
+    const std::vector<LexicalDecl>& lexicals,
+    const std::vector<const FunctionDeclStmt*>& functions,
+    size_t search_start) {
+    for (const auto& decl : lexicals) {
+        bool already = false;
+        for (size_t i = search_start; i < m_locals.size(); ++i) {
+            if (m_locals[i].depth == m_scope_depth && m_locals[i].name == decl.name) {
+                already = true;
+                break;
+            }
+        }
+        if (already) continue;
+        const size_t slot = m_locals.size();
+        emit_opcode(OpCode::OpUndefined);
+        add_predeclared_local(decl.name, decl.is_const);
+        emit_opcode(OpCode::OpMarkTDZ);
+        emit_byte(static_cast<uint8_t>(slot));
+    }
+    for (const FunctionDeclStmt* fn_decl : functions) {
+        if (!fn_decl || !fn_decl->fn) continue;
+        emit_function_value(*fn_decl->fn);
+        int existing = -1;
+        for (size_t i = m_locals.size(); i-- > search_start;) {
+            if (m_locals[i].depth == m_scope_depth && m_locals[i].name == fn_decl->fn->name) {
+                existing = static_cast<int>(i);
+                break;
+            }
+        }
+        if (existing != -1) {
+            m_locals[existing].is_const = false;
+            emit_opcode(OpCode::OpSetLocal);
+            emit_byte(static_cast<uint8_t>(existing));
+            emit_opcode(OpCode::OpPop);
+            emit_opcode(OpCode::OpInitLocal);
+            emit_byte(static_cast<uint8_t>(existing));
+        } else {
+            add_local(fn_decl->fn->name);
+        }
+        m_hoisted_functions.push_back(fn_decl);
+    }
+}
+
 void BytecodeCompiler::emit_local_get(int slot, const std::string& name) {
     if (m_locals[slot].is_predeclared) {
         size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(name));
@@ -488,6 +500,25 @@ std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* pro
         m_completion_slot = static_cast<int>(m_locals.size());
         add_local("");
     }
+    const size_t saved_hoisted = m_hoisted_functions.size();
+    if (m_is_function && program) {
+        // Function-body lexicals (let/const/class) enter TDZ at body depth 0,
+        // and top-level function declarations hoist over parameters and vars.
+        instantiate_scope_lexicals(program->lexical_decls, program->functions, 1);
+    } else if (!m_is_function && program) {
+        for (const FunctionDeclStmt* fn_decl : program->functions) {
+            if (!fn_decl || !fn_decl->fn) continue;
+            emit_function_value(*fn_decl->fn);
+            size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(fn_decl->fn->name));
+            if (name_idx > 255) {
+                throw std::runtime_error("Too many constants in one chunk (>255)");
+            }
+            emit_opcode(OpCode::OpSetGlobal);
+            emit_byte(static_cast<uint8_t>(name_idx));
+            emit_opcode(OpCode::OpPop);
+            m_hoisted_functions.push_back(fn_decl);
+        }
+    }
     if (program && !program->statements.empty()) {
         for (size_t i = 0; i < program->statements.size(); ++i) {
             const auto& stmt = program->statements[i];
@@ -495,6 +526,7 @@ std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* pro
             if (is_last) {
                 if (auto expr_stmt = dynamic_cast<const ExprStmt*>(stmt.get())) {
                     compile_expr(expr_stmt->expression.get());
+                    m_hoisted_functions.resize(saved_hoisted);
                     emit_opcode(OpCode::OpReturn);
                     return m_function;
                 }
@@ -502,6 +534,7 @@ std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* pro
             compile_stmt(stmt.get());
         }
     }
+    m_hoisted_functions.resize(saved_hoisted);
 
     if (m_completion_slot >= 0) {
         emit_opcode(OpCode::OpGetLocal);
@@ -547,34 +580,6 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             if (!declarator.target) {
                 throw std::runtime_error(
                     "Destructuring declarations are not supported by the bytecode compiler");
-            }
-            if (!m_array_catch_names.empty()) {
-                std::vector<std::string> declared;
-                declarator.target->collect_names(declared);
-                for (const auto& name : declared) {
-                    for (size_t i = 0; i < m_array_catch_names.size(); ++i) {
-                        if (name != m_array_catch_names[i]) continue;
-                        // Ordinary block bindings are not predeclared in TDZ.
-                        // Admit one first-statement nested lexical name only:
-                        // a plain literal (or an uninitialized let), or a
-                        // one-name array pattern with a literal-only source.
-                        // Const requires an initializer and uses checked local
-                        // writes. Same-level, var and complex forms stay refused.
-                        const bool no_switch = !m_inlined_switch_depth &&
-                            std::none_of(m_loops.begin(), m_loops.end(),
-                                         [](const Loop& loop) { return loop.is_switch; });
-                        const bool safe_shadow = (var_decl->kind == JsDeclKind::Let ||
-                                                  var_decl->kind == JsDeclKind::Const) && no_switch &&
-                            m_scope_depth > m_array_catch_body_depths[i] &&
-                            m_first_block_declaration == var_decl && var_decl->decls.size() == 1 &&
-                            ((declarator.target->kind == Pattern::Kind::Identifier &&
-                              ((!declarator.init && var_decl->kind == JsDeclKind::Let) ||
-                               dynamic_cast<const LiteralExpr*>(declarator.init.get()))) ||
-                             safe_single_array_shadow(*declarator.target, declarator.init.get()));
-                        if (!safe_shadow)
-                            throw std::runtime_error("A declaration shadowing an array catch binding is not supported by the bytecode compiler");
-                    }
-                }
             }
             // Both array and object binding patterns are compiled now (with
             // missing properties or elements bound as `undefined` or default).
@@ -625,7 +630,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         if (statement->finalizer) {
             m_return_handlers.push_back({statement->finalizer.get(), m_locals.size(), m_scope_depth, m_loops.size(),
                                          m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth,
-                                         m_array_catch_depth, m_array_catch_names, m_array_catch_body_depths});
+                                         m_array_catch_depth});
             finally_jump = emit_jump(OpCode::OpTry);
             ++m_protected_depth;
         }
@@ -633,7 +638,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             const size_t catch_jump = emit_jump(OpCode::OpTry);
             m_return_handlers.push_back({nullptr, m_locals.size(), m_scope_depth, m_loops.size(),
                                          m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth,
-                                         m_array_catch_depth, m_array_catch_names, m_array_catch_body_depths});
+                                         m_array_catch_depth});
             ++m_protected_depth;
             // 14.15.3: a block whose statements can throw contributes nothing
             // to the try's completion, so the arm's answer is what it wrote
@@ -648,30 +653,52 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             patch_jump(catch_jump);
             begin_scope();
             ++m_catch_depth;
+            const bool destructuring_catch = statement->param &&
+                (statement->param->kind == Pattern::Kind::Array ||
+                 statement->param->kind == Pattern::Kind::Object);
+            if (destructuring_catch) ++m_array_catch_depth;
             // The catch arm answers for the try: `try { throw 1 } catch (e) {
             // }` is `undefined`, not the 1 the script held (§14.15.3). Its
             // slot is settled before the binding runs, which leaves the stack
             // as the binding expects it.
             emit_empty_completion();
-            // The thrown value is on the stack. Identifiers keep that slot;
-            // destructuring patterns consume it and leave one slot per bound name.
-            if (statement->param) compile_pattern(*statement->param, JsDeclKind::Let);
-            else emit_opcode(OpCode::OpPop);
-            const bool array_catch = statement->param &&
-                (statement->param->kind == Pattern::Kind::Array ||
-                 statement->param->kind == Pattern::Kind::Object);
-            const size_t saved_array_names = m_array_catch_names.size();
-            if (array_catch) {
-                ++m_array_catch_depth;
-                statement->param->collect_names(m_array_catch_names);
-                m_array_catch_body_depths.resize(m_array_catch_names.size(), m_scope_depth + 1);
+            // The thrown value is on the stack. Simple identifiers keep that
+            // slot directly; destructuring parameters predeclare all target
+            // bindings in TDZ first so defaults/computed keys see TDZ while
+            // staying outside the catch body's own block scope.
+            if (statement->param) {
+                if (statement->param->kind == Pattern::Kind::Identifier) {
+                    compile_pattern(*statement->param, JsDeclKind::Let);
+                } else {
+                    const size_t thrown_slot = m_locals.size();
+                    add_local("");
+                    std::vector<std::string> param_names;
+                    statement->param->collect_names(param_names);
+                    const size_t param_start = m_locals.size();
+                    for (const auto& name : param_names) {
+                        bool already = false;
+                        for (size_t i = param_start; i < m_locals.size(); ++i) {
+                            if (m_locals[i].name == name) {
+                                already = true;
+                                break;
+                            }
+                        }
+                        if (already) continue;
+                        const size_t slot = m_locals.size();
+                        emit_opcode(OpCode::OpUndefined);
+                        add_predeclared_local(name, false);
+                        emit_opcode(OpCode::OpMarkTDZ);
+                        emit_byte(static_cast<uint8_t>(slot));
+                    }
+                    emit_opcode(OpCode::OpGetLocal);
+                    emit_byte(static_cast<uint8_t>(thrown_slot));
+                    compile_pattern(*statement->param, JsDeclKind::Let);
+                }
+            } else {
+                emit_opcode(OpCode::OpPop);
             }
             compile_stmt(statement->handler.get());
-            if (array_catch) {
-                --m_array_catch_depth;
-                m_array_catch_names.resize(saved_array_names);
-                m_array_catch_body_depths.resize(saved_array_names);
-            }
+            if (destructuring_catch) --m_array_catch_depth;
             --m_catch_depth;
             end_scope();
             patch_jump(end_catch);
@@ -767,7 +794,33 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         }
         // for (init; test; update) body  ==>  { init; while (test) { body; update; } }
         begin_scope();
-        if (for_stmt->init) compile_stmt(for_stmt->init.get());
+        if (for_stmt->init) {
+            if (const auto* init_decl = dynamic_cast<const VarDeclStmt*>(for_stmt->init.get())) {
+                if (init_decl->kind != JsDeclKind::Var) {
+                    const size_t init_start = m_locals.size();
+                    std::vector<std::string> names;
+                    for (const auto& d : init_decl->decls) {
+                        if (d.target) d.target->collect_names(names);
+                    }
+                    for (const auto& name : names) {
+                        bool already = false;
+                        for (size_t i = init_start; i < m_locals.size(); ++i) {
+                            if (m_locals[i].depth == m_scope_depth && m_locals[i].name == name) {
+                                already = true;
+                                break;
+                            }
+                        }
+                        if (already) continue;
+                        const size_t slot = m_locals.size();
+                        emit_opcode(OpCode::OpUndefined);
+                        add_predeclared_local(name, init_decl->kind == JsDeclKind::Const);
+                        emit_opcode(OpCode::OpMarkTDZ);
+                        emit_byte(static_cast<uint8_t>(slot));
+                    }
+                }
+            }
+            compile_stmt(for_stmt->init.get());
+        }
         emit_empty_completion();
         size_t loop_start = m_function->chunk.code.size();
         m_loops.push_back({loop_start, true, {}, {}, false, false, m_locals.size(), false,
@@ -809,13 +862,12 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         compile_switch(switch_stmt);
     } else if (auto block_stmt = dynamic_cast<const BlockStmt*>(stmt)) {
         begin_scope();
-        const auto* saved_first = m_first_block_declaration;
-        for (size_t i = 0; i < block_stmt->statements.size(); ++i) {
-            const auto& child = block_stmt->statements[i];
-            m_first_block_declaration = i == 0 ? dynamic_cast<const VarDeclStmt*>(child.get()) : nullptr;
+        const size_t saved_hoisted = m_hoisted_functions.size();
+        instantiate_scope_lexicals(block_stmt->lexical_decls, block_stmt->functions, m_locals.size());
+        for (const auto& child : block_stmt->statements) {
             compile_stmt(child.get());
         }
-        m_first_block_declaration = saved_first;
+        m_hoisted_functions.resize(saved_hoisted);
         end_scope();
     } else if (auto if_stmt = dynamic_cast<const IfStmt*>(stmt)) {
         // 14.6.2: an arm that wrote nothing answers `undefined`, and the
@@ -957,17 +1009,13 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             const auto targets = m_return_handlers;
             const auto saved_locals = m_locals;
             auto saved_loops = m_loops;
-            const bool had_switch = std::any_of(saved_loops.begin(), saved_loops.end(),
-                                                [](const Loop& loop) { return loop.is_switch; });
             const int saved_scope = m_scope_depth;
             const int saved_protected = m_protected_depth;
             const int saved_finalizer = m_finalizer_depth;
             const int saved_inlined_finalizer = m_inlined_finalizer_depth;
-            const int saved_inlined_switch = m_inlined_switch_depth;
             const int saved_catch = m_catch_depth;
             const int saved_array_catch = m_array_catch_depth;
-            const auto saved_array_names = m_array_catch_names;
-            const auto saved_array_depths = m_array_catch_body_depths;
+            const auto saved_hoisted = m_hoisted_functions;
             for (size_t i = targets.size(); i-- > 0;) {
                 const ReturnHandler& target = targets[i];
                 // Loops entered after this handler are exited before it. A
@@ -994,17 +1042,13 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                 m_protected_depth = static_cast<int>(i);
                 m_catch_depth = target.catch_depth;
                 m_array_catch_depth = target.array_catch_depth;
-                m_array_catch_names = target.array_catch_names;
-                m_array_catch_body_depths = target.array_catch_body_depths;
                 if (target.body) {
                     // The pending value is a hidden rooted slot while this
                     // finalizer executes; the next unwind sees it as an operand.
                     add_local("");
                     m_finalizer_depth = target.finalizer_depth + 1;
                     m_inlined_finalizer_depth = target.inlined_finalizer_depth + 1;
-                    if (had_switch) ++m_inlined_switch_depth;
                     compile_stmt(target.body);
-                    if (had_switch) --m_inlined_switch_depth;
                     m_inlined_finalizer_depth = target.inlined_finalizer_depth;
                     m_finalizer_depth = target.finalizer_depth;
                     // A break/continue emitted in this duplicated finalizer
@@ -1029,11 +1073,9 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             m_scope_depth = saved_scope;
             m_finalizer_depth = saved_finalizer;
             m_inlined_finalizer_depth = saved_inlined_finalizer;
-            m_inlined_switch_depth = saved_inlined_switch;
             m_catch_depth = saved_catch;
             m_array_catch_depth = saved_array_catch;
-            m_array_catch_names = saved_array_names;
-            m_array_catch_body_depths = saved_array_depths;
+            m_hoisted_functions = saved_hoisted;
             return;
         }
         // Return leaves every for-of in this function, inside out. Unlike a
@@ -1043,8 +1085,8 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         }
         emit_opcode(OpCode::OpReturn);
     } else if (auto fn_decl = dynamic_cast<const FunctionDeclStmt*>(stmt)) {
-        if (std::find(m_hoisted_switch_functions.begin(), m_hoisted_switch_functions.end(), fn_decl) !=
-            m_hoisted_switch_functions.end()) {
+        if (std::find(m_hoisted_functions.begin(), m_hoisted_functions.end(), fn_decl) !=
+            m_hoisted_functions.end()) {
             return;
         }
         const FunctionNode& node = *fn_decl->fn;
@@ -1079,47 +1121,12 @@ void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
     begin_scope();
 
     const bool has_lexicals = !stmt->lexical_decls.empty() || !stmt->functions.empty();
-    const size_t saved_hoisted = m_hoisted_switch_functions.size();
+    const size_t saved_hoisted = m_hoisted_functions.size();
     size_t disc_slot = 0;
     if (has_lexicals) {
         disc_slot = m_locals.size();
         add_local("");
-        for (const auto& decl : stmt->lexical_decls) {
-            bool already = false;
-            for (size_t i = disc_slot + 1; i < m_locals.size(); ++i) {
-                if (m_locals[i].depth == m_scope_depth && m_locals[i].name == decl.name) {
-                    already = true;
-                    break;
-                }
-            }
-            if (already) continue;
-            const size_t slot = m_locals.size();
-            emit_opcode(OpCode::OpUndefined);
-            add_predeclared_local(decl.name, decl.is_const);
-            emit_opcode(OpCode::OpMarkTDZ);
-            emit_byte(static_cast<uint8_t>(slot));
-        }
-        for (const FunctionDeclStmt* fn_decl : stmt->functions) {
-            emit_function_value(*fn_decl->fn);
-            int existing = -1;
-            for (size_t i = disc_slot + 1; i < m_locals.size(); ++i) {
-                if (m_locals[i].depth == m_scope_depth && m_locals[i].name == fn_decl->fn->name) {
-                    existing = static_cast<int>(i);
-                    break;
-                }
-            }
-            if (existing != -1) {
-                m_locals[existing].is_const = false;
-                emit_opcode(OpCode::OpSetLocal);
-                emit_byte(static_cast<uint8_t>(existing));
-                emit_opcode(OpCode::OpPop);
-                emit_opcode(OpCode::OpInitLocal);
-                emit_byte(static_cast<uint8_t>(existing));
-            } else {
-                add_local(fn_decl->fn->name);
-            }
-            m_hoisted_switch_functions.push_back(fn_decl);
-        }
+        instantiate_scope_lexicals(stmt->lexical_decls, stmt->functions, disc_slot + 1);
     }
 
     const std::size_t clause_count = stmt->cases.size();
@@ -1186,7 +1193,7 @@ void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
         if (entry_jumps[i] != static_cast<size_t>(-1)) patch_jump(entry_jumps[i]);
         for (const auto& s : stmt->cases[i].statements) compile_stmt(s.get());
     }
-    m_hoisted_switch_functions.resize(saved_hoisted);
+    m_hoisted_functions.resize(saved_hoisted);
     const std::vector<size_t> breaks = std::move(m_loops.back().breaks);
     m_loops.pop_back();
     for (size_t at : breaks) patch_jump(at);
@@ -1214,17 +1221,13 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
         const auto targets = m_return_handlers;
         const auto saved_locals = m_locals;
         auto saved_loops = m_loops;
-        const bool had_switch = std::any_of(saved_loops.begin(), saved_loops.end(),
-                                            [](const Loop& item) { return item.is_switch; });
         const int saved_scope = m_scope_depth;
         const int saved_protected = m_protected_depth;
         const int saved_finalizer = m_finalizer_depth;
         const int saved_inlined_finalizer = m_inlined_finalizer_depth;
-        const int saved_inlined_switch = m_inlined_switch_depth;
         const int saved_catch = m_catch_depth;
         const int saved_array_catch = m_array_catch_depth;
-        const auto saved_array_names = m_array_catch_names;
-        const auto saved_array_depths = m_array_catch_body_depths;
+        const auto saved_hoisted = m_hoisted_functions;
 
         for (size_t i = targets.size(); i-- > target_handler_depth;) {
             const ReturnHandler& handler = targets[i];
@@ -1245,14 +1248,10 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
             m_protected_depth = static_cast<int>(i);
             m_catch_depth = handler.catch_depth;
             m_array_catch_depth = handler.array_catch_depth;
-            m_array_catch_names = handler.array_catch_names;
-            m_array_catch_body_depths = handler.array_catch_body_depths;
             if (handler.body) {
                 m_finalizer_depth = handler.finalizer_depth + 1;
                 m_inlined_finalizer_depth = handler.inlined_finalizer_depth;
-                if (had_switch) ++m_inlined_switch_depth;
                 compile_stmt(handler.body);
-                if (had_switch) --m_inlined_switch_depth;
                 m_locals.resize(handler.locals);
             }
         }
@@ -1280,11 +1279,9 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
         m_scope_depth = saved_scope;
         m_finalizer_depth = saved_finalizer;
         m_inlined_finalizer_depth = saved_inlined_finalizer;
-        m_inlined_switch_depth = saved_inlined_switch;
         m_catch_depth = saved_catch;
         m_array_catch_depth = saved_array_catch;
-        m_array_catch_names = saved_array_names;
-        m_array_catch_body_depths = saved_array_depths;
+        m_hoisted_functions = saved_hoisted;
         return;
     }
 
@@ -1601,6 +1598,9 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         compile_expr(idx_expr->index.get());
         emit_opcode(OpCode::OpGetIndex);
     } else if (auto arr = dynamic_cast<const ArrayLiteralExpr*>(expr)) {
+        if (arr->elements.size() > 255) {
+            throw std::runtime_error("Large array literals (>255 elements) are not supported by the bytecode compiler");
+        }
         for (const auto& elem : arr->elements) {
             if (!elem || elem->kind == NodeKind::Spread) {
                 throw std::runtime_error("Array holes and spread are not supported by the bytecode compiler");
@@ -1643,6 +1643,9 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             if (!obj_lit->is_simple()) {
                 throw std::runtime_error("This object literal form is not supported by the bytecode compiler");
             }
+            if (obj_lit->properties.size() > 255) {
+                throw std::runtime_error("Large object literals (>255 properties) are not supported by the bytecode compiler");
+            }
             for (const auto& prop : obj_lit->properties) {
                 size_t key_idx = m_function->chunk.add_constant(JsValue::make_string(prop.key));
                 emit_opcode(OpCode::OpConstant);
@@ -1654,6 +1657,9 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         }
     } else if (auto call = dynamic_cast<const CallExpr*>(expr)) {
         if (call->optional) throw std::runtime_error("Optional calls are not supported by the bytecode compiler");
+        if (call->args.size() > 255) {
+            throw std::runtime_error("Too many call arguments (>255) are not supported by the bytecode compiler");
+        }
         const auto* callee_name = dynamic_cast<const IdentifierExpr*>(call->callee.get());
         if (m_array_catch_depth && callee_name && callee_name->name == "eval")
             throw std::runtime_error("Direct eval in an array catch is not supported by the bytecode compiler");
@@ -1667,6 +1673,9 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         emit_opcode(OpCode::OpCall);
         emit_byte(static_cast<uint8_t>(call->args.size()));
     } else if (auto new_expr = dynamic_cast<const NewExpr*>(expr)) {
+        if (new_expr->args.size() > 255) {
+            throw std::runtime_error("Too many constructor arguments (>255) are not supported by the bytecode compiler");
+        }
         compile_expr(new_expr->callee.get());
         for (const auto& arg : new_expr->args) {
             compile_expr(arg.get());
@@ -1686,6 +1695,9 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             emit_opcode(OpCode::OpAdd);
         }
     } else if (auto tte = dynamic_cast<const TaggedTemplateExpr*>(expr)) {
+        if (tte->cooked.size() > 255 || tte->raw.size() > 255 || tte->expressions.size() + 1 > 255) {
+            throw std::runtime_error("Tagged template with >255 parts or arguments is not supported by the bytecode compiler");
+        }
         // ECMA-262 13.2.8: the tag runs first, then the substitutions are
         // evaluated left to right, and the tag is called with the template
         // object as its first argument. The template object itself is built
@@ -1698,16 +1710,12 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         // substitution values — the shape OpCall reads backwards.
         compile_expr(tte->tag.get());
         for (const auto& s : tte->cooked) {
-            size_t idx = m_function->chunk.add_constant(JsValue::make_string(s));
-            emit_opcode(OpCode::OpConstant);
-            emit_byte(static_cast<uint8_t>(idx));
+            emit_constant(JsValue::make_string(s));
         }
         emit_opcode(OpCode::OpNewArray);
         emit_byte(static_cast<uint8_t>(tte->cooked.size()));
         for (const auto& s : tte->raw) {
-            size_t idx = m_function->chunk.add_constant(JsValue::make_string(s));
-            emit_opcode(OpCode::OpConstant);
-            emit_byte(static_cast<uint8_t>(idx));
+            emit_constant(JsValue::make_string(s));
         }
         emit_opcode(OpCode::OpNewArray);
         emit_byte(static_cast<uint8_t>(tte->raw.size()));

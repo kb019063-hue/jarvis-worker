@@ -59,6 +59,14 @@ enum class OpCode : uint8_t {
     OpIteratorClose,    // the normal way out: report a broken `return`, pop it
     OpIsUndefined,      // push whether the top of stack is undefined
 
+    // Object destructuring: source and excluded property keys stay off the
+    // operand stack so local slot allocation remains aligned with m_locals.
+    OpObjectPatternInit,     // pop source, RequireObjectCoercible, push state
+    OpObjectPatternInitRest, // pop source, RequireObjectCoercible, push state tracking used keys
+    OpObjectPropGet,         // ToPropertyKey(peek(0)), record if tracking, read source.get_property, replace top
+    OpObjectRest,            // copy remaining own enumerable properties of source into fresh object, push it
+    OpObjectPatternClose,    // pop current object-destructuring state
+
     // Arithmetic
     OpAdd,
     OpSubtract,
@@ -144,6 +152,11 @@ inline std::string_view opcode_name(OpCode op) {
     case OpCode::OpIteratorDrain:    return "OP_ITERATOR_DRAIN";
     case OpCode::OpIteratorClose:    return "OP_ITERATOR_CLOSE";
     case OpCode::OpIsUndefined:      return "OP_IS_UNDEFINED";
+    case OpCode::OpObjectPatternInit:     return "OP_OBJECT_PATTERN_INIT";
+    case OpCode::OpObjectPatternInitRest: return "OP_OBJECT_PATTERN_INIT_REST";
+    case OpCode::OpObjectPropGet:         return "OP_OBJECT_PROP_GET";
+    case OpCode::OpObjectRest:            return "OP_OBJECT_REST";
+    case OpCode::OpObjectPatternClose:    return "OP_OBJECT_PATTERN_CLOSE";
         case OpCode::OpAdd:          return "OP_ADD";
         case OpCode::OpSubtract:     return "OP_SUBTRACT";
         case OpCode::OpMultiply:     return "OP_MULTIPLY";

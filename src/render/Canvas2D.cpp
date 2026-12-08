@@ -542,10 +542,19 @@ void CanvasRenderingContext2D::restore() {
 }
 
 void CanvasRenderingContext2D::reset() {
-    // §4.12.5.1, "reset the rendering context to its default state". Every
-    // field `save()` records is put back to the value a new context has, and
-    // the stack is emptied rather than popped: `reset()` does not answer the
-    // saves that are still open, it discards them.
+    // HTML §4.12.5.1.1, "reset the rendering context to its default state":
+    // step 1 clears the output bitmap to transparent black; steps 2-4 reset
+    // the current default path, state stack, and every drawing state field.
+    if (m_image) {
+        std::fill(m_image->pixels.begin(), m_image->pixels.end(), 0u);
+    }
+    reset_drawing_state();
+}
+
+void CanvasRenderingContext2D::reset_drawing_state() {
+    // §4.12.5.1.1: every field `save()` records is put back to the value a new
+    // context has, and the stack is emptied rather than popped: resetting does
+    // not answer the saves that are still open, it discards them.
     fill_style = Color::black();
     stroke_style = Color::black();
     line_width = 1.0f;
@@ -560,8 +569,8 @@ void CanvasRenderingContext2D::reset() {
     text_align = "start";
     text_baseline = "alphabetic";
     // §4.12.5.1's list of what the canvas state holds names "the current letter
-    // spacing, word spacing, … and shadow color", so `reset()` puts these back to
-    // their initial values as it does the rest.
+    // spacing, word spacing, … and shadow color", so resetting puts these back
+    // to their initial values as it does the rest.
     letter_spacing_px = 0.0f;
     letter_spacing_source = "0px";
     word_spacing_px = 0.0f;
@@ -583,15 +592,22 @@ void CanvasRenderingContext2D::reset() {
     shadow_color = Color(0, 0, 0, 0);
     shadow_offset_x = 0.0f;
     shadow_offset_y = 0.0f;
+    filter_source = "none";
+    filter_list.clear();
     m_ctm = TransformMatrix2D::identity();
     m_clip_mask.clear();
     m_state_stack.clear();
     m_paths.clear();
-    // A `reset()` inside a shadow capture would leave the capture counting; the
-    // buffers are dropped with it, so nothing stale can be replayed.
+    // A reset inside a shadow/filter capture would leave the capture counting;
+    // the buffers and off-canvas overflow are dropped so nothing stale replays.
     m_capture_depth = 0;
     m_captured_pixels.clear();
     m_captured_coverage.clear();
+    m_captured_off_pixels.clear();
+    m_capture_min_x = 0;
+    m_capture_min_y = 0;
+    m_capture_max_x = -1;
+    m_capture_max_y = -1;
 }
 
 void CanvasRenderingContext2D::translate(float tx, float ty) {
@@ -1152,6 +1168,44 @@ bool CanvasRenderingContext2D::ShadowCapture::take(int x, int y, Color& out) {
     return true;
 }
 
+// The value a canvas pixel takes when it is stored, which is not always the
+// value that was drawn.
+//
+// A browser keeps its canvas backing store premultiplied: each channel is
+// scaled by alpha into 8 bits, and `getImageData` scales it back. That round
+// trip is lossy for any alpha that is neither 0 nor 255, and the loss is
+// visible — `#11223344` reads back as `[19,34,53,68]` in Chromium and not
+// `[17,34,51,68]`. This was measured the clean way, with `putImageData`, which
+// §4.12.5.1 says writes the given bytes *without compositing*: whatever comes
+// back is the store and the read alone. Sixteen probes across four alphas,
+// including 1 and 254, fit `round(round(c * a / 255) * 255 / a)` with a worst
+// delta of **zero**, so this is the browser's arithmetic and not an
+// approximation of it.
+//
+// Applying it at every write makes the store canonical: a pixel reads back the
+// same however it got there — a fill, a gradient, `putImageData`, a filter, a
+// fresh write of a value that is already canonical — which is exactly the
+// property a premultiplied store has. Filtering is applied afterwards and is
+// not canonicalised again: the Phase 926 flood already reproduces Chromium's
+// numbers by this rule, and applying it twice would move them off.
+//
+// What is deliberately *not* changed is `sample_at`'s use of the source: a
+// translucent colour composited onto an opaque one agrees with Chromium exactly
+// today (`#11223344` over white is `[192,196,201,255]` in both), and
+// canonicalising the colour before that arithmetic would break it. The store is
+// where the round trip belongs, because that is where the browser's precision
+// is lost.
+Color stored_pixel(const Color& c) {
+    if (c.a == 0 || c.a == 255) return c;
+    const double alpha = static_cast<double>(c.a);
+    const auto through_premultiplied = [alpha](uint8_t channel) {
+        const double premultiplied = std::round(static_cast<double>(channel) * alpha / 255.0);
+        return static_cast<uint8_t>(std::round(premultiplied * 255.0 / alpha));
+    };
+    return Color(through_premultiplied(c.r), through_premultiplied(c.g),
+                 through_premultiplied(c.b), c.a);
+}
+
 // §4.12.5.1 `filter`, parsed. The grammar is a space-separated list of filter
 // functions, each `name(` argument `)`. Anything outside it — an unknown
 // function, a missing parenthesis, a bad argument, a stray word — makes the
@@ -1424,6 +1478,7 @@ bool parse_svg_integer(const std::string& text, int& out) {
 
 bool parse_svg_filter_reference(const std::string& argument,
                                 const std::shared_ptr<const Node>& owner,
+                                const FilterEnvironment& env,
                                 FilterFunction& out) {
     // This deliberately small local-reference subset avoids fetching external
     // resources and resolves only against the connected canvas owner's document.
@@ -1454,7 +1509,8 @@ bool parse_svg_filter_reference(const std::string& argument,
         primitive->element_namespace() != ElementNamespace::SVG) return false;
     const bool is_blur = primitive->tag_name() == "feGaussianBlur";
     const bool is_offset = primitive->tag_name() == "feOffset";
-    if (!is_blur && !is_offset) return false;
+    const bool is_flood = primitive->tag_name() == "feFlood";
+    if (!is_blur && !is_offset && !is_flood) return false;
     for (const std::shared_ptr<Node>& child : primitive->children()) {
         if (child && child->is_element()) return false;
     }
@@ -1463,6 +1519,10 @@ bool parse_svg_filter_reference(const std::string& argument,
     float deviation = 0.0f;
     int offset_x = 0;
     int offset_y = 0;
+    // `feFlood`'s two properties. Both default when absent: the spec's initial
+    // `flood-color` is black and its `flood-opacity` is 1.
+    Color flood_colour = Color::black();
+    float flood_opacity = 1.0f;
     for (const Attribute& attribute : primitive->attributes()) {
         if (attribute.has_namespace()) return false;
         if (is_blur && attribute.name == "stdDeviation") {
@@ -1473,6 +1533,21 @@ bool parse_svg_filter_reference(const std::string& argument,
             if (!parse_svg_integer(trim_ascii(attribute.value), offset_x)) return false;
         } else if (is_offset && attribute.name == "dy") {
             if (!parse_svg_integer(trim_ascii(attribute.value), offset_y)) return false;
+        } else if (is_flood && attribute.name == "flood-color") {
+            // The CSS <color> grammar, and `currentcolor` resolves against the
+            // canvas element's colour, exactly as `drop-shadow()`'s does: the
+            // same environment is in hand, so the two cannot disagree.
+            const std::string value = trim_ascii(attribute.value);
+            if (!Color::try_parse(value, flood_colour, env.used_color)) return false;
+        } else if (is_flood && attribute.name == "flood-opacity") {
+            float parsed = 1.0f;
+            if (!parse_css_number(trim_ascii(attribute.value), parsed) || !std::isfinite(parsed))
+                return false;
+            // §15.24 takes a number in [0,1]; Chromium clamps an out-of-range
+            // one, but this subset refuses what it cannot honour exactly, so a
+            // value outside the range is a refusal and not a silent clamp.
+            if (parsed < 0.0f || parsed > 1.0f) return false;
+            flood_opacity = parsed;
         } else if (attribute.name == "in" && attribute.value == "SourceGraphic") {
             // The only supported input; the default for the first primitive is
             // equivalent, but no other input/result pipeline is implemented.
@@ -1484,10 +1559,28 @@ bool parse_svg_filter_reference(const std::string& argument,
         if (!has_deviation) return false;
         out.type = FilterType::Blur;
         out.amount = deviation;
-    } else {
+    } else if (is_offset) {
         out.type = FilterType::Offset;
         out.offset_x = offset_x;
         out.offset_y = offset_y;
+    } else {
+        // `flood-opacity` multiplies the colour's own alpha: `#00ff00` at 0.5
+        // answers [0,255,0,128], measured.
+        out.type = FilterType::Flood;
+        out.color = flood_colour;
+        if (flood_opacity < 1.0f) {
+            out.color.a = static_cast<uint8_t>(std::lround(
+                static_cast<double>(flood_colour.a) * static_cast<double>(flood_opacity)));
+        }
+        // A partly transparent flood does not reach the page as written: the
+        // filter graph works in the same premultiplied buffer the store keeps,
+        // so `#11223344` filters to [19,34,*] and not [17,34,51]. Phase 926
+        // applied that round trip here, at parse time, because the ordinary
+        // fill path did not do it anywhere; Phase 954 moved it into
+        // `stored_pixel()`, where every pixel write gets it once. Applying it
+        // here as well would move the colour twice and put it off Chromium by a
+        // channel, so the flood now leaves its colour alone and lets the store
+        // canonicalise it like any other.
     }
     return true;
 }
@@ -1556,7 +1649,7 @@ FilterParse parse_filter_list(const std::string& text, const FilterEnvironment& 
         } else if (name == "drop-shadow") {
             if (!parse_drop_shadow(arg, env, f)) return out;
         } else if (name == "url") {
-            if (!parse_svg_filter_reference(raw_arg, owner, f)) return out;
+            if (!parse_svg_filter_reference(raw_arg, owner, env, f)) return out;
         } else {
             return out;  // anything else this engine cannot do
         }
@@ -1973,7 +2066,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     Color dst = Color::from_argb(m_image->pixels[idx]);
 
     if (global_composite_operation == "copy") {
-        m_image->pixels[idx] = c.to_argb();
+        m_image->pixels[idx] = stored_pixel(c).to_argb();
         return;
     }
     if (global_composite_operation == "multiply") {
@@ -1986,7 +2079,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         const uint8_t g = static_cast<uint8_t>(std::lround(dst.g * (1.0f - sa) + mg * sa));
         const uint8_t b = static_cast<uint8_t>(std::lround(dst.b * (1.0f - sa) + mb * sa));
         const uint8_t a = std::max(c.a, dst.a);
-        m_image->pixels[idx] = Color(r, g, b, a).to_argb();
+        m_image->pixels[idx] = stored_pixel(Color(r, g, b, a)).to_argb();
         return;
     }
     if (global_composite_operation == "screen") {
@@ -1999,7 +2092,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         const uint8_t g = static_cast<uint8_t>(std::lround(dst.g * (1.0f - sa) + sg * sa));
         const uint8_t b = static_cast<uint8_t>(std::lround(dst.b * (1.0f - sa) + sb * sa));
         const uint8_t a = std::max(c.a, dst.a);
-        m_image->pixels[idx] = Color(r, g, b, a).to_argb();
+        m_image->pixels[idx] = stored_pixel(Color(r, g, b, a)).to_argb();
         return;
     }
     if (global_composite_operation == "lighter") {
@@ -2008,7 +2101,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
         const uint8_t g = static_cast<uint8_t>(std::min(255, static_cast<int>(std::lround(c.g * sa)) + dst.g));
         const uint8_t b = static_cast<uint8_t>(std::min(255, static_cast<int>(std::lround(c.b * sa)) + dst.b));
         const uint8_t a = static_cast<uint8_t>(std::min(255, static_cast<int>(c.a) + dst.a));
-        m_image->pixels[idx] = Color(r, g, b, a).to_argb();
+        m_image->pixels[idx] = stored_pixel(Color(r, g, b, a)).to_argb();
         return;
     }
     if (global_composite_operation == "destination-over") {
@@ -2020,26 +2113,26 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
             const uint8_t r = static_cast<uint8_t>((dst.r * da + c.r * sa) / out_a);
             const uint8_t g = static_cast<uint8_t>((dst.g * da + c.g * sa) / out_a);
             const uint8_t b = static_cast<uint8_t>((dst.b * da + c.b * sa) / out_a);
-            m_image->pixels[idx] = Color(r, g, b, static_cast<uint8_t>(std::lround(out_a * 255.0f))).to_argb();
+            m_image->pixels[idx] = stored_pixel(Color(r, g, b, static_cast<uint8_t>(std::lround(out_a * 255.0f)))).to_argb();
         }
         return;
     }
     if (global_composite_operation == "source-in") {
         const float da = dst.a / 255.0f;
         const uint8_t a = static_cast<uint8_t>(std::lround(c.a * da));
-        m_image->pixels[idx] = Color(c.r, c.g, c.b, a).to_argb();
+        m_image->pixels[idx] = stored_pixel(Color(c.r, c.g, c.b, a)).to_argb();
         return;
     }
     if (global_composite_operation == "destination-out") {
         const float sa = c.a / 255.0f;
         const uint8_t a = static_cast<uint8_t>(std::lround(dst.a * (1.0f - sa)));
-        m_image->pixels[idx] = Color(dst.r, dst.g, dst.b, a).to_argb();
+        m_image->pixels[idx] = stored_pixel(Color(dst.r, dst.g, dst.b, a)).to_argb();
         return;
     }
 
     // Default "source-over"
     if (c.a == 255) {
-        m_image->pixels[idx] = c.to_argb();
+        m_image->pixels[idx] = stored_pixel(c).to_argb();
     } else if (c.a > 0) {
         const float sa = c.a / 255.0f;
         const float da = dst.a / 255.0f;
@@ -2050,7 +2143,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
             const uint8_t g = static_cast<uint8_t>(std::lround((c.g * sa + dst.g * da * (1.0f - sa)) / out_a));
             const uint8_t b = static_cast<uint8_t>(std::lround((c.b * sa + dst.b * da * (1.0f - sa)) / out_a));
             const uint8_t a = static_cast<uint8_t>(std::lround(out_a * 255.0f));
-            m_image->pixels[idx] = Color(r, g, b, a).to_argb();
+            m_image->pixels[idx] = stored_pixel(Color(r, g, b, a)).to_argb();
         }
     }
 }
@@ -3738,7 +3831,7 @@ void CanvasRenderingContext2D::put_image_data_rgba(const uint8_t* rgba, int w, i
             if (cx < 0 || cx >= m_width) continue;
             const size_t off = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4u;
             m_image->pixels[static_cast<size_t>(cy) * static_cast<size_t>(m_width) + static_cast<size_t>(cx)] =
-                Color(rgba[off + 0], rgba[off + 1], rgba[off + 2], rgba[off + 3]).to_argb();
+                stored_pixel(Color(rgba[off + 0], rgba[off + 1], rgba[off + 2], rgba[off + 3])).to_argb();
         }
     }
 }

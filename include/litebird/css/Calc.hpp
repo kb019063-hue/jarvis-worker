@@ -14,9 +14,12 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -331,7 +334,7 @@ inline bool absolute_factor(const std::string& unit, double& factor) {
     struct Entry { const char* unit; double factor; };
     static const Entry kUnits[] = {
         {"px", 1.0},        {"pt", 96.0 / 72.0}, {"pc", 16.0},     {"in", 96.0},  {"cm", 96.0 / 2.54},
-        {"mm", 96.0 / 25.4}, {"q", 96.0 / 25.4 / 10.0},
+        {"mm", 96.0 / 25.4}, {"q", 96.0 / 25.4 / 4.0},
     };
     for (const auto& entry : kUnits) {
         if (unit == entry.unit) { factor = entry.factor; return true; }
@@ -804,6 +807,298 @@ inline std::string canonicalize_calc(const std::string& text) {
     if (!calc_parse(text, root)) return text;
     if (!calc_functions_known(root)) return text;
     return calc_detail::serialize_root(root);
+}
+
+// The folded canonical form of a calc() (or of a min(), max() or clamp() at
+// the top of a declaration), what the declaration echo writes (Phase 932,
+// measured in jsdom 31.0.0 and Chromium 158.0, which agree on every case the
+// phase pins): like terms are folded (`2em + 2em` is `4em`), an absolute length
+// is px (`1in` is `96px`), a product with a number is distributed
+// (`2 * (1px + 2em)` is `4em + 2px`), a subtraction is a sum of negatives
+// (`10px - 2em` is `-2em + 10px`), the terms are sorted by unit name with the
+// plain number first and % before the letters (`10% + 1px`, `1px + 1vh`), a
+// term that folds to zero stays where its unit puts it (`0em + 1px`), and a
+// number is written to six significant digits.
+//
+// min(), max() and clamp() whose arguments are all px fold to one length
+// (`min(1px, 2px)` is `calc(1px)`, `clamp(1px, 2px, 3px)` is `calc(2px)`).
+// Any other min(), max() or clamp() keeps its name and its arguments, each
+// folded (`min(2px + 1px, 4em)` is `min(3px, 4em)`); on its own it is written
+// without a calc() (`calc(min(10px, 2em))` is `min(10px, 2em)`), and beside
+// units it sorts last (`calc(1px + min(10px, 2em))`). Only one such function
+// is allowed in a sum, with a coefficient of one.
+//
+// Not rewritten: `out` is left alone and the function returns false, so the
+// caller keeps the text as it was written. That is: a value that uses var(),
+// a product of two lengths, a division by zero, a bare number, a form both
+// references refuse (`10px+2em`, `-(1px + 2em)`), two min()s in one sum, a
+// min() multiplied by a number (`calc(min(10px, 2em) * 2)`, which the
+// references write `calc(2 * min(10px, 2em))`: not measured in this form), and
+// a min() subtracted (`calc(1px - min(10px, 2em))`, kept as written; the
+// references also write it as written).
+//
+// Left as written, because the two references disagree there: a number of
+// 1e6 or more, or one under 1e-4 (Chromium writes `1e+06px`, jsdom `1000000px`),
+// and `min(1px, 2em, 3px)` (jsdom drops the last argument, Chromium keeps it).
+namespace calc_detail {
+
+// unit -> coefficient. "" is a plain number. A key starting with '~' is a
+// min(), max() or clamp() kept as written (the rest of the key is its text);
+// the '~' sorts it after every unit.
+using Linear = std::map<std::string, double>;
+
+inline bool is_function_term(const std::string& key) {
+    return !key.empty() && key.front() == '~';
+}
+
+inline bool folded_unit(const std::string& unit, std::string& key, double& factor) {
+    if (unit == "%") { key = unit; factor = 1.0; return true; }
+    if (absolute_factor(unit, factor)) { key = "px"; return true; }
+    static const char* const kRelative[] = {"em", "rem", "ex", "ch", "vh", "vw", "vmin", "vmax",
+                                            "dvh", "dvw", "svh", "svw", "lvh", "lvw"};
+    for (const char* known : kRelative) {
+        if (unit == known) { key = unit; factor = 1.0; return true; }
+    }
+    return false;
+}
+
+inline bool is_pure_number(const Linear& value) {
+    for (const auto& term : value) {
+        if (!term.first.empty()) return false;
+    }
+    return true;
+}
+
+// A number to six significant digits, written the way both references write
+// one in that range. Exponent form is refused (see the header).
+inline bool folded_number(double value, std::string& out) {
+    if (value == 0.0) { out = "0"; return true; }
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%.6g", value);
+    if (std::strchr(buffer, 'e') != nullptr) return false;
+    out = buffer;
+    return true;
+}
+
+// The body of a folded sum (what sits inside calc()), or false when the value
+// is not one the folded form covers.
+inline bool body_text(const Linear& value, std::string& out) {
+    if (value.empty()) return false;
+    bool has_number = false;
+    int functions = 0;
+    for (const auto& term : value) {
+        if (term.first.empty()) has_number = true;
+        if (is_function_term(term.first)) ++functions;
+    }
+    if (functions > 1) return false;                       // their order is not measured
+    if (functions == 1 && has_number) return false;        // not measured either
+    std::string body;
+    bool first = true;
+    for (const auto& term : value) {
+        const double coefficient = term.second == 0.0 ? 0.0 : term.second;   // no -0
+        if (is_function_term(term.first)) {
+            if (coefficient != 1.0) return false;           // only a plain min(), max() or clamp()
+            if (!first) body += " + ";
+            body += term.first.substr(1);
+            first = false;
+            continue;
+        }
+        std::string magnitude;
+        if (!folded_number(std::fabs(coefficient), magnitude)) return false;
+        if (first) {
+            if (coefficient < 0.0) body += "-";
+        } else {
+            body += coefficient < 0.0 ? " - " : " + ";
+        }
+        body += magnitude + term.first;
+        first = false;
+    }
+    out = body;
+    return true;
+}
+
+inline bool linearize(const CalcNode& node, Linear& out);
+
+// min(), max() or clamp(). Every argument is folded first. When every argument
+// is an absolute length, the function is that length; otherwise it is kept,
+// with its arguments written in their folded form.
+inline bool minmax_term(const CalcNode& node, Linear& out) {
+    if (node.children.empty()) return false;
+    if (node.function == "clamp" && node.children.size() != 3) return false;
+    std::vector<Linear> args;
+    std::vector<std::string> texts;
+    bool all_px = true;
+    for (const auto& child : node.children) {
+        Linear arg;
+        if (!linearize(child, arg)) return false;
+        if (is_pure_number(arg)) return false;              // a bare number is not a length here
+        std::string text;
+        if (!body_text(arg, text)) return false;
+        for (const auto& term : arg) {
+            if (term.second != 0.0 && term.first != "px") all_px = false;
+        }
+        args.push_back(arg);
+        texts.push_back(text);
+    }
+    if (all_px) {
+        std::vector<double> values;
+        for (const auto& arg : args) values.push_back(arg.count("px") ? arg.at("px") : 0.0);
+        double result = values.front();
+        if (node.function == "clamp") {
+            result = std::min(std::max(values[1], values[0]), values[2]);
+        } else {
+            for (double v : values) {
+                result = node.function == "min" ? std::min(result, v) : std::max(result, v);
+            }
+        }
+        out = Linear{{"px", result}};
+        return true;
+    }
+    std::string text = node.function + "(";
+    for (std::size_t i = 0; i < texts.size(); ++i) {
+        if (i) text += ", ";
+        text += texts[i];
+    }
+    text += ")";
+    out = Linear{{"~" + text, 1.0}};
+    return true;
+}
+
+inline bool linearize(const CalcNode& node, Linear& out) {
+    switch (node.kind) {
+        case CalcNode::Number:
+            out = Linear{{"", node.number}};
+            return true;
+        case CalcNode::Dimension: {
+            std::string key;
+            double factor = 0.0;
+            if (!folded_unit(node.unit, key, factor)) return false;
+            out = Linear{{key, node.number * factor}};
+            return true;
+        }
+        case CalcNode::Sum: {
+            out.clear();
+            for (const auto& child : node.children) {
+                Linear part;
+                if (!linearize(child, part)) return false;
+                for (const auto& term : part) out[term.first] += term.second;
+            }
+            return true;
+        }
+        case CalcNode::Negate: {
+            if (!linearize(node.children.front(), out)) return false;
+            for (auto& term : out) term.second = -term.second;
+            return true;
+        }
+        case CalcNode::Product: {
+            Linear acc{{"", 1.0}};
+            for (const auto& child : node.children) {
+                Linear part;
+                if (child.kind == CalcNode::Invert) {
+                    Linear inner;
+                    if (!linearize(child.children.front(), inner) || !is_pure_number(inner)) return false;
+                    const double divisor = inner.count("") ? inner[""] : 0.0;
+                    if (divisor == 0.0) return false;
+                    part = Linear{{"", 1.0 / divisor}};
+                } else if (!linearize(child, part)) {
+                    return false;
+                }
+                if (is_pure_number(part)) {
+                    const double k = part.count("") ? part[""] : 0.0;
+                    for (auto& term : acc) term.second *= k;
+                } else if (is_pure_number(acc)) {
+                    const double k = acc.count("") ? acc[""] : 0.0;
+                    for (auto& term : part) term.second *= k;
+                    acc = part;
+                } else {
+                    return false;   // a product of two lengths is not a length
+                }
+            }
+            out = acc;
+            return true;
+        }
+        case CalcNode::Invert:
+            return false;
+        case CalcNode::Function:
+            if (node.function == "calc") {
+                if (node.children.size() != 1) return false;
+                return linearize(node.children.front(), out);
+            }
+            if (node.function == "min" || node.function == "max" || node.function == "clamp") {
+                return minmax_term(node, out);
+            }
+            return false;
+    }
+    return false;
+}
+
+// The functions a folded value may contain: calc(), min(), max() and clamp().
+inline bool only_math_functions(const CalcNode& node) {
+    if (node.kind == CalcNode::Function && node.function != "calc" && node.function != "min" &&
+        node.function != "max" && node.function != "clamp") {
+        return false;
+    }
+    for (const auto& child : node.children) {
+        if (!only_math_functions(child)) return false;
+    }
+    return true;
+}
+
+// `+` and `-` are operators only between two values with a space on each
+// side. A sign that starts a value is followed by a number, never by `(`.
+// The exponent of a number (`1e-2px`) is not an operator.
+inline bool operator_spacing_ok(const std::string& text) {
+    auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c != '+' && c != '-') continue;
+        if (i >= 2 && (text[i - 1] == 'e' || text[i - 1] == 'E') &&
+            std::isdigit(static_cast<unsigned char>(text[i - 2])) && i + 1 < text.size() &&
+            std::isdigit(static_cast<unsigned char>(text[i + 1]))) {
+            continue;   // an exponent: 1e-2
+        }
+        std::size_t before = i;
+        while (before > 0 && space(text[before - 1])) --before;
+        std::size_t after = i + 1;
+        while (after < text.size() && space(text[after])) ++after;
+        const bool unary = before == 0 || std::strchr("(,*/+-", text[before - 1]) != nullptr;
+        if (unary) {
+            if (after >= text.size()) return false;
+            const char next = text[after];
+            if (!std::isdigit(static_cast<unsigned char>(next)) && next != '.') return false;
+            continue;
+        }
+        if (!(before < i && after > i + 1)) return false;   // binary: a space each side
+    }
+    return true;
+}
+
+} // namespace calc_detail
+
+// The folded canonical form of `text` (a calc(), or a min(), max() or clamp()
+// that is the whole value), when it is one the folded form covers; see the
+// header above. Returns false, and leaves `out` alone, for anything else.
+inline bool canonicalize_calc_folded(const std::string& text, std::string& out) {
+    CalcNode root;
+    if (!calc_parse(text, root)) return false;
+    const bool is_calc = root.kind == CalcNode::Function && root.function == "calc" && root.children.size() == 1;
+    const bool is_minmax = root.kind == CalcNode::Function &&
+                           (root.function == "min" || root.function == "max" || root.function == "clamp");
+    if (!is_calc && !is_minmax) return false;      // one calc(), or one min()/max()/clamp()
+    if (!calc_detail::only_math_functions(root)) return false;
+    if (!calc_detail::operator_spacing_ok(text)) return false;
+    calc_detail::Linear value;
+    if (!calc_detail::linearize(root, value)) return false;
+    if (calc_detail::is_pure_number(value)) return false;
+    std::string body;
+    if (!calc_detail::body_text(value, body)) return false;
+    // A value that is one min()/max()/clamp() is written without a calc().
+    if (value.size() == 1 && calc_detail::is_function_term(value.begin()->first)) {
+        out = body;
+    } else {
+        out = "calc(" + body + ")";
+    }
+    return true;
 }
 
 } // namespace litebird

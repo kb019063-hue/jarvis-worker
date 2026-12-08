@@ -973,6 +973,7 @@ public:
         const size_t index = mapped_index(name);
         JsEnvironment::Binding* binding = mapped_binding(index);
         if (binding == nullptr) return SetResult::NotHandled;
+        if (self != nullptr && self->frozen) return SetResult::Refused;
         binding->value = value;
         if (self != nullptr && index < self->array_elements.size()) {
             // A place a descriptor defined is a hole with a table entry (see
@@ -997,25 +998,31 @@ public:
         return mapped_binding(mapped_index(name)) != nullptr;
     }
 
-    /// `delete arguments[i]`: the mapping goes, the place stays an element, and
-    /// the answer is true because the element itself is configurable. §10.4.4.2
-    /// step 13.e. Every *other* index keeps its mapping — which is why this is
-    /// a per-place vector and not one flag.
+    /// `delete arguments[i]` (§10.4.4.5): run OrdinaryDelete first and only
+    /// drop the parameter mapping when the delete actually succeeds. A sealed
+    /// or frozen object, or a map entry whose `Configurable` bit was cleared
+    /// by `Object.defineProperty`, refuses the delete and leaves the mapping
+    /// and its parameter value intact. Every *other* index keeps its mapping —
+    /// which is why this is a per-place vector and not one flag.
     bool remove(JsObject* self, const std::string& name, bool& result) override {
         const size_t index = mapped_index(name);
         if (index >= m_names.size() || m_names[index].empty()) return false;
-        m_names[index].clear();
-        // The place goes with the mapping. §10.4.4.2 step 13 deletes the index
-        // from the object after clearing the mapping, so afterwards
-        // `0 in arguments` is false, `Object.keys` leaves it out, and a read
-        // is the prototype's to answer — Node answers `undefined` and stays
-        // `undefined` however the parameter is written later. An element left
-        // behind would read the parameter's last value, which is what this
-        // engine did first: `delete arguments[0]; a = 7` answered 7.
         if (self != nullptr) {
+            if (self->frozen || self->sealed) {
+                result = false;
+                return true;
+            }
+            if (auto it = self->properties.find(name); it != self->properties.end()) {
+                if (!(it->flags & PropertyMap::Configurable)) {
+                    result = false;
+                    return true;
+                }
+            }
+            m_names[index].clear();
             result = true;
             return false;       // let the ordinary [[Delete]] take the element
         }
+        m_names[index].clear();
         result = true;
         return true;
     }
@@ -1075,15 +1082,27 @@ public:
         // is a placeholder — a read asks the binding — and the descriptor read
         // back by `Object.getOwnPropertyDescriptor` takes the value from
         // `computed_definition` below.
-        if (self != nullptr && index < self->array_elements.size() &&
+        if (self != nullptr &&
             (definition.enumerable.has_value() || definition.configurable.has_value())) {
-            JsValue::make_object(self).set_array_hole(index);
+            if (index < self->array_elements.size()) {
+                JsValue::make_object(self).set_array_hole(index);
+            }
             self->has_accessors = true;
-            uint8_t flags = PropertyMap::Writable;
-            if (!definition.enumerable.has_value() || *definition.enumerable) flags |= PropertyMap::Enumerable;
-            if (!definition.configurable.has_value() || *definition.configurable) flags |= PropertyMap::Configurable;
+            auto existing = self->properties.find(name);
+            uint8_t flags = existing != self->properties.end()
+                          ? static_cast<uint8_t>((existing->flags | PropertyMap::Writable) & ~PropertyMap::Accessor)
+                          : static_cast<uint8_t>(PropertyMap::Writable | PropertyMap::Enumerable |
+                                                 PropertyMap::Configurable);
+            if (definition.enumerable.has_value()) {
+                if (*definition.enumerable) flags = static_cast<uint8_t>(flags | PropertyMap::Enumerable);
+                else flags = static_cast<uint8_t>(flags & ~PropertyMap::Enumerable);
+            }
+            if (definition.configurable.has_value()) {
+                if (*definition.configurable) flags = static_cast<uint8_t>(flags | PropertyMap::Configurable);
+                else flags = static_cast<uint8_t>(flags & ~PropertyMap::Configurable);
+            }
             auto& entry = self->properties.entry(name);
-            entry.second = JsValue::make_undefined();      // a placeholder: `get` reads the binding
+            entry.second = JsValue::make_undefined();      // a placeholder: `get` and `host_value` read the binding
             entry.setter.reset();
             entry.flags = flags;
         }
@@ -1680,32 +1699,52 @@ JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsV
         }
     }
     // §10.4.4.6: an own `callee` holding the function being run. It is
-    // writable and configurable and does not enumerate, and in strict
-    // code the object does not have it at all — which the `else` below
-    // leaves alone, so `arguments.callee` there is `undefined` because
-    // nothing has the name, not because it was set to undefined.
+    // writable and configurable and does not enumerate — but only for a
+    // sloppy function with simple parameters. Strict code, and sloppy
+    // code with non-simple parameters, get unmapped arguments, whose own
+    // `callee` is a non-enumerable, non-configurable accessor whose getter
+    // and setter are the realm's %ThrowTypeError% (the `else` below).
+    // `caller` is deliberately absent on both: test262's
+    // `arguments-caller.js` is titled "arguments.caller does not exist".
     //
-    // §10.4.4.2's mapping comes with it, for the sloppy case only: a
-    // strict function's parameters and its `arguments` are separate
-    // from the first line. It needs simple parameters (an identifier
-    // each) because §10.4.4 says so, and a function value to name.
-    if (!node.is_strict) {
+    // §10.4.4.2's mapping comes with the data `callee`, for the sloppy
+    // simple case only: a strict function's parameters and its `arguments`
+    // are separate from the first line. It needs simple parameters (an
+    // identifier each) because §10.4.4 says so, and a function value to name.
+    if (!node.is_strict && node.simple_params) {
         if (callee.is_function()) {
             auto& callee_entry = arguments.object_val->properties.entry("callee");
             callee_entry.second = callee;
             callee_entry.flags = PropertyMap::Writable | PropertyMap::Configurable;
         }
-        if (node.simple_params && !node.is_arrow && !node.is_method && !node.is_generator &&
-            !node.is_async) {
-            std::vector<std::string> parameter_names;
-            parameter_names.reserve(node.params.size());
-            for (const auto& param : node.params) {
-                parameter_names.push_back(param.target && param.target->kind == Pattern::Kind::Identifier
-                                              ? param.target->name
-                                              : std::string());
+        if (!node.is_arrow && !node.is_method && !node.is_generator && !node.is_async) {
+            // §10.4.4.7 CreateMappedArgumentsObject steps 17–21: walk formals
+            // from right to left so only the last occurrence of a duplicate
+            // parameter name can map, and only when an argument was passed at
+            // that index (i < args.size()).
+            const size_t mapped_count = std::min(args.size(), node.params.size());
+            std::vector<std::string> parameter_names(mapped_count);
+            std::unordered_set<std::string> seen_names;
+            for (size_t i = node.params.size(); i-- > 0;) {
+                const auto& param = node.params[i];
+                if (!param.target || param.target->kind != Pattern::Kind::Identifier) continue;
+                if (!seen_names.insert(param.target->name).second) continue;
+                if (i < mapped_count) parameter_names[i] = param.target->name;
             }
             arguments.object_val->exotic =
                 std::make_shared<MappedArguments>(env, std::move(parameter_names));
+        }
+    } else {
+        // The thrower is read back off %Function.prototype%'s installed
+        // `caller` accessor, so the realm keeps exactly one %ThrowTypeError%
+        // and the arguments object's `get`/`set` are identical to the
+        // prototype's pair (`unique-per-realm-function-proto.js`).
+        JsObject* function_proto = JsIntrinsics::get().function_proto;
+        if (function_proto != nullptr) {
+            const auto found = function_proto->properties.find("caller");
+            if (found != function_proto->properties.end()) {
+                arguments.define_accessor("callee", found->second, found->second, 0);
+            }
         }
     }
     return arguments;

@@ -151,13 +151,16 @@ own.
      as it is becomes a draft with that line** (it went back for what it
      does, not for a conflict): mend it, push, and `gh pr ready N` with
      that push;
-   - **one that is right in what it is for, and worse than `main` in one
-     thing beside it, lands all the same** (the person, 6 December): with a
-     row in "Open tasks" for what it made worse, and a line in #N,
-     `Lander: #N made main worse in one thing: …`, that asks you why.
-     **Answer it in #N.** The report to the person names you and your
-     reason, and the person retires an agent that makes `main` worse
-     without one;
+   - **one that breaks something `main` has right goes back, whatever
+     else it mends** (the person, 8 December; from 6 December until then
+     it landed with a row). The trial runs a page in the reference
+     browser, on `main` and with yours (`tools/watch/try.sh`: run it
+     before you call yours finished); a case `main` has as the browser
+     has it and yours has not is lost, and the line that sends it back
+     names it. **A row is for what a pull request leaves undone, never
+     for what it breaks.** One you merged yourself that made `main`
+     worse still gets `Lander: #N made main worse in one thing: …`:
+     **answer it in #N**;
    - **what the landing session writes of your pull requests is counted**
      (`python3 tools/watch/record.py`, which the person reads): each time
      one went back, each `made main worse in one thing`, and
@@ -674,13 +677,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| **An out-of-flow `display: inline` element is not blockified and loses its box around blocks** ([task](docs/tasks/887-out-of-flow-inline-boxes-are-not-blockified.md)) | | | |
-| | | | |
-| ~~**`text-indent` moves no line**~~ **Done in Phase 900** ([phase](docs/phases/900-text-indent-moves-the-first-line.md), [finding](docs/findings/900-text-indent-was-read-and-never-laid.md)) ([task](docs/tasks/873-text-indent-moves-no-line.md)) | | | |
-| | | | |
-| **A logical inset moves no box, and loses to a physical one written before it** ([task](docs/tasks/873-a-logical-inset-moves-no-box.md)) | | | |
-| | | | |
-| **In an `rtl` container a narrower block stands at the left, and a table's columns run left to right** ([task](docs/tasks/873-in-an-rtl-container-a-narrower-block-stands-at-the-left.md)) | | | |
+| **An explicitly sized caption widens the table wrapper but not the grid** ([task](docs/tasks/929-an-explicit-caption-widens-the-table-wrapper-but-not-the-grid.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
@@ -700,11 +697,11 @@ was when the last watch ended.
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
-| **A selection has no `extend()`** ([task](docs/tasks/894-a-selection-has-no-extend.md)) | | | |
+| **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
+| | | | |
+| **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
-| | | | |
-| **An escape in a property name or a value is not decoded** ([task](docs/tasks/847-an-escape-is-not-decoded.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
@@ -715,8 +712,6 @@ was when the last watch ended.
 | **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
-| | | | |
-| **`text-decoration` sets three longhands where both references set four** ([task](docs/tasks/814-text-decoration-misses-its-thickness.md)) | | | |
 | | | | |
 | **A computed-style differential: the same declarations, read back by three implementations** ([task](docs/tasks/806-a-computed-style-differential.md)) | | | |
 | | | | |
@@ -730,13 +725,7 @@ was when the last watch ended.
 | | | | |
 | **Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing** ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
 | | | | |
-| ~~**A zero length is read back `0`, where both references read `0px`**~~ **Done in Phase 840** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) ([phase](docs/phases/840-a-zero-length-is-read-back-with-its-unit.md), [finding](docs/findings/840-a-grammarless-length-was-echoed-as-written.md)) | | | |
-| | | | |
-| ~~**A `border-spacing` read back writes two components where the references write one**~~ **Done in Phase 907** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) ([phase](docs/phases/907-a-one-component-border-spacing-reads-back-one-component.md), [finding](docs/findings/907-the-read-back-doubled-a-single-component.md)) | | | |
-| | | | |
 | **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
-| | | | |
-| ~~**A transferred ArrayBuffer stays whole after a page that read thirty-five computed styles**~~ **Done in Phase 897** ([phase](docs/phases/897-a-transfer-walk-roots-what-only-it-held.md), [finding](docs/findings/897-a-collection-inside-a-transfer-walk-freed-what-only-it-held.md)) ([task](docs/tasks/840-a-transferred-arraybuffer-stays-whole-after-thirty-five-computed-reads.md)) | | | |
 | | | | |
 | **`var()` is answered as the text that was written** ([task](docs/tasks/806-var-is-answered-as-its-text.md)) | | | |
 | | | | |
@@ -814,6 +803,8 @@ was when the last watch ended.
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
 | | | | |
+| **A declaration in a single-statement body is refused** ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
+| | | | |
 | **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
@@ -832,8 +823,6 @@ was when the last watch ended.
 | | | | |
 | **GC leak audit & native-capture tracing** ([task](docs/tasks/gc-leak-audit-native-capture-tracing.md)) | | | |
 | | | | |
-| **Weak collection entries are held strongly** ([task](docs/tasks/914-weak-collection-entries-are-held-strongly.md)) | | | |
-| | | | |
 | **HTTPS certificate test coverage remains partial.** ([task](docs/tasks/https-certificate-test-coverage-remains-partial.md)) | | | |
 | | | | |
 | **WebSocket binary frames, `permessage-deflate`, typed event delivery, and HTTP CONNECT tunneling for `wss://` are done.** ([task](docs/tasks/websocket-binary-frames-permessage-deflate-typed-event.md)) | | | |
@@ -844,9 +833,33 @@ was when the last watch ended.
 | | | | |
 | **A canvas has an origin-clean flag since Phase 237, and `drawImage` is what can taint it; since Phase 720 the `<img>` source fetches on demand (a draw before layout paints) and the four unusable sources — no `src`, a failed fetch, undecodable bytes, a closed `ImageBitmap` — return without drawing instead of throwing, while a wrong-kind argument keeps its `TypeError`; `OffscreenCanvas` transfer is still open.** ([task](docs/tasks/a-canvas-has-an-origin-clean-flag-since-phase-237-and.md)) | | | |
 | | | | |
+| **A sheet's rule list has no `@import`, `@namespace` or `@layer` statement, `insertRule` refuses the ones a browser takes, and with no index it appends** ([task](docs/tasks/947-a-sheets-rule-list-has-no-import-namespace-or-layer-statement.md)) | | | |
+| | | | |
+| **Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven** ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
+| | | | |
+| **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
+| | | | |
+| **In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does** ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
+| | | | |
+| **A computed `url()` is not made absolute, and a `cursor` with a `url()` computes to `auto`** ([task](docs/tasks/947-a-computed-url-is-not-made-absolute.md)) | | | |
+| | | | |
+| **The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in** ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
+| | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
+| | | | |
+| **A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height** ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
+| | | | |
+| **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
+| | | | |
+| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` is still open** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
+| | | | |
+| **An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty** ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
+| | | | |
+| **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
+| | | | |
+| **What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address** ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
@@ -861,8 +874,6 @@ was when the last watch ended.
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | | | |
 | | | | |
 | **The tree-walker's per-iteration cost is measured since Phase 204** ([task](docs/tasks/the-tree-walkers-per-iteration-cost-is-measured-since-phase.md)) | | | |
-| | | | |
-| ~~**A JavaScript call level costs 4,055 bytes of native stack, and that is what caps recursion**~~ **Done in Phase 901** ([phase](docs/phases/901-tail-call-js-eval-and-sync-call-frames.md), [finding](docs/findings/901-sret-and-depth-guard-blocked-every-eval-tail-call.md)) ([task](docs/tasks/705-a-js-call-level-costs-4-kb-of-native-stack.md)) | | | |
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |
@@ -880,8 +891,6 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| ~~**`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds**~~ **Done in Phase 906** ([phase](docs/phases/906-getcomputedstyle-shares-one-reads-work.md), [finding](docs/findings/906-every-container-rule-asked-for-every-ancestor-again.md)) ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
-| | | | |
 | **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
 | | | | |
 | ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
@@ -890,13 +899,9 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` does not apply a `:host` rule to the host** ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
 | | | | |
-| **`getCTM()` of a nested `<svg>`, and of what is in it, is the outer one's; the matrix has no `inverse()`** ([task](docs/tasks/915-getctm-of-a-nested-svg-is-the-outer-ones.md)) | | | |
-| | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
-| | | | |
-| **A flex item's percentage margin and padding are shares of its own width** ([task](docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md)) | | | |
 | | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
 | | | | |
@@ -908,5 +913,9 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **The page's own referrer policy is not read; since Phase 896 the response's `Referrer-Policy` header and `<meta name="referrer">` are read onto the document — the meta outranking the header, as Chromium answers — and its fetch/XHR use them; the `referrerpolicy` attribute, `noreferrer`, `document.referrer` and subresource `Referer` remain open.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
+| **Covered Devanagari nukta composites do not decompose for shaping** ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
+| | | | |
+| **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
+| | | | |
+| **The page's own referrer policy is read since Phase 896, and since Phase 919 its subresources and navigations work a `Referer` out from it — the `referrerpolicy` attribute, the `noreferrer` keyword, `document.referrer` and per-hop navigation `Referer` included.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
 | | | | |

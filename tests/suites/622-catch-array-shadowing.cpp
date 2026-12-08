@@ -64,21 +64,34 @@ TEST(the_bytecode_vm_shadows_an_array_catch_binding_in_a_nested_block) {
         }
         assert(refused);
     }
-    // The VM lacks TDZ and const enforcement; switch slots may be skipped.
-    for (const char* source : {
-        "try{throw [1]}catch([a]){{a;let a=3}}",
-        "try{throw [1]}catch([a]){{let a=a;a}}",
-        "try{throw [1]}catch([a]){{let a=String(3);a}}",
-        "try{throw [1]}catch([a]){{1;let a=3;a}}",
-        "try{throw [1]}catch([a]){{let a=3,b=4;a}}",
-        "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let a=3;a}}}",
-        "switch(2){case 1:let x=3;case 2:try{throw [1]}catch([a]){{let a=3;a}}}",
-        "try{throw [1]}catch([a]){{let a=3;eval(\"a\")}}",
-        "try{throw [1]}catch([a]){for(let a=3;a<4;a++){}}",
-    }) {
+    // Phase 936 lifted the block/for-head TDZ limits; these former refusals now agree.
+    auto throws_ref = [](const char* source) {
+        {
+            TestPage page; bool threw = false;
+            try { page.js.run(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
+        }
+        {
+            TestPage page; bool threw = false;
+            try { page.js.eval_bytecode(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
+        }
+    };
+    throws_ref("try{throw [1]}catch([a]){{a;let a=3}}");
+    throws_ref("try{throw [1]}catch([a]){{let a=a;a}}");
+    agree("try{throw [1]}catch([a]){{let a=String(3);a}}", "3");
+    agree("try{throw [1]}catch([a]){{1;let a=3;a}}", "3");
+    agree("try{throw [1]}catch([a]){{let a=3,b=4;a}}", "3");
+    agree("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let a=3;a}}}", "3");
+    agree("switch(2){case 1:let x=3;case 2:try{throw [1]}catch([a]){{let a=3;a}}}", "3");
+    agree("try{throw [1]}catch([a]){for(let a=3;a<4;a++){}}", "undefined");
+    // Direct eval in a block inside an array catch remains guarded.
+    {
         TestPage page;
         bool refused = false;
-        try { page.js.eval_bytecode(source); }
+        try { page.js.eval_bytecode("try{throw [1]}catch([a]){{let a=3;eval(\"a\")}}"); }
         catch (const std::exception& e) {
             refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
         }

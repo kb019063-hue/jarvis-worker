@@ -549,9 +549,10 @@ struct SvgAnimatedRectState : JsExotic {
 // SVG 2 §7.6: `SVGMatrix` is a plain 2x3. Chromium's members are writable on
 // the instance -- `m.a = 99` reads back 99 -- so this holds the six values in
 // the object and lets a page write them, which is what `SVGRect` does with its
-// four. The mutators the old spec had (`multiply`, `inverse`, `scale`) are gone
-// from SVG 2 and are not here; a page that wants them gets `DOMMatrix`, which
-// this engine does not implement, so `typeof DOMMatrix` is still `undefined`.
+// four. The five operations SVG 2 §7.6 points a page at DOMMatrix for are on
+// this interface instead: Chromium's SVGMatrix *is* DOMMatrix and answers
+// them, measured in the phase. `DOMMatrix` itself is still not here, so
+// `typeof DOMMatrix` is still `undefined`.
 struct SvgMatrixState : JsExotic {
     std::array<float, 6> values{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
 };
@@ -691,6 +692,72 @@ void setup_svg_matrix(Iface& I) {
             state.values[i] = static_cast<float>(to_double(value));
         });
     }
+
+    // The five operations, as Chromium 158 answers them (measured in the
+    // phase): each returns a fresh SVGMatrix and post-multiplies -- `m` then
+    // the argument, so `m.translate(1,2)` adds `m`'s own scale to its
+    // translation. A quarter turn goes through plain cosine and sine without
+    // the exact zeroes `transform="rotate(90)"` is snapped to (Chromium's
+    // `rotate(90)` on a matrix answers 1.2e-15 where the attribute answers
+    // 0), `translate` demands both of its arguments, `scale` takes one and
+    // ignores the rest, and a matrix with no inverse throws the
+    // `InvalidStateError` the standard names rather than a TypeError.
+    static const auto fresh = [](Realm& r, const std::array<float, 6>& values) {
+        auto out = std::make_shared<SvgMatrixState>();
+        out->values = values;
+        return r.make("SVGMatrix", out);
+    };
+    static const auto as_matrix = [](const JsValue& value, const char* what) -> SvgMatrixState* {
+        SvgMatrixState* state = state_of<SvgMatrixState>(value);
+        if (!state)
+            js_throw_type_error(std::string("Failed to execute '") + what +
+                                "' on 'SVGMatrix': parameter 1 is not of type 'SVGMatrix'.");
+        return state;
+    };
+    static const auto mine = []() {
+        auto& state = this_state<SvgMatrixState>("SVGMatrix");
+        return TransformMatrix2D(state.values[0], state.values[1], state.values[2],
+                                 state.values[3], state.values[4], state.values[5]);
+    };
+    static const auto six = [](const TransformMatrix2D& m) {
+        return std::array<float, 6>{m.a, m.b, m.c, m.d, m.e, m.f};
+    };
+
+    I.method("inverse", 0, [](Realm& r, Args) {
+        const TransformMatrix2D m = mine();
+        const float det = m.a * m.d - m.b * m.c;
+        if (det == 0.0f || !std::isfinite(det))
+            throw_dom(r, "InvalidStateError", "The matrix is not invertible.");
+        return fresh(r, {m.d / det, -m.b / det, -m.c / det, m.a / det,
+                         (m.c * m.f - m.d * m.e) / det, (m.b * m.e - m.a * m.f) / det});
+    });
+    I.method("multiply", 1, [](Realm& r, Args args) {
+        SvgMatrixState* other = as_matrix(args[0], "multiply");
+        const TransformMatrix2D theirs(other->values[0], other->values[1], other->values[2],
+                                       other->values[3], other->values[4], other->values[5]);
+        return fresh(r, six(mine().multiply(theirs)));
+    });
+    I.method("translate", 2, [](Realm& r, Args args) {
+        require_args(args, 2, "SVGMatrix.translate");
+        const auto tx = static_cast<float>(to_double(args[0]));
+        const auto ty = static_cast<float>(to_double(args[1]));
+        return fresh(r, six(mine().multiply(TransformMatrix2D::translation(tx, ty))));
+    });
+    I.method("scale", 1, [](Realm& r, Args args) {
+        require_args(args, 1, "SVGMatrix.scale");
+        const auto s = static_cast<float>(to_double(args[0]));
+        return fresh(r, six(mine().multiply(TransformMatrix2D::scale(s, s))));
+    });
+    I.method("rotate", 1, [](Realm& r, Args args) {
+        require_args(args, 1, "SVGMatrix.rotate");
+        const double rad = to_double(args[0]) * 3.14159265358979323846 / 180.0;
+        const double cs = std::cos(rad);
+        const double sn = std::sin(rad);
+        const TransformMatrix2D turn(static_cast<float>(cs), static_cast<float>(sn),
+                                     static_cast<float>(-sn), static_cast<float>(cs),
+                                     0.0f, 0.0f);
+        return fresh(r, six(mine().multiply(turn)));
+    });
 }
 
 void setup_svg_rect(Iface& I) {
@@ -1723,7 +1790,10 @@ void setup_svg_graphics_element(Iface& I) {
     I.node_method(&is_svg_graphics_element, "getScreenCTM", 0, [](Realm& realm, Node& node, Args) {
         const SvgCtm ctm = svg_element_ctm(shared(static_cast<Element&>(node)));
         auto matrix = std::make_shared<SvgMatrixState>();
-        matrix->values = {ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f};
+        // Not `getCTM()`'s matrix with the box added: a nested `<svg>` is a
+        // viewport `getCTM()` stops at, and the way to the page runs through
+        // every viewport, so the full composition is the one to offset.
+        matrix->values = {ctm.full_a, ctm.full_b, ctm.full_c, ctm.full_d, ctm.full_e, ctm.full_f};
         // The viewport's own place on the page. An element *inside* an SVG has
         // no layout box, so the offset comes from the `<svg>` root, which does:
         // its client box plus any scroll, exactly as `getBoundingClientRect`
@@ -2881,6 +2951,23 @@ void drop_own(JsValue& object, const std::string& name) {
 /// Without the second half the context keeps answering with the colour it had
 /// before the reset, which is what a test that only checks `.lineWidth` catches
 /// and one that only checks that `reset` exists does not.
+/// Writes the four own data properties mirrored onto a 2D context JS object
+/// back to their reset values so they cannot shadow the renderer's default
+/// state after `reset()` or after resizing the canvas via `width`/`height`.
+void sync_canvas_2d_reset_properties(JsValue& object, const CanvasRenderingContext2D& c) {
+    // A reset leaves colours, never gradient/pattern paints; drop any shadowed
+    // own slots first so reads cannot observe stale objects.
+    drop_own(object, "fillStyle");
+    drop_own(object, "strokeStyle");
+    drop_own(object, "lineWidth");
+    drop_own(object, "globalCompositeOperation");
+    object.set_property("fillStyle", JsValue::make_string(c.fill_style.to_hex()));
+    object.set_property("strokeStyle", JsValue::make_string(c.stroke_style.to_hex()));
+    object.set_property("lineWidth", JsValue::make_number(c.line_width));
+    object.set_property("globalCompositeOperation",
+                        JsValue::make_string(c.global_composite_operation));
+}
+
 void install_canvas_reset(Realm& r, JsValue context_object,
                           const std::shared_ptr<CanvasRenderingContext2D>& context) {
     auto get_ctx = [context]() -> CanvasRenderingContext2D* { return context.get(); };
@@ -2891,17 +2978,7 @@ void install_canvas_reset(Realm& r, JsValue context_object,
     context_object.set_property("reset", make_function(r, "reset", 0,
         [get_ctx, self](Realm&, Args) {
             get_ctx()->reset();
-            // The four `to_js_value` copies, from the state reset left.
-            const CanvasRenderingContext2D* c = get_ctx();
-            // `reset()` leaves a colour, never a paint, so both are colours here;
-            // a slot left from before is cleared so the read cannot find one.
-            drop_own(*self, "fillStyle");
-            drop_own(*self, "strokeStyle");
-            self->set_property("fillStyle", JsValue::make_string(c->fill_style.to_hex()));
-            self->set_property("strokeStyle", JsValue::make_string(c->stroke_style.to_hex()));
-            self->set_property("lineWidth", JsValue::make_number(c->line_width));
-            self->set_property("globalCompositeOperation",
-                              JsValue::make_string(c->global_composite_operation));
+            sync_canvas_2d_reset_properties(*self, *get_ctx());
             return undefined();
         }));
 }
@@ -4012,6 +4089,37 @@ void install_webgl_common_members(Iface& I, bool webgl2) {
 void setup_webgl_rendering_context(Iface& I) { install_webgl_common_members(I, false); }
 void setup_webgl2_rendering_context(Iface& I) { install_webgl_common_members(I, true); }
 
+int canvas_attribute_dimension(const Element& el, const char* name, unsigned long fallback) {
+    unsigned long value = 0;
+    const std::string* text = el.attribute(name);
+    const unsigned long parsed = (text && parse_html_non_negative_integer(*text, value)) ? value : fallback;
+    return static_cast<int>(std::min<unsigned long>(std::max<unsigned long>(parsed, 1UL), 2147483647UL));
+}
+
+void reset_canvas_for_attribute_change(Realm& realm, Element& canvas) {
+    auto context = canvas.canvas_context();
+    if (!context) return;
+    const int w = canvas_attribute_dimension(canvas, "width", 300);
+    const int h = canvas_attribute_dimension(canvas, "height", 150);
+    context->resize(w, h);
+    if (canvas.script_object()) {
+        JsValue wrapper = wrap(realm, canvas);
+        // Only the 2D rendering context resets drawing state on bitmap resize;
+        // WebGL shares the backing ImageData without 2D drawing state.
+        if (const JsValue* locked = slot(wrapper, "contextKind"); locked && to_str(*locked) != "2d") {
+            return;
+        }
+        context->reset_drawing_state();
+        if (const JsValue* cached_ctx = slot(wrapper, "context2d");
+            cached_ctx && cached_ctx->is_object_like()) {
+            JsValue obj = *cached_ctx;
+            sync_canvas_2d_reset_properties(obj, *context);
+        }
+        return;
+    }
+    context->reset_drawing_state();
+}
+
 void setup_canvas(Iface& I) {
     ElementMembers<&is_canvas> C(I);
     for (const char* name : {"width", "height"}) {
@@ -4023,16 +4131,18 @@ void setup_canvas(Iface& I) {
                 const std::string* text = el.attribute(attribute);
                 return num(static_cast<double>(text && parse_html_non_negative_integer(*text, value) ? value : fallback));
             },
-            [attribute](Realm&, Element& el, const JsValue& value) {
+            [attribute](Realm& r, Element& el, const JsValue& value) {
                 // Any number may be assigned; one that does not fit an int
                 // is brought into range first. A size the canvas cannot have
                 // is kept as its size and leaves it blank (RasterBudget.hpp).
+                // Updating the content attribute routes through
+                // `note_canvas_attribute_changed` to resize the bitmap and
+                // reset any 2D rendering context (HTML §4.12.5.1.1).
                 const double asked = to_double(value);
                 const int size = asked >= 1.0 ? static_cast<int>(std::min(asked, 2147483647.0)) : 0;
                 el.set_attribute(attribute, std::to_string(size));
-                if (auto context = el.canvas_context()) {
-                    if (attribute == "width") context->resize(std::max(size, 1), context->height());
-                    else context->resize(context->width(), std::max(size, 1));
+                if (Realm* own = realm_if_any(el); !own || !own->alive) {
+                    reset_canvas_for_attribute_change(r, el);
                 }
             });
     }
@@ -4227,19 +4337,29 @@ JsValue construct_offscreen_canvas(Realm& r, const InterfaceDef&, Args args, con
 }
 
 void setup_offscreen_canvas(Iface& I) {
+    auto reset_offscreen = [](OffscreenCanvasState& st) {
+        if (!st.context) return;
+        st.context->resize(std::max(st.width, 1), std::max(st.height, 1));
+        if (st.context_kind == "2d") {
+            st.context->reset_drawing_state();
+            if (st.context_obj.is_object_like()) {
+                sync_canvas_2d_reset_properties(st.context_obj, *st.context);
+            }
+        }
+    };
     I.accessor("width",
         [](Realm&) { return num(static_cast<double>(this_state<OffscreenCanvasState>("OffscreenCanvas").width)); },
-        [](Realm&, const JsValue& val) {
+        [reset_offscreen](Realm&, const JsValue& val) {
             auto& st = this_state<OffscreenCanvasState>("OffscreenCanvas");
             st.width = clamp_offscreen_dim(val);
-            if (st.context) st.context->resize(std::max(st.width, 1), st.context->height());
+            reset_offscreen(st);
         });
     I.accessor("height",
         [](Realm&) { return num(static_cast<double>(this_state<OffscreenCanvasState>("OffscreenCanvas").height)); },
-        [](Realm&, const JsValue& val) {
+        [reset_offscreen](Realm&, const JsValue& val) {
             auto& st = this_state<OffscreenCanvasState>("OffscreenCanvas");
             st.height = clamp_offscreen_dim(val);
-            if (st.context) st.context->resize(st.context->width(), std::max(st.height, 1));
+            reset_offscreen(st);
         });
     I.method("getContext", 1, [](Realm& r, Args args) {
         require_args(args, 1, "OffscreenCanvas.getContext");
@@ -4995,6 +5115,10 @@ void register_html_interfaces() {
 
 JsValue make_time_ranges_with(Realm& realm, std::vector<std::pair<double, double>> ranges) {
     return make_time_ranges(realm, std::move(ranges));
+}
+
+void note_canvas_attribute_changed(Realm& realm, Element& canvas) {
+    reset_canvas_for_attribute_change(realm, canvas);
 }
 
 } // namespace dom

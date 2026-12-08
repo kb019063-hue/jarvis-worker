@@ -23,6 +23,7 @@
 #include "litebird/common/Color.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/css/CssParser.hpp"
+#include "litebird/css/CssText.hpp"
 #include "litebird/css/GridGrammar.hpp"
 #include "litebird/text/Bidi.hpp"
 #include "litebird/js/Promise.hpp"
@@ -264,8 +265,15 @@ bool is_length_unit(const std::string& unit) {
 // A length or percentage. "0" becomes "0px"; any other bare number is not one.
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
-    if (is_function_value(lower, "calc") || is_function_value(lower, "var") || is_function_value(lower, "min") ||
-        is_function_value(lower, "max") || is_function_value(lower, "clamp") || is_function_value(lower, "env")) {
+    if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
+        is_function_value(lower, "clamp")) {
+        // The echo is the folded, sorted form both references write (Phase 932,
+        // include/litebird/css/Calc.hpp). A form that form does not cover keeps
+        // the text as it was written.
+        if (!litebird::canonicalize_calc_folded(lower, out)) out = text;
+        return true;
+    }
+    if (is_function_value(lower, "var") || is_function_value(lower, "env")) {
         out = text;
         return true;
     }
@@ -354,22 +362,30 @@ bool one_of(const std::string& value, std::initializer_list<const char*> options
 bool normalize_text_decoration_line(const std::string& text, std::string& out) {
     const std::vector<std::string> components = split_components(ascii_lower(trim(text)));
     if (components.empty()) return false;
-    if (components.size() == 1 && components.front() == "none") {
-        out = "none";
+    // `none` and the two error keywords are alternatives to the line list,
+    // each on its own: `spelling-error grammar-error` and `spelling-error
+    // underline` are refused by both references.
+    if (components.size() == 1 &&
+        one_of(components.front(), {"none", "spelling-error", "grammar-error"})) {
+        out = components.front();
         return true;
     }
 
     std::vector<std::string> seen;
     out.clear();
     for (const std::string& component : components) {
-        if (!one_of(component, {"underline", "overline", "line-through", "blink", "spelling-error",
-                                "grammar-error"}) ||
+        if (!one_of(component, {"underline", "overline", "line-through", "blink"}) ||
             std::find(seen.begin(), seen.end(), component) != seen.end()) {
             return false;
         }
-        if (!out.empty()) out += ' ';
-        out += component;
         seen.push_back(component);
+    }
+    // Both references write the lines in this order, whatever order they
+    // were written in (`line-through underline` reads `underline line-through`).
+    for (const char* word : {"underline", "overline", "line-through", "blink"}) {
+        if (std::find(seen.begin(), seen.end(), word) == seen.end()) continue;
+        if (!out.empty()) out += ' ';
+        out += word;
     }
     return true;
 }
@@ -597,16 +613,6 @@ bool grid_property_canonical(const std::string& property, const std::string& val
     if (property == "grid-column" || property == "grid-row") return grid_line_pair(value, out);
     if (property == "grid-area") return grid_area_value(value, out);
     return false;
-}
-
-bool is_grid_property(const std::string& property) {
-    static const std::unordered_set<std::string> kNames = {
-        "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows",
-        "grid-template", "grid-template-areas", "grid", "grid-auto-flow",
-        "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
-        "grid-column", "grid-row", "grid-area",
-    };
-    return kNames.count(property) != 0;
 }
 
 std::string canonicalize_css_value(const std::string& property, const std::string& raw) {
@@ -1767,11 +1773,18 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
 
     if (name == "text-decoration") {
         std::string line, style = "solid", color = "currentcolor", thickness = "auto";
-        bool seen_style = false, seen_color = false, seen_thickness = false;
+        bool seen_style = false, seen_color = false, seen_thickness = false, line_is_error = false;
         for (const auto& part : parts) {
             const std::string pl = ascii_lower(part);
             std::string normalized;
-            if (pl == "none" || pl == "underline" || pl == "overline" || pl == "line-through" || pl == "blink") {
+            if (pl == "spelling-error" || pl == "grammar-error") {
+                // An error keyword takes the line slot alone: with any other
+                // line word the value is refused, as both references answer.
+                if (!line.empty()) return false;
+                line = pl;
+                line_is_error = true;
+            } else if (pl == "none" || pl == "underline" || pl == "overline" || pl == "line-through" || pl == "blink") {
+                if (line_is_error) return false;
                 if ((pl == "none" && !line.empty()) || line == "none") return false;
                 const auto words = split_components(line);
                 if (std::find(words.begin(), words.end(), pl) != words.end()) return false;
@@ -2956,7 +2969,10 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
         const auto colon = current.find(':');
         if (colon != std::string::npos) {
             RawDeclaration declaration;
-            declaration.name = trim(current.substr(0, colon));
+            // The identifier half, decoded before anything looks the name up:
+            // CSS Syntax 3 §4.3.8 makes `\63 olor` the property `color`, and a
+            // custom property's `--\78 ` the property `--x` (Phase 944).
+            declaration.name = css_decode_escapes(trim(current.substr(0, colon)));
             declaration.value = trim(current.substr(colon + 1));
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
             // "!important", in any case, with or without space after the "!".
@@ -2964,6 +2980,16 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             if (bang != std::string::npos && ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
+            }
+            // The value half, decoded the same way and after the important
+            // test, which is the literal `!`'s to make: an escaped `\21` is an
+            // identifier, not the bang keyword (§4.3.8, §4.3.12). A quoted
+            // string inside the value keeps its source (Phase 944), and so
+            // does a grid property's value: GridGrammar reads the source with
+            // its escapes intact, which is how `\31st` (the ident `1st`) and
+            // `1st` (a number and an ident, invalid) stay distinguishable.
+            if (!is_grid_property(declaration.name)) {
+                declaration.value = css_decode_escapes(declaration.value);
             }
             // An empty value is invalid for every property but a custom one:
             // CSS Variables 1 §2 allows any token sequence, including none,
@@ -5321,6 +5347,45 @@ const Entry* declared_entry_for(const Block& block, const std::string& name) {
     return latest;
 }
 
+// CSS Logical 1 §4 and CSS Writing Modes 3: which logical inset a physical
+// side names, and which physical side a logical inset names — both
+// directions, so one call answers either spelling of the pair, in the
+// writing mode and direction on the element. The same side table as
+// `margin_padding_partner`, without the property prefix.
+std::string inset_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
+    std::string suffix = name;
+    if (suffix.rfind("inset-", 0) == 0) {
+        suffix = suffix.substr(6);
+    } else if (!one_of(suffix, {"top", "right", "bottom", "left"})) {
+        return std::string();
+    }
+
+    const std::string mode = ascii_lower(writing_mode);
+    const bool horizontal = one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+    const bool vertical_rl = one_of(mode, {"vertical-rl", "sideways-rl", "tb", "tb-rl"});
+    const bool vertical_lr = one_of(mode, {"vertical-lr", "sideways-lr"});
+    if (!horizontal && !vertical_rl && !vertical_lr) return std::string();
+
+    const bool sideways_lr = mode == "sideways-lr";
+    const std::string block_start = horizontal ? "top" : vertical_rl ? "right" : "left";
+    const std::string block_end = horizontal ? "bottom" : vertical_rl ? "left" : "right";
+    const bool inline_start_is_bottom = horizontal ? false : (sideways_lr != rtl);
+    const std::string inline_start = horizontal ? (rtl ? "right" : "left")
+                                                : (inline_start_is_bottom ? "bottom" : "top");
+    const std::string inline_end = horizontal ? (rtl ? "left" : "right")
+                                              : (inline_start_is_bottom ? "top" : "bottom");
+
+    if (suffix == "block-start") return block_start;
+    if (suffix == "block-end") return block_end;
+    if (suffix == "inline-start") return inline_start;
+    if (suffix == "inline-end") return inline_end;
+    if (suffix == block_start) return "inset-block-start";
+    if (suffix == block_end) return "inset-block-end";
+    if (suffix == inline_start) return "inset-inline-start";
+    if (suffix == inline_end) return "inset-inline-end";
+    return std::string();
+}
+
 std::string margin_padding_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
     std::string prefix;
     if (name.rfind("margin-", 0) == 0) prefix = "margin-";
@@ -5883,25 +5948,22 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
 
     std::string value;
     Found found = declared_in(block, name, value);
-    if (found == Found::No && (name == "top" || name == "right" || name == "bottom" || name == "left") &&
-        ascii_lower(computed_longhand(realm, element, block, "writing-mode", depth + 1)) == "horizontal-tb") {
-        // In horizontal-tb, the logical inset is also the physical inset on
-        // its mapped side. Keep the logical property as its own computed
-        // value; only a physical property with no declaration consults the
-        // corresponding logical longhand. This inset path remains
-        // horizontal-tb only; Phase 809's margin/padding mapping is separate
-        // and changes no layout behavior.
-        std::string logical_name;
-        if (name == "top") logical_name = "inset-block-start";
-        else if (name == "bottom") logical_name = "inset-block-end";
-        else {
-            const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
-            if (name == "left") logical_name = rtl ? "inset-inline-end" : "inset-inline-start";
-            else logical_name = rtl ? "inset-inline-start" : "inset-inline-end";
-        }
-        std::string logical_value;
-        if (declared_in(block, logical_name, logical_value) == Found::Yes) {
-            return computed_longhand(realm, element, block, logical_name, depth + 1);
+    if (one_of(name, {"top", "right", "bottom", "left", "inset-block-start", "inset-block-end",
+                      "inset-inline-start", "inset-inline-end"})) {
+        // A logical inset and its physical side are two spellings of one
+        // value (CSS Logical 1 §4): whichever declaration was applied last
+        // answers both, in every writing mode — the rule Phase 809 gave the
+        // margins and padding, on the insets Phase 789 left horizontal-only
+        // and order-deaf (finding 917).
+        const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+        const bool rtl = ascii_lower(computed_longhand(realm, element, block, "direction", depth + 1)) == "rtl";
+        const std::string mapped_name = inset_partner(name, writing_mode, rtl);
+        if (!mapped_name.empty()) {
+            const Entry* own_entry = declared_entry_for(block, name);
+            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            if (mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) {
+                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+            }
         }
     }
     const bool margin_or_padding_longhand = one_of(name, {
@@ -6001,7 +6063,26 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     if (name == "text-decoration-color" && ascii_lower(trim(value)) == "currentcolor")
         return computed_value(realm, element, block, "color", depth + 1);
     const std::string computed = resolved(realm, element, *from, *from_block, name, value, depth);
-    if (name == "display") return display_serialisation(computed);
+    if (name == "display") {
+        std::string out = display_serialisation(computed);
+        // CSS 2.1 §9.7 and §9.5.1, CSS Display 3 §2.7: the *computed value*
+        // of display on an out-of-flow or floated box is blockified, so
+        // Chromium 158 answers `block` for `position: absolute` on a span
+        // and for a floated one, whatever was declared (finding 940). The
+        // cascade blockifies too (StyleResolver.cpp); this is the same rule
+        // on the read path, which answers from the declarations.
+        const std::string position =
+            ascii_lower(computed_value(realm, element, block, "position", depth + 1));
+        const std::string float_value =
+            ascii_lower(computed_value(realm, element, block, "float", depth + 1));
+        if (position == "absolute" || position == "fixed" || float_value != "none") {
+            if (out == "inline" || out == "inline-block") out = "block";
+            else if (out == "inline-flex") out = "flex";
+            else if (out == "inline-grid") out = "grid";
+            else if (out == "inline-table") out = "table";
+        }
+        return out;
+    }
     return computed;
 }
 
@@ -6116,11 +6197,41 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
     }
     if (const Shorthand* shorthand = find_shorthand(name)) {
         if (shorthand->kind == ShorthandKind::Background) {
-            // Only the colour of a background is known here.
             const Entry* declared = block.find(name);
-            if (declared && split_components(declared->value).size() > 1 && !background_color_overrides(block, *declared)) {
-                return declared->value;
+            const InlineShorthandDef* def = find_inline_shorthand(name);
+            std::vector<std::pair<std::string, std::string>> parsed;
+            // The existing expander supports one layer; do not synthesize a
+            // single-layer answer when it cannot interpret the declaration.
+            if (declared && def && expand_inline_shorthand(*def, declared->value, parsed)) {
+                std::vector<std::string> values;
+                for (const auto& longhand : def->longhands) {
+                    values.push_back(computed_longhand(realm, element, block, longhand, depth + 1));
+                }
+                // Multi-layer longhands, gradients and keyword positions need
+                // their own normalization. Leave them to the existing path.
+                bool single = values.size() == 8;
+                for (const auto& value : values) {
+                    if (value.empty() || has_unquoted_comma(value)) single = false;
+                }
+                const bool has_non_color = single && (values[0] != "none" || values[1] != "0% 0%" ||
+                    values[2] != "auto" || values[3] != "repeat" || values[4] != "scroll" ||
+                    values[5] != "padding-box" || values[6] != "border-box");
+                if (has_non_color && (values[0] == "none" || ascii_lower(values[0]).rfind("url(", 0) == 0)) {
+                    const auto pos = split_components(values[1]);
+                    if (pos.size() == 2 && !one_of(ascii_lower(pos[0]), {"left", "right", "top", "bottom", "center"}) &&
+                        !one_of(ascii_lower(pos[1]), {"left", "right", "top", "bottom", "center"})) {
+                        // Chromium serializes the resolved longhands in this
+                        // order; jsdom serializes a shorter, different string.
+                        values[0] = canonicalize_css_value("background-image", values[0]);
+                        return values[7] + " " + values[0] + " " + values[3] + " " + values[4] + " " +
+                               values[1] + " / " + values[2] + " " + values[5] + " " + values[6];
+                    }
+                }
             }
+            // A declaration the expander cannot interpret is not rewritten as
+            // a guessed layer; retain the old fallback.
+            if (declared && split_components(declared->value).size() > 1 &&
+                !background_color_overrides(block, *declared)) return declared->value;
             return computed_longhand(realm, element, block, "background-color", depth + 1);
         }
         Block parts;
@@ -6408,12 +6519,21 @@ struct StyleState : JsExotic {
         return computed_value(*realm, *element, block, name, 0);
     }
 
-    void set_value(const std::string& name, const std::string& text, bool important) {
+    void set_value(const std::string& name, const std::string& raw, bool important) {
         refuse_write();
         load();
+        // The value a script hands a setter is parsed like any other value:
+        // CSS Syntax 3 §4.3.8 decodes its escapes outside a string, so
+        // `setProperty('color', '\72 ed')` sets `red` (Phase 944). Whether the
+        // argument is blank stays the raw text's own answer: an escaped space
+        // is a value, not the empty one that removes the property. A grid
+        // property's value keeps its source for GridGrammar, which reads the
+        // escapes itself and needs them to tell `\31st` from `1st`.
+        const std::string text = is_grid_property(name) ? raw : css_decode_escapes(raw);
+        const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();
-            if (trim(text).empty()) {
+            if (blank) {
                 block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                     [&](const Entry& e) { return e.name == name; }), block.entries.end());
             } else {
@@ -6426,7 +6546,7 @@ struct StyleState : JsExotic {
             if (block_text() != before) store();
             return;
         }
-        if (trim(text).empty()) {
+        if (blank) {
             const std::string before = block.text(true);
             block.remove(name, true);
             if (block.text(true) != before) store();
@@ -6733,6 +6853,79 @@ std::string serialize_declarations(const std::vector<RawDeclaration>& declaratio
         out += declaration.name + ": " + declaration.value + (declaration.important ? " !important;" : ";");
     }
     return out;
+}
+
+// Recognize the conservative subset of @import rules whose URL is a quoted
+// string or a simple url() token. This is only used for placement errors: a
+// legal import still needs a CSSImportRule and a loader, which we do not invent.
+bool recognized_import_rule(const std::string& text) {
+    std::size_t p = 0;
+    const auto trivia = [&]() {
+        for (;;) {
+            while (p < text.size() && is_ascii_space(text[p])) ++p;
+            if (p + 1 >= text.size() || text[p] != '/' || text[p + 1] != '*') break;
+            auto end = text.find("*/", p + 2);
+            p = end == std::string::npos ? text.size() : end + 2;
+        }
+    };
+    const auto string_token = [&]() {
+        char quote = text[p++];
+        while (p < text.size()) {
+            const char c = text[p++];
+            if (c == quote) return true;
+            if (c == '\n' || c == '\r' || c == '\f') return false;
+            if (c == '\\') {
+                if (p == text.size()) return false;
+                if (text[p] == '\n' || text[p] == '\r' || text[p] == '\f') return false;
+                ++p;
+            }
+        }
+        return false; // EOF-closed string tokens remain outside this subset.
+    };
+    trivia();
+    if (p + 7 > text.size() || ascii_lower(text.substr(p, 7)) != "@import") return false;
+    p += 7;
+    if (p < text.size() && !is_ascii_space(text[p]) && text[p] != '"' && text[p] != '\'' &&
+        !(text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*')) return false;
+    trivia();
+    if (p >= text.size()) return false;
+    if (text[p] == '"' || text[p] == '\'') {
+        if (!string_token()) return false;
+    } else {
+        if (p + 4 > text.size() || ascii_lower(text.substr(p, 4)) != "url(") return false;
+        p += 4;
+        trivia();
+        if (p < text.size() && (text[p] == '"' || text[p] == '\'')) {
+            if (!string_token()) return false;
+            trivia();
+        } else {
+            while (p < text.size() && text[p] != ')' && !is_ascii_space(text[p])) {
+                const char c = text[p++];
+                if (c == '"' || c == '\'' || c == '(' || c < 0x20 || c == 0x7f) return false;
+                if (c == '\\') {
+                    if (p == text.size() || text[p] == '\n' || text[p] == '\r' || text[p] == '\f') return false;
+                    ++p;
+                }
+            }
+            trivia();
+        }
+        if (p == text.size() || text[p++] != ')') return false;
+    }
+    // An arbitrary media-query prelude is parsed by browsers as a query or
+    // as "not all". Reject blocks, extra rules and unterminated constructs.
+    int parentheses = 0;
+    while (p < text.size()) {
+        if (text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*') { trivia(); continue; }
+        const char c = text[p];
+        if (c == '"' || c == '\'') { if (!string_token()) return false; continue; }
+        ++p;
+        if (c == '\\') { if (p == text.size()) return false; ++p; }
+        else if (c == '(') ++parentheses;
+        else if (c == ')') { if (parentheses == 0) return false; --parentheses; }
+        else if (c == '{' || c == '}') return false;
+        else if (c == ';' && parentheses == 0) { trivia(); return p == text.size(); }
+    }
+    return parentheses == 0;
 }
 
 // `insertRule` consumes one complete rule, including an EOF-closed block.
@@ -7202,6 +7395,10 @@ void setup_media_rule(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSMediaRule': the index (" + std::to_string(index) +
                           ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
         }
+        if (recognized_import_rule(text)) {
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSMediaRule': an @import rule cannot be nested.");
+        }
         SheetRulePtr rule;
         if (!parse_inserted_rule(text, rule)) {
             throw_dom(realm, "SyntaxError",
@@ -7500,6 +7697,12 @@ void setup_style_sheet(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': the index (" + std::to_string(index) +
                           ") is larger than the number of rules (" +
                           std::to_string(state.sheet->rules.size()) + ").");
+        }
+        if (!state.own_sheet && index > 0 && recognized_import_rule(text)) {
+            // This engine cannot store import rules yet, so any rule before
+            // this position is necessarily a non-import rule.
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
         }
         SheetRulePtr rule;
         if (!parse_inserted_rule(text, rule)) {

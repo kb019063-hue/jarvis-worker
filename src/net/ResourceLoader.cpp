@@ -3978,7 +3978,9 @@ ResourceResponse ResourceLoader::load_for_page(
     return denied;
 }
 
-ResourceResponse ResourceLoader::load_navigation(const std::string& url) {
+ResourceResponse ResourceLoader::load_navigation(const std::string& url,
+                                                 const std::string& referrer_url,
+                                                 const std::string& referrer_policy) {
     Url target;
     if (Url::parse(url, nullptr, target)) {
         const std::string address = target.href(true);
@@ -3987,7 +3989,7 @@ ResourceResponse ResourceLoader::load_navigation(const std::string& url) {
             return load_for_page(address, context);
         }
         if (target.scheme == "http" || target.scheme == "https") {
-            return load_http(address);
+            return load_http(address, "GET", {}, "", referrer_url, referrer_policy);
         }
         if (target.scheme == "file") {
             const std::string path = file_path_from_url(target);
@@ -4055,7 +4057,9 @@ ResourceResponse ResourceLoader::load_http(
     const std::string& url,
     const std::string& method,
     const std::unordered_map<std::string, std::string>& headers,
-    const std::string& body
+    const std::string& body,
+    const std::string& referrer_url,
+    const std::string& referrer_policy
 ) {
     Url cur_url;
     if (!Url::parse(url, nullptr, cur_url) || (cur_url.scheme != "http" && cur_url.scheme != "https")) {
@@ -4087,6 +4091,15 @@ ResourceResponse ResourceLoader::load_http(
             if (!cookie_val.empty() && is_safe_header_value(cookie_val)) {
                 hop_headers["Cookie"] = cookie_val;
             }
+        }
+        // A navigation that carries a referrer sends its `Referer` on every
+        // hop, recomputed from the same referrer as the redirects move it —
+        // the rule `load_for_page`'s hop loop applies (Phase 919). The policy
+        // does the stripping: the origin alone for a cross-origin hop under
+        // the default policy, nothing for one it refuses.
+        if (!referrer_url.empty() && !has_header_ci(hop_headers, "referer")) {
+            const std::string referer = referrer_for_request(referrer_url, hop_address, referrer_policy);
+            if (!referer.empty()) hop_headers["Referer"] = referer;
         }
 
         ResourceResponse resp = execute_http_hop_with_cache(

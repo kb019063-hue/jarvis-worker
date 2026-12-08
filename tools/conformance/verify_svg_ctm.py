@@ -57,7 +57,8 @@ HTML = '''<!doctype html><svg id="s" width="200" height="100" viewBox="0 0 20 10
 <svg id="slice" width="400" height="100" viewBox="0 0 100 100" preserveAspectRatio="xMaxYMax slice"><g id="sliceg"><rect width="1" height="1"/></g></svg>
 <svg id="offset" width="200" height="100" viewBox="10 20 20 10"><g id="offsetg"><rect width="1" height="1"/></g></svg>
 <svg id="turns" width="1000" height="1000"></svg>
-<svg id="no" width="200" height="100" viewBox="0 0 100 50"><svg id="ni" x="10" y="10" width="50" height="25" viewBox="0 0 10 5"><rect id="nr" width="1" height="1"/><g id="ng" transform="translate(2,3)"><rect id="ntr" width="1" height="1"/></g></svg></svg>'''
+<svg id="no" width="200" height="100" viewBox="0 0 100 50"><svg id="ni" x="10" y="10" width="50" height="25" viewBox="0 0 10 5"><rect id="nr" width="1" height="1"/><g id="ng" transform="translate(2,3)"><rect id="ntr" width="1" height="1"/></g></svg></svg>
+<svg id="po" width="100" height="100"><svg id="pi" x="30" y="40" width="17" height="17"><rect id="pr" x="1" y="2" width="10" height="10"/><rect id="prr" x="1" y="2" width="10" height="10" transform="rotate(45)"/><g id="pg" transform="translate(5,6)"><rect width="4" height="4"/></g></svg></svg>'''
 
 SCRIPT = r'''
 // The selector oracle's driver injects `OUT` and collects `name | hits=` lines;
@@ -222,6 +223,98 @@ P('method returns a fresh matrix', function () { var m = freshM(); return m.tran
 P('method result is an SVGMatrix', function () { return freshM().inverse().constructor.name; });
 P('singular inverse', function () { return m6(freshM().scale(0).inverse()); });
 P('multiply a plain object', function () { return m6(freshM().multiply({a: 2, b: 0, c: 0, d: 2, e: 5, f: 5})); });
+
+// The six operations SVGMatrix still lacked (Phase 943), the point and the
+// matrix a page creates, DOMMatrix itself, and the box getBoundingClientRect
+// answers for geometry inside a nested viewport. The rectangle probes are
+// residuals from the outer <svg>'s own box, so what is compared is the
+// geometry and not where either engine's layout put the block.
+P('method scaleNonUniform', function () { return m6(freshM().scaleNonUniform(2, 3)); });
+P('method flipX', function () { return m6(freshM().flipX()); });
+P('method flipY', function () { return m6(freshM().flipY()); });
+P('method skewX', function () { return m6(freshM().skewX(30)); });
+P('method skewY', function () { return m6(freshM().skewY(30)); });
+P('method rotateFromVector', function () { return m6(freshM().rotateFromVector(0, 1)); });
+P('method rotateFromVector diagonal', function () { return m6(freshM().rotateFromVector(3, 4)); });
+P('method rotateFromVector zero', function () { return m6(freshM().rotateFromVector(0, 0)); });
+P('method flipX length', function () { return freshM().flipX.length; });
+P('method scaleNonUniform length', function () { return freshM().scaleNonUniform.length; });
+P('method skewX length', function () { return freshM().skewX.length; });
+P('method rotateFromVector length', function () { return freshM().rotateFromVector.length; });
+P('createSVGMatrix', function () {
+  var m = document.createElementNS(SVG_NS, 'svg').createSVGMatrix();
+  return [m.constructor.name, m.a, m.b, m.c, m.d, m.e, m.f, m instanceof SVGMatrix];
+});
+P('createSVGMatrix is fresh', function () {
+  var s = document.createElementNS(SVG_NS, 'svg');
+  return s.createSVGMatrix() === s.createSVGMatrix();
+});
+P('createSVGPoint', function () {
+  var p = document.createElementNS(SVG_NS, 'svg').createSVGPoint();
+  return [typeof p, p.constructor.name, p.x, p.y];
+});
+P('point matrixTransform', function () {
+  var s = document.getElementById('po');
+  var p = s.createSVGPoint();
+  p.x = 3; p.y = 4;
+  var m = s.createSVGMatrix();
+  m.a = 2; m.d = 2; m.e = 10; m.f = 20;
+  var r = p.matrixTransform(m);
+  return [r.constructor.name, r.x, r.y];
+});
+P('point matrixTransform identity', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = 7; p.y = 8;
+  var r = p.matrixTransform(document.getElementById('po').createSVGMatrix());
+  return [r.x, r.y];
+});
+P('point is writable', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = 1; p.y = 2; p.x = 5;
+  return [p.x, p.y];
+});
+P('DOMMatrix typeof', function () { return typeof DOMMatrix; });
+P('DOMMatrix identity', function () {
+  var m = new DOMMatrix();
+  return [m.a, m.b, m.c, m.d, m.e, m.f, m.is2D];
+});
+P('DOMMatrix from six', function () {
+  var m = new DOMMatrix([1, 2, 3, 4, 5, 6]);
+  return [m.a, m.b, m.c, m.d, m.e, m.f];
+});
+P('DOMMatrix fromMatrix', function () {
+  var m = DOMMatrix.fromMatrix({a: 2, b: 0, c: 0, d: 2, e: 5, f: 6});
+  return [m.a, m.b, m.c, m.d, m.e, m.f, m instanceof DOMMatrix];
+});
+P('DOMMatrix translate', function () {
+  var m = new DOMMatrix([1, 0, 0, 1, 0, 0]).translate(1, 2);
+  return [m.a, m.b, m.c, m.d, m.e, m.f, m instanceof DOMMatrix];
+});
+function gbr(id) { return document.getElementById(id).getBoundingClientRect(); }
+P('gbr rect residual', function () {
+  var b = gbr('po'), r = gbr('pr');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+P('gbr nested svg residual', function () {
+  var b = gbr('po'), r = gbr('pi');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+P('gbr rotated residual', function () {
+  var b = gbr('po'), r = gbr('prr');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+P('gbr in g residual', function () {
+  var b = gbr('po'), r = gbr('pg');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+P('gbr outer size', function () {
+  var r = gbr('po');
+  return [Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
 '''
 
 def main():

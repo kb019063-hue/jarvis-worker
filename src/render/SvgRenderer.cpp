@@ -2445,8 +2445,12 @@ void svg_viewport_of(const std::shared_ptr<Element>& svg, float& width, float& h
 // of the parent viewport ("100%" as SVG has it) and a percentage resolves
 // against it too; the outermost `<svg>` has no parent and is handed the
 // 300x150 fallback, as everywhere else here.
-TransformMatrix2D svg_viewport_transform(const std::shared_ptr<Element>& svg,
-                                         float basis_w, float basis_h) {
+/// The view box mapping alone: content space to viewport-local, before the
+/// viewport's own `x`, `y` and `transform` are applied. The empty-viewport
+/// question `getBoundingClientRect` asks needs it on its own: the content
+/// point sitting at the viewport's origin is this matrix's inverse at (0, 0).
+TransformMatrix2D svg_viewbox_matrix(const std::shared_ptr<Element>& svg,
+                                     float basis_w, float basis_h) {
     std::string attr;
     float w = basis_w;
     float h = basis_h;
@@ -2460,6 +2464,13 @@ TransformMatrix2D svg_viewport_transform(const std::shared_ptr<Element>& svg,
         get_attr_ci(svg, "preserveAspectRatio", par);
         matrix = compute_viewbox_matrix(view_box, w, h, par);
     }
+    return matrix;
+}
+
+TransformMatrix2D svg_viewport_transform(const std::shared_ptr<Element>& svg,
+                                         float basis_w, float basis_h) {
+    std::string attr;
+    TransformMatrix2D matrix = svg_viewbox_matrix(svg, basis_w, basis_h);
     float x = 0.0f;
     float y = 0.0f;
     if (get_attr_ci(svg, "x", attr)) parse_float_value(attr, x, basis_w);
@@ -2605,6 +2616,125 @@ SvgUserBBox svg_element_bbox(const std::shared_ptr<Element>& element) {
     answer.height = box.height();
     answer.valid = true;
     return answer;
+}
+
+bool svg_element_screen_bbox(const std::shared_ptr<Element>& element, SvgScreenBBox& out) {
+    if (!element) return false;
+
+    // The outermost `<svg>` is layout: `getBoundingClientRect` answers its
+    // box on the page, not the union of what it draws. Only a viewport
+    // nested inside the page has the drawn box.
+    if (to_lower_ascii(element->tag_name()) == "svg") {
+        bool nested = false;
+        for (std::shared_ptr<Node> node = element->parent(); node; node = node->parent()) {
+            auto parent = std::dynamic_pointer_cast<Element>(node);
+            if (parent && to_lower_ascii(parent->tag_name()) == "svg") { nested = true; break; }
+        }
+        if (!nested) return false;
+    }
+
+    const SvgCtm ctm = svg_element_ctm(element);
+    if (!ctm.valid || !ctm.viewport_root) return false;
+
+    // Where the root's box sits on the page, as the getScreenCTM binding
+    // adds it. Scroll comes off in the getBoundingClientRect binding, not
+    // here.
+    float origin_x = 0.0f;
+    float origin_y = 0.0f;
+    const auto& root = ctm.viewport_root;
+    if (root->is_connected() && root->has_layout_box()) {
+        const Rect root_box = root->bounding_box();
+        origin_x = root_box.x;
+        origin_y = root_box.y;
+    }
+    auto map = [&](float px, float py, float& sx, float& sy) {
+        sx = ctm.full_a * px + ctm.full_c * py + ctm.full_e + origin_x;
+        sy = ctm.full_b * px + ctm.full_d * py + ctm.full_f + origin_y;
+    };
+
+    if (to_lower_ascii(element->tag_name()) == "svg") {
+        // What an `<svg>` draws is its children's boxes: the union of them,
+        // each measured through its own chain — Chromium answers a nested
+        // `<svg>` by the content inside it (one at `x=30 y=40` around a
+        // `rect` at `(1,2,10,10)`, the outer at `(10,20)`, measures
+        // `41 62 10 10` and not the viewport's box).
+        float min_x = 0.0f, min_y = 0.0f, max_x = 0.0f, max_y = 0.0f;
+        bool any = false;
+        for (const auto& child : element->children()) {
+            auto child_element = std::dynamic_pointer_cast<Element>(child);
+            if (!child_element) continue;
+            SvgScreenBBox child_box;
+            if (!svg_element_screen_bbox(child_element, child_box)) continue;
+            if (!any) {
+                min_x = child_box.x;
+                min_y = child_box.y;
+                max_x = child_box.x + child_box.width;
+                max_y = child_box.y + child_box.height;
+                any = true;
+            } else {
+                min_x = std::min(min_x, child_box.x);
+                min_y = std::min(min_y, child_box.y);
+                max_x = std::max(max_x, child_box.x + child_box.width);
+                max_y = std::max(max_y, child_box.y + child_box.height);
+            }
+        }
+        if (any) {
+            out.x = min_x;
+            out.y = min_y;
+            out.width = max_x - min_x;
+            out.height = max_y - min_y;
+            return true;
+        }
+        // Nothing drawn: the viewport's origin with no size — the content
+        // point sitting at it, mapped out. The view box mapping takes the
+        // content's top left to the viewport's local origin, so its inverse
+        // at `(0, 0)` is the content point the viewport's top left shows.
+        float basis_w = 300.0f;
+        float basis_h = 150.0f;
+        for (std::shared_ptr<Node> node = element->parent(); node; node = node->parent()) {
+            auto parent = std::dynamic_pointer_cast<Element>(node);
+            if (parent && to_lower_ascii(parent->tag_name()) == "svg") {
+                svg_viewport_of(parent, basis_w, basis_h);
+                break;
+            }
+        }
+        const TransformMatrix2D vb = svg_viewbox_matrix(element, basis_w, basis_h);
+        const float det = vb.a * vb.d - vb.b * vb.c;
+        float content_x = 0.0f;
+        float content_y = 0.0f;
+        if (det != 0.0f) {
+            content_x = (vb.c * vb.f - vb.d * vb.e) / det;
+            content_y = (vb.b * vb.e - vb.a * vb.f) / det;
+        }
+        float sx = 0.0f, sy = 0.0f;
+        map(content_x, content_y, sx, sy);
+        out.x = sx;
+        out.y = sy;
+        out.width = 0.0f;
+        out.height = 0.0f;
+        return true;
+    }
+
+    // The element's own geometry — its own `transform` left off, the way
+    // `getBBox` measures it — mapped through the full chain, which puts that
+    // transform back on: what is drawn, in page coordinates.
+    const SvgUserBBox box = svg_element_bbox(element);
+    if (!box.valid) return false;
+    const float x0 = box.x;
+    const float y0 = box.y;
+    const float x1 = box.x + box.width;
+    const float y1 = box.y + box.height;
+    float ax = 0.0f, ay = 0.0f, bx = 0.0f, by = 0.0f;
+    float cx = 0.0f, cy = 0.0f, dx = 0.0f, dy = 0.0f;
+    map(x0, y0, ax, ay);
+    map(x1, y1, bx, by);
+    map(x1, y0, cx, cy);
+    map(x0, y1, dx, dy);
+    out.x = std::min(std::min(ax, bx), std::min(cx, dx));
+    out.y = std::min(std::min(ay, by), std::min(cy, dy));
+    out.width = std::max(std::max(ax, bx), std::max(cx, dx)) - out.x;
+    out.height = std::max(std::max(ay, by), std::max(cy, dy)) - out.y;
+    return true;
 }
 
 std::shared_ptr<ImageData> SvgRenderer::render(

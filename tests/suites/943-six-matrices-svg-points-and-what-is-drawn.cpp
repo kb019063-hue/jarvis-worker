@@ -1,0 +1,182 @@
+// Phase 943, finding 943: an `<svg>` has no `createSVGMatrix` or
+// `createSVGPoint`, a matrix has six methods of eleven, and the
+// getBoundingClientRect of what is in an `<svg>` was empty.
+//
+// Task 935's table, line by line: `typeof createSVGMatrix()` and
+// `createSVGPoint()` answered `undefined` against the browser's
+// `function`; six of the matrix's eleven methods (`scaleNonUniform`,
+// `flipX`, `flipY`, `skewX`, `skewY`, `rotateFromVector`) were absent,
+// every call a TypeError; `typeof DOMMatrix` was `undefined`; and
+// `getBoundingClientRect` of a `<rect>` inside a nested `<svg>`, and of
+// the nested `<svg>` itself, answered `0 0 0 0` against the drawn box.
+//
+// Every value below was measured against Chromium 158 with
+// tools/conformance/verify_svg_ctm.py, which runs 100 probes against the
+// same pinned reference, and with the controlled page probes recorded in
+// the phase's write-up. Three things the browser settled rather than the
+// prose:
+//
+//   1. The six methods post-multiply like the five of phase 920, and
+//      `rotateFromVector` throws `InvalidAccessError` whenever either
+//      component is zero -- `(0, 1)` and `(1, 0)` throw as `(0, 0)`
+//      does, and a `1e-320` first component throws too, the `float`
+//      conversion having zeroed it.
+//   2. `getBoundingClientRect` of SVG geometry is the box of what is
+//      drawn, mapped to the page: a nested `<svg>` answers the union of
+//      its children (not its viewport box), an empty one its viewport's
+//      origin with no size, and the outermost `<svg>` its layout box.
+//   3. `createSVGMatrix` and `createSVGPoint` are SVGSVGElement's --
+//      a `<rect>` throws the TypeError -- and `matrixTransform` takes an
+//      SVGMatrix, a plain dictionary throwing.
+TEST(a_matrix_has_six_more_methods_svg_points_and_svg_boxes) {
+    TestPage page;
+    auto& js = page.js;
+    auto S = [&](const char* code) { return js.eval(code).to_string(); };
+    auto Se = [&](const std::string& code) { return js.eval(code.c_str()).to_string(); };
+
+    // One string literal on one line: this engine's parser does not join
+    // adjacent literals across a newline, so a wrapped one would be
+    // truncated rather than parsed. The page is the row's probe with an
+    // explicit position (margin 0, the outer svg in an absolute div at
+    // 10,20) so every box below is layout arithmetic a reader can do.
+    S("document.body.innerHTML = '<div style=\"position:absolute;left:10px;top:20px\"><svg id=\"po\" width=\"200\" height=\"100\"><svg id=\"pi\" x=\"30\" y=\"40\" width=\"17\" height=\"17\"><rect id=\"pr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\"/><rect id=\"prr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\" transform=\"rotate(45)\"/><g id=\"pg\" transform=\"translate(5,6)\"><rect width=\"4\" height=\"4\"/></g></svg><svg id=\"pe\" x=\"120\" y=\"10\" width=\"17\" height=\"17\"></svg></svg></div>';");
+    assert(S("document.getElementById('pi')") != "null");
+
+    // The six members of a matrix, as "a,b,c,d,e,f": the first four to
+    // three places, the last two to two, as in the reference harness --
+    // a rounded string keeps the assertion readable and stops a
+    // difference in the last bit of a float from standing in for a
+    // difference in the matrix.
+    auto six = [&](const std::string& expr) {
+        return Se("([" + expr +
+                  "].map(function(v,i){var s=i<4?1000:100;return Math.round(v*s)/s;}).join(','))");
+    };
+    // A fresh matrix with the task's probe values: scale 20 at (50,50).
+    const std::string fresh =
+        "(function(){var m=document.getElementById('po').createSVGMatrix();"
+        "m.a=20;m.d=20;m.e=50;m.f=50;return m;})()";
+
+    // --- createSVGMatrix and createSVGPoint (the table's first line). ---
+    assert(S("typeof document.getElementById('po').createSVGMatrix") == "function");
+    assert(S("typeof document.getElementById('po').createSVGPoint") == "function");
+    assert(S("(function(){var m=document.getElementById('po').createSVGMatrix();"
+             "return [m.constructor.name,m.a,m.b,m.c,m.d,m.e,m.f].join(',');})()")
+           == "SVGMatrix,1,0,0,1,0,0");
+    // Every call answers a fresh matrix, never the same one twice.
+    assert(S("(function(){var s=document.getElementById('po');"
+             "return s.createSVGMatrix() !== s.createSVGMatrix();})()") == "true");
+    assert(S("(function(){var p=document.getElementById('po').createSVGPoint();"
+             "return [p.constructor.name,p.x,p.y].join(',');})()") == "SVGPoint,0,0");
+    // The point's members are writable, and `matrixTransform` answers a
+    // fresh point on the right of the matrix: (3,4) through a scale-2
+    // matrix at (10,20) is (16,28), and through the identity (7,8).
+    assert(S("(function(){var p=document.getElementById('po').createSVGPoint();"
+             "p.x=5;p.y=2;return p.x + ',' + p.y;})()") == "5,2");
+    assert(S("(function(){var p=document.getElementById('po').createSVGPoint();"
+             "p.x=3;p.y=4;var m=document.getElementById('po').createSVGMatrix();"
+             "m.a=2;m.d=2;m.e=10;m.f=20;var r=p.matrixTransform(m);"
+             "return [r.constructor.name,r.x,r.y].join(',');})()")
+           == "SVGPoint,16,28");
+    assert(S("(function(){var p=document.getElementById('po').createSVGPoint();"
+             "p.x=7;p.y=8;var r=p.matrixTransform(document.getElementById('po').createSVGMatrix());"
+             "return r.x + ',' + r.y;})()") == "7,8");
+    // Chromium 158 takes an SVGMatrix only: a dictionary is the TypeError
+    // the brand check names, and a `<rect>` has no factory at all.
+    assert(S("(function(){var p=document.getElementById('po').createSVGPoint();"
+             "try{p.matrixTransform({a:1,d:1});return 'no';}catch(e){return e.name;}})()") == "TypeError");
+    assert(S("(function(){try{document.getElementById('pr').createSVGMatrix();"
+             "return 'no';}catch(e){return e.name;}})()") == "TypeError");
+
+    // --- The six methods (the table's second line). ---
+    // Each post-multiplies, as the five of phase 920 do: the matrix then
+    // the argument, so the scale-20 matrix keeps its own scale in the
+    // result.
+    auto call = [&](const char* method, const char* args) {
+        return Se("[" + fresh + "." + method + "(" + args + ").a, " + fresh + "." + method +
+                  "(" + args + ").b, " + fresh + "." + method + "(" + args + ").c, " + fresh +
+                  "." + method + "(" + args + ").d, " + fresh + "." + method + "(" + args +
+                  ").e, " + fresh + "." + method + "(" + args + ").f]");
+    };
+    assert(six(call("scaleNonUniform", "2,3")) == "40,0,0,60,50,50");
+    assert(six(call("flipX", "")) == "-20,0,0,20,50,50");
+    assert(six(call("flipY", "")) == "20,0,0,-20,50,50");
+    // skewX(30) shears x by tan(30 degrees) times y: 20 * 0.57735 = 11.547.
+    assert(six(call("skewX", "30")) == "20,0,11.547,20,50,50");
+    assert(six(call("skewY", "30")) == "20,11.547,0,20,50,50");
+    // rotateFromVector(3,4) turns by atan2(4,3): the 3-4-5 direction,
+    // cosine 0.6 and sine 0.8 times the scale 20.
+    assert(six(call("rotateFromVector", "3,4")) == "12,16,-16,12,50,50");
+    // A zero component has no direction to rotate from: Chromium 158
+    // throws the InvalidAccessError for (0,1) as for (0,0), and for a
+    // first component of 1e-320 that the float conversion zeroes.
+    auto rfv = [&](const char* args) {
+        return Se("(function(){try{var m=" + fresh + ".rotateFromVector(" + args +
+                  ");return [m.a,m.b,m.c,m.d,m.e,m.f].map(function(v,i)"
+                  "{var s=i<4?1000:100;return Math.round(v*s)/s;}).join(',');}"
+                  "catch(e){return e.name;}})()");
+    };
+    assert(rfv("0,1") == "InvalidAccessError");
+    assert(rfv("1,0") == "InvalidAccessError");
+    assert(rfv("0,0") == "InvalidAccessError");
+    assert(rfv("1e-320,1") == "InvalidAccessError");
+    // `function.length` is the number of arguments the method demands:
+    // the two flips take none, scaleNonUniform both of its factors, the
+    // skews their angle, rotateFromVector its vector.
+    auto length = [&](const char* name) {
+        return S((std::string("document.getElementById('po').createSVGMatrix().") + name + ".length")
+                     .c_str());
+    };
+    assert(length("flipX") == "0");
+    assert(length("flipY") == "0");
+    assert(length("scaleNonUniform") == "2");
+    assert(length("skewX") == "1");
+    assert(length("skewY") == "1");
+    assert(length("rotateFromVector") == "2");
+
+    // --- DOMMatrix (the table's third line, and its construction). ---
+    assert(S("typeof DOMMatrix") == "function");
+    assert(S("(function(){var m=new DOMMatrix();"
+             "return [m.a,m.b,m.c,m.d,m.e,m.f,m.is2D].join(',');})()") == "1,0,0,1,0,0,true");
+    assert(S("(function(){var m=new DOMMatrix([1,2,3,4,5,6]);"
+             "return [m.a,m.b,m.c,m.d,m.e,m.f].join(',');})()") == "1,2,3,4,5,6");
+    assert(S("(function(){var m=DOMMatrix.fromMatrix({a:2,b:0,c:0,d:2,e:5,f:6});"
+             "return [m.a,m.b,m.c,m.d,m.e,m.f,m instanceof DOMMatrix].join(',');})()")
+           == "2,0,0,2,5,6,true");
+    // The shared operations answer the class they were called on.
+    assert(S("(function(){var m=new DOMMatrix([1,0,0,1,0,0]).translate(1,2);"
+             "return [m.a,m.b,m.c,m.d,m.e,m.f,m.is2D,m instanceof DOMMatrix].join(',');})()")
+           == "1,0,0,1,1,2,true,true");
+    // A sixteen-number sequence is row-major m11..m44 whose 2D members
+    // are m11, m12, m21, m22, m41, m42 -- and which Chromium 158 answers
+    // as not 2D. Other lengths are the TypeError WebIDL names, and so is
+    // calling the interface without `new`.
+    assert(S("(function(){var m=new DOMMatrix([1,0,0,0,0,1,0,0,0,0,1,0,5,6,0,1]);"
+             "return [m.a,m.b,m.c,m.d,m.e,m.f,m.is2D].join(',');})()") == "1,0,0,1,5,6,false");
+    assert(S("(function(){try{new DOMMatrix([1,2,3]);return 'no';}"
+             "catch(e){return e.name;}})()") == "TypeError");
+    assert(S("(function(){try{DOMMatrix([1,0,0,1,0,0]);return 'no';}"
+             "catch(e){return e.name;}})()") == "TypeError");
+
+    // --- getBoundingClientRect (the table's fourth line). ---
+    // The outer `<svg>` is layout: the div puts it at (10,20) and it is
+    // 200x100, as the browser answers.
+    auto box = [&](const char* id) {
+        return Se("([document.getElementById('" + std::string(id) +
+                  "').getBoundingClientRect()].map(function(r)"
+                  "{return [r.x,r.y,r.width,r.height].map(function(v)"
+                  "{return Math.round(v*100)/100;}).join(',');})[0])");
+    };
+    assert(box("po") == "10,20,200,100");
+    // The rect's drawn box: the outer's (10,20), the nested's (30,40),
+    // the rect's own (1,2) -- the task table's `41 62 10 10`.
+    assert(box("pr") == "41,62,10,10");
+    // The nested `<svg>` answers the union of what is drawn in it: the
+    // rect, the same rect turned a quarter of a turn about the origin
+    // (x from -7.778 to 11), and the `g`'s rect at (5,6).
+    assert(box("pi") == "32.22,62,18.78,14.26");
+    assert(box("prr") == "32.22,62.12,14.14,14.14");
+    assert(box("pg") == "45,66,4,4");
+    // An empty nested `<svg>` answers its viewport's origin with no
+    // size: (10+120, 20+10), not an empty box at the page's corner.
+    assert(box("pe") == "130,30,0,0");
+}

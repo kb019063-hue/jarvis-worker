@@ -1250,8 +1250,8 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x0EC8u && cp <= 0x0ECEu) || (cp >= 0x0ED0u && cp <= 0x0ED9u) ||
         (cp >= 0x0EDCu && cp <= 0x0EDFu)) return kTagLao;
     // Exact Unicode 17 Script=Devanagari, including both extension blocks.
-    // Inherited signs are handled above; shared danda U+0964/0965 are Common
-    // and retain the existing contextual policy, not a forced Dev2 plan.
+    // Inherited signs are handled above; shared danda U+0964/0965 are Common.
+    // Their supported Dev2 Script_Extensions preference is resolved below.
     if ((cp >= 0x0900u && cp <= 0x0950u) ||
         (cp >= 0x0955u && cp <= 0x0963u) || (cp >= 0x0966u && cp <= 0x097Fu) ||
         (cp >= 0xA8E0u && cp <= 0xA8FFu) ||
@@ -1307,7 +1307,18 @@ std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps
             prev_strong != kTagCommon) {
             resolved = prev_strong;
         }
-        for (std::size_t k = i; k < j; ++k) out[k] = resolved;
+        for (std::size_t k = i; k < j; ++k) {
+            // Shared danda have Devanagari in Script_Extensions. Keep that
+            // supported plan at either Dev2 boundary, including mixed runs;
+            // otherwise they follow Common. This is not general scx resolution.
+            const bool danda = cps[k] == 0x0964u || cps[k] == 0x0965u;
+            // Layout also shapes isolated words: without either boundary,
+            // preserve the legacy danda plan rather than lose an outer Indic
+            // context. Passing paragraph context into word shaping is separate.
+            const bool no_boundary = prev_strong == 0u && next_strong == 0u;
+            out[k] = danda && (prev_strong == kTagDev2 || next_strong == kTagDev2 || no_boundary)
+                ? kTagDev2 : resolved;
+        }
         i = j;
     }
     return out;

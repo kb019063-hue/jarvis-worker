@@ -121,6 +121,19 @@ TEST(a_flex_containers_percentage_gap) {
         eq('a column-gap share spaces a row container', rect('g1').left, 70);
         eq('a row-gap share spaces a column container', rect('g2').top - rect('cg').top, 30);
 
+        // --- The grid reader, which shares the fields ----------------------
+        // `layout_grid()` reads `grid_column_gap`, `grid_row_gap` and `gap`
+        // too, so the share is resolved there as well: `gap: 5%` of a 400px
+        // grid is 20px, and the second 50px track starts at 70.
+        addHtml(
+            '<div id="gr" style="display:grid;grid-template-columns:50px 50px;width:400px;gap:5%">' +
+                '<div style="height:10px"></div><div id="g3" style="height:10px"></div></div>' +
+            '<div id="gr2" style="display:grid;grid-template-columns:50px 50px;width:400px;gap:5px">' +
+                '<div style="height:10px"></div><div id="g4" style="height:10px"></div></div>'
+        );
+        eq('a percentage gap of a grid container', rect('g3').left, 70);
+        eq('control px gap of a grid container', rect('g4').left, 55);
+
         window.__failures = checks.join('\n');
     )JS");
 

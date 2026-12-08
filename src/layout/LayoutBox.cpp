@@ -1919,9 +1919,16 @@ void LayoutBox::layout_grid(float containing_width) {
         return;
     }
 
-    // Compute column track widths
-    float col_gap = s.grid_column_gap > 0.0f ? s.grid_column_gap : s.gap;
-    float row_gap = s.grid_row_gap > 0.0f ? s.grid_row_gap : s.gap;
+    // Compute column track widths. A percentage gap is a share of the grid
+    // container's own content width, in both axes (CSS Box Alignment 3 §8.3);
+    // the cascade kept it beside the pixels (see `gap_percent`).
+    const float grid_gap_share = (s.gap_percent != kNoPercent)
+                                     ? dimensions.content.width * s.gap_percent / 100.0f
+                                     : -1.0f;
+    float col_gap = s.grid_column_gap > 0.0f ? s.grid_column_gap
+                                              : (grid_gap_share >= 0.0f ? grid_gap_share : s.gap);
+    float row_gap = s.grid_row_gap > 0.0f ? s.grid_row_gap
+                                              : (grid_gap_share >= 0.0f ? grid_gap_share : s.gap);
 
     std::vector<ComputedStyle::GridTrackDef> tracks = s.grid_col_track_defs;
     if (s.grid_auto_fit_columns) {

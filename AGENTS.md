@@ -728,10 +728,6 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| ~~**A vendor-prefixed property is stored, and its value never checked**~~ **Done in Phase 962** ([phase](docs/phases/962-a-vendor-prefixed-property-is-routed-and-checked.md), [finding](docs/findings/962-what-a-vendor-prefix-names.md)) ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
-| | | | |
-| ~~**A shadow's value keeps its written text where both references write a canonical shadow**~~ **Done in Phase 974** ([phase](docs/phases/974-a-shadow-is-written-back-as-a-canonical-shadow.md), [finding](docs/findings/974-what-a-canonical-shadow-writes.md)) ([task](docs/tasks/962-a-shadows-value-keeps-its-written-text.md)) | | | |
-| | | | |
 | **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
 | **The computed value of a `-webkit-` property of its own is not mapped** ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
@@ -893,8 +889,6 @@ was when the last watch ended.
 | **An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty** ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |
 | **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
-| | | | |
-| ~~**What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address**~~ **Done in Phase 971** ([phase](docs/phases/971-stylesheet-loads-send-the-stylesheets-address-as-referrer.md), [finding](docs/findings/971-stylesheet-loads-carried-no-referrer-or-the-pages.md)) ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |

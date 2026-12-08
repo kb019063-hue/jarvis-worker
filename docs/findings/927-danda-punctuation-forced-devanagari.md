@@ -1,0 +1,18 @@
+# Finding 927: shared danda punctuation forced a Devanagari plan
+
+The whole U+0900..097F block is classified Dev2 after an Inherited override.
+Unicode17 Script assigns U+0964/U+0965 to Common, not Devanagari. As a result
+Latin/Greek surrounding text does not supply their contextual plan. This is
+not a claim they never belong in a Devanagari run: equal Devanagari neighbors
+should still retain Dev2, and their Script_Extensions contain several Indic
+scripts. Full ScriptExtensions resolution is not implemented by this repair.
+
+Exhaustive independent Node/fontTools inventories specify all164 strong
+Devanagari scalars and the six non-Devanagari core values. HarfBuzz contracts
+cover the strong repertoire, both danda in nine contexts, all four inherited
+marks in Latin/Devanagari contexts, and existing named/installed matching.
+
+Verification is pending; production unchanged. See
+[Phase 927](../phases/927-devanagari-script-itemization.md) for dependencies,
+commands, limits and completion status. Complex Indic syllable reordering,
+general ScriptExtensions and cluster matching remain open.

@@ -863,7 +863,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
 | | | | |
-| **`composedPath()` shows the inside of a closed shadow tree, a handler from an attribute is named `anonymous`, and `isTrusted` is no own property** ([task](docs/tasks/935-composedpath-shows-the-inside-of-a-closed-shadow-tree.md)) | | | |
+| ~~**`composedPath()` shows the inside of a closed shadow tree, a handler from an attribute is named `anonymous`, and `isTrusted` is no own property**~~ **Done in Phase 946** ([phase](docs/phases/946-composedpath-hides-a-closed-tree.md), [finding](docs/findings/946-a-closed-tree-was-shown-to-composedpath.md)) ([task](docs/tasks/935-composedpath-shows-the-inside-of-a-closed-shadow-tree.md)) | | | |
 | | | | |
 | **What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address** ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
 | | | | |

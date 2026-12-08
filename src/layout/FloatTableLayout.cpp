@@ -102,6 +102,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                           std::size_t row_count,
                                           std::size_t column_count) {
     const std::size_t n = placed.size();
+    const bool rtl = table_style.direction == Direction::Rtl;
     auto style_priority = [](BorderStyle style) {
         switch (style) {
             case BorderStyle::Double: return 8;
@@ -183,15 +184,21 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 Color color = Color::black();
                 BorderStyle style = BorderStyle::None;
                 if (entry.col + entry.colspan == b) {
-                    width = entry.box->style->border_width.right;
+                    const int side = rtl ? 3 : 1;
+                    width = rtl ? entry.box->style->border_width.left
+                                : entry.box->style->border_width.right;
                     color = entry.box->style->border_color;
-                    style = entry.box->style->border_style.right;
-                    members.emplace_back(i, 1);
+                    style = rtl ? entry.box->style->border_style.left
+                                : entry.box->style->border_style.right;
+                    members.emplace_back(i, side);
                 } else if (entry.col == b) {
-                    width = entry.box->style->border_width.left;
+                    const int side = rtl ? 1 : 3;
+                    width = rtl ? entry.box->style->border_width.right
+                                : entry.box->style->border_width.left;
                     color = entry.box->style->border_color;
-                    style = entry.box->style->border_style.left;
-                    members.emplace_back(i, 3);
+                    style = rtl ? entry.box->style->border_style.right
+                                : entry.box->style->border_style.left;
+                    members.emplace_back(i, side);
                 } else {
                     continue;
                 }
@@ -295,14 +302,16 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                 return entry.row == 0 && segment >= entry.col &&
                        segment < entry.col + entry.colspan;
             case 1: // right
-                return entry.col + entry.colspan == column_count &&
+                return (rtl ? entry.col == 0
+                            : entry.col + entry.colspan == column_count) &&
                        segment >= entry.row && segment < entry.row + entry.rowspan;
             case 2: // bottom
                 return entry.row + entry.rowspan == row_count &&
                        segment >= entry.col && segment < entry.col + entry.colspan;
             default: // left
-                return entry.col == 0 && segment >= entry.row &&
-                       segment < entry.row + entry.rowspan;
+                return (rtl ? entry.col + entry.colspan == column_count
+                            : entry.col == 0) &&
+                       segment >= entry.row && segment < entry.row + entry.rowspan;
         }
     };
     EdgeSizes outer_widths{};
@@ -700,6 +709,7 @@ void LayoutBox::layout_float(float containing_width) {
 
 void LayoutBox::layout_table(float containing_width) {
     const ComputedStyle& s = *style;
+    const bool rtl = s.direction == Direction::Rtl;
     const bool collapsed = (s.border_collapse == BorderCollapse::Collapse);
 
     // The outer-edge resolver writes a table-local border override. Clear the
@@ -1128,6 +1138,7 @@ void LayoutBox::layout_table(float containing_width) {
     }
 
     dimensions.content.width = total;
+    const float grid_origin_x = dimensions.content.x;
 
     // 5. Lay the cells out with the width of the columns they span. Cells go
     //
@@ -1146,8 +1157,13 @@ void LayoutBox::layout_table(float containing_width) {
     //    the cell that basis before it resolves them.
     auto column_left = [&](std::size_t c) {
         float x = spacing_x;
-        for (std::size_t i = 0; i < c && i < column_count; ++i) x += column_widths[i] + spacing_x;
-        return x;
+        for (std::size_t i = 0; i < c && i < column_count; ++i) {
+            x += column_widths[i] + spacing_x;
+        }
+        if (!rtl || c >= column_count) return x;
+        // Column indices follow source order, so in an RTL table their visual
+        // left edges are the mirrored positions within the grid.
+        return grid_width() - x - column_widths[c];
     };
     auto span_width = [&](std::size_t c, std::size_t span) {
         float width = 0.0f;
@@ -1193,7 +1209,10 @@ void LayoutBox::layout_table(float containing_width) {
     //    the row (or spanned rows) it occupies (CSS 2.1 §17.5.3).
     for (auto& entry : placed) {
         const auto& cell = entry.box;
-        const float new_x = dimensions.content.x + column_left(entry.col) +
+        const std::size_t visual_start_col = rtl
+            ? entry.col + entry.colspan - 1
+            : entry.col;
+        const float new_x = grid_origin_x + column_left(visual_start_col) +
                             cell->dimensions.margin.left + cell->dimensions.border.left +
                             cell->dimensions.padding.left;
         const float new_y = dimensions.content.y + row_top[entry.row] +
@@ -1220,13 +1239,15 @@ void LayoutBox::layout_table(float containing_width) {
             if (resolved.outer_edges_resolved[0] && entry.row == 0) {
                 border.top = resolved.widths[i].top;
             }
-            if (resolved.outer_edges_resolved[1] && entry.col + entry.colspan == column_count) {
+            if (resolved.outer_edges_resolved[1] &&
+                (rtl ? entry.col == 0 : entry.col + entry.colspan == column_count)) {
                 border.right = resolved.widths[i].right;
             }
             if (resolved.outer_edges_resolved[2] && entry.row + entry.rowspan == row_count) {
                 border.bottom = resolved.widths[i].bottom;
             }
-            if (resolved.outer_edges_resolved[3] && entry.col == 0) {
+            if (resolved.outer_edges_resolved[3] &&
+                (rtl ? entry.col + entry.colspan == column_count : entry.col == 0)) {
                 border.left = resolved.widths[i].left;
             }
         }
@@ -1234,7 +1255,7 @@ void LayoutBox::layout_table(float containing_width) {
 
     // Row and row-group boxes cover the grid, but not the outside border
     // spacing at the table's left and right edges.
-    const float row_grid_x = dimensions.content.x + spacing_x;
+    const float row_grid_x = grid_origin_x + spacing_x;
     const float row_grid_width = std::max(0.0f, grid_width() - 2.0f * spacing_x);
     for (std::size_t r = 0; r < row_count; ++r) {
         if (!row_boxes[r]) continue;
@@ -1280,7 +1301,8 @@ void LayoutBox::layout_table(float containing_width) {
         const std::size_t start = entry.first_col;
         const std::size_t end = std::min(entry.first_col + entry.span, column_count);
         if (start < end && grid_height > 0.0f) {
-            cb->dimensions.content.x = dimensions.content.x + column_left(start);
+            const std::size_t visual_start_col = rtl ? end - 1 : start;
+            cb->dimensions.content.x = grid_origin_x + column_left(visual_start_col);
             cb->dimensions.content.y = dimensions.content.y + grid_top;
             cb->dimensions.content.width = span_width(start, end - start);
             cb->dimensions.content.height = grid_height;

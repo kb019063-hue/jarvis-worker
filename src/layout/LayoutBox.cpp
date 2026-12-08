@@ -807,14 +807,20 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.width = std::min(dimensions.content.width, max_w);
     }
 
-    // Margin: auto centering (in-flow block-level only; inline-block auto margins
-    // compute to 0 per CSS 2.1 §10.3.9, and out-of-flow auto margins are solved
-    // against the insets per §10.3.7 in resolve_out_of_flow_positions, not §10.3.3).
-    if (!s.is_inline_block() && !s.is_out_of_flow()) {
+    // Resolve the horizontal block equation for in-flow block-level boxes
+    // (CSS 2.1 §10.3.3). Inline-block auto margins compute to zero per §10.3.9;
+    // floats use §10.3.5, and out-of-flow margins are solved against the insets
+    // in resolve_out_of_flow_positions rather than here. When all terms are
+    // specified and the equation is over-constrained, the containing block's
+    // direction decides which physical margin is adjusted.
+    if (!s.is_inline_block() && !s.is_out_of_flow() && !s.is_floated() &&
+        !parent_is_flex_or_grid) {
         float fixed_margins = 0.0f;
         if (!s.margin_left_auto) fixed_margins += dimensions.margin.left;
         if (!s.margin_right_auto) fixed_margins += dimensions.margin.right;
-        float remaining_h = std::max(0.0f, containing_width - (dimensions.content.width + h_padding_border + fixed_margins));
+        const float free_space = containing_width -
+            (dimensions.content.width + h_padding_border + fixed_margins);
+        const float remaining_h = std::max(0.0f, free_space);
         if (s.margin_left_auto && s.margin_right_auto) {
             dimensions.margin.left = remaining_h / 2.0f;
             dimensions.margin.right = remaining_h / 2.0f;
@@ -822,6 +828,15 @@ void LayoutBox::layout_block(float containing_width) {
             dimensions.margin.left = remaining_h;
         } else if (s.margin_right_auto) {
             dimensions.margin.right = remaining_h;
+        } else if (free_space != 0.0f) {
+            const auto containing_block = parent.lock();
+            const bool containing_block_is_rtl =
+                containing_block && containing_block->style->direction == Direction::Rtl;
+            if (containing_block_is_rtl) {
+                dimensions.margin.left += free_space;
+            } else {
+                dimensions.margin.right += free_space;
+            }
         }
     }
 

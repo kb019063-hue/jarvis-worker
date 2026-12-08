@@ -410,23 +410,35 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "border-radius", "border-top-left-radius", "border-top-right-radius",
         "border-bottom-right-radius", "border-bottom-left-radius",
         "border-collapse", "border-spacing", "box-shadow", "outline", "outline-width", "outline-style", "outline-color",
+        "outline-offset", "caption-side", "empty-cells", "table-layout", "color-scheme",
+        "direction", "unicode-bidi",
         "top", "right", "bottom", "left", "inset", "z-index", "visibility", "opacity",
         "color", "background", "background-color", "background-image", "background-repeat",
         "background-position", "background-size",
+        "background-attachment", "background-clip", "background-origin",
         "font", "font-size", "font-weight", "font-style", "font-variant", "font-family",
         "line-height", "letter-spacing", "text-align", "text-decoration", "text-decoration-line",
         "text-decoration-style", "text-decoration-color", "text-decoration-thickness", "text-underline-position",
-        "text-underline-offset", "text-transform", "white-space",
+        "text-underline-offset", "text-transform", "white-space", "text-indent", "font-kerning",
         "list-style", "list-style-type", "list-style-position", "list-style-image",
         "flex", "flex-flow", "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",
         "justify-content", "align-items", "align-content", "align-self", "order",
+        // The legacy flex names are aliases the cascade reads as the standard
+        // properties (css-flexbox §3.1.1), and `-webkit-background-clip` as
+        // `background-clip` since Phase 904: a declaration the cascade applies
+        // is one this answer says yes to, under whichever of its two names.
+        "-webkit-align-content", "-webkit-align-items", "-webkit-align-self", "-webkit-justify-content",
+        "-webkit-background-clip",
         "gap", "row-gap", "column-gap", "grid-gap", "grid-row-gap", "grid-column-gap",
         "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-area",
         "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
+        "grid", "grid-template", "grid-auto-flow", "grid-auto-columns", "grid-auto-rows",
+        "justify-items", "justify-self", "place-content", "place-items", "place-self",
         "transform", "transform-origin", "filter", "backdrop-filter", "-webkit-backdrop-filter",
         "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-iteration-count",
         "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
-        "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all"
+        "contain", "container", "container-type", "counter-increment", "counter-reset", "counter-set",
+        "cursor", "content", "pointer-events", "user-select", "vertical-align", "all"
     };
     if (!supported_props.count(prop)) return false;
     if (!css_keyword_value_is_valid(prop, val)) return false;
@@ -443,6 +455,14 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         return disp.count(val) > 0;
     }
     return true;
+}
+
+bool CssParser::supports_condition(std::string_view condition) {
+    // The at-rule's evaluator reads the text alone: the parser's own state is
+    // the stylesheet cursor, and a condition from `CSS.supports` has none. The
+    // one construction cost is the remembered view.
+    CssParser parser("");
+    return parser.evaluate_supports_condition(condition);
 }
 
 bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) const {
@@ -548,10 +568,18 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
         return true;
     }
 
-    // Leading "not "
+    // Leading "not ". What follows is a `<supports-in-parens>` -- a
+    // parenthesised condition or `selector(...)` -- and `not` over bare text is
+    // not a condition at all (CSS Conditional Rules 3 §3.1). Negating "nothing
+    // here parses" made `not garbage` answer true, so a page -- or a `@supports`
+    // prelude -- that said `not` and then nothing it could read applied.
     if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
         ((s[2] | 0x20) == 't') && (css_is_space(s[3]) || s[3] == '(')) {
-        return !evaluate_supports_condition(s.substr(3), depth + 1);
+        const std::string_view rest = css_trim_view(s.substr(3));
+        if (rest.empty() || (rest.front() != '(' && ascii_lower(rest.substr(0, 9)) != "selector(")) {
+            return false;
+        }
+        return !evaluate_supports_condition(rest, depth + 1);
     }
 
     // selector(...)

@@ -24,6 +24,15 @@ class CssParser {
 public:
     static StyleSheet parse(std::string_view css);
 
+    /// Is this a declaration, or a condition over declarations, that this
+    /// engine understands? The one evaluator behind `@supports (...) { }` and
+    /// `CSS.supports(...)` (CSS Conditional Rules 3 §3, CSSOM §3.2): a
+    /// declaration `prop: value`, a `not`/`and`/`or` combination of those in
+    /// parentheses, or `selector(...)`. Both surfaces ask this same function,
+    /// so they cannot answer differently -- which is what the standard asks of
+    /// them, and what a page that features a rule and then writes it relies on.
+    static bool supports_condition(std::string_view condition);
+
     /// A media query list, parsed (Phase 870): the one evaluator
     /// `window.matchMedia` and a sheet's `media` list share, with `not`,
     /// `only`, the alternatives' any-of, an unknown type negatable and an

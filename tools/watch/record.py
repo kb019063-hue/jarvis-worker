@@ -32,8 +32,9 @@ missing, the name the landing session wrote after the number, "#845
   nobody's fault; it is counted apart so that it is not read as one;
 - went back for what was in it: a run that failed, a suite, a name, a
   write-up, something drawn or answered worse than `main`;
-- made main worse in one thing: landed with a row for that thing
-  (the person, 6 December), or was merged by its agent and found so;
+- made main worse in one thing: was merged by its agent and found so, or
+  landed with a row for that thing between 6 and 8 December 2026 (since
+  then one that is seen to do so in its trial goes back);
 - against a rule: merged while a watch was on, or on a run that had skipped
   jobs, or what else the line says.
 

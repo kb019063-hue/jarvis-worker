@@ -9,13 +9,18 @@ the page folded in. This engine answered neither: every call threw
 This script exists to keep that from coming back.
 
 jsdom has no `getCTM()` at all -- it answers `undefined` on an `SVGElement` --
-so the reference is Chromium, and the two things Chromium settles that the prose
+so the reference is Chromium, and the things Chromium settles that the prose
 does not are probed deliberately:
 
   * an element's own `transform` is *included* in its `getCTM()`, though
     §5.13.4 reads as though it were excluded;
   * a quarter turn is exact ([0,1,-1,0] for rotate(90)) while rotate(89.9999)
-    keeps its 1.7e-6, so the axis-aligned case is special and no tolerance is.
+    keeps its 1.7e-6, so the axis-aligned case is special and no tolerance is;
+  * a nested `<svg>` is a viewport `getCTM()` stops at, while
+    `getScreenCTM()` folds every viewport on the way out in;
+  * the matrix's five methods (`inverse`, `multiply`, `translate`, `scale`,
+    `rotate`) post-multiply through plain trigonometry -- no snap to exact
+    zeroes -- and a singular inverse throws `InvalidStateError`.
 
 Install the browser once as in the phase document, then run this script. The
 reference and Litebird execute the same independent page script; mismatches are
@@ -51,7 +56,8 @@ HTML = '''<!doctype html><svg id="s" width="200" height="100" viewBox="0 0 20 10
 <svg id="meet" width="400" height="200" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet"><g id="meetg"><rect width="1" height="1"/></g></svg>
 <svg id="slice" width="400" height="100" viewBox="0 0 100 100" preserveAspectRatio="xMaxYMax slice"><g id="sliceg"><rect width="1" height="1"/></g></svg>
 <svg id="offset" width="200" height="100" viewBox="10 20 20 10"><g id="offsetg"><rect width="1" height="1"/></g></svg>
-<svg id="turns" width="1000" height="1000"></svg>'''
+<svg id="turns" width="1000" height="1000"></svg>
+<svg id="no" width="200" height="100" viewBox="0 0 100 50"><svg id="ni" x="10" y="10" width="50" height="25" viewBox="0 0 10 5"><rect id="nr" width="1" height="1"/><g id="ng" transform="translate(2,3)"><rect id="ntr" width="1" height="1"/></g></svg></svg>'''
 
 SCRIPT = r'''
 // The selector oracle's driver injects `OUT` and collects `name | hits=` lines;
@@ -172,6 +178,50 @@ P('members are read-only', function () {
   try { m.a = 99; } catch (e) {}
   return [before, m.a];
 });
+
+// A nested <svg> is a viewport of its own: getCTM() stops at the nearest one,
+// getScreenCTM() folds in every viewport on the way and the root's box. The
+// screen probes answer the linear part and the offset from the root's own box,
+// so what is compared is the matrix and not where this page's layout put it.
+var nestedIds = ['no', 'ni', 'nr', 'ng', 'ntr'];
+for (var q = 0; q < nestedIds.length; ++q) {
+  (function (id) {
+    P('ctm ' + id, function () { return ctm(id); });
+    P('screen linear ' + id, function () {
+      var m = document.getElementById(id).getScreenCTM();
+      return [m.a, m.b, m.c, m.d].map(function (x) { return Math.round(x * 1000) / 1000; });
+    });
+    P('screen offset ' + id, function () {
+      var m = document.getElementById(id).getScreenCTM();
+      var b = document.getElementById('no').getBoundingClientRect();
+      return [Math.round((m.e - b.x) * 100) / 100, Math.round((m.f - b.y) * 100) / 100];
+    });
+  })(nestedIds[q]);
+}
+
+// The matrix's methods (Geometry Interfaces' DOMMatrix operations): a pointer
+// position turned back into user space is pt.matrixTransform(screen.inverse()).
+function freshM() { return document.getElementById('r').getCTM(); }
+P('method inverse', function () { return m6(freshM().inverse()); });
+P('method inverse round trip', function () { return m6(freshM().inverse().multiply(freshM())); });
+P('method multiply', function () { return m6(freshM().multiply(document.getElementById('g').getCTM())); });
+P('method multiply reversed', function () { return m6(document.getElementById('g').getCTM().multiply(freshM())); });
+P('method translate', function () { return m6(freshM().translate(1, 2)); });
+P('method translate one arg', function () { return m6(freshM().translate(3)); });
+P('method scale', function () { return m6(freshM().scale(2)); });
+P('method scale two args', function () { return m6(freshM().scale(2, 3)); });
+P('method rotate', function () { return m6(freshM().rotate(90)); });
+P('method rotate exact', function () {
+  // Six significant digits: the members are floats here and doubles in the
+  // reference, and a quarter turn's cosine is 6.1e-17, so the two round
+  // apart at the tenth digit. A snap to an exact zero would still show.
+  var m = freshM().rotate(90);
+  return [m.a, m.b, m.c, m.d].map(function (x) { return x.toPrecision(6); });
+});
+P('method returns a fresh matrix', function () { var m = freshM(); return m.translate(1, 2) === m; });
+P('method result is an SVGMatrix', function () { return freshM().inverse().constructor.name; });
+P('singular inverse', function () { return m6(freshM().scale(0).inverse()); });
+P('multiply a plain object', function () { return m6(freshM().multiply({a: 2, b: 0, c: 0, d: 2, e: 5, f: 5})); });
 '''
 
 def main():

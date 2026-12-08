@@ -16,6 +16,9 @@ verifier's cluster model is built from -- the same oracle
 `tools/gen_terminal_grapheme_tables.py` generated the renderer's tables from,
 asked through that script so the two share one derivation.
 
+Phase 903 adds two: a clip's `border_radius` is a curve to the cell grid as
+it is to the pixels, and the same box with no radius paints its rectangle.
+
 The five original `unicode_*` cases were added in Phase 241, when a cell stopped
 being a byte. Phase 598 adds three regional-indicator cases: two adjacent
 indicators form one two-column flag, runs pair by parity, and a flag at the
@@ -280,6 +283,7 @@ def expectations():
         "text_clipped", "nested_text_clips", "transformed_clip", "empty_clip", "text_negative",
         "text_scrolled", "transparent_text", "shadow_offset", "shadow_clipped",
         "shadow_offscreen", "rect_clipped_control", "image_scroll_control", "focus_exact",
+        "rounded_clip_corners", "rounded_clip_straight_edges",
         "focus_partial", "focus_offscreen", "invalid_geometry",
     ]}
     tests["border_exact"] = exact_border()
@@ -330,6 +334,23 @@ def expectations():
     write(tests["shadow_clipped"], 3, 1, bg=(255, 179, 179))
     for x in (1, 2):
         write(tests["rect_clipped_control"], x, 1, bg=RED)
+    # Phase 903: the viewport clipped to a 200x200 box with an 80px radius.
+    # A cell survives when any of its pixels survives. The bend passes the
+    # cell (2,0) by two pixels and the cell (0,1) by one, and takes (0,0),
+    # (1,0) and (0,1) whole; from row 2 down the left column is clear. A
+    # renderer that read the bounding rectangle alone painted all of them
+    # (finding 903), so the three blank cells are the difference measured.
+    for x in (2, 3, 4):
+        write(tests["rounded_clip_corners"], x, 0, bg=RED)
+    for x in range(1, 5):
+        write(tests["rounded_clip_corners"], x, 1, bg=RED)
+    for y in (2, 3):
+        for x in range(5):
+            write(tests["rounded_clip_corners"], x, y, bg=RED)
+    # The control: the same box with no radius paints every cell it covers.
+    for y in range(4):
+        for x in range(5):
+            write(tests["rounded_clip_straight_edges"], x, y, bg=RED)
     write(tests["image_scroll_control"], 0, 0, bg=GREEN)
     for x, y in ((0, 0), (1, 0), (0, 1), (1, 1)):
         write(tests["focus_exact"], x, y, fg=FOCUS, bold=True)

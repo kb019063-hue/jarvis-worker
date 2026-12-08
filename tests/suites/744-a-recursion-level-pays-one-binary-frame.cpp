@@ -112,7 +112,10 @@ TEST(a_recursion_level_pays_one_binary_frame_and_no_arguments_frame) {
             function strict(a, b) {
                 "use strict";
                 out.push(arguments.length === 2 && arguments[0] === 4);
-                out.push(typeof arguments.callee);
+                // Phase 938: strict `arguments.callee` is the throwing
+                // %ThrowTypeError% accessor, not undefined.
+                try { arguments.callee; out.push('no-throw'); }
+                catch (e) { out.push(e.constructor.name); }
                 return out;
             }
             strict(4, 5);
@@ -120,10 +123,10 @@ TEST(a_recursion_level_pays_one_binary_frame_and_no_arguments_frame) {
         })()
     )JS").to_string();
     if (arguments_answers !=
-        "true|4,5|2|true|9|true|undefined") {
+        "true|4,5|2|true|9|true|TypeError") {
         std::cerr << "arguments answers: " << arguments_answers << "\n";
     }
-    assert(arguments_answers == "true|4,5|2|true|9|true|undefined");
+    assert(arguments_answers == "true|4,5|2|true|9|true|TypeError");
 
     // ----------------------------------------------------------------
     // 4. `import()` through its own arm, where it was

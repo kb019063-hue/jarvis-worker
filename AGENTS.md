@@ -835,6 +835,8 @@ was when the last watch ended.
 | | | | |
 | **A sheet's rule list has no `@import`, `@namespace` or `@layer` statement, `insertRule` refuses the ones a browser takes, and with no index it appends** ([task](docs/tasks/947-a-sheets-rule-list-has-no-import-namespace-or-layer-statement.md)) | | | |
 | | | | |
+| **Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven** ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
+| | | | |
 | **In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does** ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
 | **A computed `url()` is not made absolute, and a `cursor` with a `url()` computes to `auto`** ([task](docs/tasks/947-a-computed-url-is-not-made-absolute.md)) | | | |

@@ -45,6 +45,10 @@ SvgUserBBox svg_element_bbox(const std::shared_ptr<Element>& element);
 /// element inside it. The gap is recorded rather than guessed at.
 struct SvgCtm {
     float a{1.0f}, b{0.0f}, c{0.0f}, d{1.0f}, e{0.0f}, f{0.0f};
+    /// The same mapping with every viewport on the way folded in rather than
+    /// stopping at the nearest one: what `getScreenCTM()` places the root's
+    /// box on top of, where `a`..`f` answer `getCTM()` (SVG 2 §8.2).
+    float full_a{1.0f}, full_b{0.0f}, full_c{0.0f}, full_d{1.0f}, full_e{0.0f}, full_f{0.0f};
     /// False when the element is not inside an `<svg>` at all.
     bool valid{false};
     float viewport_width{0.0f};

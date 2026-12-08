@@ -3459,6 +3459,15 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                (cp >= 0xA670u && cp <= 0xA672u) ||
                is_variation_selector(cp);
     };
+    // The Indic normalizer needs General_Category=Mark, including CCC=0
+    // matras and selectors, not GDEF glyph classes or grapheme continuations
+    // such as ZWJ / emoji modifiers / tags / halfwidth sound marks.
+    auto is_indic_normalization_mark = [](uint32_t cp) -> bool {
+        return is_grapheme_continuation(cp) && cp != 0x200Du &&
+               !(cp >= 0xFF9Eu && cp <= 0xFF9Fu) &&
+               !(cp >= 0x1F3FBu && cp <= 0x1F3FFu) &&
+               !(cp >= 0xE0020u && cp <= 0xE007Fu);
+    };
     auto is_synthesized_nonspacing_mark = [&](uint32_t cp) -> bool {
         if (is_default_ignorable(cp)) return false;
         return is_thai_lao_nonspacing_mark(cp) ||
@@ -3784,6 +3793,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         uint8_t hangul_feat{0};
         uint32_t cluster{0};
         uint16_t variation_glyph{0};
+        bool indic_recompose{false};
     };
     auto is_zero_width_hangul_char = [&](uint32_t cp) -> bool {
         const uint16_t gid = glyph_index(cp);
@@ -4042,9 +4052,46 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     for (std::size_t i = 0; i < pre.size();) {
         const uint32_t script = pre[i].script;
         if (script == kTagDev2) {
+            // HarfBuzz 12.1 Indic: COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT.
+            // Even covered composites decompose, except U+0931 (Indic #779).
+            // The normalizer's all_simple fast path is based on ORIGINAL marks,
+            // not marks introduced by decomposition: without an original mark
+            // after the first scalar, it does not recompose the resulting run.
             std::size_t end = i + 1u;
-            while (end < pre.size() && pre[end].script == script) ++end;
-            append_variation_cluster(i, end);
+            bool recompose = false;
+            while (end < pre.size() && pre[end].script == script) {
+                recompose = recompose || is_indic_normalization_mark(pre[end].prop_cp);
+                ++end;
+            }
+            const std::size_t first = input.size();
+            for (std::size_t j = i; j < end;) {
+                std::size_t ce = j + 1u;
+                bool has_vs = is_variation_selector(pre[j].prop_cp);
+                while (ce < end && is_indic_normalization_mark(pre[ce].prop_cp)) {
+                    has_vs = has_vs || is_variation_selector(pre[ce].prop_cp);
+                    ++ce;
+                }
+                // A variation cluster uses its cmap14 mapping, with no canonical
+                // expansion (including default or unsupported selectors).
+                if (has_vs) {
+                    append_variation_cluster(j, ce);
+                } else {
+                    for (std::size_t k = j; k < ce; ++k) {
+                        const PreSlot slot = pre[k];
+                        std::vector<uint32_t> parts;
+                        if (slot.cp == slot.prop_cp && slot.cp != 0x0931u &&
+                            decompose_codepoint(decompose_codepoint, slot.cp, false, parts, 0u)) {
+                            for (uint32_t p : parts) {
+                                input.push_back({p, p, script, 0u, slot.cluster});
+                            }
+                        } else {
+                            input.push_back(slot);
+                        }
+                    }
+                }
+                j = ce;
+            }
+            for (std::size_t k = first; k < input.size(); ++k) input[k].indic_recompose = recompose;
             i = end;
             continue;
         }
@@ -4107,20 +4154,18 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     }
 
     // Round 2: order nonzero-modified-class mark spans across all normalized
-    // scripts (`script != kTagDev2`), plus script-specific `reorder_marks`
+    // scripts, plus script-specific `reorder_marks`
     // hooks for Arabic (UTR #53 MCM promotion) and Hebrew (meteg swap).
     // Equal classes stay stable and starters / U+034F CGJ (CCC 0) are barriers.
     std::vector<uint8_t> effective_class(input.size(), 0);
     for (std::size_t i = 0; i < input.size(); ++i) {
-        effective_class[i] = (input[i].script == kTagDev2)
-            ? combining_class(input[i].prop_cp)
-            : modified_combining_class(input[i].prop_cp);
+        effective_class[i] = modified_combining_class(input[i].prop_cp);
     }
     std::size_t round2_slice_start = 0;
     for (std::size_t i = 0; i < input.size();) {
         const uint32_t script = input[i].script;
         if (i == 0 || input[i - 1u].script != script) round2_slice_start = i;
-        if (script == kTagDev2 || !effective_class[i]) {
+        if (!effective_class[i]) {
             ++i;
             continue;
         }
@@ -4228,7 +4273,13 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         const uint8_t cls = effective_class[i];
         const uint32_t script = input[i].script;
         bool composed = false;
-        if (starter != no_starter && cls && script == starter_script && last_class < cls &&
+        const bool indic = script == kTagDev2;
+        const bool composable_mark = indic
+            ? (input[i].indic_recompose && is_indic_normalization_mark(input[i].prop_cp))
+            : cls != 0u;
+        if (starter != no_starter && composable_mark && script == starter_script &&
+            (last_class < cls || (indic && starter + 1u == codepoints.size())) &&
+            (!indic || !is_indic_normalization_mark(codepoint_prop_cps[starter])) &&
             codepoints[starter] == codepoint_prop_cps[starter] &&
             input[i].cp == input[i].prop_cp) {
             using namespace unicode::tables;
@@ -4277,7 +4328,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         }
         if (!composed) {
             if (!cls || script != starter_script) {
-                starter_script = (!cls && script != kTagDev2 && script != kTagHang) ? script : 0u;
+                starter_script = (!cls && script != kTagHang) ? script : 0u;
                 starter = starter_script ? codepoints.size() : no_starter;
             }
             codepoints.push_back(input[i].cp);

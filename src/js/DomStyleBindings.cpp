@@ -1962,6 +1962,14 @@ struct Entry {
 class Block {
 public:
     std::vector<Entry> entries;
+    /// What the *user-agent* layer declared, as a block of its own: the
+    /// element defaults sheet as it applies to this element. `revert` rolls a
+    /// property back here (CSS Cascade 5 §7.3.1), and the numbers have to be
+    /// this reader's own -- the sheet it cascaded -- rather than a second
+    /// table kept beside it, which is how a heading came to be read back as
+    /// 28px where the same page's plain heading reads 32px (finding 893, the
+    /// landing session's second point).
+    std::map<std::string, std::string> user_agent;
     /// The block of a pseudo-element that inherits from nothing --
     /// `::backdrop` (CSS Positioned Layout 4 §7.2, with the Fullscreen
     /// Standard's "does not inherit from any element"). An inherited
@@ -1971,6 +1979,7 @@ public:
 
     void clear() {
         entries.clear();
+        user_agent.clear();
         next_cascade_order = 0;
     }
 
@@ -3680,6 +3689,83 @@ const char* default_display(const Element& element) {
     return found == s_table.end() ? "inline" : found->second;
 }
 
+// The user-agent layer's answer for a property this reader's own sheet does
+// not spell out. The sheet itself (`kElementDefaults`) is cascaded into
+// `Block::user_agent`, and that is what `revert` reads; this is the fallback
+// for the answers no rule carries -- `display` above all, which is
+// `default_display` and has never been in the sheet.
+//
+// Phase 817 answered `revert` with `display` alone here and the initial value
+// for everything else, so an `h1` under `.r { all: revert }` read 16px/400.
+std::string user_agent_value(const Element& element, const std::string& name) {
+    // Only what the sheet actually says about this element. The element
+    // defaults are cascaded first (see `Block::user_agent`), so this is the
+    // fallback for the few answers no rule spells out: `display`, which is
+    // `default_display` and not in the sheet at all. A property the sheet is
+    // silent about answers nothing here, and `revert` then falls through to
+    // `unset` (CSS Cascade 5 §7.3.1) -- returning the initial value for it,
+    // which this table used to do for `font-weight` and `font-style`, read a
+    // `revert` span as 400/normal where the very same page's plain span was
+    // 700/italic (finding 893, on the landing session's pair page).
+    const std::string tag = element.is_foreign() ? std::string() : element.tag_name();
+    auto one_of = [&](std::initializer_list<const char*> tags) {
+        for (const char* t : tags) {
+            if (tag == t) return true;
+        }
+        return false;
+    };
+    if (name == "display") return default_display(element);
+    if (name == "font-weight") {
+        // HTML §Rendering: headings and the two elements that are bold.
+        if (one_of({"h1", "h2", "h3", "h4", "h5", "h6", "b", "strong", "th"})) return "700";
+        return std::string();
+    }
+    if (name == "font-style") {
+        if (one_of({"i", "em", "cite", "dfn", "var", "address"})) return "italic";
+        return std::string();
+    }
+    if (name == "font-family") {
+        if (one_of({"pre", "code", "kbd", "samp", "tt"})) return "monospace";
+        return std::string();
+    }
+    if (name == "white-space") {
+        if (one_of({"pre", "listing", "xmp", "plaintext"})) return "pre";
+        return std::string();
+    }
+    if (name == "font-size") {
+        // Only for an element this reader could not cascade the sheet for --
+        // the sheet itself (`h1 { font-size: 2em }`) answers through the
+        // block, and its numbers are the ones a script must be told.
+        return std::string();
+    }
+    if (name == "margin-top" || name == "margin-bottom") {
+        if (tag == "h1") return "16px";
+        if (tag == "h2") return "12px";
+        if (tag == "h3") return "10px";
+        if (tag == "h4" || tag == "h5" || tag == "h6") return "8px";
+        if (one_of({"p", "ul", "ol", "dl", "pre", "blockquote", "figure", "fieldset"})) return "16px";
+        return std::string();
+    }
+    if (name == "margin-left" || name == "margin-right") {
+        if (name == "margin-left" && one_of({"blockquote", "ul", "ol", "dl"})) return "40px";
+        return std::string();
+    }
+    if (name == "padding-left") {
+        if (one_of({"ul", "ol"})) return "40px";
+        return std::string();
+    }
+    if (name == "color") {
+        if (tag == "a" && element.attribute("href")) return "rgb(0, 0, 238)";
+        return std::string();
+    }
+    if (name == "text-decoration-line") {
+        if (tag == "a" && element.attribute("href")) return "underline";
+        return std::string();
+    }
+    // The layer says nothing about this property for this element.
+    return std::string();
+}
+
 bool is_inherited(const std::string& property) {
     static const std::unordered_set<std::string> s_inherited = {
         "visibility", "color", "cursor", "direction", "font", "font-family", "font-size", "font-style",
@@ -4731,6 +4817,45 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     for (const auto& entry : matched) {
         const RawDeclaration& declaration = *entry.declaration;
         if (!is_css_property(declaration.name)) continue;
+        // Layer 0 is the element defaults (`collect(*part.defaults, 0)`): what
+        // `revert` rolls back to. Recorded as its longhands, because `revert`
+        // is asked for one, and *also* applied below -- the defaults are the
+        // element's own style when nothing else speaks, so a `continue` here
+        // would strip every plain element of them.
+        if (entry.layer == 0) {
+            // Recorded as its longhands, because `revert` is asked for one:
+            // `td, th { padding: 1px }` has to answer `padding-top`.
+            Parts ua_parts;
+            if (!decompose(declaration.name, declaration.value, ua_parts)) {
+                // The four-sides shorthands are the block's own to take apart,
+                // and they are the ones the sheet leans on: `td, th { padding:
+                // 1px }` has to answer `padding-top`.
+                const Shorthand* ua_shorthand = find_shorthand(declaration.name);
+                if (ua_shorthand && ua_shorthand->kind == ShorthandKind::FourSides) {
+                    const std::vector<std::string> sides = split_components(trim(declaration.value));
+                    if (!sides.empty() && sides.size() <= 4) {
+                        // CSS Box 3 §8: one value is all four, two are the
+                        // vertical and the horizontal, three add the left,
+                        // four are top right bottom left.
+                        const std::string top = sides[0];
+                        const std::string right = sides.size() > 1 ? sides[1] : top;
+                        const std::string bottom = sides.size() > 2 ? sides[2] : top;
+                        const std::string left = sides.size() > 3 ? sides[3] : right;
+                        if (ua_shorthand->longhands.size() == 4) {
+                            ua_parts.emplace_back(ua_shorthand->longhands[0], top);
+                            ua_parts.emplace_back(ua_shorthand->longhands[1], right);
+                            ua_parts.emplace_back(ua_shorthand->longhands[2], bottom);
+                            ua_parts.emplace_back(ua_shorthand->longhands[3], left);
+                        }
+                    }
+                }
+            }
+            if (!ua_parts.empty()) {
+                for (const auto& [part_name, part_value] : ua_parts) block.user_agent[part_name] = part_value;
+            } else {
+                block.user_agent[declaration.name] = declaration.value;
+            }
+        }
         // CSS Cascade 5 §2 `all`. It is not a shorthand -- it covers every
         // property but `direction` and `unicode-bidi` -- so it is applied
         // here, in source order among the other declarations, rather than
@@ -5049,15 +5174,40 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
         const std::string all_keyword = covering_all ? ascii_lower(covering_all->value) : std::string();
         std::string lower;
         if (!all_keyword.empty() && (!entry || covering_all->cascade_order > entry->cascade_order)) {
-            // The `all` is the winner for `font-size`. `initial` is 16px, and
-            // this engine has no user sheet to `revert` to, so that is 16px
-            // too; `unset` and `inherit` are the parent's, answered below by
-            // leaving the chain entry empty.
-            if (all_keyword == "initial" || all_keyword == "revert" || all_keyword == "revert-layer") {
+            // The `all` is the winner for `font-size`. `initial` is 16px and
+            // `unset` on an inherited property is the parent's, answered below
+            // by leaving the chain entry empty; `revert` is the user-agent
+            // sheet's own answer for this element, which is where an `h1`
+            // gets its 32px (finding 893 -- Phase 817 said "no user sheet to
+            // revert to" here and meant it, which is the defect).
+            if (all_keyword == "initial") {
                 size = 16;
                 break;
             }
-            lower = all_keyword == "unset" || all_keyword == "inherit" ? std::string() : std::string();
+            if (all_keyword == "revert" || all_keyword == "revert-layer") {
+                // The reader's own sheet first: `h1 { font-size: 2em }` is
+                // 32px there, against this element's parent.
+                const auto in_sheet = scratch.user_agent.find("font-size");
+                if (in_sheet != scratch.user_agent.end()) {
+                    lower = ascii_lower(in_sheet->second);
+                    if (absolute_font_size(lower, size)) break;
+                    chain.push_back(lower);
+                    break;
+                }
+                const std::string from_sheet = user_agent_value(*at, "font-size");
+                if (!from_sheet.empty()) {
+                    lower = ascii_lower(from_sheet);
+                    if (absolute_font_size(lower, size)) break;
+                    chain.push_back(lower);
+                    break;
+                }
+                // The sheet says nothing: §7.3.1 makes the keyword `unset`,
+                // and `font-size` inherits, so the walk goes on to the parent
+                // -- answering 16px here read a reverting span at 48px under
+                // a 72px parent (finding 893, on the pair page).
+                lower = std::string();
+            }
+            lower = std::string();
         } else {
             lower = entry ? ascii_lower(entry->value) : std::string();
         }
@@ -5095,7 +5245,31 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     for (const Element* at = &element; at; at = parent_element_of(*at, next), keep = next) {
         compute_block(realm, *at, scratch, top);
         const Entry* entry = scratch.find("font-weight");
-        const std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        // An `all` written after a `font-weight` wins over it, and `revert`
+        // asks the user-agent sheet -- where an `h1` is 700 -- rather than
+        // stepping to the parent (finding 893: this path had no `all` in it
+        // at all, so the block's `revert` was read as a weight of 400).
+        const Entry* covering_all = nullptr;
+        for (const auto& kept : scratch.entries) {
+            if (kept.name != "all") continue;
+            if (!covering_all || kept.cascade_order > covering_all->cascade_order) covering_all = &kept;
+        }
+        if (covering_all && (!entry || covering_all->cascade_order > entry->cascade_order)) {
+            const std::string keyword = ascii_lower(covering_all->value);
+            if (keyword == "revert" || keyword == "revert-layer") {
+                const auto in_sheet = scratch.user_agent.find("font-weight");
+                if (in_sheet != scratch.user_agent.end()) lower = in_sheet->second;
+                else {
+                    const std::string from_sheet = user_agent_value(*at, "font-weight");
+                    if (!from_sheet.empty()) lower = from_sheet;
+                }
+            } else if (keyword == "initial") {
+                lower = "400";
+            } else if (keyword == "inherit" || keyword == "unset") {
+                lower = std::string();  // the parent's, by the walk
+            }
+        }
         if (lower == "bolder") { steps.push_back(1); continue; }
         if (lower == "lighter") { steps.push_back(-1); continue; }
         if (lower == "normal" || lower == "initial") break;
@@ -5680,6 +5854,29 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     const Block* from_block = &block;
     Block above;
     std::shared_ptr<Node> keep;
+    // CSS Cascade 5 §7.3.1: `revert` rolls a property back to the earlier
+    // origin's declaration, and **where that origin says nothing it is
+    // `unset`** -- the parent's value for an inherited property, the initial
+    // value otherwise. Answering `initial` for both, which is what the branch
+    // below used to do, read a span black under a parent that set its colour
+    // where every plain element painted that colour (finding 893, the landing
+    // session's fourth point: a step back from `main`). Resolved here, before
+    // the inheritance walk, so `revert` can become that walk's `kind` 1.
+    // The reader's own sheet answers `revert`; where it says nothing, §7.3.1
+    // makes the keyword `unset`, so the property goes to `kind` 1 or 2.
+    std::string from_user_agent;
+    if (kind == 3) {
+        const auto found_in_sheet = block.user_agent.find(name);
+        if (found_in_sheet != block.user_agent.end()) from_user_agent = found_in_sheet->second;
+        if (from_user_agent.empty()) {
+            from_user_agent = user_agent_value(element, name);
+            // The shortcut table is only consulted where the sheet itself is
+            // silent -- it holds `display` (default_display) and the `bolder`
+            // of `b`/`strong`, neither of which a sheet here spells out.
+            if (from_user_agent.empty()) kind = inherited ? 1 : 2;
+        }
+    }
+
     if (kind == 1 && block.orphan) {
         // A pseudo-element that inherits from nothing: the parent's value is
         // the initial value, because it has no parent.
@@ -5711,21 +5908,10 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         }
     }
     if (kind == 3) {
-        // The user-agent layer. Where this resolver has an element default --
-        // `display` per tag, above -- that is the answer; everywhere else the
-        // layer has no declaration and `revert` lands on the initial value,
-        // which is what CSS Cascade 5 §7.1 says to do.
-        if (name == "display") {
-            if (element.is_foreign()) {
-                value = "inline";
-            } else if (const char* fallback = default_display(element)) {
-                value = fallback;
-            } else {
-                value = initial_value(name);
-            }
-        } else {
-            value = initial_value(name);
-        }
+        // The user-agent layer: what the sheet says about *this* element.
+        value = from_user_agent;
+        from = &element;
+        from_block = &block;
     } else if (kind == 2) {
         value = initial_value(name);
         if (value.empty()) return value;

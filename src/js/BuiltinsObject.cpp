@@ -289,7 +289,9 @@ JsValue descriptor_for(const JsValue& object, const std::string& key) {
         }
         if (parse_index(key, index)) {
             if (index < cell->array_elements.size() && !object.is_array_hole(index)) {
-                return data(cell->array_elements[index], true, true, true);
+                JsValue described = cell->array_elements[index];
+                if (cell->exotic) (void)cell->exotic->host_value(cell, key, described);
+                return data(described, true, true, true);
             }
             // A hole has no descriptor unless `Object.defineProperty` made
             // one in the property map. Very sparse elements live in that map
@@ -961,8 +963,25 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
     }
     // What the place holds now: an element keeps its value and its three
     // attributes when a descriptor is written over it, so they are read
-    // before the place is made a hole below.
-    const JsValue element_value = element_there ? object.array_element(index) : JsValue::make_undefined();
+    // before the place is made a hole below. For a mapped arguments place the
+    // live value lives in the parameter binding rather than `array_elements`.
+    JsValue element_value = element_there ? object.array_element(index) : JsValue::make_undefined();
+    if (element_there && cell && cell->exotic) {
+        (void)cell->exotic->host_value(cell, key, element_value);
+    }
+    // Validate sealed/frozen dense elements before converting the slot into a
+    // hole below so a refused define does not erase the element, and allow
+    // legal redefines on sealed (still writable) or frozen (SameValue) places.
+    if (element_there && (cell->sealed || cell->frozen)) {
+        bool allowed = !wants_accessor;
+        if (configurable.present && configurable.value.is_truthy()) allowed = false;
+        if (enumerable.present && !enumerable.value.is_truthy()) allowed = false;
+        if (cell->frozen) {
+            if (writable.present && writable.value.is_truthy()) allowed = false;
+            if (value.present && !js_same_value(value.value, element_value)) allowed = false;
+        }
+        if (!allowed) return refuse("Cannot redefine property: " + key);
+    }
     // An index whose attributes are not the plain ones, and `length` when its
     // writability was asked about: the place stays a hole (or, for `length`,
     // stays the count) and the attributes live in the property map, which is
@@ -1039,7 +1058,6 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
     if (!table) js_throw_type_error("Object.defineProperty called on non-object");
     auto existing = table->find(key);
     const bool exists = existing != table->end() && (!array_index || mapped_hole);
-    if (element_there && (cell->sealed || cell->frozen)) return refuse("Cannot redefine property: " + key);
     if (!exists && !element_there && cell && !cell->extensible) {
         return refuse("Cannot define property " + key + ", object is not extensible");
     }
@@ -1070,7 +1088,9 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
                 if (wants_accessor) allowed = false;
                 if (!can_write) {
                     if (writable.present && writable.value.is_truthy()) allowed = false;
-                    if (value.present && !js_same_value(value.value, existing->second)) allowed = false;
+                    JsValue current_value = existing->second;
+                    if (cell && cell->exotic) (void)cell->exotic->host_value(cell, key, current_value);
+                    if (value.present && !js_same_value(value.value, current_value)) allowed = false;
                 }
             }
             if (!allowed) return refuse("Cannot redefine property: " + key);
@@ -1078,8 +1098,11 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
     }
 
     uint8_t flags = exists ? existing->flags
-                  : element_there ? static_cast<uint8_t>(PropertyMap::Enumerable | PropertyMap::Writable |
-                                                         PropertyMap::Configurable) : 0;
+                  : element_there ? static_cast<uint8_t>(
+                        PropertyMap::Enumerable |
+                        (cell->frozen ? 0 : PropertyMap::Writable) |
+                        ((cell->sealed || cell->frozen) ? 0 : PropertyMap::Configurable))
+                  : 0;
     auto apply = [&](const Field& field, uint8_t bit) {
         if (!field.present) return;
         if (field.value.is_truthy()) flags = static_cast<uint8_t>(flags | bit);
@@ -1107,10 +1130,18 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
     }
 
     apply(writable, PropertyMap::Writable);
-    JsValue new_value = value.present ? value.value
-                      : (exists && !(existing->flags & PropertyMap::Accessor)) ? existing->second
-                      : element_there ? element_value
-                      : JsValue::make_undefined();
+    JsValue new_value = JsValue::make_undefined();
+    if (value.present) {
+        new_value = value.value;
+    } else if (exists && !(existing->flags & PropertyMap::Accessor)) {
+        // For a mapped arguments entry, `existing->second` is a placeholder
+        // (`undefined`); read the parameter binding before writing or unmapping
+        // (§10.4.4.2 step 4.a.ii).
+        new_value = existing->second;
+        if (cell && cell->exotic) (void)cell->exotic->host_value(cell, key, new_value);
+    } else if (element_there) {
+        new_value = element_value;
+    }
     object.define_property(key, new_value, flags);
     return true;
 }
@@ -1976,6 +2007,24 @@ void install_object_builtins(JsIntrinsics& realm) {
             js_throw_type_error("Cannot freeze array buffer views with elements");
         }
         if (JsObject* cell = object.property_cell(object.is_function())) {
+            // §7.3.15 SetIntegrityLevel(O, frozen) applies { writable: false,
+            // configurable: false } to each own data property. For a mapped
+            // arguments object that snapshots the live parameter value and
+            // unmaps the index so later writes to the parameter stay isolated.
+            if (cell->exotic && cell->is_array) {
+                JsValue target = object;
+                for (size_t i = 0; i < cell->array_elements.size(); ++i) {
+                    const std::string key = std::to_string(i);
+                    if (!cell->exotic->owns_place(cell, key)) continue;
+                    JsValue current = cell->array_elements[i];
+                    (void)cell->exotic->host_value(cell, key, current);
+                    uint8_t flags = PropertyMap::Enumerable;
+                    if (auto it = cell->properties.find(key); it != cell->properties.end()) {
+                        flags = static_cast<uint8_t>(it->flags & PropertyMap::Enumerable);
+                    }
+                    target.define_property(key, current, flags);
+                }
+            }
             cell->frozen = true;
             cell->sealed = true;
             cell->extensible = false;

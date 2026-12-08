@@ -78,12 +78,13 @@ TEST(the_bytecode_vm_binds_a_catch_array) {
         }
         assert(refused);
     }
-    // Defaults, object patterns and closures remain refused.
+    // Defaults, computed catch keys and closures remain refused.
     for (const char* source : {
         "var x=1;try{throw [2]}catch([x]){eval(\"x\")}",
         "try{throw []}catch([a=1]){a}",
         "try{throw [[]]}catch([[a=1]]){a}",
-        "try{throw {a:1}}catch({a}){a}",
+        "try{throw {}}catch({a=1}){a}",
+        "try{throw {a:1}}catch({['a']:a}){a}",
         "try{throw [1]}catch([a]){function f(){return a}f()}",
     }) {
         TestPage page;

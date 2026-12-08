@@ -16,11 +16,12 @@ script that inserts and catches to fall back behaves differently here, and a scr
 `cssRules.length` sees a list two shorter after nine inserts. 400 answers, plus the 200 of the list
 length that follows.
 
-**Still open:** The rule-parsing entry point `insertRule` uses, told apart from the sheet parser it shares with
-`<style>`: at EOF an open block is closed rather than refused, and an empty media query list parses.
-Both are the engine being *stricter* than the two references, which no earlier lane had a row for —
-their defects were all the engine accepting what should be refused — so the fix wants the two shapes
-measured before and after, not just the exception name.
+**Done in Phase 905:** `insertRule` accepts EOF-closed blocks and empty
+media query lists, at both stylesheet and media-rule level. It retains one-rule
+validation, and an empty media query applies as *all*. The rule differential
+healed 600 answers (800 to 200) on the starting main, without a new disagreement.
+The misplaced `@import` error remains a separate task, and the engine does not
+implement every CSS at-rule. See [phase 905](docs/phases/905-insert-rule-eof-and-empty-media.md).
 
 ## Files
 

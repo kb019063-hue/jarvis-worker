@@ -157,6 +157,11 @@ public:
         /// somebody else's.
         int weight{0};
 
+        /// `OS/2.usWidthClass`, on the CSS `font-stretch` scale 1..9:
+        /// 1 is ultra-condensed, 5 normal, 9 ultra-expanded. Zero means the
+        /// table was absent, too short, or outside that range.
+        int width_class{0};
+
         /// The file says it is slanted: `OS/2.fsSelection` bit 0 or
         /// `head.macStyle` bit 1. Either will do — fonts disagree about which,
         /// and a face that sets one of them is italic.
@@ -596,9 +601,11 @@ public:
     /// bool here would mean the registry is only ever asked two questions, and
     /// it was: every request collapsed to 400 or 700 before a face was chosen,
     /// so a family with a 300 face could not be asked for it and a page's
-    /// `font-weight: 300` silently got the 400.
+    /// `font-weight: 300` silently got the 400. `width_class` is the requested
+    /// `OS/2.usWidthClass`, 1..9, with 5 (`normal`) as the default.
     const TrueTypeFont* face_for(uint32_t codepoint, int font_weight, int family_id = kDefaultFamily,
-                                 bool italic = false, bool* synthetic_oblique = nullptr) const;
+                                 bool italic = false, bool* synthetic_oblique = nullptr,
+                                 int width_class = 5) const;
 
     // --- families -----------------------------------------------------------
     //
@@ -784,9 +791,11 @@ public:
     /// advances, which for `AV` is 6.4 px wider at 100 px in DejaVu Sans.
     /// Painting takes the same flag, or the box is sized for one width and the
     /// glyphs are drawn at another (finding 84, finding 97).
+    /// `width_class` asks for `OS/2.usWidthClass` 1..9 (5 is normal); matching
+    /// chooses a face and does not scale one geometrically.
     float measure_text(std::string_view utf8_text, float font_size, int font_weight = 400,
                        std::string_view css_family = {}, bool italic = false,
-                       bool kerning = true);
+                       bool kerning = true, int width_class = 5);
 
     /// Scaled em metrics for `font_size` px: the ascent above the baseline and
     /// the descent below it (positive). Uses the bold font when one is loaded
@@ -797,10 +806,11 @@ public:
     /// font's, and DejaVu Serif and DejaVu Sans do not agree on where a
     /// baseline sits. It stays the *element's* family and not the family of
     /// whichever fallback face happened to supply a rare codepoint inside the
-    /// line — CSS asks for one line box per line, from one font.
+    /// line — CSS asks for one line box per line, from one font. `width_class`
+    /// selects that family's width-matched face (1..9; 5 is normal).
     std::pair<float, float> em_ascent_descent(float font_size, int font_weight = 400,
                                               std::string_view css_family = {},
-                                              bool italic = false) const;
+                                              bool italic = false, int width_class = 5) const;
 
     /// Where a face wants a `text-decoration` line drawn, as a signed offset
     /// from the baseline in px at `font_size`: negative above it, positive
@@ -815,14 +825,15 @@ public:
     /// measure: the shapes CSS's own initial `underline-position` uses.
     std::pair<float, float> decoration_lines(float font_size, int font_weight = 400,
                                              std::string_view css_family = {},
-                                             bool italic = false);
+                                             bool italic = false, int width_class = 5);
 
     /// Horizontal advance of one codepoint at `font_size` px (exact size, not
     /// rounded to a whole pixel size). Sums to `measure_text` for a string of
     /// one codepoint; for longer ones `measure_text` adds the kerning between
     /// neighbours, which this cannot know about.
     float glyph_advance_px(uint32_t codepoint, float font_size, int font_weight = 400,
-                           std::string_view css_family = {}, bool italic = false) const;
+                           std::string_view css_family = {}, bool italic = false,
+                           int width_class = 5) const;
 
     /// The `kern` adjustment between two codepoints, in px at `font_size`.
     /// Negative when the pair is drawn closer — `AV` and `To` are the ones
@@ -833,13 +844,14 @@ public:
     /// glyph from a fallback and a glyph from the family are not a pair the
     /// font ever had an opinion about.
     float kerning_px(uint32_t left, uint32_t right, float font_size, int font_weight = 400,
-                     std::string_view css_family = {}, bool italic = false) const;
+                     std::string_view css_family = {}, bool italic = false,
+                     int width_class = 5) const;
 
     /// True when the face that would draw this text has a `kern` table this can
     /// read, so that a caller laying out thousands of pairs knows whether there
     /// is anything to ask about.
     bool font_kerning(std::string_view css_family = {}, int font_weight = 400,
-                      bool italic = false) const;
+                      bool italic = false, int width_class = 5) const;
 
     /// Turns text into the glyphs the font wants drawn: itemizes face runs and
     /// OpenType scripts (`latn`, `arab`, `hebr`, `thai`, `lao`, `nko `, ...),
@@ -847,18 +859,19 @@ public:
     /// incl. `CursiveAttachment` `Type 3`, `ContextPos`, `MarkToBase`,
     /// `MarkToLig`, `MarkToMark`), or legacy `kern` fallback. When `visual_rtl`
     /// is true (the default for painting/measurement), RTL script runs are
-    /// visually ordered left-to-right per cluster.
+    /// visually ordered left-to-right per cluster. `width_class` selects the
+    /// face's width class (1..9; 5 is normal) before shaping.
     std::vector<ShapedGlyph> shape_text(std::string_view utf8_text, float font_size, int font_weight,
                                         int family_id, bool italic, bool kerning = true,
                                         bool visual_rtl = true,
-                                        bool pre_reversed = false) const;
+                                        bool pre_reversed = false, int width_class = 5) const;
 
     /// `shape_text` for a caller that has a `font-family` list rather than an
     /// id -- the canvas does, because it parses its own `ctx.font`.
     std::vector<ShapedGlyph> shape_text(std::string_view utf8_text, float font_size, int font_weight,
                                         std::string_view css_family, bool italic,
                                         bool kerning = true, bool visual_rtl = true,
-                                        bool pre_reversed = false) const;
+                                        bool pre_reversed = false, int width_class = 5) const;
 
     /// The `kern` adjustment between two shaped glyphs, in px. Zero across a
     /// face boundary: a pair split between two fonts is not a pair.
@@ -876,6 +889,7 @@ public:
     /// The pen advances by the advance of the face the glyph came from, not by
     /// the primary face's: those are the numbers layout measured with, and a
     /// run of monospace text drawn at proportional advances overlaps itself.
+    /// `width_class` is the requested `OS/2.usWidthClass` (1..9; 5 is normal).
     void draw_text(
         float top_x,
         float top_y,
@@ -887,12 +901,13 @@ public:
         bool italic = false,
         bool kerning = true,
         bool visual_rtl = true,
-        bool pre_reversed = false
+        bool pre_reversed = false,
+        int width_class = 5
     );
 
-    /// The rasterized glyph, cached by (family, size, bold, italic, codepoint).
-    /// Takes a resolved `family_id` and not a list, because it is the one call
-    /// here that runs per glyph of every line of every page.
+    /// The rasterized glyph, cached by (family, size, weight, width class,
+    /// slant, codepoint). Takes a resolved `family_id` and not a list because
+    /// it runs once for each glyph in every line.
     ///
     /// `italic` reaches the cache key because a synthesised oblique is a
     /// *different bitmap* of the same glyph: keyed without it, whichever of the
@@ -902,7 +917,8 @@ public:
     /// differently at each, so a key that said only "bold" would answer one
     /// with the other.
     const GlyphBitmap& get_glyph(uint32_t codepoint, int pixel_size, int font_weight,
-                                 int family_id = kDefaultFamily, bool italic = false);
+                                 int family_id = kDefaultFamily, bool italic = false,
+                                 int width_class = 5);
 
 private:
     FontRenderer();
@@ -920,7 +936,7 @@ private:
     struct GlyphCacheKey {
         const TrueTypeFont* face;
         uint32_t glyph;
-        int family, pixels, weight;
+        int family, pixels, weight, width_class;
         bool shear, shaped;
         bool operator==(const GlyphCacheKey&) const = default;
     };
@@ -929,7 +945,7 @@ private:
             std::size_t h = std::hash<const TrueTypeFont*>{}(key.face);
             const auto mix = [&h](std::size_t v) { h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2); };
             mix(key.glyph); mix(static_cast<uint32_t>(key.family));
-            mix(key.pixels); mix(key.weight); mix(key.shear); mix(key.shaped);
+            mix(key.pixels); mix(key.weight); mix(key.width_class); mix(key.shear); mix(key.shaped);
             return h;
         }
     };
@@ -954,6 +970,9 @@ private:
         /// the weight asked for falls inside it.
         int weight_min{400};
         int weight_max{400};
+        /// Static faces read this from `OS/2.usWidthClass`; webfonts use the
+        /// CSS descriptor default (normal) until that descriptor is modeled.
+        int width_class{5};
         bool italic{false};
         /// True for a face a page brought with it. A webfont outranks a family
         /// of the same name that was already on the host: the page's font is
@@ -987,15 +1006,16 @@ private:
 
     static FaceEntry describe(const std::string& path);   ///< empty when the file says no name
 
-    /// Which of a family's faces best answers `weight`, `bold` and `italic`.
+    /// Which of a family's faces best answers width (`OS/2.usWidthClass`),
+    /// `weight`, `bold` and `italic`. Width follows CSS's directional search:
+    /// at or below normal, narrower classes are tried before wider ones; above
+    /// normal, wider classes are tried before narrower ones.
     ///
-    /// A slanted face is only eligible when the slant was asked for, and an
-    /// upright one is passed over for it when the family has both — but a
-    /// family that has *only* upright faces still answers, because a browser
-    /// does not drop to another family when the italic is missing: it slants
-    /// what it has. That is the second half of this function's job, and the
-    /// reason it returns an index rather than a face.
-    std::size_t pick_face(const Family&, int weight, bool bold, bool italic) const;
+    /// A family with no face at the requested slant still answers: upright
+    /// faces can be synthetically slanted, and a family with only slanted faces
+    /// is a better match than dropping to another family.
+    std::size_t pick_face(const Family&, int weight, bool bold, bool italic,
+                          int width_class) const;
 
     /// The loaded face of `family_id` at `weight`, parsing it if this is the
     /// first time it has been asked for. Null when the family has no face that
@@ -1008,7 +1028,7 @@ private:
     // canonical_match reports that only the range-eligible canonical single
     // character matched; its glyph must be used instead of literal input.
     const TrueTypeFont* family_face(int family_id, int weight, bool bold, bool italic = false,
-                                    bool* synthetic_oblique = nullptr,
+                                    int width_class = 5, bool* synthetic_oblique = nullptr,
                                     uint32_t codepoint = 0x20, bool require_glyph = false,
                                     uint32_t variation_selector = 0, std::span<const uint32_t> combining_marks = {},
                                     uint32_t canonical_composite = 0,
@@ -1026,13 +1046,13 @@ private:
     /// resolves once for the whole string and not once per codepoint. Takes the
     /// weight and not a bool for the reason `face_for` does.
     float advance_in_family(uint32_t codepoint, float font_size, int font_weight,
-                            int family_id, bool italic = false) const;
+                            int family_id, bool italic, int width_class) const;
 
     /// `kerning_px` for a family already resolved, next to `advance_in_family`
     /// and for the same reason: `measure_text` resolves once for a whole string
     /// and must not do it again for every pair in it.
     float kerning_in_family(uint32_t left, uint32_t right, float font_size, int font_weight,
-                            int family_id, bool italic) const;
+                            int family_id, bool italic, int width_class) const;
 
     std::vector<FaceEntry> m_face_entries;
     std::vector<Family> m_families;

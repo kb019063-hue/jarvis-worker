@@ -103,11 +103,24 @@ private:
     float m_scroll_y{0.0f};
     std::vector<TerminalCell> m_grid;
     std::vector<TransformMatrix2D> m_transform_stack;
-    std::vector<Rect> m_clip_stack;
+    /// One clip, as `PushClipCommand` named it (Phase 903). The bitmap
+    /// renderer has shaped a clip by its `border_radius` since finding 156;
+    /// this renderer read the rectangle alone, so an `overflow: hidden` box
+    /// with rounded corners admitted the corner cells the pixels clip away.
+    /// A zero radius is the plain rectangle every earlier phase clipped to.
+    struct ClipRegion {
+        Rect rect;
+        float radius{0.0f};
+    };
+    std::vector<ClipRegion> m_clip_stack;
     std::vector<bool> m_opacity_skip_stack;
     int m_skip_depth{0};
 
-    /// True when the terminal cell's top-left device point survives clipping.
+    /// True when the terminal cell's centre survives clipping: inside the
+    /// rectangle of every enclosing clip and, where one carries a radius,
+    /// inside the curve -- the same signed-distance answer the bitmap
+    /// renderer's `clip_coverage` gives, asked at a point rather than a
+    /// fraction of coverage (a terminal cell is whole or absent).
     bool inside_clip(int col, int row) const;
 };
 

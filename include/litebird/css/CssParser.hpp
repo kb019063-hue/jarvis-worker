@@ -11,6 +11,13 @@ namespace litebird {
 /// var() are accepted for resolution by the cascade.
 bool css_keyword_value_is_valid(std::string_view property, std::string_view value);
 
+/// Whether this engine keeps a declaration of this property in a style: the
+/// names `element.style`, a `style` attribute and `setProperty` accept. CSS
+/// Conditional Rules 3 §6 defines a supported declaration by what the
+/// processor accepts in a style rule, so `CSS.supports` and `@supports` ask
+/// this table as well as the cascade's own.
+bool css_property_is_known(std::string_view property);
+
 /// The prelude of an `@container` at-rule, read whole (CSS Containment 3
 /// §4.4): an optional `<container-name>` and a `<container-condition>` of
 /// `not`, `and` and `or` over size features, or a list of such conditions of

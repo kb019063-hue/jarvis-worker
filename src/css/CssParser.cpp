@@ -390,11 +390,88 @@ std::string CssParser::read_prelude_before_brace_or_semicolon() {
     return out;
 }
 
+bool css_property_is_known(std::string_view property) {
+    // The names the declaration API keeps in a style (`element.style`, a
+    // `style` attribute, `setProperty`), which is the set CSS Conditional
+    // Rules 3 §6 asks about: a declaration is supported when the processor
+    // accepts it in a style rule. `dom::is_css_property` asks this, and so
+    // does `CssParser::supports_declaration` -- one table, two readers.
+    static const std::unordered_set<std::string> s_names = {
+        "accent-color", "content-visibility",
+        "align-content", "align-items", "align-self", "all", "animation", "animation-delay", "animation-direction",
+        "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
+        "animation-play-state", "animation-timing-function", "appearance", "aspect-ratio", "backdrop-filter",
+        "backface-visibility", "background", "background-attachment", "background-blend-mode", "background-clip",
+        "background-color", "background-image", "background-origin", "background-position", "background-position-x",
+        "background-position-y", "background-repeat", "background-repeat-x", "background-repeat-y",
+        "background-size", "block-size", "border", "border-bottom", "border-bottom-color",
+        "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style", "border-bottom-width",
+        "border-collapse", "border-color", "border-image", "border-image-outset", "border-image-repeat",
+        "border-image-slice", "border-image-source", "border-image-width", "border-left", "border-left-color",
+        "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color",
+        "border-right-style", "border-right-width", "border-spacing", "border-style", "border-top",
+        "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style",
+        "border-top-width", "border-width",
+        "bottom", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side",
+        "caret-color", "clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill",
+        "column-gap", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
+        "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
+        "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
+        "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
+        "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
+        "font-variant-caps", "font-variant-numeric", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
+        "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
+        "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
+        "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
+        "image-rendering", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
+        "inset-inline", "inset-inline-end", "inset-inline-start", "isolation", "justify-content", "justify-items",
+        "justify-self",
+        "left", "letter-spacing", "line-break", "line-height", "list-style", "list-style-image",
+        "list-style-position", "list-style-type", "margin", "margin-block", "margin-block-end",
+        "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end", "margin-inline-start",
+        "margin-left", "margin-right", "margin-top", "mask", "mask-image", "max-block-size", "max-height",
+        "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
+        "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "orphans", "outline",
+        "outline-color", "outline-offset", "outline-style", "outline-width", "overflow", "overflow-anchor",
+        "overflow-wrap", "overflow-x", "overflow-y", "overscroll-behavior", "padding", "padding-block",
+        "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline", "padding-inline-end",
+        "padding-inline-start", "padding-left", "padding-right", "padding-top", "page-break-after",
+        "page-break-before", "page-break-inside", "perspective", "perspective-origin", "place-content",
+        "place-items", "place-self", "pointer-events", "position", "quotes", "resize", "right", "rotate", "row-gap",
+        "scale", "scroll-behavior", "scroll-margin", "scroll-margin-bottom", "scroll-margin-left",
+        "scroll-margin-right", "scroll-margin-top", "scroll-padding", "scroll-padding-bottom",
+        "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align", "scroll-snap-type",
+        "scrollbar-width", "shape-outside", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap",
+        "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
+        "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
+        "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
+        "text-shadow", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
+        "transform-box", "transform-origin", "transform-style", "transition", "transition-delay",
+        "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
+        "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
+        "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
+        "-webkit-appearance", "-webkit-box-shadow", "-webkit-line-clamp", "-webkit-box-orient",
+        "-webkit-overflow-scrolling", "-webkit-tap-highlight-color", "-webkit-text-fill-color",
+        "-webkit-text-size-adjust", "-webkit-transform", "-webkit-transition", "-webkit-user-select",
+        "-moz-appearance", "-moz-user-select",
+    };
+    return s_names.count(std::string(property)) != 0;
+}
+
 bool CssParser::supports_declaration(std::string_view decl) const {
     auto colon = decl.find(':');
     if (colon == std::string_view::npos) return false;
     std::string prop = ascii_lower(css_trim_view(decl.substr(0, colon)));
     std::string val = ascii_lower(css_trim_view(decl.substr(colon + 1)));
+    // `!important` is part of a declaration and not of its value: `@supports
+    // (display: grid !important)` asks about `display: grid`. One strip, before
+    // the grammar sees it, so that the property's own parser answers -- and so
+    // that `display` has one grammar here, the one `css_keyword_value_is_valid`
+    // already holds, not a second in this function.
+    if (const auto bang = val.find('!'); bang != std::string::npos) {
+        val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
+        if (val.empty()) return false;
+    }
     if (prop.empty() || val.empty()) return false;
     if (prop.starts_with("--")) return true;
 
@@ -440,20 +517,12 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "contain", "container", "container-type", "counter-increment", "counter-reset", "counter-set",
         "cursor", "content", "pointer-events", "user-select", "vertical-align", "all"
     };
-    if (!supported_props.count(prop)) return false;
+    // The cascade's list, and the style object's: `CSS.supports(p, v)` must not
+    // say false of a declaration `style.setProperty(p, v)` keeps, nor of one
+    // this engine's layout applies.
+    if (!supported_props.count(prop) && !css_property_is_known(prop)) return false;
     if (!css_keyword_value_is_valid(prop, val)) return false;
 
-    if (prop == "display") {
-        // Strip !important if present
-        auto bang = val.find('!');
-        if (bang != std::string::npos) val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
-        static const std::unordered_set<std::string> disp = {
-            "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid",
-            "table", "table-row", "table-cell", "table-row-group", "table-header-group",
-            "table-footer-group", "none", "list-item", "contents", "inherit", "initial", "unset"
-        };
-        return disp.count(val) > 0;
-    }
     return true;
 }
 

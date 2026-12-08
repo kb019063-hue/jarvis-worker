@@ -17,6 +17,7 @@
 // rgb(), a length is in px. It knows nothing of layout, so `width: auto` and
 // `50%` stay what they are.
 
+#include "litebird/css/CssParser.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/TreeWalk.hpp"
@@ -38,73 +39,6 @@ namespace litebird {
 namespace dom {
 
 namespace {
-
-// ---------------------------------------------------------------------------
-// Property names
-// ---------------------------------------------------------------------------
-
-const std::unordered_set<std::string>& known_properties() {
-    static const std::unordered_set<std::string> s_names = {
-        "accent-color", "content-visibility",
-        "align-content", "align-items", "align-self", "all", "animation", "animation-delay", "animation-direction",
-        "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
-        "animation-play-state", "animation-timing-function", "appearance", "aspect-ratio", "backdrop-filter",
-        "backface-visibility", "background", "background-attachment", "background-blend-mode", "background-clip",
-        "background-color", "background-image", "background-origin", "background-position", "background-position-x",
-        "background-position-y", "background-repeat", "background-repeat-x", "background-repeat-y",
-        "background-size", "block-size", "border", "border-bottom", "border-bottom-color",
-        "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-style", "border-bottom-width",
-        "border-collapse", "border-color", "border-image", "border-image-outset", "border-image-repeat",
-        "border-image-slice", "border-image-source", "border-image-width", "border-left", "border-left-color",
-        "border-left-style", "border-left-width", "border-radius", "border-right", "border-right-color",
-        "border-right-style", "border-right-width", "border-spacing", "border-style", "border-top",
-        "border-top-color", "border-top-left-radius", "border-top-right-radius", "border-top-style",
-        "border-top-width", "border-width",
-        "bottom", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side",
-        "caret-color", "clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill",
-        "column-gap", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
-        "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
-        "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
-        "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
-        "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
-        "font-variant-caps", "font-variant-numeric", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
-        "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
-        "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
-        "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
-        "image-rendering", "inline-size", "inset", "inset-block", "inset-block-end", "inset-block-start",
-        "inset-inline", "inset-inline-end", "inset-inline-start", "isolation", "justify-content", "justify-items",
-        "justify-self",
-        "left", "letter-spacing", "line-break", "line-height", "list-style", "list-style-image",
-        "list-style-position", "list-style-type", "margin", "margin-block", "margin-block-end",
-        "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end", "margin-inline-start",
-        "margin-left", "margin-right", "margin-top", "mask", "mask-image", "max-block-size", "max-height",
-        "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
-        "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "orphans", "outline",
-        "outline-color", "outline-offset", "outline-style", "outline-width", "overflow", "overflow-anchor",
-        "overflow-wrap", "overflow-x", "overflow-y", "overscroll-behavior", "padding", "padding-block",
-        "padding-block-end", "padding-block-start", "padding-bottom", "padding-inline", "padding-inline-end",
-        "padding-inline-start", "padding-left", "padding-right", "padding-top", "page-break-after",
-        "page-break-before", "page-break-inside", "perspective", "perspective-origin", "place-content",
-        "place-items", "place-self", "pointer-events", "position", "quotes", "resize", "right", "rotate", "row-gap",
-        "scale", "scroll-behavior", "scroll-margin", "scroll-margin-bottom", "scroll-margin-left",
-        "scroll-margin-right", "scroll-margin-top", "scroll-padding", "scroll-padding-bottom",
-        "scroll-padding-left", "scroll-padding-right", "scroll-padding-top", "scroll-snap-align", "scroll-snap-type",
-        "scrollbar-width", "shape-outside", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap",
-        "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
-        "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
-        "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
-        "text-shadow", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
-        "transform-box", "transform-origin", "transform-style", "transition", "transition-delay",
-        "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
-        "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
-        "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
-        "-webkit-appearance", "-webkit-box-shadow", "-webkit-line-clamp", "-webkit-box-orient",
-        "-webkit-overflow-scrolling", "-webkit-tap-highlight-color", "-webkit-text-fill-color",
-        "-webkit-text-size-adjust", "-webkit-transform", "-webkit-transition", "-webkit-user-select",
-        "-moz-appearance", "-moz-user-select",
-    };
-    return s_names;
-}
 
 std::string canonical_css_property(const std::string& lower) {
     static const std::unordered_map<std::string, std::string> s_aliases = {
@@ -166,7 +100,7 @@ std::string canonicalize_property_name(const std::string& name) {
 }
 
 bool is_css_property(const std::string& name) {
-    return is_custom_property(name) || known_properties().count(name) != 0;
+    return is_custom_property(name) || css_property_is_known(name);
 }
 
 // The CSS name a script property stands for: "fontSize" and "font-size" are
@@ -193,7 +127,7 @@ std::string css_name_for(const std::string& property) {
         if (property.find('-') != std::string::npos) return std::string();
     }
     dashed = canonicalize_property_name(dashed);
-    return known_properties().count(dashed) ? dashed : std::string();
+    return css_property_is_known(dashed) ? dashed : std::string();
 }
 
 // ---------------------------------------------------------------------------

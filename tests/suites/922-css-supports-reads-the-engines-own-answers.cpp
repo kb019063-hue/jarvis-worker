@@ -151,7 +151,49 @@ TEST(css_supports_reads_the_engines_own_answers) {
                                                       pairs[i].value + ")"));
     }
 
-    // 5. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
+    // 5. The style object's side: a declaration `style.setProperty(p, v)` keeps
+    //    is one the engine has, and the answer may not be false of it (CSS
+    //    Conditional Rules 3 §6: supported is what the processor accepts in a
+    //    style rule). The list is the one the review measured -- the names the
+    //    style object keeps that the cascade's own list never had.
+    const std::string disagreements = js.eval(R"JS(
+(function () {
+  var pairs = [
+    ['writing-mode', 'vertical-rl'], ['writing-mode', 'vertical-lr'], ['writing-mode', 'sideways-rl'],
+    ['writing-mode', 'horizontal-tb'], ['aspect-ratio', '16 / 9'], ['aspect-ratio', 'auto'],
+    ['display', 'flow-root'], ['display', 'ruby'], ['display', 'block flex'],
+    ['object-fit', 'cover'], ['object-position', 'center'], ['text-overflow', 'ellipsis'],
+    ['word-break', 'break-all'], ['overflow-wrap', 'anywhere'], ['inline-size', '1px'],
+    ['margin-inline', '1px'], ['inset-inline-start', '1px'], ['block-size', '1px'],
+    ['clip-path', 'circle(5px)'], ['column-count', '2'], ['columns', '2'], ['text-shadow', '1px 1px red'],
+    ['translate', '1px'], ['rotate', '45deg'], ['scale', '2'], ['zoom', '2'],
+    ['mix-blend-mode', 'multiply'], ['fill', 'red'], ['stroke', 'red'],
+    ['hyphens', 'auto'], ['accent-color', 'red'], ['mask', 'none'], ['content-visibility', 'auto'],
+    ['touch-action', 'auto'], ['overscroll-behavior', 'auto'], ['scroll-snap-type', 'x'],
+    ['font-size-adjust', 'none'], ['font-stretch', 'normal'], ['font-feature-settings', 'normal'],
+    ['-webkit-line-clamp', '2'], ['-webkit-user-select', 'none'], ['-webkit-text-fill-color', 'red'],
+    ['-webkit-transition', 'none'], ['-webkit-box-orient', 'vertical'], ['-webkit-text-size-adjust', '100%'],
+    ['-webkit-tap-highlight-color', 'red'], ['-moz-appearance', 'none'],
+    ['will-change', 'opacity'], ['isolation', 'isolate'], ['resize', 'both'], ['tab-size', '4'],
+    ['background-clip', 'text'], ['-webkit-background-clip', 'text'], ['text-indent', '1em'],
+    ['grid-auto-columns', '1px'], ['caption-side', 'bottom'], ['table-layout', 'fixed'],
+    ['display', 'nonsense'], ['bogus-prop', '1'], ['color', '']
+  ];
+  var d = document.createElement('div');
+  document.body.appendChild(d);
+  var bad = [];
+  pairs.forEach(function (p) {
+    d.style.cssText = '';
+    d.style.setProperty(p[0], p[1]);
+    var kept = d.style.length > 0;
+    if (CSS.supports(p[0], p[1]) !== kept) bad.push(p[0] + ': ' + p[1] + ' supports=' + CSS.supports(p[0], p[1]) + ' kept=' + kept);
+  });
+  return bad.join('; ');
+})()
+)JS").to_string();
+    assert(disagreements.empty());
+
+    // 6. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
     assert(js.eval("(function () { try { CSS.supports(); return 'no throw'; } catch (e) { return e.name; } })()")
                .to_string() == "TypeError");
 }

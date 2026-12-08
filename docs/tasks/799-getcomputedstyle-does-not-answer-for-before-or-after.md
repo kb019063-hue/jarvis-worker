@@ -14,11 +14,16 @@ and `:not()` arguments, which the two references read through this call.
 [finding](../findings/930-a-generated-box-had-a-cascade-no-script-could-read.md)): the two names, with their legacy
 single-colon spellings, answer the computed style of the generated pseudo-element, with the element as its
 originating element (CSSOM 1 §7, CSS Pseudo-Elements 4 §4.1). On the page above the engine answers `rgb(1, 1, 1)` and `"x"`, as the two
-references do. The suite of Phase 930 reads 237 answers from pages of its own, and the layout's
-`resolve_pseudo_element` picks the same rule as the script for each of 24 cascades.
+references do. The suite of Phase 930 reads 402 answers from pages of its own, and the layout's
+`resolve_pseudo_element` picks the same rule as the script for each of 24 cascades. 165 of the 402 are
+of a box that is laid out — its `width` and `height`, which are the used size and not the computed
+value, and the `display` it is blockified to when it is a flex or grid item — which the landing session
+asked for on 8 December 2026: `main` had answered them with the element's own size, for no good reason.
 
 **Still open:** nothing of it. What the other pseudo-elements answer is another row:
-`docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md`.
+`docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md`; and where a
+generated box's used size is the layout's to decide:
+`docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md`.
 
 ## Files
 

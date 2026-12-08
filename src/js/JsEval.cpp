@@ -692,10 +692,74 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
         }
     }
 
+    std::vector<std::string> annex_b_skipped;
+    if (!program.is_strict && !strict_eval && !program.annex_b_var_names.empty()) {
+        auto is_declared = [&](const std::string& name) {
+            if (std::find(program.var_names.begin(), program.var_names.end(), name) != program.var_names.end()) {
+                return true;
+            }
+            for (const auto* decl : program.functions) {
+                if (decl && decl->fn && decl->fn->name == name) return true;
+            }
+            return false;
+        };
+        for (const auto& name : program.annex_b_var_names) {
+            bool skip = false;
+            if (eval_mode) {
+                for (JsEnvironment* s = target.get(); s && s != var_target.get(); s = s->parent_raw()) {
+                    if (s->is_simple_catch && s->simple_catch_name == name) continue;
+                    if (s->has_own(name)) {
+                        skip = true;
+                        break;
+                    }
+                }
+            }
+            if (!skip && global_var_target) {
+                if (auto* b = m_global_env->find_own(name); b && b->is_lexical) {
+                    skip = true;
+                }
+            }
+            if (skip) {
+                annex_b_skipped.push_back(name);
+                continue;
+            }
+            if (is_declared(name)) continue;
+            if (global_var_target) {
+                if (m_global_env->has_own(name)) continue;
+                if (global_cell) {
+                    auto existing = global_cell->properties.find(name);
+                    if (existing == global_cell->properties.end()) {
+                        if (!global_cell->extensible) {
+                            annex_b_skipped.push_back(name);
+                            continue;
+                        }
+                        const uint8_t flags =
+                            eval_mode ? static_cast<uint8_t>(PropertyMap::Default)
+                                      : static_cast<uint8_t>(PropertyMap::Writable | PropertyMap::Enumerable);
+                        m_global_object.define_property(name, JsValue::make_undefined(), flags);
+                    } else if (existing->flags & PropertyMap::FromGlobalInterface) {
+                        const uint8_t flags =
+                            eval_mode ? static_cast<uint8_t>(PropertyMap::Default)
+                                      : static_cast<uint8_t>(PropertyMap::Writable | PropertyMap::Enumerable);
+                        m_global_object.define_property(name, JsValue::make_undefined(), flags);
+                    }
+                } else {
+                    var_target->define(name, JsValue::make_undefined());
+                }
+            } else if (!var_target->has_own(name)) {
+                var_target->define(name, JsValue::make_undefined());
+                if (eval_mode) {
+                    if (auto* b = var_target->find_own(name)) b->is_deletable = true;
+                }
+            }
+        }
+    }
+
     declare_lexicals(program.lexical_decls, body);
 
     Frame frame;
     frame.track_completion = true;
+    if (!annex_b_skipped.empty()) frame.annex_b_skipped = &annex_b_skipped;
     Flow flow = exec_list(program.statements, body, frame);
     if (flow == Flow::Return) return std::move(frame.return_value);
     // UpdateEmpty(completion, undefined) on the finished script: a program
@@ -751,6 +815,37 @@ JsValue JsInterpreter::eval_source(const std::string& source) {
 void JsInterpreter::hoist_functions(const std::vector<const FunctionDeclStmt*>& functions, const EnvPtr& env) {
     for (const auto* decl : functions) {
         env->define(decl->fn->name, make_function(decl->fn, env));
+    }
+}
+
+void JsInterpreter::exec_annex_b_function_decl(const FunctionDeclStmt* decl, const EnvPtr& env,
+                                               const Frame& frame) {
+    const std::string& name = decl->fn->name;
+    if (frame.annex_b_skipped &&
+        std::find(frame.annex_b_skipped->begin(), frame.annex_b_skipped->end(), name) !=
+            frame.annex_b_skipped->end()) {
+        return;
+    }
+    auto* local = env->find_own(name);
+    if (!local) return;
+    JsValue fobj = local->value;
+    EnvPtr genv = env->var_scope();
+    if (genv == m_global_env) {
+        if (auto* b = m_global_env->find_own(name)) {
+            if (!b->is_readonly && !b->is_lexical) b->value = fobj;
+        } else if (m_global_object.object_val) {
+            JsValue target = m_global_object;
+            target.set_property(name, fobj);
+        } else {
+            m_global_env->define(name, fobj);
+        }
+        return;
+    }
+    if (auto* b = genv->find_own(name)) {
+        if (!b->is_const && !b->is_readonly) b->value = fobj;
+    } else {
+        genv->define(name, fobj);
+        if (auto* b = genv->find_own(name)) b->is_deletable = true;
     }
 }
 
@@ -3843,7 +3938,11 @@ JsInterpreter::Flow JsInterpreter::exec(const Stmt* stmt, const EnvPtr& env, Fra
                 return exec_labeled_entry(stmt, env, frame);
             case NodeKind::ClassDecl:
                 return exec_class_decl(static_cast<const ClassDeclStmt*>(stmt), env);
-            case NodeKind::FunctionDecl:    // hoisted when the enclosing block was entered
+            case NodeKind::FunctionDecl: {
+                auto* decl = static_cast<const FunctionDeclStmt*>(stmt);
+                if (decl->annex_b_hoist) exec_annex_b_function_decl(decl, env, frame);
+                return Flow::Normal;
+            }
             case NodeKind::Empty:
             default:
                 return Flow::Normal;

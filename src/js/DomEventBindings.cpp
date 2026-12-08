@@ -149,6 +149,36 @@ EventState& this_event() {
     return this_state<EventState>("Event");
 }
 
+// The closed shadow root whose tree `node` is in — itself, when `node` is
+// one — else nullptr: a node under an open root, or anywhere in the light,
+// has none.
+const ShadowRoot* closed_shadow_of(Node* node) {
+    std::shared_ptr<Node> at = node ? node->shared_from_this() : nullptr;
+    while (at) {
+        if (auto* shadow = dynamic_cast<ShadowRoot*>(at.get())) {
+            return shadow->mode() == ShadowRootMode::Closed ? shadow : nullptr;
+        }
+        at = at->parent();
+    }
+    return nullptr;
+}
+
+// Whether `entry` is a node the event's current target can see: the DOM's
+// own rule for what `composedPath()` keeps.
+// Everything that is not a node (the window) and everything in the light is
+// visible; a node of a closed shadow tree is visible only from inside that
+// same tree, so a listener on the host is handed the path from the host
+// outwards and never the tree's own nodes (finding 946).
+bool visible_to_current(const JsValue& current, const JsValue& entry) {
+    Node* entry_node = node_ptr(entry);
+    if (!entry_node) return true;
+    const ShadowRoot* tree = closed_shadow_of(entry_node);
+    if (!tree) return true;
+    Node* current_node = node_ptr(current);
+    if (!current_node) return false;
+    return closed_shadow_of(current_node) == tree;
+}
+
 JsValue default_of(const FieldDef& def) {
     switch (def.kind) {
         case FieldKind::Bool: return boolean(false);
@@ -202,7 +232,20 @@ JsValue new_event(Realm& realm, const std::string& iface, const JsValue* derived
     auto state = std::make_shared<EventState>();
     state->time_stamp = time_now(realm);
     fill_defaults(*state, iface);
-    return realm.make(iface.c_str(), state, derived);
+    JsValue event = realm.make(iface.c_str(), state, derived);
+    // `isTrusted` is [LegacyUnforgeable]: an own accessor of the event object
+    // itself — enumerable, not configurable, with no setter — where Chromium
+    // 158 answers `Object.getOwnPropertyNames(new Event('x'))` with
+    // `isTrusted` and this engine had no own property at all (finding 946).
+    // It reads the same `trusted` flag the prototype getter read, so a
+    // dispatch that trusts the event still shows through it.
+    event.define_accessor(
+        "isTrusted",
+        js_make_native("isTrusted", 0, [](const std::vector<JsValue>&) {
+            return boolean(this_event().trusted);
+        }),
+        JsValue(), PropertyMap::Enumerable);
+    return event;
 }
 
 JsValue construct_event(Realm& realm, const InterfaceDef& def, Args args, const JsValue* derived) {
@@ -279,7 +322,15 @@ void setup_event(Iface& I) {
     });
     I.method("composedPath", 0, [](Realm&, Args) {
         EventState& state = this_event();
-        return JsValue::make_array(state.path);
+        // The path with the nodes the current target cannot see
+        // taken out — a closed shadow tree's root and its contents from
+        // outside the tree (finding 946).
+        std::vector<JsValue> visible;
+        visible.reserve(state.path.size());
+        for (const JsValue& entry : state.path) {
+            if (visible_to_current(state.current_target, entry)) visible.push_back(entry);
+        }
+        return JsValue::make_array(visible);
     });
     I.method("initEvent", 1, [](Realm&, Args args) {
         require_args(args, 1, "Event.initEvent");
@@ -623,19 +674,21 @@ void ensure_handler_listener(ListenerStore& store, const std::string& type, bool
     else store.items.push_back(listener);
 }
 
-// Compiles the source of an `on…` attribute. The global Function constructor
-// does the work, so the handler is an ordinary function of one parameter.
-JsValue compile_handler(Realm& realm, const std::string& source) {
+// Compiles the source of an `on…` attribute. The function is named after
+// the attribute — `function onclick(event) { … }`, as a browser writes it —
+// so it is compiled from that source rather than through the global Function
+// constructor, which names its functions `anonymous` (finding 946). Eval is
+// asked indirectly (a host call is not a direct eval), so the handler is
+// compiled in the global scope, where the Function constructor put it.
+JsValue compile_handler(Realm& realm, const std::string& type, const std::string& source) {
     if (!realm.window.is_object()) return null();
-    JsValue function_ctor = realm.window.get_property("Function");
-    if (!function_ctor.is_function()) return null();
+    JsValue eval_function = realm.window.get_property("eval");
+    if (!eval_function.is_function()) return null();
+    const std::string program = "(function on" + type + "(event) {\n" + source + "\n})";
     JsValue compiled = null();
     JsValue thrown;
     const bool ok = js_capture_throw([&] {
-        std::vector<JsValue> args;
-        args.push_back(str("event"));
-        args.push_back(str(source));
-        compiled = js_construct(function_ctor, args);
+        compiled = js_call(eval_function, JsValue(), {str(program)});
     }, thrown);
     if (!ok) {
         js_report_uncaught(thrown);
@@ -661,7 +714,7 @@ JsValue get_event_handler(Realm& realm, const JsValue& target, const std::string
     }
     if (!text) return null();
     if (!store) store = listeners_of(realm, target, true);
-    JsValue compiled = compile_handler(realm, *text);
+    JsValue compiled = compile_handler(realm, type, *text);
     store->handlers[type] = compiled;
     store->compiled_from[type] = *text;
     ensure_handler_listener(*store, type, true);

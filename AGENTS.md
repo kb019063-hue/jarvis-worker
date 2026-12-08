@@ -701,6 +701,8 @@ was when the last watch ended.
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
+| **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
+| | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
@@ -709,7 +711,15 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
+| ~~**A vendor-prefixed property is stored, and its value never checked**~~ **Done in Phase 962** ([phase](docs/phases/962-a-vendor-prefixed-property-is-routed-and-checked.md), [finding](docs/findings/962-what-a-vendor-prefix-names.md)) ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
+| | | | |
+| **A shadow's value keeps its written text where both references write a canonical shadow** ([task](docs/tasks/962-a-shadows-value-keeps-its-written-text.md)) | | | |
+| | | | |
+| **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
+| | | | |
+| **The computed value of a `-webkit-` property of its own is not mapped** ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
+| | | | |
+| **A transition, animation or transform value is stored where both references refuse it** ([task](docs/tasks/962-a-transition-animation-or-transform-value-is-stored.md)) | | | |
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
@@ -803,6 +813,8 @@ was when the last watch ended.
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
 | | | | |
+| **A declaration in a single-statement body is refused** ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
+| | | | |
 | **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
@@ -833,11 +845,15 @@ was when the last watch ended.
 | | | | |
 | **A sheet's rule list has no `@import`, `@namespace` or `@layer` statement, `insertRule` refuses the ones a browser takes, and with no index it appends** ([task](docs/tasks/947-a-sheets-rule-list-has-no-import-namespace-or-layer-statement.md)) | | | |
 | | | | |
+| **Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven** ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
+| | | | |
+| **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
+| | | | |
 | **In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does** ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
 | **A computed `url()` is not made absolute, and a `cursor` with a `url()` computes to `auto`** ([task](docs/tasks/947-a-computed-url-is-not-made-absolute.md)) | | | |
 | | | | |
-| **The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in** ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
+| ~~**The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in**~~ **Done in Phase 958** ([phase](docs/phases/958-vm-refuses-closures-and-block-functions-hoist.md), [finding](docs/findings/958-vm-fell-back-to-globals-and-block-functions-never-hoisted.md)) ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
@@ -847,13 +863,11 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
-| **`Selection.extend(node)` with no offset throws, a doctype is taken, and a node of no document is taken** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
+| **`Selection.extend` takes an optional offset, refuses a doctype, and ignores a node of no document since Phase 948; `modify()` is still open** ([task](docs/tasks/935-selection-extend-with-no-offset-throws.md)) | | | |
 | | | | |
 | **An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty** ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |
 | **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
-| | | | |
-| **`composedPath()` shows the inside of a closed shadow tree, a handler from an attribute is named `anonymous`, and `isTrusted` is no own property** ([task](docs/tasks/935-composedpath-shows-the-inside-of-a-closed-shadow-tree.md)) | | | |
 | | | | |
 | **What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address** ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
 | | | | |
@@ -896,8 +910,6 @@ was when the last watch ended.
 | **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
 | | | | |
 | **`getComputedStyle` does not apply a `:host` rule to the host** ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
-| | | | |
-| ~~**`getCTM()` of a nested `<svg>`, and of what is in it, is the outer one's; the matrix has no `inverse()`**~~ **Done in Phase 920** ([phase](docs/phases/920-the-nested-viewport-composes-and-the-matrix-answers-inverse.md), [finding](docs/findings/920-the-nested-viewport-was-invisible-and-the-matrix-had-no-inverse.md)) ([task](docs/tasks/915-getctm-of-a-nested-svg-is-the-outer-ones.md)) | | | |
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |

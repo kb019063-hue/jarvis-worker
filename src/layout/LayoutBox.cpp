@@ -683,7 +683,6 @@ void LayoutBox::layout(float containing_width, float containing_height) {
         collapsed_margin_bottom.append(dimensions.margin.bottom);
         has_collapsed_margins = true;
     }
-
     clear_layout_flags();
 }
 
@@ -1305,14 +1304,31 @@ void LayoutBox::layout_flex(float containing_width) {
     bool is_multi_line = (s.flex_wrap == FlexWrap::Wrap || s.flex_wrap == FlexWrap::WrapReverse);
     bool is_wrap_reverse = (s.flex_wrap == FlexWrap::WrapReverse);
 
-    float col_gap = s.grid_column_gap > 0.0f ? s.grid_column_gap : s.gap;
-    float row_gap = s.grid_row_gap > 0.0f ? s.grid_row_gap : s.gap;
+    // A percentage `gap` is a share of the container's own content width, in
+    // both axes, whatever the writing mode's main axis is (CSS Box Alignment 3
+    // §8.3; Chromium resolves a row gap of a 400px flex container at 5% to
+    // 20px). The cascade kept the share beside the pixels for this.
+    float gap_share = (s.gap_percent != kNoPercent)
+                          ? dimensions.content.width * s.gap_percent / 100.0f
+                          : -1.0f;
+    float col_gap = s.grid_column_gap > 0.0f ? s.grid_column_gap
+                                              : (gap_share >= 0.0f ? gap_share : s.gap);
+    float row_gap = s.grid_row_gap > 0.0f ? s.grid_row_gap
+                                              : (gap_share >= 0.0f ? gap_share : s.gap);
 
     float container_inner_h = -1.0f;
     if (s.height >= 0.0f) {
         container_inner_h = (s.box_sizing == BoxSizing::BorderBox)
                                 ? std::max(0.0f, s.height - v_padding_border)
                                 : s.height;
+    } else if (width_basis_override < -1.0f) {
+        // Stretched by the flex container that holds this one, after that
+        // container had already laid this one out (see the stretch site). A
+        // stretched size is stored in the width basis's slot, because the box
+        // has no second one: `-(size + 1)`, so that `-1`, which already means
+        // "none", is not a stretch to zero. It is the box's content size, so
+        // no border or padding is subtracted again.
+        container_inner_h = -width_basis_override - 1.0f;
     }
 
     if (is_row) {
@@ -1543,6 +1559,7 @@ void LayoutBox::layout_flex(float containing_width) {
                 cur_line_max_h = std::max(cur_line_max_h, child->dimensions.margin_box().height);
             }
             line_cross[li] = cur_line_max_h;
+
             line_remaining_w[li] = dimensions.content.width - (total_used_w + total_gaps);
         }
 
@@ -1600,7 +1617,31 @@ void LayoutBox::layout_flex(float containing_width) {
                             float child_v_extra = child->dimensions.margin.top + child->dimensions.margin.bottom +
                                                   child->dimensions.border.top + child->dimensions.border.bottom +
                                                   child->dimensions.padding.top + child->dimensions.padding.bottom;
-                            child->dimensions.content.height = std::max(0.0f, lh - child_v_extra);
+                            // `lh` is the line's cross size, a *margin* box
+                            // (see `line_cross[li] = cur_line_max_h`), and a
+                            // stretched item's margin box is that size, so
+                            // the content height is what the margins, border
+                            // and padding leave of it.
+                            const float stretched = std::max(0.0f, lh - child_v_extra);
+                            child->dimensions.content.height = stretched;
+                            // A stretched flex container of its own has already
+                            // laid its items out against the height it had when
+                            // it ran, which was none, so an item that asked for
+                            // no height of its own is 0 tall until the stretch
+                            // reaches it (Chromium: the inner item of
+                            // `display:flex;width:200px` in a 20px flex
+                            // container is 20 tall, not 0). The stretched size
+                            // is put where the inner run reads its own height
+                            // from, and the run is repeated against it.
+                            if (child->box_type == BoxType::FlexNode && cs.height < 0.0f) {
+                                child->width_basis_override = -stretched - 1.0f;
+                                // The width the inner run is given is the one
+                                // this container gave it the first time: the
+                                // width of the row it is in, which is this
+                                // box's own content width.
+                                child->layout_flex(dimensions.content.width);
+                                child->width_basis_override = -1.0f;
+                            }
                         }
                         break;
                     case AlignItems::FlexEnd:

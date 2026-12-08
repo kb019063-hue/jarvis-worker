@@ -205,6 +205,13 @@ public:
     /// not against the column width it happens to be laid out with (CSS 2.1
     /// 17.5.2). Negative means "use the containing block".
     float width_basis_override{-1.0f};
+    // There is no second slot for a second basis: `LayoutBox` has a size budget
+    // of 400 bytes, suite 423 holds it, and 392 of them were in use. So a
+    // stretched flex container's *height* is given in the width basis's own
+    // slot, as its negative -- a width is never negative, and `-1` already
+    // means "none". A table cell and a caption are never stretched, so the two
+    // readings cannot meet.
+    static constexpr float kBasisIsHeight = -1.0f;
     /// CSS 2.1 §10.6.4 and §10.3.7: where the top of an out-of-flow box's
     /// *margin* box would have been, had it been `static`, measured down from
     /// its parent's content origin. `layout_block` skips out-of-flow children,

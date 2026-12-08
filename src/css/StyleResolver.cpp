@@ -1193,7 +1193,7 @@ std::size_t ComputedStyle::hash() const {
     }
     if (display == Display::Flex || display == Display::Grid ||
         flex_grow != 0.0f || flex_shrink != 1.0f ||
-        flex_basis >= 0.0f || gap != 0.0f ||
+        flex_basis >= 0.0f || gap != 0.0f || gap_percent != kNoPercent ||
         align_self != AlignSelf::Auto ||
         justify_items != AlignItems::Stretch ||
         justify_self != AlignSelf::Auto) {
@@ -1206,6 +1206,7 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(justify_items));
         hash_combine(h, static_cast<std::size_t>(justify_self));
         hash_combine(h, hash_float(gap));
+        hash_combine(h, hash_float(gap_percent));
         hash_combine(h, hash_float(flex_grow));
         hash_combine(h, hash_float(flex_shrink));
         hash_combine(h, hash_float(flex_basis));
@@ -4503,10 +4504,33 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else {
             style.gap = style.grid_column_gap = style.grid_row_gap = parse_length(val, 0.0f);
         }
+        // A percentage gap is a share of the container's own width, which only
+        // layout knows (CSS Box Alignment 3 §8.3). It is kept beside the
+        // pixels, and the pixels are left at 0 so that the three reads below
+        // see "nothing here" rather than the bare number the length parser
+        // answers for `5%` -- five, as if the unit were `px`.
+        if (is_percentage_value(val)) {
+            style.gap_percent = non_negative_share(parse_length(val, 0.0f));
+            style.gap = style.grid_column_gap = style.grid_row_gap = 0.0f;
+        } else {
+            style.gap_percent = kNoPercent;
+        }
     } else if (prop == "column-gap" || prop == "grid-column-gap") {
-        style.grid_column_gap = parse_length(val, 0.0f);
+        if (is_percentage_value(val)) {
+            style.grid_column_gap = 0.0f;
+            style.gap_percent = non_negative_share(parse_length(val, 0.0f));
+        } else {
+            style.grid_column_gap = parse_length(val, 0.0f);
+            style.gap_percent = kNoPercent;
+        }
     } else if (prop == "row-gap" || prop == "grid-row-gap") {
-        style.grid_row_gap = parse_length(val, 0.0f);
+        style.gap = style.grid_row_gap = parse_length(val, 0.0f);
+        if (is_percentage_value(val)) {
+            style.gap = style.grid_row_gap = 0.0f;
+            style.gap_percent = non_negative_share(parse_length(val, 0.0f));
+        } else {
+            style.gap_percent = kNoPercent;
+        }
     } else if (prop == "flex-grow") {
         try { style.flex_grow = std::stof(val); } catch (...) {}
     } else if (prop == "flex-shrink") {

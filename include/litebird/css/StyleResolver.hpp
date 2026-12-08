@@ -822,6 +822,12 @@ struct ComputedStyle {
     AlignItems justify_items{AlignItems::Stretch};
     AlignSelf justify_self{AlignSelf::Auto};
     float gap{0.0f};
+    // A percentage `gap` is a share of the container's own width (CSS Box
+    // Alignment 3 §8.3: a row gap of a box that is not vertical-writing is
+    // resolved against its inline size), so like a margin's percentage it is
+    // kept beside the pixels and resolved by layout. `kNoPercent` means the
+    // declaration was not a percentage; `gap` then holds the length.
+    float gap_percent{kNoPercent};
     float flex_grow{0.0f};
     float flex_shrink{1.0f};
     float flex_basis{-1.0f}; // -1 indicates auto

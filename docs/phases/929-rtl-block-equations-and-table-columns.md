@@ -59,7 +59,7 @@ internal vertical borders with the wrong cells after the grid was reversed.
 - `make fuzz` → **0 findings** across 400 page mutations, 400 pipeline runs,
   600 XML mutations, 2,400 media cases, 5,009 color inputs, 2,000 Brotli
   mutations, and 57 curated plus 150 mutated network cases.
-- `make -j2 all && make -j2 test` after merging current `main` → all **895
+- `make -j2 all && make -j2 test` after merging current `main` → all **896
   engine suites passed** and the cross-origin suite passed **114 checks,
   0 failures**.
 - `make -j2 reference-diff-write` → **34 pages, 293 boxes; 34 pages agree
@@ -77,7 +77,7 @@ internal vertical borders with the wrong cells after the grid was reversed.
   parsers, **0 Litebird differences** where the parsers agreed, and
   **3,000/3,000** round trips matched both Litebird and Expat.
 - `python3 tools/ci/check_docs.py --base origin/main` → **0 failures**;
-  `python3 tools/ci/check_suites.py` → **505 suite files** pass the shape
+  `python3 tools/ci/check_suites.py` → **506 suite files** pass the shape
   check after merging current `main`.
 
 ## 4. What is still open

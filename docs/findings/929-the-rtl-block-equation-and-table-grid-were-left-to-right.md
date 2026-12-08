@@ -40,7 +40,7 @@ and right sides as if logical column order were always LTR.
   ASan/UBSan.
 - `make fuzz` → **0 findings** across its page, layout/pipeline, XML, media,
   color, Brotli and network fuzzers.
-- `make -j2 all && make -j2 test` after merging current `main` → all **895
+- `make -j2 all && make -j2 test` after merging current `main` → all **896
   engine suites passed**, plus **114/114** cross-origin checks.
 - `make -j2 reference-diff` → **34/34 pages and 293/293 boxes agree** with
   Chromium 158.0.8127.0, with **0 disagreements**. The 784px block page records

@@ -54,10 +54,28 @@ internal vertical borders with the wrong cells after the grid was reversed.
 
 - `make -j2 suite SUITE=tests/suites/929-rtl-block-equation-and-table-direction.cpp`
   → **1 suite passed**, including the collapsed-border side assertions.
+  `make -j2 asan-suite SUITE=tests/suites/929-rtl-block-equation-and-table-direction.cpp`
+  → **1 suite passed** under ASan/UBSan.
+- `make fuzz` → **0 findings** across 400 page mutations, 400 pipeline runs,
+  600 XML mutations, 2,400 media cases, 5,009 color inputs, 2,000 Brotli
+  mutations, and 57 curated plus 150 mutated network cases.
+- `make -j2 all && make -j2 test` → all **890 engine suites passed** and the
+  cross-origin suite passed **114 checks, 0 failures**.
 - `make -j2 reference-diff-write` → **34 pages, 293 boxes; 34 pages agree
   with Chromium 158.0.8127.0, 0 boxes disagree**; wrote the ledger.
-- `make -j2 reference-diff` → **34 pages, 293 boxes; 34 pages agree, 0 boxes
-  disagree** with the clean ledger.
+  `make -j2 reference-diff` → the same **34/34 pages and 293/293 boxes**,
+  with **0 disagreements** against the clean ledger.
+- The CI conformance checks passed: `make conformance` **1973/1973**;
+  `make js-conformance` **1154/1158** (0 crashes, 0 timeouts);
+  `make dom-conformance` **678/678**; `make url-conformance` **1188/1188**;
+  `make xml-conformance` **1718/1718**; and `make wpt` **9570/9824** with
+  all **254** remaining failures listed and **0 unlisted**.
+- `make diff-trees` → four 1,500-page runs, **0 differing trees**.
+  `make diff-xml` → **3,958/4,000** generated documents agreed with both
+  parsers, **0 Litebird differences** where the parsers agreed, and
+  **3,000/3,000** round trips matched both Litebird and Expat.
+- `python3 tools/ci/check_docs.py --base origin/main` → **0 failures**;
+  `python3 tools/ci/check_suites.py` → **500 suite files** pass the shape check.
 
 ## 4. What is still open
 

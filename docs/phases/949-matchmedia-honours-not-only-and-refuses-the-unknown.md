@@ -51,14 +51,18 @@ reverted Phase 870 lost.
   `overflow-block`/`overflow-inline`, `hover`/`any-hover`,
   `pointer`/`any-pointer`, `scan`, `environment-blending` — each in the
   boolean context too, and the level-4 range form (`(width >= 400px)`,
-  `(400px <= width <= 800px)`, both directions, `<` and `>` strict). The
-  window it asks is 1024x768, 1x, 4:3, with a mouse and no pointing device
-  answer of `none` for `pointer` — the gap between that window and the page
-  the engine lays out is row
-  [`915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800`](../tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)'s
-  own row, not this one's: `(400px <= width <= 800px)` parses here and
-  answers false at 1024 where Chromium's 800-wide watch window sat inside
-  it, the one line of the keep-true table whose answer turns on that gap.
+  `(width = 800px)`, `(400px <= width <= 800px)`, both directions, `<` and
+  `>` strict, `=` equality). The window it asks is the page's own — the
+  realm's viewport, the start-up screen only where there is no realm —
+  which the second watch matrix demanded: an exact width or height, a
+  range and a `vw` (`(min-width: 10vw)`) are answered by the window the
+  page is in, where the first cut answered a constant 1024x768. `(color)`
+  is true here and `(monochrome)` and `(color-index)` are false — the
+  boolean context asks whether the screen has the thing, and `not
+  (monochrome)` matches — and an operand of `and`/`or` may carry its own
+  `not` (`screen and not (monochrome)`), which Chromium takes. CSS
+  comments are whitespace wherever whitespace stands, one the text ends
+  inside ending with the text.
 - The rule-list differential's corpus asks `not` and an unknown type among
   the sheet `media` attributes too (tools/computed/rules.py): three more
   `media-sheet` cases, whose answers both references agree on, so the
@@ -82,15 +86,20 @@ families, the level-4 range form in both directions, and the second table
 read through the cascade: a sheet under `not print` applies, one under
 `not all`, `not screen`, `bogus` or `screen and (bogus-feature)` does not,
 and a mediaText write re-evaluates the sheet (Phase 857's path) — with the
-watch's two as sheet `media` attributes applying too.
+watch's two as sheet `media` attributes applying too. The second watch
+matrix's 22 are pinned on a page built 800 by 600, the watch's own window:
+the exact value in both forms, the two-ended range both ways, `vw`, the
+six shapes of `not` before the false `(monochrome)`, the three that end
+inside a parenthesis (`not (monochrome`, a `calc(`, a range), and the five
+comment placements — plus `(width: 800px)` as a sheet's `media` applying.
 
 ## Checks
 
 ```
-make test    901 suites (900 on main, this suite the new one), cross-origin 114/114
+make test    909 suites (908 on main, this suite the new one), cross-origin 114/114
 make conformance           1973/1973;  js 1154/1158;  dom 678/678;  url 1188/1188;  xml 1718/1718
 make diff-trees SEED=20261110    1500/1500;  diff-xml exit 0
-make diff-rules            200 cases, the ledger's debts exact, none new
+make diff-rules            the ledger exact, none new (0 debts on this main)
 make rules-selftest        green;  make diff-rules-mutation  nothing unreported
 make render-conformance    Canvas toDataURL: 45016/45016 checks agree
 make wpt                   9570/9824, the 254 recorded fails unchanged
@@ -98,7 +107,7 @@ make wpt                   9570/9824, the 254 recorded fails unchanged
 
 ## Still open
 
-The window the evaluator asks (row 915's own row), the canonical
+The canonical
 `MediaList` serialisation and the empty-alternative reads of the parsing
 row's task, and the rest of that task's measured table. No
 browser-equivalence claim is made beyond the specification's structure and

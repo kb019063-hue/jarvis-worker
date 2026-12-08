@@ -14,11 +14,14 @@
 // queries Chromium answers true — resolution, a ratio, the device width, a
 // feature in the boolean context, the usual-value features, and the grammar
 // of level 4 — which the reverted Phase 870 had answered false by handing
-// the query to a parser that knows fewer features than a browser. The window
-// the evaluator asks is 1024x768, the row's own gap
-// (915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800): a query
-// whose answer turns on the page's width is pinned to what that window
-// answers, with a comment where Chromium's 800-wide watch window differs.
+// the query to a parser that knows fewer features than a browser. The
+// window the evaluator asks is the page's own viewport (the second watch
+// matrix demanded it: an exact width, a range and a `vw` are answered by
+// the window the page is in), so this suite's default pages answer a
+// 1024x768 window and block 4 mirrors the watch's 800x600 one; the two
+// watch matrices' other lines — the text ending inside a group or a
+// `calc(`, a comment, a `not` before a false feature — do not turn on the
+// window.
 TEST(matchmedia_honours_not_only_and_refuses_the_unknown) {
     using namespace litebird;
     TestPage page;
@@ -151,9 +154,9 @@ TEST(matchmedia_honours_not_only_and_refuses_the_unknown) {
             {"(color-gamut: p3)", "false"},
             {"(scripting: none)", "false"},
             {"(display-mode: fullscreen)", "false"},
-            // The range form parses; at this evaluator's 1024-wide window
-            // the interval misses, where Chromium's 800-wide watch window
-            // sat inside it — row 915's own gap, not this row's.
+            // The range form parses; this page's window is 1024 wide, so
+            // the interval misses here — block 4 pins it true at the
+            // watch's 800-wide page, the same window Chromium asked.
             {"(400px <= width <= 800px)", "false"},
             {"(400px <= width <= 5000px)", "true"},
             {"(width >= 400px)", "true"},
@@ -222,9 +225,9 @@ TEST(matchmedia_honours_not_only_and_refuses_the_unknown) {
                .to_string() == "rgb(1, 1, 1)");
 
     // ----------------------------------------------------------------
-    // 3b. The same two queries of the landing watch's matrix as a sheet's
-    //     `media` attribute: the sheet applies, where the first cut left
-    //     it out of the cascade.
+    // 3b. The first watch matrix's two queries as a sheet's `media`
+    //     attribute: the sheet applies, where the first cut left it out
+    //     of the cascade.
     // ----------------------------------------------------------------
     {
         TestPage eof_page;
@@ -244,5 +247,73 @@ TEST(matchmedia_honours_not_only_and_refuses_the_unknown) {
                       "</head><body><p id='p'>probe</p></body></html>");
         assert(eof_page.js.eval("getComputedStyle(document.getElementById('p')).color")
                    .to_string() == "rgb(2, 2, 2)");
+    }
+
+    // ----------------------------------------------------------------
+    // 4. The second watch matrix's 22 (8 December 2026, a viewport 800 by
+    //     600): an exact width or height, a range, `vw`, a `not` before a
+    //     feature that is false, an unclosed `not (…` or `calc(`, and a
+    //     comment — each true in Chromium 158 and on `main`, false with
+    //     the phase's first cut. The page below is 800 by 600, the
+    //     watch's own window: the evaluator asks the page's viewport, so
+    //     the exact-value and range lines are true here and false on this
+    //     suite's 1024-wide pages above.
+    // ----------------------------------------------------------------
+    {
+        TestPage watch_page(TestPage::Built(
+            [](litebird::Document& d) { d.set_viewport_size(800.0f, 600.0f); }));
+        watch_page.load("<!DOCTYPE html><body></body>");
+        const char* trues[] = {
+            // An exact value, in the classic and the level-4 form.
+            "(width: 800px)",
+            "(height: 600px)",
+            "(width = 800px)",
+            "(width <= 800px)",
+            // A range with two ends, both directions, strict and not.
+            "(100px < width < 900px)",
+            "(100px <= width <= 800px)",
+            "(900px > width > 100px)",
+            // Viewport units.
+            "(min-width: 10vw)",
+            // A `not` before a feature that is false: this screen is no
+            // monochrome, so `(monochrome)` does not match and its
+            // negations do — before a type, before a group, inside one,
+            // and over the whole of a type query.
+            "(not (monochrome))",
+            "not (monochrome)",
+            "not screen and (monochrome)",
+            "screen and not (monochrome)",
+            "screen and (not (monochrome))",
+            "not all and (monochrome)",
+            // A query that ends inside a parenthesis: a `not` before a
+            // group, a `calc(`, a range.
+            "not (monochrome",
+            "(min-width: calc(50px + 50px",
+            "(100px < width < 900px",
+            // A comment, wherever whitespace stands, even one the text
+            // ends inside.
+            "(color) /* c */",
+            "/* c */ (color)",
+            "(color) /* c",
+            "(/* c */color)",
+            "screen /* c */ and (color)",
+        };
+        for (const char* q : trues) {
+            const std::string got = watch_page.js.eval(
+                std::string("matchMedia('") + q + "').matches").to_string();
+            if (got != "true") std::cerr << "matchMedia('" << q << "'): " << got << "\n";
+            assert(got == "true");
+        }
+        // And the interval the first cut pinned false at this suite's
+        // 1024-wide pages: at the watch's window it is inside.
+        assert(watch_page.js.eval("matchMedia('(400px <= width <= 800px)').matches").to_string() == "true");
+        // The sheet `media` attribute asks the same window: a sheet under
+        // an exact width applies.
+        watch_page.load("<!DOCTYPE html><html><head>"
+                        "<style>#p { color: rgb(0, 0, 255); }</style>"
+                        "<style media='(width: 800px)'>#p { color: rgb(1, 1, 1); }</style>"
+                        "</head><body><p id='p'>probe</p></body></html>");
+        assert(watch_page.js.eval("getComputedStyle(document.getElementById('p')).color")
+                   .to_string() == "rgb(1, 1, 1)");
     }
 }

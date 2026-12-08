@@ -19,14 +19,18 @@ grammar the third answer that cannot match, and the feature table a browser answ
 `prefers-contrast`, `grid`, `monochrome`, `min-color`, `pointer: none`), the level-4 `or`, nesting, range and
 `calc()` forms — with the landing session's table of the trues kept true, which the reverted Phase 870 had
 answered false. The rule-list differential asks `not` and an unknown type among the sheet `media` attributes
-too. The window the evaluator asks stays 1024x768: that is the next row's own gap, and the one keep-true line
-that turns on it (`(400px <= width <= 800px)`) is pinned with the pointer.
+too. The landing watch sent the phase back twice and both matrices are mended: a query whose text ends
+inside a parenthesis is closed where the text ends (`screen and (min-width: 100px`, `((color)`), and the
+second matrix's 22 — an exact width or height and a range (`(width: 800px)`, `(100px < width < 900px)`), a
+`vw` length, `=` in the range form, `not` before the false `(monochrome)` in its six shapes (`screen and not
+(monochrome)` among them), an unclosed `not (…` or `calc(`, and a CSS comment anywhere whitespace stands —
+which also moved the window the evaluator asks: it is the page's own viewport now, the start-up screen only
+where there is no realm, so `matchMedia`, a sheet's `media` and the parser's `@media` ask the same window.
 `tests/suites/949-matchmedia-honours-not-only-and-refuses-the-unknown.cpp` holds both tables, the malformed
-queries, the keep-true list, and the sheets read through the cascade.
+queries, the keep-true list, the sheets read through the cascade, and the 22 on a page 800 by 600.
 
 **Still open since Phase 949:**
 
-- the window the evaluator asks — row [`915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800`](915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md);
 - the canonical `MediaList` serialisation and the empty-alternative reads of the parsing row's task
   ([915-a-malformed-media-query-matches](915-a-malformed-media-query-matches.md)).
 

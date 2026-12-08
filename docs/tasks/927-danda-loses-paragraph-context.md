@@ -47,5 +47,5 @@ advance or by relaxing the diagnostic.
 
 ## Note
 
-Pre-existing mismatches, unchanged by the landed candidate. The compatibility
+Pre-existing mismatches, unchanged by the final candidate. The compatibility
 fallback avoids a regression; it is not a claim of complete browser parity.

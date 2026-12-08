@@ -115,9 +115,9 @@ repertoire witnesses, Indic/mixed/edge/doubled/spaced/digit guards, Inherited
 and matching controls are preserved. Final native **5917 checks** pass,
 including face owners across reset/eviction, source/slant/weight/range/member
 ordering, discovery cap,32-scalar bound, UTF8 clusters and actual layout.
-Final browser trial has **zero LOST** as above. Final canonical sanitizer,
-broad gates, earlier CLI controls and isolated costs are pending rerun on the
-corrected production/fixtures; prior-draft numbers are not substituted.
+Final browser trial has **zero LOST** as above. Final canonical sanitizer, broad gates and exclusive fuzz pass below.
+Earlier CLI controls and isolated costs are pending on the corrected
+production/fixtures; prior-draft numbers are not substituted.
 
 ## Reproduce
 
@@ -148,3 +148,35 @@ answers remain under excluded `build/927-trial`. The trial generator reads
 text/family names, **not expected widths**, from the manifest. Its geometry
 questions are answered independently by the real browser and both engines.
 No generated build/reference binaries or runtime packages are committed.
+
+## Corrected-candidate sanitizer and broad gates
+
+Runtime source is final production `3f81a426d`, behavior fixtures `ed98d84f1`,
+compared with same-main `014eabf7b`. The canonical own-suite sanitizer was
+rerun **after publication of the production commit**, exclusively, with the
+exact command above: **5917 ASan/UBSan checks**, no report. The earlier
+pre-publication scratch run is not substituted for this published-head check.
+
+- All **895 native suites +114 cross-origin checks** pass.
+- HTML **1973/1973**, JS **1154/1158**, DOM **678/678**, URL **1188/1188**,
+  XML **1718/1718 +261 canonical forms /2585 documents**; WPT **9570/9824**,
+  **254 listed**, **zero unlisted** failures. No floor/expectation change.
+- parse5 **6000** generated pages, zero corrected differences; XML **4000**
+  differential documents, **3958** agree with both references, zero DIFFER,
+  13 reference disagreements and29 invalid versions refused; **3000**
+  unchanged round trips.
+- Render **77/78 +1 recorded failure**, body-origin **41/41**, Canvas PNG
+  **45016/45016**. Strict same-main RGBA **78+41=119 pages**: zero differences,
+  tolerance zero.
+- Complete exclusive `make -j1 fuzz`:400 parser mutations,400 pipeline runs,
+  XML600 mutations /3074-document pool,2400 media,5009 colors,
+  Brotli53 valid /49 cap /6 invalid /2000 mutations, network57 curated
+  +150 mutations, all4/4 planted faults caught; **zero findings**.
+
+Commands: `make -j2 test`; sequential `make conformance js-conformance
+dom-conformance url-conformance xml-conformance wpt diff-trees diff-xml
+render-conformance`; strict `make diff-render
+BEFORE=build/litebird-main-refresh-927 AFTER=build/litebird`, repeated with
+`DIFF_RENDER_ARGS="--suite tests/render/body-origin.json"`; exclusive
+`PYTHONPATH=build/927-python-deps make -j1 fuzz`. All four fonts and the full
+manifest regenerate byte-identically at pinned versions.

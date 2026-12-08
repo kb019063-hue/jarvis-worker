@@ -32,7 +32,9 @@ normalization diagnostic remains0/10 and the Latin word-context diagnostic
 0/2, exit1, not passing floors. The compatibility fallback is not browser
 parity. No matching/discovery/loading/cache/API/allocation change.
 
-Final canonical sanitizer, broad regression, earlier CLI and isolated cost
-reruns are pending on the corrected candidate. See
+Final published production `3f81a426d` passes canonical exclusive own
+**5917 ASan/UBSan checks**, no report; **895 suites**, broad conformance/
+differentials, strict119-page pixels and exclusive full fuzz pass. Earlier
+CLI controls and isolated costs remain pending on this corrected candidate. See
 [Phase 927](../phases/927-devanagari-script-itemization.md) for exact commits,
 reproduction, rejected-trial evidence, remaining wrong cases and status.

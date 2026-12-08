@@ -32,10 +32,12 @@ alike.
   `block-scope/syntax/redeclaration` and 15 `switch/syntax/redeclaration`
   cases, the whole 4×4 kind matrix but plain-plain.
 - **test262, whole suite:** the paired run over `built-ins language annexB`
-  with frozen binaries reads **38,207 → 38,237 of 47,967 (79.7%), 30
+  with frozen binaries reads **38,605 → 38,635 of 47,967 (80.5%), 30
   gained, 0 lost**: the same 30 (the set diff against the targeted run is
-  empty). The `main` baseline reproduces the ledger's 38,207 to the test
-  (one flaky `length-excessive-throws` timeout on both trees). Recorded in
+  empty). Against the pre-merge base the same run read 38,207 → 38,237
+  (the base reproducing the ledger to the test); the merge to `814a58c`
+  moved the base by main's own +398 and the tree by the same. One flaky
+  `length-excessive-throws` timeout on both trees. Recorded in
   `docs/metrics.json` (`make metrics` republishes `t262.full`).
 - **Node v22.22.3 differential probes:** the 16 kind-pairs in both orders
   across both sites in both modes — 64 verdicts — print **identical
@@ -47,7 +49,8 @@ alike.
   block pairs, four switch pairs, strict controls) and the accepts (sloppy
   plain pairs, all four function-body pairs) and passes alone and under
   `make -j2 asan-suite` with no ASan/UBSan findings. `make -j2 test`: all
-  914 suites pass, with 114/114 cross-origin checks.
+  916 suites pass (914 before the merges to `ed42a06` and `814a58c`, whose
+  two new suites pass with it), with 114/114 cross-origin checks.
 - **Unmoved:** `make js-conformance` stays 1154/1158; `make
   dom-conformance` stays 678/678.
 

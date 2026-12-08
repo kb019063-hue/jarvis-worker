@@ -89,10 +89,12 @@
 #                                        that was fetched here (origin/prN), was not read
 #                                        (tools/watch/readpr.sh N), or `why N` was not asked at
 #                                        it; `anyway` as a third word posts all the same
-#   tools/watch/watch.sh worse N FILE [board]   #N landed, or was merged by its agent, and made main
-#                                        worse in one thing: FILE (its first line "Lander: #N made main
-#                                        worse in one thing: what") in #N, that line on the board.
-#                                        `board`: the board alone
+#   tools/watch/watch.sh worse N FILE [board]   #N was merged by its agent and made main worse in one
+#                                        thing: FILE (its first line "Lander: #N made main worse in
+#                                        one thing: what") in #N, that line on the board. `board`:
+#                                        the board alone. Status 3 and nothing posted of one that is
+#                                        still open: that one goes back (`sendback`), whatever else
+#                                        it mends (the person, 8 December 2026)
 #   tools/watch/watch.sh rule N FILE [board]    the same for "Lander: #N was merged against a rule:
 #                                        which" (while a watch was on, on the short run: `between`
 #                                        says `!!` of both). tools/watch/record.py reads the board for
@@ -1577,6 +1579,14 @@ worse|rule)
   # December the first three such notes (#845, #857, #817) were written by
   # hand into the pull requests only: the board had one sentence about all
   # three at the end of the watch, and nothing could count them.
+  #
+  # `worse` is for a pull request that is on main already: one its agent
+  # merged, found worse afterwards. From 6 to 8 December 2026 it was also
+  # how one landed that a trial had seen to be worse ("it lands, with a
+  # row"); the person took that back ("I'm having second thoughts about
+  # having things which makes main worse land and become a row", "Change
+  # it"), and such a one goes back. So of an open pull request nothing is
+  # posted, and the word is `sendback`.
   n="${1:?$cmd N FILE [board]}"; file="${2:?$cmd N FILE [board]}"
   [ -f "$file" ] || { echo "$cmd: no file $file"; exit 9; }
   if [ "$cmd" = worse ]; then form="made main worse in one thing"; else form="was merged against a rule"; fi
@@ -1585,6 +1595,14 @@ worse|rule)
     "$NAME: #$n $form: "?*) ;;
     *) echo "$cmd: nothing is posted. The first line of $file has to begin \"$NAME: #$n $form: \" and say it in that line: tools/watch/record.py reads the board for it"; exit 3 ;;
   esac
+  if [ "$cmd" = worse ]; then
+    state="$(timeout 60 gh pr view "$n" --json state --jq .state 2>/dev/null)"
+    case "$state" in
+      MERGED) ;;
+      OPEN) echo "worse: nothing is posted. #$n is still open, and a pull request that breaks something main has right goes back, whatever else it mends (the person, 8 December 2026): tools/watch/watch.sh why $n, then sendback $n \"...\" with the page and both answers. \`worse\` is for one its agent merged"; exit 3 ;;
+      *) echo "worse: nothing is posted. GitHub did not say that #$n is merged (it said: '${state:-nothing}')"; exit 3 ;;
+    esac
+  fi
   if [ "${3:-}" != board ]; then "$0" note "$n" "$file" || exit 3; fi
   mkdir -p "$STATE/land"; printf '%s\n' "$first" > "$STATE/land/$cmd$n.md"
   [ -z "$BOARD" ] || note "$BOARD" "$STATE/land/$cmd$n.md" ;;

@@ -542,10 +542,19 @@ void CanvasRenderingContext2D::restore() {
 }
 
 void CanvasRenderingContext2D::reset() {
-    // §4.12.5.1, "reset the rendering context to its default state". Every
-    // field `save()` records is put back to the value a new context has, and
-    // the stack is emptied rather than popped: `reset()` does not answer the
-    // saves that are still open, it discards them.
+    // HTML §4.12.5.1.1, "reset the rendering context to its default state":
+    // step 1 clears the output bitmap to transparent black; steps 2-4 reset
+    // the current default path, state stack, and every drawing state field.
+    if (m_image) {
+        std::fill(m_image->pixels.begin(), m_image->pixels.end(), 0u);
+    }
+    reset_drawing_state();
+}
+
+void CanvasRenderingContext2D::reset_drawing_state() {
+    // §4.12.5.1.1: every field `save()` records is put back to the value a new
+    // context has, and the stack is emptied rather than popped: resetting does
+    // not answer the saves that are still open, it discards them.
     fill_style = Color::black();
     stroke_style = Color::black();
     line_width = 1.0f;
@@ -560,8 +569,8 @@ void CanvasRenderingContext2D::reset() {
     text_align = "start";
     text_baseline = "alphabetic";
     // §4.12.5.1's list of what the canvas state holds names "the current letter
-    // spacing, word spacing, … and shadow color", so `reset()` puts these back to
-    // their initial values as it does the rest.
+    // spacing, word spacing, … and shadow color", so resetting puts these back
+    // to their initial values as it does the rest.
     letter_spacing_px = 0.0f;
     letter_spacing_source = "0px";
     word_spacing_px = 0.0f;
@@ -583,15 +592,22 @@ void CanvasRenderingContext2D::reset() {
     shadow_color = Color(0, 0, 0, 0);
     shadow_offset_x = 0.0f;
     shadow_offset_y = 0.0f;
+    filter_source = "none";
+    filter_list.clear();
     m_ctm = TransformMatrix2D::identity();
     m_clip_mask.clear();
     m_state_stack.clear();
     m_paths.clear();
-    // A `reset()` inside a shadow capture would leave the capture counting; the
-    // buffers are dropped with it, so nothing stale can be replayed.
+    // A reset inside a shadow/filter capture would leave the capture counting;
+    // the buffers and off-canvas overflow are dropped so nothing stale replays.
     m_capture_depth = 0;
     m_captured_pixels.clear();
     m_captured_coverage.clear();
+    m_captured_off_pixels.clear();
+    m_capture_min_x = 0;
+    m_capture_min_y = 0;
+    m_capture_max_x = -1;
+    m_capture_max_y = -1;
 }
 
 void CanvasRenderingContext2D::translate(float tx, float ty) {

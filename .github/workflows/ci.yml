@@ -1890,6 +1890,29 @@ jobs:
         # alone reads: every answer whose value moved must be reported, and nothing
         # else may change its report.
         run: make diff-forms-mutation
+      - name: The refusals' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the refused string is in the code once, every
+        # page carries its host and that string once, and a page whose three answers
+        # agree is clean.
+        run: python3 tools/computed/diff_refusals.py --self-test
+      - name: When a DOM call throws, and with what, by three implementations
+        # 200 pages, ten to fourteen questions each from 34: a node that is not
+        # there, a tree that cannot hold what it is given, an attribute or element
+        # name that is not one, a selector that does not parse, a shadow root twice
+        # or with a bad mode, an attribute node moved to another element, splitText
+        # past the end, importNode of a document, DOMException's own shape and its
+        # legacy constants, and the calls that are silent where a neighbour throws:
+        # 4,426 graded answers, and every refusal is graded as three facts — its name,
+        # whether it is a DOMException, and its code — so an implementation that
+        # refuses with the wrong kind fails here. The ledger is empty and stays there.
+        run: make diff-refusals
+      - name: The refusals' perturbed-code control
+        # The one string a question hands to a parser or an attribute setter becomes
+        # a legal one on the page the engine alone reads: every answer whose value
+        # moved must be reported, and nothing else may change its report.
+        run: make diff-refusals-mutation
       - name: What failed, as annotations
         # As in the first of these jobs.
         if: failure()

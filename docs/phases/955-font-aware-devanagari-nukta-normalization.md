@@ -189,3 +189,23 @@ Normal binary bytes17539832→17539832; configured CLI17557312→17557320,
 link/code-alignment scale, not an optimization. The separate927 word-context
 diagnostic was rerun and remains0/2 (exit1), while its original normalization
 diagnostic is10/10. No remaining failure is relabeled as browser parity.
+
+## Final refreshed-main verification
+
+Refresh `06c712f` incorporates main `c8e92a8` (Phase969 refusal tooling,
+ledger and CI). It changes no engine source/header, existing unit suite or
+build flags. The preserved main binary therefore remains the executable
+control for current main. On the refreshed published tree: **914 engine
+suites +114 cross-origin checks**, canonical own **9472 ASan/UBSan checks**
+again pass; the new refusal harness's five self-test controls pass. The
+final350-question browser trial again reports60 mended, zero LOST and the
+same eight pre-existing context disagreements. Docs/suite shape, numbers,
+Python compilation and whitespace checks pass. No source push follows a
+watch handoff.
+
+If the pristine baseline was not saved, `927-build-main-control.py
+--main-ref c8e92a8` reconstructs it without changing the checkout: it refuses
+any executable/header difference beyond FontRenderer.cpp, compiles only
+main's FontRenderer object, and links the other identical objects. Run after
+`make all` and `927-build-cli-fixture.py`; outputs are
+`build/litebird-main-refresh-927` and `build/927-cli-main-refresh`.

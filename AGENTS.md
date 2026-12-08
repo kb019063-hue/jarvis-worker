@@ -763,6 +763,8 @@ was when the last watch ended.
 | | | | |
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) | | | |
 | | | | |
+| **Mapped places lose their value on a partial redefine** ([task](docs/tasks/938-mapped-places-lose-their-value-on-a-partial-redefine.md)) | | | |
+| | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |

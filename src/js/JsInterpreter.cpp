@@ -1574,6 +1574,17 @@ void JsInterpreter::init_language_builtins() {
                                 "mode functions or the arguments objects for calls to them");
         });
         js_mark_as_method(thrower);
+        // %ThrowTypeError% integrity (§9.2.9.1, §17 and the frozen-function
+        // shape test262 pins): `name` and `length` are non-configurable
+        // (`js_make_native` leaves them Configurable), and the function is
+        // non-extensible, so `Object.isFrozen(thrower)` holds. It is read
+        // back off this prototype by unmapped arguments objects, which is
+        // why the one function has to carry the final attributes here.
+        if (JsObject* thrower_cell = thrower.function_cell()) {
+            thrower_cell->properties.entry("length").flags = 0;
+            thrower_cell->properties.entry("name").flags = 0;
+            thrower_cell->extensible = false;
+        }
         JsValue function_proto = JsValue::make_object(m_realm->function_proto);
         for (const char* key : {"caller", "arguments"}) {
             function_proto.define_accessor(key, thrower, thrower, PropertyMap::Configurable);

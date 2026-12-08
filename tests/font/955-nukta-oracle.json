@@ -17,6 +17,9 @@
     },
     "nominal": {
       "sha256": "391b2bd2f9d6bb3a0d0a9b6ac8ca992c1bc00958f45f8569065b841cce885d1e"
+    },
+    "no-ignorable": {
+      "sha256": "0ef154d00e796b7e816a344577c779f342f99eae889bacec51be22e5816c5e94"
     }
   },
   "cases": [
@@ -7561,6 +7564,416 @@
       "ink_extent": 70
     },
     {
+      "name": "no-ignorable-929",
+      "font": "no-ignorable",
+      "text": "ऩX",
+      "codepoints": [
+        2345,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-931",
+      "font": "no-ignorable",
+      "text": "ऱX",
+      "codepoints": [
+        2353,
+        88
+      ],
+      "rows": [
+        [
+          283,
+          1600,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 52.0,
+      "black_area": 576,
+      "ink_extent": 52
+    },
+    {
+      "name": "no-ignorable-934",
+      "font": "no-ignorable",
+      "text": "ऴX",
+      "codepoints": [
+        2356,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-958",
+      "font": "no-ignorable",
+      "text": "क़X",
+      "codepoints": [
+        2392,
+        88
+      ],
+      "rows": [
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 60.0,
+      "black_area": 800,
+      "ink_extent": 60
+    },
+    {
+      "name": "no-ignorable-959",
+      "font": "no-ignorable",
+      "text": "ख़X",
+      "codepoints": [
+        2393,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-95A",
+      "font": "no-ignorable",
+      "text": "ग़X",
+      "codepoints": [
+        2394,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-95B",
+      "font": "no-ignorable",
+      "text": "ज़X",
+      "codepoints": [
+        2395,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-95C",
+      "font": "no-ignorable",
+      "text": "ड़X",
+      "codepoints": [
+        2396,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-95D",
+      "font": "no-ignorable",
+      "text": "ढ़X",
+      "codepoints": [
+        2397,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-95E",
+      "font": "no-ignorable",
+      "text": "फ़X",
+      "codepoints": [
+        2398,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-95F",
+      "font": "no-ignorable",
+      "text": "य़X",
+      "codepoints": [
+        2399,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
       "name": "full-order",
       "font": "full",
       "text": "क़̣̕X",
@@ -7659,6 +8072,54 @@
     {
       "name": "full-cgj-block",
       "font": "full",
+      "text": "न͏़X",
+      "codepoints": [
+        2344,
+        847,
+        2364,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          3
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-cgj-block",
+      "font": "no-ignorable",
       "text": "न͏़X",
       "codepoints": [
         2344,
@@ -7878,6 +8339,53 @@
       "ink_extent": 80
     },
     {
+      "name": "no-ignorable-zero-width-nonmark",
+      "font": "no-ignorable",
+      "text": "ऩ‍X",
+      "codepoints": [
+        2345,
+        8205,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
       "name": "full-zwnj",
       "font": "full",
       "text": "ऩ‌X",
@@ -7923,6 +8431,178 @@
       "advance": 80.0,
       "black_area": 1016,
       "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-zwnj",
+      "font": "no-ignorable",
+      "text": "ऩ‌X",
+      "codepoints": [
+        2345,
+        8204,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80
+    },
+    {
+      "name": "no-ignorable-929-cgj",
+      "font": "no-ignorable",
+      "text": "ऩ͏X",
+      "codepoints": [
+        2345,
+        847,
+        88
+      ],
+      "rows": [
+        [
+          282,
+          1500,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ],
+      "advance": 50.0,
+      "black_area": 560,
+      "ink_extent": 50
+    },
+    {
+      "name": "no-ignorable-934-cgj",
+      "font": "no-ignorable",
+      "text": "ऴ͏X",
+      "codepoints": [
+        2356,
+        847,
+        88
+      ],
+      "rows": [
+        [
+          284,
+          1700,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ],
+      "advance": 54.0,
+      "black_area": 592,
+      "ink_extent": 54
+    },
+    {
+      "name": "no-ignorable-958-cgj",
+      "font": "no-ignorable",
+      "text": "क़͏X",
+      "codepoints": [
+        2392,
+        847,
+        88
+      ],
+      "rows": [
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          2
+        ]
+      ],
+      "advance": 60.0,
+      "black_area": 800,
+      "ink_extent": 60
     },
     {
       "name": "full-long-31",

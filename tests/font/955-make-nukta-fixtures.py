@@ -22,13 +22,15 @@ composites = [c for c in range(0x900, 0x980) if ud.decomposition(chr(c))]
 assert composites == [0x929, 0x931, 0x934, *range(0x958, 0x960)]
 manifest = {'fonttools': fontTools.version, 'harfbuzz': hb.version_string(),
             'unicode': ud.unidata_version, 'fonts': {}, 'cases': []}
-for label in ['full', 'no-base', 'no-nukta', 'no-composite', 'nominal']:
+for label in ['full', 'no-base', 'no-nukta', 'no-composite', 'nominal', 'no-ignorable']:
     f = TTFont(HERE/'927-whole.ttf', recalcTimestamp=False)
     mapping = f.getBestCmap().copy()
     # Non-selector ignorables have a nominal empty, non-GDEF-mark glyph:
     # retain same-face context without confounding hidden GPOS offsets.
     for cp in [0x34f,0x200c,0x200d]: mapping[cp] = mapping[0x20]
     for cp in [0xfe0f,0xe0100]: mapping.pop(cp, None)
+    if label == 'no-ignorable':
+        for cp in [0x34f,0x200c,0x200d]: mapping.pop(cp, None)
     order = f.getGlyphOrder()[:]
     # Distinct nominal/composed glyphs make recomposition observable, unlike
     # a cmap alias. Components, GSUB and both GPOS anchor stages remain visible.
@@ -104,6 +106,10 @@ for name,text in [('order','\u0958\u0315\u0323'),('block','\u0928\u0301\u093c'),
                   ('matra-barrier','\u0929\u093e'),('mixed','\u0958\u0929'),
                   ('zero-width-nonmark','\u0929\u200d'),('zwnj','\u0929\u200c')]:
     add('full',name,text+'X')
+    if name in ('cgj-block','zero-width-nonmark','zwnj'):
+        add('no-ignorable',name,text+'X')
+for cp in [0x929,0x934,0x958]:
+    add('no-ignorable',f'{cp:X}-cgj',chr(cp)+'\u034fX')
 for count in [31,32,33,64]:
     add('full',f'long-{count}', '\u0958'+'\u0315'*(count-2)+'\u0323'+'X')
 (HERE/'955-nukta-oracle.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')

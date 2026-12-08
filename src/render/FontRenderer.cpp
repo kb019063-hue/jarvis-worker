@@ -5993,6 +5993,11 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         // A sequence-selected face overrides the legacy RTL run heuristic.
         if (!face && !runs.empty() && cur_face &&
             (is_join_control(cp) || is_variation_selector(cp) ||
+             // CGJ is normalization input even when the face has no cmap
+             // glyph for it. Keep this invisible Indic mark in the selected
+             // face run, as selectors/joiners already are; otherwise a missing
+             // CGJ silently turns a mark-bearing Indic run into all_simple.
+             (sc == kTagDev2 && cp == 0x034Fu) ||
              (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;

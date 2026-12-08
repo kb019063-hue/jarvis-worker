@@ -1,0 +1,33 @@
+# A sheet's rule list has no `@import`, `@namespace` or `@layer` statement, `insertRule` refuses the ones a browser takes, and with no index it appends
+
+What is left beside Phase 928, measured on 8 December 2026 by the landing
+session against Chromium 158, on `main` at `d0c8f7a` with #928 (61 questions
+about `insertRule` and `deleteRule`: 20 as Chromium has them before it and
+30 with it, none lost; a misplaced `@import` now throws
+`HierarchyRequestError`). `kinds` is the list of the rules' kinds after the
+call.
+
+| the sheet's text | the call | here, with #928 | Chromium |
+| :--- | :--- | :--- | :--- |
+| empty | `insertRule('@import url(x.css);', 0)` | throws `SyntaxError`; no rule | returns 0; `Import` |
+| `p { color: red }` | `insertRule('@import url(x.css);', 0)` | throws `SyntaxError` | returns 0; `Import, Style` |
+| `@import url(a.css); p { color: red }` | none: `cssRules` | `Style` | `Import, Style` |
+| the same | `insertRule('q { color: blue }', 0)` | returns 0; `Style, Style` | throws `HierarchyRequestError` |
+| empty | `insertRule('@namespace svg url(http://www.w3.org/2000/svg);', 0)` | throws `SyntaxError` | returns 0; `Namespace` |
+| `p { color: red }` | the same `@namespace` at 0 | throws `SyntaxError` | throws `InvalidStateError` |
+| `@import url(a.css);` | `insertRule('@layer a;', 0)` | throws `SyntaxError` | returns 0; `LayerStatement, Import` |
+| `p { color: red }` | `insertRule('@supports (display: grid) { a { color: red } }', 0)` | throws `SyntaxError` | returns 0; `Supports, Style` |
+| `p { color: red }` | `insertRule('q { color: blue }')`, no index | returns 1; `p` is still first | returns 0; `q` is first |
+| `@namespace svg url(x); p { color: red }` | `deleteRule(0)` | deletes the style rule | throws `InvalidStateError` |
+
+So: an `@import`, an `@namespace` and an `@layer` statement in a sheet's
+text make no rule in `cssRules` (`sheet.cssRules[0]` of `@import
+url("x.css") screen;` is not there, where Chromium has a `CSSImportRule`
+with `href`, `media` and `cssText`); `insertRule` refuses a well-placed
+one, and an `@supports` block, as a syntax error; and an `insertRule` with
+no index puts the rule last, where Chromium puts it first.
+
+Phase 928's own row says that it reports the wrong place of an `@import`
+and keeps the loading of a valid one out. This is the rest.
+
+**Still open:** all of it.

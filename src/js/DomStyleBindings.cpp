@@ -265,8 +265,15 @@ bool is_length_unit(const std::string& unit) {
 // A length or percentage. "0" becomes "0px"; any other bare number is not one.
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
-    if (is_function_value(lower, "calc") || is_function_value(lower, "var") || is_function_value(lower, "min") ||
-        is_function_value(lower, "max") || is_function_value(lower, "clamp") || is_function_value(lower, "env")) {
+    if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
+        is_function_value(lower, "clamp")) {
+        // The echo is the folded, sorted form both references write (Phase 932,
+        // include/litebird/css/Calc.hpp). A form that form does not cover keeps
+        // the text as it was written.
+        if (!litebird::canonicalize_calc_folded(lower, out)) out = text;
+        return true;
+    }
+    if (is_function_value(lower, "var") || is_function_value(lower, "env")) {
         out = text;
         return true;
     }
@@ -7028,6 +7035,79 @@ std::string serialize_declarations(const std::vector<RawDeclaration>& declaratio
     return out;
 }
 
+// Recognize the conservative subset of @import rules whose URL is a quoted
+// string or a simple url() token. This is only used for placement errors: a
+// legal import still needs a CSSImportRule and a loader, which we do not invent.
+bool recognized_import_rule(const std::string& text) {
+    std::size_t p = 0;
+    const auto trivia = [&]() {
+        for (;;) {
+            while (p < text.size() && is_ascii_space(text[p])) ++p;
+            if (p + 1 >= text.size() || text[p] != '/' || text[p + 1] != '*') break;
+            auto end = text.find("*/", p + 2);
+            p = end == std::string::npos ? text.size() : end + 2;
+        }
+    };
+    const auto string_token = [&]() {
+        char quote = text[p++];
+        while (p < text.size()) {
+            const char c = text[p++];
+            if (c == quote) return true;
+            if (c == '\n' || c == '\r' || c == '\f') return false;
+            if (c == '\\') {
+                if (p == text.size()) return false;
+                if (text[p] == '\n' || text[p] == '\r' || text[p] == '\f') return false;
+                ++p;
+            }
+        }
+        return false; // EOF-closed string tokens remain outside this subset.
+    };
+    trivia();
+    if (p + 7 > text.size() || ascii_lower(text.substr(p, 7)) != "@import") return false;
+    p += 7;
+    if (p < text.size() && !is_ascii_space(text[p]) && text[p] != '"' && text[p] != '\'' &&
+        !(text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*')) return false;
+    trivia();
+    if (p >= text.size()) return false;
+    if (text[p] == '"' || text[p] == '\'') {
+        if (!string_token()) return false;
+    } else {
+        if (p + 4 > text.size() || ascii_lower(text.substr(p, 4)) != "url(") return false;
+        p += 4;
+        trivia();
+        if (p < text.size() && (text[p] == '"' || text[p] == '\'')) {
+            if (!string_token()) return false;
+            trivia();
+        } else {
+            while (p < text.size() && text[p] != ')' && !is_ascii_space(text[p])) {
+                const char c = text[p++];
+                if (c == '"' || c == '\'' || c == '(' || c < 0x20 || c == 0x7f) return false;
+                if (c == '\\') {
+                    if (p == text.size() || text[p] == '\n' || text[p] == '\r' || text[p] == '\f') return false;
+                    ++p;
+                }
+            }
+            trivia();
+        }
+        if (p == text.size() || text[p++] != ')') return false;
+    }
+    // An arbitrary media-query prelude is parsed by browsers as a query or
+    // as "not all". Reject blocks, extra rules and unterminated constructs.
+    int parentheses = 0;
+    while (p < text.size()) {
+        if (text[p] == '/' && p + 1 < text.size() && text[p + 1] == '*') { trivia(); continue; }
+        const char c = text[p];
+        if (c == '"' || c == '\'') { if (!string_token()) return false; continue; }
+        ++p;
+        if (c == '\\') { if (p == text.size()) return false; ++p; }
+        else if (c == '(') ++parentheses;
+        else if (c == ')') { if (parentheses == 0) return false; --parentheses; }
+        else if (c == '{' || c == '}') return false;
+        else if (c == ';' && parentheses == 0) { trivia(); return p == text.size(); }
+    }
+    return parentheses == 0;
+}
+
 // `insertRule` consumes one complete rule, including an EOF-closed block.
 // Comments and strings are tokens, so their braces are not block delimiters.
 bool parse_inserted_rule(const std::string& text, SheetRulePtr& out) {
@@ -7495,6 +7575,10 @@ void setup_media_rule(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSMediaRule': the index (" + std::to_string(index) +
                           ") is larger than the number of rules (" + std::to_string(rules.size()) + ").");
         }
+        if (recognized_import_rule(text)) {
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSMediaRule': an @import rule cannot be nested.");
+        }
         SheetRulePtr rule;
         if (!parse_inserted_rule(text, rule)) {
             throw_dom(realm, "SyntaxError",
@@ -7793,6 +7877,12 @@ void setup_style_sheet(Iface& I) {
                       "Failed to execute 'insertRule' on 'CSSStyleSheet': the index (" + std::to_string(index) +
                           ") is larger than the number of rules (" +
                           std::to_string(state.sheet->rules.size()) + ").");
+        }
+        if (!state.own_sheet && index > 0 && recognized_import_rule(text)) {
+            // This engine cannot store import rules yet, so any rule before
+            // this position is necessarily a non-import rule.
+            throw_dom(realm, "HierarchyRequestError",
+                      "Failed to execute 'insertRule' on 'CSSStyleSheet': an @import rule must precede other rules.");
         }
         SheetRulePtr rule;
         if (!parse_inserted_rule(text, rule)) {

@@ -37,6 +37,16 @@ public:
 
     // Navigation API
     bool navigate_to(const std::string& url);
+    /// A navigation that carries a referrer (Phase 919): `referrer_url` is
+    /// the page the navigation came from, `referrer_policy` the policy it
+    /// is worked out by — the anchor's own `referrerpolicy` attribute, else
+    /// the navigating document's. The first hop sends the policy's answer
+    /// as its `Referer`, and the page built from the response answers
+    /// `document.referrer` with the same string, "" where the policy said
+    /// none. The plain overload navigates with no referrer, as a typed
+    /// address does.
+    bool navigate_to(const std::string& url, const std::string& referrer_url,
+                     const std::string& referrer_policy);
     bool reload();
     bool back();
     bool forward();
@@ -123,6 +133,10 @@ private:
     void cancel_animation_timer();
     uint32_t m_animation_timer_id{0};
     bool m_animation_timer_armed{false};
+    /// The referrer the navigation in flight carries, already processed by
+    /// its policy: `show_page` puts it on the document it builds and clears
+    /// it (Phase 919).
+    std::string m_pending_referrer;
     void scan_interactive_elements();
     Rect compute_element_bounds(const std::shared_ptr<Element>& el, const std::shared_ptr<LayoutBox>& box) const;
 
@@ -138,6 +152,11 @@ private:
 
     std::string m_current_url;
     std::vector<std::string> m_history;
+    // Each entry's referrer, the way the session history entry keeps it:
+    // what the navigation to that URL carried behind it, and the policy it
+    // was worked out under — a back or forward re-sends both (Phase 919).
+    std::vector<std::string> m_history_referrers;
+    std::vector<std::string> m_history_policies;
     size_t m_history_index{0};
 
     std::shared_ptr<Document> m_document;

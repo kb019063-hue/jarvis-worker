@@ -270,5 +270,62 @@ not fixed by expanding this patch to non-Indic scripts.
 Final published sanitizer for `f742a22` passes **10189 checks**; all **915
 engine suites +114 cross-origin checks**, broad conformance/differentials,
 156 own CLI cases and fresh strict119-page pixels pass. Exclusive fuzz and
-fresh same-main isolated costs are running. No landing claim is made on
-the older width-only trial or on interrupted validation.
+fresh same-main isolated costs also pass. The final evidence below, not the
+older width-only trial or interrupted validation, is the landing basis.
+
+
+## Final published source, refreshed-main costs and completion
+
+Final production is `f742a22`, published before its canonical own sanitizer.
+On main `ed42a062`, all **915 native suites +114 cross-origin checks** and
+**10189 canonical own ASan/UBSan checks** pass. The full standard conformance,
+parse5/XML differential, rendering and119 strict same-main pixel pages pass
+again, with the same scores/floors listed above. Relevant prior CLI gates
+pass again. The original927 normalization diagnostic is10/10. Complete
+exclusive fuzz is rerun to completion after the missing-space fix:400 parser,
+400 pipeline,600 XML,2400 media,5009 colors, Brotli53/49/6 plus2000 mutations,
+network57 curated plus150 mutations, all4 planted faults caught, zero
+findings. Seven fonts and the237-case manifest regenerate byte-identically.
+
+The fresh cost run is against the reconstructed **ed42a062** configured
+main, with candidate and copied-main controls. It is31 repetitions plus one
+warmup, rotating order,200 lines/workload, exclusive after fuzz. Ten
+pixel-invariant rows, including the new bare no-space CGJ, remain exactly
+RGBA-equal; the same four intended normalization rows differ. Each cell:
+**main / copy / candidate**, native child median wall ms.
+
+| Workload | Fresh main /copy /candidate ms |
+| --- | --- |
+| system | 49.190 / 48.932 / 46.347 |
+| ordinary | 55.108 / 55.994 / 54.752 |
+| greek-control | 52.181 / 52.528 / 51.509 |
+| covered | 51.979 / 52.540 / 55.529 |
+| excluded | 51.067 / 50.563 / 52.528 |
+| expanded | 54.857 / 52.445 / 51.168 |
+| mark-bearing | 51.989 / 52.053 / 52.152 |
+| missing-nukta | 52.723 / 54.950 / 54.222 |
+| nominal | 50.795 / 51.562 / 53.814 |
+| variation | 52.567 / 53.441 / 51.799 |
+| absent-cgj | 51.653 / 51.940 / 51.514 |
+| absent-space | 51.610 / 51.397 / 51.072 |
+| rra-exempt | 52.344 / 57.147 / 54.446 |
+| reorder | 50.792 / 50.907 / 50.200 |
+
+Slower invariant controls are not hidden: nominal **+3.019ms/5.9%**;
+rra-exempt **+2.102ms/4.0%** (its identical-main copy is slower still);
+missing-nukta **+1.499ms/2.8%**; mark-bearing **+0.163ms/0.3%**.
+Other invariant rows are lower in this run; the earlier runs show noise
+in both directions. Whole-process startup/layout/render/PNG, not isolated
+shaping. No speedup, zero-overhead, memory-saving or lowered-floor claim.
+
+Median peak RSS ranges, KiB (main /copy /candidate):
+**26796–27324 / 26788–27316 / 26724–27132**.
+
+Fresh normal binary bytes17539856→17543936 (+4080 bytes); configured CLI
+17557320→17557320. Source/link-layout growth is recorded, not called an
+optimization. Fresh final369-question trial: **main81 wrong, candidate8
+wrong,73 mended, zero LOST**. All remaining wrong answers are the same old
+927 context cases. The extra non-Indic no-space ink witness is explicitly
+left as its own pre-existing task. CI and watch-aware landing follow;
+no third chase of moving main is intended after the helper's second
+main-moved response.

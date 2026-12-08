@@ -14,6 +14,48 @@ namespace litebird {
 Document::Document() : Node(NodeType::Document) {}
 Document::~Document() = default;
 
+bool Document::element_sends_no_referrer(const Element& element) {
+    if (!element.has_attribute("rel")) return false;
+    const std::string rel(element.get_attribute("rel"));
+    auto lower_equal = [](const std::string& token, std::string_view word) {
+        if (token.size() != word.size()) return false;
+        for (std::size_t i = 0; i < word.size(); ++i) {
+            char a = token[i];
+            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+            if (a != word[i]) return false;
+        }
+        return true;
+    };
+    std::size_t at = 0;
+    while (at <= rel.size()) {
+        const std::size_t space = rel.find_first_of(" \t\r\n\f", at);
+        const std::string token =
+            rel.substr(at, space == std::string::npos ? std::string::npos : space - at);
+        if (!token.empty() && lower_equal(token, "noreferrer")) return true;
+        if (space == std::string::npos) break;
+        at = space + 1;
+    }
+    return false;
+}
+
+std::string Document::element_referrer_policy(const Element& element, const Document& document) {
+    // HTML §4.2.5's `referrerpolicy` attribute: the value trimmed and
+    // matched against the seven canonical names, case-insensitively — the
+    // legacy meta keywords (`never`, `default`, `always`) are not the
+    // attribute's, and an unknown value is the document's policy.
+    const std::string raw(element.get_attribute("referrerpolicy"));
+    std::size_t begin = 0;
+    std::size_t end = raw.size();
+    auto is_space = [](char ch) {
+        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f';
+    };
+    while (begin < end && is_space(raw[begin])) ++begin;
+    while (end > begin && is_space(raw[end - 1])) --end;
+    const std::string named = parse_referrer_policy(std::string_view(raw).substr(begin, end - begin));
+    if (!named.empty()) return named;
+    return document.effective_referrer_policy();
+}
+
 std::string Document::parse_referrer_policy(std::string_view text, bool legacy) {
     // Referrer Policy §6.6's parse of a policy list, which HTML §6.5 gives
     // `<meta name="referrer">` too: split on commas, trim the ASCII

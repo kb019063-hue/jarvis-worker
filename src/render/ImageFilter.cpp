@@ -355,6 +355,16 @@ void ImageFilter::offset(std::vector<Color>& pixels, int width, int height, int 
     pixels.swap(shifted);
 }
 
+// `feFlood` (§15.24) ignores its input: the answer is a rectangle covering the
+// filter region, in one colour at one opacity. Chromium was asked rather than
+// the prose read, because "ignores its input" is the kind of sentence that
+// could mean "paints only where the source was opaque": a `fillRect(2,2,4,4)`
+// under `feFlood` with `#00ff00` answers green at (4,4) *and* at (9,9), so the
+// whole buffer is filled and the source is not read at all.
+void ImageFilter::flood(std::vector<Color>& pixels, const Color& colour) {
+    std::fill(pixels.begin(), pixels.end(), colour);
+}
+
 void ImageFilter::apply_filter(std::vector<Color>& pixels, int width, int height, const FilterFunction& filter) {
     switch (filter.type) {
         case FilterType::Blur:
@@ -362,6 +372,9 @@ void ImageFilter::apply_filter(std::vector<Color>& pixels, int width, int height
             break;
         case FilterType::Offset:
             offset(pixels, width, height, filter.offset_x, filter.offset_y);
+            break;
+        case FilterType::Flood:
+            flood(pixels, filter.color);
             break;
         case FilterType::Brightness:
             brightness(pixels, filter.amount);

@@ -276,7 +276,10 @@ void setup_document(Iface& I) {
             if (auto root = as_document(self).document_element()) root->set_attribute("dir", to_str(value));
         });
     I.node_getter(doc, "readyState", [](Realm&, Node& self) { return str(as_document(self).ready_state()); });
-    I.node_getter(doc, "referrer", [](Realm&, Node&) { return str(""); });
+    // What the navigation to this document carried as its referrer, after
+    // the policy it was worked out by — "" for a typed address, a policy
+    // that said none, or a downgrade (Phase 919).
+    I.node_getter(doc, "referrer", [](Realm&, Node& self) { return str(as_document(self).referrer_url()); });
     I.node_getter(doc, "lastModified", [](Realm&, Node&) {
         const std::time_t now = static_cast<std::time_t>(js_current_time_ms() / 1000);
         std::tm parts{};

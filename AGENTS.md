@@ -868,7 +868,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
-| **A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height** ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
+| ~~**A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height**~~ **Done in Phase 956** ([phase](docs/phases/956-a-percentage-gap-is-a-share-of-the-width.md), [finding](docs/findings/956-a-gap-was-a-raw-number-and-a-stretched-item-was-not-re-flowed.md)) ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
 | | | | |
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |

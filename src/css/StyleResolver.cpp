@@ -1213,6 +1213,8 @@ std::size_t ComputedStyle::hash() const {
     if (!grid_template_columns.empty() || !grid_template_rows.empty() ||
         !grid_col_track_defs.empty() || !grid_row_track_defs.empty() ||
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
+        gap_percent != kNoPercent || grid_column_gap_percent != kNoPercent ||
+        grid_row_gap_percent != kNoPercent ||
         !grid_auto_rows.empty() || !grid_auto_columns.empty() ||
         !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
@@ -1225,6 +1227,9 @@ std::size_t ComputedStyle::hash() const {
         for (float v : grid_template_rows) hash_combine(h, hash_float(v));
         hash_combine(h, hash_float(grid_column_gap));
         hash_combine(h, hash_float(grid_row_gap));
+        hash_combine(h, hash_float(gap_percent));
+        hash_combine(h, hash_float(grid_column_gap_percent));
+        hash_combine(h, hash_float(grid_row_gap_percent));
         hash_combine(h, grid_col_track_defs.size());
         for (const auto& d : grid_col_track_defs) {
             hash_combine(h, hash_float(d.min_px));
@@ -2382,6 +2387,22 @@ bool StyleResolver::match_selector_impl(const std::shared_ptr<Element>& element,
     }
 
     return false;
+}
+
+/// The percentage a gap declaration names, or `kNoPercent` when it is a
+/// length. `parse_length` leaves a percentage's raw number behind — it has
+/// no containing block to resolve it against — and the layout stage
+/// resolves this one against the content box in the gap's own axis (Box
+/// Alignment 3 §8.3; row 89, where `gap: 5%` of a 400px container is 20px).
+static float gap_percent_of(std::string_view val) {
+    std::string text(css_trim_view(val));
+    if (text.empty() || text.back() != '%') return kNoPercent;
+    text.pop_back();
+    try {
+        return std::stof(text);
+    } catch (...) {
+        return kNoPercent;
+    }
 }
 
 float StyleResolver::parse_length(std::string_view val, float default_val) const {
@@ -4500,13 +4521,20 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.grid_row_gap = parse_length(part1, 0.0f);
             style.grid_column_gap = parse_length(part2, 0.0f);
             style.gap = style.grid_row_gap;
+            style.grid_row_gap_percent = gap_percent_of(part1);
+            style.grid_column_gap_percent = gap_percent_of(part2);
+            style.gap_percent = style.grid_row_gap_percent;
         } else {
             style.gap = style.grid_column_gap = style.grid_row_gap = parse_length(val, 0.0f);
+            style.gap_percent = style.grid_column_gap_percent =
+                style.grid_row_gap_percent = gap_percent_of(val);
         }
     } else if (prop == "column-gap" || prop == "grid-column-gap") {
         style.grid_column_gap = parse_length(val, 0.0f);
+        style.grid_column_gap_percent = gap_percent_of(val);
     } else if (prop == "row-gap" || prop == "grid-row-gap") {
         style.grid_row_gap = parse_length(val, 0.0f);
+        style.grid_row_gap_percent = gap_percent_of(val);
     } else if (prop == "flex-grow") {
         try { style.flex_grow = std::stof(val); } catch (...) {}
     } else if (prop == "flex-shrink") {

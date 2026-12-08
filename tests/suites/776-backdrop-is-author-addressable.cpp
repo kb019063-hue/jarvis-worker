@@ -132,11 +132,13 @@ TEST(backdrop_is_author_addressable) {
         assert(!SelectorList::parse(":where(::backdrop)", list));
         assert(!SelectorList::parse(":has(::backdrop)", list));
         // And what it does not: `::before` is still a selector that matches
-        // nothing, and `::before span` still parses, as it did before.
+        // nothing. `::before span` parsed when Phase 776 was written; since
+        // Phase 930 the matcher records `::before` and `::after` as the
+        // pseudo-elements they are, so nothing may follow them, and both
+        // references answer a SyntaxError to this selector.
         assert(SelectorList::parse("::before", list));
         assert(!list.matches(*d));
-        assert(SelectorList::parse("::before span", list));
-        assert(!list.matches(*d));
+        assert(!SelectorList::parse("::before span", list));
     }
 
     // -----------------------------------------------------------------------

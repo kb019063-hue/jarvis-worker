@@ -720,7 +720,9 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| **A shadow's value keeps its written text where both references write a canonical shadow** ([task](docs/tasks/962-a-shadows-value-keeps-its-written-text.md)) | | | |
+| ~~**A vendor-prefixed property is stored, and its value never checked**~~ **Done in Phase 962** ([phase](docs/phases/962-a-vendor-prefixed-property-is-routed-and-checked.md), [finding](docs/findings/962-what-a-vendor-prefix-names.md)) ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
+| | | | |
+| ~~**A shadow's value keeps its written text where both references write a canonical shadow**~~ **Done in Phase 974** ([phase](docs/phases/974-a-shadow-is-written-back-as-a-canonical-shadow.md), [finding](docs/findings/974-what-a-canonical-shadow-writes.md)) ([task](docs/tasks/962-a-shadows-value-keeps-its-written-text.md)) | | | |
 | | | | |
 | **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
@@ -868,7 +870,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
-| **A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height** ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
+| ~~**A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height**~~ **Done in Phase 956** ([phase](docs/phases/956-a-percentage-gap-is-a-share-of-the-width.md), [finding](docs/findings/956-a-gap-was-a-raw-number-and-a-stretched-item-was-not-re-flowed.md)) ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
 | | | | |
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
@@ -904,7 +906,13 @@ was when the last watch ended.
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
-| **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
+| ~~**`getComputedStyle` does not answer for `::before` or `::after`**~~ **Done in Phase 930** ([phase](docs/phases/930-getcomputedstyle-answers-for-before-and-after.md), [finding](docs/findings/930-a-generated-box-had-a-cascade-no-script-could-read.md)) ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
+| | | | |
+| **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)) | | | |
+| | | | |
+| **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
+| | | | |
+| **A block-level generated box is not counted in the element's height** ([task](docs/tasks/930-a-block-level-generated-box-is-not-counted-in-the-elements-height.md)) | | | |
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |

@@ -40,16 +40,17 @@ and right sides as if logical column order were always LTR.
   ASan/UBSan.
 - `make fuzz` → **0 findings** across its page, layout/pipeline, XML, media,
   color, Brotli and network fuzzers.
-- `make -j2 all && make -j2 test` → all **890 engine suites passed**, plus
-  **114/114** cross-origin checks.
+- `make -j2 all && make -j2 test` after merging current `main` → all **895
+  engine suites passed**, plus **114/114** cross-origin checks.
 - `make -j2 reference-diff` → **34/34 pages and 293/293 boxes agree** with
   Chromium 158.0.8127.0, with **0 disagreements**. The 784px block page records
   the RTL width-only child at x=742 and the fixed-margin child at x=712; the
   RTL table page records both attribute and CSS-direction source order.
 - The conformance and differential checks also passed: HTML **1973/1973**,
-  JavaScript **1154/1158**, DOM **678/678**, URL **1188/1188**, XML
-  **1718/1718**, WPT **9570/9824** with no unlisted failures, and
-  `make diff-trees` had **0 differing trees**.
+  JavaScript **1154/1158** (0 crashes or timeouts), DOM **678/678**, URL
+  **1188/1188**, XML **1718/1718**, WPT **9570/9824** with all 254 remaining
+  failures listed and **0 unlisted**, and four `make diff-trees` runs of 1,500
+  pages each had **0 differences** against corrected parse5 output.
 
 ## 4. What is still open
 

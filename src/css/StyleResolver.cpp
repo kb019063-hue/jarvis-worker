@@ -7077,6 +7077,22 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         apply_declaration(style, declaration->property, value);
     }
 
+    // CSS 2.1 §9.7 (`position`) and §9.5.1 (`float`), CSS Display 3 §2.7:
+    // an out-of-flow or floated box is **blockified**, and `inline` computes
+    // to `block`. It runs after the whole cascade, when `display` and
+    // `position` are both final, because the two declarations may come in
+    // any order. The engine's `Display` enum has no separate `inline-flex`
+    // or `inline-grid` (both parse to the block-level keyword), so the two
+    // inline forms of box are the ones that change here: without it a
+    // `position: absolute` span stayed `Display::Inline`, `build_boxes`
+    // made it an `InlineNode`, and a block child split the span out of the
+    // tree -- Chromium 158 reports `display: block` and a real box for the
+    // same element (finding 940).
+    if ((style.is_out_of_flow() || style.is_floated()) &&
+        (style.display == Display::Inline || style.display == Display::InlineBlock)) {
+        style.display = Display::Block;
+    }
+
     if (style.border_radius_percent >= 0.0f && style.width > 0.0f) {
         float ref = style.height > 0.0f ? std::min(style.width, style.height) : style.width;
         style.border_radius = ref * (style.border_radius_percent / 100.0f);

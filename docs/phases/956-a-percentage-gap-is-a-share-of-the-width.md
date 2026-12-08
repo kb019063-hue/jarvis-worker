@@ -33,7 +33,11 @@ here. This phase lands both.
   nested container's own line sizing still saw an indefinite height and
   its item read 0. The stretch case now re-runs the child's `layout()`
   at the stretched size, and the child's `layout_flex` reads that size
-  as its definite cross size for the pass. The size travels in a
+  as its definite cross size for the pass. The re-flow passes the width
+  placement already gave the box — never the equal-split probe width
+  pass 1 uses, which placement overwrites there but nothing overwrites
+  here (Lander's watch measured the difference: an item of a 300px row
+  came back 100 wide). The size travels in a
   file-local `thread_local` slot set immediately before the re-layout
   and consumed at `layout_flex`'s entry, rather than in a `LayoutBox`
   field: `tests/suites/423-html-root-layout-box.cpp` and

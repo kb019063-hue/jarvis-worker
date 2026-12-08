@@ -665,8 +665,10 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback) {
 }
 
 void LayoutBox::layout_float(float containing_width) {
-    // Floats bypass layout() (a floated inline keeps BoxType::InlineNode), so
-    // percentages and the style edges have to be resolved here instead.
+    // Floats bypass layout() -- every floated box reaches this function
+    // instead, whether it blockified here from an inline span or was a block
+    // to begin with (finding 940) -- so percentages and the style edges have
+    // to be resolved here instead.
     resolve_percentages(containing_width, 0.0f);
     apply_style_edges();
     const ComputedStyle& s = *style;

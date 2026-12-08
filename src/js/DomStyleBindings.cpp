@@ -94,20 +94,39 @@ const std::unordered_set<std::string>& known_properties() {
         "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
         "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
         "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
-        "text-shadow", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
+        "text-shadow", "text-size-adjust", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
         "transform-box", "transform-origin", "transform-style", "transition", "transition-delay",
         "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
         "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
         "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
+        // The vendor-prefixed names the two references accept. A name that is
+        // not here is refused like any unknown property, however much it
+        // looks like a property: `-moz-appearance`, `-moz-user-select` and
+        // `-webkit-overflow-scrolling` were listed so `el.style.MozAppearance`
+        // and its like had a property to write, but jsdom 31.0.0 and Chromium
+        // 158.0 both refuse every value of them, and a camel accessor that
+        // stands for no property is an expando in both (`d.style.MozAppearance
+        // = 'none'` reads `none` back and serialises nothing). Four of these
+        // are properties of their own and keep their prefix —
+        // `-webkit-text-fill-color`, `-webkit-box-orient`, `-webkit-line-clamp`
+        // and `-webkit-tap-highlight-color` — and the rest are aliases routed
+        // to the base name below (Phase 962, finding 962).
         "-webkit-appearance", "-webkit-box-shadow", "-webkit-line-clamp", "-webkit-box-orient",
-        "-webkit-overflow-scrolling", "-webkit-tap-highlight-color", "-webkit-text-fill-color",
+        "-webkit-border-top-left-radius", "-webkit-border-top-right-radius",
+        "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius",
+        "-webkit-tap-highlight-color", "-webkit-text-fill-color",
         "-webkit-text-size-adjust", "-webkit-transform", "-webkit-transition", "-webkit-user-select",
-        "-moz-appearance", "-moz-user-select",
     };
     return s_names;
 }
 
 std::string canonical_css_property(const std::string& lower) {
+    // Where a prefixed name is an alias for a base property, the base's name
+    // is what is stored and what the base's grammar is checked against. The
+    // four `-webkit-` names that are properties of their own —
+    // `-webkit-text-fill-color`, `-webkit-box-orient`, `-webkit-line-clamp`
+    // and `-webkit-tap-highlight-color` — are not here (Phase 962, finding
+    // 962; the table of what routes and what keeps its prefix is the finding's).
     static const std::unordered_map<std::string, std::string> s_aliases = {
         {"-webkit-transform", "transform"},
         {"-webkit-transition", "transition"},
@@ -126,6 +145,12 @@ std::string canonical_css_property(const std::string& lower) {
         {"-webkit-animation-timing-function", "animation-timing-function"},
         {"-webkit-box-shadow", "box-shadow"},
         {"-webkit-border-radius", "border-radius"},
+        {"-webkit-border-top-left-radius", "border-top-left-radius"},
+        {"-webkit-border-top-right-radius", "border-top-right-radius"},
+        {"-webkit-border-bottom-left-radius", "border-bottom-left-radius"},
+        {"-webkit-border-bottom-right-radius", "border-bottom-right-radius"},
+        {"-webkit-user-select", "user-select"},
+        {"-webkit-text-size-adjust", "text-size-adjust"},
         {"-webkit-appearance", "appearance"},
     };
     auto it = s_aliases.find(lower);
@@ -571,6 +596,15 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["background-clip"] = {ValueKind::Keyword, {}};
         rules["background-origin"] = {ValueKind::Keyword, {}};
         rules["appearance"] = {ValueKind::Keyword, {}};
+        // The four `-webkit-` properties that are properties of their own
+        // (Phase 962, finding 962). jsdom 31.0.0 and Chromium 158.0 both take
+        // a colour for the two colour names and the four orientation keywords
+        // for `-webkit-box-orient` (in the shared checker in CssParser.cpp,
+        // like every other keyword-only property) and refuse anything else;
+        // `-webkit-line-clamp` has the grammar of its own above.
+        rules["-webkit-text-fill-color"] = {ValueKind::Color, {}};
+        rules["-webkit-tap-highlight-color"] = {ValueKind::Color, {}};
+        rules["-webkit-box-orient"] = {ValueKind::Keyword, {}};
         // `font-weight: 700` is as valid as `bold`, so the rule is a keyword
         // *or* a number: `Number` is what the switch below falls through to
         // when no keyword matches, and the keywords are tried first.
@@ -1236,6 +1270,210 @@ bool normalize_quotes(const std::string& value, std::string& out) {
     return true;
 }
 
+// The whitespace-separated tokens of a shadow layer, with `rgba(...)` and
+// friends kept whole (`(` and `)` counted, the way StyleResolver's shadow
+// reader splits).
+std::vector<std::string> shadow_tokens(const std::string& text) {
+    std::vector<std::string> tokens;
+    std::string current;
+    int depth = 0;
+    for (char c : text) {
+        if (c == '(') ++depth;
+        else if (c == ')' && depth > 0) --depth;
+        if (is_ascii_space(c) && depth == 0) {
+            if (!current.empty()) tokens.push_back(std::move(current));
+        } else {
+            current += c;
+        }
+    }
+    if (!current.empty()) tokens.push_back(std::move(current));
+    return tokens;
+}
+
+// Whether a token is a plain length whose written number is negative (a
+// `calc()` that could evaluate to anything does not answer here).
+bool plain_negative_token(const std::string& token) {
+    std::size_t at = 0;
+    double number = 0;
+    return parse_css_number(token, at, number) && number < 0;
+}
+
+// `<shadow>#` (CSS Backgrounds 3 §7.2): `none`, or one or more shadows
+// separated by commas — each two to four lengths in x, y, blur, spread order,
+// one colour and the `inset` keyword in any order. jsdom 31.0.0 and Chromium
+// 158.0 both refuse one length (`box-shadow: 7px`), a percentage, five
+// lengths, a second colour and a second `inset`, and both take a negative
+// offset or spread but never a negative blur (Phase 962, finding 962). What a
+// valid shadow comes back as is a canonical shadow of each reference's own
+// (`0 0 2px red` is `red 0px 0px 2px` in both), which is the open row about a
+// shadow's written text, not this one — this checks, and keeps the value as
+// it was written.
+bool normalize_box_shadow(const std::string& value, std::string& out) {
+    const std::string lower = ascii_lower(value);
+    if (lower.find("var(") != std::string::npos) {
+        out = value;
+        return true;
+    }
+    if (lower == "none") {
+        out = lower;
+        return true;
+    }
+    std::size_t start = 0;
+    while (start <= value.size()) {
+        const std::size_t comma = value.find(',', start);
+        const std::string layer = trim(value.substr(start, comma == std::string::npos ? std::string::npos
+                                                                                     : comma - start));
+        std::size_t lengths = 0;
+        std::size_t colours = 0;
+        std::size_t insets = 0;
+        for (const std::string& token : shadow_tokens(layer)) {
+            const std::string token_lower = ascii_lower(token);
+            if (token_lower == "inset") {
+                if (++insets > 1) return false;
+                continue;
+            }
+            std::string canonical;
+            if (normalize_length(token, canonical) && canonical.back() != '%') {
+                // The blur is the third length; it alone takes no negative.
+                if (lengths == 2 && plain_negative_token(token)) return false;
+                if (++lengths > 4) return false;
+                continue;
+            }
+            unsigned named = 0;
+            if (token_lower == "transparent" || token_lower == "currentcolor" ||
+                Color::named_color_value(token_lower, named)) {
+                ++colours;
+                continue;
+            }
+            CssColor parsed;
+            if (CssColor::parse(token, parsed)) {
+                ++colours;
+                continue;
+            }
+            return false;
+        }
+        if (lengths < 2 || lengths > 4 || colours > 1) return false;
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+        if (start == value.size()) return false;  // a trailing comma is no second shadow
+    }
+    out = value;
+    return true;
+}
+
+// `auto | none | <percentage>` (CSS Text 4 §7.2). Both references refuse
+// anything else — `text-size-adjust: 5px` leaves the block unchanged — and
+// answer the accepted values as written (Phase 962, finding 962).
+bool normalize_text_size_adjust(const std::string& value, std::string& out) {
+    const std::string lower = ascii_lower(value);
+    if (lower.find("var(") != std::string::npos) {
+        out = value;
+        return true;
+    }
+    if (lower == "auto" || lower == "none") {
+        out = lower;
+        return true;
+    }
+    std::size_t at = 0;
+    double number = 0;
+    if (parse_css_number(lower, at, number) && at + 1 == lower.size() && lower[at] == '%') {
+        out = format_number(number) + "%";
+        return true;
+    }
+    return false;
+}
+
+// `-webkit-line-clamp: none | <integer>`, an integer from one up: both
+// references take `none` and `1`, `3`, and refuse `0`, `-1`, `2.5` and any
+// keyword that is not `none` (Phase 962, finding 962). jsdom writes the
+// accepted name back as `line-clamp: N -webkit-legacy` where Chromium keeps
+// the prefixed one, so a suite grades the refusal and the read, not the
+// serialised name.
+bool normalize_line_clamp(const std::string& value, std::string& out) {
+    const std::string lower = ascii_lower(value);
+    if (lower.find("var(") != std::string::npos) {
+        out = value;
+        return true;
+    }
+    if (lower == "none") {
+        out = lower;
+        return true;
+    }
+    std::size_t at = 0;
+    double number = 0;
+    if (parse_css_number(lower, at, number) && at == lower.size() && number >= 1 &&
+        number == static_cast<double>(static_cast<long long>(number))) {
+        out = format_number(number);
+        return true;
+    }
+    return false;
+}
+
+// A conservative content value made entirely of string tokens. Consume CSS
+// escapes before serializing the decoded bytes as CSSOM strings; never apply
+// this to custom properties, var(), URL tokens or other property grammars.
+// A bad string (unescaped newline) is left to the existing parser, not silently
+// turned into a different declaration. EOF closes a string per CSS Syntax.
+bool canonical_content_strings(const std::string& value, std::string& out) {
+    std::string result;
+    std::size_t i = 0;
+    bool any = false;
+    while (i < value.size()) {
+        while (i < value.size() && is_ascii_space(value[i])) ++i;
+        if (i == value.size()) break;
+        const char quote = value[i++];
+        if (quote != '\'' && quote != '"') return false;
+        std::string decoded;
+        while (i < value.size()) {
+            char c = value[i];
+            if (c == quote) { ++i; break; }
+            if (c == '\n' || c == '\r' || c == '\f') return false;
+            if (c != '\\') { decoded += c; ++i; continue; }
+            const std::size_t start = i++;
+            if (i == value.size()) break; // trailing backslash at EOF
+            if (value[i] == '\n' || value[i] == '\r' || value[i] == '\f') {
+                const char newline = value[i++];
+                if (newline == '\r' && i < value.size() && value[i] == '\n') ++i;
+                continue;
+            }
+            const auto hex = [](char x) {
+                return (x >= '0' && x <= '9') || (x >= 'a' && x <= 'f') || (x >= 'A' && x <= 'F');
+            };
+            if (hex(value[i])) {
+                int n = 0;
+                while (i < value.size() && n < 6 && hex(value[i])) { ++i; ++n; }
+                if (i < value.size() && (value[i] == ' ' || value[i] == '\t' || value[i] == '\n' ||
+                                         value[i] == '\r' || value[i] == '\f')) {
+                    char end = value[i++];
+                    if (end == '\r' && i < value.size() && value[i] == '\n') ++i;
+                }
+            } else ++i;
+            // Bound the helper to this escape: it must not consume a second
+            // whitespace following the one that terminates a hex escape.
+            const std::string_view escape(value.data() + start, i - start);
+            std::size_t cursor = 0;
+            css_consume_escape(escape, cursor, decoded);
+        }
+        if (any) result += ' ';
+        any = true;
+        result += '"';
+        const char* digits = "0123456789abcdef";
+        for (unsigned char c : decoded) {
+            if (c == '"' || c == '\\') { result += '\\'; result += static_cast<char>(c); }
+            else if (c < 0x20 || c == 0x7f) {
+                result += '\\';
+                if (c >= 16) result += digits[c >> 4];
+                result += digits[c & 15];
+                result += ' ';
+            } else result += static_cast<char>(c);
+        }
+        result += '"';
+    }
+    if (!any) return false;
+    out = std::move(result);
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -1262,6 +1500,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         }
         return grid_property_canonical(property, value, out);
     }
+    if (property == "content" && canonical_content_strings(value, out)) return true;
     if (is_global_keyword(lower)) {
         out = lower;
         return true;
@@ -1276,6 +1515,9 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "clip-path") return normalize_clip_path(value, out);
     if (property == "will-change") return normalize_will_change(value, out);
     if (property == "quotes") return normalize_quotes(value, out);
+    if (property == "box-shadow") return normalize_box_shadow(value, out);
+    if (property == "text-size-adjust") return normalize_text_size_adjust(value, out);
+    if (property == "-webkit-line-clamp") return normalize_line_clamp(value, out);
     auto found = property_rules().find(property);
     if (found == property_rules().end()) {
         if (!inline_mode || lower.find("var(") != std::string::npos) {

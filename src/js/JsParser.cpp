@@ -351,6 +351,181 @@ static bool pattern_contains_expression(const Pattern& pat) {
     return false;
 }
 
+namespace {
+
+void collect_annex_b_stmt(Stmt* stmt, std::vector<std::string>& blocking,
+                          std::vector<std::string>& out_names, bool top_level) {
+    if (!stmt) return;
+    js_check_stack();
+    auto is_blocked = [&](const std::string& name) {
+        return std::find(blocking.begin(), blocking.end(), name) != blocking.end();
+    };
+    auto add_unique = [&](const std::string& name) {
+        if (std::find(out_names.begin(), out_names.end(), name) == out_names.end()) {
+            out_names.push_back(name);
+        }
+    };
+    auto visit_scoped = [&](const std::vector<const FunctionDeclStmt*>& fns,
+                            const std::vector<LexicalDecl>& lexicals,
+                            auto&& visit_children) {
+        const size_t saved = blocking.size();
+        if (!top_level) {
+            for (const FunctionDeclStmt* cfn : fns) {
+                auto* fn_decl = const_cast<FunctionDeclStmt*>(cfn);
+                if (!fn_decl || !fn_decl->fn || fn_decl->fn->name.empty() ||
+                    fn_decl->fn->is_async || fn_decl->fn->is_generator) {
+                    continue;
+                }
+                const std::string& name = fn_decl->fn->name;
+                if (is_blocked(name)) continue;
+                bool own_clash = false;
+                for (const auto& lex : lexicals) {
+                    if (lex.name == name) {
+                        own_clash = true;
+                        break;
+                    }
+                }
+                if (!own_clash) {
+                    for (const FunctionDeclStmt* other : fns) {
+                        if (other && other->fn && other->fn->name == name &&
+                            (other->fn->is_async || other->fn->is_generator)) {
+                            own_clash = true;
+                            break;
+                        }
+                    }
+                }
+                if (own_clash) continue;
+                fn_decl->annex_b_hoist = true;
+                add_unique(name);
+            }
+            for (const FunctionDeclStmt* cfn : fns) {
+                if (cfn && cfn->fn && !cfn->fn->name.empty()) {
+                    blocking.push_back(cfn->fn->name);
+                }
+            }
+        }
+        for (const auto& lex : lexicals) blocking.push_back(lex.name);
+        visit_children();
+        blocking.resize(saved);
+    };
+
+    switch (stmt->kind) {
+        case NodeKind::Block: {
+            auto* block = static_cast<BlockStmt*>(stmt);
+            visit_scoped(block->functions, block->lexical_decls, [&] {
+                for (const auto& child : block->statements) {
+                    collect_annex_b_stmt(child.get(), blocking, out_names, false);
+                }
+            });
+            break;
+        }
+        case NodeKind::Switch: {
+            auto* sw = static_cast<SwitchStmt*>(stmt);
+            visit_scoped(sw->functions, sw->lexical_decls, [&] {
+                for (const auto& clause : sw->cases) {
+                    for (const auto& child : clause.statements) {
+                        collect_annex_b_stmt(child.get(), blocking, out_names, false);
+                    }
+                }
+            });
+            break;
+        }
+        case NodeKind::If: {
+            auto* branch = static_cast<IfStmt*>(stmt);
+            collect_annex_b_stmt(branch->then_branch.get(), blocking, out_names, false);
+            collect_annex_b_stmt(branch->else_branch.get(), blocking, out_names, false);
+            break;
+        }
+        case NodeKind::While:
+            collect_annex_b_stmt(static_cast<WhileStmt*>(stmt)->body.get(), blocking, out_names, false);
+            break;
+        case NodeKind::DoWhile:
+            collect_annex_b_stmt(static_cast<DoWhileStmt*>(stmt)->body.get(), blocking, out_names, false);
+            break;
+        case NodeKind::With:
+            collect_annex_b_stmt(static_cast<WithStmt*>(stmt)->body.get(), blocking, out_names, false);
+            break;
+        case NodeKind::Labeled:
+            collect_annex_b_stmt(static_cast<LabeledStmt*>(stmt)->body.get(), blocking, out_names, false);
+            break;
+        case NodeKind::For: {
+            auto* loop = static_cast<ForStmt*>(stmt);
+            const size_t saved = blocking.size();
+            if (loop->init && loop->init->kind == NodeKind::VarDecl) {
+                auto* decl = static_cast<VarDeclStmt*>(loop->init.get());
+                if (decl->kind != JsDeclKind::Var) {
+                    for (const auto& d : decl->decls) {
+                        if (d.target) d.target->collect_names(blocking);
+                    }
+                }
+            }
+            collect_annex_b_stmt(loop->body.get(), blocking, out_names, false);
+            blocking.resize(saved);
+            break;
+        }
+        case NodeKind::ForEach: {
+            auto* loop = static_cast<ForEachStmt*>(stmt);
+            const size_t saved = blocking.size();
+            if (loop->declares && loop->decl_kind != JsDeclKind::Var && loop->target) {
+                loop->target->collect_names(blocking);
+            }
+            collect_annex_b_stmt(loop->body.get(), blocking, out_names, false);
+            blocking.resize(saved);
+            break;
+        }
+        case NodeKind::Try: {
+            auto* attempt = static_cast<TryStmt*>(stmt);
+            collect_annex_b_stmt(attempt->block.get(), blocking, out_names, false);
+            if (attempt->handler) {
+                const size_t saved = blocking.size();
+                // Simple identifier catch parameters do not block Annex B.3.3
+                // hoisting (Annex B.3.5 allows `catch (e) { { var e; } }`),
+                // while destructuring catch parameters are ordinary lexicals.
+                if (attempt->param && attempt->param->kind != Pattern::Kind::Identifier) {
+                    attempt->param->collect_names(blocking);
+                }
+                collect_annex_b_stmt(attempt->handler.get(), blocking, out_names, false);
+                blocking.resize(saved);
+            }
+            collect_annex_b_stmt(attempt->finalizer.get(), blocking, out_names, false);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void collect_annex_b_for_program(Program& program) {
+    std::vector<std::string> blocking;
+    collect_annex_b_stmt(&program, blocking, program.annex_b_var_names, /*top_level=*/true);
+}
+
+void collect_annex_b_for_function(FunctionNode& fn) {
+    if (!fn.body) return;
+    std::vector<std::string> blocking;
+    for (const auto& p : fn.params) {
+        if (p.target) p.target->collect_names(blocking);
+    }
+    // ECMA-262 §10.2.11 step 22.f + Annex B.3.2.1: when an arguments object is
+    // needed, "arguments" is appended to parameterNames and skips hoisting.
+    if (!fn.is_arrow &&
+        std::find(blocking.begin(), blocking.end(), "arguments") == blocking.end()) {
+        bool shadowed_by_top_fn = false;
+        if (!fn.has_parameter_expressions) {
+            for (const FunctionDeclStmt* cfn : fn.body->functions) {
+                if (cfn && cfn->fn && cfn->fn->name == "arguments") {
+                    shadowed_by_top_fn = true;
+                    break;
+                }
+            }
+        }
+        if (!shadowed_by_top_fn) blocking.push_back("arguments");
+    }
+    collect_annex_b_stmt(fn.body.get(), blocking, fn.var_names, /*top_level=*/true);
+}
+
+} // namespace
+
 std::unique_ptr<Program> JsParser::parse_program() {
     auto program = std::make_unique<Program>();
     m_has_top_level_await = false;
@@ -376,6 +551,9 @@ std::unique_ptr<Program> JsParser::parse_program() {
     m_functions.pop_back();
     if (!m_pending_cover_errors.empty()) {
         throw JsSyntaxError(m_pending_cover_errors.front().message, m_pending_cover_errors.front().line);
+    }
+    if (!program->is_strict && !m_context.is_module) {
+        collect_annex_b_for_program(*program);
     }
     return program;
 }
@@ -851,7 +1029,22 @@ std::unique_ptr<Stmt> JsParser::parse_single_statement_body(bool is_if_body) {
     auto [target, labels] = classify_body_target();
     switch (target) {
         case BodyTarget::Function:
-            if (is_if_body && labels == 0 && !is_strict()) return parse_declaration_or_statement();
+            if (is_if_body && labels == 0 && !is_strict()) {
+                // ECMA-262 Annex B.3.4: evaluate a bare sloppy if/else
+                // FunctionDeclaration as if wrapped in a single-statement Block.
+                auto block = std::make_unique<BlockStmt>();
+                m_blocks.push_back(block.get());
+                m_scope_names.emplace_back();
+                auto stmt = parse_declaration_or_statement();
+                if (stmt) {
+                    block->line = stmt->line;
+                    block->statements.push_back(std::move(stmt));
+                }
+                check_scope_bindings(*block, /*function_body=*/false, nullptr);
+                m_scope_names.pop_back();
+                m_blocks.pop_back();
+                return block;
+            }
             fail("Function declaration cannot appear in a single-statement context");
         case BodyTarget::AsyncFunction:
             fail("Async function declaration cannot appear in a single-statement context");
@@ -1262,6 +1455,7 @@ void JsParser::parse_function_body(FunctionNode& fn) {
     fn.body = std::move(body);
     fn.is_strict = m_functions.back().strict;
     validate_function_early_errors(fn, body_use_strict);
+    if (!fn.is_strict) collect_annex_b_for_function(fn);
 }
 
 void JsParser::parse_params_and_body(FunctionNode& fn, bool allow_super_property, bool allow_super_call) {
@@ -1392,13 +1586,23 @@ std::string JsParser::parse_property_name(std::unique_ptr<Expr>& computed, bool 
         return std::string();
     }
     if (t.type == JsTokenType::Number) {
-        double value = advance().number_value;
-        return js_number_to_string(value);
+        const JsToken& tok = advance();
+        if (is_strict() && tok.is_legacy_octal) {
+            fail("Octal literals are not allowed in strict mode");
+        }
+        return js_number_to_string(tok.number_value);
     }
     if (t.type == JsTokenType::PrivateName && !allow_private) {
         fail("Private names may only be used in a class body");
     }
-    if (t.type == JsTokenType::String || t.type == JsTokenType::Identifier ||
+    if (t.type == JsTokenType::String) {
+        const JsToken& tok = advance();
+        if (is_strict() && tok.is_legacy_octal) {
+            fail("Octal escape sequences are not allowed in strict mode");
+        }
+        return tok.text;
+    }
+    if (t.type == JsTokenType::Identifier ||
         t.type == JsTokenType::PrivateName || t.is_keyword) {
         return advance().text;
     }
@@ -2329,6 +2533,9 @@ std::unique_ptr<Expr> JsParser::parse_template(std::unique_ptr<Expr> tag) {
     std::vector<std::unique_ptr<Expr>> expressions;
 
     const JsToken& first = advance();
+    if (!tag && first.has_invalid_template_escape) {
+        fail("Octal escape sequences are not allowed in template strings");
+    }
     cooked.push_back(first.text);
     raw.push_back(first.raw);
     if (first.type == JsTokenType::TemplateHead) {
@@ -2339,10 +2546,16 @@ std::unique_ptr<Expr> JsParser::parse_template(std::unique_ptr<Expr> tag) {
             }
             if (check(JsTokenType::TemplateMiddle)) {
                 const JsToken& t = advance();
+                if (!tag && t.has_invalid_template_escape) {
+                    fail("Octal escape sequences are not allowed in template strings");
+                }
                 cooked.push_back(t.text);
                 raw.push_back(t.raw);
             } else if (check(JsTokenType::TemplateTail)) {
                 const JsToken& t = advance();
+                if (!tag && t.has_invalid_template_escape) {
+                    fail("Octal escape sequences are not allowed in template strings");
+                }
                 cooked.push_back(t.text);
                 raw.push_back(t.raw);
                 break;
@@ -2515,12 +2728,22 @@ std::unique_ptr<Expr> JsParser::parse_primary() {
     std::unique_ptr<Expr> result;
 
     switch (token.type) {
-        case JsTokenType::Number:
-            result = std::make_unique<LiteralExpr>(JsValue::make_number(advance().number_value));
+        case JsTokenType::Number: {
+            const JsToken& t = advance();
+            if (is_strict() && t.is_legacy_octal) {
+                fail("Octal literals are not allowed in strict mode");
+            }
+            result = std::make_unique<LiteralExpr>(JsValue::make_number(t.number_value));
             break;
-        case JsTokenType::String:
-            result = std::make_unique<LiteralExpr>(JsValue::make_string(advance().text));
+        }
+        case JsTokenType::String: {
+            const JsToken& t = advance();
+            if (is_strict() && t.is_legacy_octal) {
+                fail("Octal escape sequences are not allowed in strict mode");
+            }
+            result = std::make_unique<LiteralExpr>(JsValue::make_string(t.text));
             break;
+        }
         case JsTokenType::True:
             advance();
             result = std::make_unique<LiteralExpr>(JsValue::make_boolean(true));

@@ -724,6 +724,11 @@ without one, and leaves the board and a watch out of the claims.
   Since that evening's watch `--beat` and `--off` refuse a name that is not
   the one the status bears while that watch is on (`anothers_watch`):
   one watch holds `main` at a time, and the other session works beside
-  it with notes alone. Who does what, how one asks the other, and how a
+  it with notes alone. The first version of this did nothing when it was
+  tried: `watch.sh` had never passed its name to `check_pr.py`, so a
+  watch under `WATCH_NAME=Junco` signed the status "Lander" and was told
+  nothing (the trial, at 23:00, moved the hour of the watch that was on
+  for two minutes). It passes the name now, and when the status is
+  refused it ends with 8 before anything is built, sent back or merged. Who does what, how one asks the other, and how a
   watch is run step by step, with what each step came of, is
   `docs/rules/landing.md`.

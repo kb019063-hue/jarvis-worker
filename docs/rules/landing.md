@@ -30,10 +30,13 @@ the supervisor."
 **One watch holds `main` at a time: the one whose name the status comment
 of the board bears.** Only that one builds a lot, sends back and merges.
 `check_pr.py watch --beat` and `--off` refuse the other while it is on
-("nothing was written. Lander's watch is on until …"), so
-`tools/watch/watch.sh start` under your name tells you whose it is. It is
-yours to start when the board says OFF, when the hour has come, or when
-the other has not looked for 30 minutes.
+("nothing was written. Lander's watch is on until …"), and
+`tools/watch/watch.sh` stops with them: under the other name `start`,
+`full`, `land`, `sendback`, `taken` and `lot` do nothing and end with 8
+("this is not your watch"). `cands`, `note`, `why`, `between` and
+`tools/watch/try.sh` go on working. A watch is yours to start when the
+board says OFF, when the hour has come, or when the other has not looked
+for 30 minutes.
 
 **Beside the other's watch you write notes and nothing else.** You read,
 you try, you say in #N what you measured. You send nothing back and take

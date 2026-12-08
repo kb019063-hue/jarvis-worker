@@ -500,8 +500,27 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   # watch is on. The two of 28 November stood 91 seconds and three minutes
   # and a half. A look costs one answer of GitHub's and one write.
   if [ "${1:-}" = "due" ] && [ -n "$last" ] && [ $((now - last)) -lt "${WATCH_BEAT_SECONDS:-60}" ]; then return 0; fi
-  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" > "$STATE/beat.out" 2>&1; then echo "$now" > "$STATE/beat.at"
-  else echo "the beat failed: $(tail -1 "$STATE/beat.out" | cut -c1-200)" >&2; fi
+  # --name: until 8 December 2026 the status was written under check_pr.py's
+  # own default, "Lander", whatever WATCH_NAME said, so a second landing
+  # session would have signed the first one's name, and check_pr.py could
+  # not have told the two apart.
+  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" --name "$NAME" > "$STATE/beat.out" 2>&1; then echo "$now" > "$STATE/beat.at"
+  else
+    echo "the beat failed: $(tail -1 "$STATE/beat.out" | cut -c1-200)" >&2
+    # Two landing sessions since 8 December 2026 (docs/rules/landing.md).
+    # check_pr.py writes no status under one name while the other's watch
+    # is on. Until that evening this function said "the beat failed" in one
+    # line and went on, so `full` and `land` under the second name would
+    # have built and merged a lot beside a watch that knew nothing of it.
+    # It stops here now, and with it every command that begins with the
+    # beat but `cands`, which only reads. `note`, `why`, `between` and
+    # tools/watch/try.sh do not begin with it: they are what is done beside
+    # the other's watch.
+    if grep -q "'s watch is on until .*one watch at a time holds" "$STATE/beat.out"; then
+      echo "$NAME: this is not your watch, so nothing is built, sent back or merged under it (\`$cmd\` did nothing). \`cands\`, \`note\`, \`why\`, \`between\` and tools/watch/try.sh are yours beside it" >&2
+      [ "$cmd" = "cands" ] || exit 8
+    fi
+  fi
   # What the look found on the board that is not the watch's own (a status
   # somebody else wrote under it): said every time, to be dealt with.
   grep '^!!' "$STATE/beat.out" >&2
@@ -1622,7 +1641,7 @@ off)
   # The end of a watch. The hour is taken away first: a `cands` or a `lot`
   # after this would otherwise write "WATCH ON" again.
   rm -f "$STATE/end" "$STATE/end.moves" "$STATE/beat.at" "$STATE/began"
-  timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" ;;
+  timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" --name "$NAME" ;;
 
 notits)
   n="$1"

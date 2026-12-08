@@ -11,6 +11,8 @@
 #
 # SCRIPT.js begins with the line `function OUT(s) { console.log(s); }`, so the
 # same file runs here as `build/litebird --run-script SCRIPT.js PAGE.html`,
+# and it declares no `lines` at its top level (the driver has one; status 9
+# and the line when it does),
 # and the two outputs are compared line for line (tools/watch/compare.py;
 # tools/watch/try.sh does all three).
 #
@@ -61,10 +63,19 @@ JS
 fi
 [ $# -eq 2 ] && [ -f "$1" ] && [ -f "$2" ] || { echo "chrome.sh PAGE.html SCRIPT.js   |   chrome.sh --goto URL [URL...]"; exit 9; }
 python3 - "$1" "$2" > "$STATE/chrome.cases.json" <<'PY' || exit 9
-import json, sys
+import json, re, sys
 code = open(sys.argv[2]).read()
 if not code.startswith('function OUT(s) { console.log(s); }\n'):
     sys.exit('chrome.sh: %s does not begin with the line `function OUT(s) { console.log(s); }`' % sys.argv[2])
+# The driver (tools/selectors/select_ask.cjs) runs the script inside
+# `(() => { const lines = []; const OUT = ...; SCRIPT; return lines.join(...) })()`,
+# so a script that declares a `lines` of its own at its top level does not
+# run in the browser at all ("Identifier 'lines' has already been declared",
+# 8 December 2026), while the engine runs it. Said here, before the browser
+# is started, with the line.
+for number, line in enumerate(code.split('\n'), 1):
+    if re.match(r'(var|let|const)\b[^;]*?(^|[\s,])lines\s*(=|,|;|$)', line) or re.match(r'function\s+lines\b', line):
+        sys.exit('chrome.sh: %s, line %d, declares `lines` at its top level, and the driver keeps what OUT is given in a constant of that name: call yours something else' % (sys.argv[2], number))
 print(json.dumps({"cases": [{"name": "page", "html": open(sys.argv[1]).read(), "code": code}]}))
 PY
 rm -f "$STATE/chrome.out.json"

@@ -62,21 +62,25 @@ TEST(the_bytecode_vm_shadows_catch_bindings_with_elisions) {
         TestPage page;
         assert(page.js.eval("var s='',i=0,o={};o[Symbol.iterator]=function(){return {next:function(){i++;var r={done:false};Object.defineProperty(r,'value',{get:function(){s+='v';return i}});return r},return:function(){s+='r';return {}}}};var x;[,x]=o;String(s+'/'+x)").to_string() == "vr/2");
     }
-    // No TDZ, rest, nested or multi-name extension is implied.
-    for (const char* source : {
-        "try{throw [1]}catch([a]){{let [,a=a]=[3];a}}",
-        "try{throw [1]}catch([a]){{let [,a]=[3,a];a}}",
-        "try{throw [1]}catch([a]){{let [,a,b]=[3,4,5];a}}",
-        "try{throw [1]}catch([a]){{let [,[a]]=[3,[4]];a}}",
-        "try{throw [1]}catch([a]){{a;let [,a]=[3,4];a}}",
-        "try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let [,a]=[3,4];a}}}",
-    }) {
-        TestPage page;
-        bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
+    // Phase 936 added block TDZ and general multi-name/nested patterns; these now agree.
+    auto throws_ref = [](const char* source) {
+        {
+            TestPage page; bool threw = false;
+            try { page.js.run(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
         }
-        assert(refused);
-    }
+        {
+            TestPage page; bool threw = false;
+            try { page.js.eval_bytecode(source); }
+            catch (const JsThrow& e) { threw = e.value.get_property("name").to_string() == "ReferenceError"; }
+            assert(threw);
+        }
+    };
+    throws_ref("try{throw [1]}catch([a]){{let [,a=a]=[3];a}}");
+    throws_ref("try{throw [1]}catch([a]){{let [,a]=[3,a];a}}");
+    throws_ref("try{throw [1]}catch([a]){{a;let [,a]=[3,4];a}}");
+    agree("try{throw [1]}catch([a]){{let [,a,b]=[3,4,5];a}}", "4");
+    agree("try{throw [1]}catch([a]){{let [,[a]]=[3,[4]];a}}", "4");
+    agree("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let [,a]=[3,4];a}}}", "4");
 }

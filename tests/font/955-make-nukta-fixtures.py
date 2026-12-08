@@ -22,15 +22,16 @@ composites = [c for c in range(0x900, 0x980) if ud.decomposition(chr(c))]
 assert composites == [0x929, 0x931, 0x934, *range(0x958, 0x960)]
 manifest = {'fonttools': fontTools.version, 'harfbuzz': hb.version_string(),
             'unicode': ud.unidata_version, 'fonts': {}, 'cases': []}
-for label in ['full', 'no-base', 'no-nukta', 'no-composite', 'nominal', 'no-ignorable']:
+for label in ['full', 'no-base', 'no-nukta', 'no-composite', 'nominal', 'no-ignorable', 'no-space']:
     f = TTFont(HERE/'927-whole.ttf', recalcTimestamp=False)
     mapping = f.getBestCmap().copy()
     # Non-selector ignorables have a nominal empty, non-GDEF-mark glyph:
     # retain same-face context without confounding hidden GPOS offsets.
     for cp in [0x34f,0x200c,0x200d]: mapping[cp] = mapping[0x20]
     for cp in [0xfe0f,0xe0100]: mapping.pop(cp, None)
-    if label == 'no-ignorable':
+    if label in ('no-ignorable','no-space'):
         for cp in [0x34f,0x200c,0x200d]: mapping.pop(cp, None)
+    if label == 'no-space': mapping.pop(0x20)
     ka_base = mapping[0x915]
     order = f.getGlyphOrder()[:]
     # Distinct nominal/composed glyphs make recomposition observable, unlike
@@ -83,7 +84,8 @@ def add(label, name, text):
     face=hb.Face((HERE/f'955-{label}.ttf').read_bytes()); font=hb.Font(face); font.scale=(face.upem,face.upem)
     rows=[]; pixels=set(); pen=0; off=0
     # Explicit Devanagari then Latin X run, as in the independent927 oracle.
-    for chosen, sc in [(text[:-1],'Deva'),('X','Latn')]:
+    runs=[(text[:-1],'Deva'),('X','Latn')] if text.endswith('X') else [(text,'Deva')]
+    for chosen, sc in runs:
         b=hb.Buffer(); b.add_codepoints(list(map(ord,chosen))); b.direction='ltr'; b.script=sc; b.language='und'; hb.shape(font,b)
         f=TTFont(HERE/f'955-{label}.ttf')
         for g,p in zip(b.glyph_infos,b.glyph_positions):
@@ -120,6 +122,11 @@ for name,text in [('plain-order','\u0915\u0301\u0323'),('leading-order','\u0301\
         add('no-ignorable',name,text+'X')
 for cp in [0x929,0x934,0x958]:
     add('no-ignorable',f'{cp:X}-cgj',chr(cp)+'\u034fX')
+for name,text in [('bare-cgj','\u0929\u034f'),('cgj-block','\u0928\u034f\u093c'),
+                  ('excluded-cgj','\u0958\u034f'),('supported-vs','\u0929\ufe0f'),
+                  ('unsupported-vs','\u0934\U000e0100'),('default-vs','\u0958\ufe0f'),
+                  ('joiner','\u0929\u200d'),('nonjoiner','\u0929\u200c')]:
+    add('no-space',name,text)
 for count in [31,32,33,64]:
     add('full',f'long-{count}', '\u0958'+'\u0315'*(count-2)+'\u0323'+'X')
 (HERE/'955-nukta-oracle.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')

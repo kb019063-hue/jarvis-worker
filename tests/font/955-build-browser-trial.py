@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[2]
 HERE=ROOT/'tests/font'
 out=ROOT/'build/955-trial';out.mkdir(parents=True,exist_ok=True)
 source=json.loads((HERE/'955-nukta-oracle.json').read_text())
-cases=[{'name':'955 '+c['name'],'text':c['text'],'families':'f'+c['font']} for c in source['cases'] if c['font']!='no-composite' and (c['font'] in ('full','no-ignorable') or c['name']==c['font']+'-'+c['name'].split('-')[-1])]
+cases=[{'name':'955 '+c['name'],'text':c['text'],'families':'f'+c['font']} for c in source['cases'] if c['font']!='no-composite' and (c['font'] in ('full','no-ignorable','no-space') or c['name']==c['font']+'-'+c['name'].split('-')[-1])]
 prior=json.loads((HERE/'927-devanagari-script-oracle.json').read_text())
 cases += [{'name':'927 '+c['name'],'text':c['text'],'families':c['families']} for c in prior['cases']+prior['word_context_diagnostic'] if c['families'] in ('features','nominal','base,whole') and not c['name'].startswith('named-')]
 fonts={('f'+label):HERE/f'955-{label}.ttf' for label in source['fonts']}

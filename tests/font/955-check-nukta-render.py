@@ -22,7 +22,7 @@ oracle=json.loads((ROOT/'tests/font/955-nukta-oracle.json').read_text())
 # Missing-component inputs still contain missing glyphs in the direct-face
 # suite. The public matcher may choose another face there: do not pretend its
 # platform-dependent notdef ink is a rendering contract.
-cases=[c for c in oracle['cases'] if (c['font'] in ('full','no-ignorable') and not c['name'].startswith('full-long-')) or (c['name']==c['font']+'-'+c['name'].split('-')[-1] and c['font'] in ('no-base','no-nukta','nominal'))]
+cases=[c for c in oracle['cases'] if (c['font'] in ('full','no-ignorable','no-space') and not c['name'].startswith('full-long-')) or (c['name']==c['font']+'-'+c['name'].split('-')[-1] and c['font'] in ('no-base','no-nukta','nominal'))]
 css=''
 for label in oracle['fonts']:
     data=base64.b64encode((ROOT/f'tests/font/955-{label}.ttf').read_bytes()).decode()

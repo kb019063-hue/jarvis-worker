@@ -20,6 +20,9 @@
     },
     "no-ignorable": {
       "sha256": "597b988c77ab2cde20535536117292f7c03c39f3d31727b4c1a60d63c84ff1d4"
+    },
+    "no-space": {
+      "sha256": "37f2fba189784d0feaf69b1ba1b197aad73a017c8c43785e4ff36b1f2215bed4"
     }
   },
   "cases": [
@@ -8172,6 +8175,427 @@
       "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
     },
     {
+      "name": "no-space-929",
+      "font": "no-space",
+      "text": "ऩX",
+      "codepoints": [
+        2345,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
+      "name": "no-space-931",
+      "font": "no-space",
+      "text": "ऱX",
+      "codepoints": [
+        2353,
+        88
+      ],
+      "rows": [
+        [
+          283,
+          1600,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 52.0,
+      "black_area": 576,
+      "ink_extent": 52,
+      "ink_sha256": "784dc81949d29576824266deecfe162d4db5ee98b80466c5c2f767958c0ed517"
+    },
+    {
+      "name": "no-space-934",
+      "font": "no-space",
+      "text": "ऴX",
+      "codepoints": [
+        2356,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
+      "name": "no-space-958",
+      "font": "no-space",
+      "text": "क़X",
+      "codepoints": [
+        2392,
+        88
+      ],
+      "rows": [
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -1500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 60.0,
+      "black_area": 816,
+      "ink_extent": 60,
+      "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
+    },
+    {
+      "name": "no-space-959",
+      "font": "no-space",
+      "text": "ख़X",
+      "codepoints": [
+        2393,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
+      "name": "no-space-95A",
+      "font": "no-space",
+      "text": "ग़X",
+      "codepoints": [
+        2394,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
+      "name": "no-space-95B",
+      "font": "no-space",
+      "text": "ज़X",
+      "codepoints": [
+        2395,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
+      "name": "no-space-95C",
+      "font": "no-space",
+      "text": "ड़X",
+      "codepoints": [
+        2396,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
+      "name": "no-space-95D",
+      "font": "no-space",
+      "text": "ढ़X",
+      "codepoints": [
+        2397,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
+      "name": "no-space-95E",
+      "font": "no-space",
+      "text": "फ़X",
+      "codepoints": [
+        2398,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
+      "name": "no-space-95F",
+      "font": "no-space",
+      "text": "य़X",
+      "codepoints": [
+        2399,
+        88
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ],
+        [
+          58,
+          1000,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 80.0,
+      "black_area": 1016,
+      "ink_extent": 80,
+      "ink_sha256": "df90fd4210440e489f3ce66bcc7bd14d0a140f605997285a9d576121baaa952e"
+    },
+    {
       "name": "full-plain-order",
       "font": "full",
       "text": "क̣́X",
@@ -8913,6 +9337,223 @@
       "black_area": 816,
       "ink_extent": 60,
       "ink_sha256": "0270b43e318afb481d6e650f984508c03b9771b4c082320e153c1ff184026725"
+    },
+    {
+      "name": "no-space-bare-cgj",
+      "font": "no-space",
+      "text": "ऩ͏",
+      "codepoints": [
+        2345,
+        847
+      ],
+      "rows": [
+        [
+          282,
+          1500,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "advance": 30.0,
+      "black_area": 160,
+      "ink_extent": 10,
+      "ink_sha256": "b55a02d89857270fdce0b5b08f9f1f37ca3a6e1ff355b73cc0ed6ae3a5c4808b"
+    },
+    {
+      "name": "no-space-cgj-block",
+      "font": "no-space",
+      "text": "न͏़",
+      "codepoints": [
+        2344,
+        847,
+        2364
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ]
+      ],
+      "advance": 60.0,
+      "black_area": 616,
+      "ink_extent": 30,
+      "ink_sha256": "823c16e1f0a17c5929f9d76be4bed81b1f8aba54f3ce3d41445f97d0803cb1e5"
+    },
+    {
+      "name": "no-space-excluded-cgj",
+      "font": "no-space",
+      "text": "क़͏",
+      "codepoints": [
+        2392,
+        847
+      ],
+      "rows": [
+        [
+          59,
+          2000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -1500,
+          1000,
+          0
+        ]
+      ],
+      "advance": 40.0,
+      "black_area": 416,
+      "ink_extent": 20,
+      "ink_sha256": "b257f44265481723a8b4da0415cd0fd2afddb17d6695a479c2c465283c5168f4"
+    },
+    {
+      "name": "no-space-supported-vs",
+      "font": "no-space",
+      "text": "ऩ️",
+      "codepoints": [
+        2345,
+        65039
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "advance": 60.0,
+      "black_area": 600,
+      "ink_extent": 30,
+      "ink_sha256": "f3af3c2ec6580d4cadf267c89028d0bf729fb8a83c0b9b285fdcd13018cf1f6a"
+    },
+    {
+      "name": "no-space-unsupported-vs",
+      "font": "no-space",
+      "text": "ऴ󠄀",
+      "codepoints": [
+        2356,
+        917760
+      ],
+      "rows": [
+        [
+          284,
+          1700,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "advance": 34.0,
+      "black_area": 192,
+      "ink_extent": 12,
+      "ink_sha256": "7aa45264d9c94d630800451a288c800a68d178adab7b8919c9c5338f9a0f3c24"
+    },
+    {
+      "name": "no-space-default-vs",
+      "font": "no-space",
+      "text": "क़️",
+      "codepoints": [
+        2392,
+        65039
+      ],
+      "rows": [
+        [
+          285,
+          1800,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "advance": 36.0,
+      "black_area": 208,
+      "ink_extent": 13,
+      "ink_sha256": "bdc21c29c87c3e0585cac1500e682d91d22e07a8bd7f6a1a3284f4c76a1ddb08"
+    },
+    {
+      "name": "no-space-joiner",
+      "font": "no-space",
+      "text": "ऩ‍",
+      "codepoints": [
+        2345,
+        8205
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ]
+      ],
+      "advance": 60.0,
+      "black_area": 616,
+      "ink_extent": 30,
+      "ink_sha256": "823c16e1f0a17c5929f9d76be4bed81b1f8aba54f3ce3d41445f97d0803cb1e5"
+    },
+    {
+      "name": "no-space-nonjoiner",
+      "font": "no-space",
+      "text": "ऩ‌",
+      "codepoints": [
+        2345,
+        8204
+      ],
+      "rows": [
+        [
+          281,
+          3000,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          278,
+          0,
+          0,
+          -2500,
+          1000,
+          0
+        ]
+      ],
+      "advance": 60.0,
+      "black_area": 616,
+      "ink_extent": 30,
+      "ink_sha256": "823c16e1f0a17c5929f9d76be4bed81b1f8aba54f3ce3d41445f97d0803cb1e5"
     },
     {
       "name": "full-long-31",

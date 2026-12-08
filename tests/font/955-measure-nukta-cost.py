@@ -26,7 +26,7 @@ def main():
     before=Path(args.before).resolve();control=directory/'base-copy';shutil.copy2(before,control)
     binaries={'base':str(before),'base-copy':str(control),'now':str(Path(args.after).resolve())}
     face=''
-    for name in ['full','no-nukta','nominal','no-ignorable']:
+    for name in ['full','no-nukta','nominal','no-ignorable','no-space']:
         encoded=base64.b64encode((ROOT/f'tests/font/955-{name}.ttf').read_bytes()).decode()
         face+='@font-face{font-family:'+name+';src:url(data:font/ttf;base64,'+encoded+')}'
     print(f'reps={args.reps}; one warmup; rotating base/copy/current; native child median wall ms / RSS KiB',flush=True)
@@ -42,6 +42,7 @@ def main():
         ('nominal','font-family:nominal','\u0929X\u0958X',False),
         ('variation','font-family:full','\u0929\ufe0fX\u0958\ufe0fX',False),
         ('absent-cgj','font-family:no-ignorable','\u0929\u034fX\u0934\u034fX',False),
+        ('absent-space','font-family:no-space','\u0929\u034f',False),
         ('rra-exempt','font-family:full','\u0931X\u0931\u0301X',False),
         ('reorder','font-family:full','\u0958\u0315\u0323X',True),
     ]:

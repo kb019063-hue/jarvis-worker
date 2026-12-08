@@ -4565,7 +4565,14 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                 result.push_back(pg);
             }
         } else {
+            // HarfBuzz removes surviving default-ignorables when the font has
+            // no space glyph to hide them with. In Indic, retain their slots
+            // through normalization / GSUB / GPOS for barriers and attachment
+            // indices, then omit them here: glyph 0 may have visible .notdef ink.
+            // Other scripts retain their existing ignorable-output policy.
+            const bool delete_indic_ignorables = script_tag == kTagDev2 && glyph_index(0x0020u) == 0;
             for (const ShapingGlyph& st : run) {
+                if (delete_indic_ignorables && (st.feature_mask & kDefaultIgnorableBit) != 0u) continue;
                 PositionedGlyph pg;
                 pg.glyph = st.glyph;
                 pg.x_advance = st.x_advance;

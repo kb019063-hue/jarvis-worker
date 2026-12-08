@@ -59,7 +59,11 @@ TEST(the_vm_enforces_block_and_catch_tdz) {
     // Function hoisting in blocks, function bodies, and script top-level.
     agree("{var r=typeof g;function g(){return 1}function g(){return 2}r+':'+g()}", "function:2");
     agree("function f(){let g=9;{var r=typeof g;function g(){return 1}r=r+':'+g()}return r+':'+g}f()", "function:1:9");
-    agree("function f(){{{function g(){return 2}}return typeof g}}f()", "undefined");
+    // Phase 958 implements Annex B.3.3 sloppy block-function hoisting (so sloppy
+    // code sees "function" after the block, matching Node 22); strict mode stays
+    // block-scoped ("undefined").
+    agree("function f(){{{function g(){return 2}}return typeof g}}f()", "function");
+    agree("function f(){'use strict';{{function g(){return 2}}return typeof g}}f()", "undefined");
     agree("function f(g){var r=typeof g;function g(){return 1}return r+':'+g()}f(42)", "function:1");
     agree("function f(){var g=9;function g(){return 1}return g}f()", "9");
     agree("function f(){function g(){return 1}var g;return typeof g}f()", "function");

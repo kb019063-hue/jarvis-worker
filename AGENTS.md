@@ -735,8 +735,6 @@ was when the last watch ended.
 | | | | |
 | **Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing** ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
 | | | | |
-| ~~**A zero length is read back `0`, where both references read `0px`**~~ **Done in Phase 840** ([task](docs/tasks/806-a-zero-length-is-read-back-0.md)) ([phase](docs/phases/840-a-zero-length-is-read-back-with-its-unit.md), [finding](docs/findings/840-a-grammarless-length-was-echoed-as-written.md)) | | | |
-| | | | |
 | ~~**A `border-spacing` read back writes two components where the references write one**~~ **Done in Phase 907** ([task](docs/tasks/840-a-border-spacing-read-back-writes-two-components.md)) ([phase](docs/phases/907-a-one-component-border-spacing-reads-back-one-component.md), [finding](docs/findings/907-the-read-back-doubled-a-single-component.md)) | | | |
 | | | | |
 | **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
@@ -901,8 +899,6 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| ~~**`getComputedStyle` slows steeply with the number of `@container` rules: 32 rules and 32 calls take 28 seconds**~~ **Done in Phase 906** ([phase](docs/phases/906-getcomputedstyle-shares-one-reads-work.md), [finding](docs/findings/906-every-container-rule-asked-for-every-ancestor-again.md)) ([task](docs/tasks/895-getcomputedstyle-slows-steeply-with-the-number-of-container-rules.md)) | | | |
-| | | | |
 | **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
 | | | | |
 | ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
@@ -916,8 +912,6 @@ was when the last watch ended.
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
-| | | | |
-| ~~**A flex item's percentage margin and padding are shares of its own width**~~ **Done in Phase 921** ([phase](docs/phases/921-flex-item-percentage-basis.md), [finding](docs/findings/921-flex-row-layout-passed-the-probe-width-as-percentage-basis.md)) ([task](docs/tasks/898-a-flex-items-percentage-margin-is-a-share-of-its-own-width.md)) | | | |
 | | | | |
 | **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
 | | | | |

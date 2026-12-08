@@ -796,6 +796,12 @@ private:
     // Statements
     std::unique_ptr<Stmt> parse_statement();
     std::unique_ptr<Stmt> parse_declaration_or_statement();
+    // What follows in a body-or-label position, seen through `name :`
+    // labels: a declaration of one kind, `let` used as an identifier, or
+    // anything else (parsed as before).
+    enum class BodyTarget { Other, Function, AsyncFunction, GeneratorFunction, Class, Lexical, LetIdentifier };
+    std::pair<BodyTarget, size_t> classify_body_target();
+    std::unique_ptr<Stmt> parse_single_statement_body(bool is_if_body);
     std::unique_ptr<VarDeclStmt> parse_var_declaration(JsDeclKind kind, bool no_in);
     std::unique_ptr<Stmt> parse_if_statement();
     std::unique_ptr<Stmt> parse_switch_statement();

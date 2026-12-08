@@ -1,6 +1,6 @@
-# Phase 956 — two translucent layers composite in premultiplied space
+# Phase 975 — two translucent layers composite in premultiplied space
 
-Task: Canvas `filter` exists since Phase 406. Finding 956; agent Ternik.
+Task: Canvas `filter` exists since Phase 406. Finding 975; agent Ternik.
 
 ## What was wrong
 
@@ -50,7 +50,7 @@ thing twice and compare. It is now the first thing the finding says to do.
 
 ## Verification
 
-- `make suite SUITE=tests/suites/956-two-translucent-layers-composite-in-premultiplied-space.cpp`:
+- `make suite SUITE=tests/suites/975-two-translucent-layers-composite-in-premultiplied-space.cpp`:
   **1/1 passed** — the two alpha-0.1 cases that were furthest out, the same pair
   at 0.25/0.5 and 0.5/0.5, a faint layer under a strong one and a strong one
   under a faint, the transparent-over-opaque and opaque-over-translucent pairs,

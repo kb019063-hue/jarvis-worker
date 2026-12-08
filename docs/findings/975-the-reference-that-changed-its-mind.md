@@ -1,6 +1,6 @@
-# Finding 956 — the reference that changed its mind
+# Finding 975 — the reference that changed its mind
 
-Status: **closed by Phase 956**. Two translucent canvas layers were up to six
+Status: **closed by Phase 975**. Two translucent canvas layers were up to six
 channels out from Chromium, and the reason they were hard to fix was not the
 arithmetic: it was that Chromium gives two different answers for the same
 drawing depending on how many times the canvas has been drawn on.

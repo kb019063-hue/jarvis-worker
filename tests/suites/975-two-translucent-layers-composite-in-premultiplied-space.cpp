@@ -1,4 +1,4 @@
-// Phase 956, finding 956: two translucent layers composite in premultiplied
+// Phase 975, finding 975: two translucent layers composite in premultiplied
 // space, and the low-alpha cases are where that shows.
 //
 // Every constant here was measured against Chromium 158 on a **fresh canvas

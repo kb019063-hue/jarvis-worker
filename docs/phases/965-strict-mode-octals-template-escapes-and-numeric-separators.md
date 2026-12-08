@@ -31,8 +31,8 @@
 ## Verification
 
 - **Engine suite:** `tests/suites/965-strict-mode-octals-template-escapes-and-numeric-separators.cpp` (`make suite SUITE=tests/suites/965-strict-mode-octals-template-escapes-and-numeric-separators.cpp`), included in `make test`.
-- **Full unit & conformance checks (post-merge `origin/main` `814a58c7f` + Phase 965):**
-  - `make -j2 test`: all `916` engine test suites + `114` cross-origin checks passed.
+- **Full unit & conformance checks (post-merge `origin/main` `0870c98d5` + Phase 965):**
+  - `make -j2 test`: all `917` engine test suites + `114` cross-origin checks passed.
   - `make -j2 verify-bytecode`: `950/950` agree, `31/31` still refused, `0` failures.
   - `make js-conformance`: `1154/1158` (`99.7%`, everyday `90/90`).
   - `make dom-conformance`: `678/678` (`100%`, everyday `68/68`).

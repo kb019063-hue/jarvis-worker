@@ -79,7 +79,7 @@ compiler:
   passed against Node `v22.22.3`.
 - `make -j2 suite SUITE="tests/suites/936-the-vm-enforces-block-and-catch-tdz.cpp tests/suites/613-bytecode-catch-array-binding.cpp tests/suites/622-catch-array-shadowing.cpp tests/suites/634-catch-destructuring-shadow.cpp tests/suites/637-bytecode-handler-jumps.cpp tests/suites/648-catch-shadow-elisions.cpp tests/suites/650-bytecode-switch-lexicals.cpp tests/suites/666-catch-rest-shadow.cpp tests/suites/678-const-catch-shadow.cpp tests/suites/908-the-vm-binds-an-object.cpp"`:
   all `10` suites passed.
-- `make -j2 test`: **890/890 engine suites** and **114/114 cross-origin checks** passed.
+- `make -j2 test`: **895/895 engine suites** and **114/114 cross-origin checks** passed.
 - `make -j2 js-conformance`: **90/90** everyday probe and **1154/1158** full JS
   conformance (`29` files, `0` crashes, `0` timeouts).
 - `make verify-bytecode-terminal-safety`: **10/10** checks pass.

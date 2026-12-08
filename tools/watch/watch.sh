@@ -1013,7 +1013,15 @@ Agent: $NAME"
   # that it is in test, and to push nothing more. On the evening of 30
   # November 2026 #609 was in a lot for twelve minutes and landed without
   # having been told: the command was not typed.
-  [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)" ;;
+  [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)"
+  # The lot is what was named to `full`, and what was named came from a
+  # list. On 8 December 2026 (the watch of 19:15 UTC) the list was the one
+  # of the watch's first minute, which has only what can be taken as it is:
+  # #966, finished 76 minutes before the watch and in conflict with main in
+  # one line of README.md that the landing session carries, waited through
+  # the watch untried, and #930's new head, pushed two minutes before the
+  # lot was built, was seen eighteen minutes after. `cands` has both.
+  echo "next: tools/watch/watch.sh cands (what is finished and in no lot: one in conflict with main that can be carried, a new head on one that went back)" ;;
 
 alone)
   # `full` asks this of every lot; `land last` says, of a lot of which it

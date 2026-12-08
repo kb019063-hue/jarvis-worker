@@ -151,13 +151,16 @@ own.
      as it is becomes a draft with that line** (it went back for what it
      does, not for a conflict): mend it, push, and `gh pr ready N` with
      that push;
-   - **one that is right in what it is for, and worse than `main` in one
-     thing beside it, lands all the same** (the person, 6 December): with a
-     row in "Open tasks" for what it made worse, and a line in #N,
-     `Lander: #N made main worse in one thing: …`, that asks you why.
-     **Answer it in #N.** The report to the person names you and your
-     reason, and the person retires an agent that makes `main` worse
-     without one;
+   - **one that breaks something `main` has right goes back, whatever
+     else it mends** (the person, 8 December; from 6 December until then
+     it landed with a row). The trial runs a page in the reference
+     browser, on `main` and with yours (`tools/watch/try.sh`: run it
+     before you call yours finished); a case `main` has as the browser
+     has it and yours has not is lost, and the line that sends it back
+     names it. **A row is for what a pull request leaves undone, never
+     for what it breaks.** One you merged yourself that made `main`
+     worse still gets `Lander: #N made main worse in one thing: …`:
+     **answer it in #N**;
    - **what the landing session writes of your pull requests is counted**
      (`python3 tools/watch/record.py`, which the person reads): each time
      one went back, each `made main worse in one thing`, and

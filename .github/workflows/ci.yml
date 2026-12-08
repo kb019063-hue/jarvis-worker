@@ -453,6 +453,9 @@ jobs:
           # what main has as the browser has it and a pull request has not
           # is lost, and is why it goes back (8 December 2026).
           python3 tools/watch/compare.py --self-test
+          # paint_lines.py reads what a page is painted with, for the same
+          # comparison: what is drawn, not what the engine tells of it.
+          python3 tools/watch/paint_lines.py --self-test
       - name: The same tests of the tools, 400 days from now
         # A test with a date written into it passes until the clock has gone
         # far enough, and then fails in every run at once: on 6 December

@@ -17,6 +17,8 @@ CASES = [
     ("reflected-same", "l.mediaText='print'; s.media='screen';"),
     ("remove-absent", "s.removeAttribute('media'); l.mediaText='print'; s.removeAttribute('media');"),
     ("other-attribute", "l.mediaText='print'; s.setAttribute('title','x');"),
+    ("attr-node", "l.mediaText='print'; s.getAttributeNode('media').value='screen';"),
+    ("twice-no-read", "s.setAttribute('media','print'); s.setAttribute('media','screen');"),
     ("set-ns-null", "l.mediaText='print'; s.setAttributeNS(null,'media','screen');"),
     ("foreign-ns", "l.mediaText='print'; s.setAttributeNS('urn:x','x:media','screen');"),
     ("list-after-attribute", "s.setAttribute('media','print'); l.appendMedium('screen');"),

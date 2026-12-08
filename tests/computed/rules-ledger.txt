@@ -4,5 +4,5 @@
 # agreeing fails the run until it is deleted, and a disagreement that is not
 # here fails as a REGRESSION. `make diff-rules-write` writes it from a
 # run, and a person reads what it wrote.
-# 200 cases, 7718 graded answers, 0 excluded, 0 disagreements, 0 unanswered, 0 refusals
+# 200 cases, 7754 graded answers, 0 excluded, 0 disagreements, 0 unanswered, 0 refusals
 #

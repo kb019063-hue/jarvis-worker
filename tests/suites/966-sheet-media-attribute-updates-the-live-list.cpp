@@ -33,6 +33,10 @@ TEST(sheet_media_attribute_updates_the_live_list) {
     assert(page.js.eval("l.mediaText").to_string() == "screen");
     page.js.eval("l.mediaText='print'; s.setAttributeNS(null,'media','screen')");
     assert(page.js.eval("l.mediaText").to_string() == "screen");
+    page.js.eval("l.mediaText='print'; s.getAttributeNode('media').value='screen'");
+    assert(page.js.eval("l.mediaText").to_string() == "screen");
+    page.js.eval("s.setAttribute('media','print'); s.setAttribute('media','screen')");
+    assert(page.js.eval("l.mediaText").to_string() == "screen");
     page.js.eval("s.setAttribute('media','print'); l.appendMedium('screen')");
     assert(page.js.eval("l.mediaText").to_string() == "print, screen");
     assert(page.js.eval("cs.color").to_string() == "rgb(13, 14, 15)");

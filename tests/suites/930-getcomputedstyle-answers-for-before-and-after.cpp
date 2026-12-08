@@ -8,8 +8,11 @@
 // `build/reference`): every expected answer below is one both give, with three
 // exceptions, named where they are: the `@container` rule of part 8, which
 // jsdom does not evaluate at all; a name with no colon in part 6, which
-// Chromium 158 takes for the box and jsdom 31 does not; and the
-// `CSSStyleDeclaration` of part 1, whose prototype jsdom 31 does not give.
+// Chromium 158 takes for the box and jsdom 31 does not; the
+// `CSSStyleDeclaration` of part 1, whose prototype jsdom 31 does not give;
+// and what parts 13 to 16 ask of a laid-out box -- its sizes and the display
+// of an item -- which is Chromium 158's alone: jsdom 31 does not lay a page
+// out, and does not blockify a pseudo-element.
 // The generated box's own cascade, which no script could ask for before this
 // phase, is held as well: `resolve_pseudo_element`, which the layout asks for
 // the style of the box it generates, has to pick the same rule.
@@ -18,6 +21,7 @@ TEST(getcomputedstyle_answers_for_before_and_after) {
 
     int wrong = 0;
     int asked = 0;
+    int sizes = 0;
     const auto check = [&](const std::string& what, const std::string& got, const std::string& want) {
         ++asked;
         if (got != want) {
@@ -571,8 +575,601 @@ TEST(getcomputedstyle_answers_for_before_and_after) {
               "4,4,4");
     }
 
+    // Part 13: the size of a box that is laid out. CSSOM's resolved `width`
+    // and `height` are the used size of a `::before` or `::after` box, which
+    // is laid out as a child of its originating element: a block `::before` is
+    // as wide as the element's content box, a clearfix `::after` is as wide
+    // and has no height, an overlay with four insets of 0 fills its containing
+    // block. An inline box keeps the computed value, as an inline element
+    // does. These are Chromium 158's answers: jsdom 31 does not lay a page
+    // out, and answers the computed value for each (`auto`, the percentage, or
+    // the length as declared). A width that is the measure of the text (`i`,
+    // `j`, `y`, `aa`, `am`, `ar`) and a `line-height: normal` (`af`) are left
+    // out: the engine's own measures of text are not Chromium's, for an
+    // element as for a box.
+    {
+        const std::string size_page = R"HTML(<!doctype html>
+<meta charset="utf-8">
+<style>
+body { margin: 0; font: 10px/12px monospace; }
+.c { width: 300px; }
+#a::after { content: ""; display: block; clear: both }
+#b::before { content: "x"; display: block }
+#c { padding: 0 10px } #c::before { content: "x"; display: block }
+#d::before { content: "x"; display: block; padding: 5px; box-sizing: border-box }
+#e::before { content: "x"; display: list-item }
+#f { height: 50px } #f::before { content: ""; display: block; height: 100% }
+#g { position: relative } #g::before { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0 }
+#h { position: relative } #h::before { content: ""; position: absolute; width: 100%; height: 100% }
+#i { position: relative } #i::before { content: "xx"; position: absolute }
+#j::before { content: "x"; float: left } #j::after { content: "x"; float: right }
+#k { display: grid } #k::after { content: "x" }
+#l::before { content: "x" }
+#m::before { content: "x"; width: 40px; height: 8px }
+#n::before { content: "x"; display: block; width: 50% }
+#o::before { content: "x"; display: block; width: 100px; padding: 10px; border: 5px solid }
+#p::before { content: "x"; display: block; margin: 0 20px }
+#q::before { content: "x"; display: block; width: 400px }
+#r::before { content: "x"; display: block; max-width: 100px }
+#s::before { content: "x"; display: block; min-width: 400px }
+#t::before { content: none; display: block }
+#u::before { content: "x"; display: none }
+#v::before { content: "x"; display: block; height: 50% }
+#w::before { content: "x"; display: block; height: 2em }
+#x { position: relative } #x::before { content: "xx"; position: absolute; left: 10px; right: 20px }
+#y::before { content: "x"; float: left }
+#z::before { content: "hello world"; display: block; width: 30px }
+#aa::before { content: "x"; display: inline-block }
+#ab::before { content: "x"; display: block; box-sizing: border-box; width: 50%; padding: 5px; border: 2px solid }
+#ac::before { content: "x"; display: block; width: 50%; padding: 5px; border: 2px solid }
+#ad { height: 50px } #ad::before { content: "x"; display: block; height: 50% }
+#ae::before { content: "x"; display: flex }
+#af::before { content: "x"; display: block; line-height: normal }
+#ag { display: inline } #ag::before { content: "x"; display: block }
+#ah::before { content: "x"; display: block; height: 0 }
+#ai::before { content: "x"; display: block; min-height: 40px }
+#aj::before { content: "x"; display: block; max-height: 5px }
+#ak::before { content: "x"; display: block; box-sizing: border-box; height: 40px; padding: 5px; border: 2px solid }
+#al::before { content: "x"; display: block; margin-left: auto; margin-right: auto; width: 100px }
+#am::before { content: "x"; display: block; position: absolute }
+#an::before { content: "x"; display: block; width: 50%; margin: 0 10px }
+#ao::before { content: "x"; display: block; height: auto; padding: 3px; border: 1px solid }
+#ap::before { content: "x"; display: block; width: calc(50% - 10px) }
+#aq::before { content: "x y z"; display: block; width: 20px; line-height: 20px }
+#ar { position: relative; height: 100px } #ar::before { content: "x"; position: absolute; top: 10px; bottom: 20px; margin: 5px 0; padding: 2px; border: 1px solid }
+#as::before { content: "x"; display: block; width: 50%; height: 50%; }
+#at { height: 50px } #at::before { content: "x"; display: block; height: 50%; box-sizing: border-box; padding: 5px }
+</style>
+<div class="c">
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div>
+<div id="f">f</div><div id="g">g</div><div id="h">h</div><div id="i">i</div><div id="j">j</div>
+<div id="k">k</div><div id="l">l</div><div id="m">m</div><div id="n">n</div><div id="o">o</div>
+<div id="p">p</div><div id="q">q</div><div id="r">r</div><div id="s">s</div><div id="t">t</div>
+<div id="u">u</div><div id="v">v</div><div id="w">w</div><div id="x">x</div><div id="y">y</div>
+<div id="z">z</div><div id="aa">aa</div><div id="ab">ab</div><div id="ac">ac</div><div id="ad">ad</div><div id="ae">ae</div>
+<div id="af">af</div><div id="ag">ag</div><div id="ah">ah</div><div id="ai">ai</div><div id="aj">aj</div>
+<div id="ak">ak</div><div id="al">al</div><div id="am">am</div><div id="an">an</div><div id="ao">ao</div>
+<div id="ap">ap</div><div id="aq">aq</div><div id="ar">ar</div><div id="as">as</div><div id="at">at</div>
+</div>
+)HTML";
+        const std::vector<Question> size_questions = {
+            {"a clearfix ::after, width", "cs('a','::after').width", "300px"},
+            {"a clearfix ::after, height", "cs('a','::after').height", "0px"},
+            {"a block ::before, width", "cs('b','::before').width", "300px"},
+            {"a block ::before, height", "cs('b','::before').height", "12px"},
+            {"under padding 0 10px, width", "cs('c','::before').width", "280px"},
+            {"under padding 0 10px, height", "cs('c','::before').height", "12px"},
+            {"border-box with padding, width", "cs('d','::before').width", "300px"},
+            {"border-box with padding, height", "cs('d','::before').height", "22px"},
+            {"display: list-item, width", "cs('e','::before').width", "300px"},
+            {"display: list-item, height", "cs('e','::before').height", "12px"},
+            {"height 100% of a 50px element, width", "cs('f','::before').width", "300px"},
+            {"height 100% of a 50px element, height", "cs('f','::before').height", "50px"},
+            {"absolute with four insets of 0, width", "cs('g','::before').width", "300px"},
+            {"absolute with four insets of 0, height", "cs('g','::before').height", "12px"},
+            {"absolute with width and height 100%, width", "cs('h','::before').width", "300px"},
+            {"absolute with width and height 100%, height", "cs('h','::before').height", "12px"},
+            {"absolute with no inset, height", "cs('i','::before').height", "12px"},
+            {"float: left, height", "cs('j','::before').height", "12px"},
+            {"float: right, height", "cs('j','::after').height", "12px"},
+            {"an inline box of a grid container, width", "cs('k','::after').width", "300px"},
+            {"an inline box of a grid container, height", "cs('k','::after').height", "12px"},
+            {"an inline box, width", "cs('l','::before').width", "auto"},
+            {"an inline box, height", "cs('l','::before').height", "auto"},
+            {"an inline box with a width", "cs('m','::before').width", "40px"},
+            {"an inline box with a height", "cs('m','::before').height", "8px"},
+            {"width: 50%", "cs('n','::before').width", "150px"},
+            {"width: 100px with padding and border", "cs('o','::before').width", "100px"},
+            {"width: 100px with padding and border, height", "cs('o','::before').height", "12px"},
+            {"margin: 0 20px", "cs('p','::before').width", "260px"},
+            {"width: 400px", "cs('q','::before').width", "400px"},
+            {"max-width: 100px", "cs('r','::before').width", "100px"},
+            {"min-width: 400px", "cs('s','::before').width", "400px"},
+            {"content: none", "cs('t','::before').width", "auto"},
+            {"display: none", "cs('u','::before').width", "auto"},
+            {"height: 50% of a height that is auto", "cs('v','::before').height", "12px"},
+            {"height: 2em", "cs('w','::before').height", "20px"},
+            {"absolute with left 10 and right 20", "cs('x','::before').width", "270px"},
+            {"two lines in 30px", "cs('z','::before').height", "24px"},
+            {"border-box width 50% with padding and border", "cs('ab','::before').width", "150px"},
+            {"border-box width 50% with padding and border, height", "cs('ab','::before').height", "26px"},
+            {"content-box width 50% with padding and border", "cs('ac','::before').width", "150px"},
+            {"height: 50% of a 50px element", "cs('ad','::before').height", "25px"},
+            {"display: flex, width", "cs('ae','::before').width", "300px"},
+            {"display: flex, height", "cs('ae','::before').height", "12px"},
+            {"a block box of an inline element", "cs('ag','::before').width", "300px"},
+            {"height: 0", "cs('ah','::before').height", "0px"},
+            {"min-height: 40px", "cs('ai','::before').height", "40px"},
+            {"max-height: 5px", "cs('aj','::before').height", "5px"},
+            {"border-box height: 40px", "cs('ak','::before').height", "40px"},
+            {"auto margins with width: 100px", "cs('al','::before').width", "100px"},
+            {"width: 50% with margins", "cs('an','::before').width", "150px"},
+            {"auto width with padding and border", "cs('ao','::before').width", "292px"},
+            {"width: calc(50% - 10px)", "cs('ap','::before').width", "140px"},
+            {"two lines of 20px", "cs('aq','::before').height", "40px"},
+            {"absolute with top 10 and bottom 20", "cs('ar','::before').height", "54px"},
+            {"width: 50%, height: 50% of auto", "cs('as','::before').width + ' ' + cs('as','::before').height",
+             "150px 12px"},
+            {"border-box height: 50% of a 50px element", "cs('at','::before').height", "25px"},
+        };
+        // A document that holds this page and nothing else: the page `TestPage`
+        // loads for itself would leave a second `html` element behind, which
+        // the layout does not build, and a box that is not laid out has no
+        // used size to answer with.
+        TestPage page(TestPage::WithUrl{});
+        page.load(size_page);
+        page.js.eval(HELPERS);
+        for (const auto& q : size_questions) {
+            check(std::string("size: ") + q.what, page.js.eval(q.js).to_string(), q.want);
+            ++sizes;
+        }
+    }
+
+    // Part 14: the boxes a page lays out as flex and grid items, the
+    // `min()`, `max()` and `clamp()` of a width, the elements that have no
+    // generated box, and the boxes that are not laid out. A flex item in a
+    // row is as wide as its `flex-basis`, a grid item fills its area, a
+    // replaced element and a form control that draws itself have no
+    // `::before` or `::after` box at all (CSS Pseudo-Elements 4 §4.1), and a
+    // box under `display: none` or in the head has no used size. The widths
+    // that are the measure of the text, and a box in a container of the
+    // viewport's width, are left out, as they are in part 13.
+    {
+        const std::string item_page = R"HTML(<!doctype html>
+<meta charset="utf-8">
+<style>
+body { margin: 0; font: 10px/12px monospace; }
+.c { width: 300px; }
+#a1::before { content: "x"; flex-basis: 100px }
+#a2::before { content: "x"; flex-basis: 50% }
+#a3::before { content: "x" }
+#a4::before { content: "x" }
+#a5::before { content: "x"; align-self: flex-start }
+#a6::before { content: "x" }
+#a7::before { content: "x"; flex-grow: 1 }
+#a8::before { content: "x"; flex-shrink: 0; flex-basis: 400px }
+#a9::before { content: "x"; align-self: end }
+#a10::before { content: "x" }
+#a11::before { content: "x"; display: block; width: min(3em, 100px); font-size: 40px }
+#a12::before { content: "x"; display: block; width: max(50%, 60px) }
+#a13::before { content: "x"; display: block; width: clamp(10px, 50%, 100px) }
+#a14::before { content: "x"; display: block }
+#a15::before { content: "x"; display: block }
+#a16::before { content: "x"; display: block }
+#a17::before { content: "x"; display: block }
+#a18::before { content: "x"; display: block }
+#a19::before { content: "x"; display: block }
+#a20::before { content: "x"; display: block }
+#a21::before { content: "x"; display: block }
+#a22::before { content: "x"; display: block }
+#a23::before { content: "x"; display: block }
+#a24::before { content: "x"; display: block }
+#a25::before { content: "x"; display: block }
+#a26::before { content: "x"; display: block }
+#a27::before { content: "x"; display: block }
+#a28::before { content: "x"; display: block }
+#a29::before { content: "x"; display: ruby }
+#a30::before { content: "x"; display: table-column }
+#a31::before { content: "x"; display: inline list-item }
+#a32::before { content: "x"; display: contents }
+#a33::before { content: "x"; display: block; writing-mode: vertical-rl }
+#a34::before { content: "x"; position: absolute; height: 50% }
+#a35::before { content: "x"; display: block }
+#a36::before { content: ""; display: block }
+#a37::before { content: "" }
+#a38::before { content: ""; float: left }
+#a39::before { content: ""; position: absolute; left: 10px; right: 20px }
+#a40::before { content: ""; display: inline-block }
+#a41::before { content: "x"; display: block; height: 50% }
+#a42::before { content: "x"; display: block; height: 50% }
+head::before { content: "x"; display: block }
+</style>
+<div class="c"><div id="a1" style="display:flex">t</div></div>
+<div class="c"><div id="a2" style="display:flex">t</div></div>
+<div class="c"><div id="a3" style="display:flex;flex-direction:column">t</div></div>
+<div class="c"><div id="a4" style="display:flex;height:50px">t</div></div>
+<div class="c"><div id="a5" style="display:flex;height:40px">t</div></div>
+<div class="c"><div id="a6" style="display:flex;height:40px;align-items:flex-start">t</div></div>
+<div class="c"><div id="a7" style="display:flex">t</div></div>
+<div class="c"><div id="a8" style="display:flex">t</div></div>
+<div class="c"><div id="a9" style="display:grid;height:40px">t</div></div>
+<div class="c"><div id="a10" style="display:grid;height:50px"></div></div>
+<div class="c"><div id="a11">t</div></div>
+<div class="c"><div id="a12">t</div></div>
+<div class="c"><div id="a13">t</div></div>
+<div class="c"><input id="a14" value="v"></div>
+<div class="c"><img id="a15" width="20" height="20"></div>
+<div class="c"><textarea id="a16">t</textarea></div>
+<div class="c"><select id="a17"><option>o</option></select></div>
+<div class="c"><canvas id="a18" width="20" height="20"></canvas></div>
+<div class="c"><video id="a19" width="20" height="20"></video></div>
+<div class="c"><iframe id="a20"></iframe></div>
+<div class="c"><object id="a21"></object></div>
+<div class="c"><embed id="a22"></div>
+<div class="c"><audio id="a23"></audio></div>
+<div class="c"><div id="a24" style="display:none">t</div></div>
+<div class="c"><details id="a25"><summary>s</summary><div id="a26">t</div></details></div>
+<div class="c"><details id="a27" open><summary>s</summary><div id="a28">t</div></details></div>
+<div class="c"><div id="a29">t</div></div>
+<div class="c"><div id="a30">t</div></div>
+<div class="c"><div id="a31">t</div></div>
+<div class="c"><div id="a32">t</div></div>
+<div class="c"><div id="a33">t</div></div>
+<div class="c"><div id="a34" style="position:relative">t</div></div>
+<div class="c" style="display:contents"><div id="a35">t</div></div>
+<div class="c"><div id="a36" style="display:flex">t</div></div>
+<div class="c"><div id="a37" style="display:flex">t</div></div>
+<div class="c"><div id="a38">t</div></div>
+<div class="c"><div id="a39" style="position:relative">t</div></div>
+<div class="c"><div id="a40">t</div></div>
+<div class="c" style="height:100px"><div id="a41" style="height:50%">t</div></div>
+<div class="c"><div id="a42" style="height:50%">t</div></div>
+)HTML";
+        const std::vector<Question> item_questions = {
+            {"a flex item with flex-basis: 100px, width", "cs('a1','::before').width", "100px"},
+            {"a flex item with flex-basis: 100px, height", "cs('a1','::before').height", "12px"},
+            {"a flex item with flex-basis: 50%", "cs('a2','::before').width", "150px"},
+            {"a flex item in a column", "cs('a3','::before').width + ' ' + cs('a3','::before').height", "300px 12px"},
+            {"a flex item in a container 50px high", "cs('a4','::before').height", "50px"},
+            {"a flex item with align-self: flex-start", "cs('a5','::before').height", "12px"},
+            {"a flex item in a container with align-items: flex-start", "cs('a6','::before').height", "12px"},
+            {"a flex item that does not shrink", "cs('a8','::before').width + ' ' + cs('a8','::before').height",
+             "400px 12px"},
+            {"a grid item with align-self: end", "cs('a9','::before').width + ' ' + cs('a9','::before').height",
+             "300px 12px"},
+            {"a grid item alone in a container 50px high", "cs('a10','::before').width + ' ' + cs('a10','::before').height",
+             "300px 50px"},
+            {"width: min(3em, 100px) at 40px", "cs('a11','::before').width", "100px"},
+            {"width: max(50%, 60px)", "cs('a12','::before').width", "150px"},
+            {"width: clamp(10px, 50%, 100px)", "cs('a13','::before').width", "100px"},
+            {"the box of an input", "cs('a14','::before').width + ' ' + cs('a14','::before').height", "auto auto"},
+            {"the box of an img", "cs('a15','::before').width + ' ' + cs('a15','::before').height", "auto auto"},
+            {"the box of a textarea", "cs('a16','::before').width + ' ' + cs('a16','::before').height", "auto auto"},
+            {"the box of a select", "cs('a17','::before').width + ' ' + cs('a17','::before').height", "auto auto"},
+            {"the box of a canvas", "cs('a18','::before').width + ' ' + cs('a18','::before').height", "auto auto"},
+            {"the box of a video", "cs('a19','::before').width + ' ' + cs('a19','::before').height", "auto auto"},
+            {"the box of an iframe", "cs('a20','::before').width + ' ' + cs('a20','::before').height", "auto auto"},
+            {"the box of an object", "cs('a21','::before').width + ' ' + cs('a21','::before').height", "auto auto"},
+            {"the box of an embed", "cs('a22','::before').width + ' ' + cs('a22','::before').height", "auto auto"},
+            {"the box of an audio", "cs('a23','::before').width + ' ' + cs('a23','::before').height", "auto auto"},
+            {"a box in an element with display: none", "cs('a24','::before').width + ' ' + cs('a24','::before').height",
+             "auto auto"},
+            {"the box of a details that is not open", "cs('a25','::before').width + ' ' + cs('a25','::before').height",
+             "300px 12px"},
+            {"a box in a details that is not open", "cs('a26','::before').width + ' ' + cs('a26','::before').height",
+             "300px 12px"},
+            {"a box in a details that is open", "cs('a28','::before').width + ' ' + cs('a28','::before').height",
+             "300px 12px"},
+            {"display: ruby", "cs('a29','::before').width + ' ' + cs('a29','::before').height", "auto auto"},
+            {"display: table-column", "cs('a30','::before').width + ' ' + cs('a30','::before').height", "0px 0px"},
+            {"display: inline list-item", "cs('a31','::before').width + ' ' + cs('a31','::before').height",
+             "auto auto"},
+            {"display: contents", "cs('a32','::before').width + ' ' + cs('a32','::before').height", "auto auto"},
+            {"an absolute box with height: 50% of a height that is auto", "cs('a34','::before').height", "6px"},
+            {"an empty float", "cs('a38','::before').width + ' ' + cs('a38','::before').height", "0px 0px"},
+            {"an empty absolute box with left and right", "cs('a39','::before').width + ' ' + cs('a39','::before').height",
+             "270px 0px"},
+            {"an empty inline-block", "cs('a40','::before').width + ' ' + cs('a40','::before').height", "0px 0px"},
+            {"height: 50% of a height that is 50% of 100px", "cs('a41','::before').width + ' ' + cs('a41','::before').height",
+             "300px 25px"},
+            {"height: 50% of a height that is 50% of auto", "cs('a42','::before').width + ' ' + cs('a42','::before').height",
+             "300px 12px"},
+            {"the box of the head element", "getComputedStyle(document.head, '::before').width + ' ' + getComputedStyle(document.head, '::before').height",
+             "auto auto"},
+        };
+        TestPage page(TestPage::WithUrl{});
+        page.load(item_page);
+        page.js.eval(HELPERS);
+        for (const auto& q : item_questions) {
+            check(std::string("items: ") + q.what, page.js.eval(q.js).to_string(), q.want);
+            ++sizes;
+        }
+    }
+
+    // Part 15: the lengths of a box in its own font: `em` is the box's font
+    // size, `rem` the root's, and the two are told apart where the box sets
+    // its own `font-size`; a margin, a padding, a border width, an inset and
+    // a `flex-basis` in `em` as well. `ch` and `ex` are left out: the engine
+    // takes them for half the font size, as it does for every element, where
+    // Chromium 158 uses the font's own metrics; and so are `lh`, `cap` and
+    // `ic`, which the engine's cascade does not know at all.
+    {
+        const std::string unit_page = R"HTML(<!doctype html>
+<meta charset="utf-8">
+<style>
+body { margin: 0; font: 10px/12px monospace; }
+.c { width: 300px; }
+#u1::before { content: "x"; display: block; width: 3em }
+#u2::before { content: "x"; display: block; width: 2rem }
+#u3::before { content: "x"; display: block; width: 10ch }
+#u4::before { content: "x"; display: block; width: 2ex }
+#u5::before { content: "x"; display: block; height: 2em }
+#u6::before { content: "x"; display: block; margin-left: 2em }
+#u7::before { content: "x"; display: block; padding: 1em }
+#u8::before { content: "x"; display: block; width: calc(2em + 10px) }
+#u9::before { content: "x"; display: block; width: min(2em, 100px) }
+#u10::before { content: "x"; display: block; width: max(1em, 50px) }
+#u11::before { content: "x"; display: block; width: clamp(10px, 2em, 100px) }
+#u12::before { content: "x"; display: block; font-size: 2em; width: 3em }
+#u13::before { content: "x"; display: block; font-size: 20px; width: 3em; height: 2em }
+#u14::before { content: "x"; display: block; width: 3em; padding-left: 1em; border-left: 1em solid; box-sizing: border-box }
+#u15::before { content: "x"; display: block; width: 50%; margin-left: 1em }
+#u16::before { content: "x"; display: block; width: calc(50% - 2em) }
+#u17::before { content: "x"; display: block; width: 10lh }
+#u18::before { content: "x"; display: block; width: 5cap }
+#u19::before { content: "x"; display: block; width: 5ic }
+#u20::before { content: "x"; display: block; width: 3em; max-width: 2em }
+#u21::before { content: "x"; display: block; width: 1em; min-width: 3em }
+#u22::before { content: "x"; position: absolute; left: 1em; right: 2em; height: 1em }
+#u23::before { content: "x"; float: left; width: 3em }
+#u24::before { content: "x"; display: inline-block; width: 3em }
+#u25::before { content: "x"; display: block; width: 3em; font-size: 150% }
+#u26::before { content: "x"; display: block; width: 3em; box-sizing: border-box; padding: 1em }
+#u27::before { content: "x"; display: block; width: 2.5em; height: 1.5em }
+#u28::before { content: "x"; display: block; width: 1rem }
+#u29::before { content: "x"; display: block; width: 3em; margin: 0 auto }
+#u30::before { content: "x"; display: block; width: 4em; max-width: 50% }
+</style>
+<div class="c"><div id="u1">t</div></div>
+<div class="c"><div id="u2">t</div></div>
+<div class="c"><div id="u3">t</div></div>
+<div class="c"><div id="u4">t</div></div>
+<div class="c"><div id="u5">t</div></div>
+<div class="c"><div id="u6">t</div></div>
+<div class="c"><div id="u7">t</div></div>
+<div class="c"><div id="u8">t</div></div>
+<div class="c"><div id="u9">t</div></div>
+<div class="c"><div id="u10">t</div></div>
+<div class="c"><div id="u11">t</div></div>
+<div class="c"><div id="u12">t</div></div>
+<div class="c"><div id="u13">t</div></div>
+<div class="c"><div id="u14">t</div></div>
+<div class="c"><div id="u15">t</div></div>
+<div class="c"><div id="u16">t</div></div>
+<div class="c"><div id="u17">t</div></div>
+<div class="c"><div id="u18">t</div></div>
+<div class="c"><div id="u19">t</div></div>
+<div class="c"><div id="u20">t</div></div>
+<div class="c"><div id="u21">t</div></div>
+<div class="c"><div id="u22" style="position: relative; height: 40px">t</div></div>
+<div class="c"><div id="u23">t</div></div>
+<div class="c"><div id="u24">t</div></div>
+<div class="c"><div id="u25">t</div></div>
+<div class="c"><div id="u26">t</div></div>
+<div class="c"><div id="u27">t</div></div>
+<div class="c"><div id="u28">t</div></div>
+<div class="c"><div id="u29">t</div></div>
+<div class="c"><div id="u30">t</div></div>
+)HTML";
+        const std::vector<Question> unit_questions = {
+            {"a width of 3em", "cs('u1','::before').width", "30px"},
+            {"a width of 2rem", "cs('u2','::before').width", "32px"},
+            {"a height of 2em", "cs('u5','::before').height", "20px"},
+            {"a margin-left of 2em", "cs('u6','::before').width", "280px"},
+            {"a padding of 1em", "cs('u7','::before').width + ' ' + cs('u7','::before').height", "280px 12px"},
+            {"a width of calc(2em + 10px)", "cs('u8','::before').width", "30px"},
+            {"a width of min(2em, 100px)", "cs('u9','::before').width", "20px"},
+            {"a width of max(1em, 50px)", "cs('u10','::before').width", "50px"},
+            {"a width of clamp(10px, 2em, 100px)", "cs('u11','::before').width", "20px"},
+            {"a width of 3em at a font-size of 2em", "cs('u12','::before').width + ' ' + cs('u12','::before').fontSize",
+             "60px 20px"},
+            {"a width of 3em and a height of 2em at 20px", "cs('u13','::before').width + ' ' + cs('u13','::before').height",
+             "60px 40px"},
+            {"a border-box of 3em with a padding and a border of 1em", "cs('u14','::before').width + ' ' + cs('u14','::before').height",
+             "30px 12px"},
+            {"a width of 50% with a margin-left of 1em", "cs('u15','::before').width", "150px"},
+            {"a width of calc(50% - 2em)", "cs('u16','::before').width", "130px"},
+            {"a width of 3em with max-width: 2em", "cs('u20','::before').width", "20px"},
+            {"a width of 1em with min-width: 3em", "cs('u21','::before').width", "30px"},
+            {"an absolute box with left: 1em, right: 2em, height: 1em", "cs('u22','::before').width + ' ' + cs('u22','::before').height",
+             "270px 10px"},
+            {"a float of 3em", "cs('u23','::before').width + ' ' + cs('u23','::before').height", "30px 12px"},
+            {"an inline-block of 3em", "cs('u24','::before').width + ' ' + cs('u24','::before').height", "30px 12px"},
+            {"a width of 3em at a font-size of 150%", "cs('u25','::before').width", "45px"},
+            {"a border-box of 3em with a padding of 1em", "cs('u26','::before').width + ' ' + cs('u26','::before').height",
+             "30px 32px"},
+            {"a width of 2.5em and a height of 1.5em", "cs('u27','::before').width + ' ' + cs('u27','::before').height",
+             "25px 15px"},
+            {"a width of 1rem", "cs('u28','::before').width", "16px"},
+            {"a width of 3em with auto margins", "cs('u29','::before').width", "30px"},
+            {"a width of 4em with max-width: 50%", "cs('u30','::before').width", "40px"},
+        };
+        TestPage page(TestPage::WithUrl{});
+        page.load(unit_page);
+        page.js.eval(HELPERS);
+        for (const auto& q : unit_questions) {
+            check(std::string("units: ") + q.what, page.js.eval(q.js).to_string(), q.want);
+            ++sizes;
+        }
+    }
+
+    // Part 16: the computed `display` of a box that is blockified, which is
+    // what an item of a flex or grid container is, and what a float and an
+    // out-of-flow box are (CSS Display 3 §2.7). The originating element is
+    // the container, so the box is an item when that element is a flex or a
+    // grid container; a table-internal box, which cannot be an item outside
+    // a table, reads `block` there. A grid item that stretches is as wide
+    // as its area whatever its inner display type. Chromium 158 alone
+    // answers these: jsdom 31 does not blockify a pseudo-element.
+    {
+        const std::string blockify_page = R"HTML(<!doctype html>
+<meta charset="utf-8">
+<style>
+body { margin: 0; font: 10px/12px monospace; }
+.c { width: 300px; }
+#v1::before { content: "x" }
+#v2::before { content: "x"; display: inline-block }
+#v3::before { content: "x"; display: inline-flex }
+#v4::before { content: "x"; display: inline-grid }
+#v5::before { content: "x"; display: inline-table }
+#v6::before { content: "x"; display: inline list-item }
+#v7::before { content: "x"; float: left }
+#v8::before { content: "x"; position: absolute }
+#v9::before { content: "x"; float: left; display: inline-block }
+#v10::before { content: "x"; position: absolute; display: inline-flex }
+#v11::before { content: "x" }
+#v12::before { content: "x"; display: inline-block }
+#v13::before { content: "x" }
+#v14::before { content: "x"; display: inline-block }
+#v15::before { content: "x"; float: left }
+#v16::before { content: "x"; position: absolute }
+</style>
+<div class="c"><div id="v1" style="display:flex">t</div></div>
+<div class="c"><div id="v2" style="display:flex">t</div></div>
+<div class="c"><div id="v3" style="display:flex">t</div></div>
+<div class="c"><div id="v4" style="display:flex">t</div></div>
+<div class="c"><div id="v5" style="display:flex">t</div></div>
+<div class="c"><div id="v6" style="display:flex">t</div></div>
+<div class="c"><div id="v7" style="display:flex">t</div></div>
+<div class="c"><div id="v8" style="display:flex">t</div></div>
+<div class="c"><div id="v9" style="display:flex">t</div></div>
+<div class="c"><div id="v10" style="display:flex">t</div></div>
+<div class="c"><div id="v11" style="display:grid">t</div></div>
+<div class="c"><div id="v12" style="display:grid">t</div></div>
+<div class="c"><div id="v13">t</div></div>
+<div class="c"><div id="v14">t</div></div>
+<div class="c"><div id="v15">t</div></div>
+<div class="c"><div id="v16">t</div></div>
+<div class="c"><div id="v17" style="display:flex"><span id="e1">s</span><span id="e2" style="display:inline-block">s</span><span id="e3" style="display:inline-flex">s</span><span id="e4" style="display:inline-table">s</span></div></div>
+<div class="c"><div id="v18" style="display:grid"><span id="e5">s</span><span id="e6" style="display:inline-block">s</span></div></div>
+)HTML";
+        const std::string blockify_page_two = R"HTML(<!doctype html>
+<meta charset="utf-8">
+<style>
+body { margin: 0; font: 10px/12px monospace; }
+.c { width: 300px; }
+#w1::before { content: "x"; float: left; display: inline list-item }
+#w2::before { content: "x"; float: left; display: inline flow-root }
+#w3::before { content: "x"; position: absolute; display: inline list-item }
+#w4::before { content: "x"; position: absolute; display: inline flow-root }
+#w5::before { content: "x"; display: inline list-item }
+#w6::before { content: "x"; display: inline flow-root }
+#w7::before { content: "x"; display: inline flow }
+#w8::before { content: "x"; display: inline flex }
+#w9::before { content: "x"; display: inline grid }
+#w10::before { content: "x"; display: inline table }
+#w11::before { content: "x"; float: left; display: inline flow }
+#w12::before { content: "x"; position: absolute; display: inline flow }
+#w13::before { content: "x"; display: inline table-cell }
+#w14::before { content: "x"; display: table-cell }
+#w15::before { content: "x"; display: table-row }
+#w16::before { content: "x"; display: table-caption }
+#w17::before { content: "x"; display: table-column }
+#w18::before { content: "x"; display: ruby }
+#w19::before { content: "x"; display: inline-block; width: auto }
+#w20::before { content: "x"; display: table }
+</style>
+<div class="c"><div id="w1">t</div></div>
+<div class="c"><div id="w2">t</div></div>
+<div class="c"><div id="w3">t</div></div>
+<div class="c"><div id="w4">t</div></div>
+<div class="c"><div id="w5" style="display:flex">t</div></div>
+<div class="c"><div id="w6" style="display:flex">t</div></div>
+<div class="c"><div id="w7" style="display:flex">t</div></div>
+<div class="c"><div id="w8" style="display:grid">t</div></div>
+<div class="c"><div id="w9" style="display:grid">t</div></div>
+<div class="c"><div id="w10" style="display:grid">t</div></div>
+<div class="c"><div id="w11">t</div></div>
+<div class="c"><div id="w12">t</div></div>
+<div class="c"><div id="w13" style="display:grid">t</div></div>
+<div class="c"><div id="w14" style="display:grid">t</div></div>
+<div class="c"><div id="w15" style="display:grid">t</div></div>
+<div class="c"><div id="w16" style="display:grid">t</div></div>
+<div class="c"><div id="w17" style="display:grid">t</div></div>
+<div class="c"><div id="w18" style="display:grid">t</div></div>
+<div class="c"><div id="w19" style="display:grid">t</div></div>
+<div class="c"><div id="w20" style="display:grid">t</div></div>
+)HTML";
+        const std::vector<Question> blockify_questions = {
+            {"an inline box in a flex container", "cs('v1','::before').display", "block"},
+            {"an inline-block in a flex container", "cs('v2','::before').display", "block"},
+            {"an inline-flex in a flex container", "cs('v3','::before').display", "flex"},
+            {"an inline-grid in a flex container", "cs('v4','::before').display", "grid"},
+            {"an inline-table in a flex container", "cs('v5','::before').display", "table"},
+            {"an inline list-item in a flex container", "cs('v6','::before').display", "list-item"},
+            {"a float in a flex container", "cs('v7','::before').display", "block"},
+            {"an absolute box in a flex container", "cs('v8','::before').display", "block"},
+            {"a floated inline-block in a flex container", "cs('v9','::before').display", "block"},
+            {"an absolute inline-flex in a flex container", "cs('v10','::before').display", "flex"},
+            {"an inline box in a grid container", "cs('v11','::before').display", "block"},
+            {"an inline-block in a grid container", "cs('v12','::before').display", "block"},
+            {"an inline box in a block container", "cs('v13','::before').display", "inline"},
+            {"an inline-block in a block container", "cs('v14','::before').display", "inline-block"},
+            {"a float in a block container", "cs('v15','::before').display", "block"},
+            {"an absolute box in a block container", "cs('v16','::before').display", "block"},
+            {"a floated inline list-item", "cs('w1','::before').display", "list-item"},
+            {"a floated inline flow-root", "cs('w2','::before').display", "block"},
+            {"an absolute inline list-item", "cs('w3','::before').display", "list-item"},
+            {"an absolute inline flow-root", "cs('w4','::before').display", "block"},
+            {"an inline list-item in a flex container", "cs('w5','::before').display", "list-item"},
+            {"an inline flow-root in a flex container", "cs('w6','::before').display", "block"},
+            {"an inline flow in a flex container", "cs('w7','::before').display", "block"},
+            {"an inline flex in a grid container", "cs('w8','::before').display", "flex"},
+            {"an inline grid in a grid container", "cs('w9','::before').display", "grid"},
+            {"an inline table in a grid container", "cs('w10','::before').display", "table"},
+            {"a floated inline flow", "cs('w11','::before').display", "block"},
+            {"an absolute inline flow", "cs('w12','::before').display", "block"},
+            {"an inline table-cell in a grid container", "cs('w13','::before').display", "block"},
+            {"a table-cell in a grid container", "cs('w14','::before').display", "block"},
+            {"a table-row in a grid container", "cs('w15','::before').display", "block"},
+            {"a table-caption in a grid container", "cs('w16','::before').display", "block"},
+            {"a table-column in a grid container", "cs('w17','::before').display", "block"},
+            {"an inline-block of auto width in a grid container", "cs('w19','::before').display", "block"},
+            {"a table in a grid container", "cs('w20','::before').display", "table"},
+            {"the size of v12", "cs('v12','::before').width + ' ' + cs('v12','::before').height", "300px 12px"},
+            {"the size of w8", "cs('w8','::before').width + ' ' + cs('w8','::before').height", "300px 12px"},
+            {"the size of w9", "cs('w9','::before').width + ' ' + cs('w9','::before').height", "300px 12px"},
+            {"the size of w10", "cs('w10','::before').width + ' ' + cs('w10','::before').height", "300px 12px"},
+            {"the size of w14", "cs('w14','::before').width + ' ' + cs('w14','::before').height", "300px 12px"},
+            {"the size of w15", "cs('w15','::before').width + ' ' + cs('w15','::before').height", "300px 12px"},
+            {"the size of w16", "cs('w16','::before').width + ' ' + cs('w16','::before').height", "300px 12px"},
+            {"the size of w17", "cs('w17','::before').width + ' ' + cs('w17','::before').height", "300px 12px"},
+            {"the size of w19", "cs('w19','::before').width + ' ' + cs('w19','::before').height", "300px 12px"},
+            {"the size of w20", "cs('w20','::before').width + ' ' + cs('w20','::before').height", "300px 12px"},
+        };
+        for (const std::string& html : {blockify_page, blockify_page_two}) {
+            TestPage page(TestPage::WithUrl{});
+            page.load(html);
+            page.js.eval(HELPERS);
+            for (const auto& q : blockify_questions) {
+                // Each page answers only for the ids it holds: the question's
+                // first quoted word is the id it asks about.
+                const std::string js = q.js;
+                const std::size_t open = js.find('\'');
+                const std::size_t close = js.find('\'', open + 1);
+                const std::string id = js.substr(open + 1, close - open - 1);
+                const std::string got =
+                    page.js.eval("(function(){var e=document.getElementById('" + id + "');return e?(" + js + "):''})()")
+                        .to_string();
+                if (got.empty()) continue;
+                check(std::string("blockify: ") + q.what, got, q.want);
+                ++sizes;
+            }
+        }
+    }
+
     assert(wrong == 0);
     std::printf("      [930] %d answers on the generated boxes, %zu of them rules read by getComputedStyle and by"
-                " the layout, agree with Chromium 158 and jsdom 31\n",
-                asked, rows.size());
+                " the layout, agree with Chromium 158 and jsdom 31, and %d of a laid-out box with Chromium alone\n",
+                asked, rows.size(), sizes);
 }

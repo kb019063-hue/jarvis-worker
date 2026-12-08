@@ -904,12 +904,17 @@ void JsParser::check_scope_bindings(const BlockStmt& block, bool function_body,
     }
 }
 
-/// Whether `name` is declared as a function *twice* in this block, both of them
-/// function declarations: the one case Annex B makes legal in sloppy code.
+/// Whether `name` is declared as a *plain* function twice or more in this
+/// block: the one case Annex B.3.2 makes legal in sloppy code, where the
+/// later wins. An async function, a generator, and an async generator are
+/// lexical names there whatever the mode (§14.2.1), so any pair with one of
+/// them in it is a duplicate.
 bool JsParser::is_block_function(const BlockStmt& block, const std::string& name) const {
     size_t count = 0;
     for (const FunctionDeclStmt* fn : block.functions) {
-        if (fn && fn->fn && fn->fn->name == name) ++count;
+        if (!fn || !fn->fn || fn->fn->name != name) continue;
+        if (fn->fn->is_async || fn->fn->is_generator) return false;
+        ++count;
     }
     if (count < 2) return false;
     for (const auto& decl : block.lexical_decls) {

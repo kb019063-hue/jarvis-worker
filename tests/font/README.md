@@ -901,22 +901,27 @@ and [the word/digit-context task](../../docs/tasks/927-danda-loses-paragraph-con
 ## Phase 955: font-aware Indic normalization
 
 `955-make-nukta-fixtures.py` pins fontTools4.61.1, unicodedata2 17.0.0 and
-uharfbuzz0.52.0/HarfBuzz12.1.0. Six Ahem-derived fonts distinguish nominal
-composites, components, missing coverage and absent CGJ;218 contracts cover
+uharfbuzz0.52.0/HarfBuzz12.1.0. Seven Ahem-derived fonts distinguish nominal
+composites, components, missing coverage and absent CGJ;237 contracts cover
 Indic's no-short-circuit normalization, U+0931 exemption, original-mark
 recomposition fast path, selectors, clusters, anchors and32-mark sort cap.
 No engine shaping answers or Unicode tables generate the oracle.
 
-Native9472 checks pass; configured real CLI **79/137 →137/137**. Build the
+Native10189 checks pass; configured real CLI **83/156 →156/156**. Build the
 host with `927-build-cli-fixture.py --output build/955-cli`, then run
 `955-check-nukta-render.py`. Phase927's script controls remain211/211;
 its formerly red normalization diagnostic is now10/10. The separate context
 diagnostic is not declared fixed. `955-build-browser-trial.py` and
-`tools/watch/try.sh` ask350 independent Chromium/main/candidate questions:
-60 mended, zero LOST, eight old context mismatches. The first draft LOST two
+`tools/watch/try.sh` ask369 independent Chromium/main/candidate questions:
+73 mended, zero LOST, eight old context mismatches. The first draft LOST two
 absent-CGJ cases and was rejected; both remain in the trial and native/CLI
-controls. Published sanitizer9472 checks, broad914 engine suites, all27 earlier CLI
+controls. Published sanitizer10189 checks, broad914 engine suites, all27 earlier CLI
 controls, strict119-page pixels and exclusive fuzz pass; isolated costs
 are recorded in the phase file.
 [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md)
 holds the commands and completion status.
+
+Phase955 also retains no-space/absent-CGJ tail controls: Indic ignorables
+without a space glyph are omitted only after GSUB/GPOS, avoiding visible
+notdef ink while preserving normalization barriers and mark indices. The
+[unchanged non-Indic counterpart](../../docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md) remains open.

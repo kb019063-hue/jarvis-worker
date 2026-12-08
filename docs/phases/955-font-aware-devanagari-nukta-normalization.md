@@ -32,19 +32,20 @@ without it: **two LOST**, retained as absent-CGJ controls, not suppressed.
 
 `tests/font/955-make-nukta-fixtures.py` pins fontTools4.61.1,
 unicodedata2 17.0.0 and uharfbuzz0.52.0/HarfBuzz12.1.0. It imports no engine
-Unicode tables or shaping answers. Six small deterministic fonts derive
+Unicode tables or shaping answers. Seven small deterministic fonts derive
 from Phase927's CC0/public-domain Ahem fixtures. Composites have distinct
 nominal glyphs/advances so recomposition cannot hide behind cmap aliases.
 GSUB, mark-to-base and mark-to-mark positioning remain observable.
 
-**218 contracts** cover all11 canonical Devanagari composite scalars,
+**237 final contracts** cover all11 canonical Devanagari composite scalars,
 components missing separately/together, composites absent, original and
 expanded spelling, U+0931, original remote marks, zero-CCC barriers,
 reordering/blocking, default/nondefault/unsupported selectors, mark UVS,
-missing CGJ and31/32/33/64-mark sort boundaries. Native direct-face rows
+missing CGJ, missing space, bare ignorable tails without a masking X,
+and31/32/33/64-mark sort boundaries. Native direct-face rows
 compare every glyph, advance, offset and source codepoint cluster; public
 matching controls additionally check UTF8 byte clusters and face owners.
-The CLI checks137 covered-input exact spatial-ink/area/extent contracts, not platform
+The CLI checks156 covered-input exact spatial-ink/area/extent contracts, not platform
 notdef ink or the deliberately tall native-only sort stress cases.
 
 ```sh
@@ -63,9 +64,11 @@ make -j2 asan-suite SUITE=tests/suites/955-devanagari-nukta-normalization.cpp
 
 Measured so far: initial direct-face suite on main failed107 of195 cases;
 after policy implementation195/195 (4146 checks), then199/199 (5162
-checks) including bounded sorting. Final218-case direct/public-owner suite: **9472 checks pass**. The earlier
+checks) including bounded sorting. The218-case version passed9472 checks; the final237-case version passes
+**10189 checks**. The earlier
 216-case version linked against main fails100 direct contracts and59 public
-matcher cases. Final retained CLI **79/137 →137/137**;
+matcher cases. Final retained CLI **83/156 →156/156**; the earlier137-case version
+was79/137→137/137;
 earlier118-case version75/118 on main and118/118 with the patch. Prior927 script contracts211/211 and its
 normalization diagnostic **10/10** (formerly0/10).
 
@@ -87,6 +90,7 @@ and candidate: **350 questions; main68 wrong, candidate8 wrong,
 recorded927 no-boundary/paragraph/digit-context gaps. The earlier348-question draft before retaining
 unmapped CGJ in Dev2 source runs: candidate10 wrong,60 mended, **two LOST**.
 Neither the rejected draft nor a same-tree comparison is the final trial.
+The final no-space-strengthened trial below has369 questions and73 mended.
 
 ## Published sanitizer and broad regression checks
 
@@ -190,7 +194,7 @@ link/code-alignment scale, not an optimization. The separate927 word-context
 diagnostic was rerun and remains0/2 (exit1), while its original normalization
 diagnostic is10/10. No remaining failure is relabeled as browser parity.
 
-## Final refreshed-main verification
+## Tooling-main refresh verification
 
 Refresh `06c712f` incorporates main `c8e92a8` (Phase969 refusal tooling,
 ledger and CI). It changes no engine source/header, existing unit suite or
@@ -209,3 +213,62 @@ any executable/header difference beyond FontRenderer.cpp, compiles only
 main's FontRenderer object, and links the other identical objects. Run after
 `make all` and `927-build-cli-fixture.py`; outputs are
 `build/litebird-main-refresh-927` and `build/927-cli-main-refresh`.
+
+
+## Executable-main refresh requested by the landing helper
+
+All11 plain CI jobs passed on `9728ef5` (run48119393545). The first
+`check_pr.py merge 955` required newer main and triggered full CI on that
+old head. The PR was taken back to draft/WIP before updating. Main
+`ed42a0628894a0eddeea77e1f961f9a6276f9326` (Phase961 content-string
+serialization in DomStyleBindings.cpp plus its tests/ledger) is merged and
+published in `5bb45ee`. Candidate engine/header differences from that
+main are **FontRenderer.cpp only**. This is helper-requested refresh1.
+
+Fresh same-main normal/configured controls were reconstructed with
+`927-build-main-control.py --main-ref ed42a0628894a0eddeea77e1f961f9a6276f9326`.
+The independent350-question trial against these controls again reports
+**main68 wrong / candidate8 wrong /60 mended /zero LOST**. Refreshed native:
+**915 suites +114 cross-origin checks**. Refreshed published canonical own
+sanitizer: **9472 checks**, no report. Own CLI137/137 and all broad
+conformance/differential/render gates pass again; fresh strict same-main
+119-page pixels are unchanged. Relevant prior CLI controls (927 script211,
+original normalization10, WOFF, unicode-range and failed-loading) pass again;
+the earlier27-font sweep is on the same unchanged production FontRenderer
+source. That run was stopped when a further no-space ink regression was
+found, before its fuzz/cost stages finished. The final run below supersedes
+it; the two older completed cost runs above remain historical data.
+
+
+## No-space ink safety: a rejected width-only success
+
+An extra bare-tail probe found a regression the350-question width trial
+could not detect. With neither a CGJ cmap glyph nor a space glyph, retaining
+CGJ let the generic hide-to-space path emit glyph0, whose `.notdef` has ink.
+For U+0929 followed by CGJ **without X**, fresh main paints160 black pixels
+at10px extent; the draft painted264 at47px. The advance/DOM width stays30px,
+so an additional width question would not catch this. A trailing X could
+also cover the erroneous glyph. This draft was rejected before landing.
+
+Production `f742a22` keeps Indic default-ignorable slots through normalization,
+GSUB, GPOS and attachment resolution, then omits surviving ignored outputs
+when no real space glyph exists. This is HarfBuzz's missing-space behavior,
+bounded to Dev2; non-Indic output policy is unchanged. It never suppresses
+glyph0 for ordinary missing visible characters or GSUB-consumed controls.
+
+The seventh font and eight bare-tail cases cover CGJ barriers, selectors,
+joiners and component/exclusion behavior without space coverage. The draft
+was150/156 CLI; corrected production is **156/156**, against fresh-main
+**83/156**. Native direct/public-owner checks are **10189** over237 contracts.
+The final independent **369-question** trial against fresh main reports
+**81 wrong→8 wrong,73 mended, zero LOST**; the same eight927 context gaps
+remain. A separately observed Latin A+U+E0100 no-space bug (504 black pixels,
+extent57 instead of400/20; HarfBuzz emits only Y) is unchanged and recorded
+as [a non-Indic follow-up](../tasks/955-non-indic-ignorables-without-space-paint-notdef.md),
+not fixed by expanding this patch to non-Indic scripts.
+
+Final published sanitizer for `f742a22` passes **10189 checks**; all **915
+engine suites +114 cross-origin checks**, broad conformance/differentials,
+156 own CLI cases and fresh strict119-page pixels pass. Exclusive fuzz and
+fresh same-main isolated costs are running. No landing claim is made on
+the older width-only trial or on interrupted validation.

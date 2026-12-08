@@ -19,11 +19,11 @@ clusters retain cmap14, marks order stably by modified CCC within the
 normalization is unchanged. An unmapped CGJ stays in its already selected
 Dev2 face run so normalization does not lose original mark context.
 
-Six deterministic fonts and218 independent contracts include missing
+Seven deterministic fonts and237 independent contracts include missing
 components/composites, default/nondefault/unsupported selectors, distinct
 mark outlines/IDs, exact spatial ink, source byte clusters, owners and the
-sort-cap boundaries. Native and canonical published sanitizer:9472 checks;
-real CLI79/137→137/137. The original diagnostic now passes10/10:
+sort-cap boundaries. Native and canonical published sanitizer:10189 checks;
+real CLI83/156→156/156. The original diagnostic now passes10/10:
 
 ```sh
 make -j2 all
@@ -32,7 +32,7 @@ python3 tests/font/927-check-devanagari-script-render.py --binary build/955-cli 
 python3 tests/font/955-check-nukta-render.py
 ```
 
-The independent350-question Chromium/main/candidate trial mends60 and
+The independent369-question Chromium/main/candidate trial mends73 and
 loses none. The initial draft lost two absent-CGJ cases and was rejected;
 those inputs remain as controls, not follow-up regressions.
 
@@ -51,3 +51,8 @@ claim of full Indic shaping or general ScriptExtensions parity.
 [Phase927](../phases/927-devanagari-script-itemization.md),
 [finding927](../findings/927-danda-punctuation-forced-devanagari.md),
 [Phase955](../phases/955-font-aware-devanagari-nukta-normalization.md).
+
+Phase955 also retains no-space/absent-CGJ tail controls: Indic ignorables
+without a space glyph are omitted only after GSUB/GPOS, avoiding visible
+notdef ink while preserving normalization barriers and mark indices. The
+[unchanged non-Indic counterpart](955-non-indic-ignorables-without-space-paint-notdef.md) remains open.

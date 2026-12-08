@@ -1032,12 +1032,17 @@ composition is forbidden. Original CGJ context survives absent nominal
 coverage in an already selected Dev2 face. Non-Indic normalization and
 paintable-character fallback policy are unchanged.
 
-Six pinned fixtures and218 independent contracts live under `tests/font/955-*`;
-9472 native checks and CLI79/137→137/137 pass. The350-question real Chromium
-trial mends60 and loses none; eight old927 context mismatches remain. An
+Seven pinned fixtures and237 independent contracts live under `tests/font/955-*`;
+10189 native checks and CLI83/156→156/156 pass. The369-question real Chromium
+trial mends73 and loses none; eight old927 context mismatches remain. An
 earlier two-LOST draft was rejected, not accepted as follow-up work.
-Published sanitizer9472 checks, broad914 engine suites, 27 earlier CLI
+Published sanitizer10189 checks, broad914 engine suites, 27 earlier CLI
 controls, strict119-page pixels and exclusive fuzz pass. Costs and
 remaining broader gaps are recorded in the phase file. See
 [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md)
 and [finding955](../../docs/findings/955-covered-indic-composites-skipped-normalization.md).
+
+Phase955 also retains no-space/absent-CGJ tail controls: Indic ignorables
+without a space glyph are omitted only after GSUB/GPOS, avoiding visible
+notdef ink while preserving normalization barriers and mark indices. The
+[unchanged non-Indic counterpart](../../docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md) remains open.

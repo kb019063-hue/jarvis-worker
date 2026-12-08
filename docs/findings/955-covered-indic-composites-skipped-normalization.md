@@ -44,3 +44,18 @@ Independent policy sources:
 - [Indic callbacks and mode, HarfBuzz12.1.0](https://github.com/harfbuzz/harfbuzz/blob/12.1.0/src/hb-ot-shaper-indic.cc#L1510-L1574)
 - [Font-aware decomposition, original all_simple and recomposition](https://github.com/harfbuzz/harfbuzz/blob/12.1.0/src/hb-ot-shape-normalize.cc)
 - [32-mark ordering bound](https://github.com/harfbuzz/harfbuzz/blob/12.1.0/src/hb-ot-shaper.hh)
+
+
+## Missing-space safety
+
+A further bare-tail ink control rejected a draft that retained CGJ but
+painted `.notdef` when that selected face lacked a space glyph. Main's
+U+0929+CGJ had160 black pixels over10px; the draft had264 over47px, despite
+equal30px advances. The corrected Dev2 path omits surviving ignorables
+only after GSUB/GPOS and attachment propagation if space is absent, leaving
+normal missing visible glyphs and non-Indic policy alone. Seven fonts,
+237 contracts,10189 native checks and156 exact spatial-ink CLI contracts
+include these tails without a covering X. The strengthened369-question
+browser trial mends73 and loses none. The pre-existing
+[non-Indic counterpart](../tasks/955-non-indic-ignorables-without-space-paint-notdef.md)
+is explicitly left open.

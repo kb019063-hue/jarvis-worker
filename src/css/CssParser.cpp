@@ -222,6 +222,17 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
                                  "upper-roman", "lower-alpha", "upper-alpha", "lower-latin", "upper-latin", "lower-greek",
                                  "georgian", "armenian", "disclosure-open", "disclosure-closed"});
         add("background-repeat", {"repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round"});
+        // `<repeat-style>` is one keyword or two (CSS Backgrounds 3 §3.4), and
+        // the two-word form is what a page writes when its axes differ — and
+        // what `round round` is, which every `background-repeat-round-*` pair
+        // states. The set holds `string_view`s, so these point at literals.
+        for (const char* pair : {"repeat no-repeat", "no-repeat repeat", "repeat repeat",
+                                 "no-repeat no-repeat", "space space", "round round",
+                                 "space repeat", "round repeat", "space no-repeat", "round no-repeat",
+                                 "repeat space", "repeat round", "no-repeat space", "no-repeat round",
+                                 "space round", "round space"}) {
+            values["background-repeat"].insert(pair);
+        }
         add("background-attachment", {"scroll", "fixed", "local"});
         add("background-clip", {"border-box", "padding-box", "content-box", "text"});
         add("background-origin", {"border-box", "padding-box", "content-box"});

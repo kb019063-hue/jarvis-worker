@@ -125,9 +125,13 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     if (tile_w <= 0.0f || tile_h <= 0.0f) return;
 
     // The offset of the first tile: a percentage of the free space (the
-    // keyword positions are 0% / 50% / 100%), or a px length.
+    // keyword positions are 0% / 50% / 100%), or a px length. An offset the
+    // three- and four-value grammar measured in from the far edge (Phase 952)
+    // is that distance back from the end of the free space, so `right 25px`
+    // and `right 25%` are the two halves of the same sentence.
     const auto offset = [](const BackgroundComponent& c, float free) -> float {
-        return c.percent ? free * c.value / 100.0f : c.value;
+        const float d = c.percent ? free * c.value / 100.0f : c.value;
+        return c.far_edge ? free - d : d;
     };
     const float origin_x = positioning.x + offset(pos_x, positioning.width - tile_w);
     const float origin_y = positioning.y + offset(pos_y, positioning.height - tile_h);
@@ -136,17 +140,93 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
     // for every k that puts one inside the area (CSS Backgrounds 3 §3.4 —
     // the first tile is the positioned one, and the tiling extends backwards
     // and forwards from it).
-    const bool repeat_x = repeat == BackgroundRepeat::Repeat ||
-                          repeat == BackgroundRepeat::RepeatX;
-    const bool repeat_y = repeat == BackgroundRepeat::Repeat ||
-                          repeat == BackgroundRepeat::RepeatY;
+    //
+    // `space` and `round` are not `repeat`: `space` keeps the tile's size and
+    // shares the free space out as gaps, so the first and last tiles stand at
+    // the area's edges; `round` keeps the count `repeat` would have and
+    // stretches the tile to fill the area with no gap. Both fall back to
+    // `repeat` where their own arithmetic has no answer (a tile larger than
+    // the area), which the specification allows (Phase 952).
+    const BackgroundRepeatAxes axes =
+        s.background_repeat_axes_layers.empty()
+            ? BackgroundRepeatAxes{}
+            : s.background_repeat_axes_layers[layer_index % s.background_repeat_axes_layers.size()];
+    // The layer's fold of the same pair, for a style written before the pair
+    // was stored (the shorthand's own path), so the two never disagree.
+    const bool fold_repeat_x = repeat == BackgroundRepeat::Repeat ||
+                               repeat == BackgroundRepeat::RepeatX;
+    const bool fold_repeat_y = repeat == BackgroundRepeat::Repeat ||
+                               repeat == BackgroundRepeat::RepeatY;
+    const BackgroundRepeatAxis axis_x =
+        s.background_repeat_axes_layers.empty()
+            ? (fold_repeat_x ? BackgroundRepeatAxis::Repeat : BackgroundRepeatAxis::NoRepeat)
+            : axes.x;
+    const BackgroundRepeatAxis axis_y =
+        s.background_repeat_axes_layers.empty()
+            ? (fold_repeat_y ? BackgroundRepeatAxis::Repeat : BackgroundRepeatAxis::NoRepeat)
+            : axes.y;
+
+    // Per axis: where the tiles start, how far apart they stand, and how wide
+    // one is drawn. `repeat` leaves all three as the positioned tile asks.
+    float step_x = tile_w;
+    float draw_w = tile_w;
+    float first_x = origin_x;
+    float step_y = tile_h;
+    float draw_h = tile_h;
+    float first_y = origin_y;
+    bool repeat_x = axis_x != BackgroundRepeatAxis::NoRepeat;
+    bool repeat_y = axis_y != BackgroundRepeatAxis::NoRepeat;
+    for (int axis = 0; axis < 2; ++axis) {
+        const bool horizontal = axis == 0;
+        const BackgroundRepeatAxis mode = horizontal ? axis_x : axis_y;
+        const float tile = horizontal ? tile_w : tile_h;
+        const float area_start = horizontal ? positioning.x : positioning.y;
+        const float area_len = horizontal ? positioning.width : positioning.height;
+        if (mode == BackgroundRepeatAxis::Space) {
+            // The whole number of tiles that fit, and the gap that shares out
+            // what is left: with n tiles there are n-1 gaps between them.
+            if (tile > 0.0f && area_len >= tile) {
+                const int n = static_cast<int>(std::floor(area_len / tile));
+                const float gap = n > 1 ? (area_len - n * tile) / static_cast<float>(n - 1) : 0.0f;
+                if (horizontal) { first_x = area_start; step_x = tile + gap; }
+                else { first_y = area_start; step_y = tile + gap; }
+            } else {
+                // A tile that cannot fit is drawn once, at the position it was
+                // given, which is what `no-repeat` does (and what the
+                // specification's fallback says).
+                if (horizontal) { repeat_x = false; }
+                else { repeat_y = false; }
+            }
+        } else if (mode == BackgroundRepeatAxis::Round) {
+            if (tile > 0.0f && area_len >= tile) {
+                const float n = std::max(1.0f, std::round(area_len / tile));
+                const float stretched = area_len / n;
+                if (horizontal) { draw_w = stretched; step_x = stretched; }
+                else { draw_h = stretched; step_y = stretched; }
+            }
+        }
+    }
+    // `space` and `round` place their first tile against the area's own edge;
+    // `repeat` keeps the positioned one and extends both ways from it.
+    if (axis_x == BackgroundRepeatAxis::Space || axis_x == BackgroundRepeatAxis::Round) {
+        first_x = positioning.x;
+    }
+    if (axis_y == BackgroundRepeatAxis::Space || axis_y == BackgroundRepeatAxis::Round) {
+        first_y = positioning.y;
+    }
+    (void)fold_repeat_x;
+    (void)fold_repeat_y;
     auto first_below = [](float origin, float tile, float area_min) -> float {
         if (tile <= 0.0f || origin >= area_min) return origin;
         const float steps = std::floor((area_min - origin) / tile);
         return origin + steps * tile;
     };
-    const float start_x = repeat_x ? first_below(origin_x, tile_w, clip.x) : origin_x;
-    const float start_y = repeat_y ? first_below(origin_y, tile_h, clip.y) : origin_y;
+    // `space` and `round` start at the area's edge and stand a computed step
+    // apart, so they do not extend backwards the way `repeat` does.
+    const bool placed_x = repeat_x && axis_x == BackgroundRepeatAxis::Repeat;
+    const bool placed_y = repeat_y && axis_y == BackgroundRepeatAxis::Repeat;
+    const float start_x = placed_x ? first_below(origin_x, step_x, clip.x) : first_x;
+    const float start_y = placed_y ? first_below(origin_y, step_y, clip.y) : first_y;
 
     list.add(PushClipCommand{clip, s.border_radius});
     // The guards bound a degenerate tile (an image of one pixel under
@@ -158,14 +238,14 @@ void emit_background_tiles(DisplayList& list, const Rect& area, const Rect& clip
         int guard_x = 0;
         while (tx < clip.x + clip.width && guard_x++ < 4096) {
             DrawImageCommand cmd;
-            cmd.rect = Rect(tx, ty, tile_w, tile_h);
+            cmd.rect = Rect(tx, ty, draw_w, draw_h);
             cmd.image = image;
             list.add(cmd);
             if (!repeat_x) break;
-            tx += tile_w;
+            tx += step_x;
         }
         if (!repeat_y) break;
-        ty += tile_h;
+        ty += step_y;
     }
     list.add(PopClipCommand{});
 }

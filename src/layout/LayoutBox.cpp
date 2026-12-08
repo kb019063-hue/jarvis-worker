@@ -1637,11 +1637,17 @@ void LayoutBox::layout_flex(float containing_width) {
                                 // its items stretch to it too (row 89's
                                 // nested item, which read 0 without this).
                                 child->dimensions.content.height = stretched;
-                                float child_avail_w = (cs.width >= 0.0f)
-                                                          ? cs.width
-                                                          : (cs.is_inline_block()
-                                                                 ? dimensions.content.width
-                                                                 : (dimensions.content.width / in_flow.size()));
+                                // The width is the one placement already gave
+                                // the box: an auto-width item must keep it
+                                // (the equal-split probe width of pass 1 is
+                                // overwritten by placement there, but nothing
+                                // overwrites it here — an item of a 300px row
+                                // would come back 100 wide). The override
+                                // keeps the child's own percentage margins
+                                // resolving against the container's inner
+                                // width, as pass 1 resolved them (Box
+                                // Alignment 3 §8.3 via Flexbox §921).
+                                float child_avail_w = child->dimensions.content.width;
                                 const float saved_width_basis = child->width_basis_override;
                                 child->width_basis_override = dimensions.content.width;
                                 child->needs_layout = true;

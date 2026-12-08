@@ -105,14 +105,14 @@ TEST(for_heads_templates_sloppy_let_and_restricted_globals) {
     assert(refuses_syntax("`\\u123`"));
     assert(refuses_syntax("`\\u{}`"));
     assert(refuses_syntax("`\\u{110000}`"));
-    assert(refuses_syntax("`\\uD83D\\u00`"));
+    assert(refuses_syntax("`\\uD83D\\u12`"));
     assert(refuses_syntax("`\\01`"));
     assert(refuses_syntax("`\\8`"));
 
     both_eq(
         "function tag(s, a, b) { return JSON.stringify([s[0] === undefined, s[1] === undefined, s[2], s.raw[0], s.raw[1], s.raw[2], a, b]); }"
-        "tag`\\x1${42}\\u{g}\\u00\\01\\1\\8\\9${7}ok`",
-        "[true,true,\"ok\",\"\\\\x1\",\"\\\\u{g}\\\\u00\\\\01\\\\1\\\\8\\\\9\",\"ok\",42,7]");
+        "tag`\\x1${42}\\u{g}\\u12\\01\\1\\8\\9${7}ok`",
+        "[true,true,\"ok\",\"\\\\x1\",\"\\\\u{g}\\\\u12\\\\01\\\\1\\\\8\\\\9\",\"ok\",42,7]");
     both_eq(
         "function tag(s) { return JSON.stringify([s[0] === undefined, s.raw[0]]); } tag`\\u{110000}`",
         "[true,\"\\\\u{110000}\"]");
@@ -129,8 +129,8 @@ TEST(for_heads_templates_sloppy_let_and_restricted_globals) {
         "function tag(s) { return JSON.stringify([s[0] === undefined, s.raw[0]]); } tag`\\x\\``",
         "[true,\"\\\\x\\\\`\"]");
     both_eq(
-        "function tag(s) { return JSON.stringify([s[0] === undefined, s.raw[0]]); } tag`\\uD83D\\u00`",
-        "[true,\"\\\\uD83D\\\\u00\"]");
+        "function tag(s) { return JSON.stringify([s[0] === undefined, s.raw[0]]); } tag`\\uD83D\\u12`",
+        "[true,\"\\\\uD83D\\\\u12\"]");
     both_eq(
         "function tag(s) { return JSON.stringify([s[0], s.raw[0]]); } tag`a\\\r\nb\\\rc\\\nd`",
         "[\"abcd\",\"a\\\\\\nb\\\\\\nc\\\\\\nd\"]");

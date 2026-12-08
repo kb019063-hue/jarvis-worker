@@ -31,7 +31,7 @@
    `has_invalid_template_escape` instead of supplying `undefined` in `cooked`.
    Using pure lookahead in `scan_escape` (returning immediately without
    advancing past `x`/`u` on malformed template escapes) handles embedded
-   `${expr}`, `` \` ``, `\r\n`, and lone high surrogates (`\uD83D\u00`) with no
+   `${expr}`, `` \` ``, `\r\n`, and lone high surrogates (`\uD83D\u12`) with no
    backtracking state, and carrying `cooked_invalid` on `TaggedTemplateExpr`
    keeps both the tree-walker (`eval_tagged_template`) and bytecode VM
    (`OpUndefined`) identical.

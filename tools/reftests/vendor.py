@@ -71,6 +71,14 @@ LINK = re.compile(
     r"""<(?:link|img|embed|object)\b[^>]*?(?:href|src|data)\s*=\s*["']?([^"'>\s;]+)""",
     re.I,
 )
+# The other half of a page's references, and the half this walk used to miss:
+# an element is not the only thing that names a file. `background-image:
+# url(...)` does, and `@font-face`'s `src:` does, and the corpus is mostly
+# pictures that no `<img>` mentions. A page whose support image was never
+# fetched is a page that paints its fallback colour, so a pair it is in
+# disagrees for a reason that has nothing to do with the engine — Phase 952
+# found 27 ledger pairs in that state and this regexp is why.
+URLREF = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]*))\s*\)""", re.I)
 MATCH = re.compile(r"""<link\b[^>]*?rel\s*=\s*["']?(match|mismatch)["']?[^>]*?>""", re.I)
 HREF = re.compile(r"""href\s*=\s*["']?([^"'>\s]+)""", re.I)
 
@@ -124,12 +132,29 @@ def match_links(markup: str) -> list[tuple[str, str]]:
 
 def relative(set_dir: str, from_file: str, target: str) -> str | None:
     """A file inside the set, or None for a url that leaves it."""
-    if target.startswith(("http:", "https:", "//", "data:", "/")) or ":" in target.split("/")[0]:
+    target = target.strip()
+    if not target or target.startswith(("http:", "https:", "//", "data:", "#", "/")) \
+            or ":" in target.split("/")[0]:
         return None          # a url, a data: url, an absolute path, or `mailto:`
+    if "${" in target or target == "location.href":
+        return None          # a template an upstream script fills in, not a name
     clean = os.path.normpath(os.path.join(os.path.dirname(from_file), target.split("#")[0].split("?")[0]))
     if clean.startswith(".."):
         return None
     return clean.replace("\\", "/")
+
+
+def references(markup: str) -> list[str]:
+    """Every file a page names: through an element, or through `url()`.
+
+    `LINK` covers `<link href>`, `<img src>`, `<embed src>` and `<object data>`;
+    `URLREF` covers a stylesheet's `url()` and `src:` — which is how a page
+    that draws a background image names it, and the corpus is mostly that.
+    """
+    found = list(LINK.findall(markup))
+    for groups in URLREF.findall(markup):
+        found.append(next((g for g in groups if g), ""))
+    return found
 
 
 def vendor(set_name: str, extra: list[str], ref: str, dest: str, limit: int) -> dict:
@@ -162,13 +187,18 @@ def vendor(set_name: str, extra: list[str], ref: str, dest: str, limit: int) -> 
                 sub = relative(set_name, name, target)
                 if sub:
                     closures.add(sub)
-            for target in LINK.findall(markup):
+            for target in references(markup):
                 sub = relative(set_name, name, target)
                 if sub:
                     closures.add(sub)
-        # The referenced pages, and what they in turn reference (one more round:
-        # a reference page that pulls in a support image is still two hops at most).
-        for _round in range(2):
+        # The referenced pages, and what they in turn reference. This used to be
+        # two rounds on the argument that "a reference page that pulls in a
+        # support image is still two hops at most" — but a test's own `url()`
+        # is one hop and was not matched at all, and a reference that names a
+        # support image that names another is three. Walk until the set stops
+        # growing: the closure is closed, so what a page asks for is either
+        # vendored or not in the set (and `relative()` has said so).
+        for _round in range(12):
             todo = sorted(c for c in closures if c not in files)
             if not todo:
                 break
@@ -184,7 +214,7 @@ def vendor(set_name: str, extra: list[str], ref: str, dest: str, limit: int) -> 
                     found_next.append(name)
             for name in found_next:
                 text = files[name].decode("utf-8", "replace")
-                for target in LINK.findall(text):
+                for target in references(text):
                     sub = relative(set_name, name, target)
                     if sub and sub not in files:
                         closures.add(sub)

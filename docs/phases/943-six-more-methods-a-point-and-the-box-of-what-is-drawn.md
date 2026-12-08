@@ -1,0 +1,151 @@
+# Phase 943 — six more methods, a point, and the box of what is drawn
+
+**Finding:** [`docs/findings/943-the-svg-had-no-factory-six-methods-and-no-box.md`](../findings/943-the-svg-had-no-factory-six-methods-and-no-box.md)
+
+Phase 920 gave `SVGMatrix` its five operations and `getCTM()` the nested
+viewport; the landing session's measurement of task 935's table against
+Chromium 158 (8 December 2026, `main` at `3b6e1d5` with #920) showed what
+that left open: `createSVGMatrix()` and `createSVGPoint()` did not exist at
+all (`undefined` against the browser's `function`), six of the matrix's
+eleven methods were missing (`scaleNonUniform`, `flipX`, `flipY`, `skewX`,
+`skewY`, `rotateFromVector` — every call a `TypeError`), `typeof DOMMatrix`
+was `undefined`, and `getBoundingClientRect()` of anything inside an
+`<svg>` answered `0 0 0 0` where the browser answers the drawn box. All
+four lines are this phase, measured probe by probe against the same pinned
+Chromium with `tools/conformance/verify_svg_ctm.py`, which grew from 72 to
+100 cases.
+
+## What changed
+
+- **`src/js/DomHtmlBindings.cpp` — `setup_svg_svg_element`:**
+  `createSVGMatrix()` and `createSVGPoint()` are SVGSVGElement's, not
+  SVGElement's: Chromium 158 answers both on an `<svg>` and throws a
+  `TypeError` on a `<rect>` (measured), so they are defined on the `<svg>`
+  interface beside `createSVGRect()`. Each answers a fresh object — the
+  identity matrix, or a point at (0,0) whose `x` and `y` a script may
+  write.
+- **`src/js/DomHtmlBindings.cpp` — `SvgPointState`, `setup_svg_point`:**
+  the point's `x`/`y` accessors and `matrixTransform(matrix)`, which
+  answers a fresh `SVGPoint` on the right of the matrix —
+  (x·a + y·c + e, x·b + y·d + f): (3,4) through a scale-2 matrix at
+  (10,20) is (16,28), through the identity unchanged. The argument is an
+  `SVGMatrix` by brand: a plain dictionary throws the `TypeError`
+  Chromium's throws (measured), and `new SVGPoint()` throws too — only
+  the factory makes one.
+- **`src/js/DomHtmlBindings.cpp` — the six methods, on `SVGMatrix` and
+  `DOMMatrix` alike:** `scaleNonUniform(sx, sy)` is `scale` with two
+  factors; `flipX()`/`flipY()` negate one axis; `skewX(deg)`/`skewY(deg)`
+  shear by the tangent of the angle in degrees; `rotateFromVector(x, y)`
+  turns by `atan2(y, x)` in radians. All six post-multiply like the five
+  of phase 920, answer a fresh matrix of the class they were called on,
+  and take the argument counts Chromium's `function.length` reports (0, 0,
+  2, 1, 1, 2). `rotateFromVector` throws `InvalidAccessError` **whenever
+  either component is zero** — `(0,1)` and `(1,0)` throw as `(0,0)` does,
+  and a first component of `1e-320` throws too, the `float` conversion
+  having zeroed it (all four measured; the standard's prose about NaN does
+  not describe Chromium 158).
+- **`src/js/DomHtmlBindings.cpp` — `DomMatrixState`,
+  `construct_dom_matrix`, `setup_dom_matrix`:** `DOMMatrix` is the
+  six-value matrix with `is2D` beside the members it shares with
+  `SVGMatrix`, and the operations are one definition for both classes —
+  Chromium answers `DOMMatrix.translate()` with a `DOMMatrix`
+  (`instanceof DOMMatrix` true) and `SVGMatrix.translate()` with an
+  `SVGMatrix`. `new DOMMatrix()` is the identity, `new DOMMatrix([a..f])`
+  sets the six, a sixteen-number sequence is row-major `m11`..`m44` whose
+  2D members are `m11`, `m12`, `m21`, `m22`, `m41`, `m42` and which
+  Chromium 158 answers as *not* 2D, any other length is the `TypeError`
+  WebIDL names, and calling the interface without `new` throws (all
+  measured). `DOMMatrix.fromMatrix(init)` reads the dictionary's `a`..`f`
+  with their `m11`.. aliases when the short name is absent —
+  `fromMatrix({m11: 3, m22: 4})` is `[3,0,0,4,0,0]`, `{}` the identity.
+- **`include/litebird/render/SvgRenderer.hpp`, `src/render/SvgRenderer.cpp`
+  — `svg_element_screen_bbox` (new), `svg_viewbox_matrix` (extracted):**
+  the box `getBoundingClientRect()` answers for SVG geometry: the
+  axis-aligned box of what the element draws, mapped to the page through
+  the root `<svg>`'s place on it (the same offset `getScreenCTM` adds),
+  scroll left for the binding to take off. For a `<rect>`, a `g`, a path
+  it is the element's own `getBBox` geometry — its own `transform` left
+  off as `getBBox` measures it — mapped through the full chain, which puts
+  that transform back on. For a nested `<svg>` it is the **union of its
+  children's boxes**, each through its own chain (not the viewport box:
+  Chromium measures the row's nested `<svg>` by the content inside it);
+  an empty one answers its viewport's origin with no size, the content
+  point at it found through the view box mapping's inverse.
+- **`src/js/DomElementBindings.cpp` — `getBoundingClientRect`:** SVG
+  geometry takes that drawn box when there is one; the outermost `<svg>` —
+  which has a layout box — and everything outside an `<svg>` keep the
+  layout answer they had. `getClientRects` is untouched and still layout's.
+
+## What was measured
+
+The row's table, plus the constructions around it, with Chromium 158 as
+the reference (the "before" column is this engine on `main` with #920,
+re-measured in this phase; "after" is this branch):
+
+| asked | before | after | Chromium 158 |
+| :--- | :--- | :--- | :--- |
+| `typeof svg.createSVGMatrix`, `typeof svg.createSVGPoint` | `undefined`, `undefined` | `function`, `function` | `function`, `function` |
+| `createSVGMatrix()`'s `constructor.name` and `a..f` | — | `SVGMatrix`, `1,0,0,1,0,0` | the same |
+| `createSVGPoint()`'s `constructor.name`, `x`,`y` writable | — | `SVGPoint`, `0,0`, writes take | the same |
+| `p.matrixTransform(m)` — (3,4) through scale-2 at (10,20); through identity; through a plain object | — | `SVGPoint,16,28`; `7,8`; `TypeError` | the same |
+| `createSVGMatrix` on a `<rect>` | — | `TypeError` | `TypeError` |
+| its `scaleNonUniform(2,3)`, `flipX()`, `flipY()` on `20,0,0,20,50,50` | `TypeError` | `40,0,0,60,50,50`; `-20,0,0,20,50,50`; `20,0,0,-20,50,50` | the same |
+| its `skewX(30)`, `skewY(30)`, `rotateFromVector(3,4)` | `TypeError` | `20,0,11.547,20,50,50`; `20,11.547,0,20,50,50`; `12,16,-16,12,50,50` | the same |
+| `rotateFromVector(0,1)`, `(1,0)`, `(0,0)`, `(1e-320,1)` | `TypeError` | `InvalidAccessError` each | the same |
+| `function.length` of the six | — | `0,0,2,1,1,2` | the same |
+| `typeof DOMMatrix` | `undefined` | `function` | `function` |
+| `new DOMMatrix()`, `new DOMMatrix([1,2,3,4,5,6])` | `TypeError` | `1,0,0,1,0,0,true`; `1,2,3,4,5,6` | the same |
+| `DOMMatrix.fromMatrix({a:2,b:0,c:0,d:2,e:5,f:6})` | — | `2,0,0,2,5,6`, `instanceof` true | the same |
+| `new DOMMatrix([1,0,0,1,0,0]).translate(1,2)` | — | `1,0,0,1,1,2`, `is2D` true, `instanceof DOMMatrix` true | the same |
+| `new DOMMatrix([1,0,0,0,0,1,0,0,0,0,1,0,5,6,0,1])` | — | `1,0,0,1,5,6,false` | the same |
+| `new DOMMatrix([1,2,3])`, `DOMMatrix([…])` without `new` | — | `TypeError`, `TypeError` | the same |
+| `getBoundingClientRect()` of `<rect x=1 y=2 width=10 height=10>` in a nested `<svg x=30 y=40>`, the outer one at (10, 20) | `0 0 0 0` | `41 62 10 10` | `41 62 10 10` |
+| `getBoundingClientRect()` of that nested `<svg>` | `0 0 0 0` | the union of what is drawn in it | the same |
+| the same, empty | — | the viewport's origin, `0 0` size | the same |
+| the outer `<svg>`'s own `getBoundingClientRect()` | `0 0 0 0` (no layout box) | its layout box, `10 20 200 100` | `10 20 200 100` |
+
+**On the row's `40 60 17 17`.** The table's nested-`<svg>` line was
+measured as `40 60 17 17`; live Chromium 158 answers that page's nested
+`<svg>` by the content inside it — `41 62 10 10`, the rect being all there
+is — and this engine follows the live reference, which the row's own
+rect line (`41 62 10 10`) agrees with. `40 60 17 17` is exactly what the
+same rule answers when the content fills the viewport: a `<rect
+x="0" y="0" width="17" height="17"/>` in the nested `<svg x=30 y=40>`,
+the outer at (10,20), measured `40 60 17 17` against the pinned reference
+in this phase. The rule — the union of what is drawn — reproduces both
+numbers; the page behind the row's second line must have had content
+filling the viewport.
+
+## Verification
+
+- `tools/conformance/verify_svg_ctm.py`: **100/100** probes match
+  Chromium 158 — the 72 of phase 920 untouched and green, plus the six
+  methods with their lengths and thrown names, `createSVGMatrix`/
+  `createSVGPoint` and the point's writes and `matrixTransform`, the
+  `DOMMatrix` family, and four `getBoundingClientRect` residuals against
+  the outer box.
+- `tests/suites/943-six-matrices-svg-points-and-what-is-drawn.cpp` (the
+  row's own suite): every line of the table above pinned from the engine,
+  on a page whose boxes are layout arithmetic a reader can do.
+- `./build/test_suite`: **895/895** suites.
+- `security-worker` (17 checks), `dom-conformance` (678/678),
+  `check_suites` (505 files), `check_numbers`: green.
+
+## What is left
+
+Nothing in this row: the four lines of the task's table are fixed and
+pinned. The halves of the two interfaces that Chromium has and this
+phase does not read, recorded rather than guessed at: `DOMMatrix`'s 3D
+members (`m13`..`m44` beyond the 2D eight) and the `…Self` variants and
+`fromFloat32Array`/`fromFloat64Array`, `DOMMatrix.multiply`'s dictionary
+argument (here the brand check, as `SVGMatrix.multiply` has it), and
+`getClientRects()` of SVG geometry, which is still layout's answer (an
+empty list where the browser returns the drawn box's rects). Three levels
+of nested viewports are still measured by nobody; the same union rule
+produces them.
+
+## Phases that touched this
+
+- Phase 884: `getCTM()` and `getScreenCTM()` on SVG elements.
+- Phase 920: the nested viewport composes, and the matrix answers
+  `inverse` — the first five of the eleven methods.

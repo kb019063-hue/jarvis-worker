@@ -1128,8 +1128,10 @@ void LayoutBox::layout_table(float containing_width) {
         }
     }
     const float grid_extent_before_caption = grid_width();
-    if (s.table_layout != TableLayout::Fixed &&
-        caption_extent > grid_extent_before_caption) {
+    const bool automatic_caption_widens_grid =
+        s.table_layout != TableLayout::Fixed &&
+        caption_extent > grid_extent_before_caption;
+    if (automatic_caption_widens_grid) {
         const float spacing_extent = spacing_x * static_cast<float>(column_count + 1);
         const float target_columns_extent = std::max(0.0f, caption_extent - spacing_extent);
         float columns_extent = 0.0f;
@@ -1162,12 +1164,13 @@ void LayoutBox::layout_table(float containing_width) {
 
     // 5. Lay the cells out with the width of the columns they span. Cells go
     //
-    // A cell's width contributes to column sizing; once the grid has assigned
-    // its span, the cell fills that span instead of clamping back to the
-    // specified width. Fixed layout uses the first row for sizing, but the same
-    // rule applies to cells in both table algorithms.
+    // Fixed-layout cells have always used their assigned column spans. In
+    // automatic layout, an explicit caption may just have expanded those
+    // spans; do not clamp the cells back to their original specified widths.
     for (const auto& entry : placed) {
-        entry.box->ignore_own_width = true;
+        if (s.table_layout == TableLayout::Fixed || automatic_caption_widens_grid) {
+            entry.box->ignore_own_width = true;
+        }
     }
     //
     //    through layout() rather than layout_table_cell(): only layout()

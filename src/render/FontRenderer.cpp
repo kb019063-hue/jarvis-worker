@@ -1150,7 +1150,12 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x0750u && cp <= 0x077Fu) ||
         (cp >= 0x0870u && cp <= 0x08FFu) ||
         (cp >= 0xFB50u && cp <= 0xFDFFu) ||
-        (cp >= 0xFE70u && cp <= 0xFEFEu)) {
+        (cp >= 0xFE70u && cp <= 0xFEFEu) ||
+        // Unicode 17 Arabic Extended-C: assigned ranges only. Its block
+        // holes stay contextual; the existing digit policy below is unchanged.
+        (cp >= 0x10EC2u && cp <= 0x10EC7u) ||
+        (cp >= 0x10ED0u && cp <= 0x10ED8u) ||
+        (cp >= 0x10EFAu && cp <= 0x10EFFu)) {
         if (is_digit_codepoint(cp)) return kTagCommon;
         return kTagArab;
     }

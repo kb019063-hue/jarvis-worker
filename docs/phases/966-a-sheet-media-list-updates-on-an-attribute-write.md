@@ -25,8 +25,8 @@ answers match for all 12 pages. They include a held list read before the
 cascade; same-value `setAttribute`, reflected property and null-namespace
 writes; `Attr.value`; repeated writes; list editing after an attribute write;
 removing an absent attribute; unrelated and foreign-namespace attributes; and
-a detached element. Before the fix seven of these cases differed from both
-references in at least one answer.
+a detached element. Of the original ten probe pages, seven differed from both
+references in at least one answer before the fix.
 
 `make -j2 suite SUITE=tests/suites/966-sheet-media-attribute-updates-the-live-list.cpp`
 pins these cases, including a cached computed-style object, list `item`,
@@ -35,6 +35,21 @@ The rule-list differential now reads the list before asking the cascade and
 writes the same attribute twice around a list edit. `make diff-rules`: 200
 cases, 7,754 graded answers, zero excluded, zero disagreements, and an exact
 empty ledger; before the added questions it graded 7,718 and had no debt.
+`make diff-rules-mutation` perturbed 193 cases and passed its control.
+
+- `make -j2 all` and `make -j2 test`: 914 engine suites and 114 cross-origin
+  checks passed. `make -j2 asan-suite SUITE=tests/suites/966-sheet-media-attribute-updates-the-live-list.cpp`
+  passed after the implementation and suite were pushed.
+- `make conformance` 1,973/1,973; `make js-conformance` 1,154/1,158;
+  `make dom-conformance` 678/678; `make url-conformance` 1,188/1,188;
+  `make xml-conformance` 1,718/1,718; `make wpt` 9,570/9,824 with all
+  254 remaining failures listed. Each command passed its floor.
+- `make diff-trees` passed all four 1,500-page runs; `make diff-xml` with
+  `lxml` in a virtual environment had zero differences and 3,000/3,000 round
+  trips. `make fuzz` passed, including 2,400 media cases. `make diff-computed`,
+  `make diff-declarations` and `make diff-style-api` passed with exact ledgers.
+- `make metrics`, `python3 tools/ci/check_suites.py` and
+  `python3 tools/ci/check_docs.py --base origin/main` passed.
 
 Finding: `docs/findings/966-comparing-the-attribute-text-missed-writes.md`.
 Task: `docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md`.

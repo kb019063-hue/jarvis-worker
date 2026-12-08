@@ -217,6 +217,11 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         add("pointer-events", {"auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted",
                                 "fill", "stroke", "all", "bounding-box"});
         add("user-select", {"auto", "text", "none", "contain", "all"});
+        // CSS Flexbox §3.1.1 keeps the legacy `-webkit-box-orient` as a
+        // property of its own (Phase 962): the two axis keywords name the
+        // same orientations the physical ones do, and both references take
+        // all four and nothing else.
+        add("-webkit-box-orient", {"horizontal", "vertical", "inline-axis", "block-axis"});
         add("resize", {"none", "both", "horizontal", "vertical", "block", "inline"});
         add("list-style-type", {"none", "disc", "circle", "square", "decimal", "decimal-leading-zero", "lower-roman",
                                  "upper-roman", "lower-alpha", "upper-alpha", "lower-latin", "upper-latin", "lower-greek",

@@ -156,11 +156,12 @@ own.
      it landed with a row). The trial runs a page in the reference
      browser, on `main` and with yours (`tools/watch/try.sh`: run it
      before you call yours finished); a case `main` has as the browser
-     has it and yours has not is lost, and the line that sends it back
-     names it. **A row is for what a pull request leaves undone, never
-     for what it breaks.** One you merged yourself that made `main`
-     worse still gets `Lander: #N made main worse in one thing: …`:
-     **answer it in #N**;
+     has it and yours has not is lost, **whatever gives it to `main`**
+     (right by coincidence is right: a page that asks gets the answer),
+     and the line that sends it back names it. **A row is for what a
+     pull request leaves undone, never for what it breaks.** One you
+     merged yourself that made `main` worse still gets
+     `Lander: #N made main worse in one thing: …`: **answer it in #N**;
    - **what the landing session writes of your pull requests is counted**
      (`python3 tools/watch/record.py`, which the person reads): each time
      one went back, each `made main worse in one thing`, and
@@ -703,6 +704,14 @@ was when the last watch ended.
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
+| **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
+| | | | |
+| **A `columns` shorthand is stored as text, and its longhands stay empty** ([task](docs/tasks/973-a-columns-shorthand-is-stored-as-text.md)) | | | |
+| | | | |
+| **An elliptical `border-radius` is dropped, and a rule loses the declaration** ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
+| | | | |
+| **An unclosed `calc(` is dropped here, and both references keep it** ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
+| | | | |
 | **A backwards selection loses its anchor** ([task](docs/tasks/894-a-backwards-selection-loses-its-anchor.md)) | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
@@ -711,7 +720,13 @@ was when the last watch ended.
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
-| **A vendor-prefixed property is stored, and its value never checked** ([task](docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md)) | | | |
+| **A shadow's value keeps its written text where both references write a canonical shadow** ([task](docs/tasks/962-a-shadows-value-keeps-its-written-text.md)) | | | |
+| | | | |
+| **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
+| | | | |
+| **The computed value of a `-webkit-` property of its own is not mapped** ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
+| | | | |
+| **A transition, animation or transform value is stored where both references refuse it** ([task](docs/tasks/962-a-transition-animation-or-transform-value-is-stored.md)) | | | |
 | | | | |
 | **The `font` shorthand sets six longhands where both references set nineteen** ([task](docs/tasks/814-font-sets-six-longhands-not-nineteen.md)) | | | |
 | | | | |
@@ -807,6 +822,8 @@ was when the last watch ended.
 | | | | |
 | **A declaration in a single-statement body is refused** ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
 | | | | |
+| **An async or generator function redeclared in a sloppy block is refused** ([task](docs/tasks/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md)) | | | |
+| | | | |
 | **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
@@ -847,7 +864,7 @@ was when the last watch ended.
 | | | | |
 | **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |
-| **The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in** ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
+| ~~**The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in**~~ **Done in Phase 958** ([phase](docs/phases/958-vm-refuses-closures-and-block-functions-hoist.md), [finding](docs/findings/958-vm-fell-back-to-globals-and-block-functions-never-hoisted.md)) ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
@@ -863,7 +880,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
 | | | | |
-| **What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address** ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
+| ~~**What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address**~~ **Done in Phase 971** ([phase](docs/phases/971-stylesheet-loads-send-the-stylesheets-address-as-referrer.md), [finding](docs/findings/971-stylesheet-loads-carried-no-referrer-or-the-pages.md)) ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
@@ -917,7 +934,9 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **Covered Devanagari nukta composites do not decompose for shaping** ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
+| ~~**Covered Devanagari nukta composites do not decompose for shaping**~~ **Done in Phase 955** ([phase](docs/phases/955-font-aware-devanagari-nukta-normalization.md), [finding](docs/findings/955-covered-indic-composites-skipped-normalization.md)) ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
+| | | | |
+| **Non-Indic default ignorables paint notdef when the font has no space glyph** ([task](docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |

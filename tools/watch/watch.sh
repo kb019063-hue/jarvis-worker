@@ -416,7 +416,18 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
 MEMBER_JQ='"\(.state) \(.headRefOid) \(if (.isDraft or (.title | test("^WIP"))) then "WIP" else "finished" end)"'
 member_now() { timeout 30 gh pr view "$1" --json state,headRefOid,title,isDraft --jq "$MEMBER_JQ"; }
 note() {  # note N FILE -> "#N COMMENTID"
-  local url; url="$(timeout 40 gh pr comment "$1" --body-file "$2" 2>&1 | tail -1)"
+  # Every comment here comes from one account, so a note with no name at its
+  # head is nobody's, and tools/watch/record.py takes it for the answer of
+  # the agent it was written to. On 8 December 2026 seven notes went out so,
+  # and the record called the lines in #940 and #944 answered: by the
+  # landing session's own notes. The name is put there when the file has not
+  # got it.
+  local file="$2" url
+  if [ "$(head -c "$(( ${#NAME} + 1 ))" "$file")" != "$NAME:" ]; then
+    mkdir -p "$STATE/land"; file="$STATE/land/named$1.md"
+    { printf '%s: ' "$NAME"; cat "$2"; } > "$file"
+  fi
+  url="$(timeout 40 gh pr comment "$1" --body-file "$file" 2>&1 | tail -1)"
   echo "#$1 ${url##*-}"
 }
 open_ones() {  # "N FULLSHA fin|WIP|WIP-no-draft|draft MERGEABLE..." of every open pull request that is a claim

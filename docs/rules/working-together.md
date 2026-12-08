@@ -306,6 +306,21 @@ within the hour, and the first lot was started again four times.
        in which it differed from the browser, where it differs in 86
        now (the note of 8 December in #893 has the count). Such a line
        is told to the agent and written into the row it was working on;
+     - **right is what the page gets, whatever gives it to `main`.** A
+       case that `main` answers as the browser does only by coincidence
+       is right all the same, and losing it sends the pull request back.
+       On 8 December 2026 #930 made `getComputedStyle(el, '::after')`
+       answer for the generated box: `main`, which answered for the
+       element, had the width of a clearfix and of an overlay right
+       because the element is as wide, and #930 read `auto`. #951 made
+       a container's height queries work: `main`, for which none was
+       ever true, had `(height > 50)` right. Each went back for those.
+       The person left the reading to the landing session ("I want you
+       to decide that. I agree with whatever you decide"), and it is
+       this one for two reasons: the page that asks gets a wrong answer
+       where it had a right one, whatever the cause; and the other
+       reading has the landing session judge why `main` is right, which
+       is its own reading of the code where a measure is wanted;
      - **the browser is not followed where it is the one that
        deviates**, and each time that is said, in #N and in the report:
        a `td` under `all: revert` reads `padding: 1px` here and in
@@ -327,7 +342,14 @@ within the hour, and the first lot was started again four times.
        references disagree, the other answer breaks more, the write-up
        said it would. "Every suite passes" is none. The report to the
        person names the agent and the reason, or that none was given.
-       Retiring is the person's, as closing is;
+       Retiring is the person's, as closing is. **A revert is a pull
+       request like any other: it is tried in the browser before it is
+       recommended or made.** On 8 December 2026 the landing session
+       recommended reverting #940 for four lost cases, the person
+       agreed, and the revert, which passed every suite and lane, took
+       the text of a floated or absolutely positioned `span` out of the
+       paint (16 of 54 words on a page of 22 shapes). #940 stayed, and
+       what it left wrong is a row;
      - and it goes back, as it always did, when what it is for does not
        hold, for a page that does not finish (#820, 6 December: a nest
        of fourteen `div`s under one `@container` rule was not laid out

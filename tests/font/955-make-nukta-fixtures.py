@@ -80,14 +80,16 @@ feature mkmk { pos mark ['''+' '.join(marks)+'''] <anchor 0 300> mark @TOP; } mk
     path=HERE/f'955-{label}.ttf'; f.save(path,reorderTables=False)
     manifest['fonts'][label]={'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
 
-def add(label, name, text):
+def add(label, name, text, fragments=None):
     face=hb.Face((HERE/f'955-{label}.ttf').read_bytes()); font=hb.Font(face); font.scale=(face.upem,face.upem)
     rows=[]; pixels=set(); pen=0; off=0
     # Explicit Devanagari then Latin X run, as in the independent927 oracle.
-    runs=[(text[:-1],'Deva'),('X','Latn')] if text.endswith('X') else [(text,'Deva')]
-    for chosen, sc in runs:
+    runs=[(label,text[:-1],'Deva'),(label,'X','Latn')] if text.endswith('X') else [(label,text,'Deva')]
+    if fragments is not None: runs=fragments
+    for face_label, chosen, sc in runs:
+        face=hb.Face((HERE/f'955-{face_label}.ttf').read_bytes()); font=hb.Font(face); font.scale=(face.upem,face.upem)
         b=hb.Buffer(); b.add_codepoints(list(map(ord,chosen))); b.direction='ltr'; b.script=sc; b.language='und'; hb.shape(font,b)
-        f=TTFont(HERE/f'955-{label}.ttf')
+        f=TTFont(HERE/f'955-{face_label}.ttf')
         for g,p in zip(b.glyph_infos,b.glyph_positions):
             rows.append([g.codepoint,p.x_advance,p.y_advance,p.x_offset,p.y_offset,off+g.cluster])
             glyph=f['glyf'][f.getGlyphName(g.codepoint)]
@@ -100,7 +102,8 @@ def add(label, name, text):
     xmin=min(x for x,y in pixels); ymin=min(y for x,y in pixels)
     signature=';'.join(f'{x}:{y}' for x,y in sorted((x-xmin,y-ymin) for x,y in pixels))
     ink_sha256=hashlib.sha256(signature.encode()).hexdigest()
-    manifest['cases'].append({'name':label+'-'+name,'font':label,'text':text,'codepoints':list(map(ord,text)),
+    target=manifest.setdefault('fragments',[]) if fragments is not None else manifest['cases']
+    target.append({'name':label+'-'+name,'font':label,'text':text,'codepoints':list(map(ord,text)),
         'rows':rows,'advance':pen*20/face.upem,'black_area':len(pixels),
         'ink_extent':max(x for x,y in pixels)-min(x for x,y in pixels)+1, 'ink_sha256':ink_sha256})
 
@@ -129,5 +132,14 @@ for name,text in [('bare-cgj','\u0929\u034f'),('cgj-block','\u0928\u034f\u093c')
     add('no-space',name,text)
 for count in [31,32,33,64]:
     add('full',f'long-{count}', '\u0958'+'\u0315'*(count-2)+'\u0323'+'X')
+# In the public matcher these inherited marks are a separate face fragment,
+# not an Indic-normalized run. CGJ must not be newly retained in that fragment.
+# Derive independent ink from HB on the actual two faces; invisible CGJ in
+# the mark-only run is removed by HB when no space cmap is available.
+for label in ['full','no-ignorable','no-space']:
+    for mark in ['\u0301','\u0323']:
+        text='\u0931'+mark+'\u034f'
+        add(label,'fragment-'+f'{ord(mark):X}',text,
+            [('full',text[:1],'Deva'),(label,text[1:],'Zinh')])
 (HERE/'955-nukta-oracle.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
 print(len(manifest['cases']), 'pinned HarfBuzz contracts')

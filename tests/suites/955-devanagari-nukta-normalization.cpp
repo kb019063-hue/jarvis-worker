@@ -4,7 +4,7 @@ TEST(devanagari_nukta_normalization_uses_font_coverage) {
     auto bytes=read("tests/font/955-nukta-oracle.json");
     auto oracle=Json::parse(std::string(bytes.begin(),bytes.end()));
     std::size_t checks=0, failures=0, cases=0;
-    auto require=[&](bool ok){++checks;if(!ok)++failures;};
+    auto require=[&](bool ok){++checks;if(!ok){++failures;std::cerr<<"Nukta check failed: "<<checks<<"\n";}};
     auto contracts=oracle.get_property("cases");
     for(const auto& c:contracts.array_elements()){
         ++cases; const auto before=failures;
@@ -43,6 +43,29 @@ TEST(devanagari_nukta_normalization_uses_font_coverage) {
         }
         if(before!=failures)std::cerr<<"Nukta public matcher mismatch: "<<name<<"\n";
         fr.clear_webfonts();for(const auto& g:got)require(bool(g.face_owner));
+    }
+    // A CSS range split can leave the second face with inherited marks only.
+    // Its local itemizer cannot infer Dev2; retaining CGJ here must not paint
+    // a new notdef. Check ink equivalence, glyph validity, source clusters and
+    // owners independently of the single-face contracts above.
+    for(const auto& c:oracle.get_property("fragments").array_elements()){
+        const auto before=failures;
+        const auto first=read("tests/font/955-full.ttf");
+        const auto second=read("tests/font/955-"+c.get_property("font").to_string()+".ttf");
+        fr.clear_webfonts();
+        fr.register_webfont("fragmentbase",{[first]{return first;}},400,400,false,{{0x931,0x931}});
+        fr.register_webfont("fragmentmark",{[second]{return second;}},400,400,false,{{0x300,0x36f}});
+        fr.register_webfont("fragmentcontrol",{[first]{return first;}},400,400,false,{{0x34f,0x34f}});
+        const auto text=c.get_property("text").to_string();
+        const auto got=fr.shape_text(text,20,400,"fragmentbase,fragmentmark,fragmentcontrol",false);
+        require(got.size()>=2);
+        for(const auto& g:got){require(g.glyph!=0);require(g.face_owner.get()==g.face);require(g.cluster<text.size());}
+        std::map<std::pair<int,int>,int> with,without;
+        fr.draw_text(0,60,text,20,400,[&](int x,int y,uint8_t a){with[{x,y}]+=a;},"fragmentbase,fragmentmark,fragmentcontrol");
+        fr.draw_text(0,60,text.substr(0,text.size()-2),20,400,[&](int x,int y,uint8_t a){without[{x,y}]+=a;},"fragmentbase,fragmentmark,fragmentcontrol");
+        require(with==without);
+        fr.clear_webfonts();for(const auto& g:got)require(bool(g.face_owner));
+        if(before!=failures)std::cerr<<"Fragment mismatch: "<<c.get_property("name").to_string()<<"\n";
     }
     std::cout<<"Nukta955: "<<cases<<" cases, "<<checks<<" checks, "<<failures<<" failures\n";
     assert(failures==0);

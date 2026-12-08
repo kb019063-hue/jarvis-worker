@@ -5846,6 +5846,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         std::shared_ptr<const TrueTypeFont> owner;
         bool shear{false};
         bool is_rtl{false};
+        bool has_devanagari{false};
         std::vector<uint32_t> cps;
         std::vector<uint32_t> byte_offsets;
         std::vector<ShapedGlyph> glyphs;
@@ -6004,7 +6005,10 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
              // glyph for it. Keep this invisible Indic mark in the selected
              // face run, as selectors/joiners already are; otherwise a missing
              // CGJ silently turns a mark-bearing Indic run into all_simple.
-             (sc == kTagDev2 && cp == 0x034Fu) ||
+             // A fallback face fragment containing only inherited marks is
+             // not Dev2 to the face-local shaper. Leave its old matching policy
+             // alone: no paragraph-script propagation in this normalization fix.
+             (sc == kTagDev2 && cp == 0x034Fu && runs.back().has_devanagari) ||
              (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;
@@ -6030,6 +6034,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cur_shear = shear;
             cur_rtl = rtl;
         }
+        if (sc == kTagDev2 && classify_codepoint_script(cp) == kTagDev2) runs.back().has_devanagari = true;
         runs.back().cps.push_back(matched_composite ? matched_composite : cp);
         runs.back().byte_offsets.push_back(cp_byte_offsets[k]);
         prev_script = sc;

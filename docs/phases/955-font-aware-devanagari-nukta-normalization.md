@@ -329,3 +329,31 @@ wrong,73 mended, zero LOST**. All remaining wrong answers are the same old
 left as its own pre-existing task. CI and watch-aware landing follow;
 no third chase of moving main is intended after the helper's second
 main-moved response.
+
+
+## Face-fragment safety refinement (final acceptance pending)
+
+One last independent CSS-range ink probe rejected the `f742a22` draft:
+U+0931 in a first face, then U+0301+CGJ in a second no-space face paints
+**289 black pixels/49px** instead of main/HB's **185/35**. U+0323 likewise
+paints295/49 instead of201/37. Whole-text itemization calls that inherited
+mark sequence Dev2, but shaping re-itemizes each face fragment; the second
+contains no strong Devanagari codepoint and cannot infer Dev2. Thus the
+Indic-only final-output guard correctly does not run there, but newly
+retaining CGJ in that non-Indic fragment creates visible notdef.
+
+The repair bounds the earlier CGJ-retention exception to a selected face
+fragment containing an actual strong Devanagari codepoint. Mark-only
+fallback fragments keep main's matching policy. No non-Indic default-
+ignorable hiding policy or paragraph-script propagation changes. A per-run
+boolean avoids repeatedly scanning long control tails.
+
+Six two-face HB-derived ink contracts (full /no-CGJ /no-space, acute/dot)
+are added separately from the237 direct-face contracts. Public native checks
+include independent with/without-CGJ paint equality, nonzero glyphs, clusters
+and retained owners; an explicit CGJ-only third face keeps this witness
+independent of platform fallback. The old production rebuilt against these
+new tests fails both no-space fragments, as does its real CLI160/162.
+New native checks pass **10273/10273**; final full published rerun and fresh
+costs are pending. Earlier acceptance sections above describe the named
+older production, not final landing approval.

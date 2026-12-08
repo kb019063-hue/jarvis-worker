@@ -11115,5 +11115,231 @@
       "ink_extent": 60,
       "ink_sha256": "47515a7f033814088822f25df4e332c74ce6a8230ca5bd558f0b8c56233cf5ea"
     }
+  ],
+  "fragments": [
+    {
+      "name": "full-fragment-301",
+      "font": "full",
+      "text": "ऱ́͏",
+      "codepoints": [
+        2353,
+        769,
+        847
+      ],
+      "rows": [
+        [
+          283,
+          1600,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          294,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 32.0,
+      "black_area": 185,
+      "ink_extent": 35,
+      "ink_sha256": "a1fb4ad03f4cd6a112c5e6069695f5db89a206e2413f448c8a33e3aa785c743b"
+    },
+    {
+      "name": "full-fragment-323",
+      "font": "full",
+      "text": "ऱ̣͏",
+      "codepoints": [
+        2353,
+        803,
+        847
+      ],
+      "rows": [
+        [
+          283,
+          1600,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          296,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 32.0,
+      "black_area": 201,
+      "ink_extent": 37,
+      "ink_sha256": "aac26589129212963ec761088a0e8bef53d8032eb97c38a3daab2293c8d61774"
+    },
+    {
+      "name": "no-ignorable-fragment-301",
+      "font": "no-ignorable",
+      "text": "ऱ́͏",
+      "codepoints": [
+        2353,
+        769,
+        847
+      ],
+      "rows": [
+        [
+          283,
+          1600,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          294,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 32.0,
+      "black_area": 185,
+      "ink_extent": 35,
+      "ink_sha256": "a1fb4ad03f4cd6a112c5e6069695f5db89a206e2413f448c8a33e3aa785c743b"
+    },
+    {
+      "name": "no-ignorable-fragment-323",
+      "font": "no-ignorable",
+      "text": "ऱ̣͏",
+      "codepoints": [
+        2353,
+        803,
+        847
+      ],
+      "rows": [
+        [
+          283,
+          1600,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          296,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 32.0,
+      "black_area": 201,
+      "ink_extent": 37,
+      "ink_sha256": "aac26589129212963ec761088a0e8bef53d8032eb97c38a3daab2293c8d61774"
+    },
+    {
+      "name": "no-space-fragment-301",
+      "font": "no-space",
+      "text": "ऱ́͏",
+      "codepoints": [
+        2353,
+        769,
+        847
+      ],
+      "rows": [
+        [
+          283,
+          1600,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          294,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 32.0,
+      "black_area": 185,
+      "ink_extent": 35,
+      "ink_sha256": "a1fb4ad03f4cd6a112c5e6069695f5db89a206e2413f448c8a33e3aa785c743b"
+    },
+    {
+      "name": "no-space-fragment-323",
+      "font": "no-space",
+      "text": "ऱ̣͏",
+      "codepoints": [
+        2353,
+        803,
+        847
+      ],
+      "rows": [
+        [
+          283,
+          1600,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          296,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "advance": 32.0,
+      "black_area": 201,
+      "ink_extent": 37,
+      "ink_sha256": "aac26589129212963ec761088a0e8bef53d8032eb97c38a3daab2293c8d61774"
+    }
   ]
 }

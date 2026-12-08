@@ -1021,3 +1021,32 @@ cases and was rejected before landing. See
 [Phase 927](../../docs/phases/927-devanagari-script-itemization.md),
 [the normalization task](../../docs/tasks/927-devanagari-nukta-normalization.md)
 and [the word/digit-context task](../../docs/tasks/927-danda-loses-paragraph-context.md).
+
+## Font-aware Devanagari normalization (Phase 955)
+
+The prior927 rich-font diagnostic is now10/10 rather than0/10. Dev2 uses
+HarfBuzz12.1's no-short-circuit canonical normalization, not blanket NFD:
+original mark-bearing runs may recompose, U+0931 never decomposes, missing
+components block expansion, variation clusters retain cmap14, and mark-first
+composition is forbidden. Original CGJ context survives absent nominal
+coverage only in a selected face fragment with strong Devanagari. A mark-only
+fallback fragment keeps its previous matching policy. Non-Indic
+normalization and paintable-character fallback policy are unchanged.
+
+When the selected Dev2 face has no space glyph, surviving default-ignorables
+are omitted only after GSUB/GPOS and attachment resolution, avoiding visible
+notdef while retaining normalization barriers and mark indices. This does
+not suppress real missing visible characters. The
+[unchanged non-Indic counterpart](../../docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)
+remains open.
+
+Seven pinned fixtures,237 direct contracts and six two-face ink controls
+live under `tests/font/955-*`;10273 native/sanitizer checks and CLI
+89/162→162/162 pass. The375-question Chromium trial mends73, loses none and
+leaves14 unchanged disagreements: eight old927 context questions plus six
+newly exposed inherited-only fragment geometries (browser52px, engine32px).
+Rejected draft-only regressions are fixed and retained as controls, not
+assigned to later work. Full published-source broad gates, strict119-page
+pixels, exclusive fuzz and isolated costs are recorded in
+[Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md)
+and [finding955](../../docs/findings/955-covered-indic-composites-skipped-normalization.md).

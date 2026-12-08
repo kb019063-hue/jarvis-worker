@@ -306,6 +306,21 @@ within the hour, and the first lot was started again four times.
        in which it differed from the browser, where it differs in 86
        now (the note of 8 December in #893 has the count). Such a line
        is told to the agent and written into the row it was working on;
+     - **right is what the page gets, whatever gives it to `main`.** A
+       case that `main` answers as the browser does only by coincidence
+       is right all the same, and losing it sends the pull request back.
+       On 8 December 2026 #930 made `getComputedStyle(el, '::after')`
+       answer for the generated box: `main`, which answered for the
+       element, had the width of a clearfix and of an overlay right
+       because the element is as wide, and #930 read `auto`. #951 made
+       a container's height queries work: `main`, for which none was
+       ever true, had `(height > 50)` right. Each went back for those.
+       The person left the reading to the landing session ("I want you
+       to decide that. I agree with whatever you decide"), and it is
+       this one for two reasons: the page that asks gets a wrong answer
+       where it had a right one, whatever the cause; and the other
+       reading has the landing session judge why `main` is right, which
+       is its own reading of the code where a measure is wanted;
      - **the browser is not followed where it is the one that
        deviates**, and each time that is said, in #N and in the report:
        a `td` under `all: revert` reads `padding: 1px` here and in
@@ -327,7 +342,14 @@ within the hour, and the first lot was started again four times.
        references disagree, the other answer breaks more, the write-up
        said it would. "Every suite passes" is none. The report to the
        person names the agent and the reason, or that none was given.
-       Retiring is the person's, as closing is;
+       Retiring is the person's, as closing is. **A revert is a pull
+       request like any other: it is tried in the browser before it is
+       recommended or made.** On 8 December 2026 the landing session
+       recommended reverting #940 for four lost cases, the person
+       agreed, and the revert, which passed every suite and lane, took
+       the text of a floated or absolutely positioned `span` out of the
+       paint (16 of 54 words on a page of 22 shapes). #940 stayed, and
+       what it left wrong is a row;
      - and it goes back, as it always did, when what it is for does not
        hold, for a page that does not finish (#820, 6 December: a nest
        of fourteen `div`s under one `@container` rule was not laid out
@@ -686,3 +708,27 @@ without one, and leaves the board and a watch out of the claims.
   NO for its own name stops and tells the person. The search of point 1
   already kept another chat from taking such a name: every pull request the
   retired chat opened still carries it.
+- **8 December 2026: a second landing session, and one status comment.**
+  The person made Junco a landing session beside Lander: "you are the
+  which has the bigger authority, it doesn't make rules or change
+  anything, it just lands only that's why it will run longer. You are
+  both watching together and you are the supervisor." Until then every
+  tool took the landing session to be one. They take their name from
+  `WATCH_NAME`, so a second could run them as they were, and that was the
+  fault: the board has one status comment, every agent's answer hangs on
+  its last line, and `check_pr.py watch --beat` rewrote it for whoever
+  asked. Two watches at once would have taken it from one another at
+  every look, and the first of them to end would have told every agent
+  "no watch is on" while the other's lot was in its run, which is how
+  #478 and #481 came to merge `main` into heads that a lot was testing.
+  Since that evening's watch `--beat` and `--off` refuse a name that is not
+  the one the status bears while that watch is on (`anothers_watch`):
+  one watch holds `main` at a time, and the other session works beside
+  it with notes alone. The first version of this did nothing when it was
+  tried: `watch.sh` had never passed its name to `check_pr.py`, so a
+  watch under `WATCH_NAME=Junco` signed the status "Lander" and was told
+  nothing (the trial, at 23:00, moved the hour of the watch that was on
+  for two minutes). It passes the name now, and when the status is
+  refused it ends with 8 before anything is built, sent back or merged. Who does what, how one asks the other, and how a
+  watch is run step by step, with what each step came of, is
+  `docs/rules/landing.md`.

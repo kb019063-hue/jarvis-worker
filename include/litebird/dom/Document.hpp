@@ -17,6 +17,14 @@ struct ImageData;
 struct AnimatedImage;
 struct StyleSheetCache;
 
+/// Originating external stylesheet metadata for CSS `url()` loads
+/// (Referrer Policy §7.3; Chromium `CSSStyleSheetResource::GetReferrer()`).
+struct CssUrlOrigin {
+    std::string base_url;        ///< Final post-redirect stylesheet URL for relative URL resolution.
+    std::string referrer_url;    ///< Pre-stripping referrer URL (`final_url` if CORS-same-origin, else request URL).
+    std::string referrer_policy; ///< Stylesheet `Referrer-Policy` header, or `"strict-origin-when-cross-origin"` when absent.
+};
+
 /// Document type information retained from the tokenizer.
 struct Doctype {
     bool present{false};
@@ -184,9 +192,9 @@ public:
     static bool element_sends_no_referrer(const Element& element);
 
     /// The policy an element's own requests use (Phase 919): the
-    /// `referrerpolicy` attribute when it names one of the seven policies —
-    /// the attribute takes HTML §4.2.5's canonical names, not the meta's
-    /// legacy keywords — and the document's effective policy when the
+    /// `referrerpolicy` attribute when it names one of the eight canonical
+    /// policies — the attribute takes HTML §4.2.5's canonical names, not the
+    /// meta's legacy keywords — and the document's effective policy when the
     /// attribute is absent or junk.
     static std::string element_referrer_policy(const Element& element, const Document& document);
 
@@ -313,6 +321,14 @@ public:
     bool allow_external_image_fetch();
     void clear_subresource_caches();
 
+    /// Per-document registry of external stylesheet origins referenced by
+    /// tagged `url()` background layers built in `DocumentStyles::build_resolver`.
+    /// Entries are deduplicated and keyed with a per-document monotonic nonce so
+    /// author-supplied control bytes in inline CSS cannot spoof an entry.
+    std::uint64_t css_url_origin_nonce() const;
+    std::size_t register_css_url_origin(const CssUrlOrigin& origin) const;
+    const CssUrlOrigin* css_url_origin(std::size_t index) const;
+
 protected:
     void dump_open(std::ostream& os, const std::string& indent, bool has_content) const override;
 
@@ -363,6 +379,8 @@ private:
     std::vector<std::shared_ptr<AdoptedStyleSheet>> m_adopted_sheets;
 
     std::unique_ptr<StyleSheetCache> m_stylesheet_cache;
+    mutable std::uint64_t m_css_url_origin_nonce{0};
+    mutable std::vector<CssUrlOrigin> m_css_url_origins;
     std::unordered_map<std::string, std::shared_ptr<ImageData>> m_image_cache;
     std::unordered_map<std::string, std::shared_ptr<AnimatedImage>> m_animation_cache;
     std::size_t m_external_image_fetches{0};

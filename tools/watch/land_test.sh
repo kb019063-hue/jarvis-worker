@@ -305,6 +305,12 @@ export CHECK_PR="$W/check_pr.py"
 say7 "a line by hand on a pull request that was not read: nothing is posted (#677, 3 December)" 3 "was not read at that head" 0 note 7 "$W/line.md"
 mkdir -p "$W/state/read"; echo "$H7" > "$W/state/read/7"
 say7 "...read at its head: posted" 0 "#7 " 1 note 7 "$W/line.md"
+posted7() { head -c 40 "$(grep '^pr comment 7 ' "$W/calls" | tail -1 | sed 's/.*--body-file //')"; }
+same "...with the landing session's name at its head, which the file had not (8 December: seven notes were nobody's)" "$(posted7)" "Lander: a line"
+echo "Lander: a line with its name" > "$W/named.md"
+(cd "$W/clone" && "$script" note 7 "$W/named.md" > /dev/null 2>&1)
+same "...and one that has the name is posted as it is" "$(posted7)" "Lander: a line with its name"
+sed -i '$d' "$W/calls"  # that second note is not one of the comments counted below
 say7 "one is sent back before all that stands in its way was asked: nothing is posted (#673, 3 December)" 3 "was not asked" 1 sendback 7 "a reason"
 say7 "\`why\` says what the landing session has against it, and what \`merge N\` has" 0 "NO  a file is added under no number" 1 why 7
 echo "0000000000000000000000000000000000000000" > "$W/state/read/7"

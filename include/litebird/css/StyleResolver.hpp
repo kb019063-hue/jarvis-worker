@@ -854,6 +854,11 @@ struct ComputedStyle {
     AlignItems justify_items{AlignItems::Stretch};
     AlignSelf justify_self{AlignSelf::Auto};
     float gap{0.0f};
+    // A percentage gap keeps its number here (`kNoPercent` when the value
+    // was a length): `parse_length` has no containing block to resolve it
+    // against, and the layout stage resolves it against the content box in
+    // the gap's own axis (Box Alignment 3 §8.3).
+    float gap_percent{kNoPercent};
     float flex_grow{0.0f};
     float flex_shrink{1.0f};
     float flex_basis{-1.0f}; // -1 indicates auto
@@ -863,6 +868,8 @@ struct ComputedStyle {
     std::vector<float> grid_template_rows;
     float grid_column_gap{0.0f};
     float grid_row_gap{0.0f};
+    float grid_column_gap_percent{kNoPercent};
+    float grid_row_gap_percent{kNoPercent};
 
     // Modern Grid Track definition (minmax, auto-fit/auto-fill, repeat)
     struct GridTrackDef {

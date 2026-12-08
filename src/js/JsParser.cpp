@@ -904,12 +904,17 @@ void JsParser::check_scope_bindings(const BlockStmt& block, bool function_body,
     }
 }
 
-/// Whether `name` is declared as a function *twice* in this block, both of them
-/// function declarations: the one case Annex B makes legal in sloppy code.
+/// Whether `name` is declared as a *plain* function twice or more in this
+/// block: the one case Annex B.3.2 makes legal in sloppy code, where the
+/// later wins. An async function, a generator, and an async generator are
+/// lexical names there whatever the mode (§14.2.1), so any pair with one of
+/// them in it is a duplicate.
 bool JsParser::is_block_function(const BlockStmt& block, const std::string& name) const {
     size_t count = 0;
     for (const FunctionDeclStmt* fn : block.functions) {
-        if (fn && fn->fn && fn->fn->name == name) ++count;
+        if (!fn || !fn->fn || fn->fn->name != name) continue;
+        if (fn->fn->is_async || fn->fn->is_generator) return false;
+        ++count;
     }
     if (count < 2) return false;
     for (const auto& decl : block.lexical_decls) {
@@ -1586,13 +1591,23 @@ std::string JsParser::parse_property_name(std::unique_ptr<Expr>& computed, bool 
         return std::string();
     }
     if (t.type == JsTokenType::Number) {
-        double value = advance().number_value;
-        return js_number_to_string(value);
+        const JsToken& tok = advance();
+        if (is_strict() && tok.is_legacy_octal) {
+            fail("Octal literals are not allowed in strict mode");
+        }
+        return js_number_to_string(tok.number_value);
     }
     if (t.type == JsTokenType::PrivateName && !allow_private) {
         fail("Private names may only be used in a class body");
     }
-    if (t.type == JsTokenType::String || t.type == JsTokenType::Identifier ||
+    if (t.type == JsTokenType::String) {
+        const JsToken& tok = advance();
+        if (is_strict() && tok.is_legacy_octal) {
+            fail("Octal escape sequences are not allowed in strict mode");
+        }
+        return tok.text;
+    }
+    if (t.type == JsTokenType::Identifier ||
         t.type == JsTokenType::PrivateName || t.is_keyword) {
         return advance().text;
     }
@@ -2523,6 +2538,9 @@ std::unique_ptr<Expr> JsParser::parse_template(std::unique_ptr<Expr> tag) {
     std::vector<std::unique_ptr<Expr>> expressions;
 
     const JsToken& first = advance();
+    if (!tag && first.has_invalid_template_escape) {
+        fail("Octal escape sequences are not allowed in template strings");
+    }
     cooked.push_back(first.text);
     raw.push_back(first.raw);
     if (first.type == JsTokenType::TemplateHead) {
@@ -2533,10 +2551,16 @@ std::unique_ptr<Expr> JsParser::parse_template(std::unique_ptr<Expr> tag) {
             }
             if (check(JsTokenType::TemplateMiddle)) {
                 const JsToken& t = advance();
+                if (!tag && t.has_invalid_template_escape) {
+                    fail("Octal escape sequences are not allowed in template strings");
+                }
                 cooked.push_back(t.text);
                 raw.push_back(t.raw);
             } else if (check(JsTokenType::TemplateTail)) {
                 const JsToken& t = advance();
+                if (!tag && t.has_invalid_template_escape) {
+                    fail("Octal escape sequences are not allowed in template strings");
+                }
                 cooked.push_back(t.text);
                 raw.push_back(t.raw);
                 break;
@@ -2709,12 +2733,22 @@ std::unique_ptr<Expr> JsParser::parse_primary() {
     std::unique_ptr<Expr> result;
 
     switch (token.type) {
-        case JsTokenType::Number:
-            result = std::make_unique<LiteralExpr>(JsValue::make_number(advance().number_value));
+        case JsTokenType::Number: {
+            const JsToken& t = advance();
+            if (is_strict() && t.is_legacy_octal) {
+                fail("Octal literals are not allowed in strict mode");
+            }
+            result = std::make_unique<LiteralExpr>(JsValue::make_number(t.number_value));
             break;
-        case JsTokenType::String:
-            result = std::make_unique<LiteralExpr>(JsValue::make_string(advance().text));
+        }
+        case JsTokenType::String: {
+            const JsToken& t = advance();
+            if (is_strict() && t.is_legacy_octal) {
+                fail("Octal escape sequences are not allowed in strict mode");
+            }
+            result = std::make_unique<LiteralExpr>(JsValue::make_string(t.text));
             break;
+        }
         case JsTokenType::True:
             advance();
             result = std::make_unique<LiteralExpr>(JsValue::make_boolean(true));

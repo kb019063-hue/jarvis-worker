@@ -847,7 +847,7 @@ was when the last watch ended.
 | | | | |
 | **A computed `url()` is not made absolute, and a `cursor` with a `url()` computes to `auto`** ([task](docs/tasks/947-a-computed-url-is-not-made-absolute.md)) | | | |
 | | | | |
-| **The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in** ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
+| ~~**The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in**~~ **Done in Phase 958** ([phase](docs/phases/958-vm-refuses-closures-and-block-functions-hoist.md), [finding](docs/findings/958-vm-fell-back-to-globals-and-block-functions-never-hoisted.md)) ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |

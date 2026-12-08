@@ -779,6 +779,9 @@ private:
         // 14.15 — and the sticky "last value" this replaces answered for them.
         bool completion_empty : 1{false};
         bool is_async_generator_body : 1{false};
+        /// Annex B.3.3 block-function names skipped at runtime because an
+        /// intervening lexical scope or global lexical declaration shadowed them.
+        const std::vector<std::string>* annex_b_skipped{nullptr};
     };
 
     /// An evaluated assignment target: a variable, `base[key]`, or `super.x`.
@@ -927,6 +930,7 @@ private:
                                                       const EnvPtr& env, bool is_coroutine);
     void bind_parameters(const FunctionNode& node, const EnvPtr& env, const std::vector<JsValue>& args);
     void hoist_functions(const std::vector<const FunctionDeclStmt*>& functions, const EnvPtr& env);
+    void exec_annex_b_function_decl(const FunctionDeclStmt* decl, const EnvPtr& env, const Frame& frame);
     /// `name_hint` is the binding a `ClassExpression` is being evaluated for
     /// (`var A = class {}`), which names an anonymous class the way NamedEvaluation
     /// names an anonymous function; empty when nothing names it.

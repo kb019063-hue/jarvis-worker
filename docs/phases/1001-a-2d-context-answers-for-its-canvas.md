@@ -1,0 +1,57 @@
+# Phase 1001: a 2D context answers for its canvas
+
+## What was wrong
+
+An HTML or offscreen canvas cached its 2D context, but the context had no way
+back to the canvas. `ctx.canvas` was undefined; reading its dimensions,
+serializing it or passing it to another context's `drawImage` failed. The
+contexts also had no interface prototypes.
+
+## What changed
+
+`DomHtmlBindings.cpp` registers nonconstructible `CanvasRenderingContext2D`
+and `OffscreenCanvasRenderingContext2D` interfaces. Their enumerable,
+configurable, getter-only `canvas` members return the original wrapper from
+an internal traced slot, with separate receiver brands. Each new DOM 2D
+context receives its realm's prototype and its owner's wrapper once. Cached
+contexts, bitmap allocation, resize/reset and drawing implementations are
+otherwise unchanged. The offscreen context constructor is also exposed in
+non-Window realms beside `OffscreenCanvas`.
+
+The owner slot is a collector-visible edge, not a native strong capture or a
+weak reference. A context keeps a detached canvas alive, but their cycle can
+be collected. Testing this exposed existing opaque self captures in HTML
+context `reset`/`save`/`restore`; the necessary self references now use the
+engine's traced native payload captures, with no redundant self edge in
+`save`. Extracted methods retain their original context as before.
+
+## Verification
+
+Work in progress. The native suite fails before the fix at the first
+`x.canvas === c` assertion (`defc9d5a` production objects). It covers identity,
+prototypes and descriptors, wrong receivers, strict/sloppy assignment,
+attachment/removal, cached contexts, resize/reset, PNG serialization,
+`drawImage`, live owner retention, realm separation, non-Window offscreen
+contexts, and reclamation of unreachable context/owner cycles.
+
+Reproduce the focused checks:
+
+```sh
+make -j2 suite SUITE=tests/suites/1001-a-2d-context-answers-for-its-canvas.cpp
+# After pushing:
+make -j2 asan-suite SUITE=tests/suites/1001-a-2d-context-answers-for-its-canvas.cpp
+python3 -m pip install --target build/1001-python-deps Pillow==12.0.0
+PYTHONPATH=build/1001-python-deps python3 tests/canvas/check_1001.py --main build/1001-main --candidate build/litebird
+```
+
+The independent trial runs the same questions in pinned Chromium 158, the
+base binary and the candidate. Its separate HTML page paints twelve cells
+through owner-dependent operations; actual PNGs are independently decoded,
+sampled and compared in full, not inferred from `getImageData` or paint dumps.
+
+## Still open
+
+This is the associated-canvas attribute, not a migration of all existing 2D
+methods from own properties onto WebIDL prototypes. OffscreenCanvas as a
+`drawImage` source, transfer/detachment semantics and general canvas conformance
+are outside this task. No renderer, compositing, SVG or font code changes.

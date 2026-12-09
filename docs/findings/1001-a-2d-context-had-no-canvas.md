@@ -1,0 +1,13 @@
+# 1001. A 2D context had no canvas
+
+A library handed only a context could not obtain its size or export/copy its
+bitmap: `ctx.canvas` was undefined even though the canvas's cached context
+worked. Both HTML and offscreen bindings lacked the reverse association and
+the context interface prototype.
+
+Phase 1001 adds a readonly prototype getter backed by a branded, traced owner
+slot, preserving exact wrapper identity and lifetime. Existing opaque HTML
+reset/restore self captures are made collector-visible so the reverse edge
+does not pin unreachable canvases. See the [phase](../phases/1001-a-2d-context-answers-for-its-canvas.md)
+for implementation, reproducible native and independent browser/PNG checks,
+and remaining scope. Acceptance measurements are still in progress.

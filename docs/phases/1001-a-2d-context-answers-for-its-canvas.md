@@ -162,8 +162,11 @@ pixel differences, zero errors, tolerance 0**. The independent Chromium trial
 again gives **17/134→134/134** script answers, **0/108→108/108** actual PNG
 samples, **zero LOST**, and full-image equality. Logs use the
 `build/1001-refresh-` prefix (`test`, `broad`, per-target, `asan`, `strict`,
-`strict-body`, `independent`, `cost`). Only exclusive fuzz remains in progress
-before marking the refreshed PR ready.
+`strict-body`, `independent`, `cost`). The refreshed exclusive `make fuzz`
+also passes all seven lanes with the same counts and zero findings
+(`build/1001-refresh-fuzz.log`); all four network fault controls are caught.
+Documentation/suite shape and whitespace checks pass on the refreshed tree.
+No production change followed these measurements.
 
 ## Still open
 

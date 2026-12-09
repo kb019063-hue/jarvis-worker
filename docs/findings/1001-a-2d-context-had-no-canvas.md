@@ -16,6 +16,6 @@ samples 0/108 to 108/108, with zero lost matches and full candidate/browser
 image equality. Initial normal runs pass 932 suites; after refreshing main,
 935 suites and 114 cross-origin checks pass. Strict same-main pixels are
 unchanged on all 119 regression pages. Broad conformance checks and focused
-sanitizers pass before and after that refresh; initial exclusive fuzz passes
-and its refreshed repeat is in progress. Isolated main/copy/candidate costs
+sanitizers and exclusive fuzz pass before and after that refresh.
+Isolated main/copy/candidate costs
 show no meaningful cached-drawing regression.

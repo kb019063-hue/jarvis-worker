@@ -38,5 +38,16 @@ disagreements, down from 602. All 200 removed lines were the original
 `unclosed-value` question. Four added controls cover sums, nesting, an invalid
 write and a bang inside an unclosed function. The focused suite passes.
 
+The normal local checks passed: 932 engine suites and 114 cross-origin
+checks; HTML conformance 1,973/1,973, JS 1,154/1,158, DOM 678/678, URL
+1,188/1,188, XML 1,718/1,718, and WPT 9,570/9,824 with the 254 remaining
+failures listed. All four 1,500-case tree differentials passed; computed,
+declaration and style-API differentials matched their ledgers. Suite and
+document shape checks passed. Focused `make -j2 asan-suite
+SUITE=tests/suites/998-unclosed-calc-at-eof.cpp` and serial `make fuzz`
+passed; the latter included 2,400 media cases. `make diff-xml` with `lxml`
+had zero differences and 3,000/3,000 round trips. `make diff-values-mutation`
+perturbed all 200 cases and caught every change; `make metrics` passed.
+
 Finding: `docs/findings/998-eof-recovery-must-keep-token-boundaries.md`.
 Task: `docs/tasks/973-an-unclosed-calc-is-dropped.md`.

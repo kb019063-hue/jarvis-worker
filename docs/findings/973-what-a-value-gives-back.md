@@ -84,5 +84,5 @@ cannot parse is kept as it was written while its `style` reads empty.
 
 ## Rows
 
-Two still open, each with its own task file: the elliptical `border-radius` and the
-unclosed `calc(`. The third — the `columns` shorthand — was closed by Phase 983.
+The elliptical `border-radius` is still open. The `columns` shorthand was
+closed by Phase 983; Phase 998 fixed the measured unclosed `calc(` case.

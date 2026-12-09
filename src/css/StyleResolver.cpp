@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "litebird/css/StyleResolver.hpp"
 #include <unordered_set>
 #include <algorithm>
@@ -342,6 +343,15 @@ std::vector<std::string> split_top_level_commas(std::string_view value) {
     return items;
 }
 
+/// One axis keyword of `background-repeat` (CSS Backgrounds 3 §3.4).
+bool parse_background_repeat_axis(std::string_view token, BackgroundRepeatAxis& out) {
+    if (token == "repeat") { out = BackgroundRepeatAxis::Repeat; return true; }
+    if (token == "space") { out = BackgroundRepeatAxis::Space; return true; }
+    if (token == "round") { out = BackgroundRepeatAxis::Round; return true; }
+    if (token == "no-repeat") { out = BackgroundRepeatAxis::NoRepeat; return true; }
+    return false;
+}
+
 bool parse_background_repeat(std::string_view val_lower, BackgroundRepeat& out) {
     // A single keyword, or the two-token form that means one-axis tiling.
     if (val_lower == "repeat") { out = BackgroundRepeat::Repeat; return true; }
@@ -356,6 +366,70 @@ bool parse_background_repeat(std::string_view val_lower, BackgroundRepeat& out) 
     if (first == "repeat" && second == "no-repeat") { out = BackgroundRepeat::RepeatX; return true; }
     if (first == "no-repeat" && second == "repeat") { out = BackgroundRepeat::RepeatY; return true; }
     return false;
+}
+
+/// The two axes `background-repeat` was written as (CSS Backgrounds 3 §3.4).
+///
+/// `repeat-x` and `repeat-y` are the shorthands for a pair, not axis words of
+/// their own: `repeat-x` is `repeat no-repeat`, horizontal first. A single
+/// keyword gives both axes the same value.
+bool parse_background_repeat_axes(std::string_view val_lower, BackgroundRepeatAxes& out) {
+    if (val_lower == "repeat-x") {
+        out = {BackgroundRepeatAxis::Repeat, BackgroundRepeatAxis::NoRepeat};
+        return true;
+    }
+    if (val_lower == "repeat-y") {
+        out = {BackgroundRepeatAxis::NoRepeat, BackgroundRepeatAxis::Repeat};
+        return true;
+    }
+    BackgroundRepeatAxis both{};
+    if (parse_background_repeat_axis(val_lower, both) && val_lower != "repeat-x" &&
+        val_lower != "repeat-y") {
+        out = {both, both};
+        return true;
+    }
+    const size_t space = val_lower.find_first_of(" \t\n\r\f");
+    if (space == std::string_view::npos) return false;
+    const std::string_view first = css_trim_view(val_lower.substr(0, space));
+    const std::string_view second = css_trim_view(val_lower.substr(space));
+    BackgroundRepeatAxis x{}, y{};
+    if (!parse_background_repeat_axis(first, x)) return false;
+    // A single trailing keyword is the horizontal one, and the vertical axis
+    // takes the same value (CSS Backgrounds 3 §3.4: "if two values are
+    // given ... if only one is given, the second is assumed to be the same").
+    if (second.empty()) { out = {x, x}; return true; }
+    if (!parse_background_repeat_axis(second, y)) return false;
+    out = {x, y};
+    return true;
+}
+
+/// The one value CSSOM's computed `background-repeat` keeps for a pair of axes
+/// (CSS Backgrounds 3 §3.4; Chromium 158 reads them all back this way).
+///
+///     repeat repeat       repeat        no-repeat no-repeat   no-repeat
+///     space space         space         round round           round
+///     repeat no-repeat    repeat-x      no-repeat repeat      repeat-y
+///
+/// `space repeat` and `round no-repeat` take a value the four older keywords
+/// cannot spell, and are the pair itself; that is not a loss, only the axis
+/// enum's smaller alphabet, and so is every pair with `space` or `round` on an
+/// axis. The landing session measured the two that `main` and this disagreed
+/// on (8 December 2026): `repeat repeat` computes `repeat`, not the pair, and a
+/// list is as long as the list of images.
+BackgroundRepeat collapse_repeat(const BackgroundRepeatAxes& axes) {
+    if (axes.x == axes.y) {
+        if (axes.x == BackgroundRepeatAxis::NoRepeat) return BackgroundRepeat::NoRepeat;
+        if (axes.x == BackgroundRepeatAxis::Repeat) return BackgroundRepeat::Repeat;
+        return BackgroundRepeat::Repeat;   // `space space` / `round round`: no enum spelling
+    }
+    if (axes.x == BackgroundRepeatAxis::Repeat && axes.y == BackgroundRepeatAxis::NoRepeat) {
+        return BackgroundRepeat::RepeatX;
+    }
+    if (axes.x == BackgroundRepeatAxis::NoRepeat && axes.y == BackgroundRepeatAxis::Repeat) {
+        return BackgroundRepeat::RepeatY;
+    }
+    // `space` or `round` on one axis: not one of the four older values.
+    return BackgroundRepeat::Repeat;
 }
 
 /// One component of `background-position` (or `background-size`). A keyword
@@ -403,7 +477,72 @@ bool parse_background_position(std::string_view val, BackgroundComponent& x, Bac
         tokens.push_back(s.substr(0, space));
         s = css_trim_view(s.substr(space));
     }
-    if (tokens.empty() || tokens.size() > 2) return false;
+    if (tokens.empty() || tokens.size() > 4) return false;
+    // CSS Backgrounds 3 §3.6's three- and four-value grammar (Phase 952): each
+    // offset follows the edge keyword it is measured from — `right 25px bottom
+    // 25%` is 25px in from the right edge and 25% up from the bottom. The two
+    // axes may be written in either order, so each edge keyword is read where
+    // its axis places them, not by position.
+    if (tokens.size() >= 3) {
+        struct Edge { const char* word; bool horizontal; bool far; };
+        static const Edge edges[] = {{"left", true, false}, {"right", true, true},
+                                     {"top", false, false}, {"bottom", false, true}};
+        bool have_x = false, have_y = false;
+        BackgroundComponent vx{}, vy{};
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            const Edge* edge = nullptr;
+            for (const Edge& e : edges) {
+                if (tokens[i] == e.word) { edge = &e; break; }
+            }
+            if (edge) {
+                if (edge->horizontal) {
+                    if (have_x) return false;
+                    // The offset after the edge keyword, if there is one and it
+                    // is not the other axis's edge keyword.
+                    vx = BackgroundComponent{edge->far ? 100.0f : 0.0f, true, false};
+                    if (i + 1 < tokens.size()) {
+                        BackgroundComponent offset{};
+                        bool is_edge = false;
+                        for (const Edge& other : edges) if (tokens[i + 1] == other.word) is_edge = true;
+                        if (!is_edge && tokens[i + 1] != "center") {
+                            if (!parse_background_component(tokens[i + 1], offset) || offset.auto_size) return false;
+                            // Measured in from the edge: `right 25px` is 25px
+                            // back from 100%, and `left 25px` is 25px forward
+                            // from 0%.
+                            vx = offset;
+                            vx.far_edge = edge->far;
+                            ++i;
+                        }
+                    }
+                    have_x = true;
+                } else {
+                    if (have_y) return false;
+                    vy = BackgroundComponent{edge->far ? 100.0f : 0.0f, true, false};
+                    if (i + 1 < tokens.size()) {
+                        BackgroundComponent offset{};
+                        bool is_edge = false;
+                        for (const Edge& other : edges) if (tokens[i + 1] == other.word) is_edge = true;
+                        if (!is_edge && tokens[i + 1] != "center") {
+                            if (!parse_background_component(tokens[i + 1], offset) || offset.auto_size) return false;
+                            vy = offset;
+                            vy.far_edge = edge->far;
+                            ++i;
+                        }
+                    }
+                    have_y = true;
+                }
+                continue;
+            }
+            if (tokens[i] == "center") continue;
+            // A bare value where an edge keyword was expected belongs to the
+            // axis that has none yet (the `x y` form with an edge on one axis).
+            return false;
+        }
+        if (!have_x && !have_y) return false;
+        x = have_x ? vx : BackgroundComponent{50.0f, true, false};
+        y = have_y ? vy : BackgroundComponent{50.0f, true, false};
+        return true;
+    }
     // `top`/`bottom` name the y axis: if the first token is one of them and
     // there are two tokens, they arrive y-first.
     BackgroundComponent first{}, second{};
@@ -1213,6 +1352,8 @@ std::size_t ComputedStyle::hash() const {
     if (!grid_template_columns.empty() || !grid_template_rows.empty() ||
         !grid_col_track_defs.empty() || !grid_row_track_defs.empty() ||
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
+        gap_percent != kNoPercent || grid_column_gap_percent != kNoPercent ||
+        grid_row_gap_percent != kNoPercent ||
         !grid_auto_rows.empty() || !grid_auto_columns.empty() ||
         !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
@@ -1225,6 +1366,9 @@ std::size_t ComputedStyle::hash() const {
         for (float v : grid_template_rows) hash_combine(h, hash_float(v));
         hash_combine(h, hash_float(grid_column_gap));
         hash_combine(h, hash_float(grid_row_gap));
+        hash_combine(h, hash_float(gap_percent));
+        hash_combine(h, hash_float(grid_column_gap_percent));
+        hash_combine(h, hash_float(grid_row_gap_percent));
         hash_combine(h, grid_col_track_defs.size());
         for (const auto& d : grid_col_track_defs) {
             hash_combine(h, hash_float(d.min_px));
@@ -2384,6 +2528,22 @@ bool StyleResolver::match_selector_impl(const std::shared_ptr<Element>& element,
     return false;
 }
 
+/// The percentage a gap declaration names, or `kNoPercent` when it is a
+/// length. `parse_length` leaves a percentage's raw number behind — it has
+/// no containing block to resolve it against — and the layout stage
+/// resolves this one against the content box in the gap's own axis (Box
+/// Alignment 3 §8.3; row 89, where `gap: 5%` of a 400px container is 20px).
+static float gap_percent_of(std::string_view val) {
+    std::string text(css_trim_view(val));
+    if (text.empty() || text.back() != '%') return kNoPercent;
+    text.pop_back();
+    try {
+        return std::stof(text);
+    } catch (...) {
+        return kNoPercent;
+    }
+}
+
 float StyleResolver::parse_length(std::string_view val, float default_val) const {
     val = css_trim_view(val);
     if (val.empty() || val == "auto" || val == "none" || val == "normal") return default_val;
@@ -3199,8 +3359,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                     continue;
                 }
                 if (lower == "no-repeat" || lower == "repeat" || lower == "repeat-x" ||
-                    lower == "repeat-y") {
-                    piece_repeat = lower;
+                    lower == "repeat-y" || lower == "space" || lower == "round") {
+                    // Two keywords make one <repeat-style> (`round round`,
+                    // `space no-repeat`), so a second one is appended to the
+                    // piece rather than replacing the first (Phase 952).
+                    if (piece_repeat.empty()) piece_repeat = lower;
+                    else if (piece_repeat.find(' ') == std::string::npos) piece_repeat += ' ' + lower;
                     continue;
                 }
                 if (lower == "cover" || lower == "contain") {
@@ -3326,7 +3490,11 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         for (const std::string& value : found_repeats) {
             if (value.empty()) continue;
             BackgroundRepeat repeat;
-            if (!parse_background_repeat(value, repeat)) return false;
+            BackgroundRepeatAxes axes{};
+            // Both grammars, so that `space` and `round` are accepted by the
+            // shorthand where the older four values already were (Phase 952).
+            if (!parse_background_repeat(value, repeat) &&
+                !parse_background_repeat_axes(value, axes)) return false;
         }
         for (const std::string& value : found_attachments) {
             if (value.empty()) continue;
@@ -4500,13 +4668,20 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.grid_row_gap = parse_length(part1, 0.0f);
             style.grid_column_gap = parse_length(part2, 0.0f);
             style.gap = style.grid_row_gap;
+            style.grid_row_gap_percent = gap_percent_of(part1);
+            style.grid_column_gap_percent = gap_percent_of(part2);
+            style.gap_percent = style.grid_row_gap_percent;
         } else {
             style.gap = style.grid_column_gap = style.grid_row_gap = parse_length(val, 0.0f);
+            style.gap_percent = style.grid_column_gap_percent =
+                style.grid_row_gap_percent = gap_percent_of(val);
         }
     } else if (prop == "column-gap" || prop == "grid-column-gap") {
         style.grid_column_gap = parse_length(val, 0.0f);
+        style.grid_column_gap_percent = gap_percent_of(val);
     } else if (prop == "row-gap" || prop == "grid-row-gap") {
         style.grid_row_gap = parse_length(val, 0.0f);
+        style.grid_row_gap_percent = gap_percent_of(val);
     } else if (prop == "flex-grow") {
         try { style.flex_grow = std::stof(val); } catch (...) {}
     } else if (prop == "flex-shrink") {
@@ -4626,15 +4801,33 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // count, and an entry the grammar refuses drops the whole declaration.
         if (val_lower == "initial" || val_lower == "unset") {
             style.background_repeat_layers.assign(1, BackgroundRepeat::Repeat);
+            style.background_repeat_axes_layers.assign(1, BackgroundRepeatAxes{});
         } else if (val_lower != "inherit") {
             bool valid = true;
             std::vector<BackgroundRepeat> layers;
+            std::vector<BackgroundRepeatAxes> axes_layers;
             for (const auto& item : split_top_level_commas(val_lower)) {
                 BackgroundRepeat repeat;
-                if (parse_background_repeat(item, repeat)) layers.push_back(repeat);
-                else { valid = false; break; }
+                BackgroundRepeatAxes axes{};
+                // `space` and `round` have no single-axis spelling in the older
+                // enum, so the pair is what is stored and the fold is a view
+                // of it: parse the pair, then derive the collapse from it.
+                if (!parse_background_repeat_axes(item, axes)) { valid = false; break; }
+                repeat = collapse_repeat(axes);
+                layers.push_back(repeat);
+                axes_layers.push_back(axes);
             }
-            if (valid && !layers.empty()) style.background_repeat_layers = std::move(layers);
+            // The two lists are matched up entry by entry and the shorter one
+            // is cycled (CSS Backgrounds 3 §3.4), so a list is never a reason
+            // to refuse the declaration and the stored list is kept whole: the
+            // list of images may still be on its way. Trimming it here would
+            // read the declarations out of order; CSSOM trims when the value is
+            // read back, not when it is set (Chromium 158, by the landing
+            // session on 8 December 2026).
+            if (valid && !layers.empty()) {
+                style.background_repeat_layers = std::move(layers);
+                style.background_repeat_axes_layers = std::move(axes_layers);
+            }
         }
     } else if (prop == "background-attachment") {
         // One entry per layer (Phase 832); the list repeats across the layer

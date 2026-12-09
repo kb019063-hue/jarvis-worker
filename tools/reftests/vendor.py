@@ -71,6 +71,14 @@ LINK = re.compile(
     r"""<(?:link|img|embed|object)\b[^>]*?(?:href|src|data)\s*=\s*["']?([^"'>\s;]+)""",
     re.I,
 )
+# The other half of a page's references, and the half this walk used to miss:
+# an element is not the only thing that names a file. `background-image:
+# url(...)` does, and `@font-face`'s `src:` does, and the corpus is mostly
+# pictures that no `<img>` mentions. A page whose support image was never
+# fetched is a page that paints its fallback colour, so a pair it is in
+# disagrees for a reason that has nothing to do with the engine — Phase 952
+# found 27 ledger pairs in that state and this regexp is why.
+URLREF = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]*))\s*\)""", re.I)
 MATCH = re.compile(r"""<link\b[^>]*?rel\s*=\s*["']?(match|mismatch)["']?[^>]*?>""", re.I)
 HREF = re.compile(r"""href\s*=\s*["']?([^"'>\s]+)""", re.I)
 
@@ -124,12 +132,29 @@ def match_links(markup: str) -> list[tuple[str, str]]:
 
 def relative(set_dir: str, from_file: str, target: str) -> str | None:
     """A file inside the set, or None for a url that leaves it."""
-    if target.startswith(("http:", "https:", "//", "data:", "/")) or ":" in target.split("/")[0]:
+    target = target.strip()
+    if not target or target.startswith(("http:", "https:", "//", "data:", "#", "/")) \
+            or ":" in target.split("/")[0]:
         return None          # a url, a data: url, an absolute path, or `mailto:`
+    if "${" in target or target == "location.href":
+        return None          # a template an upstream script fills in, not a name
     clean = os.path.normpath(os.path.join(os.path.dirname(from_file), target.split("#")[0].split("?")[0]))
     if clean.startswith(".."):
         return None
     return clean.replace("\\", "/")
+
+
+def references(markup: str) -> list[str]:
+    """Every file a page names: through an element, or through `url()`.
+
+    `LINK` covers `<link href>`, `<img src>`, `<embed src>` and `<object data>`;
+    `URLREF` covers a stylesheet's `url()` and `src:` — which is how a page
+    that draws a background image names it, and the corpus is mostly that.
+    """
+    found = list(LINK.findall(markup))
+    for groups in URLREF.findall(markup):
+        found.append(next((g for g in groups if g), ""))
+    return found
 
 
 def vendor(set_name: str, extra: list[str], ref: str, dest: str, limit: int) -> dict:
@@ -162,13 +187,18 @@ def vendor(set_name: str, extra: list[str], ref: str, dest: str, limit: int) -> 
                 sub = relative(set_name, name, target)
                 if sub:
                     closures.add(sub)
-            for target in LINK.findall(markup):
+            for target in references(markup):
                 sub = relative(set_name, name, target)
                 if sub:
                     closures.add(sub)
-        # The referenced pages, and what they in turn reference (one more round:
-        # a reference page that pulls in a support image is still two hops at most).
-        for _round in range(2):
+        # The referenced pages, and what they in turn reference. This used to be
+        # two rounds on the argument that "a reference page that pulls in a
+        # support image is still two hops at most" — but a test's own `url()`
+        # is one hop and was not matched at all, and a reference that names a
+        # support image that names another is three. Walk until the set stops
+        # growing: the closure is closed, so what a page asks for is either
+        # vendored or not in the set (and `relative()` has said so).
+        for _round in range(12):
             todo = sorted(c for c in closures if c not in files)
             if not todo:
                 break
@@ -184,7 +214,7 @@ def vendor(set_name: str, extra: list[str], ref: str, dest: str, limit: int) -> 
                     found_next.append(name)
             for name in found_next:
                 text = files[name].decode("utf-8", "replace")
-                for target in LINK.findall(text):
+                for target in references(text):
                     sub = relative(set_name, name, target)
                     if sub and sub not in files:
                         closures.add(sub)
@@ -201,6 +231,64 @@ def vendor(set_name: str, extra: list[str], ref: str, dest: str, limit: int) -> 
         manifest.append((blob_id(data), name))
     tests = sum(1 for n, d in files.items() if match_links(d.decode("utf-8", "replace")))
     return {"set": set_name, "out": out_root, "files": len(files), "tests": tests, "manifest": manifest}
+
+
+# A target upstream itself does not have. `fetch_bytes` answers None for a 404
+# and vendoring goes on ("a dangling reference is a fact about the corpus, not a
+# reason to stop vendoring"), so the page that names it paints a fallback in
+# the reference engine too — it is one of the pairs the ledger is allowed to
+# keep. Listed here so the check can say "these and no others".
+UPSTREAM_ABSENT = {
+    "css-backgrounds/resources/blue.png",
+}
+
+
+def check_references(dest: str) -> list[str]:
+    """Every file a vendored page names, that the tree does not have.
+
+    The closure walk is what this phase fixed, so the check that it worked is
+    the closure itself: read every page in the tree the way `references()` does
+    and say which targets are absent. A page whose support image is missing
+    paints its fallback colour, and every pair it is in then disagrees for a
+    reason that is not the engine's -- 27 ledger lines said so before Phase 952.
+    """
+    missing: list[str] = []
+    for set_name in SETS:
+        root = os.path.join(dest, set_name.split("/")[-1])
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for filename in filenames:
+                if not filename.endswith(MARKUP):
+                    continue
+                full = os.path.join(dirpath, filename)
+                try:
+                    with open(full, "r", encoding="utf-8", errors="replace") as handle:
+                        markup = handle.read()
+                except OSError:
+                    continue
+                for target in references(markup):
+                    clean = target.strip()
+                    if not clean or clean.startswith(("data:", "http", "//", "#", "/")):
+                        continue
+                    if "${" in clean or clean.split("?")[0].split("#")[0] == "location.href":
+                        continue
+                    if ":" in clean.split("/")[0]:
+                        continue
+                    resolved = os.path.normpath(
+                        os.path.join(os.path.dirname(full), clean.split("?")[0].split("#")[0]))
+                    # A target that climbs out of the set is upstream's own
+                    # arrangement (`../reference/x.html` from a test: the
+                    # `reference/` directory sits beside the tests, and the
+                    # `..` is noise). `relative()` refuses it, so vendoring
+                    # never held it and this check must not ask for it.
+                    if not os.path.abspath(resolved).startswith(os.path.abspath(root)):
+                        continue
+                    if not os.path.exists(resolved):
+                        rel = os.path.relpath(resolved, dest)
+                        if rel not in UPSTREAM_ABSENT:
+                            missing.append(rel)
+    return sorted(set(missing))
 
 
 def main() -> int:
@@ -220,7 +308,16 @@ def main() -> int:
         print(f"  {len(checked)} files match the blob ids the manifest lists")
         for problem in problems[:10]:
             print(f"  {problem}")
-        return 1 if problems else 0
+        # The closure itself: a page whose support image was never vendored
+        # paints its fallback colour, so a pair it is in disagrees for a reason
+        # that is not the engine's. Phase 952 found 27 ledger lines in exactly
+        # that state, because the walk matched no `url()` and stopped after two
+        # hops; this is the check that says it cannot happen again.
+        absent = check_references(args.dest)
+        print(f"  {len(absent)} file(s) a vendored page names are absent")
+        for name in absent[:10]:
+            print(f"  missing: {name}")
+        return 1 if (problems or absent) else 0
 
     sha = gh(f"repos/{WPT_REPO}/commits/{args.ref}")["sha"]
     print(f"{WPT_REPO} at {sha}")

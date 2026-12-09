@@ -4,6 +4,7 @@
 # Written by `make reftests-write` (tools/reftests/run_reftests.py --write)
 # against web-platform-tests at d4717eda0cb8, 502 pairs graded.
 css-backgrounds/background-334.html -> css-backgrounds/reference/background-334-ref.xht
+css-backgrounds/background-attachment-350.html -> css-backgrounds/reference/ref-if-there-is-no-red.xht
 css-backgrounds/background-attachment-local-hidden.html -> css-backgrounds/reference/background-attachment-local-hidden-ref.html
 css-backgrounds/background-clip-border-area-and-blend-mode.html -> css-backgrounds/reference/background-clip-border-area-and-blend-mode-ref.html
 css-backgrounds/background-clip-color-repaint.html -> css-backgrounds/background-clip-color-repaint-ref.html
@@ -19,7 +20,6 @@ css-backgrounds/background-color-body-propagation-010.html -> css-backgrounds/ba
 css-backgrounds/background-color-root-propagation-003.html -> css-backgrounds/background-color-no-body-propagation-ref.html
 css-backgrounds/background-gradient-interpolation-003.html -> css-backgrounds/background-gradient-interpolation-001.html
 css-backgrounds/background-image-centered-with-border-radius.html -> css-backgrounds/reference/background-image-centered-with-border-radius-ref.html
-css-backgrounds/background-image-cover-zoomed-1.html -> css-backgrounds/reference/background-image-cover-zoomed-1-ref.html
 css-backgrounds/background-image-first-line.html -> css-backgrounds/reference/background-image-first-line-ref.html
 css-backgrounds/background-image-gradient-currentcolor-conic-repaint.html -> css-backgrounds/background-image-gradient-currentcolor-conic-repaint-ref.html
 css-backgrounds/background-image-gradient-currentcolor-linear-repaint.html -> css-backgrounds/background-image-gradient-currentcolor-linear-repaint-ref.html
@@ -32,24 +32,21 @@ css-backgrounds/background-multiple-layers-table-cell.html -> css-backgrounds/ba
 css-backgrounds/background-position-calc-minmax-001.html -> css-backgrounds/reference/ref-filled-green-100px-square.xht
 css-backgrounds/background-position-negative-percentage-comparison-002.html -> css-backgrounds/reference/background-position-negative-percentage-comparison-ref.html
 css-backgrounds/background-position-negative-percentage-comparison.html -> css-backgrounds/reference/background-position-negative-percentage-comparison-ref.html
+css-backgrounds/background-repeat-round-2.html -> css-backgrounds/background-repeat-round-2-ref.html
+css-backgrounds/background-repeat-round-4.html -> css-backgrounds/background-repeat-round-4-ref.html
 css-backgrounds/background-repeat-space-1a.html -> css-backgrounds/background-repeat-space-1-ref.html
 css-backgrounds/background-repeat-space-1b.html -> css-backgrounds/background-repeat-space-1-ref.html
 css-backgrounds/background-repeat-space-1c.html -> css-backgrounds/background-repeat-space-1-ref.html
+css-backgrounds/background-repeat-space-2.html -> css-backgrounds/background-repeat-space-2-ref.html
 css-backgrounds/background-repeat-space-3.html -> css-backgrounds/background-repeat-space-3-ref.html
 css-backgrounds/background-repeat-space-4.html -> css-backgrounds/background-repeat-space-4-ref.html
 css-backgrounds/background-repeat-space-5.html -> css-backgrounds/background-repeat-space-5-ref.html
 css-backgrounds/background-repeat-space-6.html -> css-backgrounds/background-repeat-space-6-ref.html
 css-backgrounds/background-repeat-space-7.html -> css-backgrounds/background-repeat-space-7-ref.html
 css-backgrounds/background-rounded-image-clip-001.html -> css-backgrounds/reference/background-rounded-image-clip.html
-css-backgrounds/background-size-006.html -> css-backgrounds/reference/background-size-006-ref.html
 css-backgrounds/background-size-009.html -> css-backgrounds/reference/background-size-006-ref.html
 css-backgrounds/background-size-014.html -> css-backgrounds/reference/background-size-006-ref.html
-css-backgrounds/background-size-017.html -> css-backgrounds/reference/background-size-006-ref.html
-css-backgrounds/background-size-021.html -> css-backgrounds/reference/background-size-021-ref.html
-css-backgrounds/background-size-025.html -> css-backgrounds/reference/background-size-025-ref.xht
-css-backgrounds/background-size-027.html -> css-backgrounds/reference/background-size-027-ref.xht
 css-backgrounds/background-size-029.html -> css-backgrounds/reference/background-size-029-ref.xht
-css-backgrounds/background-size-031.html -> css-backgrounds/reference/background-size-031-ref.xht
 css-backgrounds/background-size-041.html -> css-backgrounds/reference/background-size-041-ref.html
 css-backgrounds/background-size-042.html -> css-backgrounds/reference/background-size-041-ref.html
 css-backgrounds/background-size-043.html -> css-backgrounds/reference/background-size-043-ref.html
@@ -92,8 +89,8 @@ css-backgrounds/local-attachment-flex-column-reverse-scroll.html -> css-backgrou
 css-backgrounds/local-attachment-flex-row-reverse-scroll.html -> css-backgrounds/local-attachment-flex-row-reverse-scroll-ref.html
 css-backgrounds/local-attachment-rtl-and-flex-row-reverse-scroll.html -> css-backgrounds/local-attachment-rtl-and-flex-row-reverse-scroll-ref.html
 css-backgrounds/local-attachment-rtl-scroll.html -> css-backgrounds/local-attachment-rtl-scroll-ref.html
-css-backgrounds/order-of-images.htm -> css-backgrounds/reference/order-of-images-ref.html
 css-backgrounds/scroll-positioned-multiple-background-images.html -> css-backgrounds/reference/60x60-green-background.html
+css-backgrounds/subpixel-repeat-no-repeat-mix.html -> css-backgrounds/reference/subpixel-repeat-no-repeat-mix-ref.html
 css-backgrounds/table-cell-background-local-002.html -> css-backgrounds/reference/table-cell-background-local-002-ref.html
 css-backgrounds/table-cell-background-local-003.html -> css-backgrounds/reference/table-cell-background-local-003-ref.html
 css-color/at-color-profile-001.html -> css-color/greensquare-090-ref.html

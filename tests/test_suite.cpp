@@ -30539,8 +30539,11 @@ TEST(arraybuffer_and_typed_arrays) {
     // An element is not configurable, and `delete` of one answers false.
     assert(text("var a = new Uint8Array(2); delete a[0]") == "false");
     assert(text("Object.keys(new Uint8Array(3)).join()") == "0,1,2");
-    // `-1` is not a canonical index, so it is an ordinary property.
-    assert(text("var a = new Uint8Array(2); a[-1] = 9; a[-1]") == "9");
+    // Phase 981 (finding 981): `-1` IS a canonical numeric index (§7.1.21), so
+    // it does not fall back to an ordinary property or the prototype chain
+    // (Phase 106 had treated `-1` as a non-canonical ordinary key).
+    assert(text("var a = new Uint8Array(2); a[-1] = 9; String(a[-1])") == "undefined");
+    assert(text("var a = new Uint8Array(2); a[-1] = 9; String(Object.prototype.hasOwnProperty.call(a, '-1'))") == "false");
     assert(text("var a = new Uint8Array(2); a['x'] = 5; a.x") == "5");
     // ---- windows: one buffer, one object, shared bytes -------------------
     assert(text("var b = new ArrayBuffer(8); new Uint8Array(b).buffer === new Uint16Array(b).buffer") == "true");

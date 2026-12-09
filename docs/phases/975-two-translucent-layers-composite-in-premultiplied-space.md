@@ -139,7 +139,7 @@ Phase 954's read-back leaves them.
   alpha at once, two half-covered diagonal pixels, and the half-covered clip
   edge. Every one was measured from Chromium on a fresh canvas first and then
   asserted; all 21 assertions pass.
-- `make -j2 test`: **932 engine test suites passed**, plus **114/114**
+- `make -j2 test`: **935 engine test suites passed**, plus **114/114**
   cross-origin Window/Location and MessageChannel checks — including Phase 954's
   store suite and `571-drop-shadow-reads-the-css-color-grammar`, both of which
   pin the premultiplied store from their own side.
@@ -210,6 +210,12 @@ candidate orders scored 25/27, 20/24 and 17/19 on their own panels and then
 **lost 10 to 24 answers** on the 1,232-line page — a reminder that a rule fitted
 to the rows in front of it is not a rule. The one kept is the only one that was
 never worse than `main` on any measured row.
+- **The third round**, re-run on the merge with `main` (34 commits, three new
+  suites): `make -j2 test` **935 suites**, url **1188/1188**, dom **678/678**,
+  tree-construction **1973/1973**, `diff-strings` and `diff-trees` **0 differ**,
+  `verify-regexp` **588/588 + 112/112**, reftests **362 agree and exactly the
+  ledger's 140 disagree** (exit 0), and the 1,232-line page **988 right, 224
+  mended, 1 lost**.
 
 ## What is still open
 

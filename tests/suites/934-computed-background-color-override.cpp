@@ -37,17 +37,25 @@ TEST(computed_background_color_override_keeps_its_components) {
     assert(read("imp", "background") == blue);
     assert(read("other", "background") == "rgb(0, 0, 255) url(\"x.png\") no-repeat fixed 0% 0% / auto padding-box border-box");
     assert(read("inherited", "background") == "rgb(0, 128, 0) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box");
-    // Unsupported layers and gradients retain the pre-existing fallback, not a
-    // misleading single-layer reconstruction.
-    assert(read("layer", "background") == "url(x.png),url(y.png) red");
-    assert(read("gradient", "background") == "rgb(0, 128, 0)");
+    // Phase 1000 lifts the two fallbacks this suite pinned. A list of layers is
+    // now one entry per layer with the colour on the bottom one, and a
+    // gradient's colours are computed colours. Both strings are Chromium 158's.
+    assert(read("layer", "background") ==
+           "url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box, "
+           "rgb(0, 0, 255) url(\"y.png\") repeat scroll 0% 0% / auto padding-box border-box");
+    assert(read("gradient", "background") ==
+           "rgb(0, 128, 0) linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)) "
+           "repeat scroll 0% 0% / auto padding-box border-box");
     assert(read("position", "background") == "rgb(0, 0, 255) url(\"x.png\") no-repeat scroll 10px 20px / 30px 40px padding-box border-box");
     assert(read("current", "background") == "rgb(0, 128, 0) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box");
     assert(read("sheet", "background-image") == "url(\"x.png\")");
     assert(read("sheet", "background-color") == "rgb(0, 0, 255)");
-    // Preserve the existing color-only answer; other serializer work is separate.
-    assert(read("reset", "background") == "rgb(0, 0, 255)");
-    assert(read("color", "background") == "rgb(0, 0, 255)");
+    // Phase 1000: a `background` that only ever set a colour composes its one
+    // layer like any other, so the initial image and repeat are in the string.
+    const std::string colour_only =
+        "rgb(0, 0, 255) none repeat scroll 0% 0% / auto padding-box border-box";
+    assert(read("reset", "background") == colour_only);
+    assert(read("color", "background") == colour_only);
     page.js.eval("document.getElementById('inline').style.backgroundColor = 'green'");
     assert(read("inline", "background") == "rgb(0, 128, 0) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box");
 }

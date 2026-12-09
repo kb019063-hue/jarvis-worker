@@ -1,0 +1,59 @@
+# `Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist
+
+The joint-iteration statics do not exist here at all: `Iterator.concat` is
+`undefined`, and so are `Iterator.zip` and `Iterator.zipKeyed`. Chromium 158
+has all three — `concat(...items)` sequencing its inputs end to end,
+`zip(inputs, { mode })` pulling them in step (`shortest` by default,
+`longest` padding with `undefined`, `strict` throwing on a mismatch),
+`zipKeyed` dealing the same steps into fresh null-prototype objects keyed as
+written (an exhausted key stays present, padded) — and 118 test262 tests
+fail for their absence (39 `built-ins/Iterator/concat`, 36 `zip`, 43
+`zipKeyed`): `X is not a function`, missing property descriptors, missing
+`length`.
+
+Each input must be an object (`Iterator.concat(42)` and `Iterator.zip([42])`
+are both a `TypeError` in Chromium). `concat` is lazy — each argument's
+`@@iterator` method is read once at call time but called only when its
+source's turn comes — while `zip`/`zipKeyed` set up eagerly: options,
+then the consumed outer iterator or the snapshotted key list, all before
+the helper is returned. The results are iterator helpers with the shared
+`%IteratorHelperPrototype%` (`map` works on them, `return` forwards). The
+engine's helper machinery from Phase 531 (`IteratorHelperData` kinds,
+`run_helper_next`, the installed `next`/`return`) is the shape to follow:
+three new kinds beside Map/Filter/Take/Drop/FlatMap, installed on the
+`Iterator` constructor as non-constructible functions.
+
+**Done in Phase 982** ([phase](docs/phases/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md),
+[finding](docs/findings/982-concat-zip-and-zipkeyed-were-undefined.md)):
+three helper kinds with reverse-order closing, the three zip modes, per-key
+zipKeyed padding, and a `return()` that completes-before-closing from
+suspended-start. 103 of the 122 pass, +99 with 0 lost on the paired run;
+the 19 left fail identically before and after (BigInt literals that never
+parse, `Proxy` traps the engine does not have).
+
+**Still open:** `Iterator.prototype.includes` and `.join` (26 tests, same
+oracle); `windows` and `chunks` (45 tests, no oracle anywhere yet —
+Chromium 158 answers `undefined`); `Promise.allKeyed`/`allSettledKeyed`
+(undefined in Chromium too).
+
+## Files
+
+`src/js/BuiltinsIterator.cpp` (three helper kinds, three statics),
+`tests/suites/982-*.cpp`
+
+## Described in
+
+The iterator-sequencing and joint-iteration proposals (`sec-iterator.concat`,
+`sec-iterator.zip`, `sec-iterator.zipKeyed`); test262
+`built-ins/Iterator/{concat,zip,zipKeyed}/*`;
+`tools/conformance/run_test262.py`; Chromium 158 via
+`tools/watch/chrome.sh` (Node v22.22.3 predates all three)
+
+## Note
+
+The oracle is Chromium, not Node: Node answers `undefined` for every one of
+these names. Probe each behavior there first — input validation, laziness,
+mode handling, `return` forwarding, abrupt-completion closing — then pin it
+in the suite. The spec text rides in the tests' `info` blocks (`closure …
+Return gen`): the engine's helper objects play the generator's part, as the
+Phase 531 kinds do.

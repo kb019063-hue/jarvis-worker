@@ -4579,23 +4579,17 @@ TEST(arabic_joining_zwnj_zwj_lam_alef_and_mark_anchoring) {
     assert(lfa[1].y_offset == 760 - 500);
     assert(lfa[1].x_offset == (520 - 110) - 700);
 
-    // 5. ZWNJ breaks joining & prevents Lam-Alef; ZWJ forces joining. Neither
-    // joiner disappears: OpenType makes a default-ignorable an *invisible
-    // glyph*, so it keeps its slot in the stream (zero advance, nothing
-    // painted) and the glyph count is the codepoint count. Dropping it instead
-    // shifted every later mark onto the wrong base, because `mark_base` is an
-    // index into the shaped run. This is what HarfBuzz answers for the same
-    // text, and `make shaping-oracle`'s arabic-zwnj / arabic-zwj cases are the
-    // differential that holds it. The glyph *id* is the font's to choose: this
-    // synthetic face has no cmap entry for a joiner, so it draws `.notdef` in
-    // that slot, and only the slot and the zero advance are asserted.
+    // 5. ZWNJ breaks joining & prevents Lam-Alef; ZWJ forces joining.
+    // Phase 977: this synthetic face has no U+0020 cmap glyph. HarfBuzz
+    // deletes surviving default-ignorable output in that case, only after
+    // shaping/attachment resolution. Do not assert a visible glyph0 slot.
+    // Real-space faces still retain the invisible slot (DejaVu below).
     const auto zwnj = f.shape_glyphs({0x0644, 0x200C, 0x0627}, false);
     const auto zwj_pre = f.shape_glyphs({0x0645, 0x200D}, false);
     const auto zwj_post = f.shape_glyphs({0x200D, 0x0645}, false);
-    assert(zwnj.size() == 3 && zwnj[0].glyph == 3 && zwnj[2].glyph == 1);
-    assert(zwnj[1].x_advance == 0 && zwnj[1].x_offset == 0 && zwnj[1].y_offset == 0);
-    assert(zwj_pre.size() == 2 && zwj_pre[0].glyph == 15 && zwj_pre[1].x_advance == 0);
-    assert(zwj_post.size() == 2 && zwj_post[1].glyph == 17 && zwj_post[0].x_advance == 0);
+    assert(zwnj.size() == 2 && zwnj[0].glyph == 3 && zwnj[1].glyph == 1);
+    assert(zwj_pre.size() == 1 && zwj_pre[0].glyph == 15);
+    assert(zwj_post.size() == 1 && zwj_post[0].glyph == 17);
 
     // 6. Optional host DejaVuSans.ttf Arabic shaping ("سلام" + "لا" + "ل\u200cا" + "م\u200d" + shadda+fatha)!
     FontRenderer& fr = FontRenderer::instance();
@@ -11395,8 +11389,9 @@ TEST(computed_style_answers_for_every_property) {
     // shorthand the table does not take apart still answers "" for its parts.
     assert(cs("b", "transition") == "opacity 1s" && cs("b", "transition-duration") == "1s");
     assert(cs("a", "transition") == "all" && cs("a", "transition-duration") == "0s");
-    assert(cs("b", "background") == "rgb(255, 0, 0) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box" && cs("b", "background-color") == "rgb(255, 0, 0)");
-    assert(cs("b", "background-image") == "url(\"x.png\")" && cs("a", "background-image") == "none");
+    // A url() reads back as the absolute address it resolves to (Phase 963).
+    assert(cs("b", "background") == "rgb(255, 0, 0) url(\"https://example.test/x.png\") repeat scroll 0% 0% / auto padding-box border-box" && cs("b", "background-color") == "rgb(255, 0, 0)");
+    assert(cs("b", "background-image") == "url(\"https://example.test/x.png\")" && cs("a", "background-image") == "none");
 
     // calc(): lengths are added up; a percentage needs layout and stays; a
     // unit nothing here knows (the viewport's) leaves the value as declared.

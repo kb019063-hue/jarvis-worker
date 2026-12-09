@@ -7,6 +7,7 @@ short batches and gc() between batches. Print raw measurements and medians.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import statistics
@@ -33,12 +34,16 @@ for script in ['1001-cost.js', '1001-cost-create.js']:
         order = order[iteration%3:]+order[:iteration%3]
         for label in order:
             start=time.perf_counter()
-            proc=subprocess.run(['/usr/bin/time','-f','RSS_KiB=%M',str(binaries[label]),'--run-script',str(ROOT/'tests/canvas'/script),str(ROOT/'tests/canvas/1001-cost.html')],
-                                capture_output=True,text=True,check=True,timeout=90,cwd=ROOT)
+            proc=subprocess.Popen(['timeout','90',str(binaries[label]),'--run-script',str(ROOT/'tests/canvas'/script),str(ROOT/'tests/canvas/1001-cost.html')],
+                                  stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,cwd=ROOT)
+            _, status, usage = os.wait4(proc.pid, 0)
+            proc.returncode = os.waitstatus_to_exitcode(status)
             elapsed=time.perf_counter()-start
-            checksums.add(proc.stdout.strip())
-            rss=int(proc.stderr.rsplit('RSS_KiB=',1)[1].splitlines()[0])
-            print(json.dumps({'script':script,'iteration':iteration,'binary':label,'seconds':elapsed,'rss_KiB':rss,'output':proc.stdout.strip(),'warmup':iteration==0}),flush=True)
+            output, error = proc.communicate()
+            assert proc.returncode == 0, (proc.returncode, error)
+            checksums.add(output.strip())
+            rss=usage.ru_maxrss
+            print(json.dumps({'script':script,'iteration':iteration,'binary':label,'seconds':elapsed,'rss_KiB':rss,'output':output.strip(),'warmup':iteration==0}),flush=True)
             if iteration: measurements[label].append((elapsed,rss))
     assert len(checksums)==1
     medians={label:{'seconds':statistics.median(x[0] for x in values),'rss_KiB':statistics.median(x[1] for x in values)} for label,values in measurements.items()}

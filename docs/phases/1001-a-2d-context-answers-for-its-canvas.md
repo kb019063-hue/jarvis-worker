@@ -27,8 +27,8 @@ engine's traced native payload captures, with no redundant self edge in
 
 ## Verification
 
-Work in progress. The native suite fails before the fix at the first
-`x.canvas === c` assertion (`defc9d5a` production objects). It covers identity,
+The native suite fails before the fix at the first `x.canvas === c` assertion
+(`defc9d5a` production objects), and passes on `8738e52d`. It covers identity,
 prototypes and descriptors, wrong receivers, strict/sloppy assignment,
 attachment/removal, cached contexts, resize/reset, PNG serialization,
 `drawImage`, live owner retention, realm separation, non-Window offscreen
@@ -48,6 +48,17 @@ The independent trial runs the same questions in pinned Chromium 158, the
 base binary and the candidate. Its separate HTML page paints twelve cells
 through owner-dependent operations; actual PNGs are independently decoded,
 sampled and compared in full, not inferred from `getImageData` or paint dumps.
+On `8738e52d` production code (with the harness corrected to use the engine's
+fixed 800×600 viewport), Chromium `158.0.8127.0` gave:
+
+| Independent observation | Main `defc9d5a` | Candidate | Mended | LOST |
+| --- | ---: | ---: | ---: | ---: |
+| Script answers | 17/134 | 134/134 | 117 | 0 |
+| Actual PNG samples | 0/108 | 108/108 | 108 | 0 |
+
+The candidate's entire 800×600 RGBA image equals Chromium's, not just the
+sampled locations. Logs: `build/1001-independent.log`, `build/1001-trial/`.
+Broad gates, sanitizer and isolated cost measurements are still in progress.
 
 ## Still open
 

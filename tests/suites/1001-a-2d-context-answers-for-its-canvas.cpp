@@ -87,4 +87,37 @@ TEST(a_2d_context_answers_for_its_canvas) {
     }
     Heap::default_heap().collect_garbage();
     assert(Heap::default_heap().stats().alive_cells <= settled + 8);
+    // Actual dedicated workers have a separate `self` object. Check both
+    // classic and module workers, not only a document-less interpreter.
+    const uint32_t previous_agent = Heap::current_agent();
+    Heap::enter_new_agent();
+    {
+        TestPage worker_page;
+        auto& wjs = worker_page.js;
+        wjs.eval(R"JS(
+            var ownerSource = "var c=new OffscreenCanvas(3,4),x=c.getContext('2d');" +
+                "postMessage(String(x.canvas===c && x.canvas.getContext('2d')===x && " +
+                "x instanceof OffscreenCanvasRenderingContext2D && " +
+                "self.OffscreenCanvasRenderingContext2D===OffscreenCanvasRenderingContext2D));";
+        )JS");
+        for (const char* options : {"", ", {type:'module'}"}) {
+            wjs.eval(std::string("var ownerReply='',ownerError=''; var ownerWorker=new Worker('data:text/javascript,'+encodeURIComponent(ownerSource)") + options + ");ownerWorker.onmessage=function(e){ownerReply=e.data;};ownerWorker.onerror=function(e){ownerError=e.message;};");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (std::chrono::steady_clock::now() < deadline &&
+                   wjs.eval("ownerReply === '' && ownerError === ''").is_truthy()) {
+                EventLoop::default_loop().tick();
+                EventLoop::default_loop().run_microtasks();
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            assert(wjs.eval("ownerError").to_string().empty());
+            assert(wjs.eval("ownerReply").to_string() == "true");
+            wjs.eval("ownerWorker.terminate(); ownerWorker=null;");
+            WorkerObject::shutdown_all_workers();
+            EventLoop::default_loop().run_until_idle(std::chrono::seconds(1));
+        }
+    }
+    ResourceLoader::clear_origin_roots_for_testing();
+    EventLoop::default_loop().run_until_idle(std::chrono::seconds(1));
+    Heap::default_heap().collect_garbage();
+    Heap::join_agent(previous_agent);
 }

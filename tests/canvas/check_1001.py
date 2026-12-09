@@ -61,7 +61,7 @@ def main():
         results[label] = answers(text)
         png = out / f'{label}.png'
         png.unlink(missing_ok=True)
-        run([binary, '--viewport=240x120', '--render-png', png, page])
+        run([binary, '--render-png', png, page])
     score(answers(chrome), results['main'], results['candidate'], 'scripts')
     env['NODE_PATH'] = str(ROOT / 'build/reference/node_modules')
     env['LD_LIBRARY_PATH'] = str(ROOT / 'build/reference/lib/lib') + ':' + env.get('LD_LIBRARY_PATH', '')
@@ -72,7 +72,7 @@ def main():
     # layout/paint dump, API readback or page assertion supplies these colours.
     sampled = {}
     for label, image in images.items():
-        assert image.size == (240, 120)
+        assert image.size == (800, 600)
         sampled[label] = {f'cell {cell} offset {dx},{dy}': image.getpixel(((cell % 6)*40+dx, (cell//6)*60+dy))
                           for cell in range(12) for dx in [5,20,35] for dy in [5,30,55]}
     assert all(pixel == (0, 204, 102, 255) for pixel in sampled['browser'].values())

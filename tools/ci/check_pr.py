@@ -2011,8 +2011,13 @@ def check_runs(sha: str) -> tuple[str, list[str]]:
     """`state_of` for a commit."""
     runs = gh_json("api", f"{REPO}/commits/{sha}/check-runs?per_page=100").get("check_runs", [])
     # A job that was run again leaves both attempts: the last one of a name counts.
+    # The last is the one of the later run (a check run names its suite, and a
+    # later run has the higher suite), and within a run the one that began
+    # later. By the hour alone a `skipped` record that a cancelled run writes
+    # while it is torn down can come after a job of the run that cancelled it
+    # (#941, 8 December 2026: tools/watch/watch.sh, RUNS_JQ, has what it cost).
     latest: dict[str, dict] = {}
-    for entry in sorted(runs, key=lambda r: r.get("started_at") or ""):
+    for entry in sorted(runs, key=lambda r: ((r.get("check_suite") or {}).get("id") or 0, r.get("started_at") or "")):
         latest[entry["name"]] = entry
     return state_of([(r["name"], (r["status"] or "").lower(), (r["conclusion"] or "").lower()) for r in latest.values()])
 

@@ -278,6 +278,32 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         return true;
     }
     if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+    // `cursor` (CSS UI 4 §5.7): every entry but the last is an image, a
+    // `url()` and an optional hot spot of two numbers, and the last is a
+    // keyword of the table. The image's own text is not checked here.
+    if (name == "cursor" && lower.find("url(") != std::string::npos) {
+        const auto items = split_top_level(lower, ',');
+        if (items.empty()) return false;
+        for (std::size_t k = 0; k + 1 < items.size(); ++k) {
+            const std::string_view item = css_trim_view(items[k]);
+            if (item.size() < 4 || item.substr(0, 4) != "url(") return false;
+            const std::size_t close = item.find(')');
+            if (close == std::string_view::npos) return false;
+            std::size_t p = close + 1;
+            std::size_t numbers = 0;
+            while (p < item.size()) {
+                while (p < item.size() && item[p] == ' ') ++p;
+                if (p >= item.size()) break;
+                const std::size_t start = p;
+                while (p < item.size() && item[p] != ' ') ++p;
+                const std::string_view token = item.substr(start, p - start);
+                if (token.empty() || token.find_first_not_of("0123456789.") != std::string_view::npos) return false;
+                ++numbers;
+            }
+            if (numbers != 0 && numbers != 2) return false;
+        }
+        return found->second.count(ascii_lower(css_trim_view(items.back()))) != 0;
+    }
     // A list property (one entry per layer, CSS Backgrounds 3 §3.3, §3.7 and
     // §3.8): every entry is a keyword of its own, and an empty entry is
     // invalid.

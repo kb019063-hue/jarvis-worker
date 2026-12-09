@@ -19,4 +19,14 @@ It was met in the trial of Phase 934, which makes the computed `background`
 shorthand whole again after a later `background-color`; that page had to be
 written with absolute addresses for the shorthand to be comparable at all.
 
-**Still open:** all five lines.
+**Done in Phase 963** (`docs/phases/963-computed-url-is-made-absolute.md`,
+`docs/findings/963-a-computed-url-was-echoed-as-written.md`): all five lines
+now read as Chromium 158 gives them, and a `cursor` with a `url()` and an
+optional hot spot computes to its list.
+
+**Still open:**
+
+- A multi-layer `background` shorthand keeps its stored text, relative urls
+  included: `background: url(x.png),url(y.png) red` reads back as written.
+  Chromium gives the layered form with absolute urls.
+- A `border-image` shorthand is not read back in full (see task 963).

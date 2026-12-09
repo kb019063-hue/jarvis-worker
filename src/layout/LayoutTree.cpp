@@ -140,6 +140,76 @@ std::string collapse_spaces_preserve_newlines(std::string_view s) {
     return res;
 }
 
+// CSS Generated Content 3 §2: a pseudo-element generates a box unless its
+// `content` is `normal` or `none`. An empty string is a box with no text in
+// it, which is what a block-level `::before` with a height or a `clear` is.
+// A value made only of the items the engine ignores (`url()`) generates
+// nothing, as Phase 364 has it, and a `var()` is left to the text the
+// cascade resolved for it.
+bool content_generates_box(const std::string& raw, bool has_text) {
+    std::size_t i = 0;
+    const std::size_t n = raw.size();
+    bool any = false;
+    auto is_ident_start = [](char c) {
+        return std::isalpha(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+    };
+    auto is_ident_char = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+    };
+    while (i < n) {
+        while (i < n && std::isspace(static_cast<unsigned char>(raw[i]))) ++i;
+        if (i >= n) break;
+        const char c = raw[i];
+        if (c == '"' || c == '\'') {
+            ++i;
+            while (i < n && raw[i] != c) {
+                if (raw[i] == '\\' && i + 1 < n) ++i;
+                ++i;
+            }
+            if (i < n) ++i;
+            any = true;
+            continue;
+        }
+        if (is_ident_start(c)) {
+            const std::size_t start = i;
+            while (i < n && is_ident_char(raw[i])) ++i;
+            std::string ident = raw.substr(start, i - start);
+            for (char& ch : ident) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            std::size_t j = i;
+            while (j < n && std::isspace(static_cast<unsigned char>(raw[j]))) ++j;
+            if (j < n && raw[j] == '(') {
+                int depth = 1;
+                std::size_t k = j + 1;
+                char quote = '\0';
+                while (k < n && depth > 0) {
+                    const char cc = raw[k];
+                    if (quote) {
+                        if (cc == '\\' && k + 1 < n) { k += 2; continue; }
+                        if (cc == quote) quote = '\0';
+                        ++k;
+                        continue;
+                    }
+                    if (cc == '"' || cc == '\'') { quote = cc; ++k; continue; }
+                    if (cc == '(') ++depth;
+                    else if (cc == ')') --depth;
+                    ++k;
+                }
+                i = k;
+                if (ident == "attr" || ident == "counter" || ident == "counters") any = true;
+                else if (ident == "var") return has_text;
+                continue;
+            }
+            if (ident == "normal" || ident == "none" || ident == "inherit" ||
+                ident == "initial" || ident == "unset") return false;
+            if (ident == "open-quote" || ident == "close-quote" ||
+                ident == "no-open-quote" || ident == "no-close-quote") any = true;
+            continue;
+        }
+        ++i;
+    }
+    return any || has_text;
+}
+
 bool preserves_whitespace_text(const LayoutBox& box) {
     if (!box.style) return false;
     if (box.style->preserves_spaces()) return true;
@@ -1096,16 +1166,24 @@ void LayoutTree::build_boxes(
             }
         } else if (tag != "svg" && (element->is_foreign() || tag != "iframe")) {
             // CSS Generated Content 3 `::before` and `::after` (Phase 215): an
-            // element with a string-valued `content` on one of them generates
-            // an inline run, in the DOM order the pseudo-elements take -- the
-            // before box first, then the children, then the after box.
+            // element with a `content` on one of them generates a box, in the
+            // DOM order the pseudo-elements take -- the before box first, then
+            // the children, then the after box.
             //
-            // The run is laid out as a TextBox with no node of its own. Every
-            // object in it is made for this layout and dies with the tree, so
-            // nothing is inserted into the document: `textContent`, the
-            // children list and every live collection stay exactly as the page
-            // made them, which is what CSSOM says a pseudo-element is.
-            auto generated_run = [&](int which) -> std::shared_ptr<LayoutBox> {
+            // Every object in it is made for this layout and dies with the
+            // tree, so nothing is inserted into the document: `textContent`,
+            // the children list and every live collection stay exactly as the
+            // page made them, which is what CSSOM says a pseudo-element is.
+            //
+            // An inline box is a run of text in its element's inline
+            // formatting context, a TextBox with no node of its own, as it
+            // always was. A box whose computed `display` is anything else is a
+            // box of its own (Phase 990): block-level in its element's flow
+            // (CSS 2.1 §9.2.1), or an atomic inline for `inline-block`
+            // (§9.2.2.1), with its text as a run inside it. That is what makes
+            // a block-level `::before` a line of its element's height, and an
+            // `inline-block` one no taller than its own box.
+            auto generated_box = [&](int which) -> std::shared_ptr<LayoutBox> {
                 const ComputedStyle pseudo =
                     resolver.resolve_pseudo_element(element, which, *style);
                 if (pseudo.content_raw.empty() && pseudo.content.empty()) return nullptr;
@@ -1119,12 +1197,43 @@ void LayoutTree::build_boxes(
                 } else {
                     final_content = pseudo.content;
                 }
-                if (final_content.empty()) return nullptr;
-                SharedComputedStyle run_style = pool.intern(pseudo);
-                return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
-                                              std::move(run_style));
+                const bool has_text = !final_content.empty();
+                if (pseudo.is_inline()) {
+                    if (!has_text) return nullptr;
+                    SharedComputedStyle run_style = pool.intern(pseudo);
+                    return LayoutBox::create_text(nullptr, collapse_whitespace(final_content),
+                                                  std::move(run_style));
+                }
+                if (!content_generates_box(pseudo.content_raw, has_text)) return nullptr;
+                SharedComputedStyle box_style = pool.intern(pseudo);
+                std::shared_ptr<LayoutBox> own;
+                if (pseudo.is_table()) own = LayoutBox::create_table(nullptr, box_style);
+                else if (pseudo.is_table_row()) own = LayoutBox::create_table_row(nullptr, box_style);
+                else if (pseudo.is_table_cell()) own = LayoutBox::create_table_cell(nullptr, box_style);
+                else if (pseudo.is_flex()) own = LayoutBox::create_flex(nullptr, box_style);
+                else if (pseudo.is_grid()) own = LayoutBox::create_grid(nullptr, box_style);
+                else own = LayoutBox::create_block(nullptr, box_style);
+                if (has_text) {
+                    // The text is a text node of the box, by the rules a text
+                    // node of an element follows.
+                    SharedComputedStyle text_style = pool.inherited_only(box_style, Display::Inline);
+                    std::string text;
+                    if (pseudo.preserves_spaces()) {
+                        text = normalize_preserved_newlines(final_content);
+                    } else if (pseudo.preserves_newlines() &&
+                               (final_content.find('\n') != std::string::npos ||
+                                final_content.find('\r') != std::string::npos)) {
+                        text = collapse_spaces_preserve_newlines(final_content);
+                    } else {
+                        text = collapse_whitespace(final_content);
+                    }
+                    own->append_child(LayoutBox::create_text(nullptr, std::move(text), std::move(text_style)));
+                }
+                drop_collapsible_whitespace(own);
+                normalize_table_children(own, pool);
+                return own;
             };
-            if (auto before = generated_run(1)) box->append_child(std::move(before));
+            if (auto before = generated_box(1)) box->append_child(std::move(before));
             const auto& children_to_process =
                 element->shadow_root() ? element->shadow_root()->children() : element->children();
             std::vector<std::shared_ptr<LayoutBox>> child_boxes;
@@ -1163,7 +1272,7 @@ void LayoutTree::build_boxes(
                 }
             }
             if (t_counter_ctx) t_counter_ctx->restore(snap);
-            if (auto after = generated_run(2)) box->append_child(std::move(after));
+            if (auto after = generated_box(2)) box->append_child(std::move(after));
         }
 
         drop_collapsible_whitespace(box);

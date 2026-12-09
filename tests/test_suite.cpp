@@ -4579,23 +4579,17 @@ TEST(arabic_joining_zwnj_zwj_lam_alef_and_mark_anchoring) {
     assert(lfa[1].y_offset == 760 - 500);
     assert(lfa[1].x_offset == (520 - 110) - 700);
 
-    // 5. ZWNJ breaks joining & prevents Lam-Alef; ZWJ forces joining. Neither
-    // joiner disappears: OpenType makes a default-ignorable an *invisible
-    // glyph*, so it keeps its slot in the stream (zero advance, nothing
-    // painted) and the glyph count is the codepoint count. Dropping it instead
-    // shifted every later mark onto the wrong base, because `mark_base` is an
-    // index into the shaped run. This is what HarfBuzz answers for the same
-    // text, and `make shaping-oracle`'s arabic-zwnj / arabic-zwj cases are the
-    // differential that holds it. The glyph *id* is the font's to choose: this
-    // synthetic face has no cmap entry for a joiner, so it draws `.notdef` in
-    // that slot, and only the slot and the zero advance are asserted.
+    // 5. ZWNJ breaks joining & prevents Lam-Alef; ZWJ forces joining.
+    // Phase 977: this synthetic face has no U+0020 cmap glyph. HarfBuzz
+    // deletes surviving default-ignorable output in that case, only after
+    // shaping/attachment resolution. Do not assert a visible glyph0 slot.
+    // Real-space faces still retain the invisible slot (DejaVu below).
     const auto zwnj = f.shape_glyphs({0x0644, 0x200C, 0x0627}, false);
     const auto zwj_pre = f.shape_glyphs({0x0645, 0x200D}, false);
     const auto zwj_post = f.shape_glyphs({0x200D, 0x0645}, false);
-    assert(zwnj.size() == 3 && zwnj[0].glyph == 3 && zwnj[2].glyph == 1);
-    assert(zwnj[1].x_advance == 0 && zwnj[1].x_offset == 0 && zwnj[1].y_offset == 0);
-    assert(zwj_pre.size() == 2 && zwj_pre[0].glyph == 15 && zwj_pre[1].x_advance == 0);
-    assert(zwj_post.size() == 2 && zwj_post[1].glyph == 17 && zwj_post[0].x_advance == 0);
+    assert(zwnj.size() == 2 && zwnj[0].glyph == 3 && zwnj[1].glyph == 1);
+    assert(zwj_pre.size() == 1 && zwj_pre[0].glyph == 15);
+    assert(zwj_post.size() == 1 && zwj_post[0].glyph == 17);
 
     // 6. Optional host DejaVuSans.ttf Arabic shaping ("سلام" + "لا" + "ل\u200cا" + "م\u200d" + shadda+fatha)!
     FontRenderer& fr = FontRenderer::instance();
@@ -11387,14 +11381,15 @@ TEST(computed_style_answers_for_every_property) {
     assert(cs("b", "border-spacing") == "2px" && cs("a", "border-spacing") == "0px");
     assert(cs("t", "display") == "inline-block");
 
-    // A shorthand keeps its text, and its longhands answer for what it sets
-    // (Phase 910): `transition` and `background` are taken apart, so `#b`'s
+    // Longhands answer for what a shorthand sets (Phase 910). A supported
+    // `background` read composes those longhands since Phase 934. `transition`
+    // and `background` are taken apart, so `#b`'s
     // `transition-duration` is `1s` and its `background-image` is the url, and
     // the initial values stand where a shorthand leaves a longhand out. A
     // shorthand the table does not take apart still answers "" for its parts.
     assert(cs("b", "transition") == "opacity 1s" && cs("b", "transition-duration") == "1s");
     assert(cs("a", "transition") == "all" && cs("a", "transition-duration") == "0s");
-    assert(cs("b", "background") == "url(x.png) red" && cs("b", "background-color") == "rgb(255, 0, 0)");
+    assert(cs("b", "background") == "rgb(255, 0, 0) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box" && cs("b", "background-color") == "rgb(255, 0, 0)");
     assert(cs("b", "background-image") == "url(\"x.png\")" && cs("a", "background-image") == "none");
 
     // calc(): lengths are added up; a percentage needs layout and stays; a
@@ -11404,7 +11399,9 @@ TEST(computed_style_answers_for_every_property) {
     // but a `calc()` still keeps its text: a percentage in it needs a layout
     // basis this code does not have, which stays a gap.
     assert(cs("c", "width") == "calc(100% - 20px)" && cs("c", "margin-top") == "calc(10% + 10px)");
-    assert(cs("c", "top") == "calc(100vh - 1px)");
+    // The declared form, folded and sorted as both references write it (Phase
+    // 932: `px` sorts before `vh`), and not the text as written.
+    assert(cs("c", "top") == "calc(-1px + 100vh)");
     // Eight bits of alpha that two decimals give back exactly.
     assert(cs("e", "color") == "rgba(17, 34, 51, 0.5)");
 
@@ -17413,9 +17410,24 @@ TEST(floats_of_no_height_cost_nothing_and_still_count) {
         assert(r1->dimensions.content.x == left_edge + 300.0f - 50.0f);
         assert(r2->dimensions.content.x == left_edge + 300.0f - 50.0f - 35.0f);
         assert(para->float_bands.size() == 4);
-        assert(!para->line_boxes.empty());
-        assert(para->line_boxes.front().left_intrusion == 65.0f);
-        assert(para->line_boxes.front().right_intrusion == 85.0f);
+        // Finding 940 blockifies the floated spans, so they are block-level
+        // children and the text sits in the anonymous block that wraps the
+        // inline run of a mixed block -- the same place `float_shrinks_
+        // inline_line_boxes` reads a floated `div`'s text. The lines and
+        // their intrusions are there.
+        std::shared_ptr<LayoutBox> text_block;
+        std::function<void(const std::shared_ptr<LayoutBox>&)> walk =
+            [&](const std::shared_ptr<LayoutBox>& b) {
+                if (!b) return;
+                if (b->box_type == BoxType::AnonymousBlock && !b->line_boxes.empty()) {
+                    text_block = b;
+                }
+                for (const auto& ch : b->children) walk(ch);
+            };
+        walk(para);
+        assert(text_block != nullptr);
+        assert(text_block->line_boxes.front().left_intrusion == 65.0f);
+        assert(text_block->line_boxes.front().right_intrusion == 85.0f);
     }
 
     // And many with no height there.
@@ -17429,8 +17441,21 @@ TEST(floats_of_no_height_cost_nothing_and_still_count) {
         assert(para && last);
         assert(para->float_bands.size() == 1);
         assert(last->dimensions.content.x == para->dimensions.content.x);
-        assert(!para->line_boxes.empty());
-        assert(para->line_boxes.front().left_intrusion == 40.0f);
+        // Finding 940 blockifies the floated spans: the text sits in the
+        // anonymous block of the mixed block, where the line narrows beside
+        // the float.
+        std::shared_ptr<LayoutBox> text_block;
+        std::function<void(const std::shared_ptr<LayoutBox>&)> walk =
+            [&](const std::shared_ptr<LayoutBox>& b) {
+                if (!b) return;
+                if (b->box_type == BoxType::AnonymousBlock && !b->line_boxes.empty()) {
+                    text_block = b;
+                }
+                for (const auto& ch : b->children) walk(ch);
+            };
+        walk(para);
+        assert(text_block != nullptr);
+        assert(text_block->line_boxes.front().left_intrusion == 40.0f);
     }
 }
 

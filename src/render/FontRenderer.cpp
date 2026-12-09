@@ -1249,9 +1249,11 @@ uint32_t classify_codepoint_script(uint32_t cp) {
         (cp >= 0x0EC0u && cp <= 0x0EC4u) || cp == 0x0EC6u ||
         (cp >= 0x0EC8u && cp <= 0x0ECEu) || (cp >= 0x0ED0u && cp <= 0x0ED9u) ||
         (cp >= 0x0EDCu && cp <= 0x0EDFu)) return kTagLao;
-    // Unicode 17 Script=Devanagari also spans both extension blocks.
-    // Keep Inherited signs above contextual; these ranges are strong script.
-    if ((cp >= 0x0900u && cp <= 0x097Fu) ||
+    // Exact Unicode 17 Script=Devanagari, including both extension blocks.
+    // Inherited signs are handled above; shared danda U+0964/0965 are Common.
+    // Their supported Dev2 Script_Extensions preference is resolved below.
+    if ((cp >= 0x0900u && cp <= 0x0950u) ||
+        (cp >= 0x0955u && cp <= 0x0963u) || (cp >= 0x0966u && cp <= 0x097Fu) ||
         (cp >= 0xA8E0u && cp <= 0xA8FFu) ||
         (cp >= 0x11B00u && cp <= 0x11B09u)) return kTagDev2;
     if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
@@ -1305,7 +1307,18 @@ std::vector<uint32_t> itemize_codepoint_scripts(const std::vector<uint32_t>& cps
             prev_strong != kTagCommon) {
             resolved = prev_strong;
         }
-        for (std::size_t k = i; k < j; ++k) out[k] = resolved;
+        for (std::size_t k = i; k < j; ++k) {
+            // Shared danda have Devanagari in Script_Extensions. Keep that
+            // supported plan at either Dev2 boundary, including mixed runs;
+            // otherwise they follow Common. This is not general scx resolution.
+            const bool danda = cps[k] == 0x0964u || cps[k] == 0x0965u;
+            // Layout also shapes isolated words: without either boundary,
+            // preserve the legacy danda plan rather than lose an outer Indic
+            // context. Passing paragraph context into word shaping is separate.
+            const bool no_boundary = prev_strong == 0u && next_strong == 0u;
+            out[k] = danda && (prev_strong == kTagDev2 || next_strong == kTagDev2 || no_boundary)
+                ? kTagDev2 : resolved;
+        }
         i = j;
     }
     return out;
@@ -3446,6 +3459,15 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                (cp >= 0xA670u && cp <= 0xA672u) ||
                is_variation_selector(cp);
     };
+    // The Indic normalizer needs General_Category=Mark, including CCC=0
+    // matras and selectors, not GDEF glyph classes or grapheme continuations
+    // such as ZWJ / emoji modifiers / tags / halfwidth sound marks.
+    auto is_indic_normalization_mark = [](uint32_t cp) -> bool {
+        return is_grapheme_continuation(cp) && cp != 0x200Du &&
+               !(cp >= 0xFF9Eu && cp <= 0xFF9Fu) &&
+               !(cp >= 0x1F3FBu && cp <= 0x1F3FFu) &&
+               !(cp >= 0xE0020u && cp <= 0xE007Fu);
+    };
     auto is_synthesized_nonspacing_mark = [&](uint32_t cp) -> bool {
         if (is_default_ignorable(cp)) return false;
         return is_thai_lao_nonspacing_mark(cp) ||
@@ -3771,6 +3793,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         uint8_t hangul_feat{0};
         uint32_t cluster{0};
         uint16_t variation_glyph{0};
+        bool indic_recompose{false};
     };
     auto is_zero_width_hangul_char = [&](uint32_t cp) -> bool {
         const uint16_t gid = glyph_index(cp);
@@ -4029,9 +4052,46 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     for (std::size_t i = 0; i < pre.size();) {
         const uint32_t script = pre[i].script;
         if (script == kTagDev2) {
+            // HarfBuzz 12.1 Indic: COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT.
+            // Even covered composites decompose, except U+0931 (Indic #779).
+            // The normalizer's all_simple fast path is based on ORIGINAL marks,
+            // not marks introduced by decomposition: without an original mark
+            // after the first scalar, it does not recompose the resulting run.
             std::size_t end = i + 1u;
-            while (end < pre.size() && pre[end].script == script) ++end;
-            append_variation_cluster(i, end);
+            bool recompose = false;
+            while (end < pre.size() && pre[end].script == script) {
+                recompose = recompose || is_indic_normalization_mark(pre[end].prop_cp);
+                ++end;
+            }
+            const std::size_t first = input.size();
+            for (std::size_t j = i; j < end;) {
+                std::size_t ce = j + 1u;
+                bool has_vs = is_variation_selector(pre[j].prop_cp);
+                while (ce < end && is_indic_normalization_mark(pre[ce].prop_cp)) {
+                    has_vs = has_vs || is_variation_selector(pre[ce].prop_cp);
+                    ++ce;
+                }
+                // A variation cluster uses its cmap14 mapping, with no canonical
+                // expansion (including default or unsupported selectors).
+                if (has_vs) {
+                    append_variation_cluster(j, ce);
+                } else {
+                    for (std::size_t k = j; k < ce; ++k) {
+                        const PreSlot slot = pre[k];
+                        std::vector<uint32_t> parts;
+                        if (slot.cp == slot.prop_cp && slot.cp != 0x0931u &&
+                            decompose_codepoint(decompose_codepoint, slot.cp, false, parts, 0u)) {
+                            for (uint32_t p : parts) {
+                                input.push_back({p, p, script, 0u, slot.cluster});
+                            }
+                        } else {
+                            input.push_back(slot);
+                        }
+                    }
+                }
+                j = ce;
+            }
+            for (std::size_t k = first; k < input.size(); ++k) input[k].indic_recompose = recompose;
             i = end;
             continue;
         }
@@ -4094,25 +4154,29 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     }
 
     // Round 2: order nonzero-modified-class mark spans across all normalized
-    // scripts (`script != kTagDev2`), plus script-specific `reorder_marks`
+    // scripts, plus script-specific `reorder_marks`
     // hooks for Arabic (UTR #53 MCM promotion) and Hebrew (meteg swap).
     // Equal classes stay stable and starters / U+034F CGJ (CCC 0) are barriers.
     std::vector<uint8_t> effective_class(input.size(), 0);
     for (std::size_t i = 0; i < input.size(); ++i) {
-        effective_class[i] = (input[i].script == kTagDev2)
-            ? combining_class(input[i].prop_cp)
-            : modified_combining_class(input[i].prop_cp);
+        effective_class[i] = modified_combining_class(input[i].prop_cp);
     }
     std::size_t round2_slice_start = 0;
     for (std::size_t i = 0; i < input.size();) {
         const uint32_t script = input[i].script;
         if (i == 0 || input[i - 1u].script != script) round2_slice_start = i;
-        if (script == kTagDev2 || !effective_class[i]) {
+        if (!effective_class[i]) {
             ++i;
             continue;
         }
         std::size_t end = i + 1u;
         while (end < input.size() && input[end].script == script && effective_class[end]) ++end;
+        // Keep Indic normalization bounded as in HB_OT_SHAPE_MAX_COMBINING_MARKS.
+        // Other scripts retain their existing normalization policy here.
+        if (script == kTagDev2 && end - i > 32u) {
+            i = end;
+            continue;
+        }
         // HarfBuzz `hb_buffer_t::sort` (`hb-buffer.cc:592-614`): stable insertion
         // sort that merges clusters `[q, p + 1)` only when out-of-order marks move.
         for (std::size_t p = i + 1u; p < end; ++p) {
@@ -4215,7 +4279,13 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         const uint8_t cls = effective_class[i];
         const uint32_t script = input[i].script;
         bool composed = false;
-        if (starter != no_starter && cls && script == starter_script && last_class < cls &&
+        const bool indic = script == kTagDev2;
+        const bool composable_mark = indic
+            ? (input[i].indic_recompose && is_indic_normalization_mark(input[i].prop_cp))
+            : cls != 0u;
+        if (starter != no_starter && composable_mark && script == starter_script &&
+            (last_class < cls || (indic && starter + 1u == codepoints.size())) &&
+            (!indic || !is_indic_normalization_mark(codepoint_prop_cps[starter])) &&
             codepoints[starter] == codepoint_prop_cps[starter] &&
             input[i].cp == input[i].prop_cp) {
             using namespace unicode::tables;
@@ -4264,7 +4334,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         }
         if (!composed) {
             if (!cls || script != starter_script) {
-                starter_script = (!cls && script != kTagDev2 && script != kTagHang) ? script : 0u;
+                starter_script = (!cls && script != kTagHang) ? script : 0u;
                 starter = starter_script ? codepoints.size() : no_starter;
             }
             codepoints.push_back(input[i].cp);
@@ -4477,12 +4547,40 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             }
         }
 
-        if (reverse_rtl && n > 1u) {
+        // HB12.1 hb_ot_hide_default_ignorables / delete_glyphs_inplace:
+        // a real space preserves zero-advance slots; without one, remove only
+        // surviving default-ignorables, not real missing visible glyphs. Keep
+        // slots through all attachment resolution above, then compact so RTL
+        // and logical output share the same rule and no index is invalidated.
+        if (glyph_index(0x0020u) == 0) {
+            std::size_t out = 0;
+            for (std::size_t i = 0; i < n; ++i) {
+                if ((run[i].feature_mask & kDefaultIgnorableBit) != 0u) {
+                    const uint32_t cluster = run[i].cluster;
+                    if (i + 1u < n && cluster == run[i + 1u].cluster) continue;
+                    if (out) {
+                        const uint32_t previous = run[out - 1u].cluster;
+                        if (cluster < previous) {
+                            for (std::size_t k = out; k && run[k - 1u].cluster == previous; --k)
+                                run[k - 1u].cluster = cluster;
+                        }
+                    } else if (i + 1u < n) {
+                        merge_slot_clusters(run, i, i, i + 2u);
+                    }
+                    continue;
+                }
+                if (out != i) run[out] = run[i];
+                ++out;
+            }
+            run.resize(out);
+        }
+
+        if (reverse_rtl && run.size() > 1u) {
             // Match HarfBuzz's final RTL buffer reversal (`[mark_k, ..., mark_1, base]`
             // within each cluster, clusters ordered right-to-left). Both anchored marks
             // (via Stage 4b's `(j, i]` advance sum) and unanchored zero-advance marks
             // precede their base at its visual cell origin.
-            for (std::size_t k = n; k-- > 0;) {
+            for (std::size_t k = run.size(); k-- > 0;) {
                 PositionedGlyph pg;
                 pg.glyph = run[k].glyph;
                 pg.x_advance = run[k].x_advance;
@@ -5769,6 +5867,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         std::shared_ptr<const TrueTypeFont> owner;
         bool shear{false};
         bool is_rtl{false};
+        bool has_devanagari{false};
         std::vector<uint32_t> cps;
         std::vector<uint32_t> byte_offsets;
         std::vector<ShapedGlyph> glyphs;
@@ -5923,6 +6022,14 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
         // A sequence-selected face overrides the legacy RTL run heuristic.
         if (!face && !runs.empty() && cur_face &&
             (is_join_control(cp) || is_variation_selector(cp) ||
+             // CGJ is normalization input even when the face has no cmap
+             // glyph for it. Keep this invisible Indic mark in the selected
+             // face run, as selectors/joiners already are; otherwise a missing
+             // CGJ silently turns a mark-bearing Indic run into all_simple.
+             // A fallback face fragment containing only inherited marks is
+             // not Dev2 to the face-local shaper. Leave its old matching policy
+             // alone: no paragraph-script propagation in this normalization fix.
+             (sc == kTagDev2 && cp == 0x034Fu && runs.back().has_devanagari) ||
              (!has_subsets && sc == prev_script && rtl && cur_face->glyph_index(cp) != 0))) {
             face = cur_face;
             shear = cur_shear;
@@ -5948,6 +6055,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             cur_shear = shear;
             cur_rtl = rtl;
         }
+        if (sc == kTagDev2 && classify_codepoint_script(cp) == kTagDev2) runs.back().has_devanagari = true;
         runs.back().cps.push_back(matched_composite ? matched_composite : cp);
         runs.back().byte_offsets.push_back(cp_byte_offsets[k]);
         prev_script = sc;

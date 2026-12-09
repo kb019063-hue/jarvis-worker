@@ -312,6 +312,10 @@ class TaggedTemplateExpr : public Expr {
 public:
     std::unique_ptr<Expr> tag;
     std::vector<std::string> cooked;
+    /// Non-zero when the corresponding template segment contained an invalid
+    /// escape sequence (ECMA-262 §12.9.6.1 Template Literal Revision), so its
+    /// cooked entry evaluates to `undefined` while `raw` is kept verbatim.
+    std::vector<uint8_t> cooked_invalid;
     std::vector<std::string> raw;
     std::vector<std::unique_ptr<Expr>> expressions;
     TaggedTemplateExpr() : Expr(NodeKind::TaggedTemplate) {}
@@ -551,6 +555,10 @@ public:
 class Program : public BlockStmt {
 public:
     std::vector<std::string> var_names;
+    /// Plain block/switch function names eligible for Annex B.3.3.2 / B.3.3.3
+    /// hoisting. Kept distinct from `var_names` because runtime lexical
+    /// collisions silently skip hoisting rather than throwing SyntaxError.
+    std::vector<std::string> annex_b_var_names;
     bool is_strict{false};
     bool has_top_level_await{false};
 };
@@ -687,6 +695,10 @@ public:
 class FunctionDeclStmt : public Stmt {
 public:
     std::shared_ptr<FunctionNode> fn;
+    /// True when this plain sloppy-mode block/switch FunctionDeclaration writes
+    /// its block binding to the enclosing variable environment on evaluation
+    /// (ECMA-262 Annex B.3.3).
+    bool annex_b_hoist{false};
     explicit FunctionDeclStmt(std::shared_ptr<FunctionNode> f)
         : Stmt(NodeKind::FunctionDecl), fn(std::move(f)) {}
 };
@@ -796,6 +808,12 @@ private:
     // Statements
     std::unique_ptr<Stmt> parse_statement();
     std::unique_ptr<Stmt> parse_declaration_or_statement();
+    // What follows in a body-or-label position, seen through `name :`
+    // labels: a declaration of one kind, `let` used as an identifier, or
+    // anything else (parsed as before).
+    enum class BodyTarget { Other, Function, AsyncFunction, GeneratorFunction, Class, Lexical, LetIdentifier };
+    std::pair<BodyTarget, size_t> classify_body_target();
+    std::unique_ptr<Stmt> parse_single_statement_body(bool is_if_body);
     std::unique_ptr<VarDeclStmt> parse_var_declaration(JsDeclKind kind, bool no_in);
     std::unique_ptr<Stmt> parse_if_statement();
     std::unique_ptr<Stmt> parse_switch_statement();

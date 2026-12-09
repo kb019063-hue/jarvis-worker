@@ -74,7 +74,7 @@ TEST(a_shorthand_read_back_answers_for_its_longhands) {
         {"r4", "background-color", "rgb(255, 0, 0)"},
         // A colour written after the shorthand is the one `background` reads,
         // and a shorthand written after a longhand overrides it.
-        {"r5", "background", "rgb(0, 0, 255)"},
+        {"r5", "background", "rgb(0, 0, 255) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box"},
         {"r5", "background-color", "rgb(0, 0, 255)"},
         {"r6", "transition-duration", "1s"},
         {"r6", "transition-property", "opacity"},

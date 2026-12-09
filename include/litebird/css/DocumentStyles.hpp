@@ -18,6 +18,9 @@ struct StyleSheetCache {
         bool ok{false};
         std::string final_url;
         std::string css_text;
+        std::string referrer_url;
+        std::string referrer_policy;
+        std::string charset{"UTF-8"};
     };
     std::unordered_map<std::string, Entry> by_url;
     std::size_t external_fetches{0};
@@ -54,6 +57,17 @@ public:
     /// True when `rel` names a stylesheet (and not an alternate one), which is
     /// the same test `build_resolver` makes before it loads a `<link>`.
     static bool is_stylesheet_rel(std::string_view rel);
+
+    /// Extracts the plain URL and optional external stylesheet origin from a
+    /// `BackgroundImageLayer::url` value produced by `build_resolver`. Untagged
+    /// values (inline `<style>`, `style=""` attributes, adopted sheets, or
+    /// mismatched nonces) leave `origin_out` null and copy `url_spec` unchanged.
+    static void untag_sheet_url(
+        const Document& doc,
+        const std::string& url_spec,
+        std::string& url_out,
+        const CssUrlOrigin*& origin_out
+    );
 
     /// Collects all `<style>`, `<link rel="stylesheet" href="...">`, and
     /// `<?xml-stylesheet ...?>` rules in exact document tree order (including

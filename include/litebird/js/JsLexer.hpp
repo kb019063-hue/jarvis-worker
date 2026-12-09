@@ -140,6 +140,8 @@ struct JsToken {
     bool newline_before{false};  // a line terminator separates this token from the previous one
     bool is_keyword{false};      // reserved word; still valid as a property name after '.'
     bool has_escape{false};      // identifier contained a \uXXXX or \u{...} escape
+    bool is_legacy_octal{false}; // number: legacy octal or non-octal decimal; string: legacy octal or \8/\9 escape
+    bool has_invalid_template_escape{false}; // template: invalid \x, \u, \0<digit>, \1-\7, or \8/\9 escape
 };
 
 /// A syntax error found while lexing or parsing. Carries the source line so the
@@ -176,7 +178,9 @@ private:
     uint32_t scan_identifier_unicode_escape();
     JsToken scan_regex();
     JsToken scan_template(bool is_start);
-    void scan_escape(std::string& cooked, bool in_template);
+    void scan_escape(std::string& cooked, bool in_template,
+                     bool* out_legacy_octal = nullptr,
+                     bool* out_invalid_template_escape = nullptr);
     void append_code_point(std::string& out, unsigned long cp);
 
     [[noreturn]] void fail(const std::string& message) const;

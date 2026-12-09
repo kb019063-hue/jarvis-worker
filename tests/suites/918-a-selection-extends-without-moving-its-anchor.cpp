@@ -38,7 +38,8 @@ TEST(a_selection_extends_without_moving_its_anchor) {
             var out = [];
             var s = window.getSelection();
 
-            // The interface has the method, with setBaseAndExtent's arity.
+            // The interface has the method, and its offset is an optional
+            // argument (Phase 948), so the length counts the node only.
             out.push(typeof s.extend, s.extend.length);
 
             // Nothing selected: InvalidStateError, as both references throw.
@@ -77,7 +78,8 @@ TEST(a_selection_extends_without_moving_its_anchor) {
 
             // Argument validation: the Node argument is converted first, so
             // not a Node and null are TypeErrors even on an empty selection,
-            // and a missing offset is a TypeError on arity alone.
+            // and a missing offset is the offset 0 (Phase 948), so an empty
+            // selection still reports its own InvalidStateError there.
             s.removeAllRanges();
             out.push(errorName(function () { s.extend({}, 0); }));
             out.push(errorName(function () { s.extend(null, 0); }));
@@ -88,7 +90,7 @@ TEST(a_selection_extends_without_moving_its_anchor) {
         })()
     )JS").to_string();
     assert(result ==
-           "function|2"
+           "function|1"
            "|InvalidStateError"
            "|true"
            "|true"
@@ -101,6 +103,6 @@ TEST(a_selection_extends_without_moving_its_anchor) {
            "|true|Caret"
            "|TypeError"
            "|TypeError"
-           "|TypeError"
+           "|InvalidStateError"
            "|InvalidStateError");
 }

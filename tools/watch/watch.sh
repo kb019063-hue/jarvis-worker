@@ -149,7 +149,19 @@ BOARD="${CHECK_PR_BOARD:-$(timeout 30 gh pr list --state open --limit 100 --json
 # GitHub reported CLEAN. Counted all together they were "not green" here for
 # good, and on the head of a lot the same would have read as a job that
 # failed. (tools/watch/takeable_test.sh asks this of what GitHub answered.)
-RUNS_JQ='[.check_runs | group_by(.name)[] | max_by(.id) | "\(.status)/\(.conclusion)"] | group_by(.) | map("\(.[0]) x\(length)") | join(", ")'
+#
+# "Came last" is the later run, and not the higher number of a check run.
+# Until 8 December 2026 this took the highest `.id` of each name. On #941's
+# head (`87b2743`) a short run was cancelled three seconds into it by the
+# full one, and GitHub wrote six of the cancelled run's `skipped` records
+# after the full run's jobs had theirs, so they had the higher numbers:
+# "16 passed, 6 skipped" where all 22 had passed. `between` took that for a
+# merge on the short run, the landing session wrote
+# `#941 was merged against a rule` at 12:55, and the report to the person
+# named its agent for it. The agent said at 20:11 what had happened; the
+# line was taken back at 22:50. A check run names its suite, one suite a
+# run, and the later run has the higher suite: that is asked first now.
+RUNS_JQ='[.check_runs | group_by(.name)[] | max_by([.check_suite.id, .id]) | "\(.status)/\(.conclusion)"] | group_by(.) | map("\(.[0]) x\(length)") | join(", ")'
 runs_of() {  # runs_of FULLSHA -> "completed/success x12" and the like
   timeout 30 gh api "repos/$R/commits/$1/check-runs?per_page=100" --jq "$RUNS_JQ"
 }
@@ -416,7 +428,18 @@ takeable() {  # takeable N FULLSHA; says why in $WHY
 MEMBER_JQ='"\(.state) \(.headRefOid) \(if (.isDraft or (.title | test("^WIP"))) then "WIP" else "finished" end)"'
 member_now() { timeout 30 gh pr view "$1" --json state,headRefOid,title,isDraft --jq "$MEMBER_JQ"; }
 note() {  # note N FILE -> "#N COMMENTID"
-  local url; url="$(timeout 40 gh pr comment "$1" --body-file "$2" 2>&1 | tail -1)"
+  # Every comment here comes from one account, so a note with no name at its
+  # head is nobody's, and tools/watch/record.py takes it for the answer of
+  # the agent it was written to. On 8 December 2026 seven notes went out so,
+  # and the record called the lines in #940 and #944 answered: by the
+  # landing session's own notes. The name is put there when the file has not
+  # got it.
+  local file="$2" url
+  if [ "$(head -c "$(( ${#NAME} + 1 ))" "$file")" != "$NAME:" ]; then
+    mkdir -p "$STATE/land"; file="$STATE/land/named$1.md"
+    { printf '%s: ' "$NAME"; cat "$2"; } > "$file"
+  fi
+  url="$(timeout 40 gh pr comment "$1" --body-file "$file" 2>&1 | tail -1)"
   echo "#$1 ${url##*-}"
 }
 open_ones() {  # "N FULLSHA fin|WIP|WIP-no-draft|draft MERGEABLE..." of every open pull request that is a claim
@@ -489,8 +512,27 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
   # watch is on. The two of 28 November stood 91 seconds and three minutes
   # and a half. A look costs one answer of GitHub's and one write.
   if [ "${1:-}" = "due" ] && [ -n "$last" ] && [ $((now - last)) -lt "${WATCH_BEAT_SECONDS:-60}" ]; then return 0; fi
-  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" > "$STATE/beat.out" 2>&1; then echo "$now" > "$STATE/beat.at"
-  else echo "the beat failed: $(tail -1 "$STATE/beat.out" | cut -c1-200)" >&2; fi
+  # --name: until 8 December 2026 the status was written under check_pr.py's
+  # own default, "Lander", whatever WATCH_NAME said, so a second landing
+  # session would have signed the first one's name, and check_pr.py could
+  # not have told the two apart.
+  if timeout 60 python3 tools/ci/check_pr.py watch --beat "$end" --name "$NAME" > "$STATE/beat.out" 2>&1; then echo "$now" > "$STATE/beat.at"
+  else
+    echo "the beat failed: $(tail -1 "$STATE/beat.out" | cut -c1-200)" >&2
+    # Two landing sessions since 8 December 2026 (docs/rules/landing.md).
+    # check_pr.py writes no status under one name while the other's watch
+    # is on. Until that evening this function said "the beat failed" in one
+    # line and went on, so `full` and `land` under the second name would
+    # have built and merged a lot beside a watch that knew nothing of it.
+    # It stops here now, and with it every command that begins with the
+    # beat but `cands`, which only reads. `note`, `why`, `between` and
+    # tools/watch/try.sh do not begin with it: they are what is done beside
+    # the other's watch.
+    if grep -q "'s watch is on until .*one watch at a time holds" "$STATE/beat.out"; then
+      echo "$NAME: this is not your watch, so nothing is built, sent back or merged under it (\`$cmd\` did nothing). \`cands\`, \`note\`, \`why\`, \`between\` and tools/watch/try.sh are yours beside it" >&2
+      [ "$cmd" = "cands" ] || exit 8
+    fi
+  fi
   # What the look found on the board that is not the watch's own (a status
   # somebody else wrote under it): said every time, to be dealt with.
   grep '^!!' "$STATE/beat.out" >&2
@@ -983,7 +1025,15 @@ Agent: $NAME"
   # that it is in test, and to push nothing more. On the evening of 30
   # November 2026 #609 was in a lot for twelve minutes and landed without
   # having been told: the command was not typed.
-  [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)" ;;
+  [ -z "${asis:-}${carried:-}" ] || echo "next: tools/watch/watch.sh taken $(date -u +%H:%M)"
+  # The lot is what was named to `full`, and what was named came from a
+  # list. On 8 December 2026 (the watch of 19:15 UTC) the list was the one
+  # of the watch's first minute, which has only what can be taken as it is:
+  # #966, finished 76 minutes before the watch and in conflict with main in
+  # one line of README.md that the landing session carries, waited through
+  # the watch untried, and #930's new head, pushed two minutes before the
+  # lot was built, was seen eighteen minutes after. `cands` has both.
+  echo "next: tools/watch/watch.sh cands (what is finished and in no lot: one in conflict with main that can be carried, a new head on one that went back)" ;;
 
 alone)
   # `full` asks this of every lot; `land last` says, of a lot of which it
@@ -1611,7 +1661,7 @@ off)
   # The end of a watch. The hour is taken away first: a `cands` or a `lot`
   # after this would otherwise write "WATCH ON" again.
   rm -f "$STATE/end" "$STATE/end.moves" "$STATE/beat.at" "$STATE/began"
-  timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" ;;
+  timeout 60 python3 tools/ci/check_pr.py watch --off "${1:?off \"what the watch did\"}" --name "$NAME" ;;
 
 notits)
   n="$1"

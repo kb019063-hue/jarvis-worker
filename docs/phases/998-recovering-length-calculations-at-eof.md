@@ -1,0 +1,42 @@
+# Recovering length calculations at EOF
+
+**Phase 998** fixes the `width: calc(1px` disagreement recorded in Phase 973.
+CSS Syntax 3's [consume a function](https://www.w3.org/TR/css-syntax-3/#consume-a-function)
+and [consume a simple block](https://www.w3.org/TR/css-syntax-3/#consume-a-simple-block)
+return their contents on EOF as well as on the matching close token. Declaration
+validity is still checked afterward: `calc(1px +` is invalid, not `calc(1px)`.
+The old task's claim that this recovery departs from the standard was wrong.
+
+This implementation deliberately covers only `calc()` values on width, height,
+their min/max longhands, and the four margin longhands. It recovers nested
+parentheses at EOF only when the existing typed parser and folded serializer
+can validate a length-percentage and serialize it. Other properties, unclosed
+`min()` or `var()`, escapes, strings, internal comments, and calculations the
+folded serializer cannot handle remain outside this slice. This is not a
+complete CSS tokenizer. In particular, closed malformed functions already
+accepted by the existing fallback are not repaired here.
+
+To avoid accepting new invalid values, source text for an open calc is retained
+before decoding escapes or discarding comments: `calc(1px + \\28 2px` does
+not acquire a real parenthesis and `calc(1/**/px` does not acquire a dimension.
+An `!important` still inside a function at EOF is not declaration priority.
+Comments at the end of input are consumed at EOF, without joining tokens.
+
+## Measurement
+
+`tools/computed/calc_eof_probe.py` tests 26 separate inputs, including both
+`setProperty` and `cssText`, in jsdom 31, Chromium 158, and Litebird. The
+references agree except for unclosed `var()`; unsupported number-valued
+`opacity`, `min()`, and `var()` and the pre-existing extra-closing-parenthesis
+acceptance remain differences. Recovered width cases and the malformed-input
+controls match both references. The suite
+`tests/suites/998-unclosed-calc-at-eof.cpp` additionally covers the property
+setter, priority, existing-value preservation, and margin.
+
+`make diff-values` passes: 200 cases, 5,426 graded answers and 402 existing
+disagreements, down from 602. All 200 removed lines were the original
+`unclosed-value` question. Four added controls cover sums, nesting, an invalid
+write and a bang inside an unclosed function. The focused suite passes.
+
+Finding: `docs/findings/998-eof-recovery-must-keep-token-boundaries.md`.
+Task: `docs/tasks/973-an-unclosed-calc-is-dropped.md`.

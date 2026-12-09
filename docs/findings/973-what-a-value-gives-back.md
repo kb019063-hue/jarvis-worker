@@ -55,17 +55,17 @@ unchanged through every door. This engine drops the declaration entirely:
 Row: **an elliptical `border-radius` is dropped, and a rule loses the declaration**
 (`docs/tasks/973-an-elliptical-border-radius-is-dropped.md`).
 
-## Cause 3 — an unclosed `calc(` is kept by the references and dropped here (200) — still open
+## Cause 3 — an unclosed `calc(` was kept by the references and dropped here (200) — fixed in Phase 998
 
 `width: calc(1px` — no closing parenthesis. Both references keep it as
-`calc(1px)`; this engine drops it. **The specification is on the engine's side**: an
-unclosed function is not a valid value, and a declaration setter should reject it.
-The lanes grade what the shipping references produce, so the disagreement is
-recorded, and the row says which side the standard is on:
+`calc(1px)`; Phase 973's engine dropped it. The original conclusion that the
+specification favored rejection was incorrect: CSS Syntax 3 consumes a
+function at EOF and then checks its contents against the property grammar.
+Phase 998 fixes the measured case within a documented bounded slice.
 
 Row: **an unclosed `calc(` is dropped, and both references keep it**
-(`docs/tasks/973-an-unclosed-calc-is-dropped.md`). It is a row about agreeing with
-two browsers, not about being right.
+(`docs/tasks/973-an-unclosed-calc-is-dropped.md`); see
+`docs/findings/998-eof-recovery-must-keep-token-boundaries.md`.
 
 ## What agrees, and stays as the floor
 

@@ -6,9 +6,9 @@
 
 - ~~a `columns` shorthand is kept as text and its longhands stay empty~~ (479 answers) — **closed by Phase 983**;
 - **a two-axis `border-radius` is dropped** (402 answers): `50% / 25%` reads `''` through every door, and a rule loses the declaration entirely where the references keep `x { border-radius: 50% / 25%; }` — the deferral `ARCHITECTURE.md` lists, measured;
-- **an unclosed `calc(` is dropped where both references keep it** (200 answers), and the specification is on the engine's side; the row says so.
+- ~~an unclosed `calc(` is dropped where both references keep it~~ (200 answers) — **fixed for the measured case in Phase 998**; CSS Syntax consumes the function at EOF before validating it.
 
-**Still open:** the elliptical `border-radius` and the unclosed `calc(` rows. **Not asked:** custom-property substitution, `@supports`/`@layer` interaction, and `revert`/`revert-layer`.
+**Still open:** the elliptical `border-radius` row. **Not asked:** custom-property substitution, `@supports`/`@layer` interaction, and `revert`/`revert-layer`.
 
 ## Files
 

@@ -51,8 +51,10 @@ mode handling, `return` forwarding, abrupt-completion closing.
 - **test262, whole suite:** the paired run over `annexB built-ins
   language` with frozen binaries reads **38,700 → 38,799 of 47,967
   (80.9%), 99 gained, 0 lost**: the same 99 (the set diff against the
-  targeted run is empty). Recorded in `docs/metrics.json` (`make
-  metrics` republishes `t262.full`).
+  targeted run is empty). Re-measured after merging main to `a01367e8`:
+  the new main reproduces the 38,700 baseline to the test and the merged
+  tree reads 38,799, the same 99 gained and 0 lost. Recorded in
+  `docs/metrics.json` (`make metrics` republishes `t262.full`).
 - **Chromium 158 differential probes** (`/tmp/cr/probe8.js`,
   `probe9.js`, `probe10.js`): longest never re-steps an exhausted inner
   and closes nothing on natural completion;Concat leaves done sources

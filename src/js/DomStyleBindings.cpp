@@ -291,6 +291,48 @@ bool is_length_unit(const std::string& unit) {
     return false;
 }
 
+// Recover a subset of math functions at EOF, not arbitrary text. CSS Syntax
+// 3 consumes a function or a parenthesized block at EOF; it does not make an
+// otherwise invalid calculation valid. Only accept a recovered value when the
+// shared parser can type-check and serialize it as a length-percentage. Keep
+// escapes, strings, other blocks and non-foldable forms out of this subset.
+enum class EofMath { NotApplicable, Rejected, Accepted };
+EofMath recover_eof_length_math(const std::string& text, std::string& out) {
+    const std::string lower = ascii_lower(text);
+    if (lower.compare(0, 5, "calc(") != 0) return EofMath::NotApplicable;
+    int depth = 0;
+    std::string clean;
+    for (std::size_t i = 0; i < lower.size(); ++i) {
+        char c = lower[i];
+        if (c == '/' && i + 1 < lower.size() && lower[i + 1] == '*') {
+            const auto end = lower.find("*/", i + 2);
+            if (end == std::string::npos) break; // comment consumes through EOF
+            // Removing a comment between tokens could join them, or make an
+            // operator appear whitespace-separated when it was not. Only
+            // handle a trailing comment; leave other cases for a tokenizer.
+            if (!trim(lower.substr(end + 2)).empty()) return EofMath::Rejected;
+            break;
+        } else if (c == '(') {
+            if (++depth > 32) return EofMath::Rejected;
+            clean += c;
+        } else if (c == ')') {
+            if (--depth < 0) return EofMath::NotApplicable;
+            clean += c;
+        } else {
+            // Avoid treating escaped delimiters or string contents as syntax.
+            if (c == '\\' || c == '\'' || c == '"' || c == '[' || c == ']' || c == '{' || c == '}')
+                return EofMath::NotApplicable;
+            clean += c;
+        }
+    }
+    if (depth == 0) return EofMath::NotApplicable;
+    clean.append(static_cast<std::size_t>(depth), ')');
+    litebird::CalcNode node;
+    if (!litebird::calc_parse(clean, node) || litebird::calc_classify(node) != 1 ||
+        !litebird::canonicalize_calc_folded(clean, out)) return EofMath::Rejected;
+    return EofMath::Accepted;
+}
+
 // A length or percentage. "0" becomes "0px"; any other bare number is not one.
 bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
@@ -1573,6 +1615,14 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             out = lower;
             return true;
         }
+    }
+    // These longhands accept a length-percentage. Other grammars (including
+    // length-only and number-valued properties) need their own type checks.
+    if (property == "width" || property == "height" || property == "min-width" || property == "max-width" ||
+        property == "min-height" || property == "max-height" || property == "margin-top" ||
+        property == "margin-right" || property == "margin-bottom" || property == "margin-left") {
+        const EofMath recovered = recover_eof_length_math(value, out);
+        if (recovered != EofMath::NotApplicable) return recovered == EofMath::Accepted;
     }
     switch (rule.kind) {
         case ValueKind::Any:
@@ -3379,7 +3429,9 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
             // "!important", in any case, with or without space after the "!".
             const auto bang = declaration.value.rfind('!');
-            if (bang != std::string::npos && ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
+            // A bang inside a function still open at EOF is part of its
+            // arguments, not the declaration's top-level priority.
+            if (depth == 0 && bang != std::string::npos && ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
             }

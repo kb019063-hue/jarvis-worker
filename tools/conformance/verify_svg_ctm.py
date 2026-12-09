@@ -58,7 +58,7 @@ HTML = '''<!doctype html><svg id="s" width="200" height="100" viewBox="0 0 20 10
 <svg id="offset" width="200" height="100" viewBox="10 20 20 10"><g id="offsetg"><rect width="1" height="1"/></g></svg>
 <svg id="turns" width="1000" height="1000"></svg>
 <svg id="no" width="200" height="100" viewBox="0 0 100 50"><svg id="ni" x="10" y="10" width="50" height="25" viewBox="0 0 10 5"><rect id="nr" width="1" height="1"/><g id="ng" transform="translate(2,3)"><rect id="ntr" width="1" height="1"/></g></svg></svg>
-<svg id="po" width="100" height="100"><svg id="pi" x="30" y="40" width="17" height="17"><rect id="pr" x="1" y="2" width="10" height="10"/><rect id="prr" x="1" y="2" width="10" height="10" transform="rotate(45)"/><g id="pg" transform="translate(5,6)"><rect width="4" height="4"/></g></svg></svg>'''
+<svg id="po" width="100" height="100"><svg id="pi" x="30" y="40" width="17" height="17"><rect id="pr" x="1" y="2" width="10" height="10"/><rect id="prr" x="1" y="2" width="10" height="10" transform="rotate(45)"/><g id="pg" transform="translate(5,6)"><rect width="4" height="4"/></g></svg><rect id="pd" x="5" y="5" width="4" height="4" style="display:none"/><rect id="pda" x="5" y="12" width="4" height="4" display="none"/><g style="display:none"><rect id="pdg" x="5" y="20" width="4" height="4"/></g><defs><rect id="pdefs" x="6" y="6" width="3" height="3"/></defs><rect id="pvis" x="50" y="10" width="6" height="6" style="visibility:hidden"/></svg>'''
 
 SCRIPT = r'''
 // The selector oracle's driver injects `OUT` and collects `name | hits=` lines;
@@ -314,6 +314,22 @@ P('gbr in g residual', function () {
 P('gbr outer size', function () {
   var r = gbr('po');
   return [Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+function gbra(id) { var r = gbr(id);
+  return [Math.round(r.x * 100) / 100, Math.round(r.y * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100]; }
+// What is not rendered has no box (the landing session's trial of #943):
+// display none in the style, in the attribute, or on an ancestor, and what
+// stands in <defs> -- Chromium 158 answers 0 0 0 0 for all four, while
+// visibility: hidden keeps its box.
+P('gbr display none', function () { return gbra('pd'); });
+P('gbr display attr', function () { return gbra('pda'); });
+P('gbr hidden ancestor', function () { return gbra('pdg'); });
+P('gbr in defs', function () { return gbra('pdefs'); });
+P('gbr visibility hidden', function () {
+  var b = gbr('po'), r = gbr('pvis');
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
 });
 '''
 

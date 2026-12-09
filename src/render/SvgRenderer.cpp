@@ -2633,6 +2633,26 @@ bool svg_element_screen_bbox(const std::shared_ptr<Element>& element, SvgScreenB
         if (!nested) return false;
     }
 
+    // What is not rendered has no box. Chromium 158 answers `0 0 0 0` for a
+    // rect with `display: none` in its style or its `display` attribute, for
+    // one under a hidden `<g>`, and for what stands in the containers nothing
+    // draws from — `<defs>`, `<symbol>`, `<clipPath>`, `<mask>`, `<pattern>`,
+    // `<marker>` — while `visibility: hidden` keeps its box. The chain here
+    // reads what the painter reads: the presentation attribute and the
+    // inline style, walking out of the `<svg>` to the document so a hidden
+    // ancestor above it counts too.
+    for (std::shared_ptr<Node> node = element; node;) {
+        auto el = std::dynamic_pointer_cast<Element>(node);
+        if (!el) break;
+        const std::string tag = to_lower_ascii(el->tag_name());
+        if (tag == "defs" || tag == "symbol" || tag == "clippath" ||
+            tag == "mask" || tag == "pattern" || tag == "marker")
+            return false;
+        SvgStyle own = resolve_element_style(el, SvgStyle{}, 300.0f);
+        if (own.display_none) return false;
+        node = el->parent();
+    }
+
     const SvgCtm ctm = svg_element_ctm(element);
     if (!ctm.valid || !ctm.viewport_root) return false;
 

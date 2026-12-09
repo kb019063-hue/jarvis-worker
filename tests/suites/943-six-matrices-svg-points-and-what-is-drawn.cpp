@@ -39,7 +39,7 @@ TEST(a_matrix_has_six_more_methods_svg_points_and_svg_boxes) {
     // truncated rather than parsed. The page is the row's probe with an
     // explicit position (margin 0, the outer svg in an absolute div at
     // 10,20) so every box below is layout arithmetic a reader can do.
-    S("document.body.innerHTML = '<div style=\"position:absolute;left:10px;top:20px\"><svg id=\"po\" width=\"200\" height=\"100\"><svg id=\"pi\" x=\"30\" y=\"40\" width=\"17\" height=\"17\"><rect id=\"pr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\"/><rect id=\"prr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\" transform=\"rotate(45)\"/><g id=\"pg\" transform=\"translate(5,6)\"><rect width=\"4\" height=\"4\"/></g></svg><svg id=\"pe\" x=\"120\" y=\"10\" width=\"17\" height=\"17\"></svg></svg></div>';");
+    S("document.body.innerHTML = '<div style=\"position:absolute;left:10px;top:20px\"><svg id=\"po\" width=\"200\" height=\"100\"><svg id=\"pi\" x=\"30\" y=\"40\" width=\"17\" height=\"17\"><rect id=\"pr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\"/><rect id=\"prr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\" transform=\"rotate(45)\"/><g id=\"pg\" transform=\"translate(5,6)\"><rect width=\"4\" height=\"4\"/></g></svg><svg id=\"pe\" x=\"120\" y=\"10\" width=\"17\" height=\"17\"></svg></svg></div><svg id=\"nw\" style=\"position:absolute;left:10px;top:20px\" width=\"400\" height=\"300\"><rect id=\"r7\" x=\"120\" y=\"10\" width=\"10\" height=\"10\" style=\"display:none\"/><rect id=\"r7b\" x=\"120\" y=\"30\" width=\"10\" height=\"10\" display=\"none\"/><g id=\"g7\" style=\"display:none\"><rect id=\"r7c\" x=\"120\" y=\"50\" width=\"10\" height=\"10\"/></g><defs><rect id=\"r10\" x=\"1\" y=\"1\" width=\"5\" height=\"5\"/></defs><clipPath id=\"cp\"><rect id=\"r11\" x=\"2\" y=\"2\" width=\"5\" height=\"5\"/></clipPath><mask id=\"mk\"><rect id=\"r12\" x=\"3\" y=\"3\" width=\"5\" height=\"5\"/></mask><pattern id=\"pt\" width=\"10\" height=\"10\"><rect id=\"r13\" x=\"4\" y=\"4\" width=\"5\" height=\"5\"/></pattern><marker id=\"mr\" markerWidth=\"10\" markerHeight=\"10\"><rect id=\"r14\" x=\"5\" y=\"5\" width=\"5\" height=\"5\"/></marker><symbol id=\"sy\" width=\"10\" height=\"10\"><rect id=\"r15\" x=\"6\" y=\"6\" width=\"5\" height=\"5\"/></symbol><rect id=\"rok\" x=\"10\" y=\"10\" width=\"10\" height=\"10\"/><use id=\"u1\" href=\"#sy\" x=\"50\" y=\"50\"/><rect id=\"rvis\" x=\"200\" y=\"10\" width=\"10\" height=\"10\" style=\"visibility:hidden\"/></svg>';");
     assert(S("document.getElementById('pi')") != "null");
 
     // The six members of a matrix, as "a,b,c,d,e,f": the first four to
@@ -179,4 +179,28 @@ TEST(a_matrix_has_six_more_methods_svg_points_and_svg_boxes) {
     // An empty nested `<svg>` answers its viewport's origin with no
     // size: (10+120, 20+10), not an empty box at the page's corner.
     assert(box("pe") == "130,30,0,0");
+
+    // --- What is not rendered has no box (the landing session's trial). ---
+    // The trial of this pull request sent it back for two elements that
+    // gained a box where Chromium 158 and main answer `0 0 0 0`: a rect
+    // with `display: none`, and a rect in `<defs>`. The rule the browser
+    // answers is wider than the two — `display` in the attribute as in
+    // the style, an ancestor's `display` counting for its children, the
+    // containers nothing draws from (`defs`, `symbol`, `clipPath`,
+    // `mask`, `pattern`, `marker`) — and `visibility: hidden` keeps its
+    // box, all measured against the pinned reference on this page. The
+    // second svg sits at the same (10, 20) the trial's page put its
+    // svg at, so the numbers are the trial's.
+    assert(box("r7") == "0,0,0,0");
+    assert(box("r7b") == "0,0,0,0");
+    assert(box("r7c") == "0,0,0,0");
+    assert(box("r10") == "0,0,0,0");
+    assert(box("r11") == "0,0,0,0");
+    assert(box("r12") == "0,0,0,0");
+    assert(box("r13") == "0,0,0,0");
+    assert(box("r14") == "0,0,0,0");
+    assert(box("r15") == "0,0,0,0");
+    assert(box("rok") == "20,30,10,10");
+    assert(box("u1") == "66,76,5,5");
+    assert(box("rvis") == "210,30,10,10");
 }

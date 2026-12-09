@@ -1435,7 +1435,37 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                     while (cur && cur.get() != box && hops < 256) {
                         if (cur->box_type == BoxType::InlineNode) {
                             if (cur->node && cur->node->is_element()) {
-                                cur->node->as_element()->union_layout_box(frag.rect);
+                                // The fragment is the inline box's *content*,
+                                // and its padding and border stand outside
+                                // it: CSSOM View §6 makes
+                                // `getBoundingClientRect` the union of border
+                                // boxes, so the edges are part of it.
+                                // `collect_items` pushes a spacer either side
+                                // holding the padding and border, but only
+                                // when the box paints a background or a
+                                // border -- otherwise it is a bare gap kept
+                                // out of the geometry. Mirror that condition
+                                // here: grow the fragment by the edges the
+                                // spacer did not already cover, on each line
+                                // the box has a fragment on, rather than
+                                // counting a painted spacer twice.
+                                const ComputedStyle& is = *cur->style;
+                                const bool spacer_painted =
+                                    (is.is_visible() && !is.background_color.is_transparent()) ||
+                                    (is.is_visible() && (is.border_width.left > 0.0f ||
+                                                         is.border_width.top > 0.0f ||
+                                                         is.border_width.right > 0.0f ||
+                                                         is.border_width.bottom > 0.0f));
+                                Rect border_rect = frag.rect;
+                                if (!spacer_painted) {
+                                    border_rect.x -= is.border_width.left + is.padding.left;
+                                    border_rect.y -= is.border_width.top + is.padding.top;
+                                    border_rect.width += is.border_width.left + is.border_width.right +
+                                                         is.padding.left + is.padding.right;
+                                    border_rect.height += is.border_width.top + is.border_width.bottom +
+                                                          is.padding.top + is.padding.bottom;
+                                }
+                                cur->node->as_element()->union_layout_box(border_rect);
                             }
                         }
                         cur = cur->parent.lock();

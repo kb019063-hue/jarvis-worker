@@ -33,6 +33,9 @@ Worker message delivery keeps the hand-built event objects it has built since be
 
 ## Verification
 
-- `make -j2 all && make -j2 test` — all unit suites, the new one included.
-- `make conformance`, `make js-conformance`, `make dom-conformance`, `make url-conformance` — unchanged.
+- `make -j2 all && make -j2 test` — all 932 unit suites pass, the new one included; `make suite SUITE=tests/suites/997-a-worker-realm-exposes-the-event-family.cpp` passes it alone.
+- `make conformance` 1973/1973, `make js-conformance` 1154/1158, `make dom-conformance` 678/678, `make url-conformance` 1188/1188, `make wpt` 9570/9824 with 0 unlisted, `make diff-trees` 1500/1500 — every score unchanged.
 - Node v22.22.3 cross-check where it has the names: `Event`, `EventTarget`, `MessageEvent` and `CustomEvent` are functions on both the main thread and `worker_threads`' globals. `ErrorEvent`, `CloseEvent` and `PromiseRejectionEvent` are browser classes with no Node counterpart; those are held to the page realm's own answers, which the worker must match segment for segment.
+- The trial (`tools/watch/try.sh tests/computed/997-worker-event-family`, against Chromium 158): 8 lines, `differ from the browser: main 0, with it 0; mended 0, LOST 0` — the page realm, which `main` had right, is untouched.
+- The worker realm itself, measured in the same browser through one page evaluation that awaits the worker's reply, answers byte for byte what `main`'s binary cannot: Chromium 158 and this engine both answer `typeofs=function,function,function,function,function,function,function | self=function,true | event=ping,false,false | cancelable=true | custom=d | message=p,o | dispatch=ran | instanceof=true` inside the worker, where `main`'s worker dies on the first `Event` mention (ReferenceError).
+

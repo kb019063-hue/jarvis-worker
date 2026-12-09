@@ -1,6 +1,7 @@
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/CssText.hpp"
 #include "litebird/dom/Selector.hpp"
+#include <algorithm>
 #include <cctype>
 #include <sstream>
 #include <unordered_map>
@@ -1703,7 +1704,12 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                            compact_arg.find(" of ") != std::string::npos) {
                     s.has_dynamic_specificity = true;
                 }
+                // CSS Shadow 1 §3.1: `:host(arg)` is a pseudo-class plus the
+                // specificity of its argument; the static count takes it here.
+                const long argument_specificity =
+                    (pseudo_name == "host" && compiled_arg) ? std::max(0L, compiled_arg->most_specific()) : 0L;
                 s.pseudo_classes.push_back({std::move(pseudo_name), std::move(compact_arg), std::move(compiled_arg), backdrop});
+                s.pseudo_classes.back().argument_specificity = argument_specificity;
             }
         } else {
             break;

@@ -103,7 +103,7 @@ passes with 0 regressions across all 47,967 tests in `built-ins language annexB`
   `tests/test_suite.cpp` `TypeError` assertions (`4` `DataView` OOB
   `byteLength`/`byteOffset` + `10` `TypedArrayConstructors`
   negative/unaligned offset/length).
-- **Engine suites & conformance:** `make test` (`935/935` suites including
+- **Engine suites & conformance:** `make test` (`936/936` suites including
   suite `981` + `114/114` cross-origin checks), `make asan-suite` on suite
   `981`, `make js-conformance` (`1,154/1,158`, `90/90` everyday), `make asan-js`
   (`1,153/1,158`), `make dom-conformance` (`678/678`), `make url-conformance`

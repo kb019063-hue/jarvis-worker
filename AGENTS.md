@@ -951,7 +951,9 @@ was when the last watch ended.
 | | | | |
 | ~~**Covered Devanagari nukta composites do not decompose for shaping**~~ **Done in Phase 955** ([phase](docs/phases/955-font-aware-devanagari-nukta-normalization.md), [finding](docs/findings/955-covered-indic-composites-skipped-normalization.md)) ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
 | | | | |
-| **Non-Indic default ignorables paint notdef when the font has no space glyph** ([task](docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)) | | | |
+| ~~**Non-Indic default ignorables paint notdef when the font has no space glyph**~~ **Done in Phase 977** ([phase](docs/phases/977-default-ignorables-without-space.md), [finding](docs/findings/977-invisible-controls-painted-missing-glyphs.md)) ([task](docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)) | | | |
+| | | | |
+| **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |

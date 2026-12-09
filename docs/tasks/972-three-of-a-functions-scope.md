@@ -20,4 +20,13 @@ parameter with a default: the closure in the default and the body share the
 parameter `a` when the body declares no `var a` of its own, and here the
 closure keeps the argument's first value.
 
-**Still open:** the three.
+Phase 988 took all three: an enclosing block's function no longer blocks a
+nested install (only a lexical does, and the inner block's install runs
+later), `arguments` is blocked only by a *parameter* of that name, and the
+body's variable environment chains to the parameters instead of copying
+them — so the row's programs answer `2`, `"function"` and `[2,2]`, as
+Chromium and Node do
+([phase](../phases/988-what-a-block-installs-and-what-a-default-closure-sees.md),
+[finding](../findings/988-the-inner-block-installed-nothing-the-arguments-object-kept-its-name-and-a-default-closure-copied.md)).
+
+**Still open:** nothing.

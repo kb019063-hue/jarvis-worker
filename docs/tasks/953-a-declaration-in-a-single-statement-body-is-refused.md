@@ -51,23 +51,28 @@ the block through the shared checker (+30 test262 passes, 0 lost: the 15
 `block-scope/syntax/redeclaration` and 15
 `switch/syntax/redeclaration` cases).
 
-**Still open:** the rest of the negative-parse family, each its own mechanism:
-three for-head rules (`for (let x;;) { var x; }` head/body clash, `for (async
-of …)` lookahead); remaining expression crumbs (arrow ASI,
-`?.` before a template, and tagged-template invalid `\x`/`\u` escapes);
-`let` used as an identifier in a block (`{ let = 1; }` throws here, runs in
-Node — the same dispatch one level up); and the runtime `let undefined`
-global collision (GlobalDeclarationInstantiation's restricted-global rule,
-1 test).
+**Done in Phase 978** ([phase](docs/phases/978-for-heads-templates-sloppy-let-and-restricted-globals.md),
+[finding](docs/findings/978-remaining-early-errors-and-restricted-globals.md)):
+closes the remaining negative-parse items and paired positive cases (+20
+test262 passes, 0 lost on the full `language` + `annexB` run — 0 remaining
+*expected SyntaxError* across all 24,101 tests): C-style `for (let/const ...)`
+head/body `var` clash checks, `for (async of ...)` / `for (let ...)` lookahead
+and `for await` `of`-only checks; arrow `()\n=>` ASI rejection and single-param
+`yield`/`let`/`await` arrows; `?.` before a tagged template; pure-lookahead
+tagged-template invalid `\x`/`\u`/`\0<digit>`/`\1`–`\9` escapes (`cooked` entry
+`undefined` in both tree-walker and bytecode VM) plus `\r\n`/`\r` raw line
+continuation normalization; sloppy `let` identifier/label dispatch and
+`await:`/`yield:` labels across blocks, `for`, `switch`, and `with`; and
+`GlobalDeclarationInstantiation` (§16.1.7) restricted-global rejection plus
+preserving shadowed configurable globals on `globalThis` (`let Array;`).
 
 ## Files
 
-`src/js/JsParser.cpp` (the body guard, the label-body check, the `with` `let`
-rule, strict literal and untagged template checks),
-`include/litebird/js/JsParser.hpp`, `src/js/JsLexer.cpp` (strict octal /
-non-octal tracking, template octal escape flags, numeric separator
-validation), `include/litebird/js/JsLexer.hpp`, `tests/suites/953-*.cpp`,
-`tests/suites/965-*.cpp`
+`src/js/JsParser.cpp`, `include/litebird/js/JsParser.hpp`,
+`src/js/JsLexer.cpp`, `include/litebird/js/JsLexer.hpp`,
+`src/js/JsEval.cpp`, `src/js/BytecodeCompiler.cpp`,
+`tests/suites/953-*.cpp`, `tests/suites/965-*.cpp`,
+`tests/suites/968-*.cpp`, `tests/suites/978-*.cpp`
 
 ## Described in
 

@@ -297,7 +297,13 @@ void JsLexer::scan_escape(std::string& cooked, bool in_template,
         case '\n':
             return;                            // line continuation
         case 'x': {
-            if (!is_hex_digit(peek()) || !is_hex_digit(peek(1))) fail("Invalid hexadecimal escape sequence");
+            if (!is_hex_digit(peek()) || !is_hex_digit(peek(1))) {
+                if (in_template) {
+                    if (out_invalid_template_escape) *out_invalid_template_escape = true;
+                    return;
+                }
+                fail("Invalid hexadecimal escape sequence");
+            }
             unsigned long v = static_cast<unsigned long>(hex_value(advance())) * 16;
             v += static_cast<unsigned long>(hex_value(advance()));
             append_code_point(cooked, v);
@@ -306,20 +312,38 @@ void JsLexer::scan_escape(std::string& cooked, bool in_template,
         case 'u': {
             unsigned long cp = 0;
             if (peek() == '{') {
-                advance();
+                size_t look = 1;
                 bool has_digit = false;
-                while (is_hex_digit(peek())) {
+                bool overflow = false;
+                while (is_hex_digit(peek(look))) {
                     has_digit = true;
-                    cp = cp * 16 + static_cast<unsigned long>(hex_value(advance()));
-                    if (cp > 0x10FFFF) fail("Undefined Unicode code-point");
+                    if (!overflow) {
+                        cp = cp * 16 + static_cast<unsigned long>(hex_value(peek(look)));
+                        if (cp > 0x10FFFF) overflow = true;
+                    }
+                    ++look;
                 }
-                if (!has_digit || peek() != '}') fail("Invalid Unicode escape sequence");
-                advance();
+                if (!has_digit || overflow || peek(look) != '}') {
+                    if (in_template) {
+                        if (out_invalid_template_escape) *out_invalid_template_escape = true;
+                        return;
+                    }
+                    if (overflow) fail("Undefined Unicode code-point");
+                    fail("Invalid Unicode escape sequence");
+                }
+                m_cursor += look + 1;
             } else {
                 for (int i = 0; i < 4; ++i) {
-                    if (!is_hex_digit(peek())) fail("Invalid Unicode escape sequence");
-                    cp = cp * 16 + static_cast<unsigned long>(hex_value(advance()));
+                    if (!is_hex_digit(peek(static_cast<size_t>(i)))) {
+                        if (in_template) {
+                            if (out_invalid_template_escape) *out_invalid_template_escape = true;
+                            return;
+                        }
+                        fail("Invalid Unicode escape sequence");
+                    }
+                    cp = cp * 16 + static_cast<unsigned long>(hex_value(peek(static_cast<size_t>(i))));
                 }
+                m_cursor += 4;
                 // A high surrogate escape followed by a low surrogate escape is
                 // one code point; join them so the string is valid UTF-8.
                 if (cp >= 0xD800 && cp <= 0xDBFF && peek() == '\\' && peek(1) == 'u' &&
@@ -728,7 +752,15 @@ JsToken JsLexer::scan_template(bool is_start) {
             size_t esc_start = m_cursor;
             advance();
             scan_escape(cooked, true, nullptr, &invalid_escape);
-            raw.append(m_source.substr(esc_start, m_cursor - esc_start));
+            // ECMA-262 §12.9.6.2 (TRV): normalize CRLF and CR line continuations to LF.
+            for (size_t k = esc_start; k < m_cursor; ++k) {
+                if (m_source[k] == '\r') {
+                    raw += '\n';
+                    if (k + 1 < m_cursor && m_source[k + 1] == '\n') ++k;
+                } else {
+                    raw += m_source[k];
+                }
+            }
         } else if (ch == '\r') {
             // Line terminators in templates are normalised to LF.
             advance();

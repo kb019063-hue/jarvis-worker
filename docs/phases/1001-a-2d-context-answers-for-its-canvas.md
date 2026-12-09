@@ -128,6 +128,43 @@ pass. The task is closed in its own file and its existing table row, with the
 roadmap recording this bounded part of Canvas 2D completion. No general
 canvas-completion or renderer claim is made.
 
+## Main refresh for landing
+
+After the first handoff, the watch ended before taking the PR. The merge
+helper then required an executable-main refresh (the first such refusal
+outside the watch). `af85a16e` merges main `788cc46b` cleanly; the PR was marked
+WIP/draft before that refresh. No canvas implementation changed.
+
+The new main control, `build/1001-main-788cc46b`, comes from a `git archive` of
+that exact main commit under `build/1001-control`. Candidate and control
+sources differ only in the three JS binding source files listed above.
+Unchanged compiled objects were copied from the refreshed candidate build;
+all three differing sources were rebuilt from main's source, and the control
+was relinked. `build/1001-control-build.log` records exactly those three
+compilations. No branch was switched or created for the control.
+
+Fresh isolated nine-run costs (`build/1001-refresh-cost.log`, same command
+with `--main build/1001-main-788cc46b`):
+
+| Workload | Main | Main-copy | Candidate | Candidate vs main |
+| --- | ---: | ---: | ---: | ---: |
+| Cached/draw median | 0.052309 s | 0.052445 s | 0.053449 s | +2.18% |
+| Allocation/GC median | 0.166850 s | 0.164545 s | 0.080889 s | −51.52% |
+
+Copy variation is +0.26%/−1.38%; the cached/draw shift remains within ordinary
+small-run noise, not a meaningful speed claim. Allocation/GC RSS medians are
+54244/54224/33976 KiB; cached/draw medians are 33976 KiB for all three.
+Fresh acceptance on `af85a16e` passes **935 engine suites and 114 cross-origin
+checks**, all twelve broad targets listed above with the same conformance
+scores/known-failure counts, and the canonical pushed own-suite ASan/UBSan
+command. Strict comparison against `788cc46b` is again **119 pages, zero
+pixel differences, zero errors, tolerance 0**. The independent Chromium trial
+again gives **17/134→134/134** script answers, **0/108→108/108** actual PNG
+samples, **zero LOST**, and full-image equality. Logs use the
+`build/1001-refresh-` prefix (`test`, `broad`, per-target, `asan`, `strict`,
+`strict-body`, `independent`, `cost`). Only exclusive fuzz remains in progress
+before marking the refreshed PR ready.
+
 ## Still open
 
 This is the associated-canvas attribute, not a migration of all existing 2D

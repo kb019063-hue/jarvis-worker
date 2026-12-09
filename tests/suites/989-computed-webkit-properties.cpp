@@ -53,4 +53,17 @@ TEST(computed_webkit_properties_resolve_initial_and_inheritance) {
     js.eval("set('-webkit-box-orient', 'block-axis')");
     assert(js.eval("c.style.getPropertyValue('-webkit-box-orient')").to_string() == "block-axis");
     assert(js.eval("computed('-webkit-box-orient')").to_string() == "vertical");
+    // An ancestor's revert inherits from its own parent for these properties.
+    TestPage revert_page;
+    revert_page.load("<!doctype html><html><body><div id='grand'><div id='parent'>"
+                     "<span id='child'></span></div></div></body></html>");
+    JsInterpreter& r = revert_page.js;
+    r.eval("var g=document.getElementById('grand'), p=document.getElementById('parent'), "
+           "c=document.getElementById('child'); "
+           "g.style.setProperty('-webkit-text-fill-color', 'red'); "
+           "g.style.setProperty('-webkit-tap-highlight-color', 'red'); "
+           "p.style.setProperty('-webkit-text-fill-color', 'revert'); "
+           "p.style.setProperty('-webkit-tap-highlight-color', 'revert-layer')");
+    assert(r.eval("getComputedStyle(c).getPropertyValue('-webkit-text-fill-color')").to_string() == "rgb(255, 0, 0)");
+    assert(r.eval("getComputedStyle(c).getPropertyValue('-webkit-tap-highlight-color')").to_string() == "rgb(255, 0, 0)");
 }

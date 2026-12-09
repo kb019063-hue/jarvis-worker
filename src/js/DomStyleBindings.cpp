@@ -6721,6 +6721,11 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             if (found == Found::Yes) {
                 const int there = kind_of(value);
                 if (there == 1) continue;
+                // These inherited legacy properties have no user-agent
+                // declaration: an ancestor's revert therefore inherits from
+                // its own parent rather than resetting the descendant.
+                if (there == 3 && (name == "-webkit-text-fill-color" ||
+                                   name == "-webkit-tap-highlight-color")) continue;
                 if (there == 0) {
                     kind = 0;
                     from = at;

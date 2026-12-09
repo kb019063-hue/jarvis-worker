@@ -1575,6 +1575,27 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         out = is_global_keyword(lower) ? lower : value;
         return true;
     }
+    if (property == "cursor" && lower.find("url(") != std::string::npos) {
+        // `cursor` is a list of images, each with its optional hot spot, and a
+        // keyword last (CSS UI 4 §5.7). The images keep their case: a file name
+        // is not a keyword.
+        if (!css_keyword_value_is_valid(property, lower)) return false;
+        const std::vector<std::string> items = split_top_level_commas(value);
+        if (items.empty()) return false;
+        std::string built;
+        for (std::size_t k = 0; k < items.size(); ++k) {
+            const std::string item = trim(items[k]);
+            if (k + 1 < items.size()) {
+                if (!built.empty()) built += ", ";
+                built += canonicalize_css_value(property, item);
+            } else {
+                if (!built.empty()) built += ", ";
+                built += ascii_lower(item);
+            }
+        }
+        out = built;
+        return true;
+    }
     if (rule.kind == ValueKind::Keyword) {
         if (!css_keyword_value_is_valid(property, lower)) return false;
         out = lower;
@@ -6399,6 +6420,79 @@ bool container_rule_matches(Realm& realm, const SheetRule& rule, const Element& 
 std::string computed_value(Realm& realm, const Element& element, const Block& block, const std::string& name,
                            int depth);
 
+// The properties whose computed value can hold a `url()`: a url is read back
+// as the absolute address it resolves to against the document's base, in
+// double quotes (CSSOM; jsdom 31.0.0 and Chromium 158.0 agree, Phase 963).
+bool takes_url_value(const std::string& name) {
+    static const char* const kNames[] = {"background", "background-image", "border-image", "border-image-source",
+                                         "cursor", "list-style", "list-style-image"};
+    for (const char* known : kNames) {
+        if (name == known) return true;
+    }
+    return false;
+}
+
+// Every `url(...)` in a computed value, rewritten to `url("<absolute>")`. A url
+// that does not resolve against the base keeps its text; the rest of the value
+// is copied as it is.
+std::string absolute_url_tokens(Realm& realm, const Element& subject, const std::string& value) {
+    auto is_ident = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+    };
+    std::string out;
+    std::size_t i = 0;
+    while (i < value.size()) {
+        const bool at_url = i + 4 <= value.size() && (i == 0 || !is_ident(value[i - 1])) &&
+                            ascii_lower(value.substr(i, 4)) == "url(";
+        if (!at_url) {
+            out += value[i++];
+            continue;
+        }
+        // The closing parenthesis, past any quoted string.
+        std::size_t j = i + 4;
+        char quote = 0;
+        while (j < value.size()) {
+            const char c = value[j];
+            if (quote) {
+                if (c == '\\' && j + 1 < value.size()) {
+                    ++j;
+                } else if (c == quote) {
+                    quote = 0;
+                }
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == ')') {
+                break;
+            }
+            ++j;
+        }
+        if (j >= value.size()) {
+            out += value.substr(i);
+            break;
+        }
+        std::string inner = trim(value.substr(i + 4, j - (i + 4)));
+        if (inner.size() >= 2 && (inner.front() == '"' || inner.front() == '\'') && inner.back() == inner.front()) {
+            inner = inner.substr(1, inner.size() - 2);
+        }
+        // A fragment on its own, and an empty address, name the document or
+        // nothing, and a browser keeps them as written: `url("#frag")`, `url("")`.
+        // Resolving them would give the whole page address, which is wrong.
+        if (inner.empty() || inner.front() == '#') {
+            out += "url(\"" + inner + "\")";
+            i = j + 1;
+            continue;
+        }
+        Url url;
+        if (parse_url(realm, subject, inner, url)) {
+            out += "url(\"" + url.href() + "\")";
+        } else {
+            out += value.substr(i, j + 1 - i);
+        }
+        i = j + 1;
+    }
+    return out;
+}
+
 // `value` is what the cascade (or inheritance, or the table of initial
 // values) gave `subject` for `name`; it was declared on `from`, whose block
 // is `block`. This makes the computed value of it: an absolute colour, an
@@ -6906,7 +7000,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // and ::after pseudo-elements". A generated box that no rule names has no
     // content of its own, and says so.
     if (name == "content" && block.generated && ascii_lower(trim(value)) == "normal") return "none";
-    const std::string computed = resolved(realm, element, *from, *from_block, name, value, depth);
+    std::string computed = resolved(realm, element, *from, *from_block, name, value, depth);
+    if (takes_url_value(name)) computed = absolute_url_tokens(realm, element, computed);
     if (name == "display") {
         std::string out = display_serialisation(computed);
         // CSS 2.1 §9.7 and §9.5.1, CSS Display 3 §2.7: the *computed value*

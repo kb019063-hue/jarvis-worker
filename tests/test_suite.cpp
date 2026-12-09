@@ -11389,8 +11389,9 @@ TEST(computed_style_answers_for_every_property) {
     // shorthand the table does not take apart still answers "" for its parts.
     assert(cs("b", "transition") == "opacity 1s" && cs("b", "transition-duration") == "1s");
     assert(cs("a", "transition") == "all" && cs("a", "transition-duration") == "0s");
-    assert(cs("b", "background") == "rgb(255, 0, 0) url(\"x.png\") repeat scroll 0% 0% / auto padding-box border-box" && cs("b", "background-color") == "rgb(255, 0, 0)");
-    assert(cs("b", "background-image") == "url(\"x.png\")" && cs("a", "background-image") == "none");
+    // A url() reads back as the absolute address it resolves to (Phase 963).
+    assert(cs("b", "background") == "rgb(255, 0, 0) url(\"https://example.test/x.png\") repeat scroll 0% 0% / auto padding-box border-box" && cs("b", "background-color") == "rgb(255, 0, 0)");
+    assert(cs("b", "background-image") == "url(\"https://example.test/x.png\")" && cs("a", "background-image") == "none");
 
     // calc(): lengths are added up; a percentage needs layout and stays; a
     // unit nothing here knows (the viewport's) leaves the value as declared.

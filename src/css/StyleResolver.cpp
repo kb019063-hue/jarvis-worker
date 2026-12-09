@@ -3243,10 +3243,47 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         return true;
     }
 
-    // border-radius collapses to the single radius the renderer supports.
+    // `border-radius` keeps two radii per corner (CSS Backgrounds 3 §5.3): the
+    // corners' horizontal radii before the slash and their vertical ones after
+    // it, each list given to the four corners as `margin` gives its sides. The
+    // longhands carry the corner's pair — `50%`, or `50% 25%` when the corner
+    // is elliptical — and the shorthand itself keeps the first horizontal
+    // radius, which is the one radius the renderer can paint (Phase 996).
     if (prop == "border-radius") {
         auto tokens = split_tokens(trim(val));
-        if (!tokens.empty()) out.emplace_back("border-radius", tokens[0]);
+        if (tokens.empty()) return false;
+        const std::size_t slash = val.find('/');
+        if (slash != std::string::npos && val.find('/', slash + 1) != std::string::npos) return false;
+        const auto list = [&](std::string_view text, std::vector<std::string>& corners) {
+            auto values = split_tokens(trim(text));
+            if (values.empty() || values.size() > 4) return false;
+            const std::string& first = values[0];
+            const std::string& second = values.size() > 1 ? values[1] : first;
+            const std::string& third = values.size() > 2 ? values[2] : first;
+            const std::string& fourth = values.size() > 3 ? values[3] : second;
+            corners = {first, second, third, fourth};
+            return true;
+        };
+        std::vector<std::string> horizontal, vertical;
+        const bool horizontal_ok = slash == std::string::npos
+                                       ? list(trim(val), horizontal)
+                                       : list(css_trim_view(std::string_view(val).substr(0, slash)), horizontal);
+        if (!horizontal_ok) return false;
+        if (slash == std::string::npos) {
+            vertical = horizontal;
+        } else if (!list(css_trim_view(std::string_view(val).substr(slash + 1)), vertical)) {
+            return false;
+        }
+        static const char* const kRadiusLonghands[4] = {
+            "border-top-left-radius", "border-top-right-radius",
+            "border-bottom-right-radius", "border-bottom-left-radius"};
+        for (int corner = 0; corner < 4; ++corner) {
+            out.emplace_back(kRadiusLonghands[corner],
+                             horizontal[corner] == vertical[corner]
+                                 ? horizontal[corner]
+                                 : horizontal[corner] + " " + vertical[corner]);
+        }
+        out.emplace_back("border-radius", tokens[0]);
         return true;
     }
 

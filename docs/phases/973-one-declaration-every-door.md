@@ -37,7 +37,8 @@ A value is interesting where it is not one token but a **structure**:
 ## The result
 
 [Finding 973](../findings/973-what-a-value-gives-back.md) records it: **4,626
-answers graded, 0 excluded, 1,081 disagreements**, in three causes — the first two
+answers graded, 0 excluded, 1,081 disagreements**, in three causes — one of which
+Phase 983 closed, taking the ledger to 602 — the first two
 of which are the rows this lane opens.
 
 | cause | answers | refs | engine |
@@ -82,4 +83,5 @@ causes above.
 `make diff-values`, `make diff-values-write`, `make diff-values-mutation`,
 `make values-selftest`. CI's job — *CSS and DOM object models, against two
 implementations* — runs all thirteen lanes: 2,600 pages, about four minutes. The
-ledger `tests/computed/values-ledger.txt` holds 1,081 lines and may only fall.
+ledger `tests/computed/values-ledger.txt` held 1,081 lines when this phase wrote it; Phase
+983 closed the `columns` cause and it holds 602 — a debt may only fall.

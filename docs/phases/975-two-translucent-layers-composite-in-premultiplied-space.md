@@ -139,13 +139,17 @@ Phase 954's read-back leaves them.
   alpha at once, two half-covered diagonal pixels, and the half-covered clip
   edge. Every one was measured from Chromium on a fresh canvas first and then
   asserted; all 21 assertions pass.
-- `make -j2 test`: **926 engine test suites passed**, plus **114/114**
+- `make -j2 test`: **932 engine test suites passed**, plus **114/114**
   cross-origin Window/Location and MessageChannel checks — including Phase 954's
   store suite and `571-drop-shadow-reads-the-css-color-grammar`, both of which
   pin the premultiplied store from their own side.
 - `make url-conformance` **1188/1188**, `make dom-conformance` **678/678**.
-- `make reftests`: **40 pairs fail, the same 40 that fail on `main` alone**
-  (built from `origin/main`, compared by name). No reftest changes side.
+- `make reftests`: **140 pairs fail, and exactly those 140 fail on `main` alone**
+  (built from `origin/main`, compared by name; the run is deterministic, five
+  repeats each side). No reftest changes side. An earlier run on a tree whose
+  reftest corpus predated a main refresh showed 143 against main's 140 — the
+  three extra were stale `background-size` support images, and they went away
+  with the merge, not with a change to the composite.
 
 ## What is still open
 

@@ -84,12 +84,12 @@ height, `box-sizing`, auto margins, a negative margin, wrapping, `clear`,
 position, a float, an empty `content`, `attr()`, `display: none`, `contents`
 and no `content` at all; `inline-block` with and without a size; `flex`,
 `grid`, `table`, `list-item` and the table-internal displays; and the
-parents that are inline, inline-block, flex, grid, table and `list-item`.
+parents that are inline, inline-block, flex, grid and `list-item`.
 
 Before the change the first probe page's 30 rows all differed from Chromium;
 after it 20 do, and none for a reason of the generated box: the measure of
-the text (`6.02051px` against `6.03125px`), and five differences of the
-engine's layout that plain elements show as well (§4).
+the text (`6.02051px` against `6.03125px`), and differences of the engine's
+layout that plain elements show as well (§4).
 
 The suites of the phases behind the generated box pass unchanged — 930 (402
 answers), 364, 385 and 799 — and `make test` is 930 suites with the
@@ -104,8 +104,17 @@ could see a layout change are where `main` has them:
   `make diff-declarations` 5937 with 7, `make diff-style-api` 4340 with 7,
   `make diff-rules` 7706 with 0 — each ledger exact;
 - `make diff-selectors`: 5542 questions, 0 disagree;
-- `make render-conformance`: 77 of 78 reftests and the one recorded failure,
-  41 of 41 canvas pages, 45016 of 45016 canvas checks.
+- `make render-conformance`: 77 of 78 render reftests and the one recorded
+  failure, a second set of 41 of 41, 45016 of 45016 canvas checks;
+- `make -j1 asan-suite SUITE=tests/suites/990-a-block-level-generated-box-is-in-the-elements-flow.cpp`:
+  the suite passes in the sanitizer build.
+
+The gates that cannot see a layout change are where `main` has them as
+well: `make conformance` 1973/1973, `make js-conformance` 1154/1158,
+`make dom-conformance` 678/678, `make url-conformance` 1188/1188,
+`make xml-conformance` 1718/1718, and `make diff-trees` 1500 of 1500 trees
+on each of its four sets. `make diff-xml` wants an `lxml` this sandbox has
+not, and `make fuzz` was not run.
 
 A rendered page shows the box painted as a box: the background and border of
 a block `::before`, its text in its own line, and an `inline-block` `::after`

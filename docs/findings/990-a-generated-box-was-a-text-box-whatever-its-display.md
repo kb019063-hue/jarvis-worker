@@ -39,6 +39,7 @@ suites 930 (402 answers), 364, 385 and 799 pass unchanged, `make test` is
 `make reference-diff` has 0 of 293 boxes disagreeing, `make reftests` 362 of
 502 pairs agreeing with the ledger's 140 exact, `make wpt` 9570/9824 with 0
 unlisted, the four computed-style ledgers exact (13, 7, 7 and 0
-disagreements) and `make diff-selectors` 0 of 5542. What the probes found
+disagreements) and `make diff-selectors` 0 of 5542; the suite passes in the
+sanitizer build as well. What the probes found
 beside the task is seven rows under the task's, each wrong on plain elements
 as much as through a generated box.

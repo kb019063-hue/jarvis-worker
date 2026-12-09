@@ -682,8 +682,6 @@ was when the last watch ended.
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
-| ~~**An absolutely positioned box with no offsets is at the origin, not its static position**~~ **Done in Phase 774** ([phase](docs/phases/774-an-absolutely-positioned-box-with-no-offsets-takes-its-static-position.md), [finding](docs/findings/774-an-absolutely-positioned-box-was-placed-at-the-corner-of-its-containing-block.md)) ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
-| | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
 | **An explicitly sized caption widens the table wrapper but not the grid** ([task](docs/tasks/929-an-explicit-caption-widens-the-table-wrapper-but-not-the-grid.md)) | | | |
@@ -714,8 +712,6 @@ was when the last watch ended.
 | | | | |
 | **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
-| | | | |
-| ~~**A `columns` shorthand is stored as text, and its longhands stay empty**~~ **Done in Phase 983** ([phase](docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md), [finding](docs/findings/983-what-a-columns-shorthand-costs.md)) ([task](docs/tasks/973-a-columns-shorthand-is-stored-as-text.md)) | | | |
 | | | | |
 | **An elliptical `border-radius` is dropped, and a rule loses the declaration** ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
 | | | | |
@@ -826,8 +822,6 @@ was when the last watch ended.
 | **An Error made without a message has no own `message` property** ([task](docs/tasks/730-an-error-made-without-a-message-has-no-own.md)) | | | |
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
-| | | | |
-| ~~**A declaration in a single-statement body is refused**~~ **Done in Phase 978** ([phase](docs/phases/978-for-heads-templates-sloppy-let-and-restricted-globals.md), [finding](docs/findings/978-remaining-early-errors-and-restricted-globals.md)) ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
 | | | | |
 | **An async or generator function redeclared in a sloppy block is refused** ([task](docs/tasks/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md)) | | | |
 | | | | |
@@ -944,8 +938,6 @@ was when the last watch ended.
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
-| | | | |
-| ~~**A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has**~~ **Done in Phase 966** ([phase](docs/phases/966-a-sheet-media-list-updates-on-an-attribute-write.md), [finding](docs/findings/966-comparing-the-attribute-text-missed-writes.md)) ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |

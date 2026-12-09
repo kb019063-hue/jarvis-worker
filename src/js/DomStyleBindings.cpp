@@ -4326,6 +4326,7 @@ bool is_inherited(const std::string& property) {
         "border-spacing", "caption-side", "tab-size", "writing-mode", "text-rendering", "caret-color",
         "accent-color", "fill", "stroke", "text-shadow", "hyphens", "empty-cells", "orphans", "widows",
         "text-align-last", "font-kerning", "font-stretch", "color-scheme",
+        "-webkit-text-fill-color", "-webkit-tap-highlight-color",
     };
     return is_custom_property(property) || s_inherited.count(property) != 0;
 }
@@ -4399,6 +4400,8 @@ const char* initial_value(const std::string& property) {
         {"visibility", "visible"}, {"white-space", "normal"}, {"widows", "2"}, {"width", "auto"},
         {"will-change", "auto"}, {"word-break", "normal"}, {"word-spacing", "0px"},
         {"writing-mode", "horizontal-tb"}, {"z-index", "auto"}, {"zoom", "1"},
+        {"-webkit-text-fill-color", "currentcolor"}, {"-webkit-box-orient", "horizontal"},
+        {"-webkit-line-clamp", "none"}, {"-webkit-tap-highlight-color", "rgba(0, 0, 0, 0.18)"},
         // Shorthands nothing here takes apart: what they are when not declared.
         {"transition", "all"}, {"animation", "none"}, {"columns", "auto"},
     };
@@ -6812,6 +6815,11 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             if (found == Found::Yes) {
                 const int there = kind_of(value);
                 if (there == 1) continue;
+                // These inherited legacy properties have no user-agent
+                // declaration: an ancestor's revert therefore inherits from
+                // its own parent rather than resetting the descendant.
+                if (there == 3 && (name == "-webkit-text-fill-color" ||
+                                   name == "-webkit-tap-highlight-color")) continue;
                 if (there == 0) {
                     kind = 0;
                     from = at;
@@ -6837,13 +6845,26 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     }
     // Inherited currentcolor remains the keyword, not the parent's resolved
     // color; it resolves against the subject's color when read back.
-    if (name == "text-decoration-color" && ascii_lower(trim(value)) == "currentcolor")
+    if ((name == "text-decoration-color" || name == "-webkit-text-fill-color" ||
+         name == "-webkit-tap-highlight-color") && ascii_lower(trim(value)) == "currentcolor")
         return computed_value(realm, element, block, "color", depth + 1);
+    // The legacy keywords compute to physical orientations even for a
+    // vertical writing mode (Chromium 158 and jsdom 31).
+    if (name == "-webkit-box-orient") {
+        const std::string orientation = ascii_lower(trim(value));
+        if (orientation == "inline-axis") return "horizontal";
+        if (orientation == "block-axis") return "vertical";
+    }
     // CSS Generated Content 3 §1: `normal` "computes to `none` for ::before
     // and ::after pseudo-elements". A generated box that no rule names has no
     // content of its own, and says so.
     if (name == "content" && block.generated && ascii_lower(trim(value)) == "normal") return "none";
-    std::string computed = resolved(realm, element, *from, *from_block, name, value, depth);
+    // The inherited legacy text and tap colours retain currentcolor, including
+    // inside color-mix() and relative colors; it resolves on the recipient.
+    const bool subject_color = (name == "-webkit-text-fill-color" || name == "-webkit-tap-highlight-color") &&
+                               ascii_lower(value).find("currentcolor") != std::string::npos;
+    std::string computed = subject_color ? resolved(realm, element, element, block, name, value, depth)
+                                         : resolved(realm, element, *from, *from_block, name, value, depth);
     if (takes_url_value(name)) computed = absolute_url_tokens(realm, element, computed);
     if (name == "display") {
         std::string out = display_serialisation(computed);

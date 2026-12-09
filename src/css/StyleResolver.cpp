@@ -6575,6 +6575,8 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
             for (const auto& pc : part.pseudo_classes) {
                 // `:where()` adds nothing, and the static count already says so.
                 if (!pc.compiled_arg || pc.name == "where") continue;
+                // `:host()`'s argument is in part.specificity() already (Shadow 1 §3.1).
+                if (pc.name == "host") continue;
                 const long packed = pc.compiled_arg->most_specific();
                 if (packed < 0) continue;
                 // The class the static count gave the pseudo-class goes for
@@ -6756,6 +6758,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         Specificity spec;
         int order;
         const Declaration* decl;
+        // True for a `:host` rule of the element's own shadow tree (CSS Scoping 1
+        // §3.3): the tree context is compared before the tier and the layer.
+        bool from_host_tree{false};
     };
     std::vector<MatchedRule> matched;
 
@@ -6839,7 +6844,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                         Specificity spec;
                         if (match_selector_impl(element, sel, &spec)) {
                             for (const auto& decl : rule.declarations) {
-                                matched.push_back({decl.important ? 4 : 2, 0, spec, order++, &decl});
+                                matched.push_back({decl.important ? 4 : 2, 0, spec, order++, &decl, true});
                             }
                         }
                     }
@@ -6848,8 +6853,22 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     }
 
-    // Stable sort by cascade tier, layer order, specificity, then source order
+    // Stable sort by origin and importance, tree context, cascade tier (layer),
+    // layer order, specificity, then source order. Context comes before the
+    // layer and specificity (CSS Cascade 5 §6.1, CSS Scoping 1 §3.3): for normal
+    // declarations the outer tree wins, for !important the inner tree wins. The
+    // host rules are the only ones with from_host_tree set, so every other rule
+    // compares as it always did.
     std::stable_sort(matched.begin(), matched.end(), [](const MatchedRule& a, const MatchedRule& b) {
+        auto bucket = [](int tier) { return tier == 0 ? 0 : (tier >= 4 ? 2 : 1); };
+        const int ba = bucket(a.tier), bb = bucket(b.tier);
+        if (ba != bb) return ba < bb;
+        if (a.from_host_tree != b.from_host_tree) {
+            const bool important = ba == 2;
+            const int ra = important ? (a.from_host_tree ? 1 : 0) : (a.from_host_tree ? 0 : 1);
+            const int rb = important ? (b.from_host_tree ? 1 : 0) : (b.from_host_tree ? 0 : 1);
+            return ra < rb;
+        }
         if (a.tier != b.tier) return a.tier < b.tier;
         if (a.layer_key != b.layer_key) return a.layer_key < b.layer_key;
         if (a.spec == b.spec) return a.order < b.order;

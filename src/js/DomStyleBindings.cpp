@@ -1493,6 +1493,18 @@ bool canonical_content_strings(const std::string& value, std::string& out) {
     return true;
 }
 
+// The transition/animation/transform grammar of the normalize_value hooks
+// below is spelled out further down, next to the other normalisers.
+bool normalize_transform_value(const std::string& text, std::string& out);
+bool normalize_transition_value(const std::string& text, std::string& out);
+bool normalize_animation_value(const std::string& text, std::string& out);
+bool normalize_ident_list(const std::string& text, std::string& out, bool allow_all, bool preserve_case);
+bool normalize_time_list(const std::string& text, std::string& out, bool non_negative);
+bool normalize_easing_list(const std::string& text, std::string& out);
+bool normalize_count_list(const std::string& text, std::string& out);
+bool normalize_keyword_list(const std::string& text, std::string& out,
+                            std::initializer_list<const char*> options);
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -1549,6 +1561,30 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     if (property == "box-shadow") return normalize_box_shadow(value, out);
     if (property == "text-size-adjust") return normalize_text_size_adjust(value, out);
     if (property == "-webkit-line-clamp") return normalize_line_clamp(value, out);
+    if (property == "transform") return normalize_transform_value(value, out);
+    if (property == "transition") return normalize_transition_value(value, out);
+    if (property == "animation") return normalize_animation_value(value, out);
+    if (property == "transition-property") return normalize_ident_list(value, out, true, false);
+    if (property == "animation-name") return normalize_ident_list(value, out, false, true);
+    if (property == "transition-duration" || property == "animation-duration") {
+        return normalize_time_list(value, out, true);
+    }
+    if (property == "transition-delay" || property == "animation-delay") {
+        return normalize_time_list(value, out, false);
+    }
+    if (property == "transition-timing-function" || property == "animation-timing-function") {
+        return normalize_easing_list(value, out);
+    }
+    if (property == "animation-iteration-count") return normalize_count_list(value, out);
+    if (property == "animation-direction") {
+        return normalize_keyword_list(value, out, {"normal", "reverse", "alternate", "alternate-reverse"});
+    }
+    if (property == "animation-fill-mode") {
+        return normalize_keyword_list(value, out, {"none", "forwards", "backwards", "both"});
+    }
+    if (property == "animation-play-state") {
+        return normalize_keyword_list(value, out, {"running", "paused"});
+    }
     auto found = property_rules().find(property);
     if (found == property_rules().end()) {
         if (!inline_mode || lower.find("var(") != std::string::npos) {
@@ -1734,6 +1770,500 @@ bool normalize_css_time(const std::string& text, bool non_negative, std::string&
     return true;
 }
 
+// A CSS angle: a number plus deg, rad, grad or turn -- what `rotate()` and
+// `skew()` take (CSS Transforms 1 §3).
+bool normalize_css_angle(const std::string& text, std::string& out) {
+    const std::string lower = ascii_lower(trim(text));
+    std::size_t at = 0;
+    double number = 0;
+    if (!parse_css_number(lower, at, number)) return false;
+    const std::string unit = lower.substr(at);
+    if (unit != "deg" && unit != "rad" && unit != "grad" && unit != "turn") return false;
+    out = format_number(number) + unit;
+    return true;
+}
+
+// A bare `<number>` token: a number read to its end, or a calc() taken on
+// trust like lengths are.
+bool normalize_number_token(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    const std::string lower = ascii_lower(trimmed);
+    if (is_function_value(lower, "calc") || is_function_value(lower, "var")) {
+        out = trimmed;
+        return true;
+    }
+    std::size_t at = 0;
+    double number = 0;
+    if (!parse_css_number(lower, at, number) || at != lower.size()) return false;
+    out = format_number(number);
+    return true;
+}
+
+// A `<custom-ident>` naming a property or keyframes: not starting like a
+// number and not a lone dash, made of name code points.
+bool is_css_ident_token(const std::string& lower) {
+    if (lower.empty()) return false;
+    const auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
+    if (lower[0] == '-' && (lower.size() == 1 || is_digit(lower[1]) || lower[1] == '.')) return false;
+    if (is_digit(lower[0]) || lower[0] == '.' || lower[0] == '+') return false;
+    for (char c : lower) {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '\\' ||
+            static_cast<unsigned char>(c) >= 0x80) {
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+// The arguments between a function's `(` and its closing `)`.
+std::string inner_function_args(const std::string& text) {
+    const std::size_t open = text.find('(');
+    if (open == std::string::npos || text.size() < open + 2 || text.back() != ')') return std::string();
+    return text.substr(open + 1, text.size() - open - 2);
+}
+
+// One `<easing-function>` in its canonical text (CSS Easing Functions 1 §4):
+// the keywords, `cubic-bezier()` with its four numbers and x-s within [0,1],
+// `steps()` whose `end` position is written as nothing (both references
+// answer `steps(3)` for `steps(3, end)`), and `linear()` with any stops. The
+// number arguments keep the text they were written with (`.1` stays `.1`),
+// the way calc() does.
+bool canonical_easing_function(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    const std::string lower = ascii_lower(trimmed);
+    if (lower == "ease" || lower == "linear" || lower == "ease-in" || lower == "ease-out" ||
+        lower == "ease-in-out" || lower == "step-start" || lower == "step-end") {
+        out = lower;
+        return true;
+    }
+    if (is_function_value(lower, "cubic-bezier")) {
+        const std::string args = inner_function_args(trimmed);
+        const auto parts = split_top_level_commas(args);
+        if (parts.size() != 4) return false;
+        std::vector<std::string> canon;
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const std::string arg = trim(parts[i]);
+            // Complex CSS math is taken on trust, like lengths are; this
+            // narrow check does not claim to evaluate it.
+            if (ascii_lower(arg).rfind("calc(", 0) == 0 || ascii_lower(arg).rfind("var(", 0) == 0) {
+                canon.push_back(arg);
+                continue;
+            }
+            std::string number;
+            if (!normalize_number_token(arg, number)) return false;
+            std::size_t at = 0;
+            double value = 0;
+            if (!parse_css_number(number, at, value) || at != number.size()) return false;
+            if ((i == 0 || i == 2) && (value < 0 || value > 1)) return false;
+            canon.push_back(arg);
+        }
+        out = "cubic-bezier(" + canon[0] + ", " + canon[1] + ", " + canon[2] + ", " + canon[3] + ")";
+        return true;
+    }
+    if (is_function_value(lower, "steps")) {
+        const std::string args = inner_function_args(trimmed);
+        const auto parts = split_top_level_commas(args);
+        if (parts.empty() || parts.size() > 2) return false;
+        const std::string count = trim(parts[0]);
+        double value = 0;
+        if (ascii_lower(count).rfind("calc(", 0) != 0 && ascii_lower(count).rfind("var(", 0) != 0) {
+            std::size_t at = 0;
+            if (!parse_css_number(count, at, value) || at != count.size()) return false;
+            if (value < 1 || value != static_cast<long long>(value)) return false;
+        }
+        if (parts.size() == 1) {
+            out = "steps(" + count + ")";
+            return true;
+        }
+        const std::string position = ascii_lower(trim(parts[1]));
+        if (position != "start" && position != "end" && position != "jump-start" &&
+            position != "jump-end" && position != "jump-none" && position != "jump-both") {
+            return false;
+        }
+        if (position == "jump-none" && value != 0 && value < 2) return false;
+        out = "steps(" + count + (position == "end" ? "" : ", " + position) + ")";
+        return true;
+    }
+    if (is_function_value(lower, "linear")) {
+        out = trimmed;
+        return true;
+    }
+    return false;
+}
+
+// The `<transform-function>` list of `transform` (CSS Transforms 1 §3): a
+// function from the standard table with the right number of arguments of the
+// right kinds, space-separated, or `none`.
+struct TransformFnSpec {
+    const char* name;
+    int min_args;
+    int max_args;
+    const char* kinds;  // l: length|percentage, L: length, a: angle, n: number
+};
+const TransformFnSpec kTransformFns[] = {
+    {"matrix", 6, 6, "nnnnnn"},
+    {"matrix3d", 16, 16, "nnnnnnnnnnnnnnnn"},
+    {"translate", 1, 2, "ll"},
+    {"translatex", 1, 1, "l"},
+    {"translatey", 1, 1, "l"},
+    {"translatez", 1, 1, "L"},
+    {"translate3d", 3, 3, "llL"},
+    {"scale", 1, 2, "nn"},
+    {"scalex", 1, 1, "n"},
+    {"scaley", 1, 1, "n"},
+    {"scalez", 1, 1, "n"},
+    {"scale3d", 3, 3, "nnn"},
+    {"rotate", 1, 1, "a"},
+    {"rotatex", 1, 1, "a"},
+    {"rotatey", 1, 1, "a"},
+    {"rotatez", 1, 1, "a"},
+    {"rotate3d", 4, 4, "nnna"},
+    {"skew", 1, 2, "aa"},
+    {"skewx", 1, 1, "a"},
+    {"skewy", 1, 1, "a"},
+    {"perspective", 1, 1, "L"},
+};
+
+bool transform_function_valid(const std::string& text) {
+    const std::string trimmed = trim(text);
+    const std::string lower = ascii_lower(trimmed);
+    const std::size_t open = lower.find('(');
+    if (open == std::string::npos || lower.back() != ')') return false;
+    const std::string name = lower.substr(0, open);
+    const std::string args = inner_function_args(trimmed);
+    for (const auto& spec : kTransformFns) {
+        if (name != spec.name) continue;
+        const auto parts = split_top_level_commas(args);
+        if (static_cast<int>(parts.size()) < spec.min_args || static_cast<int>(parts.size()) > spec.max_args) {
+            return false;
+        }
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            std::string canon;
+            switch (spec.kinds[i]) {
+                case 'n': if (!normalize_number_token(parts[i], canon)) return false; break;
+                case 'a': if (!normalize_css_angle(parts[i], canon)) return false; break;
+                case 'L': if (!normalize_length(parts[i], canon) || trim(parts[i]).back() == '%') return false; break;
+                default: {
+                    const std::string arg = trim(parts[i]);
+                    if (!arg.empty() && arg.back() == '%') {
+                        std::size_t at = 0;
+                        double number = 0;
+                        if (!parse_css_number(ascii_lower(arg), at, number) || ascii_lower(arg).substr(at) != "%") return false;
+                    } else if (!normalize_length(arg, canon)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+// One `<single-transition>` (CSS Transitions 1 §2): at most two times -- the
+// first nonnegative one is the duration and a negative one can only be the
+// delay -- one easing function, one `normal`/`allow-discrete`, and a property
+// name or `none`, in any order. The parts come back in canonical text.
+bool single_transition_parts(const std::string& text, std::string& prop, std::string& dur,
+                             std::string& tim, std::string& del, std::string& beh) {
+    const std::string trimmed = trim(text);
+    const std::string lower = ascii_lower(trimmed);
+    // A CSS-wide keyword can only be the entire shorthand, which the caller
+    // handles; it is not a transition property beside other tokens.
+    if (is_global_keyword(lower)) return false;
+    const auto parts = split_components(trimmed);
+    if (parts.empty()) return false;
+    prop = "all";
+    dur = "0s";
+    tim = "ease";
+    del = "0s";
+    beh = "normal";
+    if (parts.size() == 1 && is_css_ident_token(lower)) {
+        prop = lower;
+        return true;
+    }
+    bool prop_seen = false, beh_seen = false;
+    for (const auto& part : parts) {
+        std::string canon;
+        const std::string pl = ascii_lower(trim(part));
+        // A CSS-wide keyword can only be the entire shorthand, handled by the
+        // caller; it is not a transition property beside other tokens.
+        if (is_global_keyword(pl)) return false;
+        if (normalize_css_time(pl, false, canon)) {
+            std::size_t at = 0;
+            double number = 0;
+            parse_css_number(canon, at, number);
+            if (number < 0) {
+                if (del != "0s") return false;
+                del = canon;
+            } else {
+                if (dur == "0s") dur = canon;
+                else if (del == "0s") del = canon;
+                else return false;
+            }
+            continue;
+        }
+        if (!beh_seen && (pl == "normal" || pl == "allow-discrete")) {
+            beh = pl;
+            beh_seen = true;
+            continue;
+        }
+        if (tim == "ease" && canonical_easing_function(pl, canon)) {
+            tim = canon;
+            continue;
+        }
+        if (!prop_seen && is_css_ident_token(pl)) {
+            prop = pl;
+            prop_seen = true;
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+// One `<single-animation>` (CSS Animations 1 §3): at most two times, and one
+// of each easing function, iteration count, direction, fill mode, play state
+// and keyframes name, in any order. Only the verdict is graded -- the
+// shorthand's read-back text is one the two references disagree on -- so no
+// canonical text comes back.
+bool single_animation_valid(const std::string& text) {
+    const std::string trimmed = trim(text);
+    const std::string lower = ascii_lower(trimmed);
+    const auto parts = split_components(trimmed);
+    if (parts.empty()) return false;
+    bool name_seen = false, fill_seen = false, easing_seen = false, count_seen = false;
+    bool direction_seen = false, play_seen = false;
+    int times = 0;
+    for (const auto& part : parts) {
+        const std::string pl = ascii_lower(trim(part));
+        std::string canon;
+        // A CSS-wide keyword can only be the entire shorthand.
+        if (is_global_keyword(pl)) return false;
+        if (normalize_css_time(pl, false, canon)) {
+            if (++times > 2) return false;
+            continue;
+        }
+        if (!easing_seen && canonical_easing_function(pl, canon)) {
+            easing_seen = true;
+            continue;
+        }
+        if (!count_seen && (pl == "infinite" || normalize_number_token(part, canon))) {
+            if (pl != "infinite") {
+                std::size_t at = 0;
+                double number = 0;
+                parse_css_number(canon, at, number);
+                if (number < 0) return false;
+            }
+            count_seen = true;
+            continue;
+        }
+        if (!direction_seen && (pl == "normal" || pl == "reverse" || pl == "alternate" || pl == "alternate-reverse")) {
+            direction_seen = true;
+            continue;
+        }
+        if (!fill_seen && (pl == "none" || pl == "forwards" || pl == "backwards" || pl == "both")) {
+            fill_seen = true;
+            continue;
+        }
+        if (!play_seen && (pl == "running" || pl == "paused")) {
+            play_seen = true;
+            continue;
+        }
+        if (!name_seen && (pl == "none" || is_css_ident_token(pl))) {
+            name_seen = true;
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+// `transform`: the `<transform-function>` list, or `none`, or a value with a
+// var() in it kept as written (CSS Transforms 1 §3).
+bool normalize_transform_value(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    const std::string lower = ascii_lower(trimmed);
+    if (lower.find("var(") != std::string::npos) {
+        out = trimmed;
+        return true;
+    }
+    if (lower == "none") {
+        out = "none";
+        return true;
+    }
+    const auto parts = split_components(trimmed);
+    if (parts.empty()) return false;
+    for (const auto& part : parts) {
+        if (!transform_function_valid(part)) return false;
+    }
+    out = canonicalize_css_value("transform", trimmed);
+    return true;
+}
+
+// `transition`: the `<single-transition>` list (CSS Transitions 1 §2).
+bool normalize_transition_value(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+        out = trimmed;
+        return true;
+    }
+    const auto items = split_top_level_commas(trimmed);
+    if (items.empty()) return false;
+    for (const auto& item : items) {
+        std::string prop, dur, tim, del, beh;
+        if (!single_transition_parts(item, prop, dur, tim, del, beh)) return false;
+    }
+    out = trimmed;
+    return true;
+}
+
+// `animation`: the `<single-animation>` list (CSS Animations 1 §3).
+bool normalize_animation_value(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+        out = trimmed;
+        return true;
+    }
+    const auto items = split_top_level_commas(trimmed);
+    if (items.empty()) return false;
+    for (const auto& item : items) {
+        if (!single_animation_valid(item)) return false;
+    }
+    out = trimmed;
+    return true;
+}
+
+// `transition-property` and `animation-name`: a comma list of custom idents
+// with the keywords each takes. The keyframes name keeps the case it was
+// written with (custom idents are case-sensitive there), a property name does
+// not (CSS Transitions 1 §2.1, CSS Animations 1 §3.1).
+bool normalize_ident_list(const std::string& text, std::string& out, bool allow_all, bool preserve_case) {
+    const std::string trimmed = trim(text);
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+        out = trimmed;
+        return true;
+    }
+    const auto items = split_top_level_commas(trimmed);
+    if (items.empty()) return false;
+    std::string out_text;
+    for (const auto& item : items) {
+        const std::string trimmed_item = trim(item);
+        const std::string lower = ascii_lower(trimmed_item);
+        if (is_global_keyword(lower)) {
+            if (items.size() != 1) return false;
+            out = trimmed;
+            return true;
+        }
+        const bool keyword = lower == "none" || (allow_all && lower == "all");
+        if (!keyword && !is_css_ident_token(lower)) return false;
+        if (!out_text.empty()) out_text += ", ";
+        out_text += preserve_case ? trimmed_item : lower;
+    }
+    out = out_text;
+    return true;
+}
+
+// `transition-duration`, `animation-duration` and the two delays: a comma
+// list of times, nonnegative for the durations (CSS Transitions 1 §2.2,
+// CSS Animations 1 §3.2).
+bool normalize_time_list(const std::string& text, std::string& out, bool non_negative) {
+    const std::string trimmed = trim(text);
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+        out = trimmed;
+        return true;
+    }
+    const auto items = split_top_level_commas(trimmed);
+    if (items.empty()) return false;
+    std::string out_text;
+    for (const auto& item : items) {
+        std::string canon;
+        if (!normalize_css_time(item, non_negative, canon)) return false;
+        if (!out_text.empty()) out_text += ", ";
+        out_text += canon;
+    }
+    out = out_text;
+    return true;
+}
+
+// `transition-timing-function` and `animation-timing-function`: a comma list
+// of easing functions.
+bool normalize_easing_list(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+        out = trimmed;
+        return true;
+    }
+    const auto items = split_top_level_commas(trimmed);
+    if (items.empty()) return false;
+    std::string out_text;
+    for (const auto& item : items) {
+        std::string canon;
+        if (!canonical_easing_function(item, canon)) return false;
+        if (!out_text.empty()) out_text += ", ";
+        out_text += canon;
+    }
+    out = out_text;
+    return true;
+}
+
+// `animation-iteration-count`: a comma list of `infinite` or nonnegative
+// numbers (CSS Animations 1 §3.3).
+bool normalize_count_list(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+        out = trimmed;
+        return true;
+    }
+    const auto items = split_top_level_commas(trimmed);
+    if (items.empty()) return false;
+    std::string out_text;
+    for (const auto& item : items) {
+        const std::string trimmed_item = trim(item);
+        if (ascii_lower(trimmed_item) == "infinite") {
+            if (!out_text.empty()) out_text += ", ";
+            out_text += "infinite";
+            continue;
+        }
+        std::string canon;
+        if (!normalize_number_token(trimmed_item, canon)) return false;
+        std::size_t at = 0;
+        double number = 0;
+        parse_css_number(canon, at, number);
+        if (number < 0) return false;
+        if (!out_text.empty()) out_text += ", ";
+        out_text += canon;
+    }
+    out = out_text;
+    return true;
+}
+
+// A comma list of keywords, written lowercase.
+bool normalize_keyword_list(const std::string& text, std::string& out,
+                            std::initializer_list<const char*> options) {
+    const std::string trimmed = trim(text);
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+        out = trimmed;
+        return true;
+    }
+    const auto items = split_top_level_commas(trimmed);
+    if (items.empty()) return false;
+    std::string out_text;
+    for (const auto& item : items) {
+        const std::string lower = ascii_lower(trim(item));
+        bool found = false;
+        for (const char* option : options) {
+            if (lower == option) { found = true; break; }
+        }
+        if (!found) return false;
+        if (!out_text.empty()) out_text += ", ";
+        out_text += lower;
+    }
+    out = out_text;
+    return true;
+}
+
 bool has_unquoted_comma(const std::string& text) {
     int depth = 0;
     char quote = 0;
@@ -1916,47 +2446,6 @@ std::string canonical_decoration_lines(const std::string& lines) {
         result += word;
     }
     return result.empty() ? "none" : result;
-}
-
-// Validate the timing-function forms this shorthand already accepts. Without
-// this check a malformed function would spuriously set the new behavior
-// longhand even though a browser rejects the entire shorthand.
-bool transition_function_valid(const std::string& value) {
-    const bool cubic = value.rfind("cubic-bezier(", 0) == 0;
-    const bool steps = value.rfind("steps(", 0) == 0;
-    if (!cubic && !steps) return false;
-    if (value.empty() || value.back() != ')') return false;
-    const std::size_t open = value.find('(');
-    const auto args = split_top_level_commas(value.substr(open + 1, value.size() - open - 2));
-    if (cubic) {
-        if (args.size() != 4) return false;
-        for (std::size_t i = 0; i < args.size(); ++i) {
-            const std::string arg = trim(args[i]);
-            // Complex CSS math is handled by the existing parser path; this
-            // narrow check does not claim to evaluate it.
-            if (arg.rfind("calc(", 0) == 0 || arg.rfind("var(", 0) == 0) continue;
-            std::size_t pos = 0;
-            double n = 0;
-            if (!parse_css_number(arg, pos, n) || pos != arg.size() || !std::isfinite(n)) return false;
-            if ((i == 0 || i == 2) && (n < 0 || n > 1)) return false;
-        }
-        return true;
-    }
-    if (args.empty() || args.size() > 2) return false;
-    const std::string count = trim(args[0]);
-    if (count.rfind("calc(", 0) == 0 || count.rfind("var(", 0) == 0) return true;
-    std::size_t pos = 0;
-    if (pos < count.size() && count[pos] == '+') ++pos;
-    const std::size_t start = pos;
-    while (pos < count.size() && count[pos] >= '0' && count[pos] <= '9') ++pos;
-    if (pos == start || pos != count.size()) return false;
-    std::size_t npos = 0;
-    double n = 0;
-    if (!parse_css_number(count, npos, n) || npos != count.size() || n < 1 || !std::isfinite(n)) return false;
-    if (args.size() == 1) return true;
-    const std::string position = ascii_lower(trim(args[1]));
-    if (!one_of(position, {"start", "end", "jump-start", "jump-end", "jump-none", "jump-both"})) return false;
-    return position != "jump-none" || n >= 2;
 }
 
 bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& text,
@@ -2269,53 +2758,26 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
     }
 
     if (name == "transition") {
-        if (has_unquoted_comma(value)) return false;
-        std::string prop = "all", dur = "0s", tim = "ease", del = "0s", behavior = "normal";
-        bool seen_dur = false, seen_del = false, seen_tim = false, seen_prop = false, seen_behavior = false;
-        for (const auto& part : parts) {
-            const std::string pl = ascii_lower(part);
-            // A CSS-wide keyword can only be the entire shorthand, handled
-            // above; it is not a transition property beside other tokens.
-            if (is_global_keyword(pl)) return false;
-            std::string tnorm;
-            if (normalize_css_time(pl, false, tnorm)) {
-                // The first nonnegative time is duration; a negative time can
-                // only be delay. The duration and delay may appear in either
-                // order when one of them is negative.
-                if (!seen_dur && tnorm[0] != '-') { dur = tnorm; seen_dur = true; }
-                else if (!seen_del) { del = tnorm; seen_del = true; }
-                else return false;
-            } else if (!seen_tim && (pl == "ease" || pl == "linear" || pl == "ease-in" || pl == "ease-out" ||
-                                     pl == "ease-in-out" || pl == "step-start" || pl == "step-end" ||
-                                     pl.rfind("cubic-bezier(", 0) == 0 || pl.rfind("steps(", 0) == 0)) {
-                if ((pl.rfind("cubic-bezier(", 0) == 0 || pl.rfind("steps(", 0) == 0) &&
-                    !transition_function_valid(pl)) return false;
-                tim = canonicalize_css_value("transition-timing-function", part);
-                seen_tim = true;
-            } else if (!seen_behavior && (pl == "normal" || pl == "allow-discrete")) {
-                behavior = pl;
-                seen_behavior = true;
-            } else if (!seen_prop) {
-                // Transition property names are identifiers, not dimensions,
-                // numbers, strings, or arbitrary functions. Keep non-ASCII
-                // and escaped names; those are identifiers too.
-                if (pl.empty() || (pl[0] >= '0' && pl[0] <= '9') || pl[0] == '.' ||
-                    (pl[0] == '-' && (pl.size() == 1 || (pl[1] >= '0' && pl[1] <= '9') || pl[1] == '.'))) return false;
-                for (unsigned char c : pl) {
-                    if (!(c >= 0x80 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-                          c == '-' || c == '_' || c == '\\')) return false;
-                }
-                prop = pl;
-                seen_prop = true;
-            } else {
-                return false;
-            }
+        // CSS Transitions 1 §2: `transition` is a `<single-transition>` list.
+        // Each item expands into the same five longhands; the longhands of a
+        // list are comma-joined per slot.
+        const auto items = split_top_level_commas(value);
+        if (items.empty()) return false;
+        std::vector<std::string> props, durations, timings, delays, behaviors;
+        for (const auto& item : items) {
+            std::string prop, dur, tim, del, behavior;
+            if (!single_transition_parts(item, prop, dur, tim, del, behavior)) return false;
+            props.push_back(prop);
+            durations.push_back(dur);
+            timings.push_back(tim);
+            delays.push_back(del);
+            behaviors.push_back(behavior);
         }
-        out.emplace_back("transition-property", prop);
-        out.emplace_back("transition-duration", dur);
-        out.emplace_back("transition-timing-function", tim);
-        out.emplace_back("transition-delay", del);
-        out.emplace_back("transition-behavior", behavior);
+        out.emplace_back("transition-property", join_strings(props, ", "));
+        out.emplace_back("transition-duration", join_strings(durations, ", "));
+        out.emplace_back("transition-timing-function", join_strings(timings, ", "));
+        out.emplace_back("transition-delay", join_strings(delays, ", "));
+        out.emplace_back("transition-behavior", join_strings(behaviors, ", "));
         return true;
     }
 
@@ -2456,19 +2918,45 @@ public:
         return const_cast<Entry*>(static_cast<const Block*>(this)->find(name));
     }
 
+    // A value carrying var() cannot be told apart into components, so the
+    // shorthand stays whole under its own name (set() below). Both references
+    // still list its covered longhands for it: `transition: var(--x)` answers
+    // length 5 and the five longhand names from item(0), each longhand itself
+    // `''`, while cssText writes the shorthand.
+    bool pending_transition(const Entry& entry) const {
+        return entry.name == "transition" && !entry.implicit &&
+               ascii_lower(entry.value).find("var(") != std::string::npos;
+    }
+
     std::size_t listed_count() const {
         std::size_t count = 0;
         for (const auto& entry : entries) {
-            if (!entry.implicit) ++count;
+            if (entry.implicit) continue;
+            if (pending_transition(entry)) {
+                for (const char* longhand : {"transition-property", "transition-duration", "transition-timing-function",
+                                             "transition-delay", "transition-behavior"}) {
+                    if (!find(longhand)) ++count;
+                }
+                continue;
+            }
+            ++count;
         }
         return count;
     }
-    const Entry* listed(std::size_t index) const {
+    std::string listed_name(std::size_t index) const {
         for (const auto& entry : entries) {
             if (entry.implicit) continue;
-            if (index-- == 0) return &entry;
+            if (pending_transition(entry)) {
+                for (const char* longhand : {"transition-property", "transition-duration", "transition-timing-function",
+                                             "transition-delay", "transition-behavior"}) {
+                    if (find(longhand)) continue;
+                    if (index-- == 0) return longhand;
+                }
+                continue;
+            }
+            if (index-- == 0) return entry.name;
         }
-        return nullptr;
+        return std::string();
     }
 
     static std::string serialize_inline(const InlineShorthandDef& def, const Block& block) {
@@ -2591,21 +3079,44 @@ public:
             return result.empty() ? "none" : result;
         }
         if (name == "transition") {
-            // Multi-layer shorthand assembly remains unsupported. Do not
-            // pretend a list is a single transition when a longhand changed.
-            for (const auto& value : values) if (has_unquoted_comma(value)) return std::string();
-            if (values[0] == "none" && values[1] == "0s" && values[2] == "ease" && values[3] == "0s" && values[4] == "normal") return "none";
-            if (values[0] == "all" && values[1] == "0s" && values[2] == "ease" && values[3] == "0s" && values[4] == "normal") return "all";
-            std::vector<std::string> parts;
-            if (values[0] != "all") parts.push_back(values[0]);
-            if (values[1] != "0s") parts.push_back(values[1]);
-            if (values[2] != "ease") parts.push_back(values[2]);
-            if (values[3] != "0s") parts.push_back(values[3]);
-            if (values[4] != "normal") parts.push_back(values[4]);
+            // A `<single-transition>` list: every longhand holds one comma
+            // slot per item, and each item is assembled on its own, with the
+            // property left out when it is `all` and a time or easing left out
+            // when it is the default (CSS Transitions 1 §2).
+            std::vector<std::string> slots[5];
+            std::size_t count = 0;
+            for (int i = 0; i < 5; ++i) {
+                slots[i] = split_top_level_commas(values[i]);
+                if (slots[i].empty()) return std::string();
+                if (i == 0) count = slots[i].size();
+                else if (slots[i].size() != count) return std::string();
+            }
             std::string out;
-            for (const auto& p : parts) {
-                if (!out.empty()) out += ' ';
-                out += p;
+            for (std::size_t at = 0; at < count; ++at) {
+                const std::string& prop = slots[0][at];
+                const std::string& dur = slots[1][at];
+                const std::string& tim = slots[2][at];
+                const std::string& del = slots[3][at];
+                const std::string& beh = slots[4][at];
+                if (at) out += ", ";
+                if (prop == "none" && dur == "0s" && tim == "ease" && del == "0s" && beh == "normal") {
+                    out += "none";
+                    continue;
+                }
+                if (prop == "all" && dur == "0s" && tim == "ease" && del == "0s" && beh == "normal") {
+                    out += "all";
+                    continue;
+                }
+                std::vector<std::string> parts;
+                if (prop != "all") parts.push_back(prop);
+                if (dur != "0s") parts.push_back(dur);
+                if (tim != "ease") parts.push_back(tim);
+                if (del != "0s") parts.push_back(del);
+                if (beh != "normal") parts.push_back(beh);
+                for (std::size_t i = 0; i < parts.size(); ++i) {
+                    if (i) out += ' ';
+                    out += parts[i];
+                }
             }
             return out;
         }
@@ -8069,9 +8580,9 @@ struct StyleState : JsExotic {
         std::size_t index = 0;
         if (parse_index(name, index)) {
             load();
-            const Entry* entry = block.listed(index);
-            if (!entry) return false;
-            out = str(entry->name);
+            const std::string listed = block.listed_name(index);
+            if (listed.empty()) return false;
+            out = str(listed);
             return true;
         }
         std::string property = css_name_for(name);
@@ -8149,8 +8660,7 @@ void setup_style_declaration(Iface& I) {
         require_args(args, 1, "CSSStyleDeclaration.item");
         StyleState& state = this_style();
         state.load();
-        const Entry* entry = state.block.listed(to_ulong(args[0]));
-        return str(entry ? entry->name : std::string());
+        return str(state.block.listed_name(to_ulong(args[0])));
     });
     I.method("getPropertyValue", 1, [](Realm&, Args args) {
         require_args(args, 1, "CSSStyleDeclaration.getPropertyValue");

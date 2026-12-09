@@ -1790,8 +1790,12 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         // Stack: the tag, then the strings array with `raw` hidden, then the
         // substitution values — the shape OpCall reads backwards.
         compile_expr(tte->tag.get());
-        for (const auto& s : tte->cooked) {
-            emit_constant(JsValue::make_string(s));
+        for (size_t i = 0; i < tte->cooked.size(); ++i) {
+            if (i < tte->cooked_invalid.size() && tte->cooked_invalid[i]) {
+                emit_opcode(OpCode::OpUndefined);
+            } else {
+                emit_constant(JsValue::make_string(tte->cooked[i]));
+            }
         }
         emit_opcode(OpCode::OpNewArray);
         emit_byte(static_cast<uint8_t>(tte->cooked.size()));

@@ -947,7 +947,8 @@ refusals-selftest:
 ## Shorthands that must be reordered (`columns`), split (`grid-area`, `overflow`),
 ## normalised (`0` to `0px`, `RED` to `rgb()`) or promoted (`flex: 1` to `1 1 0%`),
 ## and two-axis `border-radius`. Graded only where jsdom and Chromium agree; the
-## ledger holds 1,081 answers in three causes and may only fall.
+## ledger holds 602 answers in two causes and may only fall (a third, the `columns`
+## shorthand, was closed by Phase 983).
 .PHONY: diff-values diff-values-write diff-values-mutation values-selftest
 diff-values: $(TARGET)
 	@python3 tools/computed/diff_values.py --binary $(TARGET)

@@ -17,9 +17,13 @@ the resolved colour. (`-webkit-line-clamp`'s computed value is not a question: j
 Chromium disagree on it. `-webkit-tap-highlight-color`'s is not one either — the two disagree
 on the property itself.)
 
-**Still open:** give the four names a computed value: the global keywords resolve to the
-parent's or the initial value, and `-webkit-box-orient`'s `inline-axis` and `block-axis` map
-to `horizontal` and `vertical`.
+Phase 989 supplies the initial and inherited computed values, resolves colors and
+maps box-orient axes; the independent reference trials and their limitations are
+recorded in [phase 989](../phases/989-computed-legacy-webkit.md).
+
+**Still open:** Nothing in this task. Chromium and jsdom disagree on line-clamp
+and tap-highlight, so those cases are verified against Chromium only; layout
+or painting effects are outside this computed-style task.
 
 ## Files
 

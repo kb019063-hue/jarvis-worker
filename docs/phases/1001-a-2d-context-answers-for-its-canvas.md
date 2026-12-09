@@ -108,8 +108,25 @@ Canonical own-suite ASan/UBSan passed on `d84efd09`, after its push, via exactly
 The sanitizer build ran alone; `build/1001-asan-suite.log` ends in one suite
 passed, without a sanitizer report. Explicit cycle-collection assertions
 supply the ownership/leak check (the canonical command disables LSan).
-Final full-suite repeat, exclusive fuzz and strict same-main pixel checks are
-still in progress.
+The final normal repeat on `d84efd09` again passes 932 suites and 114
+cross-origin checks. Strict `diff_render.py` comparisons against the pinned
+main binary cover all 78 main render pages and 41 body-origin pages: **119
+pages, zero differing pixels, zero errors, tolerance 0**. The final independent
+browser/PNG trial repeats exactly the table above, including full-image
+equality. Logs: `build/1001-final-test.log`, `build/1001-strict-pixels.log`,
+`build/1001-strict-body-pixels.log`, `build/1001-final-independent.log`.
+
+Exclusive `make fuzz` passed on the same production tree, with nothing else
+running alongside it (`build/1001-fuzz.log`): 400 parser mutations; 400 pipeline
+runs; 1927 XML source documents and 600 mutations; 2400 media mutations; 5009
+colour inputs; 2000 Brotli mutations plus valid/refusal controls; and 57 curated
+network cases plus 150 mutations. Zero findings, crashes or timeouts; all four
+planted network faults caught.
+
+`check_suites.py`, `check_docs.py --base origin/main`, and `git diff --check`
+pass. The task is closed in its own file and its existing table row, with the
+roadmap recording this bounded part of Canvas 2D completion. No general
+canvas-completion or renderer claim is made.
 
 ## Still open
 

@@ -17,5 +17,33 @@ The canvas itself is whole: `c.toDataURL()`, `a.drawImage(c, 0, 0)` and
 from the context to its canvas is missing, and a library that is handed a
 context and wants its size (`ctx.canvas.width`) has none.
 
-**Still open:** `CanvasRenderingContext2D.prototype.canvas`, a getter that
-returns the context's canvas.
+**Resolved in Phase 1001** ([phase](../phases/1001-a-2d-context-answers-for-its-canvas.md),
+[finding](../findings/1001-a-2d-context-had-no-canvas.md)): HTML and offscreen
+2D contexts now have their interface's readonly prototype `canvas` getter.
+It returns the original owner wrapper, including for detached HTML canvases
+and non-Window offscreen contexts. The association survives resizing/reset,
+is strongly traced while the context is reachable, and does not prevent
+collection of an unreachable owner/context cycle. Existing reset/restore
+self references are reported to the collector for that lifetime guarantee.
+Classic and module workers expose the offscreen context constructor on both
+their global bindings and `self`.
+
+**Still open:** nothing in this associated-canvas task. This does not move
+all 2D methods to prototypes or add OffscreenCanvas as a `drawImage` source;
+those are separate canvas-completion work.
+
+## Files
+
+`src/js/DomHtmlBindings.cpp`, `src/js/JsInterpreter.cpp`, `src/js/Worker.cpp`,
+`tests/suites/1001-a-2d-context-answers-for-its-canvas.cpp`, `tests/canvas/1001-*`,
+`tests/canvas/check_1001.py`, `tests/canvas/cost_1001.py`.
+
+## Described in
+
+[Phase 1001](../phases/1001-a-2d-context-answers-for-its-canvas.md),
+[finding 1001](../findings/1001-a-2d-context-had-no-canvas.md).
+
+## Note
+
+The independent oracle is Chromium 158, not jsdom's absent canvas backend.
+The phase records native red/green, traced-lifetime checks and real PNGs.

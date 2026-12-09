@@ -15,11 +15,20 @@ that guard moved. The oracle, the fixture corpus with byte-exact goldens and
 the W3C Format-corpus grade are described in
 [Phase 801](../phases/801-woff2-webfonts.md).
 
-**Still open:** CFF/OTTO outlines, whether delivered directly or inside WOFF
-or WOFF 2 — a CFF renderer, not a container decoder, is the work. A generic
-container decoder is not an OpenType sanitizer or a CFF renderer. Keep
-URL/CORS, source fallback and input/output/decompression bounds intact.
-Metadata presentation is optional and still absent.
+Phase 995 closes the **CFF/OTTO-outline** slice: an OTTO face (CFF
+`CharStrings`, no `glyf`/`loca`) loads through the same `load_memory`
+boundary, a bounded Type 2 charstring interpreter feeds the existing edge
+pipeline, and the WOFF 1 and WOFF 2 decoders pass the OTTO flavor through
+unchanged. Independent fontTools fixtures and an oracle grade byte parity on
+a straight-line face, oracle-read advances and bounds on a curved face,
+subroutine resolution, a recursion depth guard and a refusal corpus; see
+[Phase 995](../phases/995-cff-otto-webfonts.md) and
+[finding 995](../findings/995-cff-sources-were-never-loaded.md).
+
+**Still open:** CFF 2 and CID-keyed CFF outlines are refused with a recorded
+reason, hinting is parsed but unused, seac composition draws nothing, and
+metadata presentation is optional and still absent. URL/CORS, source
+fallback and input/output/decompression bounds are kept as they were.
 
 The other roadmap font tasks (variable fonts, unicode-range face selection,
 CSS font controls and shaping coverage) are separate; Phases 652 and 801 do

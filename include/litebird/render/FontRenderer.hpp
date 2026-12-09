@@ -213,6 +213,42 @@ private:
     uint32_t m_glyf_offset{0};
     uint32_t m_glyf_length{0};
 
+    /// CFF outlines (an `OTTO` face carries a `CFF ` table where a TrueType
+    /// face carries `glyf`/`loca`). One parsed CFF 1: an INDEX is stored as
+    /// its absolute per-entry offsets, so a lookup is two array reads and
+    /// every byte the font names has already been bounds-checked.
+    struct CffIndex {
+        uint32_t count{0};
+        std::vector<uint32_t> offsets; ///< count+1 absolute offsets into m_data
+        uint32_t start(uint32_t i) const { return offsets[i]; }
+        uint32_t end(uint32_t i) const { return offsets[i + 1]; }
+    };
+    bool read_cff_index(uint32_t pos, uint32_t limit, CffIndex& out) const;
+    bool parse_cff(uint32_t offset, uint32_t length);
+    struct CffState;
+    bool cff_exec(uint32_t start, uint32_t end, CffState& state, int depth) const;
+    void append_cff_glyph_edges(
+        uint16_t glyph_id,
+        float scale,
+        float baseline_y,
+        float a, float b, float c, float d,
+        float tx_units, float ty_units,
+        int depth,
+        std::vector<Edge>& edges_out
+    ) const;
+
+    bool m_cff_loaded{false};
+    CffIndex m_cff_charstrings;
+    CffIndex m_cff_gsubrs;
+    CffIndex m_cff_lsubrs;
+    int m_cff_gsubr_bias{107};
+    int m_cff_lsubr_bias{107};
+    /// The Top DICT FontMatrix, scaled by units-per-em so a charstring
+    /// coordinate maps straight into the same font units `glyf` uses.
+    /// The default (no operator) is 0.001 with a 1000-upem head: identity.
+    float m_cff_matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+
+
     std::vector<uint16_t> m_advance_widths;
     uint16_t m_ascii_glyphs[128]{};
 

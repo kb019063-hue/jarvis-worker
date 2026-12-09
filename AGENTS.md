@@ -885,11 +885,7 @@ was when the last watch ended.
 | | | | |
 | **In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does** ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
-| ~~**A computed `url()` is not made absolute, and a `cursor` with a `url()` computes to `auto`**~~ **Done in Phase 963** ([phase](docs/phases/963-computed-url-is-made-absolute.md), [finding](docs/findings/963-a-computed-url-was-echoed-as-written.md)) ([task](docs/tasks/947-a-computed-url-is-not-made-absolute.md)) | | | |
-| | | | |
 | **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
-| | | | |
-| ~~**The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in**~~ **Done in Phase 958** ([phase](docs/phases/958-vm-refuses-closures-and-block-functions-hoist.md), [finding](docs/findings/958-vm-fell-back-to-globals-and-block-functions-never-hoisted.md)) ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
@@ -929,8 +925,6 @@ was when the last watch ended.
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
-| ~~**`getComputedStyle` does not answer for `::before` or `::after`**~~ **Done in Phase 930** ([phase](docs/phases/930-getcomputedstyle-answers-for-before-and-after.md), [finding](docs/findings/930-a-generated-box-had-a-cascade-no-script-could-read.md)) ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
-| | | | |
 | **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)) | | | |
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
@@ -941,8 +935,6 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| ~~**`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600**~~ **Done in Phase 949** ([phase](docs/phases/949-matchmedia-honours-not-only-and-refuses-the-unknown.md), [finding](docs/findings/949-not-was-read-as-nothing-and-everything-unknown-matched.md), the row struck by [#985](https://github.com/kb019063-hue/jarvis-worker/pull/985)) ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
-| | | | |
 | ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
 | | | | |
 | **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
@@ -951,8 +943,6 @@ was when the last watch ended.
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
-| ~~**An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out**~~ **Done in Phase 991** ([phase](docs/phases/991-an-inline-box-margin-padding-and-its-rectangle.md), [finding](docs/findings/991-an-inline-boxes-percentages-were-never-resolved.md)) ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
-| | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
@@ -960,10 +950,6 @@ was when the last watch ended.
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
-| | | | |
-| ~~**Covered Devanagari nukta composites do not decompose for shaping**~~ **Done in Phase 955** ([phase](docs/phases/955-font-aware-devanagari-nukta-normalization.md), [finding](docs/findings/955-covered-indic-composites-skipped-normalization.md)) ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
-| | | | |
-| ~~**Non-Indic default ignorables paint notdef when the font has no space glyph**~~ **Done in Phase 977** ([phase](docs/phases/977-default-ignorables-without-space.md), [finding](docs/findings/977-invisible-controls-painted-missing-glyphs.md)) ([task](docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)) | | | |
 | | | | |
 | **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |

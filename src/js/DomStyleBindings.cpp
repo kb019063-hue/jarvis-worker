@@ -297,9 +297,41 @@ bool is_length_unit(const std::string& unit) {
 // shared parser can type-check and serialize it as a length-percentage. Keep
 // escapes, strings, other blocks and non-foldable forms out of this subset.
 enum class EofMath { NotApplicable, Rejected, Accepted };
+
+// Decide whether the *source* has an open calc before escapes or comments
+// are discarded. Decoding them first can turn an escaped delimiter into a
+// real block, or join two separate tokens into a dimension.
+bool unclosed_calc_source(const std::string& source) {
+    const std::string text = trim(source);
+    if (ascii_lower(text).compare(0, 5, "calc(") != 0) return false;
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\\') { if (i + 1 < text.size()) ++i; continue; }
+        if (quote) { if (c == quote) quote = 0; continue; }
+        if (c == '"' || c == '\'') { quote = c; continue; }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const auto end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+            continue;
+        }
+        if (c == '(') ++depth;
+        else if (c == ')' && --depth <= 0) return false;
+    }
+    return depth > 0;
+}
+
+bool eof_length_math_property(const std::string& property) {
+    return property == "width" || property == "height" || property == "min-width" || property == "max-width" ||
+           property == "min-height" || property == "max-height" || property == "margin-top" ||
+           property == "margin-right" || property == "margin-bottom" || property == "margin-left";
+}
+
 EofMath recover_eof_length_math(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
-    if (lower.compare(0, 5, "calc(") != 0) return EofMath::NotApplicable;
+    if (!unclosed_calc_source(text)) return EofMath::NotApplicable;
     int depth = 0;
     std::string clean;
     for (std::size_t i = 0; i < lower.size(); ++i) {
@@ -321,7 +353,7 @@ EofMath recover_eof_length_math(const std::string& text, std::string& out) {
         } else {
             // Avoid treating escaped delimiters or string contents as syntax.
             if (c == '\\' || c == '\'' || c == '"' || c == '[' || c == ']' || c == '{' || c == '}')
-                return EofMath::NotApplicable;
+                return EofMath::Rejected;
             clean += c;
         }
     }
@@ -1618,9 +1650,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     // These longhands accept a length-percentage. Other grammars (including
     // length-only and number-valued properties) need their own type checks.
-    if (property == "width" || property == "height" || property == "min-width" || property == "max-width" ||
-        property == "min-height" || property == "max-height" || property == "margin-top" ||
-        property == "margin-right" || property == "margin-bottom" || property == "margin-left") {
+    if (eof_length_math_property(property)) {
         const EofMath recovered = recover_eof_length_math(value, out);
         if (recovered != EofMath::NotApplicable) return recovered == EofMath::Accepted;
     }
@@ -3417,7 +3447,8 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
     std::string current;
     int depth = 0;
     char quote = 0;
-    auto finish = [&]() {
+    std::size_t segment_start = 0;
+    auto finish = [&](std::size_t segment_end) {
         const auto colon = current.find(':');
         if (colon != std::string::npos) {
             RawDeclaration declaration;
@@ -3426,12 +3457,17 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             // custom property's `--\78 ` the property `--x` (Phase 944).
             declaration.name = css_decode_escapes(trim(current.substr(0, colon)));
             declaration.value = trim(current.substr(colon + 1));
+            const std::string source = text.substr(segment_start, segment_end - segment_start);
+            const auto source_colon = source.find(':');
+            const std::string source_value = source_colon == std::string::npos ? std::string() : trim(source.substr(source_colon + 1));
             if (!is_custom_property(declaration.name)) declaration.name = canonicalize_property_name(ascii_lower(declaration.name));
+            const bool open_calc = eof_length_math_property(declaration.name) && unclosed_calc_source(source_value);
+            if (open_calc) declaration.value = source_value;
             // "!important", in any case, with or without space after the "!".
             const auto bang = declaration.value.rfind('!');
             // A bang inside a function still open at EOF is part of its
             // arguments, not the declaration's top-level priority.
-            if (depth == 0 && bang != std::string::npos && ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
+            if (depth == 0 && !open_calc && bang != std::string::npos && ascii_lower(trim(declaration.value.substr(bang + 1))) == "important") {
                 declaration.important = true;
                 declaration.value = trim(declaration.value.substr(0, bang));
             }
@@ -3442,7 +3478,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             // does a grid property's value: GridGrammar reads the source with
             // its escapes intact, which is how `\31st` (the ident `1st`) and
             // `1st` (a number and an ident, invalid) stay distinguishable.
-            if (!is_grid_property(declaration.name)) {
+            if (!is_grid_property(declaration.name) && !open_calc) {
                 declaration.value = css_decode_escapes(declaration.value);
             }
             // An empty value is invalid for every property but a custom one:
@@ -3479,12 +3515,13 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text) {
             if (depth > 0) --depth;
             current += c;
         } else if (c == ';' && depth == 0) {
-            finish();
+            finish(i);
+            segment_start = i + 1;
         } else {
             current += c;
         }
     }
-    finish();
+    finish(text.size());
     return out;
 }
 
@@ -8089,7 +8126,8 @@ struct StyleState : JsExotic {
         // is a value, not the empty one that removes the property. A grid
         // property's value keeps its source for GridGrammar, which reads the
         // escapes itself and needs them to tell `\31st` from `1st`.
-        const std::string text = is_grid_property(name) ? raw : css_decode_escapes(raw);
+        const std::string text = is_grid_property(name) || (eof_length_math_property(name) && unclosed_calc_source(raw))
+                                     ? raw : css_decode_escapes(raw);
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

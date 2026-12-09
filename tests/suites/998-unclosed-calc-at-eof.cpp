@@ -27,6 +27,12 @@ TEST(unclosed_calc_at_eof) {
     value("s.setProperty('width','calc(1px + 1')", "");
     value("s.setProperty('width','calc(1px; color:red')", "");
     value("s.setProperty('width','calc(1px + 2quux')", "");
+    // Do not join tokens across comments or decode an escaped parenthesis
+    // into an actual block before deciding whether recovery is valid.
+    value("s.cssText='width: calc(1/**/px'", "");
+    value("s.setProperty('width','calc(1px + \\\\28 2px')", "");
+    value("s.cssText='width: calc(1px + \\\\28 2px'", "");
+    value("s.setProperty('width','calc(1px /* unfinished')", "calc(1px)");
     // Invalid writes cannot remove or overwrite the previous declaration.
     page.js.eval("s.width='10px'; s.setProperty('width','calc(1px +')");
     assert(page.js.eval("s.width").to_string() == "10px");

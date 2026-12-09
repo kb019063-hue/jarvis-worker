@@ -197,6 +197,14 @@ ERRORS: list[tuple[str, str]] = [
                        " + ' ' + read(e, 'color');"),
     ("unclosed-value", "var e = mk(); e.style.setProperty('width', 'calc(1px');"
                        " return '[' + e.style.getPropertyValue('width') + ']';"),
+    ("unclosed-calc-sum", "var e = mk(); e.style.width = 'calc(1px + 2px';"
+                         " return e.style.width + '|' + e.style.cssText;"),
+    ("unclosed-calc-nested", "var e = mk(); e.style.cssText = 'width: calc(calc(1px';"
+                            " return e.style.width + '|' + e.style.cssText;"),
+    ("unclosed-calc-invalid", "var e = mk(); e.style.width = '10px';"
+                             " e.style.setProperty('width', 'calc(1px +'); return e.style.width;"),
+    ("unclosed-calc-bang", "var e = mk(); e.style.cssText = 'width: calc(1px !important';"
+                          " return e.style.cssText;"),
     ("shorthand-with-important", "var e = mk();"
                                  " e.style.setProperty('margin', '1px 2px', 'important');"
                                  " return read(e, 'margin') + ' '"

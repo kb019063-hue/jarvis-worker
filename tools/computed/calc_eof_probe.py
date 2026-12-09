@@ -23,6 +23,10 @@ VALUES = [
     ("margin-left", "calc(1px"), ("opacity", "calc(.5"),
     ("width", "min(1px"), ("width", "var(--x"),
     ("width", "calc(1px + 2px !important"),
+    ("width", r"calc(1px + \28 2px"),
+    ("width", "calc(1/**/px"), ("width", "calc(1px/**/+ 2px"),
+    ("width", "calc(1px /* unfinished"),
+    ("width", "calc(1px + (2px)"),
 ]
 
 cases = []

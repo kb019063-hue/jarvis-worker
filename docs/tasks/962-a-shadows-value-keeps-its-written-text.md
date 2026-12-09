@@ -19,9 +19,21 @@ is a question they both answer.
 Phase 962 added the grammar check — `box-shadow: 7px` is refused now, and the valid shapes are
 taken — and left the text as it was written, which is this row.
 
-**Still open:** write a shadow back in the canonical form both references write — colour first,
-lengths as `Npx`, `inset` last, one entry per comma layer — in `cssText`, `getPropertyValue`
-and the computed value's shared serialisation, without disturbing what the paint path reads.
+**Done in Phase 974 and closed by the review of
+[Phase 974](../phases/974-a-shadow-is-written-back-as-a-canonical-shadow.md)
+([finding](../findings/974-what-a-canonical-shadow-writes.md)).** Seventy shapes were
+measured in both references — eighteen of them at every write path — and the two agree on
+every graded field: a
+valid shadow is written back per comma layer with the colour first in the form a colour is
+written back as, the lengths in their own canonical text, `inset` last — `0 0 2px red` is
+`red 0px 0px 2px`, `inset 0 0 2px red` is `red 0px 0px 2px inset`, and a layer with no colour
+keeps none. The measurement also found the functional colours of a shadow were refused
+whole (`rgb(255,0,0)`, `rgba(...)`, `hsl(...)` and 8-digit hex broke the layer parse or the
+colour check) where both references take them; they are taken and written back as colours
+now. What the two disagree on — a zero third length, `currentcolor`, and the computed
+value's longhands — is named in the suite and is not graded.
+
+**Still open:** nothing of this row.
 
 ## Files
 

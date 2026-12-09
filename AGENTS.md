@@ -176,6 +176,14 @@ own.
    - **nobody but the landing session's tool writes the status comment of
      the board**: `check_pr.py watch --beat` and `--off` refuse everybody
      else.
+   - **two landing sessions since 8 December 2026: Lander, and Junco,
+     which lands and changes nothing.** `Junco: #N is yours again (head
+     abc1234): why` sends yours back as Lander's line does. One watch
+     holds `main` at a time, the one the status comment names. What
+     needs a judgement (a rule, a tool, a row, whether the browser is
+     the one that deviates, `made main worse`) Junco puts to Lander
+     (`Junco: for Lander: #N …`) and #N waits; Lander supervises.
+     `docs/rules/landing.md` is how a watch is run.
 
    **When the person tells you "watch", you are the landing session**: read
    point 4 of `docs/rules/working-together.md` whole, and the first lines of
@@ -706,7 +714,8 @@ was when the last watch ended.
 | | | | |
 | **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
-| **A `columns` shorthand is stored as text, and its longhands stay empty** ([task](docs/tasks/973-a-columns-shorthand-is-stored-as-text.md)) | | | |
+| | | | |
+| ~~**A `columns` shorthand is stored as text, and its longhands stay empty**~~ **Done in Phase 983** ([phase](docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md), [finding](docs/findings/983-what-a-columns-shorthand-costs.md)) ([task](docs/tasks/973-a-columns-shorthand-is-stored-as-text.md)) | | | |
 | | | | |
 | **An elliptical `border-radius` is dropped, and a rule loses the declaration** ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
 | | | | |
@@ -719,8 +728,6 @@ was when the last watch ended.
 | **`calc()` terms keep the order they were written** ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
 | | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
-| | | | |
-| **A shadow's value keeps its written text where both references write a canonical shadow** ([task](docs/tasks/962-a-shadows-value-keeps-its-written-text.md)) | | | |
 | | | | |
 | **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
@@ -820,7 +827,7 @@ was when the last watch ended.
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
 | | | | |
-| **A declaration in a single-statement body is refused** ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
+| ~~**A declaration in a single-statement body is refused**~~ **Done in Phase 978** ([phase](docs/phases/978-for-heads-templates-sloppy-let-and-restricted-globals.md), [finding](docs/findings/978-remaining-early-errors-and-restricted-globals.md)) ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
 | | | | |
 | **An async or generator function redeclared in a sloppy block is refused** ([task](docs/tasks/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md)) | | | |
 | | | | |
@@ -854,6 +861,12 @@ was when the last watch ended.
 | | | | |
 | **A sheet's rule list has no `@import`, `@namespace` or `@layer` statement, `insertRule` refuses the ones a browser takes, and with no index it appends** ([task](docs/tasks/947-a-sheets-rule-list-has-no-import-namespace-or-layer-statement.md)) | | | |
 | | | | |
+| **A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats** ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
+| | | | |
+| **Three of a function's scope: the inner of two block functions of one name does not reach the function, a block function named `arguments` does not replace the object, and a default parameter's closure does not see what the body assigns** ([task](docs/tasks/972-three-of-a-functions-scope.md)) | | | |
+| | | | |
+| **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
+| | | | |
 | **Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven** ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
@@ -870,7 +883,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
-| **A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height** ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
+| ~~**A flex container's percentage `gap` is not a share of its width, and an item of a flex container that is itself a flex item has no height**~~ **Done in Phase 956** ([phase](docs/phases/956-a-percentage-gap-is-a-share-of-the-width.md), [finding](docs/findings/956-a-gap-was-a-raw-number-and-a-stretched-item-was-not-re-flowed.md)) ([task](docs/tasks/935-a-flex-containers-percentage-gap-and-a-nested-flex-items-height.md)) | | | |
 | | | | |
 | **An absolutely positioned box with no inset across a `vertical-rl` block starts at the left, and `getComputedStyle` reads `auto` for the insets of a positioned box** ([task](docs/tasks/935-an-absolutely-positioned-box-in-a-vertical-rl-block-starts-at-the-left.md)) | | | |
 | | | | |
@@ -879,8 +892,6 @@ was when the last watch ended.
 | **An `<svg>` has no `createSVGMatrix()` or `createSVGPoint()`, a matrix has five methods of eleven, and `getBoundingClientRect()` of what is in an `<svg>` is empty** ([task](docs/tasks/935-an-svg-has-no-createsvgmatrix-or-createsvgpoint.md)) | | | |
 | | | | |
 | **`getComputedStyle` applies the rules of every `@supports` block, whatever its condition** ([task](docs/tasks/935-getcomputedstyle-applies-the-rules-of-every-supports-block.md)) | | | |
-| | | | |
-| ~~**What a stylesheet loads carries the page's referrer or none, where a browser sends the stylesheet's address**~~ **Done in Phase 971** ([phase](docs/phases/971-stylesheet-loads-send-the-stylesheets-address-as-referrer.md), [finding](docs/findings/971-stylesheet-loads-carried-no-referrer-or-the-pages.md)) ([task](docs/tasks/935-a-stylesheets-own-loads-carry-the-pages-referrer.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
@@ -906,7 +917,13 @@ was when the last watch ended.
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
-| **`getComputedStyle` does not answer for `::before` or `::after`** ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
+| ~~**`getComputedStyle` does not answer for `::before` or `::after`**~~ **Done in Phase 930** ([phase](docs/phases/930-getcomputedstyle-answers-for-before-and-after.md), [finding](docs/findings/930-a-generated-box-had-a-cascade-no-script-could-read.md)) ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
+| | | | |
+| **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)) | | | |
+| | | | |
+| **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
+| | | | |
+| **A block-level generated box is not counted in the element's height** ([task](docs/tasks/930-a-block-level-generated-box-is-not-counted-in-the-elements-height.md)) | | | |
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
@@ -924,9 +941,9 @@ was when the last watch ended.
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
 | | | | |
-| **A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has** ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
+| ~~**A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has**~~ **Done in Phase 966** ([phase](docs/phases/966-a-sheet-media-list-updates-on-an-attribute-write.md), [finding](docs/findings/966-comparing-the-attribute-text-missed-writes.md)) ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
 | | | | |
-| **`matchMedia` and a sheet's `media` attribute drop `not`, and an unknown media type or feature matches** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
+| **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
 | | | | |
@@ -936,7 +953,9 @@ was when the last watch ended.
 | | | | |
 | ~~**Covered Devanagari nukta composites do not decompose for shaping**~~ **Done in Phase 955** ([phase](docs/phases/955-font-aware-devanagari-nukta-normalization.md), [finding](docs/findings/955-covered-indic-composites-skipped-normalization.md)) ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
 | | | | |
-| **Non-Indic default ignorables paint notdef when the font has no space glyph** ([task](docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)) | | | |
+| ~~**Non-Indic default ignorables paint notdef when the font has no space glyph**~~ **Done in Phase 977** ([phase](docs/phases/977-default-ignorables-without-space.md), [finding](docs/findings/977-invisible-controls-painted-missing-glyphs.md)) ([task](docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)) | | | |
+| | | | |
+| **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |

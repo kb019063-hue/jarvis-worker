@@ -1,5 +1,10 @@
 # A `columns` shorthand is stored as text, and its longhands stay empty
 
+**Done in Phase 983** ([phase](../phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md)):
+the shorthand is parsed into `column-count` and `column-width`, refused when it holds
+two counts, serialised width first, and assembled from its longhands only when it was
+written. `make diff-values` fell by exactly this row's 479.
+
 `columns` is `column-width || column-count` in the grammar. Written
 `columns: 2 100px`, both references store `100px 2` — the grammar's order, not the
 text's — and set `column-count: 2` and `column-width: 100px` from it. This engine

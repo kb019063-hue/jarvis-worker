@@ -2667,7 +2667,12 @@ static void collect_items(
         const float margin_right = bs.margin.right;
 
         auto push_spacer = [&](float w, bool paint_box) {
-            if (w <= 0.0f) return;
+            // A margin may be negative (CSS 2.1 §8.3): it pulls the pen back
+            // rather than adding a gap, which is how a label is pulled over an
+            // icon. Only the spacers that paint a box (padding and border,
+            // both non-negative) require a positive width.
+            if (w == 0.0f) return;
+            if (paint_box && w < 0.0f) return;
             InlineItem sp;
             sp.type = paint_box ? InlineItem::Type::Text : InlineItem::Type::Space;
             sp.preserve_space = true;
@@ -2813,6 +2818,29 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     if (available_width <= 0.0f) available_width = 800.0f;
 
     // 2. Collect Inline Items
+    //
+    // A percentage margin or padding on an inline box is a share of the
+    // containing block's width (CSS 2.1 §8.3, §8.4), and `collect_items`
+    // reads an inline box's edges without `layout()` having run on it: the
+    // block path clears percentages with `resolve_percentages` on each child
+    // it lays out, but this one walks the children itself and reads their
+    // styles. So `margin-left: 5%` in a 400px block stayed the cascade's -1
+    // ("no percentage") and was dropped, where the same declaration on a
+    // `<div>` (laid out by `layout()`) was 20. `available_width` is this
+    // formatting context's content width, the basis a block child gets too:
+    // an inline box is not a containing block for another inline box.
+    std::function<void(const std::shared_ptr<LayoutBox>&)> resolve_inline_percentages =
+        [&](const std::shared_ptr<LayoutBox>& b) {
+            if (!b) return;
+            if (stack_is_exhausted()) return;
+            if (b->style->is_out_of_flow() || b->style->is_floated()) return;
+            if (b->box_type != BoxType::InlineNode) return;
+            if (b->style->is_inline_block()) return;   // laid out by `layout()`, which resolves its own
+            b->resolve_percentages(available_width, -1.0f);
+            for (const auto& ch : b->children) resolve_inline_percentages(ch);
+        };
+    for (const auto& ch : children) resolve_inline_percentages(ch);
+
     std::vector<InlineItem> items;
     InlineOverrideCache override_cache;
     for (const auto& ch : children) {

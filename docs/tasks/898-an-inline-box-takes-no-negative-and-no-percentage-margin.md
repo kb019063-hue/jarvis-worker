@@ -20,7 +20,20 @@ nothing; a percentage in a margin or a padding is dropped; and a padded
 inline box is painted with its padding and measured without it, so a script
 that asks where the box is gets the text's rectangle.
 
-**Still open:** every row but the first and the seventh.
+**Done in Phase 991** ([phase](docs/phases/991-an-inline-box-margin-padding-and-its-rectangle.md),
+[finding](docs/findings/991-an-inline-boxes-percentages-were-never-resolved.md)): every
+row of the table but the two for comparison, and the two comparison rows still hold.
+A negative margin is a margin and pulls the pen back; a percentage margin and padding
+are shares of the containing block (5% of 400px is 20) both in the line and in the
+paint; and the rectangle a script reads is the **border box**, so a padded box is
+9.6328125 of glyphs plus its 20px of padding, and one whose padding is painted reads
+the spacer once and not twice. The probe above now prints
+`a -20 9.63 | b 20 9.63 | c 0 29.63`.
+
+**Still open:** the split-inline pass (`<a>` holding a `<div>`) and a box broken
+across two lines each union a rect of their own, neither measured against a padding
+yet; a percentage **height** on an inline box still has no containing block to be a
+share of.
 
 How it was seen:
 

@@ -929,7 +929,7 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
+| ~~**`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600**~~ **Done in Phase 949** ([phase](docs/phases/949-matchmedia-honours-not-only-and-refuses-the-unknown.md), [finding](docs/findings/949-not-was-read-as-nothing-and-everything-unknown-matched.md), the row struck by [#985](https://github.com/kb019063-hue/jarvis-worker/pull/985)) ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
 | | | | |
 | ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
 | | | | |

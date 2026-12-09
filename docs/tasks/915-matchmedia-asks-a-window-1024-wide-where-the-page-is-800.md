@@ -1,7 +1,8 @@
 # `matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600
 
 **Done in Phase 949** ([phase](../phases/949-matchmedia-honours-not-only-and-refuses-the-unknown.md),
-[finding](../findings/949-not-was-read-as-nothing-and-everything-unknown-matched.md)): the landing watch's
+[finding](../findings/949-not-was-read-as-nothing-and-everything-unknown-matched.md); the row struck by
+[#985](https://github.com/kb019063-hue/jarvis-worker/pull/985)): the landing watch's
 second matrix caught the constant window among what its first cut lost, and the evaluator behind
 `matchMedia` and a sheet's `media` asks the page's own viewport now — the realm's, the start-up screen only
 where there is no realm — so the three who ask (`matchMedia`, the sheet's `media` list, the `@media` the

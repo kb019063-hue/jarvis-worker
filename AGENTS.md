@@ -682,8 +682,6 @@ was when the last watch ended.
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
-| ~~**An absolutely positioned box with no offsets is at the origin, not its static position**~~ **Done in Phase 774** ([phase](docs/phases/774-an-absolutely-positioned-box-with-no-offsets-takes-its-static-position.md), [finding](docs/findings/774-an-absolutely-positioned-box-was-placed-at-the-corner-of-its-containing-block.md)) ([task](docs/tasks/759-absolutely-positioned-boxes-ignore-their-static-position.md)) | | | |
-| | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
 | **An explicitly sized caption widens the table wrapper but not the grid** ([task](docs/tasks/929-an-explicit-caption-widens-the-table-wrapper-but-not-the-grid.md)) | | | |
@@ -714,8 +712,6 @@ was when the last watch ended.
 | | | | |
 | **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
-| | | | |
-| ~~**A `columns` shorthand is stored as text, and its longhands stay empty**~~ **Done in Phase 983** ([phase](docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md), [finding](docs/findings/983-what-a-columns-shorthand-costs.md)) ([task](docs/tasks/973-a-columns-shorthand-is-stored-as-text.md)) | | | |
 | | | | |
 | **An elliptical `border-radius` is dropped, and a rule loses the declaration** ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
 | | | | |
@@ -827,8 +823,6 @@ was when the last watch ended.
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
 | | | | |
-| ~~**A declaration in a single-statement body is refused**~~ **Done in Phase 978** ([phase](docs/phases/978-for-heads-templates-sloppy-let-and-restricted-globals.md), [finding](docs/findings/978-remaining-early-errors-and-restricted-globals.md)) ([task](docs/tasks/953-a-declaration-in-a-single-statement-body-is-refused.md)) | | | |
-| | | | |
 | **An async or generator function redeclared in a sloppy block is refused** ([task](docs/tasks/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md)) | | | |
 | | | | |
 | **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
@@ -866,6 +860,12 @@ was when the last watch ended.
 | **Three of a function's scope: the inner of two block functions of one name does not reach the function, a block function named `arguments` does not replace the object, and a default parameter's closure does not see what the body assigns** ([task](docs/tasks/972-three-of-a-functions-scope.md)) | | | |
 | | | | |
 | **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
+| | | | |
+| **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
+| | | | |
+| **A 2D context has no `canvas`: `ctx.canvas` is `undefined`, so `ctx.canvas.width`, `ctx.canvas.toDataURL()` and `drawImage(other.canvas, 0, 0)` throw** ([task](docs/tasks/980-a-2d-context-has-no-canvas.md)) | | | |
+| | | | |
+| **Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel** ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
 | | | | |
 | **Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven** ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
 | | | | |
@@ -939,8 +939,6 @@ was when the last watch ended.
 | | | | |
 | **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
 | | | | |
-| ~~**A sheet's `media` list follows its attribute only at the next cascade, and not when the attribute is written with the value it has**~~ **Done in Phase 966** ([phase](docs/phases/966-a-sheet-media-list-updates-on-an-attribute-write.md), [finding](docs/findings/966-comparing-the-attribute-text-missed-writes.md)) ([task](docs/tasks/868-a-sheets-media-list-follows-the-attribute-at-the-next-cascade.md)) | | | |
-| | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
@@ -951,7 +949,9 @@ was when the last watch ended.
 | | | | |
 | ~~**Covered Devanagari nukta composites do not decompose for shaping**~~ **Done in Phase 955** ([phase](docs/phases/955-font-aware-devanagari-nukta-normalization.md), [finding](docs/findings/955-covered-indic-composites-skipped-normalization.md)) ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
 | | | | |
-| **Non-Indic default ignorables paint notdef when the font has no space glyph** ([task](docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)) | | | |
+| ~~**Non-Indic default ignorables paint notdef when the font has no space glyph**~~ **Done in Phase 977** ([phase](docs/phases/977-default-ignorables-without-space.md), [finding](docs/findings/977-invisible-controls-painted-missing-glyphs.md)) ([task](docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)) | | | |
+| | | | |
+| **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |

@@ -33,7 +33,7 @@ JsValue species_constructor(const JsValue& obj, const JsValue& default_ctor) {
     }
     JsValue s = c.get_property(kSymbolSpeciesKey);
     if (s.is_nullish()) return default_ctor;
-    if (!s.is_function()) js_throw_type_error("Symbol.species is not a constructor");
+    if (!js_is_constructor(s)) js_throw_type_error("Symbol.species is not a constructor");
     return s;
 }
 
@@ -2014,8 +2014,10 @@ void js_iterate(const JsValue& iterable, const std::function<bool(const JsValue&
 
 void iterate_with_method(const JsValue& iterable, const JsValue& method,
                          const std::function<bool(const JsValue&)>& visit) {
-    if (js_iterates_as_builtin(iterable)) {
-        js_iterate(iterable, visit);
+    const bool is_string = iterable.type == JsType::String;
+    if (js_iterates_as_builtin(iterable) || method_is_installed(iterable, method)) {
+        if (is_string) visit_code_points(iterable, visit);
+        else visit_elements(iterable, visit);
         return;
     }
     iterate_with(iterable, method, visit);

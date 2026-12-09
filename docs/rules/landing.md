@@ -171,6 +171,20 @@ board says so.
   is told it is the remedy.
 - **A note without a name** was counted as its agent's answer by
   `record.py`. `watch.sh note N FILE` puts the name at its head.
+- **A tool's count taken for the fact** (#941, 8 December): `between`
+  said "16 passed, 6 skipped" of a head on which all 22 jobs had passed,
+  because a cancelled run had written its `skipped` records last. The
+  line `was merged against a rule` stood for ten hours, and the report
+  named the agent. Before such a line is written, the run itself is read
+  (`gh api repos/OWNER/REPO/actions/runs/ID/jobs`). A line that proves
+  wrong is rewritten where it stands, on the board and in #N, to begin
+  `Lander: taken back on …`: the record then no longer counts it, and
+  what it said stays below, quoted.
+- **A tool that landed untried** (8 December): the guard for two landing
+  sessions passed its own test and refused nothing when a watch was run
+  under the second name, because `watch.sh` did not pass the name on. A
+  tool is tried the way it will be run, before the lot it is in is
+  pushed.
 - **Right by coincidence is right** (#930, #951): a case `main` answers
   as the browser does for the wrong reason is lost all the same when a
   pull request takes it away. Why `main` is right is not the landing

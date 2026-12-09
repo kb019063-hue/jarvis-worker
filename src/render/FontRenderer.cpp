@@ -4547,12 +4547,40 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             }
         }
 
-        if (reverse_rtl && n > 1u) {
+        // HB12.1 hb_ot_hide_default_ignorables / delete_glyphs_inplace:
+        // a real space preserves zero-advance slots; without one, remove only
+        // surviving default-ignorables, not real missing visible glyphs. Keep
+        // slots through all attachment resolution above, then compact so RTL
+        // and logical output share the same rule and no index is invalidated.
+        if (glyph_index(0x0020u) == 0) {
+            std::size_t out = 0;
+            for (std::size_t i = 0; i < n; ++i) {
+                if ((run[i].feature_mask & kDefaultIgnorableBit) != 0u) {
+                    const uint32_t cluster = run[i].cluster;
+                    if (i + 1u < n && cluster == run[i + 1u].cluster) continue;
+                    if (out) {
+                        const uint32_t previous = run[out - 1u].cluster;
+                        if (cluster < previous) {
+                            for (std::size_t k = out; k && run[k - 1u].cluster == previous; --k)
+                                run[k - 1u].cluster = cluster;
+                        }
+                    } else if (i + 1u < n) {
+                        merge_slot_clusters(run, i, i, i + 2u);
+                    }
+                    continue;
+                }
+                if (out != i) run[out] = run[i];
+                ++out;
+            }
+            run.resize(out);
+        }
+
+        if (reverse_rtl && run.size() > 1u) {
             // Match HarfBuzz's final RTL buffer reversal (`[mark_k, ..., mark_1, base]`
             // within each cluster, clusters ordered right-to-left). Both anchored marks
             // (via Stage 4b's `(j, i]` advance sum) and unanchored zero-advance marks
             // precede their base at its visual cell origin.
-            for (std::size_t k = n; k-- > 0;) {
+            for (std::size_t k = run.size(); k-- > 0;) {
                 PositionedGlyph pg;
                 pg.glyph = run[k].glyph;
                 pg.x_advance = run[k].x_advance;
@@ -4565,14 +4593,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
                 result.push_back(pg);
             }
         } else {
-            // HarfBuzz removes surviving default-ignorables when the font has
-            // no space glyph to hide them with. In Indic, retain their slots
-            // through normalization / GSUB / GPOS for barriers and attachment
-            // indices, then omit them here: glyph 0 may have visible .notdef ink.
-            // Other scripts retain their existing ignorable-output policy.
-            const bool delete_indic_ignorables = script_tag == kTagDev2 && glyph_index(0x0020u) == 0;
             for (const ShapingGlyph& st : run) {
-                if (delete_indic_ignorables && (st.feature_mask & kDefaultIgnorableBit) != 0u) continue;
                 PositionedGlyph pg;
                 pg.glyph = st.glyph;
                 pg.x_advance = st.x_advance;

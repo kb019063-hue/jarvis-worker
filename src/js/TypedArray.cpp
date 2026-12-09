@@ -21,8 +21,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -295,9 +297,17 @@ JsValue read_live(const TypedArrayData& data, std::size_t index) {
                      data.type));
 }
 
+constexpr std::size_t kMaxArrayBufferByteLength = 1ull << 31; // 2 GiB allocation ceiling
+
 std::shared_ptr<ArrayBufferData> make_fixed_buffer(std::size_t byte_length) {
+    if (byte_length > kMaxArrayBufferByteLength)
+        js_throw_range_error("Array buffer allocation failed");
     auto buf = std::make_shared<ArrayBufferData>();
-    buf->bytes.assign(byte_length, 0);
+    try {
+        buf->bytes.assign(byte_length, 0);
+    } catch (const std::bad_alloc&) {
+        js_throw_range_error("Array buffer allocation failed");
+    }
     buf->max_byte_length = byte_length;
     buf->resizable = false;
     return buf;
@@ -331,16 +341,20 @@ std::optional<std::size_t> parse_index(const std::string& name) {
     return value;
 }
 
+// ECMA-262 §7.1.21 CanonicalNumericIndexString(argument).
+bool is_canonical_numeric_index(const std::string& name) {
+    if (name.empty()) return false;
+    const char c = name[0];
+    if (c != '-' && (c < '0' || c > '9') && c != 'I' && c != 'N') return false;
+    if (name == "-0" || name == "NaN" || name == "Infinity" || name == "-Infinity") return true;
+    if (parse_index(name)) return true;
+    const double number = js_to_number(JsValue::make_string(name));
+    if (!std::isfinite(number)) return false;
+    return js_number_to_string(number) == name;
+}
+
 std::shared_ptr<ArrayBufferData> buffer_of(const JsValue& value);
 std::shared_ptr<TypedArrayData> view_of(const JsValue& value);
-
-bool typed_array_view_is_out_of_bounds(const JsValue& value) {
-    if (!is_buffer_source(value) || !value.is_object()) return false;
-    // A DataView or an ArrayBuffer is not a typed array; only a view has the
-    // typed-array length a detached buffer makes unknowable.
-    auto data = view_of(value);
-    return data && is_out_of_bounds(*data);
-}
 
 std::shared_ptr<DataViewData> dataview_of(const JsValue& value);
 JsValue make_buffer_object(const std::shared_ptr<ArrayBufferData>& bytes);
@@ -368,9 +382,16 @@ public:
     bool get(JsObject* self, const std::string& name, JsValue& out) override {
         (void)self;
         if (const auto index = parse_index(name)) {
-            if (*index >= effective_length(*m_data)) return false;
+            if (*index >= effective_length(*m_data)) {
+                out = JsValue::make_undefined();
+                return true;
+            }
             out = JsValue::make_number(
                 load_element(elements_of_const(*m_data) + *index * element_size(m_data->type), m_data->type));
+            return true;
+        }
+        if (is_canonical_numeric_index(name)) {
+            out = JsValue::make_undefined();
             return true;
         }
         return false;
@@ -379,19 +400,67 @@ public:
     SetResult set(JsObject* self, const std::string& name, const JsValue& value) override {
         (void)self;
         const auto index = parse_index(name);
-        if (!index) return SetResult::NotHandled;
+        if (!index) {
+            if (is_canonical_numeric_index(name)) {
+                js_to_number(value);
+                return SetResult::Handled;
+            }
+            return SetResult::NotHandled;
+        }
         // An immutable backing store makes the indexed properties read-only;
         // return the refusal before coercing the assigned value.
         if (m_data->buffer->immutable) return SetResult::Refused;
-        // A canonical index past the end is dealt with and dropped, as the
-        // standard says: `ta[5] = 9` on a length-2 view does not make a
-        // property, so `ta[5]` stays undefined. Re-check after js_to_number
-        // because valueOf() can detach or shrink the underlying buffer.
-        if (*index >= effective_length(*m_data)) return SetResult::Handled;
+        // §10.4.5.9 TypedArraySetElement: always coerce with ToNumber first,
+        // then check IsValidIntegerIndex against the live length so valueOf()
+        // resizing the buffer either into bounds or out of bounds applies.
         const double numeric = js_to_number(value);
         if (*index >= effective_length(*m_data)) return SetResult::Handled;
         store_element(elements_of(*m_data) + *index * element_size(m_data->type), m_data->type, numeric);
         return SetResult::Handled;
+    }
+
+    bool define_own_property(JsObject* self, const std::string& name,
+                             bool wants_accessor, bool has_writable, bool writable,
+                             bool has_enumerable, bool enumerable,
+                             bool has_configurable, bool configurable,
+                             bool has_value, const JsValue& value, bool& result) override {
+        (void)self;
+        if (!is_canonical_numeric_index(name)) return false;
+        const auto index = parse_index(name);
+        if (!index || *index >= effective_length(*m_data)) {
+            result = false;
+            return true;
+        }
+        if (m_data->buffer->immutable) {
+            const double current = load_element(
+                elements_of_const(*m_data) + *index * element_size(m_data->type), m_data->type);
+            if (wants_accessor ||
+                (has_enumerable && !enumerable) ||
+                (has_configurable && configurable) ||
+                (has_writable && writable) ||
+                (has_value && !js_same_value(value, JsValue::make_number(current)))) {
+                result = false;
+                return true;
+            }
+            result = true;
+            return true;
+        }
+        if (wants_accessor ||
+            (has_configurable && !configurable) ||
+            (has_enumerable && !enumerable) ||
+            (has_writable && !writable)) {
+            result = false;
+            return true;
+        }
+        if (has_value) {
+            const double numeric = js_to_number(value);
+            if (*index < effective_length(*m_data)) {
+                store_element(elements_of(*m_data) + *index * element_size(m_data->type),
+                              m_data->type, numeric);
+            }
+        }
+        result = true;
+        return true;
     }
 
     bool has(JsObject* self, const std::string& name) override {
@@ -400,10 +469,21 @@ public:
         return index && *index < effective_length(*m_data);
     }
 
+    bool blocks_prototype(JsObject* self, const std::string& name) override {
+        (void)self;
+        return is_canonical_numeric_index(name);
+    }
+
     bool remove(JsObject* self, const std::string& name, bool& result) override {
         (void)self;
         const auto index = parse_index(name);
-        if (!index) return false;
+        if (!index) {
+            if (is_canonical_numeric_index(name)) {
+                result = true;
+                return true;
+            }
+            return false;
+        }
         if (*index >= effective_length(*m_data)) {
             result = true;
             return true;
@@ -477,6 +557,7 @@ std::shared_ptr<ArrayBufferData> buffer_of(const JsValue& value) {
 
 struct TypedArrayRealm {
     JsObject* array_buffer_proto{nullptr};
+    JsObject* array_buffer_ctor_cell{nullptr};
     JsObject* dataview_proto{nullptr};
     JsObject* typed_array_proto{nullptr};
     JsObject* protos[kElementTypeCount]{};
@@ -638,21 +719,25 @@ JsValue construct_view(Args args, ElementType self_type) {
     require_new(what);
     const JsValue& first = js_arg(args, 0);
 
-    // A derived construction already has its object; a plain one is made here.
-    const JsValue* derived = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
-    JsObject* proto = derived && derived->object_val ? derived->object_val->prototype
-                                                    : realm().protos[static_cast<int>(type)];
-
+    // Resolve NewTarget.prototype lazily (only once argument coercion and
+    // validation succeed), per §23.2.5.1 AllocateTypedArray ordering.
+    const JsValue* derived = nullptr;
+    auto resolve_derived = [&]() {
+        derived = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
+    };
     auto finish = [&](std::shared_ptr<TypedArrayData> data) {
+        if (!derived) resolve_derived();
         if (derived && derived->object_val) {
             JsObject* cell = derived->object_val.get();
             cell->exotic = std::make_shared<TypedArrayView>(data);
             return JsValue::make_object(cell);
         }
+        JsObject* proto = realm().protos[static_cast<int>(type)];
         return make_view_object(std::move(data), proto);
     };
 
     if (first.is_undefined()) {
+        resolve_derived();
         auto data = std::make_shared<TypedArrayData>();
         data->buffer = make_fixed_buffer(0);
         data->type = type;
@@ -688,6 +773,22 @@ JsValue construct_view(Args args, ElementType self_type) {
                                         ": the buffer length is not a multiple of the element size");
                 length = (buffer->bytes.size() - offset) / size;
             }
+        } else {
+            if (length > (std::numeric_limits<std::size_t>::max() - offset) / size ||
+                offset + length * size > buffer->bytes.size()) {
+                js_throw_type_error(std::string(what) + ": the view runs past the end of the buffer");
+            }
+        }
+        // §23.2.5.1.3 step 6: AllocateTypedArray resolves NewTarget.prototype,
+        // whose getter may detach or resize the buffer before binding.
+        resolve_derived();
+        if (!has_length && !buffer->resizable) {
+            if (buffer->detached)
+                js_throw_type_error(std::string(what) + ": the buffer was detached");
+            if (buffer->bytes.size() < offset || (buffer->bytes.size() - offset) % size != 0)
+                js_throw_type_error(std::string(what) +
+                                    ": the buffer length is not a multiple of the element size");
+            length = (buffer->bytes.size() - offset) / size;
         }
         return finish(make_view_data(std::move(buffer), offset, length, length_tracking, type, what));
     }
@@ -696,6 +797,9 @@ JsValue construct_view(Args args, ElementType self_type) {
             js_throw_type_error(std::string(what) + ": the source buffer was detached or resized out of bounds");
         const std::size_t count = effective_length(*other);
         const std::size_t size = static_cast<std::size_t>(element_size(type));
+        if (count > kMaxArrayBufferByteLength / size)
+            js_throw_range_error(std::string(what) + ": the length is too large");
+        resolve_derived();
         auto data = std::make_shared<TypedArrayData>();
         data->buffer = make_fixed_buffer(count * size);
         data->length = count;
@@ -708,35 +812,49 @@ JsValue construct_view(Args args, ElementType self_type) {
         return finish(std::move(data));
     }
     if (first.is_object_like()) {
-        // A sequence or an array-like: the length is known only after the copy,
-        // so take the elements first and size the buffer to them.
-        std::vector<double> values;
-        const bool sequenced = first.is_array() || first.get_property("@@iterator").is_function();
-        if (sequenced) {
-            js_iterate(first, [&](const JsValue& value) {
-                values.push_back(js_to_number(value));
+        // §23.2.5.1.1 / §23.2.5.1.4: collect raw values or length first,
+        // allocate buffer before converting elements with ToNumber so element
+        // coercions cannot alter the iterator length, and validate length limit.
+        const std::size_t elem_size = static_cast<std::size_t>(element_size(type));
+        std::vector<JsValue> raw_values;
+        JsValue iterator_method;
+        if (js_iterator_method(first, iterator_method)) {
+            iterate_with_method(first, iterator_method, [&](const JsValue& value) {
+                raw_values.push_back(value);
                 return true;
             });
+            if (raw_values.size() > kMaxArrayBufferByteLength / elem_size)
+                js_throw_range_error(std::string(what) + ": the length is too large");
         } else {
-            const double count = to_integer_or_infinity(js_to_number(first.get_property("length")));
-            for (double i = 0; i < count; ++i) values.push_back(js_to_number(first.get_property(js_number_to_string(i))));
+            const double count_d = to_integer_or_infinity(js_to_number(first.get_property("length")));
+            const double clamped = std::min(std::max(count_d, 0.0), 9007199254740991.0);
+            if (clamped > static_cast<double>(kMaxArrayBufferByteLength / elem_size))
+                js_throw_range_error(std::string(what) + ": the length is too large");
+            const std::size_t count = static_cast<std::size_t>(clamped);
+            raw_values.reserve(count);
+            for (std::size_t i = 0; i < count; ++i)
+                raw_values.push_back(first.get_property(std::to_string(i)));
         }
+        resolve_derived();
         auto data = std::make_shared<TypedArrayData>();
-        data->buffer = make_fixed_buffer(values.size() * static_cast<std::size_t>(element_size(type)));
-        data->length = values.size();
+        data->buffer = make_fixed_buffer(raw_values.size() * elem_size);
+        data->length = raw_values.size();
         data->type = type;
-        for (std::size_t i = 0; i < values.size(); ++i)
-            store_element(elements_of(*data) + i * element_size(type), type, values[i]);
+        for (std::size_t i = 0; i < raw_values.size(); ++i)
+            store_element(elements_of(*data) + i * elem_size, type, js_to_number(raw_values[i]));
         return finish(std::move(data));
     }
 
     const double length_number = require_count(first, what);
-    if (std::isinf(length_number))
+    const std::size_t elem_size = static_cast<std::size_t>(element_size(type));
+    if (std::isinf(length_number) ||
+        length_number > static_cast<double>(kMaxArrayBufferByteLength / elem_size))
         js_throw_range_error(std::string(what) + ": the length is too large");
+    resolve_derived();
     auto data = std::make_shared<TypedArrayData>();
     data->length = static_cast<std::size_t>(length_number);
     data->type = type;
-    data->buffer = make_fixed_buffer(data->length * static_cast<std::size_t>(element_size(type)));
+    data->buffer = make_fixed_buffer(data->length * elem_size);
     return finish(std::move(data));
 }
 
@@ -972,12 +1090,26 @@ JsValue construct_data_view(Args args) {
     } else {
         length = buffer_byte_length - offset;
     }
+    // §25.3.2.1 step 10: OrdinaryCreateFromConstructor(NewTarget, "%DataView.prototype%", ...).
+    // Accessing newTarget.prototype may invoke a getter that detaches or resizes the buffer.
+    const JsValue* derived = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
+    // Steps 11-15: re-validate detachment and buffer bounds after NewTarget prototype lookup.
+    if (buffer->detached)
+        js_throw_type_error("DataView: the buffer was detached");
+    buffer_byte_length = buffer->bytes.size();
+    if (offset > buffer_byte_length)
+        js_throw_range_error("DataView: the byteOffset is past the end of the buffer");
+    if (has_length) {
+        if (length > buffer_byte_length - offset)
+            js_throw_range_error("DataView: the byteLength runs past the end of the buffer");
+    } else if (!buffer->resizable) {
+        length = buffer_byte_length - offset;
+    }
     auto data = std::make_shared<DataViewData>();
     data->buffer = std::move(buffer);
     data->byte_offset = offset;
     data->byte_length = length;
     data->length_tracking = length_tracking;
-    const JsValue* derived = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
     if (derived && derived->object_val) {
         JsObject* cell = derived->object_val.get();
         cell->exotic = std::make_shared<DataViewHolder>(data);
@@ -1001,7 +1133,9 @@ void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
     });
     constructor.define_property("prototype", proto_value, 0);
     js_define_hidden(proto, "constructor", constructor);
-    js_define_hidden(proto, "@@toStringTag", JsValue::make_string("DataView"));
+    // §25.3.4.20: { writable: false, enumerable: false, configurable: true }.
+    proto_value.define_property("@@toStringTag", JsValue::make_string("DataView"),
+                                PropertyMap::Configurable);
 
     define_proto_accessor(proto, "buffer", [](Args) {
         auto data = require_dataview_slot(JsValue::current_this(), "get DataView.prototype.buffer");
@@ -1087,6 +1221,8 @@ JsValue array_buffer_copy_and_detach(const JsValue& receiver, Args args,
         new_resizable ? buffer->max_byte_length : new_byte_length;
     if (new_byte_length > new_max_byte_length)
         js_throw_range_error(std::string(what) + ": newByteLength exceeds maxByteLength");
+    if (new_byte_length > kMaxArrayBufferByteLength)
+        js_throw_range_error(std::string(what) + ": newByteLength exceeds allocation limit");
 
     auto next = std::make_shared<ArrayBufferData>();
     next->resizable = new_resizable;
@@ -1096,7 +1232,11 @@ JsValue array_buffer_copy_and_detach(const JsValue& receiver, Args args,
     if (new_byte_length == buffer->bytes.size()) {
         next->bytes = std::move(buffer->bytes);
     } else {
-        next->bytes.assign(new_byte_length, 0);
+        try {
+            next->bytes.assign(new_byte_length, 0);
+        } catch (const std::bad_alloc&) {
+            js_throw_range_error(std::string(what) + ": buffer allocation failed");
+        }
         if (copy_len > 0) std::memcpy(next->bytes.data(), buffer->bytes.data(), copy_len);
     }
 
@@ -1126,12 +1266,20 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
                 resizable = true;
             }
         }
-        auto bytes = std::make_shared<ArrayBufferData>();
-        bytes->bytes.assign(byte_length, 0);
-        bytes->max_byte_length = max_byte_length;
-        bytes->resizable = resizable;
+        // §25.1.2.1 AllocateArrayBuffer step 1: OrdinaryCreateFromConstructor runs
+        // before CreateByteDataBlock so NewTarget.prototype errors precede RangeError.
         const JsValue* derived =
             JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
+        if (byte_length > kMaxArrayBufferByteLength || max_byte_length > kMaxArrayBufferByteLength)
+            js_throw_range_error("ArrayBuffer: allocation size exceeds maximum allowed length");
+        auto bytes = std::make_shared<ArrayBufferData>();
+        try {
+            bytes->bytes.assign(byte_length, 0);
+        } catch (const std::bad_alloc&) {
+            js_throw_range_error("ArrayBuffer: allocation failed");
+        }
+        bytes->max_byte_length = max_byte_length;
+        bytes->resizable = resizable;
         if (derived && derived->object_val) {
             JsObject* cell = derived->object_val.get();
             bytes->owner_object = cell;
@@ -1141,8 +1289,18 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
         return make_buffer_object(bytes);
     });
     constructor.define_property("prototype", proto_value, 0);
+    realm().array_buffer_ctor_cell = constructor.as_prototype();
+    // §25.1.4.3 get ArrayBuffer [ @@species ]
+    {
+        JsValue species_getter =
+            js_make_method("get [Symbol.species]", 0, [](Args) { return JsValue::current_this(); });
+        constructor.define_accessor(kSymbolSpeciesKey, species_getter,
+                                    JsValue::make_undefined(), PropertyMap::Configurable);
+    }
     js_define_hidden(proto, "constructor", constructor);
-    js_define_hidden(proto, "@@toStringTag", JsValue::make_string("ArrayBuffer"));
+    // §25.1.5.4: { writable: false, enumerable: false, configurable: true }.
+    proto_value.define_property("@@toStringTag", JsValue::make_string("ArrayBuffer"),
+                                PropertyMap::Configurable);
 
     define_proto_accessor(proto, "byteLength", [](Args) {
         auto buffer = buffer_of(JsValue::current_this());
@@ -1209,27 +1367,40 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
     });
 
     js_define_method(proto, "slice", 2, [](Args args) {
-        auto buffer = buffer_of(JsValue::current_this());
+        const JsValue self = JsValue::current_this();
+        auto buffer = buffer_of(self);
         if (!buffer) js_throw_type_error("ArrayBuffer.prototype.slice: receiver is not an ArrayBuffer");
         if (buffer->detached) js_throw_type_error("ArrayBuffer.prototype.slice: the buffer was detached");
         std::size_t begin = 0;
         std::size_t end = 0;
         clamp_range(args, 0, buffer->bytes.size(), begin, end);
-        if (buffer->detached) js_throw_type_error("ArrayBuffer.prototype.slice: the buffer was detached");
+        const std::size_t new_len = end > begin ? (end - begin) : 0;
+        const JsValue default_ctor = JsValue::make_object(realm().array_buffer_ctor_cell);
+        const JsValue ctor = species_constructor(self, default_ctor);
+        JsValue made = js_construct(ctor, {JsValue::make_number(static_cast<double>(new_len))});
+        auto next = buffer_of(made);
+        if (!next)
+            js_throw_type_error("ArrayBuffer.prototype.slice: species constructor did not return an ArrayBuffer");
+        if (next->detached)
+            js_throw_type_error("ArrayBuffer.prototype.slice: species constructor returned a detached ArrayBuffer");
+        if (next->immutable)
+            js_throw_type_error("ArrayBuffer.prototype.slice: species constructor returned an immutable ArrayBuffer");
+        if (next.get() == buffer.get())
+            js_throw_type_error("ArrayBuffer.prototype.slice: species constructor returned this ArrayBuffer");
+        if (next->bytes.size() < new_len)
+            js_throw_type_error("ArrayBuffer.prototype.slice: species constructor returned an ArrayBuffer that is too small");
+        if (buffer->detached)
+            js_throw_type_error("ArrayBuffer.prototype.slice: the buffer was detached");
         const std::size_t cur_len = buffer->bytes.size();
-        const std::size_t copy_len = end > begin ? (end - begin) : 0;
-        auto copy = make_fixed_buffer(copy_len);
-        if (copy_len > 0 && begin < cur_len) {
-            const std::size_t avail = std::min(copy_len, cur_len - begin);
-            std::memcpy(copy->bytes.data(), buffer->bytes.data() + begin, avail);
-        }
-        return make_buffer_object(copy);
+        const std::size_t avail = begin < cur_len ? std::min(new_len, cur_len - begin) : 0;
+        if (avail > 0) std::memcpy(next->bytes.data(), buffer->bytes.data() + begin, avail);
+        return made;
     });
 
-    constructor.define_property("isView", js_make_native("isView", 1, [](Args args) {
+    constructor.define_property("isView", js_make_method("isView", 1, [](Args args) {
         const JsValue& value = js_arg(args, 0);
         return JsValue::make_boolean(view_of(value) != nullptr || dataview_of(value) != nullptr);
-    }), 0);
+    }), PropertyMap::Hidden);
 
     global.define("ArrayBuffer", constructor);
 }
@@ -1257,17 +1428,28 @@ struct CreatedTypedArray {
     std::shared_ptr<TypedArrayData> data;
 };
 
-CreatedTypedArray typed_array_create_from_constructor(const JsValue& constructor, std::size_t length,
-                                                      const char* what) {
-    JsValue made = js_construct(constructor, {JsValue::make_number(static_cast<double>(length))});
+CreatedTypedArray typed_array_create_from_args(const JsValue& constructor,
+                                               const std::vector<JsValue>& args_list,
+                                               const char* what, bool require_writable,
+                                               std::optional<std::size_t> min_length) {
+    JsValue made = js_construct(constructor, args_list);
     auto data = view_of(made);
     if (!data)
         js_throw_type_error(std::string(what) + ": the constructor did not make a typed array");
     if (is_out_of_bounds(*data))
         js_throw_type_error(std::string(what) + ": the result was detached or resized out of bounds");
-    if (effective_length(*data) < length)
+    if (require_writable && data->buffer->immutable)
+        js_throw_type_error(std::string(what) + ": the result buffer is immutable");
+    if (min_length && effective_length(*data) < *min_length)
         js_throw_type_error(std::string(what) + ": the result is shorter than the elements it must hold");
     return CreatedTypedArray{std::move(made), std::move(data)};
+}
+
+CreatedTypedArray typed_array_create_from_constructor(const JsValue& constructor, std::size_t length,
+                                                      const char* what) {
+    return typed_array_create_from_args(
+        constructor, {JsValue::make_number(static_cast<double>(length))}, what,
+        /*require_writable=*/true, length);
 }
 
 /// §10.4.5.5 [[Set]] on a typed array, with `throw` true: the value is converted
@@ -1292,6 +1474,14 @@ CreatedTypedArray typed_array_species_create(const JsValue& exemplar, const Type
     const JsValue default_ctor = JsValue::make_object(realm().ctor_cells[static_cast<int>(data.type)]);
     const JsValue ctor = species_constructor(exemplar, default_ctor);
     return typed_array_create_from_constructor(ctor, length, what);
+}
+
+CreatedTypedArray typed_array_species_create_args(const JsValue& exemplar, const TypedArrayData& data,
+                                                  const std::vector<JsValue>& args_list,
+                                                  const char* what, bool require_writable) {
+    const JsValue default_ctor = JsValue::make_object(realm().ctor_cells[static_cast<int>(data.type)]);
+    const JsValue ctor = species_constructor(exemplar, default_ctor);
+    return typed_array_create_from_args(ctor, args_list, what, require_writable, std::nullopt);
 }
 
 /// §23.2.2.1 %TypedArray%.from(source, mapfn, thisArg).
@@ -1339,10 +1529,10 @@ JsValue typed_array_from_impl(Args args) {
                        {element, JsValue::make_number(static_cast<double>(index))});
     };
 
-    const JsValue iterator_method = source.get_property("@@iterator");
-    if (iterator_method.is_function() && !iterator_method.is_undefined()) {
+    JsValue iterator_method;
+    if (js_iterator_method(source, iterator_method)) {
         std::vector<JsValue> values;
-        js_iterate(source, [&](const JsValue& value) {
+        iterate_with_method(source, iterator_method, [&](const JsValue& value) {
             values.push_back(value);
             return true;
         });
@@ -1585,52 +1775,77 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     });
 
     js_define_method(proto, "subarray", 2, [](Args args) {
-        auto data = view_of(JsValue::current_this());
+        const JsValue self = JsValue::current_this();
+        auto data = view_of(self);
         if (!data) js_throw_type_error("TypedArray.prototype.subarray: receiver is not a typed array");
-        if (is_out_of_bounds(*data))
-            js_throw_type_error("TypedArray.prototype.subarray: the buffer was detached or resized out of bounds");
+        // §23.2.3.28 steps 3-17: do not throw if initially out of bounds;
+        // srcLength is 0 when out-of-bounds and start/end coercion may resize
+        // the buffer back in bounds before TypedArraySpeciesCreate runs.
         const std::size_t len = effective_length(*data);
         const bool end_omitted = args.size() <= 1 || args[1].is_undefined();
         std::size_t begin = 0;
         std::size_t end = 0;
         clamp_range(args, 0, len, begin, end);
-        auto window = std::make_shared<TypedArrayData>(*data);
-        window->byte_offset = data->byte_offset + begin * static_cast<std::size_t>(element_size(data->type));
-        if (data->length_tracking && end_omitted) {
-            window->length_tracking = true;
-            window->length = 0;
-        } else {
-            window->length_tracking = false;
-            window->length = end - begin;
+        const std::size_t begin_byte_offset =
+            data->byte_offset + begin * static_cast<std::size_t>(element_size(data->type));
+        std::vector<JsValue> args_list;
+        args_list.push_back(buffer_object_for(data->buffer));
+        args_list.push_back(JsValue::make_number(static_cast<double>(begin_byte_offset)));
+        if (!(data->length_tracking && end_omitted)) {
+            const std::size_t new_length = end > begin ? (end - begin) : 0;
+            args_list.push_back(JsValue::make_number(static_cast<double>(new_length)));
         }
-        JsObject* self = JsValue::current_this().object_val.get();
-        JsObject* proto_of = self && self->prototype ? self->prototype : realm().protos[static_cast<int>(data->type)];
-        return make_view_object(std::move(window), proto_of);
+        return typed_array_species_create_args(self, *data, args_list, "TypedArray.prototype.subarray",
+                                               /*require_writable=*/false)
+            .object;
     });
 
     js_define_method(proto, "slice", 2, [](Args args) {
-        auto data = require_view(JsValue::current_this(), "TypedArray.prototype.slice");
+        const JsValue self = JsValue::current_this();
+        auto data = require_view(self, "TypedArray.prototype.slice");
         const std::size_t len = effective_length(*data);
         std::size_t begin = 0;
         std::size_t end = 0;
         clamp_range(args, 0, len, begin, end);
-        const std::size_t count = end - begin;
-        if (count > 0 && is_out_of_bounds(*data))
-            js_throw_type_error("TypedArray.prototype.slice: the buffer was detached or resized out of bounds");
-        const std::size_t size = static_cast<std::size_t>(element_size(data->type));
-        auto copy = std::make_shared<TypedArrayData>();
-        copy->buffer = make_fixed_buffer(count * size);
-        copy->length = count;
-        copy->type = data->type;
-        const std::size_t live_len = effective_length(*data);
-        if (count > 0 && begin < live_len) {
-            const std::size_t avail = std::min(count, live_len - begin);
-            std::memcpy(elements_of(*copy), elements_of_const(*data) + begin * size, avail * size);
+        const std::size_t count = end > begin ? (end - begin) : 0;
+        CreatedTypedArray created =
+            typed_array_species_create(self, *data, count, "TypedArray.prototype.slice");
+        if (count > 0) {
+            if (is_out_of_bounds(*data))
+                js_throw_type_error("TypedArray.prototype.slice: the buffer was detached or resized out of bounds");
+            const std::size_t live_len = effective_length(*data);
+            const std::size_t end_live = std::min(end, live_len);
+            const std::size_t actual_copy = end_live > begin ? (end_live - begin) : 0;
+            if (actual_copy > 0) {
+                if (created.data->type == data->type) {
+                    const std::size_t size = static_cast<std::size_t>(element_size(data->type));
+                    const std::size_t copy_elems =
+                        std::min(actual_copy, effective_length(*created.data));
+                    if (copy_elems > 0) {
+                        uint8_t* dst = elements_of(*created.data);
+                        const uint8_t* src = elements_of_const(*data) + begin * size;
+                        const std::size_t copy_bytes = copy_elems * size;
+                        if (created.data->buffer.get() == data->buffer.get()) {
+                            // §23.2.3.26 step 14.g.ix: forward byte-by-byte copy when sharing buffer.
+                            for (std::size_t b = 0; b < copy_bytes; ++b) dst[b] = src[b];
+                        } else {
+                            std::memcpy(dst, src, copy_bytes);
+                        }
+                    }
+                } else {
+                    const std::size_t src_size = static_cast<std::size_t>(element_size(data->type));
+                    for (std::size_t i = 0; i < actual_copy; ++i) {
+                        const double val = load_element(
+                            elements_of_const(*data) + (begin + i) * src_size, data->type);
+                        typed_array_set_index(*created.data, i, JsValue::make_number(val));
+                    }
+                }
+            }
         }
-        return make_view_object(std::move(copy), realm().protos[static_cast<int>(data->type)]);
+        return created.object;
     });
 
-    js_define_method(proto, "fill", 3, [](Args args) {
+    js_define_method(proto, "fill", 1, [](Args args) {
         auto data = require_view(JsValue::current_this(), "TypedArray.prototype.fill");
         if (data->buffer->immutable)
             js_throw_type_error("TypedArray.prototype.fill: the buffer is immutable");
@@ -1647,7 +1862,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         return JsValue::current_this();
     });
 
-    js_define_method(proto, "copyWithin", 3, [](Args args) {
+    js_define_method(proto, "copyWithin", 2, [](Args args) {
         auto data = require_view(JsValue::current_this(), "TypedArray.prototype.copyWithin");
         if (data->buffer->immutable)
             js_throw_type_error("TypedArray.prototype.copyWithin: the buffer is immutable");
@@ -2089,6 +2304,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
             const bool left_nan = std::isnan(left);
             const bool right_nan = std::isnan(right);
             if (left_nan || right_nan) return !left_nan && right_nan;
+            if (left == 0.0 && right == 0.0) return std::signbit(left) && !std::signbit(right);
             return left < right;
         });
     };
@@ -2136,11 +2352,10 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         const double relative = to_integer_or_infinity(js_to_number(js_arg(args, 0)));
         const double value = js_to_number(js_arg(args, 1));
         const double index = relative < 0 ? relative + static_cast<double>(len) : relative;
-        if (index < 0 || index >= static_cast<double>(len))
+        // §23.2.3.36 step 9: validate IsValidIntegerIndex against the live length after coercions.
+        if (is_out_of_bounds(*data) || index < 0 || index >= static_cast<double>(effective_length(*data)))
             js_throw_range_error("TypedArray.prototype.with: the index is out of range");
-        if (is_out_of_bounds(*data) || static_cast<std::size_t>(index) >= effective_length(*data))
-            js_throw_range_error("TypedArray.prototype.with: the index is out of range");
-        std::vector<double> values(len, 0.0);
+        std::vector<double> values(len, std::numeric_limits<double>::quiet_NaN());
         const std::size_t live_len = effective_length(*data);
         for (std::size_t i = 0; i < len; ++i) {
             if (i == static_cast<std::size_t>(index)) {
@@ -2439,16 +2654,20 @@ void install_one(JsEnvironment& global, ElementType type) {
             for (std::size_t i = 0; i < len; ++i) { out.push_back(hex[(bytes[i] >> 4) & 0xF]); out.push_back(hex[bytes[i] & 0xF]); }
             return JsValue::make_string(out);
         });
-        js_define_method(proto, "toBase64", 1, [](Args args) {
+        js_define_method(proto, "toBase64", 0, [](Args args) {
             auto data = require_view(JsValue::current_this(), "Uint8Array.prototype.toBase64");
             if (data->type != ElementType::Uint8) js_throw_type_error("Uint8Array.prototype.toBase64: receiver is not a Uint8Array");
-            if (is_out_of_bounds(*data)) js_throw_type_error("Uint8Array.prototype.toBase64: the buffer was detached or resized out of bounds");
             JsValue opts_val = args.size() >= 1 ? args[0] : JsValue::make_undefined();
             JsValue opts = get_options_object(opts_val);
             std::string alphabet = "base64";
             JsValue alpha_v = opts.get_property("alphabet");
-            if (!alpha_v.is_undefined()) { alphabet = js_to_string(alpha_v); if (alphabet != "base64" && alphabet != "base64url") js_throw_type_error("toBase64: alphabet must be 'base64' or 'base64url'"); }
+            if (!alpha_v.is_undefined()) {
+                if (alpha_v.type != JsType::String) js_throw_type_error("toBase64: alphabet must be a string");
+                alphabet = js_to_string(alpha_v);
+                if (alphabet != "base64" && alphabet != "base64url") js_throw_type_error("toBase64: alphabet must be 'base64' or 'base64url'");
+            }
             bool omit_padding = opts.get_property("omitPadding").is_truthy();
+            if (is_out_of_bounds(*data)) js_throw_type_error("Uint8Array.prototype.toBase64: the buffer was detached or resized out of bounds");
             std::size_t len = effective_length(*data);
             const uint8_t* bytes = elements_of_const(*data);
             std::string out = base64_encode_bytes(bytes, len, alphabet == "base64url", omit_padding);
@@ -2457,10 +2676,10 @@ void install_one(JsEnvironment& global, ElementType type) {
         js_define_method(proto, "setFromHex", 1, [](Args args) {
             auto data = require_view(JsValue::current_this(), "Uint8Array.prototype.setFromHex");
             if (data->type != ElementType::Uint8) js_throw_type_error("Uint8Array.prototype.setFromHex: receiver is not a Uint8Array");
-            if (is_out_of_bounds(*data)) js_throw_type_error("Uint8Array.prototype.setFromHex: the buffer was detached or resized out of bounds");
             if (data->buffer->immutable) js_throw_type_error("Uint8Array.prototype.setFromHex: the buffer is immutable");
             if (js_arg(args, 0).type != JsType::String) js_throw_type_error("Uint8Array.prototype.setFromHex: argument is not a string");
             std::string s = js_to_string(js_arg(args, 0));
+            if (is_out_of_bounds(*data)) js_throw_type_error("Uint8Array.prototype.setFromHex: the buffer was detached or resized out of bounds");
             std::size_t byte_len = effective_length(*data);
             auto res = from_hex_impl(s, byte_len);
             if (!res.bytes.empty()) {
@@ -2470,14 +2689,13 @@ void install_one(JsEnvironment& global, ElementType type) {
             if (res.has_error) js_throw_error(JsErrorKind::SyntaxError, res.error);
             JsObject* obj = Heap::default_heap().allocate_object();
             JsValue ret = JsValue::make_object(obj);
-            ret.define_property("read", JsValue::make_number(static_cast<double>(res.read)), 0);
-            ret.define_property("written", JsValue::make_number(static_cast<double>(res.bytes.size())), 0);
+            ret.define_property("read", JsValue::make_number(static_cast<double>(res.read)), PropertyMap::Default);
+            ret.define_property("written", JsValue::make_number(static_cast<double>(res.bytes.size())), PropertyMap::Default);
             return ret;
         });
-        js_define_method(proto, "setFromBase64", 2, [](Args args) {
+        js_define_method(proto, "setFromBase64", 1, [](Args args) {
             auto data = require_view(JsValue::current_this(), "Uint8Array.prototype.setFromBase64");
             if (data->type != ElementType::Uint8) js_throw_type_error("Uint8Array.prototype.setFromBase64: receiver is not a Uint8Array");
-            if (is_out_of_bounds(*data)) js_throw_type_error("Uint8Array.prototype.setFromBase64: the buffer was detached or resized out of bounds");
             if (data->buffer->immutable) js_throw_type_error("Uint8Array.prototype.setFromBase64: the buffer is immutable");
             if (js_arg(args, 0).type != JsType::String) js_throw_type_error("Uint8Array.prototype.setFromBase64: argument is not a string");
             std::string s = js_to_string(js_arg(args, 0));
@@ -2485,10 +2703,19 @@ void install_one(JsEnvironment& global, ElementType type) {
             JsValue opts = get_options_object(opts_val);
             std::string alphabet = "base64";
             JsValue alpha_v = opts.get_property("alphabet");
-            if (!alpha_v.is_undefined()) { alphabet = js_to_string(alpha_v); if (alphabet != "base64" && alphabet != "base64url") js_throw_type_error("setFromBase64: alphabet must be 'base64' or 'base64url'"); }
+            if (!alpha_v.is_undefined()) {
+                if (alpha_v.type != JsType::String) js_throw_type_error("setFromBase64: alphabet must be a string");
+                alphabet = js_to_string(alpha_v);
+                if (alphabet != "base64" && alphabet != "base64url") js_throw_type_error("setFromBase64: alphabet must be 'base64' or 'base64url'");
+            }
             std::string last_chunk = "loose";
             JsValue lch_v = opts.get_property("lastChunkHandling");
-            if (!lch_v.is_undefined()) { last_chunk = js_to_string(lch_v); if (last_chunk != "loose" && last_chunk != "strict" && last_chunk != "stop-before-partial") js_throw_type_error("setFromBase64: lastChunkHandling must be 'loose', 'strict' or 'stop-before-partial'"); }
+            if (!lch_v.is_undefined()) {
+                if (lch_v.type != JsType::String) js_throw_type_error("setFromBase64: lastChunkHandling must be a string");
+                last_chunk = js_to_string(lch_v);
+                if (last_chunk != "loose" && last_chunk != "strict" && last_chunk != "stop-before-partial") js_throw_type_error("setFromBase64: lastChunkHandling must be 'loose', 'strict' or 'stop-before-partial'");
+            }
+            if (is_out_of_bounds(*data)) js_throw_type_error("Uint8Array.prototype.setFromBase64: the buffer was detached or resized out of bounds");
             std::size_t byte_len = effective_length(*data);
             auto res = from_base64_impl(s, alphabet, last_chunk, byte_len);
             if (!res.bytes.empty()) {
@@ -2498,11 +2725,11 @@ void install_one(JsEnvironment& global, ElementType type) {
             if (res.has_error) js_throw_error(JsErrorKind::SyntaxError, res.error);
             JsObject* obj = Heap::default_heap().allocate_object();
             JsValue ret = JsValue::make_object(obj);
-            ret.define_property("read", JsValue::make_number(static_cast<double>(res.read)), 0);
-            ret.define_property("written", JsValue::make_number(static_cast<double>(res.bytes.size())), 0);
+            ret.define_property("read", JsValue::make_number(static_cast<double>(res.read)), PropertyMap::Default);
+            ret.define_property("written", JsValue::make_number(static_cast<double>(res.bytes.size())), PropertyMap::Default);
             return ret;
         });
-        constructor.define_property("fromHex", js_make_native("fromHex", 1, [](Args args) {
+        constructor.define_property("fromHex", js_make_method("fromHex", 1, [](Args args) {
             if (args.empty()) js_throw_type_error("Uint8Array.fromHex: missing argument");
             if (args[0].type != JsType::String) js_throw_type_error("Uint8Array.fromHex: argument is not a string");
             std::string s = js_to_string(args[0]);
@@ -2514,8 +2741,8 @@ void install_one(JsEnvironment& global, ElementType type) {
             data->type = ElementType::Uint8;
             if (!res.bytes.empty()) std::memcpy(elements_of(*data), res.bytes.data(), res.bytes.size());
             return make_view_object(std::move(data), realm().protos[static_cast<int>(ElementType::Uint8)]);
-        }), 0);
-        constructor.define_property("fromBase64", js_make_native("fromBase64", 1, [](Args args) {
+        }), PropertyMap::Hidden);
+        constructor.define_property("fromBase64", js_make_method("fromBase64", 1, [](Args args) {
             if (args.empty()) js_throw_type_error("Uint8Array.fromBase64: missing argument");
             if (args[0].type != JsType::String) js_throw_type_error("Uint8Array.fromBase64: argument is not a string");
             std::string s = js_to_string(args[0]);
@@ -2523,10 +2750,18 @@ void install_one(JsEnvironment& global, ElementType type) {
             JsValue opts = get_options_object(opts_val);
             std::string alphabet = "base64";
             JsValue alpha_v = opts.get_property("alphabet");
-            if (!alpha_v.is_undefined()) { alphabet = js_to_string(alpha_v); if (alphabet != "base64" && alphabet != "base64url") js_throw_type_error("fromBase64: alphabet must be 'base64' or 'base64url'"); }
+            if (!alpha_v.is_undefined()) {
+                if (alpha_v.type != JsType::String) js_throw_type_error("fromBase64: alphabet must be a string");
+                alphabet = js_to_string(alpha_v);
+                if (alphabet != "base64" && alphabet != "base64url") js_throw_type_error("fromBase64: alphabet must be 'base64' or 'base64url'");
+            }
             std::string last_chunk = "loose";
             JsValue lch_v = opts.get_property("lastChunkHandling");
-            if (!lch_v.is_undefined()) { last_chunk = js_to_string(lch_v); if (last_chunk != "loose" && last_chunk != "strict" && last_chunk != "stop-before-partial") js_throw_type_error("fromBase64: lastChunkHandling must be 'loose', 'strict' or 'stop-before-partial'"); }
+            if (!lch_v.is_undefined()) {
+                if (lch_v.type != JsType::String) js_throw_type_error("fromBase64: lastChunkHandling must be a string");
+                last_chunk = js_to_string(lch_v);
+                if (last_chunk != "loose" && last_chunk != "strict" && last_chunk != "stop-before-partial") js_throw_type_error("fromBase64: lastChunkHandling must be 'loose', 'strict' or 'stop-before-partial'");
+            }
             auto res = from_base64_impl(s, alphabet, last_chunk, SIZE_MAX);
             if (res.has_error) js_throw_error(JsErrorKind::SyntaxError, res.error);
             auto data = std::make_shared<TypedArrayData>();
@@ -2535,7 +2770,7 @@ void install_one(JsEnvironment& global, ElementType type) {
             data->type = ElementType::Uint8;
             if (!res.bytes.empty()) std::memcpy(elements_of(*data), res.bytes.data(), res.bytes.size());
             return make_view_object(std::move(data), realm().protos[static_cast<int>(ElementType::Uint8)]);
-        }), 0);
+        }), PropertyMap::Hidden);
     }
 
     // `from` and `of` are not this constructor's own. §23.2.2.1 and §23.2.2.2

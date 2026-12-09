@@ -443,6 +443,11 @@ enum class ValueKind {
     /// each canonicalised as a length, the two written back as one when the
     /// canonical texts agree (Phase 907).
     LengthPair,
+    /// `<length-percentage>{1,2}` (a corner radius, `border-top-left-radius`):
+    /// the horizontal radius and, after a space, the vertical one. One value
+    /// stands for both axes, neither may be negative, and the two are written
+    /// back as one when their texts agree (Phase 996).
+    RadiusPair,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -482,9 +487,16 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         }
         for (const char* name : {"padding-top", "padding-right", "padding-bottom", "padding-left", "padding-block-start",
                                  "padding-block-end", "padding-inline-start", "padding-inline-end", "text-indent",
-                                 "outline-offset", "border-top-left-radius", "border-top-right-radius",
-                                 "border-bottom-right-radius", "border-bottom-left-radius"}) {
+                                 "outline-offset"}) {
             rules[name] = {ValueKind::Length, {}};
+        }
+        // A corner's radii are `<length-percentage>{1,2}` (CSS Backgrounds 3
+        // §5.3): one value for both axes, or two when the corner is elliptical
+        // (`border-top-left-radius: 50% 25%`). Neither may be negative — a
+        // negative radius is refused whole, as both references refuse it.
+        for (const char* name : {"border-top-left-radius", "border-top-right-radius",
+                                 "border-bottom-right-radius", "border-bottom-left-radius"}) {
+            rules[name] = {ValueKind::RadiusPair, {}};
         }
         for (const char* name : {"letter-spacing", "word-spacing", "column-gap", "row-gap"}) {
             rules[name] = {ValueKind::Length, {"normal"}};
@@ -1656,6 +1668,30 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             out = first;
             return true;
         }
+        case ValueKind::RadiusPair: {
+            // `<length-percentage>{1,2}` for one corner (CSS Backgrounds 3
+            // §5.3): a length or a percentage for each axis, one value for
+            // both, neither negative. The two are written back as one when
+            // their canonical texts agree — `50% 50%` is `50%` — which is what
+            // jsdom 31 and Chromium 158 answer of the longhand.
+            const std::vector<std::string> parts = split_components(value);
+            if (parts.empty() || parts.size() > 2) return false;
+            // A length or a percentage, with a static `calc()` folded the way
+            // every other length is (`calc(1px + 2px)` is `calc(3px)`) and a
+            // `var()` kept as written.
+            const auto component = [](const std::string& part, std::string& out_part) {
+                return normalize_length(part, out_part) && !is_negative_length(out_part);
+            };
+            std::string first, second;
+            if (!component(parts[0], first)) return false;
+            if (parts.size() == 2) {
+                if (!component(parts[1], second)) return false;
+                out = first == second ? first : first + " " + second;
+                return true;
+            }
+            out = first;
+            return true;
+        }
         case ValueKind::LineHeight: {
             std::size_t at = 0;
             double number = 0;
@@ -1980,6 +2016,102 @@ bool transition_function_valid(const std::string& value) {
     return position != "jump-none" || n >= 2;
 }
 
+// --------------------------------------------------------------------------- #
+// A corner radius, which has two radii where every other box side has one
+// --------------------------------------------------------------------------- #
+//
+// `border-radius: 50% / 25%` is two lists of one to four values: the corners'
+// horizontal radii before the slash and their vertical ones after it, each
+// list given to the four corners as `margin` gives its sides, so `1px 2px / 3px
+// 4px` is `1px 3px | 2px 4px | 1px 3px | 2px 4px` (CSS Backgrounds 3 §5.3).
+// A corner whose two radii are equal is written as one value and read back as
+// one (`border-top-left-radius: 50% 50%` is `50%`), which is what jsdom 31 and
+// Chromium 158 both answer; a corner whose radii differ keeps both, in the
+// longhand's own value. Phase 996.
+
+// One value of a radius list, normalised as the longhand's grammar has it.
+bool radius_component(const std::string& part, std::string& out) {
+    return normalize_value("border-top-left-radius", part, out, true);
+}
+
+// One radius list — one to four `<length-percentage>`s — as the four corners
+// take it. False when it is not one to four values, or a value is not a radius.
+bool radius_list(const std::string& text, std::vector<std::string>& corners) {
+    const std::vector<std::string> parts = split_components(trim(text));
+    if (parts.empty() || parts.size() > 4) return false;
+    std::vector<std::string> sides;
+    for (const auto& part : parts) {
+        std::string normalized;
+        if (!radius_component(part, normalized)) return false;
+        sides.push_back(normalized);
+    }
+    const std::string& first = sides[0];
+    const std::string& second = sides.size() > 1 ? sides[1] : first;
+    const std::string& third = sides.size() > 2 ? sides[2] : first;
+    const std::string& fourth = sides.size() > 3 ? sides[3] : second;
+    corners.assign({first, second, third, fourth});
+    return true;
+}
+
+// The four corners of a `border-radius` value, each as the longhand's own
+// value: `<h>` when the two radii agree and `<h> <v>` when they do not. False
+// when either list is not a radius list, or a second slash is written.
+bool radius_corners(const std::string& value, std::vector<std::string>& corners) {
+    const std::size_t slash = value.find('/');
+    if (slash != std::string::npos && value.find('/', slash + 1) != std::string::npos) return false;
+    std::vector<std::string> horizontal, vertical;
+    if (!radius_list(value.substr(0, slash), horizontal)) return false;
+    if (slash == std::string::npos) {
+        corners = horizontal;
+        return true;
+    }
+    if (!radius_list(value.substr(slash + 1), vertical)) return false;
+    corners.clear();
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        corners.push_back(horizontal[corner] == vertical[corner]
+                              ? horizontal[corner]
+                              : horizontal[corner] + " " + vertical[corner]);
+    }
+    return true;
+}
+
+// The two radii of one corner, from a longhand's value: `<h>`, or `<h> <v>`.
+bool radius_pair(const std::string& value, std::string& horizontal, std::string& vertical) {
+    const std::vector<std::string> parts = split_components(trim(value));
+    if (parts.empty() || parts.size() > 2) return false;
+    horizontal = parts[0];
+    vertical = parts.size() > 1 ? parts[1] : parts[0];
+    return true;
+}
+
+// Four sides in the shortest text that round-trips (`1px 1px 1px 1px` is
+// `1px`, `1px 2px 1px 2px` is `1px 2px`), which both references answer.
+std::string four_in_order(const std::string& top, const std::string& right,
+                          const std::string& bottom, const std::string& left) {
+    if (top.empty() || right.empty() || bottom.empty() || left.empty()) return std::string();
+    if (left == right) {
+        if (top == bottom) return top == right ? top : top + " " + right;
+        return top + " " + right + " " + bottom;
+    }
+    return top + " " + right + " " + bottom + " " + left;
+}
+
+// The four corners of a radius, each `<h>` or `<h> <v>`, back to one
+// `border-radius`: the horizontal list, a slash, and the vertical list only
+// when the two differ. "" when a corner is not a radius.
+std::string radius_from_corners(const std::string& top_left, const std::string& top_right,
+                                const std::string& bottom_right, const std::string& bottom_left) {
+    const std::string* corners[4] = {&top_left, &top_right, &bottom_right, &bottom_left};
+    std::string horizontal[4], vertical[4];
+    for (int corner = 0; corner < 4; ++corner) {
+        if (!radius_pair(*corners[corner], horizontal[corner], vertical[corner])) return std::string();
+    }
+    const std::string h = four_in_order(horizontal[0], horizontal[1], horizontal[2], horizontal[3]);
+    const std::string v = four_in_order(vertical[0], vertical[1], vertical[2], vertical[3]);
+    if (h.empty() || v.empty()) return std::string();
+    return h == v ? h : h + " / " + v;
+}
+
 bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& text,
                              std::vector<std::pair<std::string, std::string>>& out) {
     out.clear();
@@ -1995,11 +2127,21 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
     }
 
     const std::string& name = def.name;
+    if (name == "border-radius") {
+        // Two lists, one slash: the corners' horizontal radii and their
+        // vertical ones. Each longhand takes the corner's pair, written as one
+        // value when the two agree, which is how both references read it back.
+        std::vector<std::string> corners;
+        if (!radius_corners(value, corners)) return false;
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            out.emplace_back(def.longhands[corner], corners[corner]);
+        }
+        return true;
+    }
     if (name == "margin" || name == "padding" || name == "border-width" || name == "border-style" ||
-        name == "border-color" || name == "inset" || name == "border-radius" || name == "scroll-margin" ||
+        name == "border-color" || name == "inset" || name == "scroll-margin" ||
         name == "scroll-padding") {
         if (parts.size() > 4) return false;
-        if (name == "border-radius" && lower.find('/') != std::string::npos) return false;
         std::vector<std::string> sides;
         for (const auto& part : parts) {
             std::string normalized;
@@ -2511,8 +2653,12 @@ public:
             return values.front();
         }
         const std::string& name = def.name;
+        if (name == "border-radius") {
+            // The four corners' two radii each, back to `h-list / v-list`.
+            return radius_from_corners(values[0], values[1], values[2], values[3]);
+        }
         if (name == "margin" || name == "padding" || name == "border-width" || name == "border-style" ||
-            name == "border-color" || name == "inset" || name == "border-radius" || name == "scroll-margin" ||
+            name == "border-color" || name == "inset" || name == "scroll-margin" ||
             name == "scroll-padding") {
             return four_sides(values[0], values[1], values[2], values[3]);
         }
@@ -4564,11 +4710,19 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         out.emplace_back((*longhands)[1], parts.back());
         return true;
     }
-    if (name == "inset" || name == "border-radius" || name == "scroll-margin" || name == "scroll-padding") {
+    if (name == "border-radius") {
+        // One list of corners' horizontal radii, or two lists across a slash.
+        std::vector<std::string> corners;
+        if (!radius_corners(value, corners)) return false;
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            out.emplace_back((*longhands)[corner], corners[corner]);
+        }
+        return true;
+    }
+    if (name == "inset" || name == "scroll-margin" || name == "scroll-padding") {
         // One value is all four; with two the third is the first and the
-        // fourth the second; with three the fourth is the second. A radius
-        // with "/" in it has two radii for a corner and is left alone.
-        if (parts.size() > 4 || lower.find('/') != std::string::npos) return false;
+        // fourth the second; with three the fourth is the second.
+        if (parts.size() > 4) return false;
         const std::string& first = parts[0];
         const std::string& second = parts.size() > 1 ? parts[1] : first;
         const std::string& third = parts.size() > 2 ? parts[2] : first;
@@ -4792,7 +4946,10 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         name == "padding-block" || name == "padding-inline") {
         return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
     }
-    if (name == "inset" || name == "border-radius" || name == "scroll-margin" || name == "scroll-padding") {
+    if (name == "border-radius") {
+        return radius_from_corners(v[0], v[1], v[2], v[3]);
+    }
+    if (name == "inset" || name == "scroll-margin" || name == "scroll-padding") {
         if (v[3] == v[1]) {
             if (v[2] == v[0]) return v[1] == v[0] ? v[0] : v[0] + " " + v[1];
             return v[0] + " " + v[1] + " " + v[2];

@@ -1,5 +1,7 @@
 # An elliptical `border-radius` is dropped, and a rule loses the declaration
 
+**Done in Phase 996** ([phase](../phases/996-a-two-axis-border-radius-is-kept.md), [finding](../findings/996-two-radii-on-every-corner.md)): the shorthand is parsed into the two lists of corner radii, the corner's longhand holds its pair, the shorthand is serialised `h-list / v-list` with the repeated forms collapsed, and the computed value keeps both axes. `make diff-values` fell by exactly the row's 402 answers.
+
 `border-radius: 50% / 25%` gives every corner two radii — the horizontal ones before
 the slash, the vertical ones after it. Both references accept it and hand it back
 unchanged through every door; this engine deletes the declaration:

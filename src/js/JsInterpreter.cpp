@@ -1167,6 +1167,19 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("OffscreenCanvas", dom_realm.ctor("OffscreenCanvas"));
         m_global_env->define("Path2D", dom_realm.ctor("Path2D"));
         m_global_env->define("ImageData", dom_realm.ctor("ImageData"));
+        // The event family of a DedicatedWorkerGlobalScope: the base pair every
+        // event-target interface inherits (`WebSocket.prototype` reaches
+        // EventTarget.prototype here since Phase 756, but the realm had no
+        // binding for a script to name), and the event classes a worker's
+        // scope exposes. UIEvent and its subclasses carry a `view` window and
+        // stay page-only. Row 87's remainder.
+        m_global_env->define("Event", dom_realm.ctor("Event"));
+        m_global_env->define("EventTarget", dom_realm.ctor("EventTarget"));
+        m_global_env->define("CustomEvent", dom_realm.ctor("CustomEvent"));
+        m_global_env->define("MessageEvent", dom_realm.ctor("MessageEvent"));
+        m_global_env->define("ErrorEvent", dom_realm.ctor("ErrorEvent"));
+        m_global_env->define("CloseEvent", dom_realm.ctor("CloseEvent"));
+        m_global_env->define("PromiseRejectionEvent", dom_realm.ctor("PromiseRejectionEvent"));
     }
 
     // Worker built-in

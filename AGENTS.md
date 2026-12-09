@@ -921,7 +921,21 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
-| **A block-level generated box is not counted in the element's height** ([task](docs/tasks/930-a-block-level-generated-box-is-not-counted-in-the-elements-height.md)) | | | |
+| ~~**A block-level generated box is not counted in the element's height**~~ **Done in Phase 990** ([phase](docs/phases/990-a-block-level-generated-box-is-in-the-elements-flow.md), [finding](docs/findings/990-a-generated-box-was-a-text-box-whatever-its-display.md)) ([task](docs/tasks/930-a-block-level-generated-box-is-not-counted-in-the-elements-height.md)) | | | |
+| | | | |
+| **An inline generated box collapses the text that `white-space: pre` keeps** ([task](docs/tasks/990-an-inline-generated-box-collapses-white-space-pre-text.md)) | | | |
+| | | | |
+| **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
+| | | | |
+| **A block box that holds inline content takes no `min-height`, `max-height` or `box-sizing: border-box` height** ([task](docs/tasks/990-a-block-box-of-inline-content-takes-no-min-or-max-height.md)) | | | |
+| | | | |
+| **A flex or grid container lays its raw text out at `line-height: normal`** ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
+| | | | |
+| **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
+| | | | |
+| **An inline-block that holds a block-level box stands on its bottom margin edge, not on the baseline of its last line** ([task](docs/tasks/990-an-inline-block-that-holds-a-block-stands-on-its-bottom-edge.md)) | | | |
+| | | | |
+| **A table wraps a block-level child and its raw text in one anonymous cell** ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |

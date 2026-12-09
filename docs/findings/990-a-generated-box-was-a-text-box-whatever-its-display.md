@@ -1,0 +1,44 @@
+# Finding 990 — a generated box was a text box whatever its `display`
+
+**Severity:** every block-level `::before` and `::after` box was laid out as
+inline text in its originating element's line, so the element's height did
+not count it. `#e::before { content: "x"; display: block }` on
+`<div id=e>one</div>` was `12px` high here and `24px` in Chromium
+158.0.8127.0; with `height: 30px` on the box `12px` against `42px`, with
+`margin: 5px` `12px` against `29px`. A box with `display: inline-block` was
+not an atomic inline either: the element was `21.7119px` high where Chromium
+gives `12px`. A generated box with a height, a margin, a padding, a border, a
+width or a `clear` — the clearfix every float layout uses — did nothing its
+`display` promised, on `main` (`a7a3bcee`) as with Phase 930, which reads the
+box's computed style and left the layout alone.
+
+**Found by:** the landing session, on 8 December 2026 at 19:56 UTC, measuring
+`getComputedStyle(el, "::before")` against Chromium 158 for Phase 930; it
+became a row of its own, which this pull request claimed on 9 December.
+
+**What changed:** `generated_run` in `src/layout/LayoutTree.cpp` is
+`generated_box`: the pseudo-element's computed `display` now decides what is
+built. An inline box is the text box of Phase 215. Any other is a box of its
+own, with no node — a table, a table row, a table cell, a flex container, a
+grid container, else a block box — with its text as a text node inside it,
+laid out by the white-space rules a text node of an element follows. An empty
+`content` is a box with no text in it, which a new file-local
+`content_generates_box` tells from `normal`, `none` and a value made only of
+the items Phase 364 ignores. The boxes are appended where they were, the
+`::before` box before the element's children and the `::after` box after
+them, and the document is untouched.
+
+**Measured:** the four numbers of the row are Chromium's — `24px`, `42px`,
+`29px`, `12px`, against `12px`, `12px`, `12px` and `21.7119px` on the merge
+base `a7a3bcee`. `tests/suites/990-a-block-level-generated-box-is-in-the-elements-flow.cpp`
+holds 61 elements to Chromium 158 with 854 answers, 47 of the boxes over
+their whole row; the first probe page's 30 rows all differed before the
+change and 20 do after it, none for a reason of the generated box. The
+suites 930 (402 answers), 364, 385 and 799 pass unchanged, `make test` is
+930 suites with the cross-origin suite's 114 checks, and on `89c3dab9b`
+`make reference-diff` has 0 of 293 boxes disagreeing, `make reftests` 362 of
+502 pairs agreeing with the ledger's 140 exact, `make wpt` 9570/9824 with 0
+unlisted, the four computed-style ledgers exact (13, 7, 7 and 0
+disagreements) and `make diff-selectors` 0 of 5542. What the probes found
+beside the task is seven rows under the task's, each wrong on plain elements
+as much as through a generated box.

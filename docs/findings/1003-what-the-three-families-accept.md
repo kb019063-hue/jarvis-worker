@@ -1,0 +1,59 @@
+# What the three families accept
+
+**What the three families accept.** jsdom 31.0.0 and Chromium 158.0 were measured field by
+field on `transform`, `transition` and `animation` and every longhand of the two families —
+one hundred and thirty-eight fields, bad values among the good (`7px`, bare `1`, `-1s`,
+`bogus`, `bogus()`, `frames(2)`, a five-argument `matrix()`, a space-separated `translate()`),
+ten of the shapes through `setProperty`, `cssText`, the `style` attribute and the camel
+accessor and the rest through `setProperty`. The two agree on every graded field but fifteen,
+and what they share is this:
+
+**A value is checked against the grammar of its property, and an accepted value is written
+back in the grammar's canonical text.**
+
+- **`transform` is a `<transform-function>` list or `none`** (CSS Transforms 1 §3). A function
+  is one of the standard table with the right number of arguments of the right kinds:
+  `translate()` takes lengths and percentages, `translateZ()` and `perspective()` a length,
+  `rotate()` and `skew()` angles, `matrix()` six numbers, `matrix3d()` sixteen, `rotate3d()`
+  three numbers and an angle. Arguments are comma-separated; `translate(10px 5px)` is not a
+  `translate()`. A function name keeps its camel case (`translateX(10px)`).
+- **`transition` is a `<single-transition>` list** (CSS Transitions 1 §2), and a list is taken:
+  `transition: color 1s, opacity 2s` sets the five longhands with one comma slot per item and
+  reads back `color 1s, opacity 2s`. Each item is at most two times — the first nonnegative one
+  is the duration and a negative one can only be the delay, so `all 1s -2s` reads `1s -2s` —
+  one easing function, one `normal` or `allow-discrete`, and a property name or `none`. An item
+  reads back with the property left out when it is `all` and a time or easing left out when it
+  is the default: `all 1s` is `1s`, `none 1s` is `none 1s`, `all` is `all`.
+- **`animation` is a `<single-animation>` list** (CSS Animations 1 §3): at most two times, and
+  one each of the easing function, iteration count, direction, fill mode, play state and
+  keyframes name. What an accepted shorthand reads back as is not part of what the two share —
+  one writes `1s spin` and counts thirteen entries, the other spells every default out and
+  counts eleven — so only the verdicts are graded there.
+- **Each longhand takes the part it names.** `<time>` for the durations and delays, nonnegative
+  for the durations: `transition-duration: 1` and `: -1s` are dropped where
+  `transition-delay: -1s` is taken, `1S` is `1s`, `2.5s` stays `2.5s`. A comma list of custom
+  idents for `transition-property` and `animation-name` — `7px` and `bogus()` are dropped,
+  `bogus` is taken (a keyframes or property name may be any ident), and the keyframes name
+  keeps its case where a property name does not. The easing-function list for the two timing
+  functions: `frames(2)` and `cubic-bezier(0.1, 0.2, 0.3)` are dropped, `steps(n, end)` writes
+  `steps(n)` — the end position is the default and both drop it — `steps(n, start)` keeps its
+  position, and a number argument keeps the text it was written with. `infinite` or a
+  nonnegative number for the iteration count: `-1` and `7px` are dropped, `1e3` is written
+  `1000`. And the keyword lists of direction, fill mode and play state.
+- **A `var()` keeps its value as written** and its longhands read `''`, as before — but the
+  covered longhands are what `length` and `item()` list: five for a `transition`, each of them
+  `''`, while cssText writes the shorthand and `getPropertyValue('transition')` the written
+  text. The routed `-webkit-` spellings fail and read exactly as the base names do.
+
+**What the two do not share is named and not held against either side**: the accepted
+`animation` shorthand's text and its `length`; `transition-property: all, none` (jsdom takes
+it, Chromium refuses); `animation-name: "str"`; the `step-start` keyword (jsdom writes
+`steps(1, start)`); `linear(0, 1)` (Chromium writes `linear(0 0%, 1 100%)`); and how many
+entries one comma item of `animation-delay` counts — that one is graded on its value alone.
+
+The measurement this row moved:
+
+```
+before   138 fields, 123 graded answers, 15 excluded, 43 disagreements
+after    138 fields, 123 graded answers, 15 excluded,  0 disagreements
+```

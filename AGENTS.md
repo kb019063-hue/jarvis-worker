@@ -863,7 +863,7 @@ was when the last watch ended.
 | | | | |
 | **A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats** ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
 | | | | |
-| **Three of a function's scope: the inner of two block functions of one name does not reach the function, a block function named `arguments` does not replace the object, and a default parameter's closure does not see what the body assigns** ([task](docs/tasks/972-three-of-a-functions-scope.md)) | | | |
+| ~~**Three of a function's scope: the inner of two block functions of one name does not reach the function, a block function named `arguments` does not replace the object, and a default parameter's closure does not see what the body assigns**~~ **Done in Phase 988** ([phase](docs/phases/988-what-a-block-installs-and-what-a-default-closure-sees.md), [finding](docs/findings/988-the-inner-block-installed-nothing-the-arguments-object-kept-its-name-and-a-default-closure-copied.md)) ([task](docs/tasks/972-three-of-a-functions-scope.md)) | | | |
 | | | | |
 | **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
 | | | | |

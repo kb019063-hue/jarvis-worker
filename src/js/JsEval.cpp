@@ -1406,11 +1406,14 @@ JsInterpreter::EnvPtr JsInterpreter::prepare_function_env(const FunctionNode& no
     }
     EnvPtr body_var_env = env;
     if (node.has_parameter_expressions) {
+        // The body's variable environment chains to the parameter
+        // environment rather than copying its bindings: a body that
+        // declares no `var a` of its own assigns the parameter the
+        // default's closure saw, and one that does declare `var a` gets a
+        // fresh binding that shadows it (row 93: `(a, b = () => a) { a = 2
+        // }` answers [2, 2], and with `var a` [2, 1]).
         body_var_env = acquire_env(param_env, /*is_var_scope=*/true, node.is_strict,
                                    param_env->bindings().size() + node.var_names.size());
-        for (const auto& b : param_env->bindings()) {
-            body_var_env->define(b.name, b.value);
-        }
     }
     for (const auto& name : node.var_names) {
         if (!body_var_env->has_own(name)) body_var_env->define_fresh(name, JsValue::make_undefined());

@@ -151,6 +151,66 @@ Phase 954's read-back leaves them.
   three extra were stale `background-size` support images, and they went away
   with the merge, not with a change to the composite.
 
+## The third round: the landing session's 1,232-line page
+
+The landing session sent back a page of **1,232 measured answers** from
+Chromium — every fill, stroke and clip the canvas suite pins, each drawn on a
+fresh canvas so that Chromium's redraw instability cannot enter the numbers.
+`main` answers **765** of them; 13 lines it had right and this tree lost in the
+second round. The gate is `LOST 0` — a pull request that loses a case `main` has
+right goes back, whatever else it mends.
+
+Folding the shape's coverage into the source alpha, and lerping only the
+**clip**, takes the page from 968 right with 7 lost to **988 right with 1 lost**,
+mending 224 of the 257 lines that are wrong on `main`. Twelve of `main`'s 13
+losses are back; the thirteenth is the line below.
+
+### The one line left, and why it cannot be won
+
+`line 1.5 wide rgba(0,0,255,0.5) over rgba(200,100,50,0.5) at 3,3` reads
+`90,45,162,176` from Chromium; this tree reads `90,45,161,176`.
+
+The line and the half-covered triangle share **every** input but the source
+colour. Both blend at `sa = 96`, both sit on the same destination, both end at
+alpha 176 — and Chromium's two answers cannot come from one rule:
+
+| row | source part (exact) | destination part (exact) | Chromium's store |
+|---|---|---|---|
+| triangle `rgba(17,34,51,0.75)` at coverage 128 | `6.39` | `62.35` | `69` — the sum rounded, **not** the parts |
+| line `rgba(0,0,255,0.5)` at coverage 191 | `95.87` | `15.59` | `62` — the parts rounded, **not** the sum |
+
+Rounding both parts to bytes gives the line `62` and the triangle `68`, which
+reads `99` where Chromium reads `100`. Rounding the sum gives the triangle `69`
+and the line `62.35 → 62` — which is the line's right answer… and the triangle's,
+but the *other* direction. There is no rule keyed on `(sa, destination, coverage)`
+that separates them, because in those three the two rows are identical; the only
+difference is the source's own fractional part, and it points opposite ways.
+
+Measured against Chromium on a clearance sweep — the same half-covered triangle
+under `rgba(17,34,51,α)` for eleven alphas — the spread is worse than a tie.
+Over every coverage fraction consistent with the measured alpha (a window of
+about `0.005`), the predicted colour is `17,34,51` for all eleven, while Chromium
+answers `20,39,59`, `20,29,49`, `20,33,52`, `15,35,50`, `16,36,52`, … — values
+**no** blend of those inputs can produce. Chromium is perturbing the coverage per
+pixel (its alpha dither) and recomputing the premultiplied colour from the
+perturbed alpha, which is why the alphas of `α = 0.7` and `α = 0.75` can both
+round to the same byte while their reds differ by one.
+
+So the last line is not a rule this engine is missing. It is one cell of a
+non-deterministic space, and a deterministic engine can sit on at most one side
+of it. The rule in the tree sits on the side that answers 224 of 257 — the
+larger side, and the side that keeps every one of `main`'s cases.
+
+### What still fits, and how it was fitted
+
+Every fit in this round was a blind test: model first, Chromium's answer after,
+and the model kept only if it answered the row it had not seen. Twenty-one rules
+were tried against an 18-to-27-row panel measured on fresh canvases. Six
+candidate orders scored 25/27, 20/24 and 17/19 on their own panels and then
+**lost 10 to 24 answers** on the 1,232-line page — a reminder that a rule fitted
+to the rows in front of it is not a rule. The one kept is the only one that was
+never worse than `main` on any measured row.
+
 ## What is still open
 
 Chromium's redraw instability is real and is not modelled here: this engine

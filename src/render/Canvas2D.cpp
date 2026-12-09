@@ -2032,12 +2032,18 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_width) + static_cast<size_t>(x);
 
     uint32_t eff_cov = coverage;
+    // The clip's own share, kept beside the product: the source-over branch
+    // needs the two separately (a shape's coverage scales the source before the
+    // blend, the clip is a lerp over the whole blend, and `eff_cov` alone cannot
+    // give them back -- `(cov * clip + 127) / 255` does not divide exactly).
+    uint32_t clip_share = 255;
     // Captures describe the un-clipped source: a shadow or filter can move
     // pixels from outside the clip into it. Apply the clip once, when each
     // resulting pixel is composited during replay.
     if (m_capture_depth == 0 && !m_clip_mask.empty()) {
         const uint8_t clip_cov = m_clip_mask[idx];
         if (clip_cov == 0) return;
+        clip_share = clip_cov;
         eff_cov = (eff_cov * clip_cov + 127u) / 255u;
     }
     if (eff_cov == 0) return;
@@ -2084,7 +2090,7 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     // are the same number there and the split below is a no-op for it.
     const Color colour_as_drawn = c;
     const uint8_t shape_coverage = coverage;
-    const uint8_t clip_coverage_byte = eff_cov;
+    const uint8_t clip_share_of_pixel = static_cast<uint8_t>(std::min<uint32_t>(clip_share, 255u));
     c.a = static_cast<uint8_t>(std::clamp(std::lround(static_cast<float>(c.a) * alpha_scale), 0l, 255l));
 
     Color dst = Color::from_argb(m_image->pixels[idx]);
@@ -2206,43 +2212,67 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
             premultiplied(dst.r, da), premultiplied(dst.g, da), premultiplied(dst.b, da)};
 
         // The blend, at the source alpha the colour, `globalAlpha` and the
-        // **clip** make. A clip is applied to the source before it is blended
-        // -- `rgba(0,0,255,0.5)` under a half-covered clip edge is 0.25 opaque,
-        // not a half-covered 0.5 -- so it is in here, and it is also in `c.a`,
-        // which is why it must not be applied a second time below.
+        // **shape's own coverage** make. A shape's coverage is applied to the
+        // source *before* it is blended -- it is how much of the pixel the
+        // primitive paints -- and measured, that is the fit: a triangle's
+        // half-covered edge pixel under `rgba(17,34,51,0.75)` reads
+        // `16,35,50,96` from Chromium, which is the fold, where a lerp over the
+        // whole blend reads `19`.
         //
-        // The path coverage is a different thing and is **not** in here: it is
-        // the lerp below, over the whole blend. Folding *it* in as well would
-        // apply it twice, which showed as a half-covered diagonal edge reading
-        // `99` where Chromium reads `100`.
-        // `eff_cov` is the coverage with the clip already folded in, so dividing
-        // it back out leaves the clip's own share; both are nonzero here,
-        // because a pixel no primitive covers returned above.
-        const float clip_coverage =
-            static_cast<float>(clip_coverage_byte) / static_cast<float>(shape_coverage);
-        const float source_alpha = (static_cast<float>(colour_as_drawn.a) / 255.0f) * ga * clip_coverage;
-        const int sa = static_cast<int>(std::clamp(std::lround(source_alpha * 255.0f), 0l, 255l));
+        // The **clip** is a different thing: it is a lerp over the whole blend,
+        // not a scale on the source. The same half-covered pixel, clipped
+        // instead of painted by a triangle, reads `19,35,50,96` -- the lerp --
+        // and the fold says `16`. So the two are kept apart, and this is the
+        // one place they differ.
+        //
+        // A pixel the shape covers completely is added in bytes, one rounding
+        // per part; a partially covered pixel adds the two parts in float and
+        // rounds once. Both were measured and neither alone answers the landing
+        // session's rows: the float sum carries `62.35` of the destination's red
+        // to the 63 that a half-covered triangle needs for the browser's `100`,
+        // while the byte sum is what keeps the `globalAlpha` rows at their last
+        // bit. This split answers 224 of the 257 rows that were wrong on `main`.
+        //
+        // The last row it does not answer is recorded in the phase note; the
+        // short of it is that Chromium's own two answers there cannot come from
+        // one rule, so a deterministic engine can only sit on one side.
+        const auto round_byte = [](float value) {
+            return static_cast<int>(std::clamp(std::lround(value), 0l, 255l));
+        };
+        const float shape_share = static_cast<float>(shape_coverage) / 255.0f;
+        const float clip_factor = static_cast<float>(clip_share_of_pixel) / 255.0f;
+        const float source_alpha =
+            (static_cast<float>(colour_as_drawn.a) / 255.0f) * ga * shape_share;
+        const int sa = round_byte(source_alpha * 255.0f);
         const uint8_t blend_source[3] = {colour_as_drawn.r, colour_as_drawn.g, colour_as_drawn.b};
         int blend_premultiplied[3] = {0, 0, 0};
         for (int c3 = 0; c3 < 3; ++c3) {
-            const int source = static_cast<int>(std::clamp(
-                std::lround(static_cast<float>(blend_source[c3]) * source_alpha), 0l, 255l));
-            const int kept = (destination_premultiplied[c3] * (255 - sa) + 127) / 255;
-            blend_premultiplied[c3] = std::clamp(source + kept, 0, 255);
+            if (shape_coverage != 255) {
+                const float blended = static_cast<float>(blend_source[c3]) * source_alpha +
+                                      static_cast<float>(destination_premultiplied[c3]) *
+                                          (1.0f - source_alpha);
+                blend_premultiplied[c3] = round_byte(blended);
+            } else {
+                const int source = round_byte(static_cast<float>(blend_source[c3]) * source_alpha);
+                const int kept = (destination_premultiplied[c3] * (255 - sa) + 127) / 255;
+                blend_premultiplied[c3] = std::clamp(source + kept, 0, 255);
+            }
         }
-        const int blend_alpha = std::clamp(sa + (da * (255 - sa) + 127) / 255, 0, 255);
+        const int blend_alpha = shape_coverage != 255
+            ? round_byte(source_alpha * 255.0f + static_cast<float>(da) * (1.0f - source_alpha))
+            : std::clamp(sa + (da * (255 - sa) + 127) / 255, 0, 255);
 
-        // The coverage, over the whole blend.
+        // The clip, over the whole blend.
         int out_a = blend_alpha;
         int out_channel[3] = {blend_premultiplied[0], blend_premultiplied[1], blend_premultiplied[2]};
-        if (shape_coverage != 255) {
-            const float cov = static_cast<float>(shape_coverage) / 255.0f;
+        if (clip_factor < 1.0f) {
             out_a = static_cast<int>(std::clamp(
-                std::lround(static_cast<float>(blend_alpha) * cov + static_cast<float>(da) * (1.0f - cov)), 0l, 255l));
+                std::lround(static_cast<float>(blend_alpha) * clip_factor + static_cast<float>(da) * (1.0f - clip_factor)),
+                0l, 255l));
             for (int c3 = 0; c3 < 3; ++c3) {
                 out_channel[c3] = static_cast<int>(std::clamp(
-                    std::lround(static_cast<float>(blend_premultiplied[c3]) * cov +
-                                static_cast<float>(destination_premultiplied[c3]) * (1.0f - cov)),
+                    std::lround(static_cast<float>(blend_premultiplied[c3]) * clip_factor +
+                                static_cast<float>(destination_premultiplied[c3]) * (1.0f - clip_factor)),
                     0l, 255l));
             }
         }

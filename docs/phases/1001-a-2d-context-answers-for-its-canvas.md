@@ -32,7 +32,10 @@ The native suite fails before the fix at the first `x.canvas === c` assertion
 prototypes and descriptors, wrong receivers, strict/sloppy assignment,
 attachment/removal, cached contexts, resize/reset, PNG serialization,
 `drawImage`, live owner retention, realm separation, non-Window offscreen
-contexts, and reclamation of unreachable context/owner cycles.
+contexts, reclamation of unreachable context/owner cycles, and actual classic
+and module workers (including the constructor mirrored onto their separate
+`self` object by one line in `Worker.cpp`). The extended suite passes on
+`2d4940e8`.
 
 Reproduce the focused checks:
 
@@ -58,7 +61,55 @@ fixed 800×600 viewport), Chromium `158.0.8127.0` gave:
 
 The candidate's entire 800×600 RGBA image equals Chromium's, not just the
 sampled locations. Logs: `build/1001-independent.log`, `build/1001-trial/`.
-Broad gates, sanitizer and isolated cost measurements are still in progress.
+
+### Broad checks and costs
+
+Normal checks on the `8738e52d`/`2d4940e8` production tree:
+
+- `make -j2 test`: 932 engine suites; 114 cross-origin checks, zero failures.
+- `make conformance`: 1973/1973; JS conformance: 1154/1158, with all 90 everyday
+  probes passing and zero crashes/timeouts; DOM: 678/678, everyday 68/68.
+- URL: 1188/1188; XML: 1718/1718, 261 canonical forms compared.
+- WPT: 9570/9824, 254 listed failures, zero unlisted failures.
+- Four `diff-trees` modes: 1500 pages each, zero corrected-reference differences.
+- `diff-xml`: 4000 documents, zero differences; 3000 round trips, all equal.
+- Render checks: 77/78 pages match, one more fails as recorded; body-origin
+  41/41 match; 45016 canvas data-URL checks agree.
+- Chromium reference geometry: 34/34 pages, 293 boxes; computed-style ledger
+  exact (13 existing disagreements); selector lane: 5542/5542 questions agree,
+  18992 answers, zero cascade drift.
+- New surrounding-DOM controls through `compare_with_jsdom.py`: 80/80 lines
+  identical on both main and candidate. jsdom has no canvas backend, so it is
+  not used as the rendering/2D-context oracle.
+
+The first XML differential attempt stopped for missing `lxml`; installing
+`lxml==6.0.2` under `build/1001-python-deps` and rerunning passed. No expectation,
+floor or failure ledger was relaxed. Logs are `build/1001-{test,broad,broad-rest}.log`
+and the per-target logs named there.
+
+Isolated cost run (`python3 tests/canvas/cost_1001.py --main build/1001-main
+--candidate build/litebird`, `build/1001-cost.log`): nine interleaved measured
+runs after a warmup, with an identical copied-main control. Short allocation
+batches use 4×4 bitmaps and call `gc()` between batches. Binary SHA256s and all
+raw observations are in the log. Production code is `2d4940e8`.
+
+| Common existing workload | Main median | Main-copy median | Candidate median | Candidate vs main |
+| --- | ---: | ---: | ---: | ---: |
+| Cached context, state read, fill | 0.054019 s | 0.053544 s | 0.053092 s | −1.72% |
+| Context allocation, save/restore, GC | 0.167896 s | 0.162118 s | 0.082289 s | −50.99% |
+
+The copy differs by −0.88% and −3.44%; the small cached/draw change is noise,
+not a speed claim. Allocation/GC peak RSS medians fall from 54316 KiB to
+33932 KiB, consistent with fixing the opaque self capture; cached/draw RSS is
+33932 KiB for all three. These are small workload costs, not browser benchmarks.
+
+Canonical own-suite ASan/UBSan passed on `d84efd09`, after its push, via exactly
+`make -j2 asan-suite SUITE=tests/suites/1001-a-2d-context-answers-for-its-canvas.cpp`.
+The sanitizer build ran alone; `build/1001-asan-suite.log` ends in one suite
+passed, without a sanitizer report. Explicit cycle-collection assertions
+supply the ownership/leak check (the canonical command disables LSan).
+Final full-suite repeat, exclusive fuzz and strict same-main pixel checks are
+still in progress.
 
 ## Still open
 

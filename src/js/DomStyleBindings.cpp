@@ -6760,7 +6760,12 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // and ::after pseudo-elements". A generated box that no rule names has no
     // content of its own, and says so.
     if (name == "content" && block.generated && ascii_lower(trim(value)) == "normal") return "none";
-    const std::string computed = resolved(realm, element, *from, *from_block, name, value, depth);
+    // The inherited legacy text and tap colours retain currentcolor, including
+    // inside color-mix() and relative colors; it resolves on the recipient.
+    const bool subject_color = (name == "-webkit-text-fill-color" || name == "-webkit-tap-highlight-color") &&
+                               ascii_lower(value).find("currentcolor") != std::string::npos;
+    const std::string computed = subject_color ? resolved(realm, element, element, block, name, value, depth)
+                                               : resolved(realm, element, *from, *from_block, name, value, depth);
     if (name == "display") {
         std::string out = display_serialisation(computed);
         // CSS 2.1 §9.7 and §9.5.1, CSS Display 3 §2.7: the *computed value*

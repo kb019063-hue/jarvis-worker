@@ -38,6 +38,12 @@ TEST(computed_webkit_properties_resolve_initial_and_inheritance) {
             "set('-webkit-text-fill-color', 'inherit'); set('-webkit-tap-highlight-color', 'inherit')");
     assert(js.eval("computed('-webkit-text-fill-color')").to_string() == "rgb(44, 55, 66)");
     assert(js.eval("computed('-webkit-tap-highlight-color')").to_string() == "rgb(44, 55, 66)");
+    js.eval("p.style.color = 'rgb(0, 0, 200)'; c.style.color = 'rgb(0, 200, 0)'; "
+            "p.style.setProperty('-webkit-text-fill-color', 'color-mix(in srgb, currentcolor 50%, red)'); "
+            "p.style.setProperty('-webkit-tap-highlight-color', 'color-mix(in srgb, currentcolor 50%, red)')");
+    assert(js.eval("computed('-webkit-text-fill-color')").to_string() == "color(srgb 0.5 0.392157 0)");
+    assert(js.eval("computed('-webkit-tap-highlight-color')").to_string() == "color(srgb 0.5 0.392157 0)");
+    js.eval("p.style.setProperty('-webkit-text-fill-color', 'currentcolor'); c.style.color = 'rgb(44, 55, 66)'");
     js.eval("set('-webkit-text-fill-color', 'unset'); set('-webkit-box-orient', 'unset'); "
             "set('-webkit-line-clamp', 'unset')");
     assert(js.eval("computed('-webkit-text-fill-color')").to_string() == "rgb(44, 55, 66)");

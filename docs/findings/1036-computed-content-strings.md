@@ -15,4 +15,5 @@ baseline and changed binaries described in the phase.
 
 Still open: mixed counters/URLs/quotes, slash alternative text, typed and
 fallback attr(), escaped and uppercase attribute names, URL serialization and
-declaration grammar rejection; see the task and phase for the boundaries.
+declaration grammar rejection and replacement-element/pseudo inheritance; see
+the task and phase for the boundaries.

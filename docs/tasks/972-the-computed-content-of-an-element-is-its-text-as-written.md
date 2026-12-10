@@ -30,4 +30,5 @@ none lost; see [phase 1036](docs/phases/1036-computed-content-strings.md).
 
 **Still open:** the other rows of the table, including URL serialization,
 slash spacing and invalid declaration rejection; also mixed counter/URL/string
-lists, alternative text and typed/fallback or escaped-name `attr()` values.
+lists, alternative text, replacement-element/pseudo inheritance and
+typed/fallback or escaped-name `attr()` values.

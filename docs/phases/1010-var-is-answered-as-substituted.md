@@ -20,6 +20,15 @@ at that commit, and at `1ebde4d` the only substitution in that file is the one t
 phase adds. The origin of the defect is therefore `980da4af`; Phase 806 is where it
 was measured.
 
+A second origin is in the same read path. `declared_in` skipped an empty entry
+(`if (... entry && !entry->value.empty())`), so an element's own empty custom property
+`--a: ;` was passed over for the inherited `--a`. That check is also `980da4af`
+(`git log -S` finds the line there and nowhere earlier). Before this phase it did no
+harm, because nothing read a custom property through a `var()`; the substitution this
+phase adds made it visible: `font-size: var(--a)` took the parent's 99px where Chromium
+158 gives 16px. It was found by review of `d2bdb83` (Lander), not by the lanes, which
+had no own empty custom property under a parent that defines the name.
+
 ## What changed
 
 All of it is in `src/js/DomStyleBindings.cpp`, on the read path:
@@ -43,6 +52,13 @@ All of it is in `src/js/DomStyleBindings.cpp`, on the read path:
 
 Custom properties are read as before: `getPropertyValue('--x')` answers the text, with a
 `var()` inside it substituted.
+
+- **`declared_in`** counts an element's own empty custom property as a declaration. An
+  empty custom property is a value (CSS Variables 1 §2), so the element's `--a: ;` is what
+  `var(--a)` finds, the `font-size` that uses it is invalid at computed-value time, and it
+  inherits the parent's 16px. Chromium 158 answers `16px` for `--a: ; font-size: var(--a)`
+  under a parent with `--a: 99px; font-size: 16px`, and `getPropertyValue('--a')` on the
+  element answers `""`. Without an own `--a`, `var(--a)` still takes the parent's 99px.
 
 ## The measurement
 
@@ -100,9 +116,15 @@ which pins every answer above).
 
 ## Verification
 
-On the tree of this phase, before the last push:
+On the tree of this phase, before the last push (the regression fix of this section's
+`declared_in` change was run again on the same tree, after Lander's review of `d2bdb83`):
 
-- `make all`, and `make test`: 939 suites passed, including `var_is_answered_as_substituted`.
+- `make all`, and `make test`: 939 suites passed, including `var_is_answered_as_substituted`
+  with the four rows for the element's own empty custom property.
+- `build/litebird --run-script` and `tools/watch/chrome.sh` on the five rows of Lander's table
+  (`/tmp/aea/lander`): byte-identical answers, Chromium 158 and this engine.
+- `make diff-xml` needs `lxml`, which the sandbox had lost. With `lxml` in a venv first on
+  `PATH`, it passes: 4000 documents, 0 DIFFER.
 - `make diff-computed`, `diff-declarations`, `diff-style-api`, `diff-rules`, `diff-values`:
   every graded answer agrees and each ledger is exact (2, 7, 7, 0, 200 lines).
 - `make conformance` 1973/1973, `js-conformance` 1154/1158 (the four are the ledger's),

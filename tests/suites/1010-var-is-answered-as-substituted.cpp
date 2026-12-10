@@ -29,6 +29,11 @@ TEST(var_is_answered_as_substituted) {
                  "<div id=family style='font-family: var(--nope, Arial, serif)'></div>"
                  "<div id=size style='--s: 12px; font-size: var(--s)'></div>"
                  "<div id=weight style='--w: 700; font-weight: var(--w)'></div>"
+                 "<div id=ownparent style='--a: 99px; font-size: 16px'>"
+                 "<div id=ownempty style='--a: ; font-size: var(--a)'></div>"
+                 "<div id=ownfallback style='--a: ; font-size: var(--a, 5px)'></div>"
+                 "<div id=ownread style='--a: ;'></div>"
+                 "<div id=inheritsize style='font-size: var(--a)'></div></div>"
                  "</body>");
     js.notify_document_loaded();
     js.eval(R"JS(
@@ -56,6 +61,12 @@ TEST(var_is_answered_as_substituted) {
         ok('a fallback with a comma', at('family', 'font-family'), 'Arial, serif');
         ok('font-size from a var()', at('size', 'font-size'), '12px');
         ok('font-weight from a var()', at('weight', 'font-weight'), '700');
+        // An element's own empty custom property is a value: it is what
+        // var() finds, and an invalid font-size inherits the parent's 16px.
+        ok('own empty custom property is not passed over', at('ownempty', 'font-size'), '16px');
+        ok('own empty custom property with a fallback', at('ownfallback', 'font-size'), '16px');
+        ok('own empty custom property reads empty', at('ownread', '--a'), '');
+        ok('no own custom property: the parent\'s is used', at('inheritsize', 'font-size'), '99px');
     )JS");
     assert(js.eval("failures.join('; ')").to_string().empty());
 }

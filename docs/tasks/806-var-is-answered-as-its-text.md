@@ -18,6 +18,8 @@ path. The eleven answers of this differential are gone (`diff-computed` 13 to 2,
 row 962's `transition`). A value through two custom properties, an inherited custom property, a
 fallback with a comma or a `var()`, an empty custom property, `font-size` and `font-weight` through a
 `var()`, and a fallback that is not a value of its property are measured on all three and agree.
+An element's own empty custom property over an inherited one (`--a: ; font-size: var(--a)` under
+`--a: 99px`) was wrong on `d2bdb83` and is fixed in this phase (found by review, Lander; `16px` as Chromium 158).
 
 **Still open:** a `var()` in a shorthand is not decomposed after substitution. `border-radius: var(--v)`
 with `--v: 5px` reads `5px` from `border-radius`, but `border-top-left-radius` reads empty where both

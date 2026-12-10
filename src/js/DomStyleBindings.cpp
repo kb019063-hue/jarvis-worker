@@ -6269,7 +6269,11 @@ Found declared_in(const Block& block, const std::string& name, std::string& valu
     // `all` covers when it applies it, so an entry of this name that is still
     // here was written *after* the `all` and outranks it. Only with no entry
     // of its own does `all` answer.
-    if (const Entry* entry = block.find(name); entry && !entry->value.empty()) {
+    // An empty custom property is a value (CSS Variables 1 §2: the value may
+    // be empty), so the element's own `--a: ;` is what `var(--a)` finds, and
+    // it is not passed over for the inherited one. Any other empty value was
+    // dropped at parse time and is not here.
+    if (const Entry* entry = block.find(name); entry && (!entry->value.empty() || is_custom_property(name))) {
         value = entry->value;
         return Found::Yes;
     }

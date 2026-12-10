@@ -23,6 +23,14 @@ layout engine from Phase 11 (`131fe94b`, `StyleResolver::resolve_var_functions`)
 layout was right and the read-back was not. `git log -S` on `src/js/DomStyleBindings.cpp`
 finds no substitution there before this phase.
 
+A second defect in the same read path, found by review of `d2bdb83` and not by the
+lanes: `declared_in` passed over an element's own empty custom property, so
+`<div style="--a: 99px; font-size: 16px"><div style="--a: ; font-size: var(--a)">`
+read `99px` where Chromium 158 reads `16px` (36 lines of a page of 30,297 that Lander
+measured). The check dates from `980da4af`, as the phase's origin section records. Fixed
+in Phase 1010 with suite rows for the own empty value, with and without a fallback, and
+for the read of `--a` itself.
+
 ## The number
 
 ```

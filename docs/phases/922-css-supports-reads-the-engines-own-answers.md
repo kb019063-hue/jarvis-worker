@@ -161,7 +161,7 @@ on declarations it had never been asked about:
   - the `not` branch put back to negating what follows it:
     `922-…cpp:122: Assertion '!supports_condition("not garbage")' failed`;
   - `supports_declaration` asking only the cascade's list:
-    `922-…cpp:194: Assertion 'disagreements.empty()' failed` — the 61 pairs the
+    `922-…cpp:210: Assertion 'disagreements.empty()' failed` — the 61 pairs the
     style object keeps against the answers.
 - The corpora, all at their baseline on the merged tree:
 
@@ -179,6 +179,15 @@ on declarations it had never been asked about:
 - The page the review ran, over its 16 named pairs and 45 more: `style.setProperty`
   keeps the declaration exactly when `CSS.supports` says true, 0 disagreements
   (this is part 5 of the suite, pinned).
+- **The grammar has two controls that bite, and one branch that does not.** With
+  the mixed-operator refusal removed, the suite fails at line 130 on
+  `!supports_condition("(display: grid) and (display: flex) or (display: block)")`;
+  with the selector's comma refusal removed, at line 137 on
+  `!supports_condition("selector(a, b)")`. The explicit "`not(` is one function
+  token" branch is redundant: with it removed every one of the 948 suites still
+  passes, because `not(display: nonsense)` then reaches `supports_declaration`
+  with the property `not(display` and no such property is known. It stays as the
+  statement of the token rule, and the write-up says it is not what answers.
 - The three conditions of the second review, by `build/litebird --run-script`:
   `(display: grid) and (display: flex) or (display: block)`, `selector(a, b)` and
   `not(display: nonsense)` are false, and `not (display: nonsense)`,

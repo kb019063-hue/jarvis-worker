@@ -78,7 +78,9 @@ without a layer of parentheses" (WPT at-supports-016, css-supports-013/014);
 `not` "must be followed by space", so `not(` is one function token, a
 `<general-enclosed>` whose result is false (WPT at-supports-014,
 css-supports-038); and `selector()` takes one selector, not a list. The
-evaluator now refuses all three, refuses a bare `not` as one operand of a chain
+evaluator now refuses all three (the mixed-operator and selector-list refusals
+are what answer; the `not(` branch is redundant, the declaration fallback
+already answering false, and is kept only as the statement of the token rule), refuses a bare `not` as one operand of a chain
 (`not (a) and (b)` is not a `<supports-condition>`), and keeps
 `not (display: nonsense)`, `(not (display: nonsense)) and (color: red)` and
 `(display: grid !important)` true.
@@ -95,7 +97,7 @@ three failures: with the binding put back,
 `tests/suites/922-css-supports-reads-the-engines-own-answers.cpp` fails at line
 86 on `!supports("display", "nonsense")`; with the `not` branch put back, at line
 122 on `!supports_condition("not garbage")`; with `supports_declaration` asking
-only the cascade's list, at line 194 on `disagreements.empty()` — 61 pairs where
+only the cascade's list, at line 210 on `disagreements.empty()` — 61 pairs where
 the style object's "kept" and the answer must agree, including the 16 the review
 named.
 

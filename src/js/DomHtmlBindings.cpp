@@ -4130,6 +4130,11 @@ void reset_canvas_for_attribute_change(Realm& realm, Element& canvas) {
 // DOM gradients keep the renderer's existing native paint payload. Only the
 // WebIDL surface changes: methods live on the realm's prototype and use the
 // actual receiver, never a per-instance lambda's captured paint.
+// The native paint already lives in JsValue's canvas payload. Keep intrinsic
+// platform-object state as well: neither structured-clone walk may serialize
+// a CanvasGradient, even with no own properties or after prototype mutation.
+struct CanvasGradientState : JsExotic {};
+
 void setup_canvas_gradient(Iface& I) {
     I.method("addColorStop", 2, [](Realm& r, Args args) {
         auto gradient = JsValue::current_this().canvas_gradient_value();
@@ -4164,6 +4169,7 @@ void install_canvas_gradient_factories(Realm& realm, JsValue object) {
                                                 JsValue::current_this(), args);
             gradient.property_cell()->properties.erase("addColorStop");
             gradient.property_cell()->prototype = r.proto("CanvasGradient");
+            gradient.property_cell()->exotic = std::make_shared<CanvasGradientState>();
             return gradient;
         });
         factory.set_payload_captured({original});

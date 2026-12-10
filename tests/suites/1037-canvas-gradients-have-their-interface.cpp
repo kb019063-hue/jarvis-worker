@@ -26,6 +26,33 @@ TEST(canvas_gradients_have_their_interface) {
             assert(js.eval("other instanceof CanvasGradient && Object.getPrototypeOf(other)===CanvasGradient.prototype && other.addColorStop===g.addColorStop && other!==g").is_truthy());
             assert(js.eval("other.addColorStop(0,'red')===undefined && other.addColorStop(1,'blue')===undefined").is_truthy());
             assert(js.eval("Object.keys(other).length===0").is_truthy());
+            // Platform serializability is intrinsic, not an own function or
+            // a prototype-name heuristic. All factories must refuse both walks.
+            assert(js.eval("thrown(function(){structuredClone(other);})==='DataCloneError'").is_truthy());
+            assert(js.eval("thrown(function(){structuredClone({nested:[other]});})==='DataCloneError'").is_truthy());
+            JsStructuredClone packet;
+            std::string clone_error;
+            assert(!js_write_structured_clone(js.eval("other"), packet, clone_error));
+            assert(!clone_error.empty());
+            assert(js.eval(R"JS((function(){
+                var w=new Worker('data:text/javascript,');
+                try{return thrown(function(){w.postMessage(other);})==='DataCloneError';}
+                finally{w.terminate();}
+            })())JS").is_truthy());
+            assert(js.eval(R"JS((function(){
+                var probe=0;
+                Object.defineProperty(other,'probe',{enumerable:true,configurable:true,get:function(){probe++;throw new RangeError();}});
+                var result=thrown(function(){structuredClone(other);});delete other.probe;
+                return result==='DataCloneError' && probe===0;
+            })())JS").is_truthy());
+            assert(js.eval("Object.keys(structuredClone(Object.create(other))).length===0").is_truthy());
+            assert(js.eval(R"JS((function(){
+                var original=Object.getPrototypeOf(other), result;
+                Object.setPrototypeOf(other,null);
+                try{result=thrown(function(){structuredClone(other);});}
+                finally{Object.setPrototypeOf(other,original);}
+                return result==='DataCloneError';
+            })())JS").is_truthy());
         }
     }
     for (const char* receiver : {"null", "undefined", "{}", "ctx", "CanvasGradient.prototype", "Object.create(g)"}) {
@@ -71,6 +98,19 @@ TEST(canvas_gradients_have_their_interface) {
         js_call(js.eval("method"), foreign, {JsValue::make_number(0), JsValue::make_string("red")});
         assert(foreign.canvas_gradient_value()->stops.size() == 1);
     }
+    assert(js.eval("Object.keys(structuredClone(Object.create(CanvasGradient.prototype))).length===0").is_truthy());
+    assert(js.eval(R"JS((function(){
+        var fake={};fake[Symbol.toStringTag]='CanvasGradient';return Object.keys(structuredClone(fake)).length===0;
+    })())JS").is_truthy());
+    assert(js.eval(R"JS((function(){
+        var b=new ArrayBuffer(4), w=new Worker('data:text/javascript,');
+        try{
+            var local=thrown(function(){structuredClone({b:b,g:g},{transfer:[b]});});
+            var sent=thrown(function(){w.postMessage({b:b,g:g},[b]);});
+            return local==='DataCloneError' && sent==='DataCloneError' && b.byteLength===4;
+        }finally{w.terminate();}
+    })())JS").is_truthy());
+    WorkerObject::shutdown_all_workers();
     // A gradient is paint, not a hidden strong owner of the context/canvas.
     std::weak_ptr<CanvasRenderingContext2D> weak_context = c;
     c.reset();
@@ -93,8 +133,12 @@ TEST(canvas_gradients_have_their_interface) {
         auto& wjs = worker_page.js;
         wjs.eval(R"JS(
             var source="var g=new OffscreenCanvas(2,2).getContext('2d').createLinearGradient(0,0,2,0);"+
-                "g.addColorStop(0,'red');postMessage(String(g instanceof CanvasGradient && "+
-                "self.CanvasGradient===CanvasGradient && g.addColorStop===CanvasGradient.prototype.addColorStop));";
+                "g.addColorStop(0,'red');var local='',sent='';"+
+                "try{structuredClone(g);}catch(e){local=e.name;}"+
+                "try{postMessage(g);}catch(e){sent=e.name;}"+
+                "postMessage(String(g instanceof CanvasGradient && "+
+                "self.CanvasGradient===CanvasGradient && g.addColorStop===CanvasGradient.prototype.addColorStop && "+
+                "local==='DataCloneError' && sent==='DataCloneError'));";
         )JS");
         for (const char* options : {"", ", {type:'module'}"}) {
             wjs.eval(std::string("var reply='',error='';var worker=new Worker('data:text/javascript,'+encodeURIComponent(source)") + options + ");worker.onmessage=function(e){reply=e.data;};worker.onerror=function(e){error=e.message;};");

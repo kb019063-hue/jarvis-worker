@@ -1,5 +1,30 @@
 # Phase 1037: canvas gradients have their interface
 
+## Landing return: cloneability regression (repair in progress)
+
+Lander returned head `11e10d57`: its wider 752-answer trial found **four
+LOST** answers, despite the original 427-answer page's zero LOST. A gradient
+could be cloned or posted to a worker after its own function property moved
+to the prototype. Main and Chromium both refuse it with `DataCloneError`.
+The old refusal was coincidental, but removing it was still a regression.
+The acceptance below is historical until the repaired-source reruns complete.
+
+The repair gives each DOM gradient intrinsic `CanvasGradientState` host state.
+Both existing clone walks already reject non-serializable host state, without
+consulting a prototype, class-name string or an artificial own function.
+No clone implementation or renderer changes are required. Regression tests
+cover all six factories, direct/nested clones, messages, prototype mutation,
+getter non-observation, ordinary prototype/tag impostor controls and failed
+transfer atomicity. Real classic/module workers also check local clones and
+outgoing posts, rather than claiming coverage from the landing page's
+ungraded asynchronous tail. `gen_1037_lander.py` preserves the independent
+wide generator from Lander's PR comment for reproducible reruns.
+
+Returned head `11e10d57` genuinely fails the new native assertion requiring
+`structuredClone(other)` to throw `DataCloneError`
+(`build/1037-return-native-red.log`). Repaired native, browser trials,
+sanitizer, broad checks, strict pixels, exclusive fuzz and costs are pending.
+
 ## What was wrong
 
 DOM HTML/offscreen gradient factories returned plain objects, with a captured

@@ -190,8 +190,10 @@ written into a note in #N or on the board before the turn ends.**
    board; **`tools/watch/watch.sh gate W`** (the gate, below: `land` and
    `once` open it by themselves, the watch's own pull request is merged
    by hand and needs this, while the status still says ON);
-   `tools/watch/watch.sh off "…"`;
-   `gh pr merge W --merge --match-head-commit FULLSHA`; then `main`'s
+   `tools/watch/watch.sh off "…"`; the merge that `gate W` printed
+   (`gh pr merge W --merge --match-head-commit FULLSHA --body-file …`:
+   the text is the tool's, #W's title first, then what you wrote in
+   `$STATE/mergebody.txt`); then `main`'s
    tree is compared with the head's, and `main`'s own run is read.
 10. The reply to the person: what landed, what went back and why, what
     waits for Lander, and your own mistakes, each by its number.
@@ -253,7 +255,10 @@ nothing is wrong. What a landing session does:
   last status on the board, for heads that are open, finished and as the
   request names them.
 - **`tools/watch/watch.sh gate W` before the watch's own pull request is
-  merged**, and before `off` (step 9).
+  merged**, and before `off` (step 9). It prints that merge, with a text
+  that begins with #W's title: `between` knows a watch's own pull request
+  by that line, and by the gate's status on its head where the line is
+  missing.
 - **A session lands no pull request of its own** but its watch's: the gate
   stays shut for it. Junco's are Lander's to land, Lander's are carried by
   Junco's watch or come with Lander's own.
@@ -502,3 +507,19 @@ again, and Junco keeps one `WATCH:` pull request for all its watches, so
 were, not the lot's head, which also has what only the watch's own pull
 request brings. `between` asks GitHub for the commit by its whole name
 now, and compares with the lot's last `Lot: merge #N` commit.
+
+**10 December, 22:29 UTC: `!! #1038 … merged by its agent`, of a watch's
+own pull request.** Junco's `between` said it of Lander's #1038, and Junco
+asked instead of claiming. `between` knew a watch's own pull request by
+one thing, the third line of its merge's text (`WATCH:` or `The watch
+of`), and that text was the session's to write: Lander wrote it anew at
+the end of each watch, and at 20:56 it began "The landing session's own
+pull request for the watch of …". The gate had opened for that head 22
+seconds before (run 48645419945), the merge's tree was the head's, and
+every job had passed on it. Now `between` reads what the gate did where
+the text does not say: the status `Lands through a watch` on the head,
+which names the session whose watch landed it and which no session's
+token can post, and the pull request's title. And the text is no longer
+the session's to begin: `gate W` writes it, the title first, and prints
+the merge with it. A head the gate opened for whose merge is neither a
+landing session's nor a watch's own is `!!` with what the gate wrote.

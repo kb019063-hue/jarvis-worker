@@ -228,6 +228,9 @@ gate_wanted() {  # the rule on main asks for the gate's status: GitHub merges no
 gate_has() {  # gate_has FULLSHA: the gate is open for this head (of the statuses of a commit the newest of a name counts, and is listed first)
   [ "$(timeout 30 gh api "repos/$R/commits/$1/statuses?per_page=100" --jq '[.[] | select(.context == "'"$GATE"'")][0].state' 2>/dev/null)" = "success" ]
 }
+gate_said() {  # gate_said FULLSHA -> what the gate wrote on this head when it opened ("Lander's watch lands #1038 at b55346f now (20:55:58 UTC). Nobody else merges it."), or nothing
+  timeout 30 gh api "repos/$R/commits/$1/statuses?per_page=100" --jq '[.[] | select(.context == "'"$GATE"'" and .state == "success")][0].description // empty' 2>/dev/null
+}
 gate_missing() {  # gate_missing N:FULLSHA... -> those of them the gate is not open for
   local p out=""
   for p in "$@"; do gate_has "${p#*:}" || out="$out $p"; done
@@ -1357,8 +1360,24 @@ between)
       else echo "ok $what ${p2:0:7}: landed by $by in the lot $members, whose run on $lot passed ($lruns)$last"; fi
       continue
     fi
-    # A watch's own pull request: its merge says so in the first line of its text.
+    # A watch's own pull request: its merge says so in the first line of its
+    # text, or the gate does. The text is what a session wrote that day. On
+    # 10 December 2026, at 20:56 UTC, the text of #1038's merge began "The
+    # landing session's own pull request for the watch of ..." (written anew
+    # for that watch, the title line left out), and at 22:29 Junco's `between`
+    # said `!! #1038 ... merged by its agent` of a watch's own pull request
+    # for which the gate had opened 22 seconds before its merge. What the
+    # gate did stands on the head: its status, which GitHub's token posts and
+    # no session's can, names the session whose watch landed that commit
+    # (tools/ci/gate.py, `description`), and the gate opens for a session's
+    # own pull request only when it is its watch's (`WATCH:` in its title).
+    # GitHub is asked for the two only where the text does not say.
     own_watch=""; echo "$text" | sed -n 3p | grep -q -E '^(WATCH:|The watch of )' && own_watch=1
+    gated=""
+    if [ -z "$own_watch" ] && [ -z "$by" ]; then
+      gated="$(gate_said "$p2")"; gated="${gated%% now (*}"; num="${what%% *}"; num="${num#\#}"
+      if [[ "$gated" == *"'s watch lands #$num at "* ]] && [[ "$(timeout 30 gh pr view "$num" --json title --jq .title 2>/dev/null)" == WATCH:* ]]; then own_watch=2; fi
+    fi
     runs="$(runs_of "$p2")"; why=""; meant=""; lotted=""
     if ! git merge-base --is-ancestor "$p1" "$p2"; then
       behind="$(git rev-list --count "$p2..$p1")"; base="$(git merge-base "$p1" "$p2")"
@@ -1404,8 +1423,14 @@ between)
     case "$meant:$own" in ?*:*failure*|?*:*timed_out*|?*:*cancelled*) why="$meant, and main's own run, the first on that tree, did not pass" ;; esac
     # Who merged it. Not a landing session, and not a watch's own: its agent.
     who=""
-    if [ -n "$own_watch" ]; then who="; a watch's own pull request"
+    if [ "$own_watch" = 2 ]; then who="; a watch's own pull request, by the gate (\"$gated\") and its title: its merge's text does not say so"
+    elif [ -n "$own_watch" ]; then who="; a watch's own pull request"
     elif [ -z "$by" ]; then
+      # The gate opened under a landing session's name and the merge is not
+      # the tool's: that session merged another's pull request by hand, or a
+      # session that is none used its name (tools/ci/gate.py: "it is no
+      # identity"). Said with the `!!`, for the landing session to read.
+      [ -z "$gated" ] || why="${why:+$why; }the gate had opened for this head (\"$gated\"), and the merge's text is not a landing session's"
       if git show "$p2:tools/ci/check_pr.py" 2>/dev/null | grep -q '^NOBODY_MERGES = '; then
         why="${why:+$why; }merged by its agent at $(git log -1 --format=%cd --date=format:'%H:%M:%S' "$m") UTC, and nobody merges their own pull request since 10 December 2026: its head had that rule, and its own \`merge N\` said \"do not merge\" (\`watch.sh rule N FILE\`)"
       else
@@ -1645,7 +1670,29 @@ gate)
     [[ "$full" =~ ^[0-9a-f]{40}$ ]] || { echo "gate: #$n could not be read: ask again"; exit 4; }
     pairs="$pairs $n:$full"
   done
-  gate_for $pairs; exit $? ;;
+  gate_for $pairs; rc=$?
+  [ "$rc" -eq 0 ] || exit "$rc"
+  # The watch's own pull request: the text of its merge is written here,
+  # its title first, and the merge is printed as `land` prints a member's.
+  # `between` knows a watch's own pull request by that first line (and by
+  # the gate, since the day the line was missing: #1038, 10 December 2026;
+  # the session had written the text itself, anew at each watch's end). What
+  # the session wants said below the title is $STATE/mergebody.txt.
+  mkdir -p "$STATE/land"
+  for p in $pairs; do
+    n="${p%%:*}"; full="${p#*:}"
+    title="$(timeout 30 gh pr view "$n" --json title --jq .title 2>/dev/null)"
+    [[ "$title" == WATCH:* ]] || continue
+    { echo "$title"; echo
+      if [ -s "$STATE/mergebody.txt" ]; then
+        # The same title at the head of the session's own text is not said twice.
+        if [ "$(head -1 "$STATE/mergebody.txt")" = "$title" ]; then tail -n +2 "$STATE/mergebody.txt" | sed '1{/^$/d}'; else cat "$STATE/mergebody.txt"; fi
+      else echo "The landing session's own pull request ($NAME)."; fi
+    } > "$STATE/land/body$n.txt"
+    echo "#$n is the watch's own pull request: the text of its merge is $STATE/land/body$n.txt, its title first$([ -s "$STATE/mergebody.txt" ] && echo ", then $STATE/mergebody.txt"). After the board's line and \`off\`, as a command of its own, nothing after it:"
+    echo "  gh pr merge $n --merge --match-head-commit $full --body-file $STATE/land/body$n.txt"
+  done
+  exit 0 ;;
 
 taken)
   at="$1"; main7="$(cat "$STATE/lot.main")"; list=""

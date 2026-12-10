@@ -1,7 +1,7 @@
 # Finding 1024 — The late meta charset the prescan window never reached was ignored
 
 - **Phase:** [1024 — A late meta charset restarts the parse with its encoding](../phases/1024-a-late-meta-charset-restarts-the-parse-with-its-encoding.md)
-- **Task:** [The restart that keeps the script's element and writes](../tasks/a-restart-that-keeps-the-scripts-element-and-writes.md)
+- **Task:** [The restart that keeps the script's element and writes](../tasks/1024-a-restart-that-keeps-the-scripts-element-and-writes.md)
 - **Date:** 2026-12-10
 
 ## Root cause

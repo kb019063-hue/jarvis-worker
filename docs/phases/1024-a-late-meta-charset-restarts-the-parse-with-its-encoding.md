@@ -1,7 +1,7 @@
 # Phase 1024 — A late meta charset restarts the parse with its encoding
 
 - **Finding:** [1024 — The late meta charset the prescan window never reached was ignored](../findings/1024-the-late-meta-charset-the-prescan-window-never-reached-was-ignored.md)
-- **Task:** [The restart that keeps the script's element and writes](../tasks/a-restart-that-keeps-the-scripts-element-and-writes.md)
+- **Task:** [The restart that keeps the script's element and writes](../tasks/1024-a-restart-that-keeps-the-scripts-element-and-writes.md)
 - **Suite:** `tests/suites/1024-a-late-meta-charset-restarts-the-parse-with-its-encoding.cpp`
 - **Pull request:** `#1024`
 - **Date:** 2026-12-10
@@ -31,7 +31,7 @@ The tree builder never sees the raw bytes, so the restart belongs to whoever hol
 
 ### 4. The gate: a script that has been reached refuses the change
 
-A fresh parse cannot keep what a script has already executed and written: a `document.write`'s output and the script's own element are effects of the first parse's run, and replaying the page would run the script a second time and lose what it wrote. Chromium 158 holds this shape as a *partial* restart — the script runs once, its element and its writes survive, the remainder re-decodes — which this engine cannot answer without replay machinery of its own. So this phase refuses the request once a script element has been reached: the page keeps what the first parse built, which is exactly what `main` did before, and never worse. The partial restart is [the follow-up task](../tasks/a-restart-that-keeps-the-scripts-element-and-writes.md).
+A fresh parse cannot keep what a script has already executed and written: a `document.write`'s output and the script's own element are effects of the first parse's run, and replaying the page would run the script a second time and lose what it wrote. Chromium 158 holds this shape as a *partial* restart — the script runs once, its element and its writes survive, the remainder re-decodes — which this engine cannot answer without replay machinery of its own. So this phase refuses the request once a script element has been reached: the page keeps what the first parse built, which is exactly what `main` did before, and never worse. The partial restart is [the follow-up task](../tasks/1024-a-restart-that-keeps-the-scripts-element-and-writes.md).
 
 ## Oracle
 

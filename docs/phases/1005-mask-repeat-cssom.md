@@ -36,6 +36,9 @@ CSSOM and computed-style work, not a change to mask painting.
   `1005-mask-isolation` asks 196 mask/background interactions: 63 to 14,
   none lost; the 14 left concern background declaration serialization.
   Run either through the same `try.sh` command with its page name.
+* `1005-mask-matrix` checks 392 pair/whitespace and two-image list answers
+  across valid and invalid keywords: 280 Chromium differences before, zero
+  after, zero lost.
 * `1005-mask-shorthand` separately asks 32 shorthand interactions; all 32
   remain different from Chromium, none lost. The separate
   [mask shorthand task](../tasks/1005-mask-shorthand-does-not-set-its-longhands.md)

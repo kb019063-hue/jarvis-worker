@@ -50,6 +50,11 @@ TEST(a_late_meta_charset_restarts_the_parse_with_its_encoding) {
     }
 
     // ---- a late meta in the body asks for the change too ----
+    // This is the standard's rule (§13.2.6.5 asks at the insertion of a meta
+    // wherever the tree builder makes one), and the suite pins it. The
+    // browser, probed, does not take a meta in the body past the first
+    // thousand bytes — that divergence is put to the person to rule on, and
+    // if the ruling is the browser's, this block changes with it.
     {
         const std::string in_body = "<!doctype html><html><head><title>t</title></head><body>" + filler + filler +
                                     "<meta charset=\"windows-1252\">" + body_bytes + "</body></html>";
@@ -109,6 +114,57 @@ TEST(a_late_meta_charset_restarts_the_parse_with_its_encoding) {
         page.load(HtmlParser::decode_bytes(two, "", "UTF-8"), two);
         check("first late meta wins", eval(page.js, "document.characterSet"), "windows-1252");
         check("first late meta's text", eval(page.js, "document.querySelector('p').textContent"), "\xc3\xa4");
+    }
+
+    // ---- the last of a repeated name is the one the change reads ----
+    // The token keeps what was written, and the browser reads the change on
+    // the second `charset` of `<meta charset="koi8-r" charset="windows-1252">`;
+    // the element itself keeps the first, as the spec's attribute rule has it.
+    {
+        const std::string dup = "<!doctype html><html><head><title>t</title>" + filler + filler +
+                                "<meta charset=\"koi8-r\" charset=\"windows-1252\"></head><body><p>\xe4\xe9\xf9</p></body></html>";
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(dup, "", "UTF-8"), dup);
+        check("the second charset changes the encoding", eval(page.js, "document.characterSet"), "windows-1252");
+        check("the element keeps the first charset",
+              eval(page.js, "document.querySelector('meta').getAttribute('charset')"), "koi8-r");
+        check("second charset's text", eval(page.js, "document.querySelector('p').textContent"),
+              "\xc3\xa4\xc3\xa9\xc3\xb9");
+    }
+
+    // ---- a link's query is written in the document's encoding ----
+    // §"resolve a URL" hands the document's encoding to the URL parser, and
+    // the query state's "percent-encode after encoding" turns the query's
+    // characters into bytes in it: in a windows-1252 document an early meta
+    // makes `?q=äéù` read as `?q=%E4%E9%F9`, where UTF-8 wrote `%C3%A4…`.
+    {
+        const std::string early = "<!doctype html><html><head><meta charset=\"windows-1252\"><title>t</title>" +
+                                  filler + "</head><body><a id=a href=\"?q=\xe4\xe9\xf9\">l</a></body></html>";
+        TestPage page;
+        std::string resolved;
+        bool certain = false;
+        const std::string decoded = HtmlParser::decode_bytes(early, "windows-1252", "UTF-8", &resolved, &certain);
+        page.document().set_character_set(resolved);
+        page.document().set_encoding_confidence_certain(certain);
+        page.js.load_page(decoded);
+        page.js.notify_document_loaded();
+        check("an early meta's document encodes the query in 1252",
+              eval(page.js, "document.getElementById('a').search"), "?q=%E4%E9%F9");
+    }
+    {
+        // The late meta's document: the restart made it windows-1252, and the
+        // link was written in UTF-8 bytes, so the attribute reads as the
+        // mojibake string a 1252 decoder makes of UTF-8 bytes — and the query
+        // re-encodes exactly those characters back to windows-1252 bytes,
+        // which is the browser's answer byte for byte.
+        const std::string late = "<!doctype html><html><head><title>t</title>" + filler + filler +
+                                 "<meta charset=\"windows-1252\"></head><body><a id=a href=\"?q=\xc3\xa4\xc3\xa9\xc3\xb9\">l</a></body></html>";
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(late, "", "UTF-8"), late);
+        check("a restarted document keeps its encoding",
+              eval(page.js, "document.characterSet"), "windows-1252");
+        check("the restarted document encodes the query in 1252",
+              eval(page.js, "document.getElementById('a').search"), "?q=%C3%A4%C3%A9%C3%B9");
     }
 
     // ---- a script that has been reached refuses the change ----

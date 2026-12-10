@@ -385,33 +385,30 @@ std::string HtmlParser::prescan_meta_charset(std::string_view bytes) {
 
 std::string HtmlParser::encoding_from_meta_attributes(
     const std::vector<std::pair<std::string, std::string>>& attributes) {
-    // §13.2.3.2's per-meta steps, on the attributes the tokenizer kept (its
-    // duplicate-attribute rule has already left one name once): a `charset`
-    // attribute needs no pragma; an `http-equiv="Content-Type"` pragma with a
-    // `content` that carries a charset needs the pragma. The first `content`
-    // with an extractable encoding is the one, and a `charset` attribute
-    // wherever it stands wins over what `content` took.
-    std::string charset;
+    // §13.2.6.5's per-meta steps, on the attributes as they were written: the
+    // token keeps a repeated name, and where the browser is asked about a
+    // `<meta charset="koi8-r" charset="windows-1252">` it reads the second,
+    // so the last attribute with each name is the one. The last `charset`
+    // needs no pragma; an `http-equiv="Content-Type"` pragma with a `content`
+    // that carries a charset needs the pragma. A `charset` attribute wherever
+    // it stands wins over what `content` took.
+    std::string charset_attribute;
+    std::string content_charset;
     bool got_pragma = false;
-    bool need_pragma = false;
     for (const auto& [key, value] : attributes) {
         if (key == "charset") {
-            charset = value;
-            need_pragma = false;
+            charset_attribute = value;
         } else if (key == "http-equiv") {
             if (value == "content-type") got_pragma = true;
         } else if (key == "content") {
-            if (charset.empty()) {
-                std::string extracted = extract_meta_content_encoding(value);
-                if (!extracted.empty()) {
-                    charset = std::move(extracted);
-                    need_pragma = true;
-                }
-            }
+            std::string extracted = extract_meta_content_encoding(value);
+            if (!extracted.empty()) content_charset = std::move(extracted);
         }
     }
+    const bool from_charset_attribute = !charset_attribute.empty();
+    const std::string& charset = from_charset_attribute ? charset_attribute : content_charset;
     if (charset.empty()) return {};
-    if (need_pragma && !got_pragma) return {};
+    if (!from_charset_attribute && !got_pragma) return {};
     EncodingId enc = EncodingId::Utf8;
     if (!get_encoding_from_label(charset, enc)) return {};
     if (enc == EncodingId::Utf16BE || enc == EncodingId::Utf16LE) {

@@ -2162,7 +2162,8 @@ void CanvasRenderingContext2D::set_pixel_safe(long long x, long long y, Color c,
     }
 
     // Default "source-over"
-    if (colour_as_drawn.a == 255 && shape_coverage == 255 && ga >= 1.0f) {
+    if (colour_as_drawn.a == 255 && shape_coverage == 255 && ga >= 1.0f &&
+        clip_share_of_pixel == 255) {
         m_image->pixels[idx] = stored_pixel(c).to_argb();
     } else if (c.a > 0) {
         // Source-over in **premultiplied** space, which is what a canvas is.
@@ -3874,6 +3875,20 @@ void CanvasRenderingContext2D::clip(FillRule rule) {
     if (!has_backing_store()) return;
     std::vector<uint8_t> new_mask;
     rasterize_paths_to_mask(m_paths, rule, new_mask);
+    // A **clip** is quantised where a shape's own coverage is not. Measured on a
+    // black ground with an opaque shape inside the clip, an edge at a fraction f
+    // of a pixel reads `round(q * 255 / 16)` for `q = round_half_to_even((1-f) *
+    // 16)`: sixteen levels, and the bytes 32, 48, 64, 112 and 128 are each made
+    // by two quarter levels, which is the half-to-even tie-break and not area. A
+    // circle of radius 3 clipped rather than filled reads 32, 64, 112, 207 on
+    // its rim where its area is 29, 60, 110, 204 -- the whole of it quantised.
+    //
+    // The quantisation belongs here and not in `rasterize_paths_to_mask`, which
+    // is also the mask `clear_rect` walks: a cleared rectangle is area.
+    for (auto& entry : new_mask) {
+        const double q16 = std::nearbyint(static_cast<double>(entry) / 255.0 * 16.0);
+        entry = static_cast<uint8_t>(std::clamp(std::lround(q16 * 255.0 / 16.0), 0l, 255l));
+    }
     if (m_clip_mask.empty()) {
         m_clip_mask = std::move(new_mask);
     } else {

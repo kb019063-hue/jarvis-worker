@@ -2541,6 +2541,10 @@ struct InlineItem {
     std::string text;
     float width{0.0f};
     float height{0.0f};
+    /// What the pen advances by. The same as `width` except for a replaced
+    /// element, whose margin stands outside the rectangle the painter draws
+    /// the image in but inside the room the line gives it (CSS 2.1 §10.3.2).
+    float advance{0.0f};
     bool preserve_space{false};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
@@ -2754,11 +2758,23 @@ static void collect_items(
             push_spacer(margin_right, false);
         }
     } else if (box->box_type == BoxType::ImageNode) {
-        box->layout(0.0f);
+        // A replaced element in a line is an atomic inline-level box: its
+        // margin box is what the line advances over, and its percentages are
+        // shares of the containing block's width (CSS 2.1 §10.3.2). `layout()`
+        // would lay it out, but the containing width is the one this
+        // formatting context has, and there is no second pass here — so both
+        // happen on this box directly.
+        box->layout_as_inline_item(available_width);
+        // The item is the image's **margin** box, as an `inline-block`'s is:
+        // CSS 2.1 §10.3.2 gives a replaced element the same box, and it is what
+        // the line advances over. The painter draws the image at the box's own
+        // content rectangle rather than at the fragment (see `emit_contents`),
+        // because the fragment is the margin box.
         InlineItem item;
         item.type = InlineItem::Type::Text;
-        item.width = box->dimensions.content.width;
-        item.height = box->dimensions.content.height;
+        item.width = box->dimensions.margin_box().width;
+        item.height = box->dimensions.margin_box().height;
+        item.advance = item.width;
         item.style = box->style;
         item.source_box = box;
         items.push_back(std::move(item));
@@ -3048,8 +3064,9 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         const WhiteSpace item_ws = item.style ? item.style->white_space : s.white_space;
         const bool allow_wrap = (item_ws != WhiteSpace::Nowrap && item_ws != WhiteSpace::Pre);
 
+        const float item_advance = item.advance > 0.0f ? item.advance : item.width;
         if (allow_wrap && !current_line.fragments.empty() &&
-            (current_x + item.width > line_capacity)) {
+            (current_x + item_advance > line_capacity)) {
             // Line break: the next line may have a different float shape.
             finish_line(current_line, current_x);
             current_x = 0.0f;
@@ -3077,7 +3094,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         current_line.fragments.push_back(std::move(frag));
         current_line.left_intrusion = line_left;
         current_line.right_intrusion = line_right;
-        current_x += item.width;
+        current_x += item_advance;
     }
 
     if (!current_line.fragments.empty()) {
@@ -3164,19 +3181,31 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         }
         apply_bidi_to_line(line, s);
 
+        // An atomic inline-level box's fragment is its **margin** box (the
+        // item `collect_items` pushed is `margin_box().width` wide), so the
+        // box's content edge is that rectangle pushed in by its own margin,
+        // border and padding. A replaced element is here too: CSS 2.1
+        // §10.3.2 gives it the same box, and before this phase its fragment
+        // was its content, which is why `margin-left: 20px` on an `<img>`
+        // moved nothing.
         for (auto& frag : line.fragments) {
-            if (frag.box && frag.box->style->is_inline_block()) {
-                const float target_x = frag.rect.x +
-                    frag.box->dimensions.margin.left +
-                    frag.box->dimensions.border.left +
-                    frag.box->dimensions.padding.left;
-                const float target_y = frag.rect.y +
-                    frag.box->dimensions.margin.top +
-                    frag.box->dimensions.border.top +
-                    frag.box->dimensions.padding.top;
-                frag.box->shift_position(target_x - frag.box->dimensions.content.x,
-                                         target_y - frag.box->dimensions.content.y);
-            }
+            if (!frag.box) continue;
+            const bool atomic_inline = frag.box->style->is_inline_block() ||
+                                       frag.box->box_type == BoxType::ImageNode;
+            if (!atomic_inline) continue;
+            // An atomic inline-level box's fragment is its **margin** box, so
+            // its content edge is the rectangle pushed in by the margin,
+            // border and padding (CSS 2.1 §10.3.2, §10.3.9).
+            const float target_x = frag.rect.x +
+                frag.box->dimensions.margin.left +
+                frag.box->dimensions.border.left +
+                frag.box->dimensions.padding.left;
+            const float target_y = frag.rect.y +
+                frag.box->dimensions.margin.top +
+                frag.box->dimensions.border.top +
+                frag.box->dimensions.padding.top;
+            frag.box->shift_position(target_x - frag.box->dimensions.content.x,
+                                     target_y - frag.box->dimensions.content.y);
         }
 
         y_cursor += line.rect.height;
@@ -3231,9 +3260,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             }
             child->dimensions = dimensions;
         } else if (child->box_type == BoxType::ImageNode) {
-            if (auto found = on_lines.find(child.get()); found != on_lines.end() && found->second.placed) {
-                child->dimensions.content = found->second.image;
-            }
+            // The fragment is the image's margin box; the content box the
+            // painter draws in is that rectangle pushed in by the margin,
+            // border and padding, which is where the shift above put it.
+            (void)on_lines;
         }
     }
 }
@@ -3420,15 +3450,51 @@ void LayoutBox::shift_position(float dx, float dy) {
     }
 }
 
+// A replaced element's used size: CSS 2.1 §10.3.2 (inline, in a line) and
+// §10.4 (block-level). The specified width is the first of `width`, the
+// intrinsic size and 300px that applies; a percentage width is a share of the
+// containing block, which `resolve_percentages` has already written into
+// `s.width` by the time this runs. `min-width` and `max-width` then clamp the
+// content width (§10.4), in the box-sizing the declaration asked for.
 void LayoutBox::layout_image(float containing_width) {
-    (void)containing_width;
+    resolve_percentages(containing_width, -1.0f);
     const ComputedStyle& s = *style;
+    float h_pb = dimensions.border.left + dimensions.border.right +
+                 dimensions.padding.left + dimensions.padding.right;
+    float v_pb = dimensions.border.top + dimensions.border.bottom +
+                 dimensions.padding.top + dimensions.padding.bottom;
+
     float w = (s.width >= 0.0f) ? s.width : (image ? static_cast<float>(image->width) : 0.0f);
     float h = (s.height >= 0.0f) ? s.height : (image ? static_cast<float>(image->height) : 0.0f);
 
+    // The constraints are content widths, or border-box widths when
+    // `box-sizing: border-box` says so, as the width itself is.
+    if (s.min_width >= 0.0f) {
+        const float min_w = (s.box_sizing == BoxSizing::BorderBox)
+                                ? std::max(0.0f, s.min_width - h_pb)
+                                : s.min_width;
+        w = std::max(w, min_w);
+    }
+    if (s.max_width >= 0.0f) {
+        const float max_w = (s.box_sizing == BoxSizing::BorderBox)
+                                ? std::max(0.0f, s.max_width - h_pb)
+                                : s.max_width;
+        w = std::min(w, max_w);
+    }
+    if (s.min_height >= 0.0f) {
+        const float min_h = (s.box_sizing == BoxSizing::BorderBox)
+                                ? std::max(0.0f, s.min_height - v_pb)
+                                : s.min_height;
+        h = std::max(h, min_h);
+    }
+    if (s.max_height >= 0.0f) {
+        const float max_h = (s.box_sizing == BoxSizing::BorderBox)
+                                ? std::max(0.0f, s.max_height - v_pb)
+                                : s.max_height;
+        h = std::min(h, max_h);
+    }
+
     if (s.box_sizing == BoxSizing::BorderBox) {
-        float h_pb = dimensions.border.left + dimensions.border.right + dimensions.padding.left + dimensions.padding.right;
-        float v_pb = dimensions.border.top + dimensions.border.bottom + dimensions.padding.top + dimensions.padding.bottom;
         w = std::max(0.0f, w - h_pb);
         h = std::max(0.0f, h - v_pb);
     }

@@ -1273,7 +1273,11 @@ if (!box->line_boxes.empty()) {
             std::shared_ptr<AnimatedImage> frag_animation = frag.box ? box_animation(*frag.box) : nullptr;
             if (frag.box && (frag.box->image || frag_animation)) {
                 DrawImageCommand img_cmd;
-                img_cmd.rect = frag.rect;
+                // A replaced element's fragment is its margin box, and the
+                // image is drawn in the content box inside it: the margin is
+                // the line's room around the picture, not ink (CSS 2.1
+                // §10.3.2).
+                img_cmd.rect = frag.box->dimensions.content;
                 // An animated image answers the frame that is showing: the
                 // clock is a pure function of the elapsed time, so a render
                 // is a function of the moment it runs at.

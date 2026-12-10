@@ -21974,11 +21974,14 @@ TEST(canvas_text_filltext_stroketext_measuretext_and_font_state) {
     assert(interp.eval("baselineAfterInvalid").to_string() == "middle");
     assert(interp.eval("w").to_number() > 0.0);
     assert(interp.eval("wide").to_number() > interp.eval("narrow").to_number());
-    assert(interp.eval("boxRight").to_number() > 0.0);
-    assert(interp.eval("boxLeft").to_number() <= interp.eval("boxRight").to_number());
+    // Right alignment measures both sides from the alignment point; for this
+    // run the right edge falls just left of the point, so left is greater.
+    assert(interp.eval("boxLeft").to_number() > interp.eval("boxRight").to_number());
     assert(interp.eval("boxAsc").to_number() >= 0.0);
     assert(interp.eval("fontAsc").to_number() > 0.0);
-    assert(interp.eval("alphaBase").to_number() == 0.0);
+    // The context still has textBaseline="middle" here, so the alphabetic
+    // baseline is a nonzero distance from the alignment point.
+    assert(interp.eval("alphaBase").to_number() != 0.0);
     assert(interp.eval("emptyW").to_number() == 0.0);
 
     auto canvas_el = doc->get_element_by_id("c");

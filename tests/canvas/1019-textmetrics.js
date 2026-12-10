@@ -43,4 +43,50 @@ for(var kind=0;kind<2;kind++) {
         }
     }
     ask(label+' snapshot stable',function(){var a=context.measureText('stable'),saved=a.width;context.font='72px serif';owner.width=9;return a.width===saved;});
+
+    // Phase 1034: keep the generated TextMetrics page wide enough to hold the
+    // argument and context-state rows that the original numeric sweep missed.
+    ask(label+' measureText missing argument',function(){return context.measureText();});
+    ask(label+' measureText Symbol argument',function(){return context.measureText(Symbol());});
+    ask(label+' explicit undefined is a string',function(){return context.measureText(undefined).width===context.measureText('undefined').width;});
+    ask(label+' explicit null is a string',function(){return context.measureText(null).width===context.measureText('null').width;});
+
+    context.font='20px monospace';
+    context.direction='ltr';
+    context.textAlign='left';
+    context.textBaseline='alphabetic';
+    var alphabetic=context.measureText('xxxx');
+    context.textBaseline='top';
+    var top=context.measureText('xxxx');
+    ask(label+' top baseline has alphabetic offset',function(){return top.alphabeticBaseline!==0;});
+    ask(label+' top baseline changes ink ascent',function(){return top.actualBoundingBoxAscent<alphabetic.actualBoundingBoxAscent;});
+    ask(label+' top baseline preserves width',function(){return top.width===alphabetic.width;});
+    context.textBaseline='hanging';
+    var hanging=context.measureText('xxxx');
+    context.textBaseline='middle';
+    var middle=context.measureText('xxxx');
+    context.textBaseline='ideographic';
+    var ideographic=context.measureText('xxxx');
+    context.textBaseline='bottom';
+    var bottom=context.measureText('xxxx');
+    ask(label+' all baselines preserve width',function(){return hanging.width===middle.width && middle.width===ideographic.width && ideographic.width===bottom.width && bottom.width===alphabetic.width;});
+
+    context.textBaseline='alphabetic';
+    context.textAlign='right';
+    var right=context.measureText('xxxx');
+    ask(label+' right alignment moves ink bounds',function(){return right.actualBoundingBoxLeft>right.actualBoundingBoxRight;});
+    context.textAlign='center';
+    var center=context.measureText('xxxx');
+    ask(label+' center alignment balances ink bounds',function(){return Math.abs(center.actualBoundingBoxLeft-center.actualBoundingBoxRight)<=3;});
+    ask(label+' alignment preserves width',function(){return center.width===right.width && right.width===alphabetic.width;});
+    context.textAlign='start';
+    var ltrStart=context.measureText('xxxx');
+    context.textAlign='end';
+    var ltrEnd=context.measureText('xxxx');
+    context.direction='rtl';
+    context.textAlign='start';
+    var rtlStart=context.measureText('xxxx');
+    context.textAlign='end';
+    var rtlEnd=context.measureText('xxxx');
+    ask(label+' start end follow direction',function(){return ltrStart.actualBoundingBoxLeft===alphabetic.actualBoundingBoxLeft && ltrEnd.actualBoundingBoxLeft===right.actualBoundingBoxLeft && rtlStart.actualBoundingBoxLeft===right.actualBoundingBoxLeft && rtlEnd.actualBoundingBoxLeft===alphabetic.actualBoundingBoxLeft;});
 }

@@ -112,6 +112,12 @@
 #   tools/watch/watch.sh rule            what rule GitHub has on main, read back, and what in it would
 #                                        stop a merge or a lot (tools/watch/rule.py; 0 as asked for,
 #                                        1 none, 3 something to change)
+#   tools/watch/watch.sh gate N [N...]   open the gate for #N at the head it has now: the status
+#                                        "Lands through a watch", which the rule on main can ask for
+#                                        and the workflow on main posts when this asks (tools/ci/gate.py).
+#                                        For the watch's own pull request, right before its merge and
+#                                        before `off`; `land` and `once` ask by themselves. 6 when the
+#                                        rule asks for it and it did not open
 #   tools/watch/watch.sh off "what it did"   the watch has ended: the status comment says OFF, and
 #                                        nothing here writes a beat after it
 #   tools/watch/watch.sh notits N        #N's own run failed and its change is not why (read
@@ -190,6 +196,89 @@ green() {  # green FULLSHA: `whole`, or the short run of a pull request passed (
   [[ "$runs" =~ ^completed/success\ x([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -ge 10 ] && return 0
   [[ "$runs" =~ ^completed/skipped\ x([0-9]+),\ completed/success\ x([0-9]+)$ ]] && [ "${BASH_REMATCH[2]}" -ge 2 ]
 }
+# The gate (tools/ci/gate.py says what it is, and what it is not): the commit
+# status "$GATE" on a head. The rule on main can ask for it, no run of a pull
+# request gives it, and no session's token may post it: the workflow
+# landing.yml on main does, when this sends the repository the event it
+# listens for, with this session's name and the heads. So GitHub itself
+# refuses a merge that is not a watch's (#1004 and #1014 were merged by their
+# agent on 10 December 2026, under two watches, with the tool's "do not
+# merge" printed above the command).
+#
+# Asked for whether the rule wants it or not: before the person had added
+# it to the rule (it is the person's to add: tools/watch/rule.py says where)
+# every lot opened it all the same, so that what the rule would hang on had
+# been seen to work. Only when the rule wants it does a gate that stays shut
+# stop a merge.
+GATE="Lands through a watch"
+gate_wanted() {  # the rule on main asks for the gate's status: GitHub merges no head without it
+  [ "$(timeout 30 gh api "repos/$R/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] | index("'"$GATE"'") != null' 2>/dev/null)" = "true" ]
+}
+gate_has() {  # gate_has FULLSHA: the gate is open for this head (of the statuses of a commit the newest of a name counts, and is listed first)
+  [ "$(timeout 30 gh api "repos/$R/commits/$1/statuses?per_page=100" --jq '[.[] | select(.context == "'"$GATE"'")][0].state' 2>/dev/null)" = "success" ]
+}
+gate_missing() {  # gate_missing N:FULLSHA... -> those of them the gate is not open for
+  local p out=""
+  for p in "$@"; do gate_has "${p#*:}" || out="$out $p"; done
+  echo $out
+}
+gate_open() {  # gate_open SECONDS N:FULLSHA...: ask for the gate to open for these heads and wait that long.
+               # 0 open for all; 1 refused (why is printed); 2 no answer in time; 3 the request could not be sent
+  local limit="$1"; shift
+  local need said line start i=0 id="" st="" job
+  need="$(gate_missing "$@")"
+  said="$(echo "$*" | sed -E 's/([0-9]+):([0-9a-f]{7})[0-9a-f]*/#\1 \2/g; s/ #/, #/g')"
+  [ -n "$need" ] || { echo "the gate: open already for $said"; return 0; }
+  said="$(echo "$need" | sed -E 's/([0-9]+):([0-9a-f]{7})[0-9a-f]*/#\1 \2/g; s/ #/, #/g')"
+  # The line is the title of the run that answers (landing.yml, `run-name`): by it this finds its own run.
+  line="$NAME opens $said ($(date -u '+%H:%M:%S'))"
+  jq -n --arg name "$NAME" --arg heads "$need" --arg line "$line" '{event_type: "landing", client_payload: {name: $name, heads: $heads, line: $line}}' \
+    | timeout 30 gh api -X POST "repos/$R/dispatches" --input - > "$STATE/gate.out" 2>&1 \
+    || { echo "the gate: the request could not be sent: $(tail -1 "$STATE/gate.out" | cut -c1-160)"; return 3; }
+  start="$(date +%s)"
+  while :; do
+    sleep "${GATE_PAUSE:-5}"; i=$((i + 1))
+    if [ -z "$(gate_missing $need)" ]; then echo "the gate: open for $said, $(( $(date +%s) - start )) s after it was asked for"; return 0; fi
+    if [ $((i % 3)) -eq 0 ]; then
+      # A run that has ended and left a head without the status refused it: a refusal fails no job
+      # (the run belongs to main's head, and a failed job there reads as a broken main), it is an
+      # annotation of a job that passed.
+      read -r id st <<< "$(timeout 30 gh api "repos/$R/actions/runs?event=repository_dispatch&per_page=20" --jq '[.workflow_runs[] | select(.display_title == "The gate: '"$line"'")][0] | "\(.id) \(.status)"' 2>/dev/null)"
+      if [ "$st" = "completed" ]; then
+        sleep "${GATE_PAUSE:-5}"
+        if [ -z "$(gate_missing $need)" ]; then echo "the gate: open for $said, $(( $(date +%s) - start )) s after it was asked for"; return 0; fi
+        echo "the gate stays shut for $said (run $id of landing.yml):"
+        for job in $(timeout 30 gh api "repos/$R/actions/runs/$id/jobs" --jq '.jobs[].id' 2>/dev/null); do
+          timeout 30 gh api "repos/$R/check-runs/$job/annotations" --jq '.[] | "   " + .message' 2>/dev/null
+        done
+        return 1
+      fi
+    fi
+    if [ $(( $(date +%s) - start )) -ge "$limit" ]; then
+      echo "the gate: no answer $limit s after it was asked for $said$([ -n "$id" ] && [ "$id" != null ] && echo " (run $id is $st)"): GitHub is late with the run of landing.yml, or main has no such workflow"
+      return 2
+    fi
+  done
+}
+gate_for() {  # gate_for N:FULLSHA...: before a merge. 0 go on; 6 stop, and nothing is merged
+  if gate_wanted; then
+    gate_open "${GATE_WAIT:-600}" "$@" && return 0
+    echo "STOP, nothing merged: the rule on main asks for the status \"$GATE\" on a head, and it did not come (above). The same command asks again. If it stays shut for a lot whose run passed, nothing lands: write it for Lander and in the reply to the person, who can take the check out of the rule (tools/watch/rule.py says where)"
+    return 6
+  fi
+  gate_open "${GATE_WAIT:-150}" "$@" \
+    || echo "the gate did not open, and the rule on main does not ask for it yet: going on without it. Write what is printed above for Lander (\`for Lander:\` on the board)"
+  return 0
+}
+github_says_open() {  # github_says N, after the gate was opened for it: GitHub takes some seconds to count a new status
+  local s i
+  for i in 1 2 3 4 5 6 7 8; do
+    s="$(github_says "$1")"
+    [ "$s" = "BLOCKED" ] || break
+    sleep "${GATE_PAUSE:-5}"
+  done
+  echo "$s"
+}
 came_back_without_a_run() {  # came_back_without_a_run N FULLSHA
   # AGENTS.md, "Working together", point 4: a pull request that went back for
   # a conflict in documents comes back as `main` merged into the head that
@@ -263,7 +352,9 @@ ruled_out() {  # ruled_out N FULLSHA [STATE]: GitHub refuses to merge #N as it i
   case "$gs" in
     BLOCKED)
       runs="$(runs_of "$2")"
-      if green "$2"; then
+      if green "$2" && gate_wanted && ! gate_has "$2"; then
+        WHY="GitHub reports BLOCKED and the run on its head ${2:0:7} passed: the rule on main asks for the status \"$GATE\" as well, which \`land\`, \`once\` and \`gate N\` get right before a merge (tools/ci/gate.py). Nothing is wrong with the pull request"
+      elif green "$2"; then
         WHY="GitHub reports BLOCKED though the run on its head ${2:0:7} passed: the rule on main wants something that run does not give (\`gh pr checks $1 --required\` shows what). The person has to be told"
       elif [[ "$runs" == *in_progress* || "$runs" == *queued* || "$runs" == *pending* ]]; then
         WHY="GitHub reports BLOCKED: the rule on main wants a passed run on its head ${2:0:7}, and that run is still going (${runs:0:90}). Wait for it"
@@ -547,7 +638,7 @@ beat() {  # beat [due]: write the look into the status comment of the board; `du
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
-case "$cmd" in cands|lot|full|land|taken|landed|sendback) beat due ;; esac
+case "$cmd" in cands|lot|full|land|taken|landed|sendback|once|gate) beat due ;; esac
 case "$cmd" in
 hour)
   # The hour a watch ends at: `start` asks this before anything else.
@@ -1376,13 +1467,21 @@ land)
     st="$(member_now "$n")"
     [ "$st" = "OPEN $full finished" ] || { echo "STOP, nothing merged: #$n is '$st', the lot holds it finished at ${full:0:7}"; exit 3; }
     takeable "$n" "$full" || { echo "STOP, nothing merged: #$n is not green on ${full:0:7}: $(runs_of "$full")"; exit 3; }
+  done < "$STATE/lot.heads"
+  # The gate, for the whole lot at once and before GitHub is asked: under a
+  # rule that wants its status every head is BLOCKED until it is there.
+  pairs=""
+  while read -r n sha; do pairs="$pairs $n:$(git rev-parse "origin/pr$n")"; done < "$STATE/lot.heads"
+  [ -z "$pairs" ] || gate_for $pairs || exit 6
+  while read -r n sha; do
+    full="$(git rev-parse "origin/pr$n")"
     # Asked of every one before the first is merged: a lot of which GitHub
     # merges the first and refuses the second leaves main with a tree that no
     # run passed on. An own run that is still going under a rule on main is
     # BLOCKED too: wait for it, and land again. (DIRTY is not asked for: one
     # that carries the head of the one before it can be in conflict with
     # main until that one is merged.)
-    gs="$(github_says "$n")"
+    gs="$(github_says_open "$n")"
     case "$gs" in BLOCKED|BEHIND) ruled_out "$n" "$full" "$gs"; echo "STOP, nothing merged: #$n: $WHY"; exit 6 ;; esac
     title="$(timeout 30 gh pr view "$n" --json title --jq .title)"
     if [ "$n" = "$final" ] && [ "$last" != "last" ]; then
@@ -1433,7 +1532,8 @@ once)
   git merge-base --is-ancestor origin/main "$full" || { echo "STOP: main is not in #$n's head"; exit 2; }
   out="$(timeout 90 python3 tools/ci/check_pr.py merge "$n" --landing 2>&1)"; echo "$out" | tail -3
   echo "$out" | grep -q '^ready' || { echo "STOP: check_pr.py does not say ready"; exit 3; }
-  gs="$(github_says "$n")"
+  gate_for "$n:$full" || exit 6
+  gs="$(github_says_open "$n")"
   case "$gs" in BLOCKED|BEHIND) ruled_out "$n" "$full" "$gs"; echo "STOP: #$n: $WHY"; exit 6 ;; esac
   title="$(timeout 30 gh pr view "$n" --json title --jq .title)"
   printf '%s\n\nLanded by the landing session (%s) as it is at %s: green on its own head with main %s in it, so its own CI run was a run on the tree this merge puts on main.\n' "$title" "$NAME" "${full:0:7}" "$(git rev-parse --short=7 origin/main)" > "$STATE/land/once$n.txt"
@@ -1445,6 +1545,18 @@ once)
   else
     echo "STOP: gh pr merge $n failed: $(tail -2 "$STATE/land/once$n.out" | tr '\n' ' ')"; exit 4
   fi ;;
+
+gate)
+  # The watch's own pull request is merged by hand at the end (`gh pr merge W`):
+  # this is what `land` and `once` do before theirs.
+  [ $# -ge 1 ] || { echo "usage: tools/watch/watch.sh gate N [N...]"; exit 9; }
+  pairs=""
+  for n in "$@"; do
+    full="$(timeout 30 gh pr view "$n" --json headRefOid --jq .headRefOid 2>/dev/null)"
+    [[ "$full" =~ ^[0-9a-f]{40}$ ]] || { echo "gate: #$n could not be read: ask again"; exit 4; }
+    pairs="$pairs $n:$full"
+  done
+  gate_for $pairs; exit $? ;;
 
 taken)
   at="$1"; main7="$(cat "$STATE/lot.main")"; list=""

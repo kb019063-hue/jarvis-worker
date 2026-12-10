@@ -60,7 +60,10 @@ while [ $# -gt 0 ]; do
 done
 say() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 case "${a[0]:-} ${a[1]:-}" in
-  "pr view") say < "$W/pr${a[2]}.json" ;;
+  "pr view")
+    # Under a rule that asks for the gate's status ($W/rule), a head without it is BLOCKED whatever else is true of it.
+    if [ -f "$W/rule" ] && [ ! -f "$W/status.$(jq -r .headRefOid "$W/pr${a[2]}.json")" ]; then jq '.mergeStateStatus = "BLOCKED"' "$W/pr${a[2]}.json" | say
+    else say < "$W/pr${a[2]}.json"; fi ;;
   "pr list") jq -s '[.[] | select(.state == "OPEN")]' "$W"/pr*.json | say ;;
   "pr comment") echo "https://github.invalid/pull/${a[2]}#issuecomment-1" ;;
   "pr ready")
@@ -76,7 +79,8 @@ case "${a[0]:-} ${a[1]:-}" in
     [ "$state" = OPEN ] || { echo "Pull request #$n is not open" >&2; exit 1; }
     [ "$sha" = "$head" ] || { echo "Head branch was modified. Review and try the merge again." >&2; exit 1; }
     [ "$(jq -r .isDraft "$W/pr$n.json")" = false ] || { echo "Pull Request is still a draft" >&2; exit 1; }
-    if [ "$(jq -r .mergeStateStatus "$W/pr$n.json")" = BLOCKED ] || grep -qx "$n" "$W/refuse" 2>/dev/null; then
+    if [ "$(jq -r .mergeStateStatus "$W/pr$n.json")" = BLOCKED ] || grep -qx "$n" "$W/refuse" 2>/dev/null \
+       || { [ -f "$W/rule" ] && [ ! -f "$W/status.$head" ]; }; then
       echo "Pull request #$n is not mergeable: the base branch policy prohibits the merge." >&2; exit 1
     fi
     out="$(git -C "$W/origin.git" merge-tree --write-tree refs/heads/main "$head")" \
@@ -87,8 +91,31 @@ case "${a[0]:-} ${a[1]:-}" in
     echo "$n" >> "$W/merged"
     # A merge that GitHub made and answered with an error (30 November 2026).
     if grep -qx "$n" "$W/garble" 2>/dev/null; then echo 'non-200 OK status code: 502 Bad Gateway body: "<html>"' >&2; exit 1; fi ;;
+  "api -X")
+    # The request for the gate (tools/ci/gate.py): the event is taken, and the made-up workflow does what
+    # $W/gate says: `open` posts the status on every head named, `refuse` ends its run without one and
+    # leaves an annotation, `late` does nothing. With no $W/gate the request is refused, as by a
+    # repository that has no such permission.
+    case "${a[*]}" in *"/dispatches "*|*"/dispatches") ;; *) echo "gh (made up): no answer for ${a[*]}" >&2; exit 1 ;; esac
+    [ -f "$W/gate" ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
+    cat > "$W/dispatched"
+    case "$(cat "$W/gate")" in
+      open) for pair in $(jq -r .client_payload.heads "$W/dispatched"); do : > "$W/status.${pair#*:}"; done ;;
+      refuse) : > "$W/gaterun" ;;
+    esac ;;
   "api "*)
     case "${a[1]}" in
+      */commits/*/statuses*)
+        sha="$(echo "${a[1]}" | sed -E 's#.*/commits/([0-9a-f]+)/statuses.*#\1#')"
+        if [ -f "$W/status.$sha" ]; then echo '[{"context":"Lands through a watch","state":"success"}]'; else echo '[]'; fi | say ;;
+      */rules/branches/main)
+        if [ -f "$W/rule" ]; then echo '[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Build & unit tests"},{"context":"Documentation shape"},{"context":"Lands through a watch"}]}}]'
+        else echo '[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Build & unit tests"},{"context":"Documentation shape"}]}}]'; fi | say ;;
+      */actions/runs\?event=repository_dispatch*)
+        if [ -f "$W/gaterun" ]; then jq '{workflow_runs: [{id: 77, status: "completed", display_title: ("The gate: " + .client_payload.line)}]}' "$W/dispatched"
+        else echo '{"workflow_runs":[]}'; fi | say ;;
+      */actions/runs/77/jobs) echo '{"jobs":[{"id":5}]}' | say ;;
+      */check-runs/5/annotations) echo '[{"message":"#8 is a draft"}]' | say ;;
       */commits/*/check-runs*)
         sha="$(echo "${a[1]}" | sed -E 's#.*/commits/([0-9a-f]+)/check-runs.*#\1#')"
         if [ -f "$W/checks.$sha" ]; then cat "$W/checks.$sha"; else echo '{"check_runs":[]}'; fi | say ;;
@@ -106,6 +133,7 @@ chmod +x "$T/bin/gh"
 # `landed` asks run_report.py for the row of a commit's run: $WORLD/row.SHA, when the case made one.
 printf 'import os, sys\nrow = os.path.join(os.environ["WORLD"], "row." + sys.argv[2])\nif not os.path.exists(row):\n    sys.exit(2)\nprint(open(row).read().rstrip("\\n"))\n' > "$T/run_report.py"
 export PATH="$T/bin:$PATH" CHECK_DOCS="$T/check_docs.py" RUN_REPORT="$T/run_report.py" CHECK_PR_BOARD=1
+export GATE_PAUSE=0     # the gate is asked again without a wait
 
 checks() {  # checks SHA whole|short|going|failed: the check runs GitHub lists for a commit
   local runs="" id=0 i
@@ -231,6 +259,35 @@ try "a member's agent pushed a change under the lot: nothing merged" 1 "another 
 world && push_to 8
 try "a member's head moved and the tree did not (an empty commit; main merged in by git alone): the lot goes on" 0 "its tree is the lot's" "7 8" lot
 same "...and what is merged is the head as it is now" "$(git -C "$W/origin.git" rev-parse 'refs/heads/main^2')" "$(jq -r .headRefOid "$W/pr8.json")"
+
+# The gate (tools/ci/gate.py): the status "Lands through a watch" on a head,
+# which the rule on main can ask for and which a workflow on main posts when
+# `land` asks. Asked for whether the rule wants it or not.
+gate() { echo "$1" > "$W/gate"; }   # what the made-up workflow does with a request
+world && gate open
+try "the gate, while the rule does not ask for it: asked to open all the same, it opens, and both are merged" 0 "the gate: open for #7 " "7 8" lot
+same "...one request for the whole lot, under the session's name, with whole commits" \
+     "$(jq -c '[.event_type, .client_payload.name, (.client_payload.heads | test("^7:[0-9a-f]{40} 8:[0-9a-f]{40}$")), (.client_payload.line | test("^Lander opens #7 [0-9a-f]{7}, #8 [0-9a-f]{7} \\("))]' "$W/dispatched")" '["landing","Lander",true,true]'
+world && gate open && touch "$W/rule"
+try "the rule asks for it (GitHub says BLOCKED of both and would refuse either merge): it opens, then both are merged" 0 "the gate: open for #7 " "7 8" lot
+world && gate refuse && touch "$W/rule"
+try "...the gate stays shut: nothing merged, and why is read from the run that refused" 6 "#8 is a draft" "" before
+world && gate late && touch "$W/rule"
+GATE_WAIT=0 try "...no run answers: nothing merged, and it says that the same command asks again" 6 "The same command asks again" "" before
+world && touch "$W/rule"
+try "...the request cannot be sent: nothing merged" 6 "the request could not be sent" "" before
+world && gate late
+GATE_WAIT=0 try "no run answers and the rule does not ask for it yet: it says so, for Lander, and lands the lot" 0 "going on without it" "7 8" lot
+world && touch "$W/rule" && for n in 7 8; do touch "$W/status.$(jq -r .headRefOid "$W/pr$n.json")"; done
+try "the gate is open for both already (a \`land\` that stopped after it had opened): both merged" 0 "the gate: open already for #7 " "7 8" lot
+same "...and no second request was sent" "$(grep -c 'dispatches' "$W/calls")" "0"
+world && gate open && touch "$W/rule"
+same "\`gate 7\`, for the watch's own pull request before its merge: it opens for that one" \
+     "$(cd "$W/clone" && "$script" gate 7 2>&1 | tail -1 | cut -c1-22; echo "$?"; jq -r .client_payload.heads "$W/dispatched" | cut -c1-2)" "$(printf 'the gate: open for #7 \n0\n7:')"
+world && gate refuse && touch "$W/rule"
+same "...and 6 when it stays shut under the rule" "$(cd "$W/clone" && "$script" gate 7 > /dev/null 2>&1; echo $?)" "6"
+world && gate open
+same "under another name the request carries that name" "$(cd "$W/clone" && WATCH_NAME=Junco "$script" gate 8 > /dev/null 2>&1; jq -r '.client_payload | .name + " / " + (.line | split(" ")[0])' "$W/dispatched")" "Junco / Junco"
 
 # What asking every member first is there to prevent, when it happens all
 # the same: GitHub said yes of both and refuses the second merge.

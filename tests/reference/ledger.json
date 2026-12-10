@@ -145,6 +145,11 @@
       "disagree": 0,
       "max_dev": 0.0
     },
+    "table-caption-widens-grid": {
+      "boxes": 15,
+      "disagree": 0,
+      "max_dev": 0.0
+    },
     "table-cells": {
       "boxes": 7,
       "disagree": 0,

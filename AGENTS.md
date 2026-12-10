@@ -880,6 +880,8 @@ was when the last watch ended.
 | | | | |
 | **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
 | | | | |
+| **Since Phase 993 a declaration with a backslash before a line break, or at its end, shows as it was written in the computed value: `animation-name: n\⏎one` computes to that text where the browser computes `none`; and a custom property's `!im\70 ortant` is written back with the escape** ([task](docs/tasks/1023-a-backslash-before-a-line-break-shows-in-the-computed-value.md)) | | | |
+| | | | |
 | **A mapped `arguments` object is an array to `JSON.stringify`, and `Array.prototype.slice.call(arguments)` and `f.apply(null, arguments)` read the values the call was entered with: `(function (a) { a = 9; return [].slice.call(arguments); })(1)` gives `[1]` where the browser gives `[9]`** ([task](docs/tasks/1023-a-mapped-arguments-object-is-an-array-to-json-stringify.md)) | | | |
 | | | | |
 | ~~**Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven**~~ **Done in Phase 993** ([phase](docs/phases/993-an-escaped-identifier-is-read-as-what-it-spells.md), [finding](docs/findings/993-the-escape-that-spells-a-digit.md)) ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |

@@ -311,3 +311,24 @@ tool that only tells is not enough for a command as short as
 `gh pr merge`. So: **the gate** (above), built in the watch of 01:58 that
 day and asked for by every `land` from then on; it holds from the minute
 the person adds the status to the rule on `main`.
+
+**10 December 2026, Junco's second watch: a page that read two things of
+four.** Junco tried #993 (an escaped identifier is read as what it
+spells) twice, the second time on a generated page of 1,536 answers on
+which 228 lines turned and none was lost, and landed it. The page wrote
+each value through the style attribute and `setProperty` and read its
+value and `cssText`. Lander's page at the next watch wrote the same kind
+of value through a rule of a style sheet as well and read the priority
+and **the computed value** too: 9,650 lines, 1,014 mended, 16 lost, ten of
+them a computed value that now shows a declaration the browser drops
+(`animation-name: n\⏎one`), six the text of a custom property with an
+escaped `!important`. So, in step 4: **a page asks at every door and reads
+at every window.** A declaration is written through the style attribute,
+`setProperty` and a rule of a style sheet, and read as its value, its
+priority, `cssText` and the computed value; a script's answer is read as
+its value, its type and what it throws. Many inputs through one reader
+find what that reader shows and nothing else. (Junco's lot itself was
+right: one run, every job, on the tree that is on `main`; and it merged
+the two by a command of its own, with a text `land` does not write and
+`[skip ci]` on both, so `main` had no run after the lot: asked on the
+board, and under the gate only `land`, `once` and `gate W` merge.)

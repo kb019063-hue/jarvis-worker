@@ -2929,6 +2929,11 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     self_obj.set_property("OffscreenCanvas", env->get("OffscreenCanvas"));
     self_obj.set_property("Path2D", env->get("Path2D"));
     self_obj.set_property("ImageData", env->get("ImageData"));
+    // Event and EventTarget are worker globals too (a browser's DedicatedWorkerGlobalScope
+    // is its global object, so `self.Event` and `self.EventTarget` name them there);
+    // mirror them the same way as the canvas constructors above.
+    self_obj.set_property("Event", env->get("Event"));
+    self_obj.set_property("EventTarget", env->get("EventTarget"));
     self_obj.set_property("onmessage", JsValue::make_null());
     self_obj.set_property("onerror", JsValue::make_null());
 

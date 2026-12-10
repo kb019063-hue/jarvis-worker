@@ -1167,6 +1167,15 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("OffscreenCanvas", dom_realm.ctor("OffscreenCanvas"));
         m_global_env->define("Path2D", dom_realm.ctor("Path2D"));
         m_global_env->define("ImageData", dom_realm.ctor("ImageData"));
+        // Event and EventTarget. A window realm finds every interface by its
+        // name through the Window exotic's fallback (dom::attach_window), but a
+        // realm with no window has no such fallback: a worker that constructs an
+        // Event, or asks `ws instanceof EventTarget`, had no global to name. The
+        // two constructors are realm-agnostic (an Event carries its own state,
+        // an EventTarget is a plain branded object), so the worker's realm makes
+        // its own, as it does for the constructors above.
+        m_global_env->define("EventTarget", dom_realm.ctor("EventTarget"));
+        m_global_env->define("Event", dom_realm.ctor("Event"));
     }
 
     // Worker built-in

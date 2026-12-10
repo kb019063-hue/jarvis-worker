@@ -416,8 +416,16 @@ Junco's next lot, on pictures of seven faces, each declared
 all of that face. `main` takes that hint already and then cannot read the
 font, so it falls to the next source as the browser does; with #995 it
 reads it, and a list of two sources is the first where the browser takes
-the second. #995 was made a draft before `land`, as #1006 had been. Three
-pull requests in a row (#993, #1006, #995) had passed a wide page of
-Junco's and lost on Lander's, each through one more door or window. So:
-**"What a page asks"** (above), a table by the kind of change, and step 4
-points to it.
+the second. #995 was made a draft before `land`, as #1006 had been. Then
+#1018 (a `:host` rule reaches the host): Junco's page of 90 hosts had ten
+selectors, Lander's of 1,760 had thirty-two, and two of them
+(`:host:not(.x)`, `:host(.c):not(.z)`) match the host with it and not in
+the browser, 70 lines. Four pull requests in a row (#993, #1006, #995,
+#1018) had passed a wide page of Junco's and lost on Lander's, each
+through one more door or window. And Lander's own page was no better the
+first time: #990 came back with exactly the fifteen cases mended that the
+page of December had named, and lost 33 on the same page with six more
+hosts. So: **"What a page asks"** (above), a table by the kind of change,
+and step 4 points to it; and a note that sends a pull request back says
+what the change is about as a whole, not only the cases that were lost,
+and asks for a page as wide as that before it comes back.

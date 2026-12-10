@@ -425,7 +425,7 @@ bool lookup_chain(JsObject* start, const std::string& name, const JsValue& recei
             // chain, so a read has to reach it. The walk stops here whichever
             // object asked, because `length` on the array is where the
             // standard's lookup ends.
-            if (name == "length") {
+            if (name == "length" && (obj->klass != ObjectClass::Arguments || obj->properties.find("length") != obj->properties.end())) {
                 // The count, not the storage: a length that names places
                 // nothing was written to holds no elements at all (see the
                 // grow branch in `set_property`), so the entry is the length
@@ -1238,7 +1238,7 @@ bool JsValue::has_own_property(const std::string& name) const {
             return std::find(exposed.begin(), exposed.end(), name) != exposed.end();
         }
         if (cell->is_array) {
-            if (name == "length") return true;
+            if (name == "length" && (cell->klass != ObjectClass::Arguments || cell->properties.find("length") != cell->properties.end())) return true;
             if (parse_array_index(name, index)) {
                 // Dense elements carry no attributes. A place in the vector
                 // is own unless it is a hole; properties with explicit
@@ -1301,7 +1301,7 @@ bool JsValue::has_property(const std::string& name) const {
             // not in the property map, so `HasProperty` has to answer for
             // both — the same two answers `lookup_chain` gives a read
             // (finding 138).
-            if (name == "length") return true;
+            if (name == "length" && (obj->klass != ObjectClass::Arguments || obj->properties.find("length") != obj->properties.end())) return true;
             size_t index = 0;
             if (parse_array_index(name, index) && index < obj->array_elements.size()
                 && !(obj->array_holes && obj->array_holes->empty_slot(index))) return true;
@@ -1332,7 +1332,9 @@ bool JsValue::delete_property(const std::string& name) {
         // `length` of an array is not an element and not in the property map:
         // it is computed, and it is not configurable, so [[Delete]] answers
         // false and a strict-mode delete is a TypeError.
-        if (cell->is_array && name == "length") return false;
+        // An arguments object's `length` is configurable (§10.4.4.1), so it is
+        // an entry that a delete removes like any other.
+        if (cell->is_array && name == "length" && cell->klass != ObjectClass::Arguments) return false;
         size_t index = 0;
         if (cell->is_array && parse_array_index(name, index)) {
             // An index can also be in the property map: `Object.defineProperty`
@@ -1806,7 +1808,7 @@ JsValue JsValue::get_property(const std::string& name) const {
         }
 
         if (obj->is_array) {
-            if (name == "length") {
+            if (name == "length" && (obj->klass != ObjectClass::Arguments || obj->properties.find("length") != obj->properties.end())) {
                 // `length` is the element count until a descriptor says
                 // otherwise: `Object.defineProperty(a, "length",
                 // { writable: false })` keeps the count and its attributes in
@@ -2080,6 +2082,15 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 if (const auto entry = obj->properties.find("length"); entry != obj->properties.end()) {
                     if (!(entry->flags & PropertyMap::Writable)) return false;
                 }
+                // An arguments object's `length` is an ordinary data property
+                // (§10.4.4.1): the write stores the value, as given, and moves
+                // no place.
+                if (obj->klass == ObjectClass::Arguments) {
+                    auto& arguments_length = obj->properties.entry("length");
+                    arguments_length.second = val;
+                    arguments_length.flags = PropertyMap::Writable | PropertyMap::Configurable;
+                    return true;
+                }
                 // ArraySetLength requires two conversions of the original
                 // value, even when the first numeric result is not a length.
                 const uint32_t uint_length = js_to_uint32(js_to_number(val));
@@ -2275,9 +2286,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 // the vector already raised it. An entry that agrees with the
                 // count goes, so there is only ever one answer.
                 {
+                    // An arguments object's count is not raised by a place (§10.4.4.1).
                     const double wanted = static_cast<double>(index + 1);
                     auto entry = obj->properties.find("length");
-                    if (entry != obj->properties.end()) {
+                    if (obj->klass == ObjectClass::Arguments) {
+                        // the count stays: no entry is raised, and none made
+                    } else if (entry != obj->properties.end()) {
                         if (js_to_number(entry->second) < wanted) {
                             entry->second = JsValue::make_number(wanted);
                         }
@@ -2459,6 +2473,10 @@ bool JsValue::create_data_property(const std::string& name, JsValue val) {
             entry.flags = PropertyMap::Default;
         }
 
+        // An arguments object's length is the count of arguments (§10.4.4.1),
+        // and nothing in §10.4.4 raises it: a place written past it is a
+        // place of its own, and the count stays where it is.
+        if (cell->klass == ObjectClass::Arguments) return true;
         const double wanted = static_cast<double>(index + 1);
         auto current_length = cell->properties.find("length");
         if (current_length != cell->properties.end()) {

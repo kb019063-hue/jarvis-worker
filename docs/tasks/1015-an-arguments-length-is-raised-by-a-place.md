@@ -54,3 +54,5 @@ Reproduce with the engine against the two test262 pages, or with the one-line
 `arguments[3] = NaN` above: the three-argument call answers 4. Changing the
 object's `length` is a change to how `arguments` is built, not to iteration,
 so it is a row of its own.
+
+**Done in Phase 1027** ([phase](docs/phases/1027-an-arguments-length-is-the-count-of-arguments.md), [finding](docs/findings/1027-the-count-is-not-raised-by-a-place.md)): the count is the own `length` (writable, configurable, not enumerable), a place past it does not raise it, a length write is an ordinary write, and a delete removes it, as Node v22 answers. test262's `for-of/arguments-mapped-mutation.js` and `arguments-object/10.6-6-2.js` and `10.6-7-1.js` agree with Node.

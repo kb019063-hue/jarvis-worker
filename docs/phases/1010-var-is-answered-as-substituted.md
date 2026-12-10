@@ -94,3 +94,18 @@ are recorded below, not fixed here.
 `make diff-computed`, `make diff-declarations`, `make diff-style-api`, `make diff-rules`,
 `make diff-values`, `make test` (the suite `tests/suites/1010-var-is-answered-as-substituted.cpp`,
 which pins every answer above).
+
+## Verification
+
+On the tree of this phase, before the last push:
+
+- `make all`, and `make test`: 939 suites passed, including `var_is_answered_as_substituted`.
+- `make diff-computed`, `diff-declarations`, `diff-style-api`, `diff-rules`, `diff-values`:
+  every graded answer agrees and each ledger is exact (2, 7, 7, 0, 200 lines).
+- `make conformance` 1973/1973, `js-conformance` 1154/1158 (the four are the ledger's),
+  `dom-conformance` 678/678, `url-conformance` 1188/1188, `xml-conformance` 1718/1718.
+- `make wpt`: 9570/9824 subtests, the 254 failing ones as listed. `make diff-trees`: 0 differ.
+  `make diff-xml`: 0 DIFFER on 4000 documents.
+- `make asan-build`, then `make fuzz` alone: 0 findings. `make asan-suite SUITE=tests/suites/1010-var-is-answered-as-substituted.cpp`: PASSED.
+- `check_suites.py`: 0. `check_docs.py --base origin/main`: 0. `make check-numbers`: 0 (the README's
+  computed-style row now says 2 disagree, the ledger's count).

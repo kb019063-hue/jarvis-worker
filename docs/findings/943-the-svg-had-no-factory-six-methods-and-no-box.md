@@ -99,3 +99,19 @@ finite check is Chromium 158's after it. Two things worth keeping:
   SVGMatrix methods and members throw the TypeError for a non-finite
   value; DOMMatrix's members and methods store the NaN. One shared
   helper with the interface's flag, not one behaviour for both.
+
+## The fourth send-back: the check after the narrowing
+
+The third send-back put the check in one place; the fourth measured
+where the browser makes it. An argument becomes a **float** before it is
+used, and the finite test is on that float: `1e39` — finite as a double,
+gone as a float — throws in `translate`, `scale`, `scaleNonUniform`,
+`rotate`, `rotateFromVector`, `skewX` and `skewY`, and in `p.x` and
+`p.y`, while `3e38` and `1e-50` still pass. A matrix's own members are
+**doubles** in the browser (`m.a = 1/3` reads `0.3333333333333333`,
+`m.a = 1e39` reads `1e+39`), so they keep the double check for the
+throw side and keep the recorded float storage for the value side; a
+DOMMatrix's members stay free. The float goes first, then the finite
+test — never the other way round, or `1e39` slips through to an
+`Infinity` the browser never had.
+

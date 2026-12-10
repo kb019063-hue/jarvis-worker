@@ -288,3 +288,25 @@ produces them.
 - Phase 884: `getCTM()` and `getScreenCTM()` on SVG elements.
 - Phase 920: the nested viewport composes, and the matrix answers
   `inverse` — the first five of the eleven methods.
+
+## The fourth send-back
+
+The fourth note carried a page of 1777 lines — the two parts of before
+plus a third generated in 35 kinds by every method's argument, every
+member's, every point's — with 12 lines where my `TypeError` rule was
+wrong. The rule the browser draws, and the engine had only half: **an
+argument and a point's members are floats, and the check is made after
+the narrowing**. `1e39` is a finite double that is no finite float:
+`scale(1e39)`, `rotateFromVector(1e39, 1)`, `p.x = 1e39` and nine more
+threw in Chromium 158, while a check on the double let them through to
+`Infinity` in the result. So `to_finite_float` does the narrowing first
+and tests the float; the methods and the point take it, and a matrix's
+own members — doubles in the browser, which read `m.a = 1e39` back —
+stay on the double, where the throw side (`'x'`, `Infinity`, `1e400`)
+still matches and the value side is the float-storage gap recorded
+below. After it the page runs to its last line on both engines with
+**zero matrix, point, method or member lines differing**; the 188 that
+remain are the pre-existing and optional set, counted as main counts
+them. `174/174` probes, `955/955` suites after the merge that moved
+main.
+

@@ -860,8 +860,6 @@ was when the last watch ended.
 | | | | |
 | **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
 | | | | |
-| ~~**A 2D context has no `canvas`: `ctx.canvas` is `undefined`, so `ctx.canvas.width`, `ctx.canvas.toDataURL()` and `drawImage(other.canvas, 0, 0)` throw**~~ **Done in Phase 1001** ([phase](docs/phases/1001-a-2d-context-answers-for-its-canvas.md), [finding](docs/findings/1001-a-2d-context-had-no-canvas.md)) ([task](docs/tasks/980-a-2d-context-has-no-canvas.md)) | | | |
-| | | | |
 | **Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel** ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
 | | | | |
 | **The tree a rule comes from, after Phase 909: `:host-context()` is painted over the document's rule, an inline `!important` over the tree's, a host inside a shadow tree is not styled by its own tree, a `::slotted()` rule paints nothing, and `:host(.c) span` loses to `span`** ([task](docs/tasks/999-the-tree-a-rule-comes-from-what-phase-909-left.md)) | | | |
@@ -872,8 +870,6 @@ was when the last watch ended.
 | | | | |
 | **A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does** ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
 | | | | |
-| ~~**`mask-repeat` is not known: its computed value is `undefined`, and the style keeps whatever is written**~~ **Done in Phase 1005** ([phase](docs/phases/1005-mask-repeat-cssom.md), [finding](docs/findings/1005-mask-repeat-was-an-expando.md)) ([task](docs/tasks/999-mask-repeat-is-not-known.md)) | | | |
-| | | | |
 | **A `mask` shorthand does not set its longhands** ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
 | | | | |
 | **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `TextMetrics`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/1009-the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
@@ -883,8 +879,6 @@ was when the last watch ended.
 | **Since Phase 993 a declaration with a backslash before a line break, or at its end, shows as it was written in the computed value: `animation-name: n\⏎one` computes to that text where the browser computes `none`; and a custom property's `!im\70 ortant` is written back with the escape** ([task](docs/tasks/1023-a-backslash-before-a-line-break-shows-in-the-computed-value.md)) | | | |
 | | | | |
 | **A mapped `arguments` object is an array to `JSON.stringify`, and `Array.prototype.slice.call(arguments)` and `f.apply(null, arguments)` read the values the call was entered with: `(function (a) { a = 9; return [].slice.call(arguments); })(1)` gives `[1]` where the browser gives `[9]`** ([task](docs/tasks/1023-a-mapped-arguments-object-is-an-array-to-json-stringify.md)) | | | |
-| | | | |
-| ~~**Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven**~~ **Done in Phase 993** ([phase](docs/phases/993-an-escaped-identifier-is-read-as-what-it-spells.md), [finding](docs/findings/993-the-escape-that-spells-a-digit.md)) ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
@@ -959,6 +953,4 @@ was when the last watch ended.
 | **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
-| | | | |
-| ~~**The page's own referrer policy is read since Phase 896, and since Phase 919 its subresources and navigations work a `Referer` out from it — the `referrerpolicy` attribute, the `noreferrer` keyword, `document.referrer` and per-hop navigation `Referer` included.**~~ **Done in Phases 896 and 919** ([phase](docs/phases/919-subresources-and-navigations-send-a-referer-under-the-page-s-policy.md), [finding](docs/findings/919-subresources-and-navigations-sent-no-referer.md), the row struck by [#1014](https://github.com/kb019063-hue/jarvis-worker/pull/1014)) ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
 | | | | |

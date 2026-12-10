@@ -30,7 +30,15 @@ JsValue require_object(const JsValue& value, const char* where) {
 
 std::vector<JsValue> array_like_to_vector(const JsValue& value) {
     if (value.is_nullish()) return {};
-    if (value.is_array()) {
+    // An `arguments` object is backed by the array storage, but a **mapped**
+    // place is its parameter and not its element (Phase 950), so the snapshot
+    // is the values the call was entered with: `(function (a) { a = 9;
+    // return (function () { return arguments[0]; }).apply(null, arguments);
+    // })(1)` answered `1` where the browser answers `9`. §10.4.4.2's object
+    // is read place by place like any array-like, which is the slow path below.
+    const bool mapped_arguments = value.is_array() && value.object_val->klass == ObjectClass::Arguments &&
+                                  value.object_val->exotic;
+    if (value.is_array() && !mapped_arguments) {
         // CreateListFromArrayLike reads every place, holes included, as undefined.
         return value.array_snapshot();
     }

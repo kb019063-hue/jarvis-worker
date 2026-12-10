@@ -614,7 +614,14 @@ public:
 
         const std::string outer_indent = m_indent;
         m_indent += m_gap;
-        if (value.is_array()) {
+        // §25.5.2's SerializeJSONArray is for an Array (IsArray). An
+        // `arguments` object is backed by the array storage here but is not
+        // one, so it is serialised by SerializeJSONObject like any other
+        // object, key by key — and a mapped place's key reads the parameter
+        // (`MappedArguments::get`), which is what makes
+        // `(function (a) { a = 9; return JSON.stringify(arguments); })(1)`
+        // the browser's `{"0":9}` and not the `[1]` the storage holds.
+        if (value.is_array() && value.object_val->klass != ObjectClass::Arguments) {
             // The array's length, not its storage: a length that names places
             // nothing was written to holds no elements (Phase 288), and JSON
             // writes those places as `null` exactly as it writes a hole.

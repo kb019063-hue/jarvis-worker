@@ -318,6 +318,17 @@ static bool has_index_property(const JsValue& object, size_t index) {
 bool dense_path(const JsValue& object) {
     if (!object.is_array()) return false;
     const JsObject* cell = object.object_val;
+    // An `arguments` object is backed by the array storage (`make_arguments_object`
+    // builds it with `make_array`) and is not an Array to the standard. For a
+    // **mapped** one, a place is the environment binding and not the element
+    // (Phase 950), so a method that works from `array_elements` answers the
+    // values the call was entered with: `(function (a) { a = 9;
+    // return [].slice.call(arguments); })(1)` was `[1]` where the browser
+    // answers `[9]`. Phase 1015 refused this for the iteration fast path;
+    // this is the same refusal for the array methods that take an
+    // array-like receiver. An unmapped object's places *are* its elements,
+    // so it keeps the dense path.
+    if (cell != nullptr && cell->klass == ObjectClass::Arguments && cell->exotic) return false;
     if (cell == nullptr || cell->has_accessors || cell->frozen || cell->sealed ||
         !cell->extensible) {
         return false;

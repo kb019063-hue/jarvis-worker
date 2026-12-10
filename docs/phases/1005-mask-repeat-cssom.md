@@ -39,6 +39,12 @@ CSSOM and computed-style work, not a change to mask painting.
 * `1005-mask-matrix` checks 392 pair/whitespace and two-image list answers
   across valid and invalid keywords: 280 Chromium differences before, zero
   after, zero lost.
+* `make -j2 asan-suite SUITE=tests/suites/1005-mask-repeat.cpp` passes.
+  `make test` passes 939 engine suites; tree construction 1973/1973,
+  DOM conformance 678/678, URL 1188/1188, XML 1718/1718, JS 1154/1158
+  (its existing floor), and WPT 9570/9824 (254 listed failures). Tree/XML
+  differential and fuzz pass. The six CSSOM differential ledgers remain exact:
+  computed 13, style API 7, declarations 7, values 200, rules 0, refusals 0.
 * `1005-mask-shorthand` separately asks 32 shorthand interactions; all 32
   remain different from Chromium, none lost. The separate
   [mask shorthand task](../tasks/1005-mask-shorthand-does-not-set-its-longhands.md)

@@ -1114,7 +1114,8 @@ inline bool canonicalize_calc_folded(const std::string& text, std::string& out) 
     if (is_calc && value.size() == 1 && calc_detail::is_function_term(value.begin()->first) &&
         value.begin()->second != 1.0 && calc_detail::comparison_product_only(root)) {
         std::string coefficient;
-        if (!calc_detail::folded_number(value.begin()->second, coefficient)) return false;
+        if (!std::isfinite(value.begin()->second) ||
+            !calc_detail::folded_number(value.begin()->second, coefficient)) return false;
         out = "calc(" + coefficient + " * " + value.begin()->first.substr(1) + ")";
         return true;
     }

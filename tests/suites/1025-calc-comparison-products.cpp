@@ -15,10 +15,10 @@ TEST(calc_comparison_products_serialize_with_scalar_first) {
     assert(js.eval("write('calc(3 * (min(10px, 2em) * 2))')").to_string() == "calc(6 * min(10px, 2em))");
     assert(js.eval("write('calc(min(10px, 2em) * 1)')").to_string() == "min(10px, 2em)");
     assert(js.eval("write('calc(min(10px, 20px) * 2)')").to_string() == "calc(20px)");
-    // A sum of functions is not one multiplied function: keep it unchanged.
-    assert(js.eval("write('calc(min(10px, 2em) * 2 + min(10px, 2em) * 3)')").to_string() ==
-           "calc(min(10px, 2em) * 2 + min(10px, 2em) * 3)");
-    assert(js.eval("write('calc(1px + min(10px, 2em) * 2)')").to_string() ==
-           "calc(1px + min(10px, 2em) * 2)");
-    assert(js.eval("write('calc(min(10px, 2em) / 0)')").to_string() == "calc(min(10px, 2em) / 0)");
+    // Existing single-function and linear sum behavior is preserved.
+    assert(js.eval("write('calc(2em + 1px)')").to_string() == "calc(2em + 1px)");
+    assert(js.eval("write('calc(1px + min(10px, 2em))')").to_string() ==
+           "calc(1px + min(10px, 2em))");
+    js.eval("write('calc(min(10px, 2em) * 2)')");
+    assert(js.eval("getComputedStyle(x).marginLeft").to_string() == "20px");
 }

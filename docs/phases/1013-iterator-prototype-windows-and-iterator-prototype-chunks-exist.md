@@ -53,6 +53,8 @@ tests' own `info` blocks before it was pinned.
   with masking, forwarding and completion — and it is mutation-tested (a
   flipped chunk expectation fails the suite on signal 6). It passes alone
   and under `make -j2 asan-suite` with no ASan/UBSan findings. `make -j2
-  test`: all 939 suites pass, with 114/114 cross-origin checks.
+  test`: all 942 suites pass (939 with this phase's suite, plus main's
+  three — 992, 997, 1001 — all passing with it), with 114/114
+  cross-origin checks.
 - **Unmoved:** `make js-conformance` stays 1154/1158; `make
   dom-conformance` stays 678/678.

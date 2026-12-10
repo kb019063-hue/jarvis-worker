@@ -121,4 +121,70 @@ TEST(getcomputedstyle_asks_the_supports_condition) {
                   "<div id=a>a</div>");
         assert(page.js.eval("getComputedStyle(document.getElementById('a')).color").to_string() == "rgb(2, 2, 2)");
     }
+
+    // The landing session's wide page of 10 December 2026: forty-one
+    // conditions, each in its own sheet, run against Chromium 158 through
+    // `tools/watch/try.sh`. Eight answers the phase's first cut had lost
+    // are pinned here — a condition the grammar refuses makes the whole
+    // at-rule invalid and the block is not in the sheet (`and`/`or` mixed
+    // without parentheses, an unclosed parenthesis, a bare identifier), a
+    // function-shaped `not( … )` is kept and answered false, a parenthesised
+    // chain is kept and answered true, and the two declarations
+    // `supports_declaration` used to refuse — a custom property with no
+    // value, and `mask-repeat` — are answered as the references answer
+    // them. The page's other answers: 182 of 258 mended by this phase,
+    // none lost.
+    {
+        TestPage page;
+        auto sheet = [](const char* id, const char* cond) {
+            // The style takes the `s` of its number and the div the `p`,
+            // as the landing session's page had them: one id per element.
+            const std::string n(id + 1);
+            return std::string("<style id=\"s") + n + "\">#" + id + " { color: rgb(1, 2, 3); } @supports " + cond +
+                   " { #" + id + " { color: rgb(20, 40, 60); } }</style>";
+        };
+        page.load("<!doctype html>" + sheet("p23", "(mask-repeat: repeat-x)") +
+                  sheet("p24", "(mask-repeat: nonsense)") + sheet("p26", "(--x:)") +
+                  sheet("p33", "((display: grid) and (color: red))") +
+                  sheet("p37", "(display: grid) and (color: red) or (width: 1px)") +
+                  sheet("p38", "not(display: nonsense)") + sheet("p39", "(display: grid") +
+                  sheet("p40", "garbage") +
+                  "<div id=p23>a</div><div id=p24>b</div><div id=p26>c</div><div id=p33>d</div>"
+                  "<div id=p37>e</div><div id=p38>f</div><div id=p39>g</div><div id=p40>h</div>");
+        auto colour = [&](const char* id) {
+            return page.js.eval("getComputedStyle(document.getElementById('" + std::string(id) + "')).color")
+                .to_string();
+        };
+        // The two declarations the parser used to refuse: `mask-repeat` is
+        // a property (with the value grammar the references give it), and
+        // a custom property takes an empty value.
+        assert(colour("p23") == "rgb(20, 40, 60)");
+        assert(colour("p24") == "rgb(1, 2, 3)");
+        assert(colour("p26") == "rgb(20, 40, 60)");
+        // A parenthesised chain is one condition, kept and asked.
+        assert(colour("p33") == "rgb(20, 40, 60)");
+        assert(page.js.eval("document.getElementById('s33').sheet.cssRules.length").to_string() == "2");
+        assert(page.js.eval("document.getElementById('s33').sheet.cssRules[1].conditionText").to_string() ==
+               "((display: grid) and (color: red))");
+        // `not( … )` is a function, not the keyword: the block is kept and
+        // the condition is false, as both references answer it.
+        assert(colour("p38") == "rgb(1, 2, 3)");
+        assert(page.js.eval("document.getElementById('s38').sheet.cssRules.length").to_string() == "2");
+        assert(page.js.eval("document.getElementById('s38').sheet.cssRules[1].conditionText").to_string() ==
+               "not(display: nonsense)");
+        // A condition the grammar refuses makes the at-rule invalid: the
+        // block is not in the sheet, its children are not in the sheet,
+        // and `cssRules[1]` is nothing to read — a TypeError, as in both
+        // references. The base rule of the sheet is all there is.
+        for (const char* id : {"p37", "p39", "p40"}) {
+            assert(page.js.eval("document.getElementById('s" + std::string(id + 1) + "').sheet.cssRules.length")
+                       .to_string() == "1");
+            assert(page.js.eval("(function () { try { return document.getElementById('s" +
+                                std::string(id + 1) + "').sheet.cssRules[1].type; } catch (e) { return e.name; } })()")
+                       .to_string() == "TypeError");
+        }
+        assert(colour("p37") == "rgb(1, 2, 3)");
+        assert(colour("p39") == "rgb(1, 2, 3)");
+        assert(colour("p40") == "rgb(1, 2, 3)");
+    }
 }

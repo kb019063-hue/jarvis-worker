@@ -32,6 +32,24 @@ of the window; and the block is exposed as a `CSSSupportsRule` with
 expectation in `tests/test_suite.cpp` that had encoded the old refusal of
 `insertRule('@supports …')` now asserts what both references do.
 
+**And the condition must be a condition:** the landing session's
+forty-one-condition page of 10 December lost eight answers to blocks
+the parser had kept that both references refuse — `(display: grid) and
+(color: red) or (width: 1px)` (`and`/`or` mixed without parentheses),
+`(display: grid` (unclosed), `garbage` (a bare identifier) — and to two
+declarations `supports_declaration` had refused — `(--x:)`, a custom
+property with an empty value, and `mask-repeat`. The grammar walk
+(`CssParser::supports_condition_valid`, called where the block is kept
+and where `holds` answers) now refuses the first three at parse time —
+the block is not in the sheet and `cssRules[1]` is a TypeError, as both
+references answer — while keeping `not(display: nonsense)` as the
+function it is (kept, answered false) and `((display: grid) and (color:
+red))` as the parenthesised chain it is (kept, answered true);
+`supports_declaration` takes `--`-prefixed properties whatever their
+value and `mask-repeat` with the six values the references take. The
+paint and the read still ask one predicate: `holds` is validity and
+evaluation together, and the CSSOM keeps what the cascade walks.
+
 **Measured:** the row's four-block probe re-run against Chromium 158 and
 jsdom 31 through the pinned reference runners — sixteen answers (four
 colours, `cssRules.length`, each `type`, each `conditionText`, the
@@ -41,6 +59,9 @@ had no `conditionText`. A `@media`/`@supports` nesting asks both
 conditions; a `@layer` guard holds; a script's insert, child-insert and
 delete were each measured on both references before being pinned by
 `tests/suites/1007-getcomputedstyle-asks-the-supports-condition.cpp`.
+The landing session's page through `tools/watch/try.sh`: **258 answers,
+182 with Chromium 158, none lost** (the eight still differing are
+row 922's `supports_declaration` leniency, where main is wrong too).
 `make test` 939/939; js-conformance 1154/1158; verify-bytecode 950/950
 agree and 31/31 refused; dom-conformance 678/678; WPT 9570/9824 with 0
 unlisted; URL 1188/1188; XML 1718/1718; HTML 1973/1973;

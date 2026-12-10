@@ -3889,12 +3889,16 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 // language: `cssRules` lists it with its `conditionText` and
                 // its children, and the cascade asks the condition — the one
                 // the cascade that paints asked when the sheet was parsed,
-                // so the two cannot disagree about which rules apply.
+                // so the two cannot disagree about which rules apply. A
+                // condition the grammar refuses makes the whole at-rule
+                // invalid, and an invalid at-rule is not in the sheet at
+                // all, as both references answer: the children are read to
+                // be consumed and then dropped with the block.
                 auto rule = std::make_shared<SheetRule>();
                 rule->kind = SheetRule::Kind::Supports;
                 rule->supports_text = trim(prelude.substr(9));
                 parse_rules(css, at, rule->children, true);
-                out.push_back(std::move(rule));
+                if (CssParser::supports_condition_valid(rule->supports_text)) out.push_back(std::move(rule));
             } else if (applies) {
                 parse_rules(css, at, out, true);
             } else {

@@ -66,6 +66,48 @@ that paints (`src/css/CssParser.cpp`):
   jsdom both take the rule, so it now asserts the rule lands as a
   `CSSSupportsRule` with its condition.
 
+## The landing session's page, 10 December 2026
+
+The person's landing session took the pull request back at `0ff16d6`
+with a page of its own: forty-one conditions, each in its sheet of the
+kind `#pN { … } @supports <cond> { #pN { … } }`, six questions per sheet
+(the computed colour, the sheet's length, the supports rule's type,
+condition, children and first selector) plus the insert/delete
+mutations, run against Chromium 158 through `tools/watch/try.sh`. Eight
+of its 258 answers the first cut had lost; all eight are mended, and
+the trial now answers **182 of 258 with the browser, none lost** (the
+eight still differing are `color: not-a-colour` and friends — row 922's
+`supports_declaration` leniency, where main is wrong too, so they are
+left, not lost).
+
+What the page asked that the first cut got wrong, and what was done:
+
+* **A condition the grammar refuses must make the whole at-rule
+  invalid** — `(display: grid) and (color: red) or (width: 1px)` (`and`
+  and `or` mixed without parentheses), `(display: grid` (unclosed), and
+  `garbage` (a bare identifier) are all dropped: the block is not in the
+  sheet, its children are not in the sheet, and `cssRules[1]` is nothing
+  to read — a TypeError, as both references answer. The engine kept
+  these before because the parser only consumes children when the
+  condition parses; the CSSOM rule list now holds a block only when the
+  condition is valid, and the cascade walks what the list holds, so the
+  read and the paint still agree. (`CSS.supports` is unaffected: it has
+  its own `valid` gate, from #893.)
+* **`not(display: nonsense)` is a function, not the keyword** — the
+  block is kept and answered false (general-enclosed), where
+  `not ( … )` with the space is the keyword and refuses the chain that
+  follows it.
+* **A parenthesised chain is one condition** — `((display: grid) and
+  (color: red))` is kept and answered true: the validity walk recurses
+  through the parentheses into the chain inside.
+* **Two declarations `supports_declaration` refused** — a custom
+  property with an empty value (`(--x:)`) is a declaration, and
+  `mask-repeat` is a property whose values are the six the references
+  take; `(mask-repeat: nonsense)` stays false.
+
+The page's `sheet N length` and `cssRules[k]` answers are the ones this
+phase's own suite now pins, next to the row's `getComputedStyle` reads.
+
 ## Boundaries
 
 * `@layer` blocks are still flattened into the sheet; Chromium answers

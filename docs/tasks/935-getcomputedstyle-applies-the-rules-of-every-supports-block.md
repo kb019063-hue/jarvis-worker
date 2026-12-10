@@ -30,6 +30,20 @@ answers of the four-block probe now identical in this engine, Chromium 158
 and jsdom 31, pinned by
 `tests/suites/1007-getcomputedstyle-asks-the-supports-condition.cpp`.
 
+**Landing session, 10 December 2026:** the pull request came back as a
+draft with a forty-one-condition page of its own (`tools/watch/try.sh`,
+Chromium 158): eight of 258 answers lost. All eight are mended — the
+three conditions the grammar refuses now drop the whole at-rule (the
+block absent, `cssRules[1]` a TypeError, as both references),
+`not(display: nonsense)` is kept as the function it is and answered
+false, `((display: grid) and (color: red))` is kept as the chain it is
+and answered true, and `supports_declaration` takes `(--x:)` and
+`mask-repeat` — **the page now answers 182 of 258 with the browser,
+none lost** (the eight still differing are row 922's leniency, where
+main is wrong too). The page's sheet-length, `type`, `conditionText`
+and `cssRules[1]`-TypeError answers are pinned in the suite beside the
+row's own reads.
+
 **Still open:**
 
 * `@layer` blocks stay flattened into the sheet — the group-rule object

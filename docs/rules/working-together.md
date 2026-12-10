@@ -42,6 +42,16 @@ person decided that everything lands through a watch, now that there are two
 landing sessions and one of them runs long watches. With no watch on, a
 finished pull request waits as it is; `merge N` says so and never "ready".
 
+**GitHub itself refuses the merge**, once the person has added the gate to
+the rule on `main`: the commit status `Lands through a watch` on the head,
+which no run of a pull request gives and a watch gets right before it lands
+it (`tools/ci/gate.py`; `docs/rules/landing.md`, "The gate"). It was built
+on 10 December because the rule alone did not hold for twenty minutes: #1004
+and #1014 were merged by their agent under two watches, with "do not merge"
+as the tool's last line. Under the gate GitHub reports BLOCKED of every
+finished pull request until a watch takes it; `merge N` says that this is
+the gate, that nothing is wrong and that nobody is to be told.
+
 Since 23 November, **while a watch is on, one session merges and nobody
 else does**. It takes every pull request that is finished and green,
 without being asked, tests those that are waiting together in one run, and

@@ -93,3 +93,49 @@ Four things in `src/js/DomStyleBindings.cpp`:
   in the file.
 - The reftest corpus is unchanged at 362 agreeing of 502, and the ledger is
   exact, so no painted pixel moved.
+
+## The send-back: a layered write cut to one image
+
+The Lander's trial of the first head found 17 answers the base got right and the
+phase got wrong, all four cases of one shape: a two-layer `background` written
+through `setProperty`, then `setProperty('background-image', 'none')`. The
+second write leaves the block's lists at two entries while the image list is
+one, and the attribute's collapse wrote a shorthand with two layers and no
+image:
+
+    background: left top / 20px 30px repeat-x, right bottom / cover no-repeat blue;
+
+A layer carries exactly one image, so that text re-parses as *two* `none`
+images. The element then answered `background-image: none, none` and two entries
+in every list where Chromium 158 answers one. Three seams were wrong:
+
+- The collapse in `serialize_inline` put back a layer for every list entry even
+  when there was no image to carry it. It now refuses to write text whose layer
+  count exceeds the image count; the attribute falls back to per-longhand
+  output, which re-parses to the same longhands.
+- A list cut by `background_list_for_images` was returned as raw text, before
+  the property's own branch computes it. A single entry escaped the
+  keyword-to-percentage rule, so `background-position` read `left top` where
+  Chromium reads `0% 0%`. The cut value is now computed like any single value.
+- The stylesheet cascade's `background` expansion kept only the colour, so a
+  sheet's `background-image` was never seen by the computed layer count. It now
+  expands the layers through the same inline shorthand table as the inline door.
+
+Measured on a 600-case board -- 10 background values x 10 overrides x 3 doors
+(inline attribute, `setProperty`, stylesheet rule) x importance, 13 answers
+each, 7,800 lines -- against a build of `origin/main` and Chromium 158:
+**873 answers the base got wrong now agree with Chromium, and 0 that the base
+got right disagree.** The first head mended 780 and lost 17; before the
+round-trip guard the local board read 856 mended and 11 lost.
+
+## Where it is checked (send-back)
+
+- `tests/suites/1000-a-layered-background-cut-to-one-image-reads-one-layer.cpp`
+  — the two-door layered write, every one of the eight longhands, the attribute
+  not claiming two layers, and the author-written image-less two-layer
+  shorthand still reading two layers. Every string is Chromium 158's, measured
+  by hand through `tools/selectors/select_ask.cjs`, which is how the first
+  version of this test's `background-size` expectation was found to be wrong
+  (`20px 30px`, the top layer's size, not the initial `auto`).
+- The probe still agrees on all eight longhands in all fifteen cases; the
+  600-case board is the wider check the send-back asked for.

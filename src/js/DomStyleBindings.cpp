@@ -2941,25 +2941,74 @@ public:
             return out;
         }
         if (name == "background") {
-            std::vector<std::string> parts;
-            if (values[0] != "none") parts.push_back(values[0]);
-            if (values[1] != "0% 0%" || values[2] != "auto") {
-                std::string pos = values[1];
-                if (values[2] != "auto") pos += " / " + values[2];
-                parts.push_back(pos);
+            // The shorthand's longhands are *lists*, one entry per layer, so the
+            // layers are put back together one at a time: a layer's image, its
+            // repeat, its attachment, its position and size, its boxes, and --
+            // on the bottom layer only -- the colour. Joining every longhand's
+            // whole value as one component (what this did before Phase 1000's
+            // second pass) turns `url(a), url(b)` into one layer holding two
+            // images, which no reader can take apart again.
+            std::vector<std::vector<std::string>> lists;
+            lists.reserve(7);
+            for (std::size_t i = 0; i < 7; ++i) {
+                lists.push_back(split_top_level_commas(values[i]));
+                if (lists.back().empty()) return std::string();
             }
-            if (values[3] != "repeat") parts.push_back(values[3]);
-            if (values[4] != "scroll") parts.push_back(values[4]);
-            if (values[5] != "padding-box" || values[6] != "border-box") {
-                parts.push_back(values[5]);
-                if (values[6] != values[5]) parts.push_back(values[6]);
+            std::size_t layers = lists[0].size();
+            for (const auto& list : lists) {
+                if (list.size() > layers) layers = list.size();
             }
-            if (values[7] != "transparent") parts.push_back(values[7]);
-            if (parts.empty()) return "none";
+            // The text must read back as the same longhands. A layer carries
+            // exactly one image, so a shorthand with more layers than images
+            // re-parses with an invented `none` image on every image-less
+            // layer: `background-image: none` beside two-entry lists would
+            // come back as `none, none` and the block would think the element
+            // had two layers (finding 1000's send-back). Per-longhand output
+            // is the honest answer for those.
+            if (lists[0].size() != layers) return std::string();
+            // A list shorter than the layer count repeats, the way the cascade
+            // cycles it; the colour is the one component that is not a list.
+            const auto at = [&](std::size_t list, std::size_t layer) {
+                const auto& parts = lists[list];
+                return parts.empty() ? std::string() : parts[layer % parts.size()];
+            };
+            std::vector<std::string> layers_text;
+            for (std::size_t layer = 0; layer < layers; ++layer) {
+                std::vector<std::string> parts;
+                const std::string image = at(0, layer);
+                const std::string position = at(1, layer);
+                const std::string size = at(2, layer);
+                const std::string repeat = at(3, layer);
+                const std::string attachment = at(4, layer);
+                const std::string origin = at(5, layer);
+                const std::string clip = at(6, layer);
+                if (image != "none") parts.push_back(image);
+                if (position != "0% 0%" || size != "auto") {
+                    std::string pos = position;
+                    if (size != "auto") pos += " / " + size;
+                    parts.push_back(pos);
+                }
+                if (repeat != "repeat") parts.push_back(repeat);
+                if (attachment != "scroll") parts.push_back(attachment);
+                if (origin != "padding-box" || clip != "border-box") {
+                    parts.push_back(origin);
+                    if (clip != origin) parts.push_back(clip);
+                }
+                // The colour paints behind every layer, so the bottom one says it.
+                if (layer + 1 == layers && values[7] != "transparent") parts.push_back(values[7]);
+                std::string one;
+                for (const auto& p : parts) {
+                    if (!one.empty()) one += ' ';
+                    one += p;
+                }
+                // A layer of nothing but its initial values still needs *some*
+                // text, or the layer would vanish from the list.
+                layers_text.push_back(one.empty() ? "none" : one);
+            }
             std::string out;
-            for (const auto& p : parts) {
-                if (!out.empty()) out += ' ';
-                out += p;
+            for (const auto& one : layers_text) {
+                if (!out.empty()) out += ", ";
+                out += one;
             }
             return out;
         }
@@ -3422,27 +3471,86 @@ public:
                     }
                 }
             }
+            // A shorthand whose longhands are all listed but whose own entry is
+            // not (an inline `background: red` expands to eight longhands and
+            // keeps no entry) is still written as one shorthand: that is the
+            // shortest form the declaration can be read back in, and it is what
+            // `cssText` and `rule.cssText` answer. It is tried before the
+            // longhands, so the entry loop below finds them all emitted.
+            for (const auto& def : inline_shorthands()) {
+                if (emitted.count(def.name) || find(def.name)) continue;
+                bool all_present = true;
+                for (const auto& lh : def.longhands) {
+                    if (!find(lh) || emitted.count(lh)) { all_present = false; break; }
+                }
+                if (!all_present) continue;
+                // Only the *first* longhand's importance, the way the def is
+                // ordered, and only when all agree -- a mixed pair is written
+                // longhand by longhand.
+                const Entry* first = find(def.longhands[0]);
+                bool same = true;
+                for (const auto& lh : def.longhands) {
+                    const Entry* e = find(lh);
+                    if (!e || e->important != first->important) { same = false; break; }
+                }
+                if (!same) continue;
+                const std::string serialized = serialize_inline(def, *this);
+                if (serialized.empty()) continue;
+                write(def.name, serialized, first->important);
+                for (const auto& lh : def.longhands) emitted.insert(lh);
+                emitted.insert(def.name);
+            }
             for (const auto& entry : entries) {
                 if (entry.implicit || emitted.count(entry.name)) continue;
                 bool collapsed = false;
+                // A shorthand is written from its longhands, and only when it
+                // is the entry being written or a longhand that no other
+                // shorthand has already stood for. `inline_covers` answers "does
+                // this shorthand set that property"; reading it as "this
+                // longhand may stand for the shorthand" let a single
+                // `background-image` be serialised as a whole `background`,
+                // which is Phase 1000's browser-verified `LOST` case.
                 for (const auto& def : inline_shorthands()) {
-                    if (!inline_covers(def, entry.name)) continue;
-                    bool already = false;
+                    if (def.name != entry.name && !find(def.name)) continue;
+                    if (def.name != entry.name && emitted.count(def.name)) continue;
+                    bool all_present = true;
                     for (const auto& lh : def.longhands) {
-                        if (emitted.count(lh)) { already = true; break; }
+                        if (!find(lh)) { all_present = false; break; }
                     }
-                    if (already) continue;
+                    if (!all_present) continue;
                     const std::string serialized = serialize_inline(def, *this);
                     if (serialized.empty()) continue;
                     write(def.name, serialized, entry.important);
                     for (const auto& lh : def.longhands) emitted.insert(lh);
+                    emitted.insert(def.name);
                     collapsed = true;
                     break;
                 }
                 if (!collapsed) {
+                    // A shorthand is written from its longhands *now*, not from
+                    // the text it was stored with. That text is a snapshot: a
+                    // longhand set afterwards leaves it stale, and writing it
+                    // back would carry the old value over the new one on the
+                    // next read. When the longhands no longer compose (a layer
+                    // was cut, or one is missing), the shorthand is not written
+                    // at all and each longhand below is written instead --
+                    // which is what CSSOM serialization does with a shorthand
+                    // that does not round-trip.
                     const Shorthand* shorthand = find_shorthand(entry.name);
-                    std::string value = shorthand ? get(entry.name) : entry.value;
-                    if (value.empty()) value = entry.value;
+                    if (!shorthand) {
+                        write(entry.name, entry.value, entry.important);
+                        emitted.insert(entry.name);
+                        continue;
+                    }
+                    if (const InlineShorthandDef* def = find_inline_shorthand(entry.name)) {
+                        const std::string serialized = serialize_inline(*def, *this);
+                        if (serialized.empty()) continue;  // its longhands are written below
+                        write(entry.name, serialized, entry.important);
+                        for (const auto& lh : def->longhands) emitted.insert(lh);
+                        continue;
+                    }
+                    const std::string value = get(entry.name);
+                    if (value.empty()) continue;  // its longhands are written below
                     write(entry.name, value, entry.important);
                     emitted.insert(entry.name);
                 }
@@ -3669,6 +3777,23 @@ private:
             }
             case ShorthandKind::Background: {
                 raw = value;
+                // The cascade's table lists only `background-color` under
+                // `background`, because the layers live in the inline
+                // shorthand. They are expanded here all the same: a stylesheet
+                // `background` must leave the same longhands behind as an
+                // inline one, or a computed `background-image` reads `none`
+                // while the shorthand that set it reads its gradient -- and
+                // the two disagree about how many layers there are.
+                std::vector<std::pair<std::string, std::string>> layers;
+                const InlineShorthandDef* def = find_inline_shorthand("background");
+                if (def && expand_inline_shorthand(*def, value, layers)) {
+                    std::string color;
+                    for (const auto& [longhand, longhand_value] : layers) {
+                        if (longhand == "background-color") color = longhand_value;
+                    }
+                    values = {color};
+                    return true;
+                }
                 std::string color;
                 for (const auto& part : parts) {
                     std::string normalized;
@@ -6656,6 +6781,24 @@ std::string absolute_url_tokens(Realm& realm, const Element& subject, const std:
 // values) gave `subject` for `name`; it was declared on `from`, whose block
 // is `block`. This makes the computed value of it: an absolute colour, an
 // absolute length.
+// A list-valued background longhand computes to one entry per *image*: with
+// fewer images than entries, the extra entries drop off the end (CSS
+// Backgrounds 3 §2.10.1 -- "the number of layers is the number of images", and
+// a longer list is truncated). `values` is used only when the answer has to be
+// cut; `images` is the computed `background-image` of the same element.
+std::string background_list_for_images(const std::string& values, const std::string& images_text,
+                                       const std::string& separator) {
+    const std::size_t image_count = split_top_level_commas(images_text).size();
+    if (image_count == 0) return values;
+    std::size_t cut = values.size();
+    std::size_t seen = 1;
+    for (std::size_t i = 0; i + separator.size() <= values.size(); ++i) {
+        if (values.compare(i, separator.size(), separator) != 0) continue;
+        if (++seen == image_count + 1) { cut = i; break; }
+    }
+    return cut == values.size() ? values : values.substr(0, cut);
+}
+
 std::string resolved(Realm& realm, const Element& subject, const Element& from, const Block& block,
                      const std::string& name, const std::string& value, int depth) {
     // What a calculation may need from the tree, built at most once per
@@ -6671,6 +6814,24 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         return calc_ctx;
     };
     if (is_custom_property(name)) return value;
+    // A list-valued background longhand has one entry per image; a longer list
+    // is cut to the images, and a list the element does not have at all is
+    // still answered from its own text below. The repeat branch does its own
+    // cut, because it folds a pair of axes first.
+    if (one_of(name, {"background-position", "background-size", "background-attachment",
+                      "background-origin", "background-clip"}) &&
+        value.find(',') != std::string::npos) {
+        // Cut first, then let the property's own branch compute what is left:
+        // a list cut down to one entry still has to compute like a single
+        // value. `background-position: left top, right bottom` with one image
+        // answers `0% 0%`, not the raw `left top` (finding 1000's send-back).
+        const std::string cut = background_list_for_images(
+            value, computed_value(realm, subject, block, "background-image", depth + 1), ", ");
+        if (cut.find(',') == std::string::npos && cut != value) {
+            return resolved(realm, subject, from, block, name, cut, depth + 1);
+        }
+        return cut;
+    }
     const std::string lower = ascii_lower(value);
     if (name == "mask-repeat") {
         // Match the number of computed mask images, repeating the authored
@@ -6713,13 +6874,9 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             if (!joined.empty()) joined += ", ";
             joined += folded;
         }
-        const std::vector<std::string> images = split_top_level_commas(
-            computed_value(realm, subject, block, "background-image", depth + 1));
-        if (!images.empty() && images.size() < items.size()) {
-            const auto first = joined.find(", ");
-            if (first != std::string::npos) joined.resize(first);
-        }
-        return joined;
+        return background_list_for_images(joined,
+                                          computed_value(realm, subject, block, "background-image", depth + 1),
+                                          ", ");
     }
     if (name == "background-position") {
         // A position computes its keywords to percentages (CSS Backgrounds 3

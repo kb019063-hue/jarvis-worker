@@ -69,3 +69,18 @@ per longhand, not as the shorthand's own computed value. The reftest corpus's
 `css-backgrounds` disagreements are painted-layer differences — `space`/`round`
 tiling, gradient repaint — and are not affected by this work: the corpus is
 unchanged at 362 agreeing of 502.
+
+## The send-back found the complement: three answers too many
+
+A layered `background` cut to one image by a later `setProperty` was answered
+with the *stored* list lengths, so every list read two entries where the browser
+reads one, and the image read `none, none` where it reads `none`. The cause was
+the same collapse that makes the attribute readable: it wrote a layer for every
+list entry, image or no image, and a shorthand with more layers than images
+re-parses as one invented `none` per layer -- the reverse of the six short
+answers this finding is about, and from the same seam. A collapse now has to
+read back as the longhands it came from, or it does not happen.
+
+The measure that separates the two: on the 600-case board, answers the base got
+right and this phase gets wrong stood at 17 on the first head and at 0 after the
+mend; answers the base got wrong and this phase gets right went from 780 to 873.

@@ -77,11 +77,14 @@ are recorded below, not fixed here.
 
 ## What it does not do
 
-- **A `var()` in a shorthand is read back whole.** `border-radius: var(--v)` with
-  `--v: 5px` reads `5px` from `border-radius` on all three, but `border-top-left-radius`
-  reads empty here, where both references read `5px`. The shorthand is kept whole with
-  its `var()` and not decomposed into its longhands after substitution. This is row
-  806's open item and it is not closed by this phase.
+- **A `var()` in a shorthand is not decomposed after substitution.** `border-radius:
+  var(--v)` with `--v: 5px` reads `5px` from `border-radius`, but `border-top-left-radius`
+  reads empty here, where both references read `5px`. `margin: var(--m)` with `--m: 1px 2px`
+  reads `0px` for `margin-top` where both references read `1px`: the cascade takes the
+  shorthand apart before the substitution, so the longhand gets the one token `var(--m)`
+  (CSS Variables 1 §3 orders it the other way). `font: var(--f)` with `--f: 12px Arial`
+  reads empty for `font-size` and `font-family`, where both read `12px` and `Arial`. These
+  are row 806's open items, and this phase does not close them.
 - **`transform`** reads `scale(2)` for `transform: scale(2)`, whether written directly or
   through a `var()`. Chromium 158 reads `matrix(2, 0, 0, 2, 0, 0)` and jsdom 31 reads
   `scale(2)`. The two references disagree, so the lane grades it as no expectation and

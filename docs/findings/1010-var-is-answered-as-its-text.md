@@ -36,9 +36,10 @@ The 11 are the `margin-top` answers `case-0019`, `case-0021`, `case-0076`, `case
 
 ## What it leaves
 
-- A `var()` inside a **shorthand** is kept whole, and its longhands are not read after
-  substitution: `border-top-left-radius` reads empty where both references read `5px`
-  for `border-radius: var(--v)`. This is the open part of row 806.
+- A `var()` inside a **shorthand** is not decomposed after substitution. `border-top-left-radius`
+  reads empty for `border-radius: var(--v)`; `margin-top` reads `0px` for `margin: var(--m)` with
+  `--m: 1px 2px`, where both references read `1px`; `font-size` and `font-family` read empty for
+  `font: var(--f)`, where both read `12px` and `Arial`. This is the open part of row 806.
 - The computed `transform` of `transform: scale(2)` is written as declared by the engine
   and by jsdom, and as a matrix by Chromium. The references disagree, so this is not a
   disagreement the lanes grade, and it is not closed here.

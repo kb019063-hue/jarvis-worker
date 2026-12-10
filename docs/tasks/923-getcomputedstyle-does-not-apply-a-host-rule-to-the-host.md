@@ -1,5 +1,20 @@
 # `getComputedStyle` does not apply a `:host` rule to the host
 
+**Done in Phase 1018** ([phase](../phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md),
+[finding](../findings/1018-the-host-rule-was-dropped-before-any-cascade-could-see-it.md)): the first
+three lines of the table answer as Chromium answers now, and the fourth holds. What stood between was
+two losses, one behind the other, in the cascade `getComputedStyle` reads — the shadow tree's sheet
+was collected for every element inside the tree and not for the host itself, and the script selector
+parser took `:host` for a state nothing is ever in and discarded `:host(…)`'s argument unread, so a
+rule that named the host was dropped before any cascade could see it. Phase 1018 keeps the name and
+the argument (`Pseudo::Host`, with a host matcher that asks the argument of the element), collects the
+host's own tree's sheets for it, and compares the tree context before the specificity (CSS Scoping 1
+§3.3): a normal rule of the document beats the tree's, an `!important` rule of the tree beats the
+document's, and the specificity settles rules of one tree. The script matcher is where it was — a
+query walks a tree the host is not in, so `:host` matches nothing there and `:host(1)` is the
+`SyntaxError` the references throw. The paint path is untouched on purpose: the layout resolver's own
+`:host` matching (Phase 909's) is the fourth column below and keeps an agent of its own.
+
 A rule of a shadow tree whose selector is `:host` or `:host(…)` styles the
 element the tree is attached to. Layout and paint apply it; the cascade that
 `getComputedStyle` reads does not. Measured on 8 December 2026 by the

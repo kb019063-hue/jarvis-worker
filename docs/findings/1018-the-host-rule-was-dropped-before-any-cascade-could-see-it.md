@@ -1,0 +1,40 @@
+# Finding 1018 — the host rule was dropped before any cascade could see it
+
+Status: **closed**. Phase 1018
+(`docs/phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md`) closed the
+task row ([923](../tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md))
+the landing session measured on 8 December 2026: ten of twelve hosts read
+`rgb(0, 0, 0)` from `getComputedStyle` where Chromium 158 read the colour of the
+`:host` rule that wins.
+
+## What it was
+
+Two losses, one behind the other. The cascade `getComputedStyle` reads collects the
+sheets of the tree the element is in — for a host element, the document's — so the
+shadow tree's sheet never entered its cascade; and the parser of the selectors that
+cascade matches with took `:host` for a state nothing is ever in (`Pseudo::Never`)
+and discarded `:host(...)`'s argument unread, so even a collected rule could not
+have named the host. The painted path lost neither: the layout resolver has a
+selector implementation of its own, whose `:host` matched the element and whose
+`:host()` counted its argument (Phase 909), which is why the paint was right where
+the read-back was black.
+
+## The number
+
+The task row's table, twelve hosts: ten wrong, now ten right, to the line — the
+three lines where a `:host` rule of the tree must win (specificity among tree
+rules: `:host(div)`, `:host(.k)`, `:host(#h.k)`), and the fourth where a rule of the
+document must beat the tree's, beside what the lines stand for (the tree context
+against the document's normal and `!important` declarations and against the inline
+style, both directions; a plain rule of the tree styling nothing; a closed root; a
+media query; the argument in both orders; and the script matcher unchanged, a query
+walking a tree the host is not in).
+
+## What it leaves
+
+The layout path is untouched on purpose. Its `:host` matching is broader than
+CSS Scoping 1 §3.2 strictly allows — a `:host` rule of the *document* matches a host
+element there, which a document cannot do in Chromium, and Phase 909's return on 8
+December (`#923`) left it that way on purpose for the fourth line of that trial —
+and the paint column of the task row's table stands as it measured, with an agent of
+its own. `:host-context()` still matches nothing in either path.

@@ -44,6 +44,40 @@ hardcoded `""`. `tests/suites/919-subresources-and-navigations-send-a-referer-un
 holds the attribute table, the token test, and the wire over loopback servers, clicks, keyboard activation,
 a form submission and a back/forward traversal.
 
+**Done in Phases 896 and 919** ([phase](../phases/919-subresources-and-navigations-send-a-referer-under-the-page-s-policy.md),
+[finding](../findings/919-subresources-and-navigations-sent-no-referer.md); the row struck by
+[#1014](https://github.com/kb019063-hue/jarvis-worker/pull/1014)): the list below is landed whole.
+Phase 896 took the first two — the response's `Referrer-Policy` header and `<meta name="referrer">`,
+with the **meta** outranking the header where both are present, in both orders, as the landing watch
+measured Chromium 158 answer — and Phase 919 took the rest: the `referrerpolicy` attribute wherever an
+element originates a load, the `noreferrer` keyword read as a token of the `rel` list, a `Referer` on
+every subresource load (image, background image, stylesheet, font, `@import`, classic script, module)
+and per redirect hop of every navigation, and `document.referrer` answering what the page's own
+navigation carried after the policy. Nothing of the row is left: the note the "Still open" section
+below makes — an `<area>` click is not a navigation in this engine yet, so the keyword has no
+navigation to act on there — is a future feature, not the row's. All 938 unit suites pass on the head
+this strike was written at, the row's three included (`878-a-request-carries-a-referer-per-the-referrer-policy.cpp`,
+`896-the-page-s-referrer-policy-is-read.cpp`,
+`919-subresources-and-navigations-send-a-referer-under-the-page-s-policy.cpp`): the parse tables, the
+meta/header precedence, and the wire over loopback servers, clicks, keyboard activation, a form
+submission and a back/forward traversal.
+
+The gap as the row stood after Phase 878 — what the list asked for:
+
+Nothing is fixed yet. What is open:
+
+- the response's `Referrer-Policy` header (the last valid one of a comma-separated list wins; an unknown value
+  is ignored), applied to the document's requests when the request's own `referrerPolicy` is `""`;
+- `<meta name="referrer" content="…">` in the document, which the same rule applies to, with the header taking
+  precedence where both are present, as the standard says;
+- the element attribute `referrerpolicy` on `<a>`, `<area>`, `<link>`, `<img>`, `<iframe>`, `<script>`, and the
+  `noreferrer` keyword on `<a>` and `<area>` (which also drops `Referer` on the navigation);
+- `document.referrer`, which still answers `""` (it is the referrer of the page's own navigation, and the
+  navigation sends none today);
+- `Referer` on subresource loads (scripts, stylesheets, images, modules), which send none.
+
+The first two are the ones that stop the leak above, and they should land before any other row here.
+
 **Still open:**
 
 - nothing of the row. An `<area>`'s `noreferrer` is read by the same helper, but an `<area>` click is not a

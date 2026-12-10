@@ -271,7 +271,9 @@ void JsLexer::append_code_point(std::string& out, unsigned long cp) {
 }
 
 // Called with the cursor just past a backslash.
-void JsLexer::scan_escape(std::string& cooked, bool in_template) {
+void JsLexer::scan_escape(std::string& cooked, bool in_template,
+                          bool* out_legacy_octal,
+                          bool* out_invalid_template_escape) {
     if (m_cursor >= m_source.size()) fail("Invalid or unexpected token");
     if (static_cast<unsigned char>(peek()) >= 0x80) {
         uint32_t cp = 0;
@@ -295,7 +297,13 @@ void JsLexer::scan_escape(std::string& cooked, bool in_template) {
         case '\n':
             return;                            // line continuation
         case 'x': {
-            if (!is_hex_digit(peek()) || !is_hex_digit(peek(1))) fail("Invalid hexadecimal escape sequence");
+            if (!is_hex_digit(peek()) || !is_hex_digit(peek(1))) {
+                if (in_template) {
+                    if (out_invalid_template_escape) *out_invalid_template_escape = true;
+                    return;
+                }
+                fail("Invalid hexadecimal escape sequence");
+            }
             unsigned long v = static_cast<unsigned long>(hex_value(advance())) * 16;
             v += static_cast<unsigned long>(hex_value(advance()));
             append_code_point(cooked, v);
@@ -304,20 +312,38 @@ void JsLexer::scan_escape(std::string& cooked, bool in_template) {
         case 'u': {
             unsigned long cp = 0;
             if (peek() == '{') {
-                advance();
+                size_t look = 1;
                 bool has_digit = false;
-                while (is_hex_digit(peek())) {
+                bool overflow = false;
+                while (is_hex_digit(peek(look))) {
                     has_digit = true;
-                    cp = cp * 16 + static_cast<unsigned long>(hex_value(advance()));
-                    if (cp > 0x10FFFF) fail("Undefined Unicode code-point");
+                    if (!overflow) {
+                        cp = cp * 16 + static_cast<unsigned long>(hex_value(peek(look)));
+                        if (cp > 0x10FFFF) overflow = true;
+                    }
+                    ++look;
                 }
-                if (!has_digit || peek() != '}') fail("Invalid Unicode escape sequence");
-                advance();
+                if (!has_digit || overflow || peek(look) != '}') {
+                    if (in_template) {
+                        if (out_invalid_template_escape) *out_invalid_template_escape = true;
+                        return;
+                    }
+                    if (overflow) fail("Undefined Unicode code-point");
+                    fail("Invalid Unicode escape sequence");
+                }
+                m_cursor += look + 1;
             } else {
                 for (int i = 0; i < 4; ++i) {
-                    if (!is_hex_digit(peek())) fail("Invalid Unicode escape sequence");
-                    cp = cp * 16 + static_cast<unsigned long>(hex_value(advance()));
+                    if (!is_hex_digit(peek(static_cast<size_t>(i)))) {
+                        if (in_template) {
+                            if (out_invalid_template_escape) *out_invalid_template_escape = true;
+                            return;
+                        }
+                        fail("Invalid Unicode escape sequence");
+                    }
+                    cp = cp * 16 + static_cast<unsigned long>(hex_value(peek(static_cast<size_t>(i))));
                 }
+                m_cursor += 4;
                 // A high surrogate escape followed by a low surrogate escape is
                 // one code point; join them so the string is valid UTF-8.
                 if (cp >= 0xD800 && cp <= 0xDBFF && peek() == '\\' && peek(1) == 'u' &&
@@ -336,15 +362,55 @@ void JsLexer::scan_escape(std::string& cooked, bool in_template) {
         default:
             break;
     }
-    if (esc >= '0' && esc <= '7') {
-        // "\0" is NUL; longer forms are legacy octal escapes.
+    if (esc == '0') {
+        if (in_template) {
+            // TemplateEscapeSequence :: 0 [lookahead not in DecimalDigit]
+            if (is_digit(peek()) && out_invalid_template_escape) {
+                *out_invalid_template_escape = true;
+            }
+            cooked += '\0';
+            return;
+        }
+        if (peek() >= '0' && peek() <= '7') {
+            if (out_legacy_octal) *out_legacy_octal = true;
+            unsigned long v = 0;
+            int max_more = 2;
+            while (max_more-- > 0 && peek() >= '0' && peek() <= '7') {
+                v = v * 8 + static_cast<unsigned long>(advance() - '0');
+            }
+            append_code_point(cooked, v);
+            return;
+        }
+        if (peek() == '8' || peek() == '9') {
+            // Annex B.1.2: 0 [lookahead in {8, 9}] is a LegacyOctalEscapeSequence.
+            if (out_legacy_octal) *out_legacy_octal = true;
+        }
+        cooked += '\0';
+        return;
+    }
+    if (esc >= '1' && esc <= '7') {
+        if (in_template) {
+            if (out_invalid_template_escape) *out_invalid_template_escape = true;
+            cooked += esc;
+            return;
+        }
+        if (out_legacy_octal) *out_legacy_octal = true;
         unsigned long v = static_cast<unsigned long>(esc - '0');
-        if (!in_template) {
-            int max_more = (esc <= '3') ? 2 : 1;
-            while (max_more-- > 0 && peek() >= '0' && peek() <= '7') v = v * 8 + static_cast<unsigned long>(advance() - '0');
+        int max_more = (esc <= '3') ? 2 : 1;
+        while (max_more-- > 0 && peek() >= '0' && peek() <= '7') {
+            v = v * 8 + static_cast<unsigned long>(advance() - '0');
         }
         append_code_point(cooked, v);
         return;
+    }
+    if (esc == '8' || esc == '9') {
+        // Annex B.1.2 NonOctalDecimalEscapeSequence (\8, \9): disallowed in
+        // strict mode strings and always invalid in untagged templates.
+        if (in_template) {
+            if (out_invalid_template_escape) *out_invalid_template_escape = true;
+        } else if (out_legacy_octal) {
+            *out_legacy_octal = true;
+        }
     }
     cooked += esc;      // \' \" \\ \` \$ and every other character stand for themselves
 }
@@ -354,23 +420,43 @@ JsToken JsLexer::scan_number() {
     t.type = JsTokenType::Number;
     t.line = m_line;
     size_t start = m_cursor;
+    bool is_legacy_octal = false;
 
     auto read_radix = [&](int radix) {
         m_cursor += 2;
+        auto digit_val = [&](char ch) -> int {
+            if (!is_hex_digit(ch)) return -1;
+            int v = hex_value(ch);
+            return v < radix ? v : -1;
+        };
+        if (digit_val(peek()) < 0) fail("Invalid or unexpected token");
         double value = 0.0;
-        int digits = 0;
         while (true) {
             char c = peek();
-            if (c == '_') { advance(); continue; }
-            int d = -1;
-            if (is_hex_digit(c)) d = hex_value(c);
-            if (d < 0 || d >= radix) break;
+            if (c == '_') {
+                advance();
+                if (digit_val(peek()) < 0) fail("Numeric separator must be followed by a digit");
+                continue;
+            }
+            int d = digit_val(c);
+            if (d < 0) break;
             value = value * radix + d;
-            digits++;
             advance();
         }
-        if (digits == 0) fail("Invalid or unexpected token");
         return value;
+    };
+
+    auto read_decimal_digits = [&](std::string& out) {
+        while (true) {
+            char c = peek();
+            if (c == '_') {
+                advance();
+                if (!is_digit(peek())) fail("Numeric separator must be followed by a digit");
+                continue;
+            }
+            if (!is_digit(c)) break;
+            out += advance();
+        }
     };
 
     if (peek() == '0' && (peek(1) == 'x' || peek(1) == 'X')) {
@@ -381,42 +467,53 @@ JsToken JsLexer::scan_number() {
         t.number_value = read_radix(2);
     } else {
         std::string digits;
-        bool is_float = false;
-        while (is_digit(peek()) || peek() == '_') {
-            char c = advance();
-            if (c != '_') digits += c;
-        }
-        if (peek() == '.') {
-            is_float = true;
+        bool allow_fraction_and_exponent = true;
+
+        if (peek() == '0') {
             digits += advance();
-            while (is_digit(peek()) || peek() == '_') {
-                char c = advance();
-                if (c != '_') digits += c;
+            if (peek() == '_') fail("Numeric separator is not allowed after leading zero");
+            if (is_digit(peek())) {
+                is_legacy_octal = true;
+                bool has_non_octal = false;
+                while (is_digit(peek())) {
+                    char d = advance();
+                    if (d > '7') has_non_octal = true;
+                    digits += d;
+                }
+                if (peek() == '_') {
+                    fail("Numeric separator is not allowed in legacy octal or non-octal decimal literal");
+                }
+                if (!has_non_octal) {
+                    // LegacyOctalIntegerLiteral cannot carry a fraction or exponent.
+                    allow_fraction_and_exponent = false;
+                    double value = 0.0;
+                    for (char d : digits) value = value * 8 + (d - '0');
+                    t.number_value = value;
+                }
             }
+        } else if (is_digit(peek())) {
+            read_decimal_digits(digits);
         }
-        if ((peek() == 'e' || peek() == 'E') &&
-            (is_digit(peek(1)) || ((peek(1) == '+' || peek(1) == '-') && is_digit(peek(2))))) {
-            is_float = true;
-            digits += advance();
-            if (peek() == '+' || peek() == '-') digits += advance();
-            while (is_digit(peek())) digits += advance();
-        }
-        // Legacy octal: a leading zero followed only by octal digits.
-        bool legacy_octal = !is_float && digits.size() > 1 && digits[0] == '0';
-        if (legacy_octal) {
-            for (char c : digits) if (c > '7') legacy_octal = false;
-        }
-        if (legacy_octal) {
-            double value = 0.0;
-            for (char c : digits) value = value * 8 + (c - '0');
-            t.number_value = value;
-        } else {
+
+        if (allow_fraction_and_exponent) {
+            if (peek() == '.') {
+                digits += advance();
+                if (peek() == '_') fail("Numeric separator is not allowed immediately after '.'");
+                if (is_digit(peek())) read_decimal_digits(digits);
+            }
+            if ((peek() == 'e' || peek() == 'E') &&
+                (is_digit(peek(1)) || ((peek(1) == '+' || peek(1) == '-') && is_digit(peek(2))))) {
+                digits += advance();
+                if (peek() == '+' || peek() == '-') digits += advance();
+                read_decimal_digits(digits);
+            }
             t.number_value = std::strtod(digits.c_str(), nullptr);
         }
     }
 
     if (peek() == 'n') fail("BigInt literals are not supported");
     if (starts_identifier_at(m_cursor) || is_digit(peek())) fail("Invalid or unexpected token");
+    t.is_legacy_octal = is_legacy_octal;
     t.text = std::string(m_source.substr(start, m_cursor - start));
     return t;
 }
@@ -426,6 +523,7 @@ JsToken JsLexer::scan_string(char quote) {
     t.type = JsTokenType::String;
     t.line = m_line;
     std::string result;
+    bool is_legacy_octal = false;
     while (true) {
         if (m_cursor >= m_source.size()) fail("Unterminated string literal");
         char c = peek();
@@ -436,12 +534,13 @@ JsToken JsLexer::scan_string(char quote) {
         if (c == '\n' || c == '\r') fail("Unterminated string literal");
         if (c == '\\') {
             advance();
-            scan_escape(result, false);
+            scan_escape(result, false, &is_legacy_octal, nullptr);
         } else {
             result += advance();
         }
     }
     t.text = std::move(result);
+    t.is_legacy_octal = is_legacy_octal;
     return t;
 }
 
@@ -633,6 +732,7 @@ JsToken JsLexer::scan_template(bool is_start) {
     t.line = m_line;
     std::string cooked;
     std::string raw;
+    bool invalid_escape = false;
 
     while (true) {
         if (m_cursor >= m_source.size()) fail("Unterminated template literal");
@@ -651,8 +751,16 @@ JsToken JsLexer::scan_template(bool is_start) {
         if (ch == '\\') {
             size_t esc_start = m_cursor;
             advance();
-            scan_escape(cooked, true);
-            raw.append(m_source.substr(esc_start, m_cursor - esc_start));
+            scan_escape(cooked, true, nullptr, &invalid_escape);
+            // ECMA-262 §12.9.6.2 (TRV): normalize CRLF and CR line continuations to LF.
+            for (size_t k = esc_start; k < m_cursor; ++k) {
+                if (m_source[k] == '\r') {
+                    raw += '\n';
+                    if (k + 1 < m_cursor && m_source[k + 1] == '\n') ++k;
+                } else {
+                    raw += m_source[k];
+                }
+            }
         } else if (ch == '\r') {
             // Line terminators in templates are normalised to LF.
             advance();
@@ -667,6 +775,7 @@ JsToken JsLexer::scan_template(bool is_start) {
     }
     t.text = std::move(cooked);
     t.raw = std::move(raw);
+    t.has_invalid_template_escape = invalid_escape;
     return t;
 }
 

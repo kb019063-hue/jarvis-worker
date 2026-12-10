@@ -173,8 +173,8 @@ public:
     void resize(int w, int h);
 
     /// Dimensions of a glyph-anchored text run, as CSS pixels. Ink boxes are
-    /// relative to the pen origin (the alignment point is not applied); the
-    /// font boxes come from the loaded font's em metrics.
+    /// relative to the context's text alignment point and baseline; the font,
+    /// em and alternate-baseline values are relative to that same baseline.
     struct TextMetrics {
         float width{0.0f};
         float actual_bounding_box_left{0.0f};
@@ -186,6 +186,7 @@ public:
         float em_height_ascent{0.0f};
         float em_height_descent{0.0f};
         float hanging_baseline{0.0f};
+        float alphabetic_baseline{0.0f};
         float ideographic_baseline{0.0f};
     };
 

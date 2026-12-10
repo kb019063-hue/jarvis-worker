@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style></head><body><canvas id="screen" width="400" height="80"></canvas><script>
+var output = document.getElementById('screen').getContext('2d');
+for(var cell=0;cell<20;cell++) {
+    var ok=false;
+    try {
+        var owner=cell<10 ? document.createElement('canvas') : new OffscreenCanvas(8,8);
+        var ctx=owner.getContext('2d'), mt=ctx.measureText('Hello'), original=mt.width;
+        switch(cell%10) {
+            case 0:ok=Object.prototype.toString.call(mt)==='[object TextMetrics]';break;
+            case 1:ok=mt instanceof TextMetrics;break;
+            case 2:ok=Object.getPrototypeOf(mt)===TextMetrics.prototype;break;
+            case 3:ok=Object.keys(mt).length===0;break;
+            case 4:ok=typeof mt.width==='number' && isFinite(mt.width);break;
+            case 5:ok=(function(){'use strict';try{mt.width=123;return false;}catch(e){return e.name==='TypeError';}})();break;
+            case 6:ok=Object.getOwnPropertyDescriptor(TextMetrics.prototype,'width').get.call(mt)===original;break;
+            case 7:var get=Object.getOwnPropertyDescriptor(TextMetrics.prototype,'width').get;try{get.call({});}catch(e){ok=e.name==='TypeError';}break;
+            case 8:ok=JSON.stringify(mt)==='{}';break;
+            case 9:ctx.font='50px sans-serif';ok=mt.width===original;break;
+        }
+    }catch(e){}
+    output.fillStyle=ok?'#00cc66':'#ff0000';
+    output.fillRect((cell%10)*40,Math.floor(cell/10)*40,40,40);
+}
+</script></body></html>

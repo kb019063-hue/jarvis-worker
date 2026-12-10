@@ -587,6 +587,31 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
     const bool global_var_target = (var_target == m_global_env);
     JsObject* global_cell = global_var_target ? m_global_object.object_val : nullptr;
 
+    // GlobalDeclarationInstantiation (ECMA-262 §16.1.7 step 5.a/c): reject any
+    // top-level lexical declaration colliding with a permanent global binding
+    // (`undefined`, `NaN`, `Infinity`) or a non-configurable own property of
+    // the global object (prior script `var`/`function` or `Object.defineProperty`
+    // with `configurable: false`) before hoisting or mutating anything.
+    // (Cross-`js.eval()` lexical re-declarations stay REPL-like because existing
+    // `TestPage` unit suites reuse names like `class C {}` across calls.)
+    if (!eval_mode && body == m_global_env) {
+        for (const auto& decl : program.lexical_decls) {
+            if (auto* b = m_global_env->find_own(decl.name)) {
+                if (!b->is_lexical && !m_global_env->is_configurable_binding(*b)) {
+                    js_throw_error(JsErrorKind::SyntaxError,
+                                   "Identifier '" + decl.name + "' has already been declared");
+                }
+            }
+            if (global_cell) {
+                auto it = global_cell->properties.find(decl.name);
+                if (it != global_cell->properties.end() && !(it->flags & PropertyMap::Configurable)) {
+                    js_throw_error(JsErrorKind::SyntaxError,
+                                   "Identifier '" + decl.name + "' has already been declared");
+                }
+            }
+        }
+    }
+
     auto check_global_lexical_conflict = [&](const std::string& name) {
         if (auto* b = m_global_env->find_own(name); b && b->is_lexical) {
             js_throw_error(JsErrorKind::SyntaxError, "Identifier '" + name + "' has already been declared");
@@ -692,10 +717,91 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
         }
     }
 
+    std::vector<std::string> annex_b_skipped;
+    if (!program.is_strict && !strict_eval && !program.annex_b_var_names.empty()) {
+        auto is_declared = [&](const std::string& name) {
+            if (std::find(program.var_names.begin(), program.var_names.end(), name) != program.var_names.end()) {
+                return true;
+            }
+            for (const auto* decl : program.functions) {
+                if (decl && decl->fn && decl->fn->name == name) return true;
+            }
+            return false;
+        };
+        for (const auto& name : program.annex_b_var_names) {
+            bool skip = false;
+            if (eval_mode) {
+                for (JsEnvironment* s = target.get(); s && s != var_target.get(); s = s->parent_raw()) {
+                    if (s->is_simple_catch && s->simple_catch_name == name) continue;
+                    if (s->has_own(name)) {
+                        skip = true;
+                        break;
+                    }
+                }
+            }
+            if (!skip && global_var_target) {
+                if (auto* b = m_global_env->find_own(name); b && b->is_lexical) {
+                    skip = true;
+                }
+            }
+            if (skip) {
+                annex_b_skipped.push_back(name);
+                continue;
+            }
+            if (is_declared(name)) continue;
+            if (global_var_target) {
+                if (m_global_env->has_own(name)) continue;
+                if (global_cell) {
+                    auto existing = global_cell->properties.find(name);
+                    if (existing == global_cell->properties.end()) {
+                        if (!global_cell->extensible) {
+                            annex_b_skipped.push_back(name);
+                            continue;
+                        }
+                        const uint8_t flags =
+                            eval_mode ? static_cast<uint8_t>(PropertyMap::Default)
+                                      : static_cast<uint8_t>(PropertyMap::Writable | PropertyMap::Enumerable);
+                        m_global_object.define_property(name, JsValue::make_undefined(), flags);
+                    } else if (existing->flags & PropertyMap::FromGlobalInterface) {
+                        const uint8_t flags =
+                            eval_mode ? static_cast<uint8_t>(PropertyMap::Default)
+                                      : static_cast<uint8_t>(PropertyMap::Writable | PropertyMap::Enumerable);
+                        m_global_object.define_property(name, JsValue::make_undefined(), flags);
+                    }
+                } else {
+                    var_target->define(name, JsValue::make_undefined());
+                }
+            } else if (!var_target->has_own(name)) {
+                var_target->define(name, JsValue::make_undefined());
+                if (eval_mode) {
+                    if (auto* b = var_target->find_own(name)) b->is_deletable = true;
+                }
+            }
+        }
+    }
+
+    // Preserve configurable built-in/host global bindings on `m_global_object`
+    // before a top-level lexical declaration shadows the name in `m_global_env`
+    // (ECMA-262 §9.1.1.4 separates declarative and object global records, so
+    // `let Array;` leaves `globalThis.Array` intact with its descriptor).
+    if (!eval_mode && body == m_global_env && global_cell) {
+        for (const auto& decl : program.lexical_decls) {
+            if (auto* b = m_global_env->find_own(decl.name); b && !b->is_lexical) {
+                if (global_cell->properties.find(decl.name) == global_cell->properties.end()) {
+                    uint8_t flags = PropertyMap::Configurable;
+                    if (!b->is_readonly) flags |= PropertyMap::Writable;
+                    if (!b->is_builtin) flags |= PropertyMap::Enumerable;
+                    m_global_object.define_property(decl.name, b->value, flags);
+                }
+            }
+        }
+    }
+
     declare_lexicals(program.lexical_decls, body);
 
     Frame frame;
     frame.track_completion = true;
+    if (!annex_b_skipped.empty()) frame.annex_b_skipped = &annex_b_skipped;
     Flow flow = exec_list(program.statements, body, frame);
     if (flow == Flow::Return) return std::move(frame.return_value);
     // UpdateEmpty(completion, undefined) on the finished script: a program
@@ -754,6 +860,37 @@ void JsInterpreter::hoist_functions(const std::vector<const FunctionDeclStmt*>& 
     }
 }
 
+void JsInterpreter::exec_annex_b_function_decl(const FunctionDeclStmt* decl, const EnvPtr& env,
+                                               const Frame& frame) {
+    const std::string& name = decl->fn->name;
+    if (frame.annex_b_skipped &&
+        std::find(frame.annex_b_skipped->begin(), frame.annex_b_skipped->end(), name) !=
+            frame.annex_b_skipped->end()) {
+        return;
+    }
+    auto* local = env->find_own(name);
+    if (!local) return;
+    JsValue fobj = local->value;
+    EnvPtr genv = env->var_scope();
+    if (genv == m_global_env) {
+        if (auto* b = m_global_env->find_own(name)) {
+            if (!b->is_readonly && !b->is_lexical) b->value = fobj;
+        } else if (m_global_object.object_val) {
+            JsValue target = m_global_object;
+            target.set_property(name, fobj);
+        } else {
+            m_global_env->define(name, fobj);
+        }
+        return;
+    }
+    if (auto* b = genv->find_own(name)) {
+        if (!b->is_const && !b->is_readonly) b->value = fobj;
+    } else {
+        genv->define(name, fobj);
+        if (auto* b = genv->find_own(name)) b->is_deletable = true;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Functions
 // ---------------------------------------------------------------------------
@@ -778,8 +915,13 @@ static std::string defined_name(const std::string& key, const JsValue* computed,
         // nothing at all, where `String(Symbol())` is the text "Symbol()".
         // It rides in the value's extra block (JsValue::make_symbol), which is
         // where Symbol.prototype.description reads it too.
-        const std::string description = computed->symbol_description_text();
-        if (!description.empty()) name += "[" + description + "]";
+        //
+        // `Symbol("")` is not that symbol: its description is the empty string
+        // and its name is `[]`, where `Symbol()`'s is `""`. The two print the
+        // same and are told apart by the flag, not by the text being empty.
+        if (!computed->symbol_without_description()) {
+            name += "[" + computed->symbol_description_text() + "]";
+        }
         return name;
     }
     return name + key;
@@ -791,6 +933,25 @@ static std::string defined_name(const std::string& key, const JsValue* computed,
 /// that is right by default; a definition that knows better -- a private
 /// name's spelling, an accessor's `get `/`set `, a symbol key's description --
 /// sets the name here instead of working out which case it is standing in.
+/// §10.2.9 SetFunctionName, which *defines* `name` (§10.1.7 DefinePropertyOrThrow
+/// with {value: name, writable: false, enumerable: false, configurable: true})
+/// rather than assigning to it. The difference is visible wherever a `name`
+/// already stands and is not a plain writable data property: a static
+/// `name() {}` is what a class has before its own SetFunctionName runs, and the
+/// language's answer is the name from the key, in the attributes above, not the
+/// method. `name_function` assigns, for the sites that are an assignment.
+void JsInterpreter::set_method_name(JsValue& fn, const std::string& name) const {
+    name_function(fn, name);
+    if (JsObject* cell = fn.property_cell()) {
+        JsValue value = JsValue::make_string(name);
+        auto entry = cell->properties.find("name");
+        if (entry == cell->properties.end()) cell->properties["name"] = value;
+        entry = cell->properties.find("name");
+        entry->flags = PropertyMap::Configurable;
+        entry->second = value;
+    }
+}
+
 void JsInterpreter::name_function(JsValue& fn, const std::string& name) const {
     if (auto* fd = const_cast<JsValue::FunctionData*>(fn.function_data())) fd->name = name;
     if (JsObject* cell = fn.property_cell()) {
@@ -1269,11 +1430,14 @@ JsInterpreter::EnvPtr JsInterpreter::prepare_function_env(const FunctionNode& no
     }
     EnvPtr body_var_env = env;
     if (node.has_parameter_expressions) {
+        // The body's variable environment chains to the parameter
+        // environment rather than copying its bindings: a body that
+        // declares no `var a` of its own assigns the parameter the
+        // default's closure saw, and one that does declare `var a` gets a
+        // fresh binding that shadows it (row 93: `(a, b = () => a) { a = 2
+        // }` answers [2, 2], and with `var a` [2, 1]).
         body_var_env = acquire_env(param_env, /*is_var_scope=*/true, node.is_strict,
                                    param_env->bindings().size() + node.var_names.size());
-        for (const auto& b : param_env->bindings()) {
-            body_var_env->define(b.name, b.value);
-        }
     }
     for (const auto& name : node.var_names) {
         if (!body_var_env->has_own(name)) body_var_env->define_fresh(name, JsValue::make_undefined());
@@ -2403,7 +2567,7 @@ JsValue JsInterpreter::call_legacy_function(const JsValue& fn, const std::vector
 // ---------------------------------------------------------------------------
 
 JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const EnvPtr& env,
-                                    const std::string& name_hint) {
+                                    const std::string& name_hint, bool name_from_definition) {
     // The class name is in its own TDZ while `extends` and computed property
     // keys are evaluated, and stays immutable inside the class body.
     auto class_env = std::make_shared<JsEnvironment>(env);
@@ -2462,8 +2626,13 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
     // extending the *previous* `C`, and a static method's `this === C` has to
     // answer against the outer binding, not a copy of the class. An inner
     // binding here shadows both.
-    const std::string inferred = cls->name.empty() ? name_hint : cls->name;
-    JsValue ctor = make_function(cls->constructor, class_env, inferred);
+    // §10.2.9 SetFunctionName for the class itself is step 26 of
+    // ClassDefinitionEvaluation and runs *after* step 20 has defined every
+    // method and accessor, so it defines `name` over any method called `name`
+    // that step 20 installed (a static `name() {}` gives the class the name
+    // from its key, and the descriptor is not writable). What it is called is
+    // chosen below, where the member that may be named `name` is known.
+    JsValue ctor = make_function(cls->constructor, class_env, {});
     {
         // Still unshared: safe to finish building the payload.
         auto& fd = ctor.ensure_function_data();
@@ -2523,6 +2692,39 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
     std::vector<PrivateInstall> private_installs;
 
     std::vector<JsValue> field_keys;
+
+    // A class's static fields and static blocks run *after* §10.2.9
+    // SetFunctionName has named the class, and after every element has been
+    // defined (§15.7.14 step 31, ClassDefinitionEvaluation: methods and
+    // accessors first, the name, then FieldsDefinition's initialisers in source
+    // order). The order is observable: `({k: class { static name = "f" }})`
+    // keeps `f`, because the field is the last word on `name`, and a static
+    // block that defines `name` has the same last word. Their initialisers are
+    // evaluated there — one environment per initialiser, but in the class's own
+    // scope — so they are gathered here and run below.
+    struct StaticInitialiser {
+        size_t member;
+        std::string key;
+    };
+    std::vector<StaticInitialiser> static_initialisers;
+    // Whether a member is called `name`: a method or accessor defines it before
+    // step 26 runs, a static field or block writes it after (see below).
+    bool members_define_name = false;
+    bool static_defines_name = false;
+
+    // Where each element whose definition is an error is reported: while its
+    // key is computed (step 19 of ClassDefinitionEvaluation, before anything is
+    // installed), not when its initialiser runs (step 31). A static field or
+    // block called `prototype` is that element.
+    for (size_t i = 0; i < cls->members.size(); ++i) {
+        const auto& member = cls->members[i];
+        if (member.is_private || !member.is_static) continue;
+        if (member.kind != ClassMember::Kind::Field && member.kind != ClassMember::Kind::StaticBlock) continue;
+        if (member_keys[i] == "prototype") {
+            js_throw_type_error("Classes may not have a static property named 'prototype'");
+        }
+    }
+
     for (size_t i = 0; i < cls->members.size(); ++i) {
         const auto& member = cls->members[i];
         JsValue target = member.is_static ? ctor : proto;
@@ -2541,9 +2743,15 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
                 JsValue fn = make_function(member.fn, class_env);
                 // A private name is spelled as written (`#m`), never with the
                 // prefix the environment uses to keep it apart from a string.
-                name_function(fn, member.is_private ? member.key
-                                                    : defined_name(key, key_computed ? &member_key_values[i] : nullptr, ""));
+                // §15.7.10 DefineMethod defines `name` with SetFunctionName:
+                // a *definition*, so a `name` that already stands on the
+                // function (the parser's own) takes the key's value and the
+                // attributes the language gives it — writable, not enumerable,
+                // configurable.
+                set_method_name(fn, member.is_private ? member.key
+                                                      : defined_name(key, key_computed ? &member_key_values[i] : nullptr, ""));
                 if (member.fn->uses_super) if (auto* c = fn.property_cell(true)) c->slots["home"] = target;
+                if (!member.is_private && member.is_static && key == "name") members_define_name = true;
                 if (!member.is_private) {
                     target.define_property(key, fn, PropertyMap::Hidden);
                 } else if (member.is_static) {
@@ -2558,15 +2766,16 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
             }
             case ClassMember::Kind::Getter:
             case ClassMember::Kind::Setter: {
+                if (!member.is_private && member.is_static && key == "name") members_define_name = true;
                 if (!member.is_private && member.is_static && key == "prototype") {
                     js_throw_type_error("Classes may not have a static property named 'prototype'");
                 }
                 JsValue fn = make_function(member.fn, class_env);
-                name_function(fn, member.is_private
-                                      ? std::string(member.kind == ClassMember::Kind::Getter ? "get " : "set ") +
-                                            member.key
-                                      : defined_name(key, key_computed ? &member_key_values[i] : nullptr,
-                                                     member.kind == ClassMember::Kind::Getter ? "get " : "set "));
+                set_method_name(fn, member.is_private
+                                        ? std::string(member.kind == ClassMember::Kind::Getter ? "get " : "set ") +
+                                              member.key
+                                        : defined_name(key, key_computed ? &member_key_values[i] : nullptr,
+                                                       member.kind == ClassMember::Kind::Getter ? "get " : "set "));
                 if (member.fn->uses_super) if (auto* c = fn.property_cell(true)) c->slots["home"] = target;
                 if (member.is_private) {
                     if (!member.is_static) {
@@ -2608,40 +2817,95 @@ JsValue JsInterpreter::define_class(const std::shared_ptr<ClassNode>& cls, const
             }
             case ClassMember::Kind::Field: {
                 if (!member.is_static) {
+                    // A field of an instance is installed when the instance is
+                    // made, and its initialiser is named then too: the row is
+                    // the key and what it is named after, which for a computed
+                    // key is the key's string form -- `@@sym:1` is this
+                    // engine's spelling of a symbol in a key list, and a
+                    // `class` written as a symbol-keyed field's value would
+                    // otherwise be named that.
                     field_keys.push_back(JsValue::make_string(key));
+                    field_keys.push_back(key_computed ? member_key_values[i] : JsValue());
                     break;
                 }
-                JsValue value;
-                if (member.value) {
-                    auto field_env = std::make_shared<JsEnvironment>(class_env);
-                    field_env->mark_var_scope();
-                    field_env->strict_mode = 1;
-                    field_env->define("this", ctor);
-                    field_env->define("%home", ctor);
-                    field_env->define("%new.target", JsValue::make_undefined());
-                    // A function or arrow written *in* the initialiser is
-                    // named by its field, as `x = function () {}` is named
-                    // `x`; that is a different question from what the member's
-                    // own function is called, above.
-                    value = evaluate_named(member.value.get(), field_env, member.key);
-                }
-                if (!member.is_private && key == "prototype") {
-                    js_throw_type_error("Classes may not have a static property named 'prototype'");
-                }
-                if (member.is_private) ctor.define_private(key, value, PropertyMap::Default);
-                else ctor.define_property(key, value, PropertyMap::Default);
+                // Run below, after the class has its name: a field called
+                // `name` is the last word on it.
+                if (key == "name") static_defines_name = true;
+                static_initialisers.push_back({i, key});
                 break;
             }
             case ClassMember::Kind::StaticBlock: {
-                JsValue block = make_function(member.fn, class_env);
-                if (auto* c = block.property_cell(true)) c->slots["home"] = ctor;
-                block.call_with_this(ctor, {});
+                static_initialisers.push_back({i, std::string()});
                 break;
             }
         }
     }
     if (!field_keys.empty()) {
         if (auto* c = ctor.property_cell(true)) c->slots["field_keys"] = JsValue::make_array(field_keys);
+    }
+
+    // The class's own name (§10.2.9, ClassDefinitionEvaluation step 26, which
+    // is §10.2.9's SetFunctionName). Three facts decide it, and the loop above
+    // is what knows the first two:
+    //
+    //  - a class that wrote its own name is named here, and only where it has no
+    //    own `name` already: `class Named { static name() {} }` keeps its
+    //    method (test262 `fn-name-static-precedence`, and Node answers
+    //    `typeof Named.name === "function"`);
+    //  - a name inferred from a binding or a default (`var C = class { static
+    //    name() {} }`) is the same rule: the own `name` -- the static method --
+    //    is left alone;
+    //  - a class written as the *value of a property* takes the property's key
+    //    whatever it has of its own: Node answers a string-keyed property's
+    //    class `function` (its static method `name`) and a symbol-keyed one
+    //    `[d]`, and only the symbol-keyed branch of `eval_object_literal` asks
+    //    for that form, which is the arm this phase mends.
+    //
+    // A static *field* or *block* called `name` is none of these: it runs after
+    // step 26 (step 31) and is the last word on `name`, so nothing is defined
+    // here when one is to come -- `({[k]: class { static name = "f" }})[k]`
+    // keeps `f`, and so does `class Anon { static name = "f" }`.
+    if (!static_defines_name) {
+        if (!cls->name.empty()) {
+            if (!members_define_name) set_method_name(ctor, cls->name);
+        } else if (name_from_definition) {
+            set_method_name(ctor, name_hint);
+        } else if (!members_define_name && !name_hint.empty()) {
+            set_method_name(ctor, name_hint);
+        }
+    }
+
+    for (const auto& initialiser : static_initialisers) {
+        const auto& member = cls->members[initialiser.member];
+        const std::string& key = initialiser.key;
+        const bool key_computed = !member.is_private && member.computed_key != nullptr;
+        if (member.kind == ClassMember::Kind::StaticBlock) {
+            JsValue block = make_function(member.fn, class_env);
+            if (auto* c = block.property_cell(true)) c->slots["home"] = ctor;
+            block.call_with_this(ctor, {});
+            continue;
+        }
+        JsValue value;
+        if (member.value) {
+            auto field_env = std::make_shared<JsEnvironment>(class_env);
+            field_env->mark_var_scope();
+            field_env->strict_mode = 1;
+            field_env->define("this", ctor);
+            field_env->define("%home", ctor);
+            field_env->define("%new.target", JsValue::make_undefined());
+            // A function or arrow written *in* the initialiser is named by its
+            // field, as `x = function () {}` is named `x`; that is a different
+            // question from what the member's own function is called, above. A
+            // symbol key names it `[description]`, which is what `defined_name`
+            // is for. A private field's name is the one written, `#field`, not
+            // the prefixed spelling the environment keeps it apart with.
+            value = evaluate_named(member.value.get(), field_env,
+                                   member.is_private
+                                       ? std::string(member.key)
+                                       : defined_name(key, key_computed ? &member_key_values[initialiser.member] : nullptr, ""));
+        }
+        if (member.is_private) ctor.define_private(key, value, PropertyMap::Default);
+        else ctor.define_property(key, value, PropertyMap::Default);
     }
     if (!private_installs.empty()) {
         std::vector<JsValue> rows;
@@ -2691,13 +2955,22 @@ void JsInterpreter::initialize_fields(const JsValue& ctor, const JsValue& instan
     if (auto* home = ctor_cell->find_slot("home")) field_env->define("%home", *home);
 
     JsValue target = instance;
+    // Two rows a field: the key, and what a function it defines is named after
+    // (the key's own value when it was computed, so a symbol key names the
+    // function `[description]` rather than the engine's spelling of it).
     size_t index = 0;
     for (const auto& member : cls->members) {
         if (member.kind != ClassMember::Kind::Field || member.is_static) continue;
-        if (index >= keys.size()) break;
-        const std::string key = keys[index++].string_val.str();
-        JsValue value = member.value ? evaluate_named(member.value.get(), field_env, key)
-                                     : JsValue::make_undefined();
+        if (index + 1 >= keys.size()) break;
+        const std::string key = keys[index].string_val.str();
+        const JsValue& named_after = keys[index + 1];
+        index += 2;
+        JsValue value = member.value
+            ? evaluate_named(member.value.get(), field_env,
+                             member.is_private
+                                 ? std::string(member.key)
+                                 : defined_name(key, named_after.is_symbol() ? &named_after : nullptr, ""))
+            : JsValue::make_undefined();
         if (member.is_private) {
             target.define_private(key, value, PropertyMap::Default);
             continue;
@@ -3843,7 +4116,11 @@ JsInterpreter::Flow JsInterpreter::exec(const Stmt* stmt, const EnvPtr& env, Fra
                 return exec_labeled_entry(stmt, env, frame);
             case NodeKind::ClassDecl:
                 return exec_class_decl(static_cast<const ClassDeclStmt*>(stmt), env);
-            case NodeKind::FunctionDecl:    // hoisted when the enclosing block was entered
+            case NodeKind::FunctionDecl: {
+                auto* decl = static_cast<const FunctionDeclStmt*>(stmt);
+                if (decl->annex_b_hoist) exec_annex_b_function_decl(decl, env, frame);
+                return Flow::Normal;
+            }
             case NodeKind::Empty:
             default:
                 return Flow::Normal;
@@ -4375,7 +4652,8 @@ JsInterpreter::Flow JsInterpreter::exec_switch(const SwitchStmt* stmt, const Env
 // Expressions
 // ---------------------------------------------------------------------------
 
-JsValue JsInterpreter::evaluate_named(const Expr* expr, const EnvPtr& env, const std::string& name_hint) {
+JsValue JsInterpreter::evaluate_named(const Expr* expr, const EnvPtr& env, const std::string& name_hint,
+                                      bool name_from_definition) {
     // `const f = function () {}` names the function after the binding. What
     // the parentheses around the *initialiser* are does not matter: test262
     // asserts `[cover = (function () {})]` names it `cover`, so the named
@@ -4387,7 +4665,7 @@ JsValue JsInterpreter::evaluate_named(const Expr* expr, const EnvPtr& env, const
         if (fn_expr->fn->name.empty()) return make_function(fn_expr->fn, env, name_hint);
     } else if (expr->kind == NodeKind::Class) {
         auto* cls_expr = static_cast<const ClassExpr*>(expr);
-        if (cls_expr->cls->name.empty()) return define_class(cls_expr->cls, env, name_hint);
+        if (cls_expr->cls->name.empty()) return define_class(cls_expr->cls, env, name_hint, name_from_definition);
     }
     return evaluate(expr, env);
 }
@@ -5278,11 +5556,14 @@ JsValue JsInterpreter::eval_object_literal(const ObjectLiteralExpr* expr, const 
             value = evaluate(prop.value.get(), env);
         } else if (prop.computed_key && key_value.type == JsType::Symbol &&
                    (prop.value->kind == NodeKind::Function || prop.value->kind == NodeKind::Class)) {
-            value = evaluate(prop.value.get(), env);
-            if (prop.value->kind == NodeKind::Function &&
-                static_cast<const FunctionExpr*>(prop.value.get())->fn->name.empty()) {
-                name_function(value, defined_name(key, &key_value, ""));
-            }
+            // A symbol key names the function or class written under it
+            // `[description]` (§12.2.6.8, §13.15.2). The name is handed to the
+            // definition as the hint rather than written over the value
+            // afterwards: §10.2.9 puts a class's name before its static fields
+            // run, so a `static name` field is the last word on it, and naming
+            // it here afterwards would take that away.
+            value = evaluate_named(prop.value.get(), env, defined_name(key, &key_value, ""),
+                                   /*name_from_definition=*/true);
         } else {
             value = evaluate_named(prop.value.get(), env, key);
         }
@@ -5544,7 +5825,13 @@ JsValue JsInterpreter::eval_tagged_template(const TaggedTemplateExpr* expr, cons
 
     std::vector<JsValue> cooked;
     std::vector<JsValue> raw;
-    for (const auto& s : expr->cooked) cooked.push_back(JsValue::make_string(s));
+    for (size_t i = 0; i < expr->cooked.size(); ++i) {
+        if (i < expr->cooked_invalid.size() && expr->cooked_invalid[i]) {
+            cooked.push_back(JsValue::make_undefined());
+        } else {
+            cooked.push_back(JsValue::make_string(expr->cooked[i]));
+        }
+    }
     for (const auto& s : expr->raw) raw.push_back(JsValue::make_string(s));
     JsValue strings = JsValue::make_array(cooked);
     strings.define_property("raw", JsValue::make_array(raw), PropertyMap::Hidden);

@@ -31,31 +31,65 @@ passing, and 12 positive `let`-newline tests flip with them (8 `let-block`,
 The one acceptance change is `let` where the goal excludes declarations:
 bodies and label bodies take it as the identifier now, as Node does.
 
-**Still open:** the rest of the negative-parse family, each its own mechanism:
-sloppy redeclaration of an async or generator function (30: block and switch
-`redeclaration` tests — Phase 747's checker exempts function pairs whatever
-their kind); strict legacy octal and numeric separators (26 octal + 30
-separator tests — the lexer); three for-head rules (`for (let x;;) { var x; }`
-head/body clash, `for (async of …)` lookahead); expression crumbs (arrow ASI,
-`?.` before a template, untagged `` `\8` ``); `let` used as an identifier in
-a block (`{ let = 1; }` throws here, runs in Node — the same dispatch one
-level up); and the runtime `let undefined` global collision
-(GlobalDeclarationInstantiation's restricted-global rule, 1 test).
+**Done in Phase 965** ([phase](docs/phases/965-strict-mode-octals-template-escapes-and-numeric-separators.md),
+[finding](docs/findings/965-lexer-dropped-strict-octals-and-separator-rules.md)):
+`JsToken` now records `is_legacy_octal` (for `0[0-9]+` numeric literals and
+string `\0[0-9]+` / `\1`–`\9` escapes) and `has_invalid_template_escape`
+(for `\0<digit>`, `\1`–`\7`, `\8`, `\9` inside templates); `scan_number`
+enforces numeric separator placement across decimal, radix, fraction, and
+signed-exponent parts and refuses `.fraction`/`exponent` on legacy octal
+integers; and `parse_primary`, `parse_property_name`, and `parse_template`
+enforce strict-mode and untagged-template rejections (+65 test262 passes, 0
+lost: 45 numeric/separator, 16 strict string/prologue, 4 template octal
+escapes).
+
+**Done in Phase 968** ([phase](docs/phases/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md),
+[finding](docs/findings/968-every-function-counted-as-plain.md)): one
+predicate in `is_block_function` — the Annex B.3.2 sloppy exemption holds
+only when every same-named function is plain — and the switch flips with
+the block through the shared checker (+30 test262 passes, 0 lost: the 15
+`block-scope/syntax/redeclaration` and 15
+`switch/syntax/redeclaration` cases).
+
+**Done in Phase 978** ([phase](docs/phases/978-for-heads-templates-sloppy-let-and-restricted-globals.md),
+[finding](docs/findings/978-remaining-early-errors-and-restricted-globals.md)):
+closes the remaining negative-parse items and paired positive cases (+20
+test262 passes, 0 lost on the full `language` + `annexB` run — 0 remaining
+*expected SyntaxError* across all 24,101 tests): C-style `for (let/const ...)`
+head/body `var` clash checks, `for (async of ...)` / `for (let ...)` lookahead
+and `for await` `of`-only checks; arrow `()\n=>` ASI rejection and single-param
+`yield`/`let`/`await` arrows; `?.` before a tagged template; pure-lookahead
+tagged-template invalid `\x`/`\u`/`\0<digit>`/`\1`–`\9` escapes (`cooked` entry
+`undefined` in both tree-walker and bytecode VM) plus `\r\n`/`\r` raw line
+continuation normalization; sloppy `let` identifier/label dispatch and
+`await:`/`yield:` labels across blocks, `for`, `switch`, and `with`; and
+`GlobalDeclarationInstantiation` (§16.1.7) restricted-global rejection plus
+preserving shadowed configurable globals on `globalThis` (`let Array;`).
 
 ## Files
 
-`src/js/JsParser.cpp` (the body guard, the label-body check, the `with` `let`
-rule), `include/litebird/js/JsParser.hpp`, `tests/suites/953-*.cpp`
+`src/js/JsParser.cpp`, `include/litebird/js/JsParser.hpp`,
+`src/js/JsLexer.cpp`, `include/litebird/js/JsLexer.hpp`,
+`src/js/JsEval.cpp`, `src/js/BytecodeCompiler.cpp`,
+`tests/suites/953-*.cpp`, `tests/suites/965-*.cpp`,
+`tests/suites/968-*.cpp`, `tests/suites/978-*.cpp`
 
 ## Described in
 
-ECMA-262 §14 (Statement vs Declaration), §14.5.1 (expression-statement
-lookahead), Annex B.3.4/B.3.5; test262 `language/statements/*/decl-*`,
+ECMA-262 §12.9.3 (Numeric Literals & Numeric Separators), §12.9.4 (String
+Literals), §12.9.6 (Template Literals), Annex B.1.1 / B.1.2, §14 (Statement
+vs Declaration), §14.5.1 (expression-statement lookahead), Annex B.3.4/B.3.5;
+test262 `language/statements/*/decl-*`,
 `language/statements/if/if-*`, `labelled-fn-stmt-*`,
 `let-array-with-newline`, `let-block-with-newline`,
 `let-identifier-with-newline`,
 `language/block-scope/syntax/function-declarations/in-statement-position-*`,
-`language/statements/labeled/decl-*`; `tools/conformance/run_test262.py`
+`language/statements/labeled/decl-*`,
+`language/literals/numeric/{legacy-octal-*,non-octal-*,numeric-separators/*}`,
+`language/literals/string/legacy-*`,
+`language/expressions/template-literal/invalid-legacy-octal-*`,
+`annexB/language/expressions/template-literal/*`;
+`tools/conformance/run_test262.py`
 
 ## Note
 

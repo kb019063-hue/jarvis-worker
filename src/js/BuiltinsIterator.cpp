@@ -1,5 +1,7 @@
 // ES2025 Iterator constructor, Iterator.from, %IteratorPrototype% helpers,
-// %WrapForValidIteratorPrototype%, and %IteratorHelperPrototype% (ECMA-262 §27.1).
+// %WrapForValidIteratorPrototype%, and %IteratorHelperPrototype% (ECMA-262 §27.1),
+// plus the joint-iteration statics Iterator.concat, Iterator.zip and
+// Iterator.zipKeyed.
 
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/Heap.hpp"
@@ -69,7 +71,8 @@ struct WrapIteratorData : RegisteredSlot {
 
 struct IteratorHelperData : RegisteredSlot {
     enum class State : uint8_t { SuspendedStart, SuspendedYield, Executing, Completed };
-    enum class Kind : uint8_t { Map, Filter, Take, Drop, FlatMap };
+    enum class Kind : uint8_t { Map, Filter, Take, Drop, FlatMap, Concat, Zip, ZipKeyed };
+    enum class ZipMode : uint8_t { Shortest, Longest, Strict };
 
     State state{State::SuspendedStart};
     Kind kind{Kind::Map};
@@ -79,6 +82,23 @@ struct IteratorHelperData : RegisteredSlot {
     JsValue callback;
     double counter{0.0};
     double remaining{0.0};
+    // Concat: the ([Symbol.iterator] method, iterable) pairs checked at call
+    // time, opened lazily one per round; the live one rides in `inner`.
+    struct ConcatSource {
+        JsValue iterable;
+        JsValue method;
+    };
+    std::vector<ConcatSource> sources;
+    size_t source_index{0};
+    // Zip/ZipKeyed: the inner iterators opened eagerly at call time, the
+    // per-index exhaustion flags (longest skips an exhausted inner and pads
+    // its slot instead of stepping it again), the result keys (zipKeyed
+    // only) and the longest-mode padding values, one per inner.
+    std::vector<IteratorRecord> joints;
+    std::vector<char> exhausted;
+    std::vector<std::string> joint_keys;
+    std::vector<JsValue> paddings;
+    ZipMode zip_mode{ZipMode::Shortest};
 
     explicit IteratorHelperData(Kind k)
         : RegisteredSlot(IteratorSlotRegistry::Kind::Helper), kind(k) {}
@@ -88,8 +108,19 @@ struct IteratorHelperData : RegisteredSlot {
         inner = {};
         inner_active = false;
         callback = JsValue::make_undefined();
+        sources.clear();
+        source_index = 0;
+        joints.clear();
+        exhausted.clear();
+        joint_keys.clear();
+        paddings.clear();
     }
 };
+
+bool is_joint_kind(IteratorHelperData::Kind kind) {
+    using Kind = IteratorHelperData::Kind;
+    return kind == Kind::Concat || kind == Kind::Zip || kind == Kind::ZipKeyed;
+}
 
 struct IteratorRealmData {
     JsValue iterator_ctor;
@@ -215,6 +246,135 @@ IteratorRecord get_iterator_flattenable(const JsValue& obj, bool reject_primitiv
     return get_iterator_direct(iterator);
 }
 
+/// Close the joint-iteration inners in reverse index order with a throw
+/// completion pending: every return method still runs, and whatever they
+/// throw is swallowed so the original abrupt wins (§7.4.11 step 5). Skips
+/// exhausted inners and, when non-negative, the index whose own step threw.
+void close_joints_throw(const std::vector<IteratorRecord>& joints,
+                        const std::vector<char>& exhausted, int skip = -1) {
+    for (size_t k = joints.size(); k-- > 0;) {
+        if (static_cast<int>(k) == skip) continue;
+        if (k < exhausted.size() && exhausted[k]) continue;
+        iterator_close_abrupt(joints[k].iterator);
+    }
+}
+
+/// Close the joint-iteration inners in reverse index order with no pending
+/// completion: the first close that throws becomes the pending one, the rest
+/// still run with it pending, and it is rethrown after the last close.
+void close_joints_normal_first_wins(const std::vector<IteratorRecord>& joints,
+                                    const std::vector<char>& exhausted, int skip = -1) {
+    std::exception_ptr pending;
+    for (size_t k = joints.size(); k-- > 0;) {
+        if (static_cast<int>(k) == skip) continue;
+        if (k < exhausted.size() && exhausted[k]) continue;
+        try {
+            iterator_close_normal(joints[k].iterator);
+        } catch (const std::exception& ex) {
+            if (js_is_internal_unwind(ex)) throw;
+            if (!pending) pending = std::current_exception();
+        }
+    }
+    if (pending) std::rethrow_exception(pending);
+}
+
+/// Canonical array index: "0", "17", but not "01", "-1" or "1.5". Local
+/// because JsValue.cpp's `parse_array_index` is file-scoped.
+bool joint_is_array_index(const std::string& name) {
+    if (name.empty() || name.size() > 10) return false;
+    if (name[0] == '0' && name.size() > 1) return false;
+    uint64_t value = 0;
+    for (char c : name) {
+        if (c < '0' || c > '9') return false;
+        value = value * 10 + static_cast<uint64_t>(c - '0');
+    }
+    return value < 4294967295u;
+}
+
+/// Whether `key` names an enumerable own property of `object` right now. The
+/// zipKeyed key list is a snapshot, but enumerability is re-examined per key
+/// at visit time: a getter that flips another key's attributes mid-iteration
+/// is honored, and a deleted key is skipped without being read.
+bool joint_key_enumerable_now(const JsValue& object, const std::string& key) {
+    if (JsObject* cell = object.property_cell()) {
+        auto it = cell->properties.find(key);
+        if (it != cell->properties.end()) {
+            return (it->flags & PropertyMap::Enumerable) != 0;
+        }
+        if (cell->exotic) {
+            bool enumerable = false;
+            bool writable = false;
+            if (cell->exotic->computed_property(cell, key, enumerable, writable)) {
+                return enumerable;
+            }
+        }
+        // Dense array elements are enumerable data properties; "length" and
+        // anything else without a table entry is not visited.
+        if (object.is_array()) {
+            return joint_is_array_index(key) && object.has_own_property(key);
+        }
+        return object.has_own_property(key);
+    }
+    return object.has_own_property(key);
+}
+
+/// The zipKeyed key snapshot: every own string key, enumerable or not, in
+/// [[OwnPropertyKeys]] order (indices ascending, then creation order),
+/// followed by the symbol keys in creation order. `own_keys` hides symbols,
+/// so they are appended from the property table like `assign_keys` does.
+std::vector<std::string> zipkeyed_key_snapshot(const JsValue& object) {
+    std::vector<std::string> keys = object.own_keys(/*include_non_enumerable=*/true);
+    if (JsObject* cell = object.property_cell()) {
+        for (const auto& entry : cell->properties) {
+            JsValue symbol;
+            if (js_symbol_from_key(entry.first, symbol)) keys.push_back(entry.first);
+        }
+    }
+    return keys;
+}
+
+struct ZipOptions {
+    IteratorHelperData::ZipMode mode{IteratorHelperData::ZipMode::Shortest};
+    JsValue padding;
+    bool has_padding{false};
+};
+
+/// Reads the zip/zipKeyed options bag: `mode` must be undefined or exactly
+/// one of the three strings (no coercion — even String objects are rejected),
+/// and `padding` is only read when the mode is longest.
+ZipOptions read_zip_options(const JsValue& options, const char* method_name) {
+    using ZipMode = IteratorHelperData::ZipMode;
+    ZipOptions out;
+    if (options.is_undefined()) return out;
+    if (!options.is_object_like()) {
+        js_throw_type_error(std::string(method_name) + ": options is not an object");
+    }
+    const JsValue mode_value = options.get_property("mode");
+    if (!mode_value.is_undefined()) {
+        ZipMode mode = ZipMode::Shortest;
+        bool valid = mode_value.type == JsType::String;
+        if (valid) {
+            const std::string& text = mode_value.string_val.str();
+            if (text == "shortest") mode = ZipMode::Shortest;
+            else if (text == "longest") mode = ZipMode::Longest;
+            else if (text == "strict") mode = ZipMode::Strict;
+            else valid = false;
+        }
+        if (!valid) {
+            js_throw_type_error(std::string(method_name) + ": mode must be \"shortest\", \"longest\" or \"strict\"");
+        }
+        out.mode = mode;
+    }
+    if (out.mode == ZipMode::Longest) {
+        out.padding = options.get_property("padding");
+        out.has_padding = !out.padding.is_undefined();
+        if (out.has_padding && !out.padding.is_object_like()) {
+            js_throw_type_error(std::string(method_name) + ": padding is not an object");
+        }
+    }
+    return out;
+}
+
 double validate_limit_or_close(const JsValue& underlying, const JsValue& limit_val) {
     double num_limit = 0.0;
     try {
@@ -327,6 +487,17 @@ JsValue make_helper_object(std::shared_ptr<IteratorHelperData> data) {
             heap.mark_value(d->inner.iterator);
             heap.mark_value(d->inner.next_method);
             heap.mark_value(d->callback);
+            for (const auto& source : d->sources) {
+                heap.mark_value(source.iterable);
+                heap.mark_value(source.method);
+            }
+            for (const auto& joint : d->joints) {
+                heap.mark_value(joint.iterator);
+                heap.mark_value(joint.next_method);
+            }
+            for (const auto& padding : d->paddings) {
+                heap.mark_value(padding);
+            }
         }
     };
     return JsValue::make_object(cell);
@@ -348,6 +519,27 @@ void helper_close_all_normal(IteratorHelperData& data) {
         iterator_close_normal(outer_iter);
         return;
     }
+    if (data.kind == IteratorHelperData::Kind::Concat) {
+        // Only the live inner is closed: a return() before the first next()
+        // or after exhaustion forwards to nothing.
+        if (!data.inner_active) {
+            data.clear();
+            return;
+        }
+        data.inner_active = false;
+        JsValue inner_iter = std::move(data.inner.iterator);
+        data.clear();
+        iterator_close_normal(inner_iter);
+        return;
+    }
+    if (data.kind == IteratorHelperData::Kind::Zip ||
+        data.kind == IteratorHelperData::Kind::ZipKeyed) {
+        std::vector<IteratorRecord> joints = std::move(data.joints);
+        std::vector<char> exhausted = std::move(data.exhausted);
+        data.clear();
+        close_joints_normal_first_wins(joints, exhausted);
+        return;
+    }
     JsValue outer_iter = std::move(data.outer.iterator);
     data.clear();
     iterator_close_normal(outer_iter);
@@ -356,6 +548,7 @@ void helper_close_all_normal(IteratorHelperData& data) {
 JsValue run_helper_next(IteratorHelperData& data) {
     using Kind = IteratorHelperData::Kind;
     using State = IteratorHelperData::State;
+    using ZipMode = IteratorHelperData::ZipMode;
 
     auto finish = [&]() -> JsValue {
         data.clear();
@@ -483,6 +676,104 @@ JsValue run_helper_next(IteratorHelperData& data) {
                 return create_iter_result(inner_value, false);
             }
         }
+
+        case Kind::Concat: {
+            // Sources open lazily: an abrupt from opening or stepping
+            // propagates as is and is never closed here; the caller marks
+            // the helper completed. A done inner is simply left behind.
+            while (true) {
+                if (!data.inner_active) {
+                    if (data.source_index >= data.sources.size()) {
+                        return finish();
+                    }
+                    const auto& source = data.sources[data.source_index];
+                    JsValue iterator = source.method.call_with_this(source.iterable, {});
+                    if (!iterator.is_object_like()) {
+                        js_throw_type_error("Iterator is not an object");
+                    }
+                    data.inner = get_iterator_direct(iterator);
+                    data.inner_active = true;
+                    data.source_index += 1;
+                }
+                JsValue value;
+                if (!iterator_step_value(data.inner, value)) {
+                    data.inner_active = false;
+                    data.inner = {};
+                    continue;
+                }
+                data.state = State::SuspendedYield;
+                return create_iter_result(value, false);
+            }
+        }
+
+        case Kind::Zip:
+        case Kind::ZipKeyed: {
+            const char* zip_method =
+                data.kind == Kind::ZipKeyed ? "Iterator.zipKeyed" : "Iterator.zip";
+            const size_t count = data.joints.size();
+            std::vector<JsValue> values(count);
+            bool any_active = false;
+            bool seen_done = false;
+            for (size_t i = 0; i < count; ++i) {
+                if (i < data.exhausted.size() && data.exhausted[i]) {
+                    if (data.zip_mode == ZipMode::Longest && i < data.paddings.size()) {
+                        values[i] = data.paddings[i];
+                    }
+                    continue;
+                }
+                JsValue value;
+                bool stepped = false;
+                try {
+                    stepped = iterator_step_value(data.joints[i], value);
+                } catch (const std::exception& ex) {
+                    if (js_is_internal_unwind(ex)) throw;
+                    // The throwing inner is not closed; every other
+                    // non-exhausted inner is, in reverse index order.
+                    close_joints_throw(data.joints, data.exhausted, static_cast<int>(i));
+                    throw;
+                }
+                if (!stepped) {
+                    if (i < data.exhausted.size()) data.exhausted[i] = 1;
+                    if (data.zip_mode == ZipMode::Shortest) {
+                        close_joints_normal_first_wins(data.joints, data.exhausted);
+                        return finish();
+                    }
+                    seen_done = true;
+                    if (data.zip_mode == ZipMode::Strict && any_active) {
+                        close_joints_throw(data.joints, data.exhausted);
+                        js_throw_type_error(std::string(zip_method) + ": iterables have different lengths");
+                    }
+                    if (data.zip_mode == ZipMode::Longest && i < data.paddings.size()) {
+                        values[i] = data.paddings[i];
+                    } else {
+                        values[i] = JsValue::make_undefined();
+                    }
+                    continue;
+                }
+                if (data.zip_mode == ZipMode::Strict && seen_done) {
+                    close_joints_throw(data.joints, data.exhausted);
+                    js_throw_type_error(std::string(zip_method) + ": iterables have different lengths");
+                }
+                any_active = true;
+                values[i] = std::move(value);
+            }
+            if (!any_active) {
+                return finish();
+            }
+            data.state = State::SuspendedYield;
+            if (data.kind == Kind::ZipKeyed) {
+                JsObject* cell = Heap::default_heap().allocate_object();
+                cell->prototype = nullptr;
+                JsValue result = JsValue::make_object(cell);
+                for (size_t i = 0; i < count; ++i) {
+                    const std::string& key =
+                        i < data.joint_keys.size() ? data.joint_keys[i] : std::string();
+                    result.define_property(key, values[i], PropertyMap::Default);
+                }
+                return create_iter_result(result, false);
+            }
+            return create_iter_result(JsValue::make_array(std::move(values)), false);
+        }
     }
     return finish();
 }
@@ -569,6 +860,19 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         if (data->state == IteratorHelperData::State::Completed) {
             return create_iter_result(JsValue::make_undefined(), true);
         }
+        if (is_joint_kind(data->kind) && data->state == IteratorHelperData::State::SuspendedStart) {
+            // A return() before the first next() completes the helper and
+            // then closes: a reentrant next()/return() from the close sees
+            // Completed and answers done instead of throwing.
+            data->state = IteratorHelperData::State::Completed;
+            try {
+                helper_close_all_normal(*data);
+            } catch (...) {
+                data->clear();
+                throw;
+            }
+            return create_iter_result(JsValue::make_undefined(), true);
+        }
         data->state = IteratorHelperData::State::Executing;
         try {
             helper_close_all_normal(*data);
@@ -596,6 +900,179 @@ void install_iterator_builtins(JsIntrinsics& realm) {
             heap.mark_value(s->helper_proto);
         }
     };
+
+    // ---- Iterator.concat ( ...iterables ) (joint iteration) ---------------
+    js_define_method(iterator_ctor, "concat", 0, [](Args args) {
+        auto data = std::make_shared<IteratorHelperData>(IteratorHelperData::Kind::Concat);
+        // Every argument is checked in order — an object with a callable
+        // @@iterator method, read once — but no method is called until the
+        // first next() opens that source.
+        for (const JsValue& arg : args) {
+            if (!arg.is_object_like()) {
+                js_throw_type_error("Iterator.concat: iterable is not an object");
+            }
+            JsValue method;
+            if (!js_iterator_method(arg, method)) {
+                js_throw_type_error("Iterator.concat: iterable is not iterable");
+            }
+            data->sources.push_back({arg, method});
+        }
+        return make_helper_object(std::move(data));
+    });
+
+    // ---- Iterator.zip ( iterables, options ) (joint iteration) ------------
+    js_define_method(iterator_ctor, "zip", 1, [](Args args) {
+        const JsValue& iterables = js_arg(args, 0);
+        if (!iterables.is_object_like()) {
+            js_throw_type_error("Iterator.zip: iterables is not an object");
+        }
+        ZipOptions options = read_zip_options(js_arg(args, 1), "Iterator.zip");
+        JsValue outer_method;
+        if (!js_iterator_method(iterables, outer_method)) {
+            js_throw_type_error("Iterator.zip: iterables is not iterable");
+        }
+        JsValue outer_object = outer_method.call_with_this(iterables, {});
+        if (!outer_object.is_object_like()) {
+            js_throw_type_error("Iterator is not an object");
+        }
+        IteratorRecord outer = get_iterator_direct(outer_object);
+        // The outer iterator is consumed eagerly: each element is flattened
+        // the moment it is read. An abrupt from the outer step itself closes
+        // the inners opened so far but not the outer; anything after a
+        // successful step closes the inners and then the outer.
+        std::vector<IteratorRecord> joints;
+        while (true) {
+            JsValue element;
+            try {
+                if (!iterator_step_value(outer, element)) break;
+            } catch (const std::exception& ex) {
+                if (js_is_internal_unwind(ex)) throw;
+                close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                throw;
+            }
+            try {
+                joints.push_back(get_iterator_flattenable(element, /*reject_primitives=*/true));
+            } catch (const std::exception& ex) {
+                if (js_is_internal_unwind(ex)) throw;
+                close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                iterator_close_abrupt(outer.iterator);
+                throw;
+            }
+        }
+        std::vector<JsValue> paddings;
+        if (options.mode == IteratorHelperData::ZipMode::Longest && options.has_padding) {
+            IteratorRecord pad;
+            try {
+                JsValue pad_method;
+                if (!js_iterator_method(options.padding, pad_method)) {
+                    js_throw_type_error("Iterator.zip: padding is not iterable");
+                }
+                JsValue pad_object = pad_method.call_with_this(options.padding, {});
+                if (!pad_object.is_object_like()) {
+                    js_throw_type_error("Iterator is not an object");
+                }
+                pad = get_iterator_direct(pad_object);
+            } catch (const std::exception& ex) {
+                if (js_is_internal_unwind(ex)) throw;
+                close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                throw;
+            }
+            // One pull per inner; an exhausted padding leaves the rest
+            // undefined, a longer one is closed once every slot is filled.
+            bool padding_done = false;
+            for (size_t i = 0; i < joints.size(); ++i) {
+                JsValue value;
+                bool stepped = false;
+                try {
+                    stepped = iterator_step_value(pad, value);
+                } catch (const std::exception& ex) {
+                    if (js_is_internal_unwind(ex)) throw;
+                    close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                    throw;
+                }
+                if (!stepped) {
+                    padding_done = true;
+                    break;
+                }
+                paddings.push_back(std::move(value));
+            }
+            if (!padding_done) {
+                try {
+                    iterator_close_normal(pad.iterator);
+                } catch (const std::exception& ex) {
+                    if (js_is_internal_unwind(ex)) throw;
+                    close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                    throw;
+                }
+            }
+            while (paddings.size() < joints.size()) {
+                paddings.push_back(JsValue::make_undefined());
+            }
+        } else {
+            paddings.assign(joints.size(), JsValue::make_undefined());
+        }
+        auto data = std::make_shared<IteratorHelperData>(IteratorHelperData::Kind::Zip);
+        data->joints = std::move(joints);
+        data->exhausted.assign(data->joints.size(), 0);
+        data->paddings = std::move(paddings);
+        data->zip_mode = options.mode;
+        return make_helper_object(std::move(data));
+    });
+
+    // ---- Iterator.zipKeyed ( iterables, options ) (joint iteration) --------
+    js_define_method(iterator_ctor, "zipKeyed", 1, [](Args args) {
+        const JsValue& iterables = js_arg(args, 0);
+        if (!iterables.is_object_like()) {
+            js_throw_type_error("Iterator.zipKeyed: iterables is not an object");
+        }
+        ZipOptions options = read_zip_options(js_arg(args, 1), "Iterator.zipKeyed");
+        // The key list is a snapshot, but each key's enumerability is
+        // re-examined at visit time and its value read fresh; undefined
+        // values are skipped without opening anything.
+        std::vector<IteratorRecord> joints;
+        std::vector<std::string> keys;
+        for (const std::string& key : zipkeyed_key_snapshot(iterables)) {
+            if (!joint_key_enumerable_now(iterables, key)) continue;
+            JsValue element;
+            try {
+                element = iterables.get_property(key);
+            } catch (const std::exception& ex) {
+                if (js_is_internal_unwind(ex)) throw;
+                close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                throw;
+            }
+            if (element.is_undefined()) continue;
+            try {
+                joints.push_back(get_iterator_flattenable(element, /*reject_primitives=*/true));
+            } catch (const std::exception& ex) {
+                if (js_is_internal_unwind(ex)) throw;
+                close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                throw;
+            }
+            keys.push_back(key);
+        }
+        std::vector<JsValue> paddings(joints.size(), JsValue::make_undefined());
+        if (options.mode == IteratorHelperData::ZipMode::Longest && options.has_padding) {
+            // One [[Get]] per opened key, in key order; a key whose value
+            // was undefined is skipped here too.
+            for (size_t i = 0; i < joints.size(); ++i) {
+                try {
+                    paddings[i] = options.padding.get_property(keys[i]);
+                } catch (const std::exception& ex) {
+                    if (js_is_internal_unwind(ex)) throw;
+                    close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                    throw;
+                }
+            }
+        }
+        auto data = std::make_shared<IteratorHelperData>(IteratorHelperData::Kind::ZipKeyed);
+        data->joints = std::move(joints);
+        data->exhausted.assign(data->joints.size(), 0);
+        data->joint_keys = std::move(keys);
+        data->paddings = std::move(paddings);
+        data->zip_mode = options.mode;
+        return make_helper_object(std::move(data));
+    });
 
     // ---- Iterator.from ( O ) (§27.1.2.1) ----------------------------------
     js_define_method(iterator_ctor, "from", 1, [](Args args) {
@@ -840,6 +1317,97 @@ void install_iterator_builtins(JsIntrinsics& realm) {
             }
         }
         return accumulator;
+    });
+
+    js_define_method(ip, "includes", 1, [](Args args) {
+        JsValue obj = self();
+        require_object(obj, "Iterator.prototype.includes");
+
+        JsValue search_element = js_arg(args, 0);
+        JsValue skipped_arg = js_arg(args, 1);
+
+        double to_skip = 0.0;
+        if (!skipped_arg.is_undefined()) {
+            if (skipped_arg.type != JsType::Number) {
+                iterator_close_abrupt(obj);
+                js_throw_type_error("Iterator.prototype.includes: skippedElements must be a number");
+            }
+            double d = skipped_arg.number_val;
+            if (std::isnan(d) || (std::isfinite(d) && std::trunc(d) != d)) {
+                iterator_close_abrupt(obj);
+                js_throw_type_error("Iterator.prototype.includes: skippedElements must be an integer or Infinity");
+            }
+            if (d < 0.0) {
+                iterator_close_abrupt(obj);
+                js_throw_range_error("Iterator.prototype.includes: skippedElements must not be negative");
+            }
+            constexpr double kMaxSafeInt = 9007199254740991.0; // 2^53 - 1
+            if (std::isfinite(d) && d > kMaxSafeInt) {
+                iterator_close_abrupt(obj);
+                js_throw_range_error("Iterator.prototype.includes: skippedElements exceeds MAX_SAFE_INTEGER");
+            }
+            to_skip = d;
+        }
+
+        double skipped = 0.0;
+        IteratorRecord iterated = get_iterator_direct(obj);
+        JsValue value;
+        while (iterator_step_value(iterated, value)) {
+            if (skipped < to_skip) {
+                skipped += 1.0;
+            } else if (js_same_value_zero(search_element, value)) {
+                iterator_close_normal(iterated.iterator);
+                return JsValue::make_boolean(true);
+            }
+        }
+        return JsValue::make_boolean(false);
+    });
+
+    js_define_method(ip, "join", 1, [](Args args) {
+        JsValue obj = self();
+        require_object(obj, "Iterator.prototype.join");
+
+        JsString separator;
+        JsValue sep_arg = js_arg(args, 0);
+        if (sep_arg.is_undefined()) {
+            separator = JsString(",");
+        } else {
+            try {
+                separator = js_to_js_string(sep_arg);
+            } catch (const std::exception& ex) {
+                if (js_is_internal_unwind(ex)) throw;
+                iterator_close_abrupt(obj);
+                throw;
+            }
+        }
+
+        IteratorRecord iterated = get_iterator_direct(obj);
+        JsString result;
+        bool first = true;
+        JsValue value;
+        while (iterator_step_value(iterated, value)) {
+            if (first) {
+                first = false;
+            } else {
+                try {
+                    result = JsString::concat(result, separator);
+                } catch (const std::exception& ex) {
+                    if (js_is_internal_unwind(ex)) throw;
+                    iterator_close_abrupt(iterated.iterator);
+                    throw;
+                }
+            }
+            if (!value.is_nullish()) {
+                try {
+                    result = JsString::concat(result, js_to_js_string(value));
+                } catch (const std::exception& ex) {
+                    if (js_is_internal_unwind(ex)) throw;
+                    iterator_close_abrupt(iterated.iterator);
+                    throw;
+                }
+            }
+        }
+        return JsValue::make_string(result);
     });
 
     realm.add_global("Iterator", iterator_ctor);

@@ -771,11 +771,22 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
     for (std::size_t i = 0; i < images.size(); ++i) {
         const std::string& url_spec = style.background_layers[i].url;
         if (url_spec.empty()) continue;
-        if (starts_with_data_scheme(url_spec)) {
-            images[i] = load_data_uri(url_spec);
+        std::string raw_url;
+        const CssUrlOrigin* sheet_origin = nullptr;
+        DocumentStyles::untag_sheet_url(*doc, url_spec, raw_url, sheet_origin);
+        if (raw_url.empty()) continue;
+        if (starts_with_data_scheme(raw_url)) {
+            images[i] = load_data_uri(raw_url);
             continue;
         }
-        const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, url_spec);
+        ResourceRequestContext layer_ctx = ctx;
+        if (sheet_origin) {
+            layer_ctx.base_url = sheet_origin->base_url;
+            layer_ctx.send_referrer = true;
+            layer_ctx.referrer_url = sheet_origin->referrer_url;
+            layer_ctx.referrer_policy = sheet_origin->referrer_policy;
+        }
+        const std::string resolved = ResourceLoader::resolve_url(layer_ctx.base_url, raw_url);
         if (resolved.empty()) continue;
         bool in_cache = false;
         auto cached = doc->find_cached_image(resolved, in_cache);
@@ -784,7 +795,7 @@ std::vector<std::shared_ptr<ImageData>> load_background_image_for_element(const 
             continue;
         }
         if (!doc->allow_external_image_fetch()) continue;
-        ResourceResponse resp = ResourceLoader::load_for_page(url_spec, ctx);
+        ResourceResponse resp = ResourceLoader::load_for_page(raw_url, layer_ctx);
         std::shared_ptr<ImageData> image;
         if (resp.success && !resp.body.empty()) {
             const uint8_t* body_data = reinterpret_cast<const uint8_t*>(resp.body.data());
@@ -1424,7 +1435,37 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                     while (cur && cur.get() != box && hops < 256) {
                         if (cur->box_type == BoxType::InlineNode) {
                             if (cur->node && cur->node->is_element()) {
-                                cur->node->as_element()->union_layout_box(frag.rect);
+                                // The fragment is the inline box's *content*,
+                                // and its padding and border stand outside
+                                // it: CSSOM View §6 makes
+                                // `getBoundingClientRect` the union of border
+                                // boxes, so the edges are part of it.
+                                // `collect_items` pushes a spacer either side
+                                // holding the padding and border, but only
+                                // when the box paints a background or a
+                                // border -- otherwise it is a bare gap kept
+                                // out of the geometry. Mirror that condition
+                                // here: grow the fragment by the edges the
+                                // spacer did not already cover, on each line
+                                // the box has a fragment on, rather than
+                                // counting a painted spacer twice.
+                                const ComputedStyle& is = *cur->style;
+                                const bool spacer_painted =
+                                    (is.is_visible() && !is.background_color.is_transparent()) ||
+                                    (is.is_visible() && (is.border_width.left > 0.0f ||
+                                                         is.border_width.top > 0.0f ||
+                                                         is.border_width.right > 0.0f ||
+                                                         is.border_width.bottom > 0.0f));
+                                Rect border_rect = frag.rect;
+                                if (!spacer_painted) {
+                                    border_rect.x -= is.border_width.left + is.padding.left;
+                                    border_rect.y -= is.border_width.top + is.padding.top;
+                                    border_rect.width += is.border_width.left + is.border_width.right +
+                                                         is.padding.left + is.padding.right;
+                                    border_rect.height += is.border_width.top + is.border_width.bottom +
+                                                          is.padding.top + is.padding.bottom;
+                                }
+                                cur->node->as_element()->union_layout_box(border_rect);
                             }
                         }
                         cur = cur->parent.lock();

@@ -86,6 +86,27 @@ inline void css_consume_escape(std::string_view text, std::size_t& i, std::strin
     }
 }
 
+inline bool css_is_ident_char(char c) {
+    const auto u = static_cast<unsigned char>(c);
+    return std::isalnum(u) || c == '-' || c == '_' || u >= 0x80;
+}
+
+// The property name of a custom property, `--x` (CSS Variables 1 §2).
+inline bool css_is_custom_name(std::string_view name) {
+    return name.size() >= 2 && name[0] == '-' && name[1] == '-';
+}
+
+// The first colon of a declaration that the backslash does not escape (CSS
+// Syntax 3 §4.3.8): in `color\: red` the colon is part of the name, so there is
+// no colon and no declaration. npos when there is none.
+inline std::size_t css_find_colon(std::string_view text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\') { ++i; continue; }
+        if (text[i] == ':') return i;
+    }
+    return std::string_view::npos;
+}
+
 // `text` with every escape outside a quoted string decoded (§4.3.8): the
 // identifier half of a declaration list, where an escaped property name and an
 // escaped bare value mean the name and value they spell. A string keeps its
@@ -99,7 +120,25 @@ inline std::string css_decode_escapes(std::string_view text) {
     while (i < text.size()) {
         const char c = text[i];
         if (c == '\\') {
+            // A backslash before a newline, or at the very end, is not an escape
+            // (CSS Syntax 3 §4.3.7). It stays as written, and the value or name
+            // it ends is then invalid.
+            if (i + 1 >= text.size() || text[i + 1] == '\n' || text[i + 1] == '\r' || text[i + 1] == '\f') {
+                out += c;
+                ++i;
+                continue;
+            }
+            const std::size_t start = i;
+            const std::size_t before = out.size();
             css_consume_escape(text, i, out);
+            // An escape that spells a digit at the start of a token stays as
+            // written: `\31 px` is the identifier `1px`, not a length, and
+            // `\31 23` is not the number 123 (Phase 957).
+            if (out.size() == before + 1 && out[before] >= '0' && out[before] <= '9' &&
+                (before == 0 || !css_is_ident_char(out[before - 1]))) {
+                out.resize(before);
+                out.append(text.substr(start, i - start));
+            }
             continue;
         }
         if (c == '"' || c == '\'') {

@@ -59,12 +59,11 @@ At length: `docs/rules/notice.md`.
 At length, with the landing session's whole procedure:
 `docs/rules/working-together.md`.
 
-**While a watch is on, one session merges and nobody else does.** That
-session, the *landing session*, takes every pull request that is finished,
-without being asked, tests those that are waiting together with `main` in
-one CI run (a *lot*), and merges each as it is: `main` only ever gets a tree
-that a whole run passed on. With no watch on, a finished agent merges its
-own.
+**Only a landing session merges, watch or no watch.** In its watch it takes
+every pull request that is finished, without being asked, tries each in the
+browser, tests those that lose nothing together with `main` in one CI run (a
+*lot*), and merges each as it is: `main` only ever gets a tree that a whole
+run passed on. With no watch on, a finished one waits for the next.
 
 1. **Take a name.** One made-up word, yours for as long as your chat lasts.
    Not a model's name: two agents can be the same model. See that it is free
@@ -92,7 +91,10 @@ own.
    suite written into `tests/test_suite.cpp` fails "Documentation shape".
    The suites that are in that file stay there, and an assertion more for
    one of them is still written there.
-3. **When your pull request is finished, ask whether a watch is on.**
+3. **When your pull request is finished, a watch lands it: nobody merges
+   their own since 10 December 2026.** GitHub refuses `gh pr merge` once
+   the rule on `main` asks for the status `Lands through a watch`, which
+   only a watch gets for a head (`tools/ci/gate.py`).
    Finished is: the checks of "What "done" means" pass, `WIP:` is off the
    title, the pull request is no draft any more (`gh pr ready N`), and CI is
    green on the head commit (wait for it with `gh pr checks N`, once a
@@ -114,13 +116,14 @@ own.
        what that says and push. **When the line says the conflict is in
        documents only**: merge `main`, resolve it as the line says, and push
        the merge **without** `[skip ci]`;
-     - no watch is on any more: go on as in the next point;
+     - no watch is on any more: as in the next point;
      - nothing yet: run it again. After an hour of that, end the turn and
        tell the person that #N is finished and with the landing session.
-   - **`ready: gh pr merge N --merge`** No watch is on. Merge it yourself.
-   - **`not ready`**, because `main` has moved: merge `main`, push, and wait
-     for CI, twice at the most. The third time leave #N as it is, finished
-     and green, end the turn and tell the person: the next watch takes it.
+   - **`do not merge: no watch is on …`** #N waits as it is for the next
+     watch: push nothing more to it, do not merge `main` into it, end the
+     turn and tell the person. From 8 to 9 December five pull requests
+     their agents merged with no watch on lost cases `main` had right;
+     only a watch tries one in the browser.
    - **`not ready`, because GitHub will not merge it** ("it reports
      BLOCKED"): a rule on `main` lets GitHub merge a head commit only when
      `Build & unit tests` and `Documentation shape` have passed on it. A
@@ -135,9 +138,8 @@ own.
 4. **The landing session lands it.** For you that means:
    - **a pull request's own run is the short one, watch or no watch**: the
      seven jobs of the plain build. **Jobs "skipped" on your pull request
-     are that, and nothing to mend.** Every job of CI runs before the merge:
-     on the lot while a watch is on, and with no watch because `merge N`
-     starts them on your head and says "not ready" until they have passed.
+     are that, and nothing to mend.** Every job of CI runs before the merge,
+     on the lot.
      You still run the checks of "What "done" means" here before the last
      push: a pull request that fails a job in the lot takes the others in it
      back a run;
@@ -318,9 +320,11 @@ the same time will both have changed them. So:
 
 1. Add a block of your own: a section, a group of tests. Do not re-wrap or
    reorder what is there.
-2. **Before a merge of your own, merge `main` into your branch.** Resolve,
-   run the checks again, push, and let CI pass on that commit. A merge that
-   compiles is not yet a merge that is right: your suite says.
+2. **When yours went back for a conflict, merge `main` into your branch.**
+   Resolve, run the checks again, push, and let CI pass on that commit. A
+   merge that compiles is not yet a merge that is right: your suite says.
+   A finished one is left as it is: a `main` that has moved is the landing
+   session's.
    (`make metrics`, below, when your pull request moved a score or a corpus;
    never for the suite count.)
 3. **Add no line to the list "Resolved findings" at the end of `AUDIT.md`.**
@@ -468,15 +472,11 @@ At length: `docs/rules/done.md`.
   `python3 tools/tasks.py --done` lists the finished ones. `merge N` refuses
   a pull request whose `Task:` line names a row and which changes neither
   AGENTS.md nor a file of `docs/tasks/`.
-- **Then `python3 tools/ci/check_pr.py merge N` says who merges** ("Working
-  together", point 3): the landing session while a watch is on, you when
-  none is. When it is you: with a merge commit (`gh pr merge N --merge`),
-  right after it has said "ready", **and the merge comes last**: minutes
-  after it GitHub is out of reach until the person presses Continue. When
-  `main` has moved, ask `merge N` before you merge `main` again: it says
-  when no new run is needed. When it has said "not ready" twice because
-  `main` had moved, leave the pull request finished and green for the next
-  watch.
+- **Then `python3 tools/ci/check_pr.py merge N` says whether a watch takes
+  it** ("Working together", point 3). You merge nothing: a landing session
+  does, in its watch. When it says "do not merge", the pull request is
+  finished: push nothing more to it and do not merge `main` into it,
+  however far `main` has moved.
 
 ## What has gone wrong, and what to do about it
 
@@ -487,7 +487,7 @@ nothing there):
 ```bash
 python3 tools/ci/check_pr.py            # what each open pull request claims, and how old its last commit is
 python3 tools/ci/check_pr.py claim N    # right after opening #N
-python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
+python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take it?
 ```
 
 **Claims** (what happened: `docs/rules/gone-wrong-claims.md`)
@@ -514,12 +514,10 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
 **`main`** (`docs/rules/gone-wrong-main.md`)
 
 - **Two pull requests that are each green can break `main` together**, which
-  is what the run on the lot is for. With no watch on: merge `main` *last*,
-  build and run the checks on that tree, push, let CI pass on that commit,
-  and merge at once.
-- **`gh pr merge` is never run before `check_pr.py merge N` has said
-  "ready"**, and a pull request whose last commit carries `[skip ci]` has
-  not been tested by anything.
+  is what the run on the lot is for.
+- **`gh pr merge` is a landing session's, and never yours** (since 10
+  December 2026), and a pull request whose last commit carries `[skip ci]`
+  has not been tested by anything.
 - **`main` in your clone is where the clone was made**: `git fetch origin`
   moves `origin/main` and not `main`. Compare with `origin/main`, and merge
   that.
@@ -561,12 +559,11 @@ python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
   `python3 tools/ci/check_pr.py` ends with a line that begins `!!` when a
   job of `main`'s newest run has failed, and "Working together", point 6,
   says what to do then.
-- **The merge is the last thing an agent does with GitHub.** Minutes after
-  `gh pr merge`, or after its pull request is closed, the platform cuts the
-  branch off, in the middle of the turn. Everything that needs GitHub comes
-  before it. After it comes the reply: what is merged, that the run on
-  `main` has not been seen, and that the next task begins when the person
-  presses Continue.
+- **When your pull request has landed or is closed, the platform cuts the
+  branch off**, minutes later, in the middle of the turn. Everything that
+  needs GitHub comes before `landed N` says so. After it comes the reply:
+  what has landed, and that the next task begins when the person presses
+  Continue.
 - **A branch whose pull request is merged or closed stays cut off until the
   person presses Continue**: when the person writes to such a branch, that
   is the first thing to tell them. A note on a merged pull request is read
@@ -713,7 +710,7 @@ was when the last watch ended.
 | **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
 | | | | |
-| **An elliptical `border-radius` is dropped, and a rule loses the declaration** ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
+| ~~**An elliptical `border-radius` is dropped, and a rule loses the declaration**~~ **Done in Phase 996** ([phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [finding](docs/findings/996-two-radii-on-every-corner.md)) ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
 | | | | |
 | **An unclosed `calc(` is dropped here, and both references keep it** ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
 | | | | |
@@ -727,7 +724,7 @@ was when the last watch ended.
 | | | | |
 | **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
-| **The computed value of a `-webkit-` property of its own is not mapped** ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
+| ~~**The computed value of a `-webkit-` property of its own is not mapped**~~ **Done in Phase 989** ([phase](docs/phases/989-computed-legacy-webkit.md), [finding](docs/findings/989-legacy-webkit-computed-values.md)) ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
 | | | | |
 | **A transition, animation or transform value is stored where both references refuse it** ([task](docs/tasks/962-a-transition-animation-or-transform-value-is-stored.md)) | | | |
 | | | | |
@@ -823,11 +820,11 @@ was when the last watch ended.
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
 | | | | |
-| **An async or generator function redeclared in a sloppy block is refused** ([task](docs/tasks/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md)) | | | |
-| | | | |
 | **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
+| | | | |
+| **An `arguments` object's `length` follows a place written past its end** ([task](docs/tasks/1015-an-arguments-length-is-raised-by-a-place.md)) | | | |
 | | | | |
 | **`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist** ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
 | | | | |
@@ -847,9 +844,9 @@ was when the last watch ended.
 | | | | |
 | **HTTPS certificate test coverage remains partial.** ([task](docs/tasks/https-certificate-test-coverage-remains-partial.md)) | | | |
 | | | | |
-| **WebSocket binary frames, `permessage-deflate`, typed event delivery, and HTTP CONNECT tunneling for `wss://` are done.** ([task](docs/tasks/websocket-binary-frames-permessage-deflate-typed-event.md)) | | | |
+| ~~**WebSocket binary frames, `permessage-deflate`, typed event delivery, and HTTP CONNECT tunneling for `wss://` are done.**~~ **Done in Phase 997** ([phase](docs/phases/997-a-worker-realm-exposes-the-event-family.md), [finding](docs/findings/997-the-worker-realm-had-no-event-family.md)) ([task](docs/tasks/websocket-binary-frames-permessage-deflate-typed-event.md)) | | | |
 | | | | |
-| **What is left of `DataView` and `%TypedArray%.prototype` after Phases 126, 157 and 177.** ([task](docs/tasks/what-is-left-of-dataview-and-typedarray-prototype-after.md)) | | | |
+| ~~**What is left of `DataView` and `%TypedArray%.prototype` after Phases 126, 157 and 177.**~~ **Done in Phase 981** ([phase](docs/phases/981-typed-array-exotics-dataview-and-uint8array.md), [finding](docs/findings/981-typed-array-exotic-slots-dataview-and-uint8array.md)) ([task](docs/tasks/what-is-left-of-dataview-and-typedarray-prototype-after.md)) | | | |
 | | | | |
 | **A built-in constructor refuses a call since Phase 396** ([task](docs/tasks/a-built-in-constructor-refuses-a-call-since-phase-396.md)) | | | |
 | | | | |
@@ -859,13 +856,9 @@ was when the last watch ended.
 | | | | |
 | **A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats** ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
 | | | | |
-| **Three of a function's scope: the inner of two block functions of one name does not reach the function, a block function named `arguments` does not replace the object, and a default parameter's closure does not see what the body assigns** ([task](docs/tasks/972-three-of-a-functions-scope.md)) | | | |
-| | | | |
 | **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
 | | | | |
 | **An inline element that is a flex item has no rectangle: `getBoundingClientRect` is empty, `offsetWidth` is 0 and the computed `display` is `inline`, for a `span` or an `a` in a flex container** ([task](docs/tasks/980-an-inline-element-that-is-a-flex-item-has-no-rectangle.md)) | | | |
-| | | | |
-| **A 2D context has no `canvas`: `ctx.canvas` is `undefined`, so `ctx.canvas.width`, `ctx.canvas.toDataURL()` and `drawImage(other.canvas, 0, 0)` throw** ([task](docs/tasks/980-a-2d-context-has-no-canvas.md)) | | | |
 | | | | |
 | **Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel** ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
 | | | | |
@@ -877,9 +870,15 @@ was when the last watch ended.
 | | | | |
 | **A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does** ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
 | | | | |
-| **`mask-repeat` is not known: its computed value is `undefined`, and the style keeps whatever is written** ([task](docs/tasks/999-mask-repeat-is-not-known.md)) | | | |
+| **A `mask` shorthand does not set its longhands** ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
 | | | | |
-| **Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven** ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
+| **The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `TextMetrics`, `BroadcastChannel` and `SharedWorker` are not defined** ([task](docs/tasks/1009-the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
+| | | | |
+| **Since Phase 991 the rectangle of an inline box that has padding and is broken over two lines begins left of its line: `getBoundingClientRect()` of a `span` with `padding: 3px` around a box, a `<br>` and a box is 3 further left and 6 wider than in the browser** ([task](docs/tasks/1009-a-padded-inline-box-broken-over-two-lines.md)) | | | |
+| | | | |
+| **Since Phase 993 a declaration with a backslash before a line break, or at its end, shows as it was written in the computed value: `animation-name: n\⏎one` computes to that text where the browser computes `none`; and a custom property's `!im\70 ortant` is written back with the escape** ([task](docs/tasks/1023-a-backslash-before-a-line-break-shows-in-the-computed-value.md)) | | | |
+| | | | |
+| **A mapped `arguments` object is an array to `JSON.stringify`, and `Array.prototype.slice.call(arguments)` and `f.apply(null, arguments)` read the values the call was entered with: `(function (a) { a = 9; return [].slice.call(arguments); })(1)` gives `[1]` where the browser gives `[9]`** ([task](docs/tasks/1023-a-mapped-arguments-object-is-an-array-to-json-stringify.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
@@ -954,6 +953,4 @@ was when the last watch ended.
 | **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
-| | | | |
-| **The page's own referrer policy is read since Phase 896, and since Phase 919 its subresources and navigations work a `Referer` out from it — the `referrerpolicy` attribute, the `noreferrer` keyword, `document.referrer` and per-hop navigation `Referer` included.** ([task](docs/tasks/878-the-page-s-referrer-policy-is-not-read.md)) | | | |
 | | | | |

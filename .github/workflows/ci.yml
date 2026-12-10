@@ -432,6 +432,7 @@ jobs:
           python3 tools/tasks.py --self-test
           python3 tools/watch/carry_rows.py --self-test
           python3 tools/watch/rule.py --self-test
+          python3 tools/ci/gate.py --self-test
           python3 tools/ci/run_stretches.py --self-test
           python3 tools/ci/run_report.py --self-test
           for f in tools/watch/*.sh; do bash -n "$f" || exit 1; done

@@ -1,0 +1,96 @@
+# Phase 1010: `var()` is answered as its value
+
+`getComputedStyle` answered the text a page wrote for a `var()`: `margin-top: var(--x)`
+read back `var(--x)`, and `margin-top: var(--nope, 3px)` read back the whole fallback
+expression. CSS Variables 1 §3 says a `var()` is replaced during value computation, so
+a computed value never contains one. Phase 806's computed-style differential measured
+eleven of these answers (`docs/tasks/806-var-is-answered-as-its-text.md`).
+
+## Origin
+
+The substitution itself is old. `StyleResolver::resolve_var_functions` was written in
+Phase 11 (`131fe94b`) for the layout engine, which reads custom properties and
+substitutes them, so a box is drawn with the value a `var()` names.
+
+The read path that `getComputedStyle` answers from never called it. The first
+`getComputedStyle` that answered from the declarations is `980da4af` (13 November
+2026), and its `computed_longhand` and `resolved` returned the declared text as
+written. `git log -S` finds no `var()` substitution in `src/js/DomStyleBindings.cpp`
+at that commit, and at `1ebde4d` the only substitution in that file is the one this
+phase adds. The origin of the defect is therefore `980da4af`; Phase 806 is where it
+was measured.
+
+## What changed
+
+All of it is in `src/js/DomStyleBindings.cpp`, on the read path:
+
+- **`substitute_var_functions`** replaces every `var()` in a declared value with the
+  computed value of the custom property it names, computed on the element that
+  declared the value, and with its fallback when that property is not set. A fallback
+  may itself hold a `var()` and may hold commas. A reference that is not set and has
+  no fallback makes the value invalid at computed-value time.
+- **`custom_property_is_set`** distinguishes a custom property that is set to the empty
+  value from one that is not set. An empty custom property is set, so its fallback is
+  not used.
+- **`computed_longhand`** calls the substitution where the cascade has chosen the
+  declaring element. A substituted value is checked by the grammar a script's write is
+  checked by (`normalize_value`): `margin-top: var(--nope, 1px 2px)` is not a margin,
+  and it takes the initial value. An invalid value takes the parent's computed value
+  for an inherited property and the initial value for any other.
+- **`substituted_declared_text`** does the same for the two walks that read raw
+  declarations rather than the computed path, `font_size_px` and `font_weight_of`.
+  Their empty answer is the parent's, so an invalid `var()` inherits there too.
+
+Custom properties are read as before: `getPropertyValue('--x')` answers the text, with a
+`var()` inside it substituted.
+
+## The measurement
+
+`make diff-computed`, the 200-case corpus (`tests/computed/ledger.txt`):
+
+```
+before   200 cases, 2646 graded answers, 36 excluded, 13 disagreements
+after    200 cases, 2646 graded answers, 36 excluded, 2 disagreements
+```
+
+The 11 that go are the `margin-top` `var()` answers of Phase 806: `case-0019`,
+`case-0021`, `case-0076`, `case-0091`, `case-0115`, `case-0124`, `case-0127`,
+`case-0151`, `case-0158`, `case-0165` and `case-0168`. The ledger was rewritten by
+`make diff-computed-write`; the diff only deletes lines, and the header count moved from
+13 to 2. The two that stay, `case-0046` and `case-0133`, are `transition: all 0.5s
+ease-in`, which is row 962 (PR #1003) and is not this phase's.
+
+The other differentials were run and are exact against their ledgers: `diff-declarations`
+(7), `diff-style-api` (7), `diff-rules` (0) and `diff-values` (200, the unclosed `calc(`
+row, not touched here).
+
+Beyond the corpus, a probe ran twelve shapes on Chromium 158, jsdom 31 and the engine,
+and all three agree on every one of them: a nested reference, a fallback that is a
+`var()`, a fallback with a comma, an inherited custom property, an unset reference with
+no fallback, a colour from a custom property, an inherited colour from a `var()`, an
+unset colour that inherits, an empty custom property, a `var()` in a shorthand's
+longhand, a `var()` in `width`, and a `calc()` in a custom property. A second probe
+checked `font-size`, `font-weight` and `font-family` through a `var()`, and
+`background-color` and `margin-top` with a two-value fallback; all agree. A third probe
+read seventeen properties through a `var()`. Fifteen agree on all three; the other two
+are recorded below, not fixed here.
+
+## What it does not do
+
+- **A `var()` in a shorthand is read back whole.** `border-radius: var(--v)` with
+  `--v: 5px` reads `5px` from `border-radius` on all three, but `border-top-left-radius`
+  reads empty here, where both references read `5px`. The shorthand is kept whole with
+  its `var()` and not decomposed into its longhands after substitution. This is row
+  806's open item and it is not closed by this phase.
+- **`transform`** reads `scale(2)` for `transform: scale(2)`, whether written directly or
+  through a `var()`. Chromium 158 reads `matrix(2, 0, 0, 2, 0, 0)` and jsdom 31 reads
+  `scale(2)`. The two references disagree, so the lane grades it as no expectation and
+  it is not a row of this phase.
+- The custom-property read of an empty value differs in jsdom 31 by a space (`[ ]`, where
+  the engine and Chromium read `[]`). That is jsdom's, and the suite does not pin it.
+
+## Where it runs
+
+`make diff-computed`, `make diff-declarations`, `make diff-style-api`, `make diff-rules`,
+`make diff-values`, `make test` (the suite `tests/suites/1010-var-is-answered-as-substituted.cpp`,
+which pins every answer above).

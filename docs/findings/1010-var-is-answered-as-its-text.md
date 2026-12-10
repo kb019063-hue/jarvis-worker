@@ -1,0 +1,44 @@
+# Finding 1010 — `var()` is answered as its text
+
+Status: **closed for the computed longhands**. Phase 1010
+(`docs/phases/1010-var-is-answered-as-substituted.md`) closed the eleven answers of cause 6
+of Phase 806's differential. Row 806 stays open for the shorthand case below.
+
+## What it was
+
+`getComputedStyle` returned the declared text of a longhand. `margin-top: var(--x)`
+with `--x: 7px` read `var(--x)`, and `margin-top: var(--nope, 3px)` read the whole
+fallback expression, where Chromium 158 and jsdom 31 read `7px` and `3px`. A `var()`
+never survives into a computed value (CSS Variables 1 §3).
+
+Phase 806 measured eleven of these answers. The same read path also gave the wrong font
+size and font weight through a `var()`, and gave an inherited property its initial value
+where the references give the parent's.
+
+## The origin
+
+`getComputedStyle` first answered from the declarations in `980da4af` (13 November 2026),
+and the read path it wrote had no `var()` substitution. The substitution is in the
+layout engine from Phase 11 (`131fe94b`, `StyleResolver::resolve_var_functions`), so the
+layout was right and the read-back was not. `git log -S` on `src/js/DomStyleBindings.cpp`
+finds no substitution there before this phase.
+
+## The number
+
+```
+before   200 cases, 2646 graded answers, 36 excluded, 13 disagreements
+after    200 cases, 2646 graded answers, 36 excluded, 2 disagreements
+```
+
+The 11 are the `margin-top` answers `case-0019`, `case-0021`, `case-0076`, `case-0091`,
+`case-0115`, `case-0124`, `case-0127`, `case-0151`, `case-0158`, `case-0165` and
+`case-0168`. The two that stay are `transition` answers of row 962, not of this finding.
+
+## What it leaves
+
+- A `var()` inside a **shorthand** is kept whole, and its longhands are not read after
+  substitution: `border-top-left-radius` reads empty where both references read `5px`
+  for `border-radius: var(--v)`. This is the open part of row 806.
+- The computed `transform` of `transform: scale(2)` is written as declared by the engine
+  and by jsdom, and as a matrix by Chromium. The references disagree, so this is not a
+  disagreement the lanes grade, and it is not closed here.

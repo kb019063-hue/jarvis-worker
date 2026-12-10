@@ -5942,13 +5942,18 @@ double root_font_size(Realm& realm, const Element& element) {
 // The font size of an element, in px. The declared sizes from the element up
 // to the first that does not depend on its parent, and then back down: a
 // loop, because the chain is as long as the tree is deep.
+bool substitute_var_functions(Realm& realm, const Element& element, const Block& block,
+                              const std::string& value, int depth, std::string& out);
+std::string substituted_declared_text(Realm& realm, const Element& at, const Block& source, const std::string& text);
+
 double font_size_px(Realm& realm, const Element& element, const Block* own = nullptr) {
     // A pseudo-element that inherits from nothing: its own declaration, if it
     // has one, against the initial 16px. No parent, no chain.
     if (own && own->orphan) {
         double own_size = 16;
         const Entry* declared = own->find("font-size");
-        const std::string text = declared ? ascii_lower(declared->value) : std::string();
+        const std::string text = declared ? ascii_lower(substituted_declared_text(realm, element, *own, declared->value))
+                                          : std::string();
         if (absolute_font_size(text, own_size)) return own_size;
         const bool in_rem = text.size() > 3 && text.compare(text.size() - 3, 3, "rem") == 0;
         return relative_font_size(text, 16, in_rem ? root_font_size(realm, element) : 16);
@@ -6010,7 +6015,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             }
             lower = std::string();
         } else {
-            lower = entry ? ascii_lower(entry->value) : std::string();
+            lower = entry ? ascii_lower(substituted_declared_text(realm, at, source, entry->value)) : std::string();
         }
         if (absolute_font_size(lower, size)) return true;
         chain.push_back(lower);
@@ -6043,7 +6048,8 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     if (own && own->orphan) {
         // No parent to step from: `bolder` and `lighter` step from 400.
         const Entry* declared = own->find("font-weight");
-        const std::string text = declared ? ascii_lower(declared->value) : std::string();
+        const std::string text = declared ? ascii_lower(substituted_declared_text(realm, element, *own, declared->value))
+                                          : std::string();
         if (text == "normal" || text == "initial") return 400;
         if (text == "bold") return 700;
         if (is_plain_number(text)) return std::strtod(text.c_str(), nullptr);
@@ -6058,7 +6064,8 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
     // true when the walk ends there.
     const auto step = [&](const Block& source, const Element& at) -> bool {
         const Entry* entry = source.find("font-weight");
-        std::string lower = entry ? ascii_lower(entry->value) : std::string();
+        std::string lower = entry ? ascii_lower(substituted_declared_text(realm, at, source, entry->value))
+                                  : std::string();
         // An `all` written after a `font-weight` wins over it, and `revert`
         // asks the user-agent sheet -- where an `h1` is 700 -- rather than
         // stepping to the parent (finding 893: this path had no `all` in it
@@ -6494,6 +6501,110 @@ std::string absolute_url_tokens(Realm& realm, const Element& subject, const std:
         i = j + 1;
     }
     return out;
+}
+
+// The declared text `text` of a block, with its var() replaced where it was
+// declared. Empty when a var() is invalid: the walks that read raw declarations
+// (font-size, font-weight) take an empty text as the parent's value, which is
+// what an inherited property with an invalid value takes.
+std::string substituted_declared_text(Realm& realm, const Element& at, const Block& source, const std::string& text) {
+    if (ascii_lower(text).find("var(") == std::string::npos) return text;
+    std::string out;
+    if (!substitute_var_functions(realm, at, source, text, 0, out)) return std::string();
+    return trim(out).empty() ? std::string() : out;
+}
+
+// Whether a custom property is set on `element`, or inherited from an
+// ancestor: a declaration of the name that applies, even an empty one. An
+// empty custom property is set, so its fallback is not used.
+bool custom_property_is_set(Realm& realm, const Element& element, const Block& block, const std::string& name) {
+    if (block.find(name)) return true;
+    const Node* top = tree_root_of(element);
+    std::shared_ptr<Node> next;
+    std::shared_ptr<Node> keep;
+    for (const Element* at = parent_element_of(element, next); at; at = parent_element_of(*at, next)) {
+        keep = next;
+        Block above;
+        compute_block(realm, *at, above, top);
+        if (above.find(name)) return true;
+    }
+    return false;
+}
+
+// CSS Variables 1 §3: a `var()` is replaced during value computation, by the
+// custom property it names, computed on the element that declared the value,
+// or by its fallback when that property is not set. `out` is the text with
+// every `var()` replaced. False when a reference is not set and has no
+// fallback, which makes the value invalid at computed-value time.
+bool substitute_var_functions(Realm& realm, const Element& element, const Block& block,
+                              const std::string& value, int depth, std::string& out) {
+    if (depth > 12) return false;
+    const std::string lower = ascii_lower(value);
+    auto is_ident = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+    };
+    out.clear();
+    std::size_t pos = 0;
+    while (true) {
+        std::size_t at = lower.find("var(", pos);
+        while (at != std::string::npos && at > 0 && is_ident(lower[at - 1])) at = lower.find("var(", at + 1);
+        if (at == std::string::npos) {
+            out.append(value, pos, std::string::npos);
+            return true;
+        }
+        out.append(value, pos, at - pos);
+        // The parenthesis that closes this var(, past any nested one.
+        const std::size_t open = at + 3;
+        std::size_t close = std::string::npos;
+        int nest = 0;
+        for (std::size_t i = open; i < value.size(); ++i) {
+            if (value[i] == '(') {
+                ++nest;
+            } else if (value[i] == ')' && --nest == 0) {
+                close = i;
+                break;
+            }
+        }
+        if (close == std::string::npos) {
+            // Never closed: the text stays as it was written.
+            out.append(value, at, std::string::npos);
+            return true;
+        }
+        // The name ends at the first comma outside parentheses; the rest is
+        // the fallback, which may itself hold commas.
+        std::size_t comma = std::string::npos;
+        nest = 0;
+        for (std::size_t i = open + 1; i < close; ++i) {
+            if (value[i] == '(') {
+                ++nest;
+            } else if (value[i] == ')') {
+                --nest;
+            } else if (value[i] == ',' && nest == 0) {
+                comma = i;
+                break;
+            }
+        }
+        const std::string name = trim(value.substr(open + 1, (comma == std::string::npos ? close : comma) - open - 1));
+        // A custom property is set when its computed value is not empty; a
+        // name that is not a custom property is never set.
+        const std::string text = name.rfind("--", 0) == 0
+                                     ? computed_value(realm, element, block, name, depth + 1)
+                                     : std::string();
+        const bool is_set = !text.empty() || (name.rfind("--", 0) == 0 &&
+                                              custom_property_is_set(realm, element, block, name));
+        std::string replaced;
+        if (is_set) {
+            if (!substitute_var_functions(realm, element, block, text, depth + 1, replaced)) return false;
+        } else if (comma != std::string::npos) {
+            if (!substitute_var_functions(realm, element, block,
+                                          trim(value.substr(comma + 1, close - comma - 1)), depth + 1, replaced))
+                return false;
+        } else {
+            return false;
+        }
+        out += replaced;
+        pos = close + 1;
+    }
 }
 
 // `value` is what the cascade (or inheritance, or the table of initial
@@ -6999,6 +7110,38 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         if (value.empty()) return value;
         from = &element;
         from_block = &block;
+    }
+    // A var() is replaced where the value was declared, by the custom property
+    // it names there. A reference to a property that is not set, with no
+    // fallback, makes the value invalid at computed-value time, and the
+    // property takes its initial value.
+    if (ascii_lower(value).find("var(") != std::string::npos) {
+        std::string substituted;
+        const bool valid = substitute_var_functions(realm, *from, *from_block, value, depth + 1, substituted);
+        // The substituted text is a value of the property like any other, so
+        // it is checked by the grammar a script's write is checked by (a margin
+        // takes one length, not two). An empty value is no value for a property
+        // other than a custom one.
+        std::string checked;
+        if (valid && is_custom_property(name)) {
+            value = substituted;
+        } else if (valid && !trim(substituted).empty() && normalize_value(name, substituted, checked, true)) {
+            value = checked;
+        } else {
+            // Invalid at computed-value time: an inherited property takes the
+            // parent's computed value, any other its initial value.
+            if (inherited) {
+                std::shared_ptr<Node> parent_keep;
+                if (const Element* parent = parent_element_of(element, parent_keep)) {
+                    Block parent_block;
+                    compute_block(realm, *parent, parent_block, tree_root_of(element));
+                    return computed_longhand(realm, *parent, parent_block, name, depth + 1);
+                }
+            }
+            value = initial_value(name);
+            from = &element;
+            from_block = &block;
+        }
     }
     // Inherited currentcolor remains the keyword, not the parent's resolved
     // color; it resolves against the subject's color when read back.

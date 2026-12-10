@@ -1,0 +1,61 @@
+// Phase 1010, finding 1010: `var()` is replaced during value computation, so
+// `getComputedStyle` answers the value the custom property names, never the text
+// that was written (CSS Variables 1 §3). Measured on Chromium 158 and jsdom 31,
+// which agree on every answer here: a nested reference, a fallback that is
+// itself a `var()`, an inherited custom property, a reference that is not set
+// with no fallback (the property takes its initial value, or the parent's for
+// an inherited one), and an empty custom property, which is set and so does
+// not use its fallback. A substituted value is checked by the grammar a write is
+// checked by: a fallback of two lengths is not a margin, and it is the initial
+// value.
+TEST(var_is_answered_as_substituted) {
+    using namespace litebird;
+    TestPage page(TestPage::WithUrl{});
+    JsInterpreter& js = page.js;
+    js.load_page("<!doctype html><body>"
+                 "<div id=nested style='--a: 7px; --b: var(--a); margin-top: var(--b)'></div>"
+                 "<div id=fallback style='--x: 7px; margin-top: var(--nope, var(--x))'></div>"
+                 "<div id=comma style='margin-top: var(--nope, 4px)'></div>"
+                 "<div id=parent style='--x: 5px'><div id=inherited style='margin-top: var(--x)'></div></div>"
+                 "<div id=unset style='margin-top: var(--nope)'></div>"
+                 "<div id=colour style='--c: red; color: var(--c)'></div>"
+                 "<div id=parentcolour style='--c: red; color: var(--c)'><span id=coloured>x</span></div>"
+                 "<div id=green style='color: green'><span id=uncoloured style='color: var(--nope)'>x</span></div>"
+                 "<div id=empty style='--e: ; margin-top: var(--e, 6px)'></div>"
+                 "<div id=shorthand style='--m: 2px; margin: var(--m)'></div>"
+                 "<div id=width style='--w: 50px; width: var(--w)'></div>"
+                 "<div id=calc style='--w: calc(2px + 3px); margin-top: var(--w)'></div>"
+                 "<div id=list style='margin-top: var(--nope, 1px 2px)'></div>"
+                 "<div id=family style='font-family: var(--nope, Arial, serif)'></div>"
+                 "<div id=size style='--s: 12px; font-size: var(--s)'></div>"
+                 "<div id=weight style='--w: 700; font-weight: var(--w)'></div>"
+                 "</body>");
+    js.notify_document_loaded();
+    js.eval(R"JS(
+        var failures = [];
+        function ok(label, got, want) {
+            if (String(got) !== String(want)) failures.push(label + ': ' + got + ' != ' + want);
+        }
+        function at(id, prop) {
+            return getComputedStyle(document.getElementById(id)).getPropertyValue(prop);
+        }
+
+        ok('nested reference', at('nested', 'margin-top'), '7px');
+        ok('fallback that is a var()', at('fallback', 'margin-top'), '7px');
+        ok('fallback with a value', at('comma', 'margin-top'), '4px');
+        ok('inherited custom property', at('inherited', 'margin-top'), '5px');
+        ok('unset, no fallback: initial', at('unset', 'margin-top'), '0px');
+        ok('colour from a custom property', at('colour', 'color'), 'rgb(255, 0, 0)');
+        ok('colour inherited from a var()', at('coloured', 'color'), 'rgb(255, 0, 0)');
+        ok('unset colour inherits the parent', at('uncoloured', 'color'), 'rgb(0, 128, 0)');
+        ok('empty custom property is set', at('empty', 'margin-top'), '0px');
+        ok('a var() in a shorthand', at('shorthand', 'margin-top'), '2px');
+        ok('a var() in width', at('width', 'width'), '50px');
+        ok('calc in a custom property', at('calc', 'margin-top'), '5px');
+        ok('a fallback that is two values is not a margin', at('list', 'margin-top'), '0px');
+        ok('a fallback with a comma', at('family', 'font-family'), 'Arial, serif');
+        ok('font-size from a var()', at('size', 'font-size'), '12px');
+        ok('font-weight from a var()', at('weight', 'font-weight'), '700');
+    )JS");
+    assert(js.eval("failures.join('; ')").to_string().empty());
+}

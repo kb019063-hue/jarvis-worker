@@ -12,11 +12,18 @@ computed value ever contains one. This engine's `getComputedStyle` answers `var(
 for `var(--nope, 3px)` (both read `3px`), and `var(--x)` for a custom property holding a `calc()`
 (both read `21px` at a 10px font). Eleven answers of Phase 806's differential.
 
-**Still open:** Substitution itself, and the questions it drags in: a value that resolves through two
-custom properties, a custom property that is inherited, a `var()` whose fallback contains a comma,
-and a `var()` in a shorthand (where substitution happens before the shorthand is decomposed). The
-differential asks the first two only by accident — its `--x` is declared on the same element — so
-this row's first measurement should be a probe of the rest.
+**Done in Phase 1010** ([phase](docs/phases/1010-var-is-answered-as-substituted.md),
+[finding](docs/findings/1010-var-is-answered-as-its-text.md)): the `var()` is substituted on the read
+path. The eleven answers of this differential are gone (`diff-computed` 13 to 2, the two left being
+row 962's `transition`). A value through two custom properties, an inherited custom property, a
+fallback with a comma or a `var()`, an empty custom property, `font-size` and `font-weight` through a
+`var()`, and a fallback that is not a value of its property are measured on all three and agree.
+
+**Still open:** a `var()` in a shorthand. `border-radius: var(--v)` with `--v: 5px` reads `5px` from
+`border-radius`, but `border-top-left-radius` reads empty here where both references read `5px`: the
+shorthand is kept whole with its `var()` and its longhands are not read after substitution. Also open,
+and not this row's to grade: the computed `transform` of `transform: scale(2)`, where Chromium 158
+reads a matrix and jsdom 31 reads `scale(2)`, so the references disagree and no expectation exists.
 
 ## Files
 

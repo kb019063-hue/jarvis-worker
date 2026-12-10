@@ -1217,8 +1217,15 @@ bool LayoutBox::establishes_ifc() const {
     bool has_inline_content = false;
     for (const auto& child : children) {
         // Out-of-flow children do not take part in inline flow, and floats are
-        // handled by the formatting context itself.
-        if (child->style->is_out_of_flow() || child->style->is_floated()) continue;
+        // handled by the formatting context itself. An inline-level one still
+        // needs the line it would have been in, since that is where its static
+        // position comes from (CSS 2.1 §10.3.7), even when it is the only
+        // inline child this block has.
+        if (child->style->is_out_of_flow()) {
+            if (child->style->out_of_flow_was_inline_level) has_inline_content = true;
+            continue;
+        }
+        if (child->style->is_floated()) continue;
         // An atomic inline-level box (inline-block, inline flex, inline grid)
         // participates in its parent's inline formatting context (CSS 2.1
         // §9.2.2.1, CSS Display 3 §2.1).
@@ -1764,6 +1771,10 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
             // origin because a box inside an absolutely positioned box is placed
             // before that box's own children are laid out, so the parent moves
             // after the record is made.
+            // No line has given this box a pen: the block-start edge is its
+            // static x (`resolve_out_of_flow_positions` answers which edge),
+            // and -1 says so.
+            child->static_offset_x = -1.0f;
             child->static_offset_y = y_cursor + pending_margin.value();
             continue; // Handled in out-of-flow pass
         }
@@ -1888,8 +1899,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
             est_border_top = clear_to;
         }
         child->inherited_bands_offset_y =
-            (has_floats ? 0.0f : inherited_bands_offset_y) + est_border_top +
-            cs.border_width.top + cs.padding.top;
+            ((has_floats || s.is_out_of_flow()) ? 0.0f : inherited_bands_offset_y) +
+            est_border_top + cs.border_width.top + cs.padding.top;
 
         // The width this child gets is the one just settled above; hand its
         // own children the same definite-or-measured answer (CSS Sizing 4 §5,
@@ -3965,7 +3976,7 @@ void LayoutBox::layout_text(float containing_width) {
 }
 
 struct InlineItem {
-    enum class Type { Text, Space, LineBreak, Float };
+    enum class Type { Text, Space, LineBreak, Float, OutOfFlow, BlockOutOfFlow };
     Type type{Type::Text};
     std::string text;
     float width{0.0f};
@@ -4071,7 +4082,22 @@ static void collect_items(
 ) {
     if (!box) return;
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
-    if (box->style->is_out_of_flow()) return;
+    if (box->style->is_out_of_flow()) {
+        // An out-of-flow box contributes nothing to line breaking, but the pen
+        // where it stands is its static position when neither inset is
+        // specified (CSS 2.1 §10.3.7, §10.6.4). Keep a zero-width marker in
+        // source order; the line pass consumes it without making a fragment,
+        // changing line metrics or painting the box in this context. A box
+        // that was block-level keeps its hypothetical block position instead
+        // of the line's pen.
+        InlineItem marker;
+        marker.type = box->style->out_of_flow_was_inline_level
+                          ? InlineItem::Type::OutOfFlow
+                          : InlineItem::Type::BlockOutOfFlow;
+        marker.source_box = box;
+        items.push_back(std::move(marker));
+        return;
+    }
     // A `list-item`'s marker box is outside the principal box (CSS Lists 3):
     // it is no part of any line its parent lays out, wherever this collection
     // runs. `resolve_list_markers` gives it its place after the layout.
@@ -4142,8 +4168,13 @@ static void collect_items(
                            (!preserve_newlines || (str[i] != '\n' && str[i] != '\r'))) {
                         ++i;
                     }
-                    if (!items.empty() && items.back().type == InlineItem::Type::Space &&
-                        !items.back().preserve_space) {
+                    const auto previous_in_flow = std::find_if(
+                        items.rbegin(), items.rend(), [](const InlineItem& candidate) {
+                            return candidate.type != InlineItem::Type::OutOfFlow;
+                        });
+                    if (previous_in_flow != items.rend() &&
+                        previous_in_flow->type == InlineItem::Type::Space &&
+                        !previous_in_flow->preserve_space) {
                         continue;
                     }
                     InlineItem item;
@@ -4232,8 +4263,17 @@ static void collect_items(
             collect_items(ch, items, override_cache, available_width, para_style, true,
                           containing_height);
         }
+        const auto first_new_item = items.begin() + initial_count;
+        const bool has_in_flow_content = std::any_of(
+            first_new_item, items.end(), [](const InlineItem& item) {
+                return item.type != InlineItem::Type::OutOfFlow;
+            });
+        const bool has_out_of_flow_markers = std::any_of(
+            first_new_item, items.end(), [](const InlineItem& item) {
+                return item.type == InlineItem::Type::OutOfFlow;
+            });
 
-        if (items.size() > initial_count) {
+        if (has_in_flow_content) {
             // An enclosing inline box (including an inline `<body>`, whose
             // background Chromium paints on its line fragments in addition to
             // propagating it to the canvas) paints BEHIND any descendant inline
@@ -4245,6 +4285,7 @@ static void collect_items(
                 const ComputedStyle* inline_key = box->style.get();
                 auto& inner_cache = override_cache[inline_key];
                 for (size_t idx = initial_count; idx < items.size(); ++idx) {
+                    if (items[idx].type == InlineItem::Type::OutOfFlow) continue;
                     // Do not paint the outer inline span's background/border over
                     // an atomic inline child (its own paint_atom handles it).
                     if (items[idx].source_box && items[idx].source_box->style->is_atomic_inline()) {
@@ -4340,7 +4381,19 @@ static void collect_items(
             push_spacer(margin_right, false);
         } else if (margin_left <= 0.0f && pad_bdr_left <= 0.0f &&
                    pad_bdr_right <= 0.0f && margin_right <= 0.0f) {
-            items.resize(before_left);
+            if (has_out_of_flow_markers) {
+                std::vector<InlineItem> markers;
+                markers.reserve(items.size() - initial_count);
+                for (size_t idx = initial_count; idx < items.size(); ++idx) {
+                    if (items[idx].type == InlineItem::Type::OutOfFlow) {
+                        markers.push_back(std::move(items[idx]));
+                    }
+                }
+                items.resize(before_left);
+                for (auto& marker : markers) items.push_back(std::move(marker));
+            } else {
+                items.resize(before_left);
+            }
         } else {
             push_spacer(pad_bdr_right, has_bg || has_bdr);
             push_spacer(margin_right, false);
@@ -4666,14 +4719,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     // break stand between them, so that the line breaker keeps it on the
     // float's line instead of wrapping it.
     bool has_inline_floats = false;
+    // An out-of-flow box is no break opportunity either (CSS 2.1 §9.5, §9.7):
+    // `abcd <span style="position:absolute">X</span>efgh` is the one word
+    // `abcdefgh` with X out of the flow, so the marker is looked past.
+    auto is_flow_marker = [](const InlineItem& it) {
+        return it.type == InlineItem::Type::Float ||
+               it.type == InlineItem::Type::OutOfFlow ||
+               it.type == InlineItem::Type::BlockOutOfFlow;
+    };
     for (size_t i = 0; i < items.size(); ++i) {
         if (items[i].type != InlineItem::Type::Float) continue;
         has_inline_floats = true;
         size_t after = i + 1;
-        while (after < items.size() && items[after].type == InlineItem::Type::Float) ++after;
+        while (after < items.size() && is_flow_marker(items[after])) ++after;
         if (after >= items.size() || items[after].type != InlineItem::Type::Text) continue;
         size_t before = i;
-        while (before > 0 && items[before - 1].type == InlineItem::Type::Float) --before;
+        while (before > 0 && is_flow_marker(items[before - 1])) --before;
         if (before == 0 || items[before - 1].type != InlineItem::Type::Text) continue;
         items[after].glue = true;
     }
@@ -4767,6 +4828,19 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     float lowest_own_float = -1.0f;   // bottom of the lowest float of this box, from its content origin
     float left_reach = 0.0f;
     float right_reach = 0.0f;
+    // Whether a line of in-flow content will be laid out here at all. A box
+    // whose only inline content is an out-of-flow marker makes none: the rule
+    // below keeps a float taller than the block off the block's *lines*, and
+    // with no line to keep it off, the float still stands where it stands, so
+    // an out-of-flow box beside it takes the intruded line's start. Chromium
+    // 158 puts a positioned span after a 60 by 80 left float in a block 60
+    // high at 60, 0, not at 0, 0.
+    const bool has_in_flow_inline_content = std::any_of(
+        children.begin(), children.end(), [](const std::shared_ptr<LayoutBox>& child) {
+            if (!child || !child->style) return false;
+            return !child->style->is_out_of_flow() && !child->style->is_floated() &&
+                   !child->is_marker;
+        });
     // The containing height a float's percentage height resolves against: a
     // declared height is definite (a `height: 0` is a definite zero), and no
     // declared height is unknown.
@@ -4817,7 +4891,8 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                                             dimensions.padding.bottom)
                        : s.height)
                 : -1.0f;
-        const bool taller_than_block = declared_h > 0.0f && band.bottom > declared_h;
+        const bool taller_than_block = declared_h > 0.0f && band.bottom > declared_h &&
+                                       has_in_flow_inline_content;
         if (band.bottom > band.top && !taller_than_block) {
             // What band_at(float_bands, 0, ...) would add to its answer.
             left_reach = std::max(left_reach, band.left);
@@ -4844,7 +4919,12 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
 
     // 3. Line Breaking, wrapping around any floats in scope
     const std::vector<FloatBand>* bands = has_floats ? &float_bands : inherited_bands;
-    float bands_offset = has_floats ? 0.0f : inherited_bands_offset_y;
+    // An out-of-flow box never inherits float bands, and its `static_offset_x`
+    // shares this slot (see `LayoutBox::static_offset_x`), so the band offset
+    // is zero for it whatever an ancestor's floats do.
+    float bands_offset = (has_floats || s.is_out_of_flow())
+                             ? 0.0f
+                             : inherited_bands_offset_y;
     auto measure_band = [&](float y, float& left, float& right) -> float {
         if (!bands) {
             left = 0.0f;
@@ -5049,11 +5129,40 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         return std::nullopt;
     };
 
+    // Where an out-of-flow box's line put it, held until every line has its
+    // final place: text alignment, float intrusion and bidi all move a line
+    // after it is finished (CSS 2.1 §10.3.7, §10.6.4).
+    struct PendingStaticPosition {
+        std::shared_ptr<LayoutBox> box;
+        size_t line_index{0};
+        float inline_x{0.0f};
+        float line_top{0.0f};
+        float line_left{0.0f};
+        bool block_level{false};
+        bool has_in_flow_before{false};
+    };
+    std::vector<PendingStaticPosition> pending_static_positions;
+
     auto finish_line = [&](LineBox& line, float width) -> float {
+        const float width_before_trim = width;
         while (!line.fragments.empty() && line.fragments.back().is_space &&
                !line.fragments.back().preserve_space) {
             width -= line.fragments.back().rect.width;
             line.fragments.pop_back();
+        }
+        // A marker recorded at the end of the line had the pen *before* that
+        // trailing collapsible space was dropped. Chromium 158 puts the static
+        // position where the text ends, not a space further on (`abcd ` then a
+        // box is 31, not 36).
+        if (width < width_before_trim) {
+            const float trimmed_width = width_before_trim - width;
+            const size_t finishing_line_index = line_boxes.size();
+            for (PendingStaticPosition& pending : pending_static_positions) {
+                if (pending.line_index == finishing_line_index &&
+                    pending.inline_x >= width_before_trim - 0.001f) {
+                    pending.inline_x -= trimmed_width;
+                }
+            }
         }
         float finished_height = 0.0f;
         if (!line.fragments.empty()) {
@@ -5199,6 +5308,19 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
 
         for (std::size_t item_index = 0; item_index < line_items.size(); ++item_index) {
             auto& item = line_items[item_index];
+            if (item.type == InlineItem::Type::OutOfFlow ||
+                item.type == InlineItem::Type::BlockOutOfFlow) {
+                // The marker makes no fragment and takes no width; the line
+                // pass remembers only where the box would have stood. The
+                // final pass is the one that is placed, so only it records.
+                if (!record) {
+                    pending_static_positions.push_back(PendingStaticPosition{
+                        item.source_box, line_boxes.size(), current_x, line_top, line_left,
+                        item.type == InlineItem::Type::BlockOutOfFlow,
+                        !current_line.fragments.empty()});
+                }
+                continue;
+            }
             if (item.type == InlineItem::Type::Float) {
                 if (record) {
                     inline_float_places.push_back(
@@ -5822,6 +5944,63 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     }
     dimensions.content.height = content_height_from(auto_height);
 
+    // Where each out-of-flow box would have stood (CSS 2.1 §10.3.7, §10.6.4).
+    // Read now, once every line has its final place, and kept relative to the
+    // static parent's content origin: an ancestor may move afterwards.
+    for (const PendingStaticPosition& pending : pending_static_positions) {
+        if (!pending.box) continue;
+        auto static_parent = pending.box->parent.lock();
+        if (!static_parent) continue;
+
+        float static_x = dimensions.content.x;
+        float static_y = dimensions.content.y;
+        if (pending.block_level) {
+            // A block-level positioned child has no pen to take its x from:
+            // it uses the block-start edge, which `resolve_out_of_flow_positions`
+            // answers (a right edge in `rtl` and in `vertical-rl`). Its
+            // hypothetical block position is this line's start, unless in-flow
+            // inline content precedes it, in which case that line would have
+            // finished above it.
+            const size_t completed = std::min(pending.line_index, line_boxes.size());
+            for (size_t i = 0; i < completed; ++i) {
+                static_y += line_boxes[i].rect.height;
+            }
+            if (pending.line_index < line_boxes.size()) {
+                const LineBox& line = line_boxes[pending.line_index];
+                static_y = line.rect.y + (pending.has_in_flow_before ? line.rect.height : 0.0f);
+            }
+            pending.box->static_offset_x = -1.0f;   // no line pen: block-start edge
+        } else if (pending.line_index < line_boxes.size()) {
+            const LineBox& line = line_boxes[pending.line_index];
+            // `inline_x` is the pen in the line's logical item stream; the
+            // line's final origin carries alignment and float intrusion.
+            static_x = line.rect.x + pending.inline_x;
+            static_y = line.rect.y;
+        } else {
+            // An out-of-flow child alone does not create a line box. Its y is
+            // the sum of the finished lines before it (`line_top` is only the
+            // estimate the float bands were asked with); Chromium 158 puts it
+            // below a taller line ended by `<br>`.
+            static_x = dimensions.content.x + pending.line_left + pending.inline_x;
+            static_y = dimensions.content.y;
+            for (size_t i = 0; i < pending.line_index && i < line_boxes.size(); ++i) {
+                static_y += line_boxes[i].rect.height;
+            }
+        }
+
+        // Inline boxes have no single fragment origin. Give this one the IFC
+        // owner's origin so the offset stays relative when an ancestor moves;
+        // the static point itself retains the fragment's actual line position.
+        if (static_parent->box_type == BoxType::InlineNode) {
+            static_parent->dimensions.content.x = dimensions.content.x;
+            static_parent->dimensions.content.y = dimensions.content.y;
+        }
+        if (!pending.block_level) {
+            pending.box->static_offset_x = static_x - static_parent->dimensions.content.x;
+        }
+        pending.box->static_offset_y = static_y - static_parent->dimensions.content.y;
+    }
+
     // 5. Populate child TextNodes for backward-compatibility & inspection
     //
     // One pass over the fragments notes, for each box, what it has on each
@@ -6040,8 +6219,15 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                 // horizontally, so that edge is the right one for
                 // `vertical-rl` and the left one for `vertical-lr`; the line
                 // start of a horizontal block is the left one, as before.
+                // An inline-level box that stood in a line is different: the
+                // line's pen is its static x, and it already carries the
+                // alignment, the float intrusion and the box's own place in
+                // the line (CSS 2.1 §10.3.7).
                 const std::string& writing_mode = static_parent->style->writing_mode;
-                if (writing_mode == "vertical-rl") {
+                if (box->static_offset_x >= 0.0f) {
+                    x = static_parent->dimensions.content.x + box->static_offset_x +
+                        margin_left + d.border.left + d.padding.left;
+                } else if (writing_mode == "vertical-rl") {
                     x = (cb.x + cb.width) - margin_right - d.border.right - d.padding.right -
                         d.content.width;
                 } else if (writing_mode == "vertical-lr") {

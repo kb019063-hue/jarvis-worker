@@ -631,6 +631,12 @@ struct ComputedStyle {
     /// they are atomic inline boxes in a line (CSS Display 3 §2), and
     /// `is_inline_block()` answers true for them.
     bool inline_outside{false};
+    /// The display's outside level was inline before blockification. Only an
+    /// out-of-flow box can differ from `is_block_level()` here, and only its
+    /// static position reads it: a box that was inline-level takes the pen of
+    /// the line it would have been in (CSS 2.1 §10.3.7, §10.6.4), while a
+    /// block-level one takes the block-start edge.
+    bool out_of_flow_was_inline_level{false};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
     /// empty means `normal`/`none` (no box is generated), which is what the
     /// property computes to when the page says nothing. Phase 215 makes

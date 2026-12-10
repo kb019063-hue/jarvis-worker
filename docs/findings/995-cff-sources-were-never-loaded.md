@@ -2,10 +2,10 @@
 
 ## What was wrong
 
-The engine read `format("opentype")` and `format("otf")` hints in CSS for a
-long time, and Phases 652 and 801 taught the WOFF and WOFF 2 container
-decoders to reconstruct an SFNT of any flavor — but the outline layer
-behind both was TrueType-only. `TrueTypeFont::load_memory` required `glyf`
+The engine admitted `format("opentype")` — and also `format("otf")` and
+`format("ttf")`, keywords no browser accepts — and Phases 652 and 801
+taught the WOFF and WOFF 2 container decoders to reconstruct an SFNT of any
+flavor — but the outline layer behind them was TrueType-only. `TrueTypeFont::load_memory` required `glyf`
 and `loca`, which an OTTO SFNT does not carry, so every CFF/OTTO webfont
 failed the SFNT acceptance and the face fell back. A page's perfectly valid
 `@font-face` source, in the packaging most professional webfonts ship in,
@@ -32,7 +32,15 @@ including escapes and flex, argument+bias callsubr with the 107/1131/32768
 bias, hintmask sizing latched on the first mask operator, advances from
 `hmtx`), with stack/depth/op/contour caps and a refusal-with-reason list:
 CFF 2 headers, CID-keyed CFF, count-disagreeing CharStrings, out-of-table
-Private or Subrs, and seac composition draws nothing. WOFF and WOFF 2
+Private or Subrs, and seac composition draws nothing. The CSS hint set
+narrowed to the keywords browsers accept (`woff2`, `woff`, `truetype`,
+`opentype`, `collection`): while the CFF face could not load, the engine's
+nonstandard `otf`/`ttf` admissions were masked — the face failed and the
+next source was taken, which looked like the browser's skip — and making
+the face loadable turned them into a real divergence the landing session's
+face tour measured at 55 lost answers; with the hint set fixed, a
+`format("otf")` source is skipped unfetched and a source list falls through
+it exactly as Chromium does. WOFF and WOFF 2
 needed no change — the OTTO flavor passes through `assembleSfnt` and the
 face behind it is now accepted.
 
@@ -48,6 +56,10 @@ python3 tests/font/995-check-otf-render.py --binary build/litebird
 # all four pages paint identical RGBA pixels (exit 0)
 make suite SUITE=tests/suites/995-cff-otto-webfonts.cpp
 ```
+
+The render check also pins the hint door: `format("otf")` and
+`format("ttf")` sources paint the fallback, and a source list with a
+skipped hint falls through to its next source, as the browser's does.
 
 The suite grades Ahem CFF against Ahem TrueType byte for byte (95
 codepoints, coverage vectors equal), the WOFF/WOFF 2 containers against the

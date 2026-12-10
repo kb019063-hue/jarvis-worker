@@ -19,9 +19,13 @@ Phase 995 closes the **CFF/OTTO-outline** slice: an OTTO face (CFF
 `CharStrings`, no `glyf`/`loca`) loads through the same `load_memory`
 boundary, a bounded Type 2 charstring interpreter feeds the existing edge
 pipeline, and the WOFF 1 and WOFF 2 decoders pass the OTTO flavor through
-unchanged. Independent fontTools fixtures and an oracle grade byte parity on
-a straight-line face, oracle-read advances and bounds on a curved face,
-subroutine resolution, a recursion depth guard and a refusal corpus; see
+unchanged. The same slice narrowed the CSS
+source-hint set to the keywords browsers accept, removing the engine's
+nonstandard `otf`/`ttf` admissions (55 lost answers in the landing
+session's face tour before the narrowing). Independent fontTools fixtures
+and an oracle grade byte parity on a straight-line face, oracle-read
+advances and bounds on a curved face, subroutine resolution, a recursion
+depth guard and a refusal corpus; see
 [Phase 995](../phases/995-cff-otto-webfonts.md) and
 [finding 995](../findings/995-cff-sources-were-never-loaded.md).
 

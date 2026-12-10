@@ -13,11 +13,21 @@ discipline Phase 801 recorded for non-TrueType flavors.
 
 Phases 652 and 801 made the containers honest, but the outline layer behind
 them was TrueType-only. A `format("opentype")` source passed the CSS hint
-check (`font_format_is_readable` has admitted `opentype`/`otf` for a long
-time) and then failed `load_memory`'s SFNT acceptance, because an OTTO SFNT
+check and then failed `load_memory`'s SFNT acceptance, because an OTTO SFNT
 has no `glyf` and no `loca` to read. Every CFF webfont — plain, WOFF or
 WOFF 2 — drew the fallback glyph. A container decoder was never the missing
-piece; a Type 2 charstring interpreter was.
+piece; a Type 2 charstring interpreter was. Behind that sat a second defect
+this phase also fixes: the CSS hint list admitted `otf` and `ttf`, keywords
+no browser accepts (CSS Fonts 4's own are `woff2`, `woff`, `truetype`,
+`opentype`, `collection`). While CFF could not load, the nonstandard
+admission was masked — the source was fetched, the face failed, and the
+next source was taken, which is observably what the browser does for the
+different reason of skipping the hint — so main's agreement with Chromium
+there was right by coincidence. The landing session's face tour caught it
+the moment the face became loadable: 55 answers lost on a
+`format("otf")` face (a source list `url(a.otf) format("otf"),
+url(b.ttf) format("truetype")` chose `a.otf` where the browser chooses
+`b.ttf`).
 
 ## Contract and implementation
 
@@ -58,6 +68,11 @@ on it, pinned in the PR's pinned-contract comment:
   CharStrings INDEX whose count disagrees with `numGlyphs`, a Private DICT
   or Subrs INDEX outside the table, CID-keyed CFF (`ROS`, `FDArray`,
   `FDSelect`), and `ttcf` collections unchanged from the TrueType path.
+
+The CSS hint set is now the browser's: `font_format_is_readable` takes
+`woff2`, `woff`, `truetype`, `opentype`, `collection` and the empty claim,
+and a source carrying any other hint — `otf`, `ttf` and the rest — is
+skipped without being fetched, exactly where Chromium 158 skips it.
 
 An OTTO face now loads through the same `load_memory` boundary as a glyf
 face: `glyf`/`loca` are simply not required when a `CFF ` table is present,
@@ -132,6 +147,13 @@ suite list by its file) proves, against the same fixtures:
   fallback glyph — that base-binary behavior was demonstrated on this
   branch before the fix landed and is recorded here instead of in a
   separate harness, since the acceptance is one commit.
+
+The hint door and the fall-through it must allow are pinned by the same
+check: a CFF face behind `format("otf")` and a TrueType face behind
+`format("ttf")` paint the fallback (no browser knows those keywords), and a
+source list with the CFF face behind `format("otf")` and the curve face
+behind `format("truetype")` paints the second source, as the browser picks
+the second.
 
 The generator's own fontTools validation cross-checks the oracle: for every
 Ahem glyph, the TrueType face's outline bounds equal the CFF face's, which

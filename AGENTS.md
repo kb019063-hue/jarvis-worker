@@ -503,7 +503,8 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
 - **`WIP:` is what says "not yet", and nothing else is**: without it a pull
   request is finished to every tool, whatever else its title says.
 - **An open pull request is a claim for as long as it is open**: close the
-  one you give up, and say in it when it has to wait.
+  one you give up (or change its task in place: "A claim that changes its
+  task", `docs/rules/gone-wrong-claims.md`), and say in it when it has to wait.
 - **No push is not no agent**: a quiet claim is asked about, not taken, and
   not closed on the strength of its own page.
 - **A finished pull request whose agent has gone quiet** is the landing

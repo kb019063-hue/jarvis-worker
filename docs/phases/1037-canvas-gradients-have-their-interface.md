@@ -98,9 +98,36 @@ restored stroke-style reads, neighbour serialization, History state cloning
 and forged paint acceptance. No asynchronous browser-worker claim is made;
 real classic/module-worker clone/post assertions passed in the native suite.
 
-Production source remains `291831f5`; subsequent changes are documentation
-only. Repaired local acceptance is complete. Final head CI and the landing
-session's integration/lot are still required; only the landing session merges.
+The clone repair itself remains `291831f5`. After a documentation-only
+conflict prevented the final CI run from starting, the owner took the PR back
+to draft/WIP and merged main `879df67` as `643a4ed6`. Only AGENTS.md and the
+normalized task stub conflicted; engine changes merged without a conflict.
+Main's task row and suite-count README were retained, with the new offscreen
+follow-up row and the full task survey still linked. No PR was self-merged.
+
+Fresh integration checks on `643a4ed6` use a newly built main `879df67` binary:
+`grad` **752/358 mended/zero LOST**, `gclone` **1734/218 mended/zero LOST** and
+the own fixture **505/253 mended/zero LOST** all reproduce the repaired results.
+Raw pixels, known offscreen restore cell and real PNG results stay unchanged.
+Native focused tests pass again. Logs: `build/1037-integrated-{native,grad,
+gclone,independent}.log`.
+
+A fresh isolated nine-round main/copy/integrated cost run supersedes the
+previous tables for the integrated tree (`build/1037-integrated-cost.log`):
+
+| Workload | Main | Main copy | Integrated | Integrated vs main |
+| --- | ---: | ---: | ---: | ---: |
+| 80000 creations + two stops + identity | 0.296045 s | 0.295618 s | 0.303235 s | +2.43% |
+| 1920000 method lookups | 0.598480 s | 0.582293 s | 0.648581 s | +8.37% |
+
+All RSS medians are 34256 KiB; copy drift −0.14%/−2.70%. This run shows a
+small creation overhead and the inherited-lookup cost, not a speedup. The
+extra intrinsic state allocation is not free. No optimization is claimed.
+The canonical own sanitizer passed again on the merged source, alone, with
+no ASan/UBSan report; the normal run now passes **955 suites plus 114
+cross-origin checks**. Integration broad/strict/fuzz reruns are still in
+progress. Logs use `build/1037-integrated-`. Only the landing session merges
+after final-head CI and its integration/lot.
 The original acceptance below is historical, not evidence that the returned
 head was safe.
 

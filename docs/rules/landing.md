@@ -27,6 +27,30 @@ the supervisor."
 | a pull request of its own | never lands its own: Lander's watch does | lands with its watch, or is carried as it is |
 | closing a pull request, retiring an agent | the person's | the person's |
 
+**Since 10 December 2026 everything lands through a watch: nobody merges
+their own pull request.** The person's word of 9 December, on Lander's
+recommendation: from 8 to 9 December five pull requests that their agents
+merged with no watch on (#940, #944, #949, #952, #983) each lost cases
+`main` had as the browser has them. Each had passed what `merge N` asked,
+main in the head and every job of CI, and none had been tried as step 4
+tries one. For the two landing sessions that means:
+
+- with no watch on, a finished pull request waits as it is (`merge N` says
+  "do not merge: no watch is on …" and never "ready"; `landed N` the
+  same). The watches are the only way onto `main`, so **a watch takes
+  what is finished, lot after lot, for as long as it runs**: Junco does
+  not stop at one lot of four while finished ones wait, and what is
+  finished behind the last lot is said on the board for the next watch;
+- `merge N --landing` is the only asking that is answered "ready", and
+  `tools/watch/watch.sh` is what asks it (`CHECK_PR_LANDING`);
+- `watch.sh between MERGE` reads the other session's lots: each member by
+  the lot's run, on the commit its merge names, and the watch's own pull
+  request by its tree. A merge by its agent is `!!` when the head had the
+  rule: `watch.sh rule N FILE` says so on the board, and that line is
+  Lander's (Junco measures, and asks). A head older than the rule was
+  still told "ready" by its own copy of the tool: that merge is `ok`,
+  said to be its agent's, and is tried like a member of a lot.
+
 **One watch holds `main` at a time: the one whose name the status comment
 of the board bears.** Only that one builds a lot, sends back and merges.
 `check_pr.py watch --beat` and `--off` refuse the other while it is on
@@ -194,3 +218,38 @@ board says so.
   under `all: revert`; `(hover)` with no pointer; on 8 December
   `removeProperty` of a shorthand, which returns the empty string in
   Chromium and the value it removed here and in jsdom).
+
+**10 December 2026, three of six candidates lost something their own pages
+had not asked.** Each agent had run `try.sh` on a page of its own and
+written "0 lost". #975, third round: the page that sent it back twice now
+lost one line of 1,232; thirteen more shapes, six colours and four grounds
+(2,196 lines, the group `H` in the note) lost 95, forty-nine of them a
+triangle inside a clip, some by more than a hundred in a channel. #990: of
+2,100 generated boxes (ten hosts, fourteen displays, five boxes, before,
+after and both) fifteen cases were lost, a floated one in an inline-block
+and an inline-block one in a padded host. #943: `multiply()` with no
+argument on a matrix of `createSVGMatrix()` ended the engine with a
+segmentation fault. So, in step 4: **the page is generated, not written**
+(every host by every value by every position, a thousand cases cost
+nothing), and **every function a pull request adds is called with no
+argument, with a wrong one and with too many**. An engine that ends is
+worse than any answer: it goes back whatever else it mends. And the agent's
+claim that the browser's answers are noise is measured before it is
+believed: the page was run four times in Chromium and gave the same 3,428
+lines each time.
+
+**9 December 2026, Junco's first watch: a page on which the pull request
+turned no line.** Junco tried #991 (an inline box takes a negative and a
+percentage margin) on a page of sixteen lines, found that none of them
+changed with it ("the margins it claims already read the same on `main`"),
+and landed it on `LOST 0` and its suite; it said on the board that it was
+unsure. Lander's page at the next watch, 1,400 generated inline boxes
+(four contents, five sides, fourteen margins, five decorations, seven
+lines of each), found 457 lines mended and 58 lost: the rectangle of an
+inline box with padding that is broken over two lines. So, in step 6: **a
+page on which the pull request turns no line has not tried it.** `LOST 0`
+with `mended 0` says that the page does not reach what the pull request
+changes: widen it until lines turn, and only then read `LOST`. And what a
+watch is unsure of does not land on the doubt: it waits, with a
+`for Lander` line.
+

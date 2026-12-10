@@ -485,6 +485,22 @@ documents_pr() {  # documents_pr N: #N, made of main as it was at SINCE, adds do
 whole() { local n; for n in "$@"; do checks "$(jq -r .headRefOid "$W/pr$n.json")" whole; done; }   # every job passed on #N's head, as after `merge N`
 between_world && whole 7 && merged_by_its_agent 7
 betweentry "merged by its agent between two watches, main in its head and its run passed: ok" 0 "ok #7 " "main in the head, the merge's tree is the head's"
+# Since 10 December 2026 nobody merges their own pull request. A head that is
+# older than the rule was still told "ready" by its own `merge N`: ok, and said.
+betweentry "...and it says who merged it: its agent, on a head older than the rule of 10 December" 0 "ok #7 " \
+    "merged by its agent, on a head older than the rule of 10 December 2026"
+rule_pr() {  # rule_pr N: #N, made of main as it was at SINCE, whose tree has the rule: its own `merge N` says "do not merge"
+  git -C "$W/work" checkout -q -b "pr$1" "$SINCE"; mkdir -p "$W/work/tools/ci"
+  echo 'NOBODY_MERGES = "nobody merges their own pull request since 10 December 2026"' > "$W/work/tools/ci/check_pr.py"
+  git -C "$W/work" add -A; git -C "$W/work" commit -q -m "a change of #$1, on a tree that has the rule"
+  git -C "$W/work" push -q "$W/origin.git" "pr$1:refs/pull/$1/head"
+  printf '{"number":%s,"state":"OPEN","headRefOid":"%s","title":"A change of #%s","isDraft":false,"mergeStateStatus":"CLEAN","body":"Agent: A%s"}\n' \
+    "$1" "$(git -C "$W/work" rev-parse HEAD)" "$1" "$1" > "$W/pr$1.json"
+  checks "$(git -C "$W/work" rev-parse HEAD)" whole
+}
+between_world && rule_pr 9 && merged_by_its_agent 9
+betweentry "merged by its agent on a head that has the rule, every job passed and main in it: !! all the same" 1 "!! #9 " \
+    "nobody merges their own pull request since 10 December 2026: its head had that rule"
 between_world && whole 7 8 && merged_by_its_agent 7 && merged_by_its_agent 8
 betweentry "...the next one merged without that one's code in its head (#590, 30 November): !!, and status 1" 1 "!! #8 " \
     "main was not in the head (2 commits behind); the merge's tree is not the head's"

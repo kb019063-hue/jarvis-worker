@@ -32,9 +32,9 @@ the 19 left fail identically before and after (BigInt literals that never
 parse, `Proxy` traps the engine does not have).
 
 **Still open:** `Iterator.prototype.includes` and `.join` (26 tests, same
-oracle); `windows` and `chunks` (45 tests, no oracle anywhere yet —
-Chromium 158 answers `undefined`); `Promise.allKeyed`/`allSettledKeyed`
-(undefined in Chromium too).
+oracle); `Promise.allKeyed`/`allSettledKeyed` (undefined in Chromium too).
+`windows` and `chunks` moved to their own task ([1013](1013-iterator-windows-and-chunks-exist.md)):
+73 tests, no oracle anywhere yet — Chromium 158 answers `undefined`.
 
 ## Files
 

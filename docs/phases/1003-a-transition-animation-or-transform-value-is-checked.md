@@ -64,13 +64,14 @@ camel accessor) — and the two references agree on every field but fifteen.
    `item()` list, as both references do: five for a `transition`, each reading
    `''`, and cssText still writes the shorthand.
 
-A single token of a `transition` item routes to its own slot before the
+A lone token of a `transition` item routes to its own slot before the
 property slot: `transition: ease` is the default easing and reads `all`,
 `transition: normal` is the default behavior and reads `all`, `transition:
 linear` reads `linear`, and only what none of them takes is a property name
 (`transition: bogus` reads `bogus`). And `animation-duration` takes `auto`
 beside its times — the scroll-driven form both references keep — where
-`animation-delay: auto` is dropped.
+`animation-delay: auto` is dropped. An escaped identifier is an identifier and
+keeps its source, as Phase 993 reads it.
 
 What the two references disagree on is not held against the engine: the
 accepted `animation` shorthand's text and its `length`, `transition-property:

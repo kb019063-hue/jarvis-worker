@@ -34,7 +34,9 @@ back in the grammar's canonical text.**
   `transition-delay: -1s` is taken, `1S` is `1s`, `2.5s` stays `2.5s`. A comma list of custom
   idents for `transition-property` and `animation-name` — `7px` and `bogus()` are dropped,
   `bogus` is taken (a keyframes or property name may be any ident), and the keyframes name
-  keeps its case where a property name does not. The easing-function list for the two timing
+  keeps its case where a property name does not. An escaped identifier is an identifier and
+  keeps its source: `animation-name: \31 23` is taken and written back with its escape, the
+  way Phase 993 reads it. The easing-function list for the two timing
   functions: `frames(2)` and `cubic-bezier(0.1, 0.2, 0.3)` are dropped, `steps(n, end)` writes
   `steps(n)` — the end position is the default and both drop it — `steps(n, start)` keeps its
   position, and a number argument keeps the text it was written with. `infinite` or a

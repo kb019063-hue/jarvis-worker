@@ -1870,15 +1870,42 @@ bool normalize_number_token(const std::string& text, std::string& out) {
 }
 
 // A `<custom-ident>` naming a property or keyframes: not starting like a
-// number and not a lone dash, made of name code points.
+// number and not a lone dash, made of name code points — where an escape is
+// one code point (`\31 23` is an identifier that begins with a digit, and
+// both references keep its source, Phase 993).
 bool is_css_ident_token(const std::string& lower) {
     if (lower.empty()) return false;
     const auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
-    if (lower[0] == '-' && (lower.size() == 1 || is_digit(lower[1]) || lower[1] == '.')) return false;
-    if (is_digit(lower[0]) || lower[0] == '.' || lower[0] == '+') return false;
-    for (char c : lower) {
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '\\' ||
+    const auto is_hex = [&](char c) { return is_digit(c) || (c >= 'a' && c <= 'f'); };
+    std::size_t at = 0;
+    const auto eat_escape = [&]() -> bool {
+        ++at;  // the backslash
+        std::size_t hex = 0;
+        while (hex < 6 && at < lower.size() && is_hex(lower[at])) { ++at; ++hex; }
+        if (!hex) {
+            if (at >= lower.size() || lower[at] == '\n' || lower[at] == '\r' || lower[at] == '\f') return false;
+            ++at;
+        }
+        // A hex escape eats one whitespace as its terminator.
+        if (at < lower.size() && (lower[at] == ' ' || lower[at] == '\t')) ++at;
+        return true;
+    };
+    if (lower[0] == '\\') {
+        if (!eat_escape()) return false;
+    } else {
+        if (lower[0] == '-' && (lower.size() == 1 || is_digit(lower[1]) || lower[1] == '.')) return false;
+        if (is_digit(lower[0]) || lower[0] == '.' || lower[0] == '+') return false;
+        ++at;
+    }
+    while (at < lower.size()) {
+        const char c = lower[at];
+        if (c == '\\') {
+            if (!eat_escape()) return false;
+            continue;
+        }
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ||
             static_cast<unsigned char>(c) >= 0x80) {
+            ++at;
             continue;
         }
         return false;
@@ -2092,7 +2119,8 @@ bool single_transition_parts(const std::string& text, std::string& prop, std::st
             continue;
         }
         if (!prop_seen && is_css_ident_token(pl)) {
-            prop = pl;
+            // An escaped identifier keeps its source (Phase 993).
+            prop = trim(part).find('\\') != std::string::npos ? trim(part) : pl;
             prop_seen = true;
             continue;
         }
@@ -2244,7 +2272,9 @@ bool normalize_ident_list(const std::string& text, std::string& out, bool allow_
         const bool keyword = lower == "none" || (allow_all && lower == "all");
         if (!keyword && !is_css_ident_token(lower)) return false;
         if (!out_text.empty()) out_text += ", ";
-        out_text += preserve_case ? trimmed_item : lower;
+        // An escaped identifier keeps its source (Phase 993); a keyframes name
+        // keeps its case; a property name does not.
+        out_text += (preserve_case || trimmed_item.find('\\') != std::string::npos) ? trimmed_item : lower;
     }
     out = out_text;
     return true;

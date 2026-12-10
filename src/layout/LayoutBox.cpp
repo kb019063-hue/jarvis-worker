@@ -687,6 +687,19 @@ void LayoutBox::layout(float containing_width, float containing_height) {
     clear_layout_flags();
 }
 
+// CSS 2.1 §9.2.1.1: an element whose `display` asks for a block-level box is
+// *blockified* when it stands in an inline formatting context. For a replaced
+// element that is the difference between joining the line (an atomic
+// inline-level box) and the formatting context breaking around it: `display:
+// block` on an `<img>` is a block, and each of its siblings is then on a line
+// of its own. Before this the image was always an atomic inline, so a block
+// image followed a marker at the marker's width (15px) where the browser puts
+// it against the row's content edge (5px, its own margin).
+static bool image_is_block_level(const LayoutBox& box) {
+    if (box.box_type != BoxType::ImageNode || !box.style) return false;
+    return box.style->is_block_level();
+}
+
 bool LayoutBox::establishes_ifc() const {
     if (box_type != BoxType::BlockNode && box_type != BoxType::AnonymousBlock &&
         box_type != BoxType::TableCellNode) {
@@ -712,6 +725,12 @@ bool LayoutBox::establishes_ifc() const {
             child->box_type == BoxType::TableNode ||
             child->box_type == BoxType::TableRowNode ||
             child->box_type == BoxType::TableCellNode) {
+            return false;
+        }
+        // A replaced element is blockified when its `display` says block
+        // (CSS 2.1 §9.2.1.1): it is a block-level child, so this block lays
+        // out as blocks and puts the inline runs around it between it.
+        if (child->box_type == BoxType::ImageNode && image_is_block_level(*child)) {
             return false;
         }
         has_inline_content = true;
@@ -3191,7 +3210,8 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         for (auto& frag : line.fragments) {
             if (!frag.box) continue;
             const bool atomic_inline = frag.box->style->is_inline_block() ||
-                                       frag.box->box_type == BoxType::ImageNode;
+                                       (frag.box->box_type == BoxType::ImageNode &&
+                                        !image_is_block_level(*frag.box));
             if (!atomic_inline) continue;
             // An atomic inline-level box's fragment is its **margin** box, so
             // its content edge is the rectangle pushed in by the margin,
@@ -3468,30 +3488,34 @@ void LayoutBox::layout_image(float containing_width) {
     float h = (s.height >= 0.0f) ? s.height : (image ? static_cast<float>(image->height) : 0.0f);
 
     // The constraints are content widths, or border-box widths when
-    // `box-sizing: border-box` says so, as the width itself is.
-    if (s.min_width >= 0.0f) {
-        const float min_w = (s.box_sizing == BoxSizing::BorderBox)
-                                ? std::max(0.0f, s.min_width - h_pb)
-                                : s.min_width;
-        w = std::max(w, min_w);
-    }
+    // `box-sizing: border-box` says so, as the width itself is (§10.4). The
+    // maximum is applied first and the minimum last, because when the minimum
+    // is the larger of the two, **the minimum wins** — applying them the other
+    // way round let a `max-width` below the `min-width` shrink the box under
+    // the floor the page asked for.
     if (s.max_width >= 0.0f) {
         const float max_w = (s.box_sizing == BoxSizing::BorderBox)
                                 ? std::max(0.0f, s.max_width - h_pb)
                                 : s.max_width;
         w = std::min(w, max_w);
     }
-    if (s.min_height >= 0.0f) {
-        const float min_h = (s.box_sizing == BoxSizing::BorderBox)
-                                ? std::max(0.0f, s.min_height - v_pb)
-                                : s.min_height;
-        h = std::max(h, min_h);
+    if (s.min_width >= 0.0f) {
+        const float min_w = (s.box_sizing == BoxSizing::BorderBox)
+                                ? std::max(0.0f, s.min_width - h_pb)
+                                : s.min_width;
+        w = std::max(w, min_w);
     }
     if (s.max_height >= 0.0f) {
         const float max_h = (s.box_sizing == BoxSizing::BorderBox)
                                 ? std::max(0.0f, s.max_height - v_pb)
                                 : s.max_height;
         h = std::min(h, max_h);
+    }
+    if (s.min_height >= 0.0f) {
+        const float min_h = (s.box_sizing == BoxSizing::BorderBox)
+                                ? std::max(0.0f, s.min_height - v_pb)
+                                : s.min_height;
+        h = std::max(h, min_h);
     }
 
     if (s.box_sizing == BoxSizing::BorderBox) {

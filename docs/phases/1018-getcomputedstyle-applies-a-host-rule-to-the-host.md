@@ -42,7 +42,17 @@ it, in the computed path, at parse time.
   subject — no combinators, one compound, no pseudo-element — and whose every other
   part matches the element, with the `:host()` argument asked of the element through
   the ordinary matcher; -1 when there is none. The static count of the compound is
-  the answer, which is why the argument's specificity falls out of it.
+  the answer, which is why the argument's specificity falls out of it. The landing
+  watch's first take of the branch (10 December, 1,760 hosts) sent it back once:
+  **in its own shadow tree the host has no features** — `:host`, `:host(...)` and
+  `:host-context(...)` match it and nothing else does — so the matcher refuses any
+  compound that puts anything beside a `:host` (`:host:not(.x)`,
+  `:host(.c):not(.z)`, a class, an id, a type, an attribute, another pseudo-class),
+  where the condition belongs in the argument, which is what `:host(.c)` is;
+  `:host:host` and `:host(.k):host(.k)` match when their arguments do. With the
+  refusal the page answers **mended 1,027, LOST 0** (it had been LOST 70, all of
+  the two `:not` shapes); what the page still finds open around the mend is
+  [another row](../tasks/1018-the-rest-of-the-host-cascade.md).
 - **the shadow tree's sheet joins the host's cascade**
   (`src/js/DomStyleBindings.cpp`): `compute_block`, after the document's and the
   adopted sheets, walks the element's own `shadow_root()` for `<style>` elements and

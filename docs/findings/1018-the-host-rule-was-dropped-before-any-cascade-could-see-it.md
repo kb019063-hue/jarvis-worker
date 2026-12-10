@@ -28,7 +28,11 @@ document must beat the tree's, beside what the lines stand for (the tree context
 against the document's normal and `!important` declarations and against the inline
 style, both directions; a plain rule of the tree styling nothing; a closed root; a
 media query; the argument in both orders; and the script matcher unchanged, a query
-walking a tree the host is not in).
+walking a tree the host is not in). The landing watch's own page, 1,760 hosts and
+7,779 answers against Chromium 158, took the branch back once — `:host:not(.x)` and
+`:host(.c):not(.z)` matched a host that in its own tree has no features — and with
+the refusal in the host matcher it answers **mended 1,027, LOST 0**. What its page
+still finds around the mend is [another row](../tasks/1018-the-rest-of-the-host-cascade.md).
 
 ## What it leaves
 

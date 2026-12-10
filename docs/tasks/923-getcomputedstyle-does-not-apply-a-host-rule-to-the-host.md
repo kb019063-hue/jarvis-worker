@@ -41,8 +41,18 @@ went back on 8 December for the fourth line: with it the tree's
 `:host(#h8.k)` beats the document's `#h8`, where a rule of the document
 wins whatever the specificity).
 
-**Still open:** the first three lines of the table, and what they stand
-for: every `:host` and `:host(…)` rule, for every property.
+**What the row asked for** (answered whole by Phase 1018, the table above
+included): the first three lines of the table, and what they stand for —
+every `:host` and `:host(…)` rule, for every property. What the landing
+watch's page of 1,760 hosts still finds open around the mend is another
+row's work, and has one:
+[the rest of the host cascade](1018-the-rest-of-the-host-cascade.md) — a
+child in the tree does not inherit from its host in `getComputedStyle`,
+`:host .inner` and `:host > .inner` do not reach the child,
+`:host-context(…)`, `:is(:host)` and `:where(:host)` do not match the host,
+`:host(.a .b)` is kept as a rule where the browser drops it, and
+`matches()`/`querySelector` throw where the browser answers. Nothing of this
+row is left open.
 
 How it was seen:
 

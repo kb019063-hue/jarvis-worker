@@ -1120,9 +1120,14 @@ long SelectorList::matching_specificity(const Element& element, const Node* scop
 long SelectorList::matching_specificity_for_host(const Element& element) const {
     // CSS Scoping 1 §3.2: a `:host` rule of the shadow tree styles the host
     // element. `:host` is the subject of its selector and the grammar gives
-    // it no combinators, so the one compound must name it, and every other
-    // part of the compound — a type, an id, a class, an attribute, another
-    // pseudo-class — must match the element. The `:host()` argument, a
+    // it no combinators, so the one compound must name it. In its own shadow
+    // tree the host has no features: `:host`, `:host(...)` and
+    // `:host-context(...)` match it and nothing else does — so a compound
+    // that puts anything beside a `:host` — `:host:not(.x)`,
+    // `:host(.c):not(.z)`, a class, an id, a type, an attribute, any other
+    // pseudo-class — matches nothing (the condition belongs in the argument,
+    // which is what `:host(.c)` is). `:host:host` matches, and two
+    // `:host()`s match when both arguments do. The `:host()` argument, a
     // selector list, is asked of the element through the ordinary matcher
     // (built without `host_context`, so `:host` inside it still matches
     // nothing). §3.1: the specificity of `:host()` is that of a pseudo-class
@@ -1135,16 +1140,26 @@ long SelectorList::matching_specificity_for_host(const Element& element) const {
         if (!complex.combinators.empty() || complex.compounds.size() != 1) continue;
         const auto& compound = complex.compounds[0];
         if (!compound.pseudo_element.empty()) continue;
+        // The host has no features beside the ones `:host`-family pseudo-
+        // classes ask about: any other part of the compound refuses it.
+        if (!compound.any_type || !compound.ids.empty() || !compound.classes.empty() ||
+            !compound.attributes.empty()) {
+            continue;
+        }
         bool names_host = false;
+        bool refused = false;
         for (const auto& pseudo : compound.pseudos) {
-            if (pseudo.kind != Pseudo::Host) continue;
+            if (pseudo.kind != Pseudo::Host) {
+                refused = true;
+                break;
+            }
             names_host = true;
             if (pseudo.list && !pseudo.list->matches(element)) {
-                names_host = false;
+                refused = true;
                 break;
             }
         }
-        if (!names_host) continue;
+        if (refused || !names_host) continue;
         if (!matcher.match_compound(compound, element)) continue;
         most = std::max(most, SelectorSpecificity::of_complex(complex));
     }

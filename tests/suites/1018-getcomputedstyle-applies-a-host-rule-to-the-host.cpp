@@ -27,6 +27,8 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "<div id=h4></div><div id=h5></div><div id=h6></div><div id=h7></div>"
         "<div id=h9></div><div id=h10></div><div id=h11></div><div id=h12></div>"
         "<div id=h14></div><div id=h15></div><div id=h16 class=k></div><div id=h17 class=k></div>"
+        "<div id=h18 class=k></div><div id=h19 class=k></div><div id=h20 class=k></div>"
+        "<div id=h21></div><div id=h22 class=k></div>"
         "<div id=hd style=\"color:rgb(7,0,0)\"></div>"
         "<script>"
         "function tree(id, css, mode) {"
@@ -47,6 +49,11 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "tree('h15', ':host{color:rgb(8,0,0)}');"
         "tree('h16', ':host(.k){color:rgb(1,1,1)} :host(#h16.k){color:rgb(2,2,2)}');"
         "tree('h17', ':host(#h17.k){color:rgb(2,2,2)} :host(.k){color:rgb(1,1,1)}');"
+        "tree('h18', ':host:not(.nomatch){color:rgb(1,2,3)}');"
+        "tree('h19', ':host(.k):not(.z){color:rgb(1,2,3)}');"
+        "tree('h20', ':host(:not(.nomatch)){color:rgb(1,2,3)}');"
+        "tree('h21', ':host:host{color:rgb(1,2,3)}');"
+        "tree('h22', ':host(.k):host(.k){color:rgb(1,2,3)}');"
         "</script></body></html>");
     js.notify_document_loaded();
     js.eval(R"JS(
@@ -103,6 +110,19 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         // §3.1: the argument of :host() counts, whatever the order of the rules.
         ok('argument specificity, first order', color('h16'), 'rgb(2, 2, 2)');
         ok('argument specificity, second order', color('h17'), 'rgb(2, 2, 2)');
+
+        // ---- the watch's send-back of 10 December: in its own shadow tree
+        // the host has no features. `:host`, `:host(...)` and
+        // `:host-context(...)` match it and nothing else does, so a compound
+        // that puts anything beside a :host matches nothing — the condition
+        // belongs in the argument, which is what :host(.k) is. ----
+        ok('host beside :not matches nothing', color('h18'), 'rgb(0, 0, 0)');
+        ok('host(.k) beside :not matches nothing', color('h19'), 'rgb(0, 0, 0)');
+        // `:host(:not(...))` is how the condition is written, and it matches.
+        ok('the condition inside the argument', color('h20'), 'rgb(1, 2, 3)');
+        // Two of the family beside each other match when both do.
+        ok('host:host', color('h21'), 'rgb(1, 2, 3)');
+        ok('host(.k):host(.k)', color('h22'), 'rgb(1, 2, 3)');
         // A `:host` rule of the document styles nothing: the host is matched
         // from its own tree, and the document has none of it. The head's
         // `:host` is !important on purpose — had it matched, it would have

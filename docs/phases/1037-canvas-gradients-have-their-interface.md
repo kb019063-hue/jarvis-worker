@@ -99,12 +99,45 @@ of an own closure (about 12 ns per read here). No optimization is claimed.
 An initial shorter calibration is in `1037-cost.log`; the longer final run
 above supersedes it and had the machine to itself.
 
-## Remaining gates
+## Native, sanitizer and regression gates
 
 Canonical `make -j2 asan-suite
 SUITE=tests/suites/1037-canvas-gradients-have-their-interface.cpp` passed after
 the push, alone, with no ASan/UBSan report (`build/1037-asan-suite.log`). The
 canonical command disables LSan; explicit weak-context and heap-cell tests
 supply the focused lifetime assertions. Production source remains `248233b5`.
-Broad, strict regression and exclusive fuzz results are still in progress.
-Not ready for landing.
+
+- Full normal run: **952 suites plus 114 cross-origin checks**, zero failures
+  (`build/1037-test.log`).
+- Twelve broad targets passed their gates: HTML 1973/1973; JS 1154/1158
+  (everyday 90/90); DOM 678/678 (everyday 68/68); URL 1188/1188;
+  XML 1718/1718 with 261 canonical forms; WPT 9570/9824, all 254 failures
+  listed and none unlisted.
+- Four tree differential modes, 1500 pages each, zero corrected-reference
+  differences. XML differential: 4000 documents, zero differences; 3000
+  round trips all equal.
+- Render conformance: 77/78 with one existing recorded failure; body-origin
+  41/41; data-URL checks 45016/45016. Chromium layout: 35/35 pages,
+  308 boxes. Computed-style ledger remains exact with 13 existing differences.
+  Selectors: 5542 questions/18992 answers, zero disagreements/cascade drift.
+- Strict main/candidate PNG comparisons: **119 pages, zero differing pixels,
+  zero errors, tolerance 0** (`build/1037-strict{,-body}.log`).
+- Surrounding canvas DOM control through jsdom: **80/80 lines equal on both
+  binaries** (`build/1037-jsdom-{main,candidate}.log`), reusing Phase 1001's
+  control without edits. jsdom has no canvas backend and is not the gradient
+  oracle.
+
+Logs: `build/1037-broad.log` and its per-target logs. No existing expectations,
+floors or ledgers were relaxed. Exclusive `make fuzz` passed all seven lanes,
+with no other heavy check/build/timing alongside it: 400 parser mutations,
+400 pipeline runs, 1927 XML round trips + 600 mutations, 2400 media cases,
+5009 colour inputs, Brotli 53 valid/49 capped/6 invalid/2000 mutations and
+network 57 curated + 150 mutations (4/4 planted controls caught). Zero
+findings/crashes (`build/1037-fuzz.log`).
+
+A final run through the landing session's own `tools/watch/try.sh` on the same
+427-question page confirms **247 mended, zero LOST**; 51 existing differences
+are the same 48 interpolated pixels and three offscreen restore reads
+(`build/1037-watch-trial.log`). Source remains frozen at `248233b5`.
+Local acceptance is complete. Final head CI and the landing session's
+independent integration/lot remain before merge; the owner does not self-merge.

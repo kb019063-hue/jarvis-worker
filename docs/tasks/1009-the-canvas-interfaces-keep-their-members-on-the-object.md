@@ -99,7 +99,7 @@ API gaps, `Worker`, `BroadcastChannel`, `SharedWorker`, and the event-interface
 shape differences. The table and counts above are the historical observation
 before Phase 1019. The canvas-interface task is not closed or struck out.
 
-## Phase 1037: CanvasGradient only (implementation under verification)
+## Phase 1037: CanvasGradient only
 
 [Phase 1037](../phases/1037-canvas-gradients-have-their-interface.md)
 ([finding](../findings/1037-gradients-were-plain-objects-with-captured-methods.md))

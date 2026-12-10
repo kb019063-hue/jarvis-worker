@@ -13,5 +13,11 @@ expose the interface too.
 
 See the [phase](../phases/1037-canvas-gradients-have-their-interface.md) for
 commands and acceptance evidence. Main is genuinely red on interface
-exposure; remaining acceptance is in progress, and this is not yet ready.
+exposure. Source `248233b5` mends 247 script answers and 162 actual PNG samples,
+zero LOST; 48 interpolated-pixel differences and three offscreen restored-style
+reads remain unchanged. The latter are visibly red and separately queued.
+Canonical own ASan/UBSan, 952 native suites + 114 cross-origin checks, twelve
+broad gates, strict 119-page pixels and seven exclusive fuzz lanes passed.
+Isolated creation cost is within control noise; repeated method lookup is
+5.99% slower, with equal RSS medians. This is an interface fix, not a speedup.
 Every other part of the wider canvas-interface task stays open.

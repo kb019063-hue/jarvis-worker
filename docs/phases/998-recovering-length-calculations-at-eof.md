@@ -21,6 +21,8 @@ before decoding escapes or discarding comments: `calc(1px + \\28 2px` does
 not acquire a real parenthesis and `calc(1/**/px` does not acquire a dimension.
 An `!important` still inside a function at EOF is not declaration priority.
 Comments at the end of input are consumed at EOF, without joining tokens.
+A colon inside a comment before the declaration separator is skipped when
+locating the source value; otherwise it could bypass these token safeguards.
 
 ## Measurement
 
@@ -33,11 +35,12 @@ controls match both references. The suite
 `tests/suites/998-unclosed-calc-at-eof.cpp` additionally covers the property
 setter, priority, existing-value preservation, and margin.
 
-`make diff-values` passes on the combined tree: 200 cases, 5,426 graded answers
+`make diff-values` passes on the combined tree: 200 cases, 5,626 graded answers
 and zero disagreements. Main had 200 lines after Phase 996 fixed the 402
 `border-radius` disagreements; this phase removes all 200 remaining
-`unclosed-value` lines. Before Phase 996, the same fix took 602 to 402. Four added controls cover sums, nesting, an invalid
-write and a bang inside an unclosed function. The focused suite passes.
+`unclosed-value` lines. Before Phase 996, the same fix took 602 to 402. Five added controls cover sums, nesting, an invalid
+write, a bang inside an unclosed function and a comment before the declaration
+separator. The focused suite passes.
 
 The normal local checks passed: 932 engine suites and 114 cross-origin
 checks; HTML conformance 1,973/1,973, JS 1,154/1,158, DOM 678/678, URL

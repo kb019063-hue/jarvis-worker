@@ -58,7 +58,7 @@ HTML = '''<!doctype html><svg id="s" width="200" height="100" viewBox="0 0 20 10
 <svg id="offset" width="200" height="100" viewBox="10 20 20 10"><g id="offsetg"><rect width="1" height="1"/></g></svg>
 <svg id="turns" width="1000" height="1000"></svg>
 <svg id="no" width="200" height="100" viewBox="0 0 100 50"><svg id="ni" x="10" y="10" width="50" height="25" viewBox="0 0 10 5"><rect id="nr" width="1" height="1"/><g id="ng" transform="translate(2,3)"><rect id="ntr" width="1" height="1"/></g></svg></svg>
-<svg id="po" width="100" height="100"><svg id="pi" x="30" y="40" width="17" height="17"><rect id="pr" x="1" y="2" width="10" height="10"/><rect id="prr" x="1" y="2" width="10" height="10" transform="rotate(45)"/><g id="pg" transform="translate(5,6)"><rect width="4" height="4"/></g></svg><rect id="pd" x="5" y="5" width="4" height="4" style="display:none"/><rect id="pda" x="5" y="12" width="4" height="4" display="none"/><g style="display:none"><rect id="pdg" x="5" y="20" width="4" height="4"/></g><defs><rect id="pdefs" x="6" y="6" width="3" height="3"/></defs><rect id="pvis" x="50" y="10" width="6" height="6" style="visibility:hidden"/></svg>'''
+<svg id="po" width="100" height="100"><svg id="pi" x="30" y="40" width="17" height="17"><rect id="pr" x="1" y="2" width="10" height="10"/><rect id="prr" x="1" y="2" width="10" height="10" transform="rotate(45)"/><g id="pg" transform="translate(5,6)"><rect width="4" height="4"/></g></svg><rect id="pd" x="5" y="5" width="4" height="4" style="display:none"/><rect id="pda" x="5" y="12" width="4" height="4" display="none"/><g style="display:none"><rect id="pdg" x="5" y="20" width="4" height="4"/></g><defs><rect id="pdefs" x="6" y="6" width="3" height="3"/></defs><rect id="pvis" x="50" y="10" width="6" height="6" style="visibility:hidden"/><g id="pempty"></g><circle id="pr0" cx="70" cy="70" r="0"/><polygon id="pp1" points="80,80"/><image id="pimg" x="85" y="5" width="7" height="8"/><switch id="psw"><rect x="90" y="80" width="5" height="5"/></switch></svg>'''
 
 SCRIPT = r'''
 // The selector oracle's driver injects `OUT` and collects `name | hits=` lines;
@@ -330,6 +330,93 @@ P('gbr visibility hidden', function () {
   var b = gbr('po'), r = gbr('pvis');
   return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
           Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+});
+
+// getBBox next to getBoundingClientRect, from the landing session's second
+// send-back of #943: display: none empties getBBox in the attribute as in
+// the style, a <g>'s own display never counts (a rect in a hidden <g>
+// still measures), the containers answer their content when asked
+// directly, degenerate geometry keeps its place, and an empty <g>'s screen
+// box is the viewport's origin on the page rather than the document's.
+function bbox(id) {
+  var b = document.getElementById(id).getBBox();
+  return [Math.round(b.x * 100) / 100, Math.round(b.y * 100) / 100,
+          Math.round(b.width * 100) / 100, Math.round(b.height * 100) / 100];
+}
+function gbrres(id) {
+  var b = gbr('po'), r = gbr(id);
+  return [Math.round((r.x - b.x) * 100) / 100, Math.round((r.y - b.y) * 100) / 100,
+          Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100];
+}
+P('bbox display none', function () { return bbox('pd'); });
+P('bbox display attr', function () { return bbox('pda'); });
+P('bbox hidden g child', function () { return bbox('pdg'); });
+P('bbox in defs', function () { return bbox('pdefs'); });
+P('bbox visibility hidden', function () { return bbox('pvis'); });
+P('bbox empty g', function () { return bbox('pempty'); });
+P('bbox r0 circle', function () { return bbox('pr0'); });
+P('bbox one point polygon', function () { return bbox('pp1'); });
+P('bbox image', function () { return bbox('pimg'); });
+P('bbox switch', function () { return bbox('psw'); });
+P('gbr empty g residual', function () { return gbrres('pempty'); });
+P('gbr r0 circle residual', function () { return gbrres('pr0'); });
+P('gbr one point polygon residual', function () { return gbrres('pp1'); });
+P('gbr image residual', function () { return gbrres('pimg'); });
+P('gbr switch residual', function () { return gbrres('psw'); });
+
+// No argument is a TypeError, not an absent slot: `multiply()` read past an
+// empty argument list and ended the engine (exit 139) where Chromium 158
+// throws. A wrong kind of argument throws everywhere; too many arguments
+// are ignored; the members take a finite double on SVGMatrix and an
+// unrestricted one on DOMMatrix.
+function thr(f) { try { f(); return 'no throw'; } catch (e) { return e.name; } }
+P('multiply no argument', function () { return thr(function () { freshM().multiply(); }); });
+P('multiply wrong kind', function () { return thr(function () { freshM().multiply('x'); }); });
+P('multiply null', function () { return thr(function () { freshM().multiply(null); }); });
+P('multiply undefined', function () { return thr(function () { freshM().multiply(undefined); }); });
+P('multiply too many', function () { return m6(freshM().multiply(freshM(), 5, 9)); });
+P('translate no argument', function () { return thr(function () { freshM().translate(); }); });
+P('scale no argument', function () { return thr(function () { freshM().scale(); }); });
+P('rotate no argument', function () { return thr(function () { freshM().rotate(); }); });
+P('skewX no argument', function () { return thr(function () { freshM().skewX(); }); });
+P('rotateFromVector no argument', function () { return thr(function () { freshM().rotateFromVector(); }); });
+P('scaleNonUniform no argument', function () { return thr(function () { freshM().scaleNonUniform(); }); });
+P('inverse too many', function () { return m6(freshM().inverse(1, 2)); });
+P('translate too many', function () { return m6(freshM().translate(1, 2, 9)); });
+P('matrixTransform no argument', function () {
+  var s = document.getElementById('po');
+  return thr(function () { s.createSVGPoint().matrixTransform(); });
+});
+P('matrixTransform null', function () {
+  var s = document.getElementById('po');
+  return thr(function () { s.createSVGPoint().matrixTransform(null); });
+});
+P('matrixTransform wrong kind', function () {
+  var s = document.getElementById('po');
+  return thr(function () { s.createSVGPoint().matrixTransform(5); });
+});
+P('matrixTransform too many', function () {
+  var s = document.getElementById('po');
+  var p = s.createSVGPoint(); p.x = 3; p.y = 4;
+  var q = p.matrixTransform(s.createSVGMatrix(), 5);
+  return [q.x, q.y];
+});
+P('member set a non-finite', function () { return thr(function () { freshM().a = 'x'; }); });
+P('member set a NaN', function () { return thr(function () { freshM().a = NaN; }); });
+P('member set a Infinity', function () { return thr(function () { freshM().a = Infinity; }); });
+P('member set a numeric string', function () { var m = freshM(); m.a = '5'; return m.a; });
+P('member set a null', function () { var m = freshM(); m.a = null; return m.a; });
+P('member set a true', function () { var m = freshM(); m.a = true; return m.a; });
+P('point member set non-finite', function () {
+  var s = document.getElementById('po');
+  return thr(function () { var p = s.createSVGPoint(); p.x = 'a'; });
+});
+P('point member set numeric string', function () {
+  var p = document.getElementById('po').createSVGPoint();
+  p.x = '5'; return p.x;
+});
+P('DOMMatrix member set NaN', function () {
+  var m = new DOMMatrix(); m.a = NaN; return String(m.a);
 });
 '''
 

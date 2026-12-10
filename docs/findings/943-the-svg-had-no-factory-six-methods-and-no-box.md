@@ -51,3 +51,32 @@ layout box (Phase 943).
   the reference in the phase); on the row's own page — a rect at
   `(1,2,10,10)` — live Chromium 158 and this engine both answer
   `41 62 10 10`.
+
+## The landing session's trial
+
+Running the branch on the landing session's own page taught four things
+the row's table did not carry:
+
+- **A raw `args[i]` is a crash waiting for an empty call.**
+  `multiply` read `args[0]` before any `require_args`, and `Args` is a
+  `const std::vector&` — `args[0]` on an empty vector reads past the
+  end, which the trial's heap layout turned into `exit 139` where
+  Chromium throws `TypeError`. The rule for this engine: no index of
+  `args` without `require_args` first, and the wrong-kind TypeError is
+  the same message the browser names.
+- **SVGMatrix members are finite; DOMMatrix's are not.** Chromium 158
+  throws the TypeError for `m.a = 'x' | NaN | Infinity | undefined |
+  {}` and accepts `'5' | null | true` on `SVGMatrix` and `SVGPoint`,
+  but stores the NaN on `DOMMatrix` (unrestricted). One setter rule for
+  both would have been wrong either way.
+- **`getBBox` and `getBoundingClientRect` read `display` differently.**
+  For the screen box, `display: none` anywhere empties it. For
+  `getBBox`, `display: none` on the element itself or on an ancestor
+  `<svg>` empties it, but a `<g>`'s own display never counts — a rect
+  in a hidden `<g>` still measures — and a hidden child drops out of
+  the parent's union.
+- **`SVGGraphicsElement` is a smaller set than "the SVG tags with
+  geometry".** Chromium 158 gives `defs` and `switch` a `getBBox`
+  (their content) and withholds it from `clipPath`, `mask`, `pattern`,
+  `marker`, `title`, `desc` and the gradients — the interface chain,
+  not the tag's shape, decides.

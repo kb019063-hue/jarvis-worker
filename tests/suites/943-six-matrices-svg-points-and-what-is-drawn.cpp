@@ -39,7 +39,7 @@ TEST(a_matrix_has_six_more_methods_svg_points_and_svg_boxes) {
     // truncated rather than parsed. The page is the row's probe with an
     // explicit position (margin 0, the outer svg in an absolute div at
     // 10,20) so every box below is layout arithmetic a reader can do.
-    S("document.body.innerHTML = '<div style=\"position:absolute;left:10px;top:20px\"><svg id=\"po\" width=\"200\" height=\"100\"><svg id=\"pi\" x=\"30\" y=\"40\" width=\"17\" height=\"17\"><rect id=\"pr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\"/><rect id=\"prr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\" transform=\"rotate(45)\"/><g id=\"pg\" transform=\"translate(5,6)\"><rect width=\"4\" height=\"4\"/></g></svg><svg id=\"pe\" x=\"120\" y=\"10\" width=\"17\" height=\"17\"></svg></svg></div><svg id=\"nw\" style=\"position:absolute;left:10px;top:20px\" width=\"400\" height=\"300\"><rect id=\"r7\" x=\"120\" y=\"10\" width=\"10\" height=\"10\" style=\"display:none\"/><rect id=\"r7b\" x=\"120\" y=\"30\" width=\"10\" height=\"10\" display=\"none\"/><g id=\"g7\" style=\"display:none\"><rect id=\"r7c\" x=\"120\" y=\"50\" width=\"10\" height=\"10\"/></g><defs><rect id=\"r10\" x=\"1\" y=\"1\" width=\"5\" height=\"5\"/></defs><clipPath id=\"cp\"><rect id=\"r11\" x=\"2\" y=\"2\" width=\"5\" height=\"5\"/></clipPath><mask id=\"mk\"><rect id=\"r12\" x=\"3\" y=\"3\" width=\"5\" height=\"5\"/></mask><pattern id=\"pt\" width=\"10\" height=\"10\"><rect id=\"r13\" x=\"4\" y=\"4\" width=\"5\" height=\"5\"/></pattern><marker id=\"mr\" markerWidth=\"10\" markerHeight=\"10\"><rect id=\"r14\" x=\"5\" y=\"5\" width=\"5\" height=\"5\"/></marker><symbol id=\"sy\" width=\"10\" height=\"10\"><rect id=\"r15\" x=\"6\" y=\"6\" width=\"5\" height=\"5\"/></symbol><rect id=\"rok\" x=\"10\" y=\"10\" width=\"10\" height=\"10\"/><use id=\"u1\" href=\"#sy\" x=\"50\" y=\"50\"/><rect id=\"rvis\" x=\"200\" y=\"10\" width=\"10\" height=\"10\" style=\"visibility:hidden\"/></svg>';");
+    S("document.body.innerHTML = '<div style=\"position:absolute;left:10px;top:20px\"><svg id=\"po\" width=\"200\" height=\"100\"><svg id=\"pi\" x=\"30\" y=\"40\" width=\"17\" height=\"17\"><rect id=\"pr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\"/><rect id=\"prr\" x=\"1\" y=\"2\" width=\"10\" height=\"10\" transform=\"rotate(45)\"/><g id=\"pg\" transform=\"translate(5,6)\"><rect width=\"4\" height=\"4\"/></g></svg><svg id=\"pe\" x=\"120\" y=\"10\" width=\"17\" height=\"17\"></svg></svg></div><svg id=\"nw\" style=\"position:absolute;left:10px;top:20px\" width=\"400\" height=\"300\"><rect id=\"r7\" x=\"120\" y=\"10\" width=\"10\" height=\"10\" style=\"display:none\"/><rect id=\"r7b\" x=\"120\" y=\"30\" width=\"10\" height=\"10\" display=\"none\"/><g id=\"g7\" style=\"display:none\"><rect id=\"r7c\" x=\"120\" y=\"50\" width=\"10\" height=\"10\"/></g><defs id=\"d1\"><rect id=\"r10\" x=\"1\" y=\"1\" width=\"5\" height=\"5\"/></defs><clipPath id=\"cp\"><rect id=\"r11\" x=\"2\" y=\"2\" width=\"5\" height=\"5\"/></clipPath><mask id=\"mk\"><rect id=\"r12\" x=\"3\" y=\"3\" width=\"5\" height=\"5\"/></mask><pattern id=\"pt\" width=\"10\" height=\"10\"><rect id=\"r13\" x=\"4\" y=\"4\" width=\"5\" height=\"5\"/></pattern><marker id=\"mr\" markerWidth=\"10\" markerHeight=\"10\"><rect id=\"r14\" x=\"5\" y=\"5\" width=\"5\" height=\"5\"/></marker><symbol id=\"sy\" width=\"10\" height=\"10\"><rect id=\"r15\" x=\"6\" y=\"6\" width=\"5\" height=\"5\"/></symbol><rect id=\"rok\" x=\"10\" y=\"10\" width=\"10\" height=\"10\"/><use id=\"u1\" href=\"#sy\" x=\"50\" y=\"50\"/><rect id=\"rvis\" x=\"200\" y=\"10\" width=\"10\" height=\"10\" style=\"visibility:hidden\"/><g id=\"ge\"/><circle id=\"cr0\" cx=\"300\" cy=\"40\" r=\"0\"/><polygon id=\"po1\" points=\"320,40\"/><image id=\"im\" x=\"330\" y=\"40\" width=\"8\" height=\"9\"/><switch id=\"sw\"><rect x=\"345\" y=\"40\" width=\"6\" height=\"7\"/></switch></svg>';");
     assert(S("document.getElementById('pi')") != "null");
 
     // The six members of a matrix, as "a,b,c,d,e,f": the first four to
@@ -202,5 +202,86 @@ TEST(a_matrix_has_six_more_methods_svg_points_and_svg_boxes) {
     assert(box("r15") == "0,0,0,0");
     assert(box("rok") == "20,30,10,10");
     assert(box("u1") == "66,76,5,5");
-    assert(box("rvis") == "210,30,10,10");
+
+    // --- No argument is a TypeError, not an absent slot (send-back #2). ---
+    // The landing session's second trial of this pull request called the
+    // matrix methods with no argument and this engine ended on the spot
+    // (exit 139): `multiply` read `args[0]` past an empty list, undefined
+    // behaviour where Chromium 158 throws TypeError. Every method under no
+    // argument throws there, a wrong kind of argument throws, and too many
+    // arguments are ignored.
+    auto throws = [&](const std::string& expr) {
+        return Se("(function(){try{" + expr + ";return 'no';}catch(e){return e.name;}})()");
+    };
+    const std::string M = "document.getElementById('po').createSVGMatrix()";
+    assert(throws(M + ".multiply()") == "TypeError");
+    assert(throws(M + ".multiply('x')") == "TypeError");
+    assert(throws(M + ".multiply(null)") == "TypeError");
+    assert(throws(M + ".multiply(undefined)") == "TypeError");
+    assert(throws(M + ".translate()") == "TypeError");
+    assert(throws(M + ".scale()") == "TypeError");
+    assert(throws(M + ".rotate()") == "TypeError");
+    assert(throws(M + ".skewX()") == "TypeError");
+    assert(throws(M + ".rotateFromVector()") == "TypeError");
+    assert(throws(M + ".scaleNonUniform()") == "TypeError");
+    assert(throws("document.getElementById('po').createSVGPoint().matrixTransform()") == "TypeError");
+    assert(throws("document.getElementById('po').createSVGPoint().matrixTransform(null)") == "TypeError");
+    assert(throws("document.getElementById('po').createSVGPoint().matrixTransform(5)") == "TypeError");
+    assert(call("inverse", "1,2") == call("inverse", ""));
+    assert(call("scaleNonUniform", "2,3,9") == call("scaleNonUniform", "2,3"));
+    // The members take a finite double: 'x', NaN and Infinity are the
+    // TypeError, '5' converts and null is 0. DOMMatrix, whose members are
+    // unrestricted, stores the NaN instead.
+    assert(throws(M + ".a='x'") == "TypeError");
+    assert(throws(M + ".a=NaN") == "TypeError");
+    assert(throws(M + ".a=Infinity") == "TypeError");
+    assert(Se("(function(){var m=" + M + ";m.a='5';return String(m.a);})()") == "5");
+    assert(Se("(function(){var m=" + M + ";m.a=null;return String(m.a);})()") == "0");
+    assert(throws("var p=document.getElementById('po').createSVGPoint();p.x='a'") == "TypeError");
+    assert(Se("(function(){var p=document.getElementById('po').createSVGPoint();"
+              "p.x='5';return String(p.x);})()") == "5");
+    assert(Se("(function(){var m=new DOMMatrix();m.a=NaN;return String(m.a);})()") == "NaN");
+
+    // --- What getBBox answers, next to what getBoundingClientRect does. ---
+    auto bbox = [&](const char* id) {
+        return Se("([document.getElementById('" + std::string(id) +
+                  "').getBBox()].map(function(r)"
+                  "{return [r.x,r.y,r.width,r.height].map(function(v)"
+                  "{return Math.round(v*100)/100;}).join(',');})[0])");
+    };
+    // display: none empties the box -- in the attribute as in the style --
+    // while visibility: hidden keeps it, and a rect inside a hidden <g>
+    // still measures: Chromium 158 answers the content there, because a
+    // <g>'s own display never counts in getBBox (the trial's page showed
+    // this engine zeroing it).
+    assert(bbox("r7") == "0,0,0,0");
+    assert(bbox("r7b") == "0,0,0,0");
+    assert(bbox("r7c") == "120,50,10,10");
+    assert(bbox("rvis") == "200,10,10,10");
+    // The containers answer their content when asked directly -- a rect
+    // standing in one answers its own geometry either way.
+    assert(bbox("d1") == "1,1,5,5");
+    assert(bbox("r10") == "1,1,5,5");
+    assert(bbox("r11") == "2,2,5,5");
+    assert(bbox("sy") == "6,6,5,5");
+    assert(bbox("r15") == "6,6,5,5");
+    assert(bbox("sw") == "345,40,6,7");
+    assert(bbox("im") == "330,40,8,9");
+    // Degenerate geometry keeps its place: a r=0 circle its centre, a
+    // one-point polygon its point; an empty <g> has no box at all.
+    assert(bbox("cr0") == "300,40,0,0");
+    assert(bbox("po1") == "320,40,0,0");
+    assert(bbox("ge") == "0,0,0,0");
+    // getBoundingClientRect of the same set: empty geometry is the
+    // viewport's origin on the page -- (10,20), not the document's corner
+    // -- degenerate geometry maps its point, and what is never drawn
+    // answers 0,0,0,0.
+    assert(box("ge") == "10,20,0,0");
+    assert(box("cr0") == "310,60,0,0");
+    assert(box("po1") == "330,60,0,0");
+    assert(box("im") == "340,60,8,9");
+    assert(box("sw") == "355,60,6,7");
+    assert(box("d1") == "0,0,0,0");
+    assert(box("sy") == "0,0,0,0");
+    assert(box("g7") == "0,0,0,0");
 }

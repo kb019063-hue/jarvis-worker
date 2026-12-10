@@ -131,6 +131,95 @@ filling the viewport.
 - `security-worker` (17 checks), `dom-conformance` (678/678),
   `check_suites` (505 files), `check_numbers`: green.
 
+## The second send-back
+
+The landing session ran this branch's head on its own trial page and
+sent it back twice.
+
+**The crash.** `root.createSVGMatrix().multiply()` with no argument
+ended the engine — `exit 139`, a segmentation fault — where Chromium 158
+and `main` both throw `TypeError`. `define_matrix_operations` read
+`args[0]` with no `require_args` first, and `Args` is
+`const std::vector<JsValue>&`: `args[0]` on an empty vector is
+undefined behaviour, a read past the end whose garbage `as_matrix` then
+walked. Phase 920's `multiply` had the same latent read; the trial's
+heap layout turned it fatal. Every other method already called
+`require_args` first and threw cleanly. Fixed by the brand-check
+message before the read.
+
+**The two wrong lines.** `m.a = 'x'` answered
+`string NaN 0 0 1 0 0` (the write stored a NaN) and `p.x = 'a'`
+answered `string NaN`, where Chromium throws `TypeError`. Probed
+member by member on Chromium 158: SVGMatrix's `a`..`f` and SVGPoint's
+`x`,`y` take a *finite* double — `'5'` converts to 5, `null` is 0,
+`true` is 1, and `'x'`, `NaN`, `Infinity`, `undefined`, `{}` are the
+TypeError — while DOMMatrix's members are unrestricted and store the
+NaN. The setters now check `std::isfinite` on the SVGMatrix and
+SVGPoint side only.
+
+**The argument audit** the send-back asked for: every method this phase
+added under no argument, a wrong kind, and too many, with the process's
+exit status — all TypeError, TypeError, and the extras ignored
+(`inverse(1, 2)` answers `inverse()`, `translate(1, 2, 9)` ignores the
+third), the engine ending at 0 every time. The audit is pinned twice:
+as probes in `tools/conformance/verify_svg_ctm.py`, compared against
+Chromium 158 live, and as assertions in the row's suite.
+
+**The trial page, run to the end.** The landing session's page (84
+elements × five queries plus112 API lines = 532 questions, svg.html and
+svg.js from the comment on #943) now runs to its last line on this
+engine — `exit 0` — and is diffed question by question against Chromium
+158 on the same files: **the engine agrees on every row this phase
+owns** — every matrix, point, factory, `getBBox`, `getCTM`,
+`getBoundingClientRect` of SVG geometry. The107 rows that still differ
+are all in categories outside this row, counted so a reader can see
+they are not this phase's: `getClientRects` (58, the layout gap the
+optional list names), the other factories and members Chromium has and
+no row claims (`createSVGTransform`, `SVGAngle`/`SVGLength`/
+`SVGNumber`, `root.getElementById`, `currentScale`, … — 22), CSS
+transforms, which this engine's layout does not apply to SVG geometry
+(7), text boxes (4, optional), path methods `getTotalLength` /
+`getPointAtLength` / `isPointInFill` (4), the SVGTransformList on
+`transform.baseVal` (4), the inline-`<svg>` baseline offset (4,
+optional), `elementFromPoint` (3), `getComputedStyle`'s `width` (1) and
+the HTML `div` inside a `foreignObject` (1).
+
+**What the page exposed in this row's own answers**, all measured
+against Chromium 158 before the fix:
+
+- An empty `<g>` answered `0 0 0 0` — the viewport origin left in user
+  space — where Chromium answers `10 20 0 0`, the origin mapped to the
+  page. Rendered with nothing to draw now maps `(0,0)` through the full
+  chain.
+- A `r=0` circle answered `0 0 0 0` where Chromium answers its centre
+  (`100 50 0 0`), a one-point polygon its point (`5 5 0 0`); an empty
+  path stays empty. `<image>` and `<foreignObject>` had no geometry at
+  all (`0 0 0 0` against `350 10 20 20`).
+- `getBBox` zeroed nothing it should not have kept and kept what it
+  should have zeroed, in a split that only the trial page shows:
+  `display: none` on the element itself empties it (attribute and
+  style), `display: none` on an ancestor `<svg>` or on the page around
+  it empties it, but a `<g>`'s own display never counts — a rect in a
+  hidden `<g>` measures `10 20 30 40` — and a hidden child drops out
+  of its parent's union.
+- `<defs>` and `<switch>` are SVGGraphicsElement in Chromium 158: their
+  `getBBox` answers the content inside (`0 0 3 4`) and their `getCTM`
+  is the identity. `clipPath`, `mask`, `pattern`, `marker`, `title`,
+  `desc` and the gradients are not: their `getBBox` is a TypeError,
+  and `getBoundingClientRect` answers `0 0 0 0` for all of them —
+  never-drawn is not an empty box at the origin.
+- Two suites pinned the old reading and were corrected with the
+  measurement in their comments: `374-the-svg-interfaces-that-were-all-one`
+  (`defs instanceof SVGGraphicsElement` was `false`, Chromium 158 says
+  `true`) and `433-svg-bbox-is-the-geometry` (`defs.getBBox` was
+  `undefined`, Chromium 158 says `function`).
+
+**Second-send-back verification**: `verify_svg_ctm.py` **146/146**
+(105 of the first round plus the audit, the member writes and the
+`getBBox`/`getBoundingClientRect` pairs above), `./build/test_suite`
+**946/946**, `security-worker` 17/0, `dom-conformance` 678/678,
+`check_suites`, `check_numbers`, `check_docs --base origin/main`: green.
+
 ## What is left
 
 Nothing in this row: the four lines of the task's table are fixed and

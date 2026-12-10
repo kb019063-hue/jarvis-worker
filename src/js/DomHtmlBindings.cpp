@@ -743,16 +743,25 @@ static const auto six = [](const TransformMatrix2D& m) {
 };
 
 // The six members `a`…`f`; the interface's name only reaches a page that
-// borrows the accessor and calls it on something else.
-void define_matrix_members(Iface& I, const char* interface_name) {
+// borrows the accessor and calls it on something else. `finite_only` is
+// Chromium 158's split: SVGMatrix takes a finite double — `m.a = 'x'`,
+// `= NaN`, `= Infinity` and `= undefined` throw the TypeError while `'5'`,
+// `null` and `true` convert — and DOMMatrix, whose members are
+// unrestricted, stores the NaN.
+void define_matrix_members(Iface& I, const char* interface_name, bool finite_only) {
     static const char* names[] = {"a", "b", "c", "d", "e", "f"};
     for (std::size_t i = 0; i < 6; ++i) {
         I.accessor(names[i], [i, interface_name](Realm&) {
             auto& state = this_state<SvgMatrixState>(interface_name);
             return num(state.values[i]);
-        }, [i, interface_name](Realm&, const JsValue& value) {
+        }, [i, interface_name, finite_only](Realm&, const JsValue& value) {
             auto& state = this_state<SvgMatrixState>(interface_name);
-            state.values[i] = static_cast<float>(to_double(value));
+            const double number = to_double(value);
+            if (finite_only && !std::isfinite(number))
+                js_throw_type_error(std::string("Failed to set the '") + names[i] +
+                                    "' property on '" + interface_name +
+                                    "': The provided double value is non-finite.");
+            state.values[i] = static_cast<float>(number);
         });
     }
 }
@@ -767,6 +776,13 @@ void define_matrix_operations(Iface& I) {
                                 (m.c * m.f - m.d * m.e) / det, (m.b * m.e - m.a * m.f) / det});
     });
     I.method("multiply", 1, [](Realm& r, Args args) {
+        // No argument is a TypeError, not an absent slot: `args[0]` on an
+        // empty vector is undefined behaviour, and the landing session's
+        // trial of #943 caught this build ending on it (exit 139) where
+        // Chromium 158 throws.
+        if (args.empty())
+            js_throw_type_error("Failed to execute 'multiply' on 'SVGMatrix': "
+                                "parameter 1 is not of type 'SVGMatrix'.");
         SvgMatrixState* other = as_matrix(args[0], "multiply");
         const TransformMatrix2D theirs(other->values[0], other->values[1], other->values[2],
                                        other->values[3], other->values[4], other->values[5]);
@@ -841,7 +857,7 @@ void define_matrix_operations(Iface& I) {
 }
 
 void setup_svg_matrix(Iface& I) {
-    define_matrix_members(I, "SVGMatrix");
+    define_matrix_members(I, "SVGMatrix", true);
     define_matrix_operations(I);
 }
 
@@ -849,15 +865,25 @@ void setup_svg_matrix(Iface& I) {
 // Chromium 158 answers `new SVGPoint()` with a TypeError (only
 // `createSVGPoint()` makes one) and writes to `x` and `y`.
 void setup_svg_point(Iface& I) {
+    // Chromium 158 takes a finite double in the point's members too:
+    // `p.x = 'a'` throws the TypeError, `'5'` converts, `null` is 0.
     I.accessor("x",
         [](Realm&) { return num(this_state<SvgPointState>("SVGPoint").x); },
         [](Realm&, const JsValue& value) {
-            this_state<SvgPointState>("SVGPoint").x = static_cast<float>(to_double(value));
+            const double number = to_double(value);
+            if (!std::isfinite(number))
+                js_throw_type_error("Failed to set the 'x' property on 'SVGPoint': "
+                                    "The provided double value is non-finite.");
+            this_state<SvgPointState>("SVGPoint").x = static_cast<float>(number);
         });
     I.accessor("y",
         [](Realm&) { return num(this_state<SvgPointState>("SVGPoint").y); },
         [](Realm&, const JsValue& value) {
-            this_state<SvgPointState>("SVGPoint").y = static_cast<float>(to_double(value));
+            const double number = to_double(value);
+            if (!std::isfinite(number))
+                js_throw_type_error("Failed to set the 'y' property on 'SVGPoint': "
+                                    "The provided double value is non-finite.");
+            this_state<SvgPointState>("SVGPoint").y = static_cast<float>(number);
         });
     // The point on the right of the matrix: (x·a + y·c + e, x·b + y·d + f),
     // as a fresh SVGPoint. Chromium 158 takes an SVGMatrix — a plain
@@ -911,7 +937,7 @@ JsValue construct_dom_matrix(Realm& r, const InterfaceDef&, Args args, const JsV
 }
 
 void setup_dom_matrix(Iface& I) {
-    define_matrix_members(I, "DOMMatrix");
+    define_matrix_members(I, "DOMMatrix", false);
     define_matrix_operations(I);
     // `is2D` is DOMMatrix's own (SVGMatrix has none — Chromium 158 answers
     // `undefined` there): false for a matrix built from sixteen numbers,
@@ -1816,10 +1842,15 @@ void setup_svg_fit_to_view_box(Iface& I) {
 bool is_svg_graphics_element(const Node& node) {
     if (!is_svg_node(node)) return false;
     const std::string& tag = static_cast<const Element&>(node).tag_name();
+    // `defs` and `switch` are SVGGraphicsElement in Chromium 158 -- their
+    // `getBBox()` answers the content inside -- while `clipPath`, `mask`,
+    // `pattern`, `marker`, `title` and the gradients are not: their
+    // `getBBox` is a TypeError there, as this predicate answers.
     return tag == "svg" || tag == "symbol" || tag == "marker" || tag == "pattern" || tag == "view" ||
            tag == "g" || tag == "rect" || tag == "circle" || tag == "ellipse" || tag == "line" ||
            tag == "path" || tag == "polygon" || tag == "polyline" || tag == "text" || tag == "tspan" ||
-           tag == "textPath" || tag == "use" || tag == "image" || tag == "foreignObject" || tag == "a";
+           tag == "textPath" || tag == "use" || tag == "image" || tag == "foreignObject" || tag == "a" ||
+           tag == "defs" || tag == "switch";
 }
 
 // The geometry attributes that are lengths, and the elements that carry each.
@@ -5284,9 +5315,15 @@ void register_html_interfaces() {
     register_interface(InterfaceDef{"SVGTextElement", "SVGTextPositioningElement", setup_svg_text_element, nullptr, 0, nullptr});
     register_interface(InterfaceDef{"SVGTSpanElement", "SVGTextPositioningElement", setup_svg_tspan_element, nullptr, 0, nullptr});
     register_interface(InterfaceDef{"SVGTextPathElement", "SVGTextContentElement", setup_svg_text_path_element, nullptr, 0, nullptr});
+    // `defs` is a graphics element after all: Chromium 158 answers its
+    // `getBBox()` with the content inside (`0 0 3 4` for a `3x4` rect),
+    // and its `getCTM()`.
+    register_interface({"SVGDefsElement", "SVGGraphicsElement", nullptr, nullptr, 0, nullptr});
     // Interfaces of their own, but not graphics elements: they inherit
-    // SVGElement, so none of them has `getBBox()`.
-    for (const char* name : {"SVGDefsElement", "SVGDescElement", "SVGMetadataElement", "SVGStyleElement",
+    // SVGElement, so none of them has `getBBox()` -- measured on the
+    // landing session's trial page, where `clipPath`, `mask`, `pattern`,
+    // `marker`, `title`, `desc` and the gradients all throw.
+    for (const char* name : {"SVGDescElement", "SVGMetadataElement", "SVGStyleElement",
                              "SVGScriptElement", "SVGStopElement", "SVGLinearGradientElement",
                              "SVGRadialGradientElement", "SVGClipPathElement", "SVGMaskElement",
                              "SVGFilterElement", "SVGFEGaussianBlurElement", "SVGFEOffsetElement",

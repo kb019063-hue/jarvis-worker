@@ -71,8 +71,11 @@ const std::unordered_set<std::string>& known_properties() {
         "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
         "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
         "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
-        "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
-        "font-variant-caps", "font-variant-numeric", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
+        "font-kerning", "font-language-override", "font-optical-sizing", "font-size", "font-size-adjust",
+        "font-stretch", "font-style", "font-variant", "font-variant-alternates", "font-variant-caps",
+        "font-variant-east-asian", "font-variant-emoji", "font-variant-ligatures", "font-variant-numeric",
+        "font-variant-position", "font-variation-settings", "font-weight",
+        "gap", "grid", "grid-area", "grid-auto-columns",
         "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-gap", "grid-column-start",
         "grid-gap", "grid-row", "grid-row-end", "grid-row-gap", "grid-row-start", "grid-template",
         "grid-template-areas", "grid-template-columns", "grid-template-rows", "height", "hyphens",
@@ -457,6 +460,149 @@ struct PropertyRule {
     /// `ValueKind::Keyword` uses the shared CSS parser table.
     std::vector<const char*> keywords;
 };
+
+// -----------------------------------------------------------------------
+// The `font` and `font-variant` shorthands (CSS Fonts 4 §6.2 and §6.11).
+// Both references write `font` as nineteen longhands: the seven
+// `font-variant-*` longhands stand where `font-variant` stood, and every
+// longhand the shorthand covers but does not write takes its reset value
+// (Phase 1032, finding 1032). The seven are kept in the order the two
+// references serialize `font-variant` in — ligatures, alternates, caps,
+// numeric, east-asian, position, emoji — which is also the order the
+// expanded cssText lists them in when both references list them.
+// -----------------------------------------------------------------------
+
+const std::vector<std::string>& font_variant_longhands() {
+    static const std::vector<std::string> s_list = {
+        "font-variant-ligatures", "font-variant-alternates", "font-variant-caps",
+        "font-variant-numeric", "font-variant-east-asian", "font-variant-position",
+        "font-variant-emoji"};
+    return s_list;
+}
+
+const std::vector<std::string>& font_longhands() {
+    static const std::vector<std::string> s_list = [] {
+        std::vector<std::string> list = {"font-style"};
+        const auto& variant = font_variant_longhands();
+        list.insert(list.end(), variant.begin(), variant.end());
+        for (const char* name : {"font-weight", "font-stretch", "font-size", "line-height",
+                                 "font-family", "font-feature-settings", "font-kerning",
+                                 "font-language-override", "font-optical-sizing",
+                                 "font-size-adjust", "font-variation-settings"}) {
+            list.push_back(name);
+        }
+        return list;
+    }();
+    return s_list;
+}
+
+// The reset values: what a `font` shorthand gives a covered longhand it does
+// not write (CSS Fonts 4 §6.2's `<system-font>`-free reset table). The two
+// references answer these.
+const std::string& font_reset_of(const std::string& longhand) {
+    static const std::unordered_map<std::string, std::string> s_table = {
+        {"font-style", "normal"}, {"font-variant-ligatures", "normal"},
+        {"font-variant-alternates", "normal"}, {"font-variant-caps", "normal"},
+        {"font-variant-numeric", "normal"}, {"font-variant-east-asian", "normal"},
+        {"font-variant-position", "normal"}, {"font-variant-emoji", "normal"},
+        {"font-weight", "normal"}, {"font-stretch", "normal"},
+        {"font-feature-settings", "normal"}, {"font-kerning", "auto"},
+        {"font-language-override", "normal"}, {"font-optical-sizing", "auto"},
+        {"font-size-adjust", "none"}, {"font-variation-settings", "normal"},
+    };
+    static const std::string s_fallback = "normal";
+    auto found = s_table.find(longhand);
+    return found == s_table.end() ? s_fallback : found->second;
+}
+
+// `menu`, `caption`, `icon`, `message-box` and `small-caption` are the
+// system fonts both references accept as the whole value of `font`. `status`
+// both references refuse, and `-webkit-control` is Blink's alone (jsdom 31
+// refuses it), so this engine refuses it too and a suite says so.
+bool is_system_font_keyword(const std::string& lower) {
+    return lower == "menu" || lower == "caption" || lower == "icon" ||
+           lower == "message-box" || lower == "small-caption";
+}
+
+bool is_font_stretch_keyword(const std::string& lower) {
+    return lower == "ultra-condensed" || lower == "extra-condensed" || lower == "condensed" ||
+           lower == "semi-condensed" || lower == "semi-expanded" || lower == "expanded" ||
+           lower == "extra-expanded" || lower == "ultra-expanded";
+}
+
+bool is_css_angle(const std::string& word) {
+    std::size_t at = 0;
+    double number = 0;
+    if (!parse_css_number(word, at, number) || at >= word.size()) return false;
+    const std::string unit = ascii_lower(word.substr(at));
+    return unit == "deg" || unit == "grad" || unit == "rad" || unit == "turn";
+}
+
+// The words of `font-variant`'s grammar (§6.11), each landing in one of the
+// seven longhands. A longhand takes every word that names it, in the order
+// written. False on a word nothing claims.
+bool font_variant_word(const std::string& lower, std::size_t& index) {
+    static const std::vector<std::pair<const char*, std::size_t>> s_words = {
+        {"none", 0},
+        {"no-common-ligatures", 0}, {"no-discretionary-ligatures", 0},
+        {"no-historical-ligatures", 0}, {"no-contextual-alt", 0},
+        {"only-common-ligatures", 0}, {"only-discretionary-ligatures", 0},
+        {"only-historical-ligatures", 0}, {"only-contextual-alt", 0},
+        {"historical-forms", 1},
+        {"stylistic", 1}, {"styleset", 1}, {"character-variant", 1}, {"swash", 1},
+        {"ornaments", 1}, {"annotation", 1},
+        {"small-caps", 2}, {"all-small-caps", 2}, {"petite-caps", 2},
+        {"all-petite-caps", 2}, {"unicase", 2}, {"titling-caps", 2},
+        {"lining-nums", 3}, {"oldstyle-nums", 3}, {"proportional-nums", 3},
+        {"tabular-nums", 3}, {"diagonal-fractions", 3}, {"stacked-fractions", 3},
+        {"ordinal", 3}, {"slashed-zero", 3},
+        {"jis78", 4}, {"jis83", 4}, {"jis90", 4}, {"jis04", 4},
+        {"simplified", 4}, {"traditional", 4}, {"full-width", 4},
+        {"proportional-width", 4}, {"ruby", 4},
+        {"sub", 5}, {"super", 5},
+        {"text", 6}, {"emoji", 6}, {"unicode", 6},
+    };
+    for (const auto& [word, where] : s_words) {
+        if (lower == word) { index = where; return true; }
+    }
+    return false;
+}
+
+// What the seven longhands read back as one `font-variant` value: the words
+// of the longhands that are not `normal`, in grammar order; `normal` when
+// they all are; and `""` when any longhand is not there at all (the two
+// references answer `""` for the shorthand of a block that holds only one
+// sub-longhand).
+std::string font_variant_text(const std::vector<std::string>& variant) {
+    if (variant.size() != 7) return std::string();
+    for (const auto& word : variant) {
+        if (word.empty()) return std::string();
+    }
+    std::string out;
+    for (const auto& word : variant) {
+        if (word == "normal") continue;
+        if (!out.empty()) out += ' ';
+        out += word;
+    }
+    return out.empty() ? "normal" : out;
+}
+
+// The `font` shorthand's text from its longhands: the prefix slots in grammar
+// order ([style || variant || weight || stretch]), then size, then the
+// line-height after a slash when it is not `normal`, then the family.
+std::string font_text(const std::string& style, const std::string& variant,
+                      const std::string& weight, const std::string& stretch,
+                      const std::string& size, const std::string& line,
+                      const std::string& family) {
+    std::string out;
+    if (style != "normal") out += style + " ";
+    if (variant != "normal") out += variant + " ";
+    if (weight != "normal") out += weight + " ";
+    if (stretch != "normal") out += stretch + " ";
+    out += size;
+    if (line != "normal") out += " / " + line;
+    return out + " " + family;
+}
 
 const std::unordered_map<std::string, PropertyRule>& property_rules() {
     static const std::unordered_map<std::string, PropertyRule> s_rules = [] {
@@ -1541,6 +1687,56 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         out = value;
         return true;
     }
+    // The seven `font-variant-*` longhands take the words of §6.11's grammar
+    // that name them, in the order written (Phase 1032). `none` belongs to
+    // the ligatures longhand alone, and `normal` stands alone.
+    if (property.rfind("font-variant-", 0) == 0 && property != "font-variant") {
+        std::size_t want = 0;
+        bool known = false;
+        const auto& names = font_variant_longhands();
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            if (names[i] == property) { want = i; known = true; break; }
+        }
+        if (known) {
+            std::string joined;
+            for (const auto& part : split_components(lower)) {
+                std::size_t index = 0;
+                bool takes = font_variant_word(part, index);
+                if (property == "font-variant-alternates" && !takes && part.find('(') != std::string::npos &&
+                    part.back() == ')') {
+                    // <feature-value-name> and the integer forms: the names
+                    // §6.11 allows, with one argument of their own.
+                    for (const char* fn : {"stylistic", "styleset", "character-variant", "swash",
+                                           "ornaments", "annotation"}) {
+                        if (part.rfind(std::string(fn) + "(", 0) == 0) { takes = true; break; }
+                    }
+                }
+                if (!takes || index != want) return false;
+                if (part == "normal" && !joined.empty()) return false;
+                if (part != "normal" && joined == "normal") return false;
+                if (!joined.empty()) joined += ' ';
+                joined += part;
+            }
+            if (joined.empty()) return false;
+            out = joined;
+            return true;
+        }
+    }
+    if (property == "font-optical-sizing") {
+        if (lower != "auto" && lower != "none") return false;
+        out = lower;
+        return true;
+    }
+    if (property == "font-language-override") {
+        if (lower == "normal") { out = lower; return true; }
+        // <string>: kept as written, quotes and case included.
+        const std::string t = trim(value);
+        if (t.size() >= 2 && ((t.front() == '"' && t.back() == '"') || (t.front() == '\'' && t.back() == '\''))) {
+            out = t;
+            return true;
+        }
+        return false;
+    }
     if (property == "transition-behavior") {
         const auto parts = split_top_level_commas(value);
         if (parts.empty()) return false;
@@ -1947,7 +2143,8 @@ const std::vector<InlineShorthandDef>& inline_shorthands() {
         {"columns", {"column-count", "column-width"}},
         {"flex", {"flex-grow", "flex-shrink", "flex-basis"}},
         {"flex-flow", {"flex-direction", "flex-wrap"}},
-        {"font", {"font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"}},
+        {"font", font_longhands()},
+        {"font-variant", font_variant_longhands()},
         {"list-style", {"list-style-position", "list-style-image", "list-style-type"}},
         {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"}},
         {"outline", {"outline-width", "outline-style", "outline-color"}},
@@ -2357,15 +2554,65 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         return true;
     }
 
-    if (name == "font") {
-        std::string style = "normal", variant = "normal", weight = "normal";
+    if (name == "font" || name == "font-variant") {
+        // `font-variant`: every word lands in the one longhand that names it
+        // (§6.11's grammar order is the seven's order), and the longhands the
+        // words do not name take `normal`. `none` is the ligatures slot's.
+        std::vector<std::string> variant(7, "normal");
+        if (name == "font-variant") {
+            for (const auto& part : parts) {
+                const std::string word = ascii_lower(part);
+                std::size_t index = 0;
+                if (!font_variant_word(word, index)) return false;
+                if (index == 0 && word == "none") {
+                    variant[0] = "none";
+                    continue;
+                }
+                std::string& slot = variant[index];
+                if (slot == "normal") slot = word;
+                else slot += ' ' + word;
+            }
+            const auto& names = font_variant_longhands();
+            for (std::size_t i = 0; i < names.size(); ++i) out.emplace_back(names[i], variant[i]);
+            return true;
+        }
+        // `font`: a system font is the whole value (§6.2), else the prefix
+        // slots in any order, then size[/line-height], then a required family.
+        if (parts.size() == 1) {
+            const std::string system = ascii_lower(parts[0]);
+            if (!is_system_font_keyword(system)) return false;
+            for (const auto& longhand : font_longhands()) {
+                // The values the shorthand does not spell out answer "" in
+                // both references (the six resets beside them are jsdom 31's
+                // answer where Chromium 158 answers "" too; the split is not
+                // gradeable and this engine keeps jsdom's).
+                const bool expressible = longhand == "font-style" || longhand == "font-weight" ||
+                                         longhand == "font-stretch" || longhand == "font-size" ||
+                                         longhand == "line-height" || longhand == "font-family" ||
+                                         longhand.rfind("font-variant-", 0) == 0;
+                out.emplace_back(longhand, expressible ? std::string() : font_reset_of(longhand));
+            }
+            return true;
+        }
+        std::string style = "normal", weight = "normal", stretch = "normal";
+        variant.assign(7, "normal");
         std::size_t at = 0;
         for (; at < parts.size(); ++at) {
             const std::string pl = ascii_lower(parts[at]);
             if (pl == "normal") continue;
-            if (pl == "italic" || pl == "oblique") style = pl;
-            else if (pl == "small-caps") variant = pl;
+            if (pl == "italic") style = pl;
+            else if (pl == "oblique") {
+                style = pl;
+                std::size_t angles = 0;
+                while (at + 1 + angles < parts.size() && angles < 2 &&
+                       is_css_angle(parts[at + 1 + angles])) {
+                    style += ' ' + ascii_lower(parts[at + 1 + angles]);
+                    ++angles;
+                }
+                at += angles;
+            } else if (pl == "small-caps") variant[2] = pl;
             else if (pl == "bold" || pl == "bolder" || pl == "lighter") weight = pl;
+            else if (is_font_stretch_keyword(pl)) stretch = pl;
             else {
                 std::size_t nat = 0;
                 double wnum = 0;
@@ -2407,11 +2654,18 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         }
         family = canonicalize_css_value("font-family", family);
         out.emplace_back("font-style", style);
-        out.emplace_back("font-variant", variant);
+        for (std::size_t i = 0; i < variant.size(); ++i) {
+            out.emplace_back(font_variant_longhands()[i], variant[i]);
+        }
         out.emplace_back("font-weight", weight);
+        out.emplace_back("font-stretch", stretch);
         out.emplace_back("font-size", norm_size);
         out.emplace_back("line-height", norm_line);
         out.emplace_back("font-family", family);
+        for (const char* hidden : {"font-feature-settings", "font-kerning", "font-language-override",
+                                   "font-optical-sizing", "font-size-adjust", "font-variation-settings"}) {
+            out.emplace_back(hidden, font_reset_of(hidden));
+        }
         return true;
     }
 
@@ -2742,14 +2996,36 @@ public:
             if (values[0] == "row") return values[1];
             return values[0] + " " + values[1];
         }
+        if (name == "font-variant") {
+            return font_variant_text(values);
+        }
         if (name == "font") {
-            std::string out;
-            if (values[0] != "normal") out += values[0] + " ";
-            if (values[1] != "normal") out += values[1] + " ";
-            if (values[2] != "normal") out += values[2] + " ";
-            out += values[3];
-            if (values[4] != "normal") out += " / " + values[4];
-            return out + " " + values[5];
+            // A system font is kept under its own name: answer that.
+            if (const Entry* marker = block.find("font")) {
+                if (!marker->value.empty() && is_system_font_keyword(ascii_lower(marker->value))) {
+                    return marker->value;
+                }
+            }
+            const std::vector<std::string> variant(values.begin() + 1, values.begin() + 8);
+            const std::string variant_text = font_variant_text(variant);
+            if (variant_text.empty()) return std::string();
+            // The variant slot of the shorthand takes `normal` or `small-caps`
+            // and nothing else (§6.2's `<font-variant-css2>`): any other
+            // variant value cannot be written in `font` and the block is left
+            // expanded, as both references leave it.
+            if (variant_text != "normal" && variant_text != "small-caps") return std::string();
+            // The six longhands the shorthand cannot spell out are written
+            // back only at their reset values; at any other value the block
+            // cannot be one `font` and is left expanded.
+            for (std::size_t i = 13; i <= 18; ++i) {
+                if (values[i] != font_reset_of(font_longhands()[i])) return std::string();
+            }
+            for (std::size_t i : {std::size_t(0), std::size_t(8), std::size_t(9), std::size_t(10),
+                                  std::size_t(11), std::size_t(12)}) {
+                if (values[i].empty()) return std::string();
+            }
+            return font_text(values[0], variant_text, values[8], values[9], values[10],
+                             values[11], values[12]);
         }
         if (name == "list-style") {
             if (values[0] == "outside" && values[1] == "none" && values[2] == "disc") return "disc";
@@ -3049,6 +3325,13 @@ public:
                 // references answer `''` and leave the longhands listed (Phase 981).
                 // The marker is implicit, so it is never listed itself.
                 if (name == "columns") store(name, std::string(), important, true);
+                // A system font keeps its value under its own name: the
+                // nineteen longhands answer "" where the references answer "",
+                // and `font` reads back as the keyword (Phase 1032).
+                if (name == "font") {
+                    const std::string system = ascii_lower(trim(text));
+                    if (is_system_font_keyword(system)) store(name, system, important, true);
+                }
                 return true;
             }
         }
@@ -4482,12 +4765,15 @@ std::string user_agent_value(const Element& element, const std::string& name) {
 bool is_inherited(const std::string& property) {
     static const std::unordered_set<std::string> s_inherited = {
         "visibility", "color", "cursor", "direction", "font", "font-family", "font-size", "font-style",
-        "font-variant", "font-weight", "letter-spacing", "line-height", "list-style", "list-style-image",
+        "font-variant", "font-variant-alternates", "font-variant-caps", "font-variant-east-asian",
+        "font-variant-emoji", "font-variant-ligatures", "font-variant-numeric", "font-variant-position",
+        "font-variation-settings", "font-weight", "letter-spacing", "line-height", "list-style", "list-style-image",
         "list-style-position", "list-style-type", "pointer-events", "quotes", "text-align", "text-indent",
         "text-transform", "white-space", "word-spacing", "word-break", "overflow-wrap", "border-collapse",
         "border-spacing", "caption-side", "tab-size", "writing-mode", "text-rendering", "caret-color",
         "accent-color", "fill", "stroke", "text-shadow", "hyphens", "empty-cells", "orphans", "widows",
-        "text-align-last", "font-kerning", "font-stretch", "color-scheme",
+        "text-align-last", "font-feature-settings", "font-kerning", "font-language-override",
+        "font-optical-sizing", "font-size-adjust", "font-stretch", "color-scheme",
         "-webkit-text-fill-color", "-webkit-tap-highlight-color",
     };
     return is_custom_property(property) || s_inherited.count(property) != 0;
@@ -4523,8 +4809,13 @@ const char* initial_value(const std::string& property) {
         {"display", "inline"}, {"empty-cells", "show"}, {"fill", "rgb(0, 0, 0)"}, {"fill-opacity", "1"},
         {"filter", "none"}, {"flex-basis", "auto"}, {"flex-direction", "row"}, {"flex-grow", "0"},
         {"flex-shrink", "1"}, {"flex-wrap", "nowrap"}, {"float", "none"}, {"font-family", "serif"},
-        {"font-kerning", "auto"}, {"font-size", "medium"}, {"font-stretch", "100%"}, {"font-style", "normal"},
-        {"font-variant", "normal"}, {"font-weight", "normal"}, {"grid-auto-columns", "auto"},
+        {"font-kerning", "auto"}, {"font-language-override", "normal"}, {"font-optical-sizing", "auto"},
+        {"font-size", "medium"}, {"font-size-adjust", "none"}, {"font-stretch", "100%"}, {"font-style", "normal"},
+        {"font-variant", "normal"}, {"font-variant-alternates", "normal"}, {"font-variant-caps", "normal"},
+        {"font-variant-east-asian", "normal"}, {"font-variant-emoji", "normal"},
+        {"font-variant-ligatures", "normal"}, {"font-variant-numeric", "normal"},
+        {"font-variant-position", "normal"}, {"font-variation-settings", "normal"},
+        {"font-weight", "normal"}, {"grid-auto-columns", "auto"},
         {"grid-auto-flow", "row"}, {"grid-auto-rows", "auto"}, {"grid-column-end", "auto"},
         {"grid-column-start", "auto"}, {"grid-row-end", "auto"}, {"grid-row-start", "auto"},
         {"grid-template-areas", "none"}, {"grid-template-columns", "none"}, {"grid-template-rows", "none"},
@@ -4648,7 +4939,8 @@ const std::vector<std::string>* parts_of(const std::string& name) {
           "border-bottom-left-radius"}},
         {"flex", {"flex-grow", "flex-shrink", "flex-basis"}},
         {"flex-flow", {"flex-direction", "flex-wrap"}},
-        {"font", {"font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"}},
+        {"font", font_longhands()},
+        {"font-variant", font_variant_longhands()},
         {"list-style", {"list-style-position", "list-style-image", "list-style-type"}},
         {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"}},
         {"outline", {"outline-color", "outline-style", "outline-width"}},
@@ -4885,52 +5177,16 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         }
         return true;
     }
-    // font: [style, variant, weight in any order] size[/line-height] family
-    std::string style = "normal", variant = "normal", weight = "normal";
-    std::size_t at = 0;
-    for (; at < parts.size(); ++at) {
-        const std::string word = ascii_lower(parts[at]);
-        if (word == "normal") continue;
-        if (word == "italic" || word == "oblique") style = word;
-        else if (word == "small-caps") variant = word;
-        else if (word == "bold" || word == "bolder" || word == "lighter" || is_plain_number(word)) weight = word;
-        else break;
+    // `font` and `font-variant`: the same parsers the inline path uses —
+    // nineteen longhands with their resets, and the seven of `font-variant`
+    // (Phase 1032). A system font parses too and its longhands answer "".
+    {
+        const InlineShorthandDef* def = find_inline_shorthand(name);
+        std::vector<std::pair<std::string, std::string>> expanded;
+        if (!def || !expand_inline_shorthand(*def, value, expanded)) return false;
+        out = std::move(expanded);
+        return true;
     }
-    if (at >= parts.size()) return false;
-    std::string size = parts[at++];
-    std::string line = "normal";
-    const auto slash = size.find('/');
-    if (slash != std::string::npos) {
-        line = size.substr(slash + 1);
-        size = size.substr(0, slash);
-    } else if (at < parts.size() && parts[at][0] == '/') {
-        line = parts[at++].substr(1);
-    } else {
-        line.clear();
-    }
-    if (slash != std::string::npos || !line.empty() || (at > 0 && parts[at - 1] == "/")) {
-        // "12px/ 1.5" and "12px / 1.5": the height is the next part.
-        if (line.empty()) {
-            if (at >= parts.size()) return false;
-            line = parts[at++];
-        }
-    } else {
-        line = "normal";
-    }
-    // A family is required, which is also what tells `font: caption` apart.
-    if (size.empty() || at >= parts.size()) return false;
-    std::string family;
-    for (; at < parts.size(); ++at) {
-        if (!family.empty()) family += ' ';
-        family += parts[at];
-    }
-    out.emplace_back("font-style", style);
-    out.emplace_back("font-variant", variant);
-    out.emplace_back("font-weight", weight);
-    out.emplace_back("font-size", size);
-    out.emplace_back("line-height", line);
-    out.emplace_back("font-family", family);
-    return true;
 }
 
 // take_apart is decompose minus the properties the shorthand table takes
@@ -4972,14 +5228,21 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         }
         return v[0] + " " + v[1] + " " + v[2] + " " + v[3];
     }
+    if (name == "font-variant") {
+        return font_variant_text(v);
+    }
     if (name == "font") {
+        const std::vector<std::string> variant(v.begin() + 1, v.begin() + 8);
+        const std::string variant_text = font_variant_text(variant);
+        if (variant_text.empty()) return std::string();
         std::string out;
         if (v[0] != "normal") out += v[0] + " ";
-        if (v[1] != "normal") out += v[1] + " ";
-        if (v[2] != "400") out += v[2] + " ";
-        out += v[3];
-        if (v[4] != "normal") out += " / " + v[4];
-        return out + " " + v[5];
+        if (variant_text != "normal") out += variant_text + " ";
+        if (v[8] != "400" && v[8] != "normal") out += v[8] + " ";
+        if (v[9] != "normal" && v[9] != "100%") out += v[9] + " ";
+        out += v[10];
+        if (v[11] != "normal") out += " / " + v[11];
+        return out + " " + v[12];
     }
     std::string out;
     for (const auto& part : v) {

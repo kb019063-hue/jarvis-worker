@@ -823,7 +823,7 @@ was when the last watch ended.
 | | | | |
 | **A duplicate lexical declaration is a SyntaxError, since Phase 747** ([task](docs/tasks/747-a-duplicate-lexical-declaration-is-a-syntax-error.md)) | | | |
 | | | | |
-| **An async or generator function redeclared in a sloppy block is refused** ([task](docs/tasks/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md)) | | | |
+| ~~**An async or generator function redeclared in a sloppy block is refused**~~ **Done in Phases 968, 953, 965 and 978** ([phase](docs/phases/978-for-heads-templates-sloppy-let-and-restricted-globals.md), [finding](docs/findings/978-remaining-early-errors-and-restricted-globals.md), the row struck by [#1004](https://github.com/kb019063-hue/jarvis-worker/pull/1004)) ([task](docs/tasks/968-an-async-or-generator-function-redeclared-in-a-sloppy-block-is-refused.md)) | | | |
 | | | | |
 | **A `delete` of a super property is a ReferenceError, since Phase 772** ([task](docs/tasks/772-a-delete-of-a-super-property-is-a-reference-error.md)) | | | |
 | | | | |

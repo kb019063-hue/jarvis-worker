@@ -745,8 +745,9 @@ static const auto six = [](const TransformMatrix2D& m) {
 // The places where a number becomes finite or throws — the landing
 // session's third send-back of #943 asked for one, and its fourth drew
 // the line the browser draws between them: arguments and a point's
-// members are floats (`to_finite_float`, below), a matrix's members are
-// doubles (`to_finite_double`).
+// members are floats (`to_finite_float`, below — tested on the double
+// before the narrowing, the fifth send-back's edge), a matrix's members
+// are doubles (`to_finite_double`).
 // WebIDL's conversion comes first (a numeric string, `null`, `true`, an
 // array and an object with a `valueOf` all convert, a `Symbol` throws
 // its own TypeError), then Chromium 158's finite check: `scale("x")`,
@@ -769,10 +770,15 @@ double to_finite_double(const JsValue& value, const std::string& where) {
 // doubles in the browser and read `1e39` back, so they stay on the
 // double above (their storage here is the recorded float gap).
 float to_finite_float(const JsValue& value, const std::string& where) {
-    const float narrowed = static_cast<float>(to_double(value));
-    if (!std::isfinite(narrowed))
+    const double number = to_double(value);
+    // The browser tests the number before it narrows it: whatever is
+    // larger in size than the largest float throws, also where rounding
+    // would bring it down to that float (3.4028235e38 is a double a
+    // little above FLT_MAX and rounds to it, and Chromium 158 still
+    // throws). `!(fabs <= max)` is false for NaN too — both throw.
+    if (!(std::fabs(number) <= std::numeric_limits<float>::max()))
         js_throw_type_error(where + ": The provided value is not a finite float.");
-    return narrowed;
+    return static_cast<float>(number);
 }
 
 // The six members `a`…`f`; the interface's name only reaches a page that

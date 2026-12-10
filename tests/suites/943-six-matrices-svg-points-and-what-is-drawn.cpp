@@ -272,6 +272,24 @@ TEST(a_matrix_has_six_more_methods_svg_points_and_svg_boxes) {
     assert(throws("var p=document.getElementById('po').createSVGPoint();p.y=1e39") == "TypeError");
     assert(Se("(function(){var m=" + M + ".scale(3e38);return isFinite(m.a);})()") == "true");
     assert(Se("(function(){var m=" + M + ".scale(1e-50);return [m.a,m.d].join(',');})()") == "0,0");
+    // The fifth send-back: the test is on the double before the
+    // narrowing — whatever is larger in size than the largest float
+    // throws, also where rounding would bring it down to that float,
+    // while the largest float itself is taken.
+    assert(throws(M + ".scale(3.4028235e38)") == "TypeError");
+    assert(throws(M + ".scale('3.4028235e38')") == "TypeError");
+    assert(throws(M + ".scale(3.4028235677973362e38)") == "TypeError");
+    assert(throws(M + ".scale(-3.4028235677973362e38)") == "TypeError");
+    assert(throws(M + ".scale(3.4028235677973366e38)") == "TypeError");
+    assert(throws(M + ".translate(3.4028235e38,1)") == "TypeError");
+    assert(throws(M + ".skewY(3.4028235e38)") == "TypeError");
+    assert(throws("var p=document.getElementById('po').createSVGPoint();p.x=3.4028235e38") == "TypeError");
+    assert(throws("var p=document.getElementById('po').createSVGPoint();p.y=3.4028235e38") == "TypeError");
+    assert(Se("(function(){var m=" + M + ".scale(3.4028234663852886e38);return String(m.a);})()")
+           == "3.4028234663852886e+38");
+    assert(Se("(function(){var n=0;var vo={valueOf:function(){n++;return 1;}};"
+              "try{" + M + ".translate(3.4028235e38,vo);}catch(e){}return String(n);})()") == "0");
+
     // A matrix's own members are doubles in the browser and take 1e39
     // without a throw; the float storage behind that is the gap the
     // phase records, so only the throw side is pinned here.

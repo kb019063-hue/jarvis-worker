@@ -471,6 +471,32 @@ P('point x tiny', function () {
   var p = document.getElementById('po').createSVGPoint();
   p.x = 1e-50; return p.x;
 });
+
+// The fifth send-back: the browser tests the number before it narrows
+// it — whatever is larger in size than the largest float throws, also
+// where rounding would bring it down to that float (3.4028235e38 is a
+// double a little above FLT_MAX and Chromium 158 still throws), while
+// the largest float itself is taken.
+P('scale above the largest float', function () { return thr(function () { freshM().scale(3.4028235e38); }); });
+P('scale string above the largest float', function () { return thr(function () { freshM().scale('3.4028235e38'); }); });
+P('scale the last double under the midpoint', function () { return thr(function () { freshM().scale(3.4028235677973362e38); }); });
+P('scale minus the last double under the midpoint', function () { return thr(function () { freshM().scale(-3.4028235677973362e38); }); });
+P('scale the midpoint', function () { return thr(function () { freshM().scale(3.4028235677973366e38); }); });
+P('translate above the largest float', function () { return thr(function () { freshM().translate(3.4028235e38, 1); }); });
+P('point x above the largest float', function () {
+  var s = document.getElementById('po');
+  return thr(function () { var p = s.createSVGPoint(); p.x = 3.4028235e38; });
+});
+P('the largest float itself', function () {
+  var m = document.getElementById('po').createSVGMatrix().scale(3.4028234663852886e38);
+  return String(m.a);
+});
+P('the second argument is not converted when the first throws', function () {
+  var n = 0;
+  var vo = { valueOf: function () { n++; return 1; } };
+  try { freshM().translate(3.4028235e38, vo); } catch (e) {}
+  return n;
+});
 '''
 
 def main():

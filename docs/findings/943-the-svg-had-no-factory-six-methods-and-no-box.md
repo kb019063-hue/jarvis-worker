@@ -115,3 +115,17 @@ DOMMatrix's members stay free. The float goes first, then the finite
 test — never the other way round, or `1e39` slips through to an
 `Infinity` the browser never had.
 
+## The fifth send-back: test before you narrow
+
+Narrowing first is one rounding too early. A double just above the
+largest float (`3.4028235e38`) rounds down to that float, so a check on
+the float waved it through while Chromium 158 threw; the browser's test
+is on the double — `!(fabs(number) <= FLT_MAX)`, false for NaN too —
+and the cast comes after. The largest float itself still passes, the
+midpoint and everything above still throw (they did, by way of
+`Infinity`), and the conversion order falls out for free: the first
+argument throws before the second is ever converted. WebIDL's letter
+rounds first and would keep the sliver; the repository counts by the
+browser, and the mend holds whichever word wins, because `main` throws
+for these values today.
+

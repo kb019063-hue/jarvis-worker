@@ -310,3 +310,24 @@ remain are the pre-existing and optional set, counted as main counts
 them. `174/174` probes, `955/955` suites after the merge that moved
 main.
 
+## The fifth send-back
+
+The fifth note grew the page to 2526 lines with 748 calls from both
+sides of one edge: where a number stops being a float. `to_finite_float`
+narrowed first and then tested, so a double a hair above the largest
+float — `3.4028235e38`, the way it is usually written — rounded down to
+that float and went through, where Chromium 158 throws. The browser
+tests the number **before** it narrows it: `!(std::fabs(number) <=
+FLT_MAX)` on the double, then the cast, and the four values (the
+written form, its string, the last double under the midpoint and its
+negative, and the midpoint itself) now throw in all fourteen places —
+the seven methods, both point members, and the conversion order, where
+the browser throws before the second argument is converted and the page
+saw `0` conversions. The largest float itself, `3.4028234663852886e38`,
+is still taken. The standard rounds first and would let the sliver
+through; the repository counts by the browser, and the lander took the
+question to the person with the watch's report — the mend is safe
+either way, since `main` throws for these today. After it the page runs
+to its last line on both engines with **zero matrix, point, method or
+member lines differing**; `183/183` probes, `955/955` suites.
+

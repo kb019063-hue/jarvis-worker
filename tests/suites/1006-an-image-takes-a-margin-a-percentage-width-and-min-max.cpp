@@ -139,6 +139,74 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         }
     }
 
+    // A floated replaced element keeps its intrinsic height (Lander's trial of
+    // 1,060 images found `float: left` on a 96 by 96 picture 96 by **0**): a
+    // float never reaches `layout()`, and the float path sent every box with a
+    // width down `layout_block`, which sizes a block from its children — and a
+    // picture has none.
+    {
+        const std::string html =
+            "<!doctype html><body style=\"margin:0\">"
+            "<div id=row style=\"width:200px\">"
+            "<img id=t src=\"" + image + "\" style=\"float:left\"></div>";
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect t = box_of(root, "t");
+        // The picture is the 4x4 fixture above, so the intrinsic size is 4.
+        if (std::abs(t.width - 4.0f) > 0.02f || std::abs(t.height - 4.0f) > 0.02f) {
+            failures += "a floated image is " + std::to_string(t.width) + "x" +
+                        std::to_string(t.height) + ", not 4x4 (its intrinsic size)\n";
+        }
+    }
+
+    // CSS 2.1 §10.4: one declared dimension takes the other from the picture's
+    // ratio. Chromium 158's answers for a 40 by 20 picture, with the edges the
+    // declaration's `box-sizing` holds inside it, are the shapes below; the
+    // 4x4 fixture here is square, so the ratio cases use a 40 by 20 one.
+    {
+        const std::string wide =
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAL0lEQVR4nO3OsREAIAADoey/"
+            "tE7hvQUFPdt2PpcHBAXrgKBgHRAUrAOCgnVA8KkLH3QdDiWNv94AAAAASUVORK5CYII=";
+        struct Ratio { const char* what; const char* style; float w, h; };
+        const Ratio ratios[] = {
+            // 40 by 20 declared as 30: the height follows the ratio. These
+            // are Chromium 158's border-box sizes, measured:
+            {"width:30px", "width:30px", 30, 15},
+            {"width:30px and padding, border-box",
+             "width:30px;padding:3px;border:2px solid #000;box-sizing:border-box", 30, 20},
+            // Without `box-sizing`, the declared 30 is the **content** width
+            // and the 15 of the ratio stands among edges of 5 each side.
+            {"width:30px and no box-sizing",
+             "width:30px;padding:3px;border:2px solid #000", 40, 25},
+            // A height alone gives the width the ratio asks for.
+            {"height:10px", "height:10px", 20, 10},
+            // Both declared: nothing is derived.
+            {"width:30px;height:7px", "width:30px;height:7px", 30, 7},
+            // `width="0"` is a declared width, so the height is 0 and not 20.
+            {"the attribute width=\"0\"", "", 0, 0},
+        };
+        std::string failures_ratio;
+        for (const Ratio& r : ratios) {
+            const std::string html =
+                "<!doctype html><body style=\"margin:0\"><div id=wrap style=\"width:200px\">"
+                "<img id=t src=\"" + wide + "\"" +
+                (std::string(r.what) == "the attribute width=\"0\"" ? " width=\"0\"" : "") +
+                " style=\"" + r.style + "\"></div>";
+            auto doc = HtmlParser::parse(html);
+            StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+            auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+            const Rect t = box_of(root, "t");
+            if (std::abs(t.width - r.w) > 0.02f || std::abs(t.height - r.h) > 0.02f) {
+                failures_ratio += std::string(r.what) + ": " + std::to_string(t.width) + "x" +
+                                  std::to_string(t.height) + " != " + std::to_string(r.w) +
+                                  "x" + std::to_string(r.h) + "\n";
+            }
+        }
+        failures += failures_ratio;
+    }
+
     // A `display: block` image is *blockified* (CSS 2.1 §9.2.1.1): it does not
     // join the line, it stands between two lines, and the marker after it starts
     // a line of its own that is as wide as the image. The row here is the one a

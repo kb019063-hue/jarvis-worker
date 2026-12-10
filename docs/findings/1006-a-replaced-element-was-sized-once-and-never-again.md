@@ -62,6 +62,22 @@ by coincidence.
    against the measured value instead of being resolved, so one row graded
    `-10` against `39.6`. It is now a named condition.
 
+## The sixth cause, which only a wider page found
+
+The suite and two trial pages were green when a page of 175 images found one
+line **lost**: `display: block` with padding, a border and `box-sizing:
+border-box` after a marker. The engine had always treated every `<img>` as an
+atomic inline-level box, so a block-level image joined the line; with the
+phase's margins finally counting, it then sat at the *marker's* width instead
+of the row's edge. CSS 2.1 §9.2.1.1 blockifies it.
+
+The lesson is the one the repo's rules write down in capital letters: a suite
+of the cases you thought of cannot find the class of case you did not.
+`establishes_ifc()` now answers false for a block with a block-level image
+among its children, which sends the image to `layout_block`'s child loop — the
+code that already laid out, placed and separated blocks. Two larger designs
+were written and thrown away first; the working one is six lines.
+
 ## Still open
 
 An image given only `width` does not take the height its intrinsic aspect ratio

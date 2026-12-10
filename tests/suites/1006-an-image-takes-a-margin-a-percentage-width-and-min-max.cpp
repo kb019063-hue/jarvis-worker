@@ -139,6 +139,54 @@ TEST(an_image_takes_a_margin_a_percentage_width_and_its_min_and_max) {
         }
     }
 
+    // A `display: block` image is *blockified* (CSS 2.1 §9.2.1.1): it does not
+    // join the line, it stands between two lines, and the marker after it starts
+    // a line of its own that is as wide as the image. The row here is the one a
+    // trial page found: a 10px marker, then the image, then another marker, all
+    // in a 200px row whose line-height and font-size are 0.
+    //
+    // Chromium 158 answers, relative to the row: marker (0,0) 10x10,
+    // image (5,15) 40x30, marker (0,50) 10x10.
+    {
+        const std::string html =
+            "<!doctype html><body style=\"margin:0\">"
+            "<div id=row style=\"position:relative;width:200px;height:90px;"
+            "line-height:0;font-size:0\">"
+            "<span id=a style=\"display:inline-block;width:10px;height:10px\"></span>"
+            "<img id=t src=\"" + image + "\" style=\"width:40px;height:30px;"
+            "padding:3px;border:2px solid black;box-sizing:border-box;margin:5px;"
+            "display:block\">"
+            "<span id=b style=\"display:inline-block;width:10px;height:10px\"></span>"
+            "</div>";
+        auto doc = HtmlParser::parse(html);
+        StyleResolver resolver = DocumentStyles::build_resolver(*doc, nullptr, 800.0f, 600.0f);
+        auto root = LayoutTree::build(doc, resolver, 800.0f, 600.0f);
+        const Rect row = box_of(root, "row");
+        const Rect a = box_of(root, "a");
+        const Rect t = box_of(root, "t");
+        const Rect b = box_of(root, "b");
+        struct Want { const char* what; float x, y, w, h; };
+        const Want wants[] = {
+            {"the marker before", 0, 0, 10, 10},
+            {"the block image", 5, 15, 40, 30},
+            {"the marker after", 0, 50, 10, 10},
+        };
+        const Rect got[] = {a, t, b};
+        for (size_t i = 0; i < 3; ++i) {
+            const float x = got[i].x - row.x, y = got[i].y - row.y;
+            if (std::abs(x - wants[i].x) > 0.02f || std::abs(y - wants[i].y) > 0.02f ||
+                std::abs(got[i].width - wants[i].w) > 0.02f ||
+                std::abs(got[i].height - wants[i].h) > 0.02f) {
+                failures += std::string(wants[i].what) + ": (" + std::to_string(x) + "," +
+                            std::to_string(y) + ") " + std::to_string(got[i].width) + "x" +
+                            std::to_string(got[i].height) + " != (" +
+                            std::to_string(wants[i].x) + "," + std::to_string(wants[i].y) +
+                            ") " + std::to_string(wants[i].w) + "x" +
+                            std::to_string(wants[i].h) + "\n";
+            }
+        }
+    }
+
     // The painted test: a 20x20 black image 20px in from the left and top must
     // put its ink at (20,20)-(39,39) and nothing before x=20. Before this
     // phase the ink began at 0 and the margin was drawn as nothing at all.

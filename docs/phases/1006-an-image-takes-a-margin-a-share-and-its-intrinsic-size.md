@@ -31,6 +31,7 @@ with `%`.
 | `width: 300px; max-width: 100px` | 300 | 100 |
 | `width: 20px; min-width: 100px` | 20 | 100 |
 | no `width` at all (the intrinsic size) | 0 | 96 |
+| `display: block` in a line with a marker before and after | the image joined the line, at the marker's width | it stands **between** two lines, at the row's edge |
 
 ## What the work is
 
@@ -69,6 +70,44 @@ Five causes, in three files.
    `LayoutTree` writes the element's `getBoundingClientRect` as the fragment
    pushed in by the margin (its border box). Both are the same rule from two
    sides: **the fragment is the margin box, the content box is inside it.**
+
+## The sixth cause, found by a wider trial
+
+The first five causes were fixed and the suite was green when a trial page of
+175 images found one line the branch **lost**: an image that is `display: block`
+*and* carries padding, a border and `box-sizing: border-box`, standing after a
+10px inline-block marker, was at x=15 where Chromium and `main` both say 5.
+
+The cause is CSS 2.1 §9.2.1.1: an element whose `display` asks for a
+block-level box is **blockified** when it stands in an inline formatting
+context. This engine had always treated every `<img>` as an atomic inline-level
+box, so a `display: block` image joined the line it was written in — and the
+phase's own margin work is what made the difference visible: the margin now
+counts, so the image sat at the *marker's* width plus its margin rather than at
+the row's edge plus its margin.
+
+The fix is in two places, and it is the difference between the two formatting
+contexts:
+
+- `establishes_ifc()` answers **false** for a block with a block-level image
+  among its children. Such a block is not an inline formatting context: it is
+  the block path, whose child loop already knows how to lay a block out, to
+  place it at the content edge plus the margin §10.3.3 settled, and to carry
+  the inline runs around it as anonymous block boxes. `layout_block` did all
+  three of those before this phase; the image was simply never sent there.
+- `collect_items` and the atomic-inline shift both decline a block-level image,
+  so if one ever is collected into a line it is not double-placed.
+
+Solved that way, the row reads — against Chromium 158, relative to the row —
+marker `(0,0) 10x10`, image `(5,15) 40x30`, marker `(0,50) 10x10`. All three
+are in the suite.
+
+Two designs were tried and thrown away first, and the code is shorter for it:
+carrying a `BlockBreak` marker item through the line builder and placing the
+block between two lines in the inline context worked, but it made the inline
+path own a thing §9.2.1.1 gives to the block path, and it was 50 lines where
+this is 6. The second was placing the block by hand in the inline context; the
+block path already had the code.
 
 ## The regression this nearly shipped
 
@@ -121,8 +160,22 @@ neighbour: 264 lines; differ from the browser: main 84, with it 74; mended 10, L
 
 46 lines mended, none lost, over images, margins, shares, minima, padding,
 border, `box-sizing`, positioning and floats next to inline-blocks, text,
-`button`, `input`, `canvas` and `svg`. What still differs is this branch's
-pre-existing baseline drift and the one-dimension row below.
+`button`, `input`, `canvas` and `svg`.
+
+Junco's **wider** page — 175 images, five size forms crossed with seven margin
+forms and five layout forms, 2,100 answer lines — then found the `display:block`
+loss above at the head before the blockified fix, and is the reason the sixth
+cause was found at all:
+
+```
+                       as Chromium   differ   mended   LOST
+main                   1,483 / 2,100   617      —        —
+with #1006 (before)    1,715 / 2,100   385     233       1
+with #1006 (after)     1,890 / 2,100   210     407       0
+```
+
+What still differs is this branch's pre-existing baseline drift and the
+one-dimension row below.
 
 ## Still open
 

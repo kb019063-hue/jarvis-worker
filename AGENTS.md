@@ -829,6 +829,8 @@ was when the last watch ended.
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
+| **An `arguments` object's `length` follows a place written past its end** ([task](docs/tasks/1015-an-arguments-length-is-raised-by-a-place.md)) | | | |
+| | | | |
 | **`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist** ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
 | | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |

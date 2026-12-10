@@ -36,4 +36,127 @@ inline void css_trim(std::string& text) {
     text.resize(trimmed.size());
 }
 
+// CSS Syntax 3 §4.3.8's escape at `i` -- `text[i]` is the backslash: what it
+// denotes is appended to `out`, and `i` is left past it. A newline after the
+// backslash denotes nothing (the line continuation of §4.3.4); hex takes up to
+// six digits and the one whitespace that may end them; 0 and surrogates are
+// U+FFFD, which is §4.3.8's own answer for a code point an escape cannot name.
+inline void css_consume_escape(std::string_view text, std::size_t& i, std::string& out) {
+    ++i;  // the backslash itself
+    if (i >= text.size()) return;
+    const auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    if (text[i] == '\n') { ++i; return; }
+    if (text[i] == '\r') {
+        ++i;
+        if (i < text.size() && text[i] == '\n') ++i;
+        return;
+    }
+    if (hex(text[i]) < 0) { out += text[i++]; return; }
+    unsigned code = 0;
+    int digits = 0;
+    while (i < text.size() && digits < 6 && hex(text[i]) >= 0) {
+        code = code * 16 + static_cast<unsigned>(hex(text[i]));
+        ++i;
+        ++digits;
+    }
+    if (i < text.size() && css_is_space(text[i])) {
+        ++i;
+        if (i < text.size() && text[i] == '\n') ++i;  // CRLF is one whitespace
+    }
+    if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
+    if (code < 0x80) {
+        out += static_cast<char>(code);
+    } else if (code < 0x800) {
+        out += static_cast<char>(0xC0 | (code >> 6));
+        out += static_cast<char>(0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+        out += static_cast<char>(0xE0 | (code >> 12));
+        out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (code & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (code >> 18));
+        out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (code & 0x3F));
+    }
+}
+
+inline bool css_is_ident_char(char c) {
+    const auto u = static_cast<unsigned char>(c);
+    return std::isalnum(u) || c == '-' || c == '_' || u >= 0x80;
+}
+
+// The property name of a custom property, `--x` (CSS Variables 1 §2).
+inline bool css_is_custom_name(std::string_view name) {
+    return name.size() >= 2 && name[0] == '-' && name[1] == '-';
+}
+
+// The first colon of a declaration that the backslash does not escape (CSS
+// Syntax 3 §4.3.8): in `color\: red` the colon is part of the name, so there is
+// no colon and no declaration. npos when there is none.
+inline std::size_t css_find_colon(std::string_view text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\') { ++i; continue; }
+        if (text[i] == ':') return i;
+    }
+    return std::string_view::npos;
+}
+
+// `text` with every escape outside a quoted string decoded (§4.3.8): the
+// identifier half of a declaration list, where an escaped property name and an
+// escaped bare value mean the name and value they spell. A string keeps its
+// source -- what a decoded string becomes when it is written back is the
+// serialiser's question, not the tokeniser's.
+inline std::string css_decode_escapes(std::string_view text) {
+    if (text.find('\\') == std::string_view::npos) return std::string(text);
+    std::string out;
+    out.reserve(text.size());
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const char c = text[i];
+        if (c == '\\') {
+            // A backslash before a newline, or at the very end, is not an escape
+            // (CSS Syntax 3 §4.3.7). It stays as written, and the value or name
+            // it ends is then invalid.
+            if (i + 1 >= text.size() || text[i + 1] == '\n' || text[i + 1] == '\r' || text[i + 1] == '\f') {
+                out += c;
+                ++i;
+                continue;
+            }
+            const std::size_t start = i;
+            const std::size_t before = out.size();
+            css_consume_escape(text, i, out);
+            // An escape that spells a digit at the start of a token stays as
+            // written: `\31 px` is the identifier `1px`, not a length, and
+            // `\31 23` is not the number 123 (Phase 957).
+            if (out.size() == before + 1 && out[before] >= '0' && out[before] <= '9' &&
+                (before == 0 || !css_is_ident_char(out[before - 1]))) {
+                out.resize(before);
+                out.append(text.substr(start, i - start));
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            out += text[i++];
+            while (i < text.size()) {
+                const char s = text[i];
+                out += s;
+                ++i;
+                if (s == '\\' && i < text.size()) { out += text[i]; ++i; continue; }
+                if (s == quote) break;
+            }
+            continue;
+        }
+        out += c;
+        ++i;
+    }
+    return out;
+}
+
 } // namespace litebird

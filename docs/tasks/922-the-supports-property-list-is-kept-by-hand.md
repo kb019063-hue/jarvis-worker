@@ -18,7 +18,8 @@ what the engine keeps. Twice over, and both measured:
   names with the aliases and the shorthands).
 - The style object's table — `known_properties()` in
   `src/js/DomStyleBindings.cpp`, **308** names — is what the declaration API
-  keeps, and CSS Conditional Rules 3 §6 asks about exactly that. At the first
+  keeps, and CSS Conditional Rules 3's "Definition of support" asks about
+exactly that. At the first
   head of #922 the answer was false of **81 of the 148** declarations the
   landing session measured through `style.setProperty`, including `writing-mode:
   vertical-rl`, `aspect-ratio: 16 / 9`, `display: flow-root`, `object-fit: cover`
@@ -28,7 +29,11 @@ what the engine keeps. Twice over, and both measured:
 
 **Still open.**
 
-- **Two lists, and each is hand-kept.** 308 names in the style object's, 175 in
+- **Two lists, and each is hand-kept, and they drift.** 312 names in the style
+  object's (308 when the row was written: `main` added `mask-image` and
+  `mask-repeat` in the two days after, and a copy of the table in
+  `CssParser.cpp` was a day stale when `main` was merged on 10 December — suite
+  1005 caught it), 175 in
   the cascade's, 8 in one and not the other (`-webkit-background-clip` and the
   four `-webkit-` flex names are cascade-side; `-moz-appearance` and the
   `-webkit-` text ones are style-side). A phase that teaches `apply_longhand` a
@@ -55,5 +60,5 @@ what the engine keeps. Twice over, and both measured:
 
 ## Described in
 
-CSSOM §3.2, CSS Conditional Rules 3 §3, §3.1, §6,
+CSSOM §3.2, CSS Conditional Rules 3 §3 and §3.1, its "Definition of support",
 `docs/findings/922-css-supports-was-not-asking-the-parser.md`

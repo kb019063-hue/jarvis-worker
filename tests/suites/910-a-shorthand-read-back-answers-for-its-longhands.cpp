@@ -68,13 +68,15 @@ TEST(a_shorthand_read_back_answers_for_its_longhands) {
         {"r3", "background-repeat", "repeat"},
         {"r3", "background-image", "none"},
         // A longhand written after the shorthand wins, and the rest still
-        // answers for the longhands the shorthand sets.
-        {"r4", "background-image", "url(\"x.png\")"},
+        // answers for the longhands the shorthand sets. A url is read back as
+        // the absolute address it resolves to (Phase 963; the page's base is
+        // https://example.test/).
+        {"r4", "background-image", "url(\"https://example.test/x.png\")"},
         {"r4", "background-repeat", "no-repeat"},
         {"r4", "background-color", "rgb(255, 0, 0)"},
         // A colour written after the shorthand is the one `background` reads,
         // and a shorthand written after a longhand overrides it.
-        {"r5", "background", "rgb(0, 0, 255)"},
+        {"r5", "background", "rgb(0, 0, 255) url(\"https://example.test/x.png\") repeat scroll 0% 0% / auto padding-box border-box"},
         {"r5", "background-color", "rgb(0, 0, 255)"},
         {"r6", "transition-duration", "1s"},
         {"r6", "transition-property", "opacity"},

@@ -868,3 +868,91 @@ fixture scalars. Source revision:
 `unicodetools/data/ucd/17.0.0/extracted/DerivedBidiClass.txt`. Original header
 and Unicode License V3 are retained (`912-Unicode-LICENSE.txt`). Thus the
 AL default is checked from upstream data, not assumed from engine behavior.
+
+
+## Phase 927: local danda context without losing Indic boundaries
+
+`tests/font/927-make-devanagari-script-fixtures.py` pins fontTools4.61.1
+(Unicode17) and uharfbuzz0.52.0/HarfBuzz12.1.0. Independent Node Unicode17
+inventory agrees over every scalar:164 Script=Devanagari; both danda are
+Common with Devanagari ScriptExtensions membership. Four deterministic
+Ahem-derived fonts specify211 explicit font/script contracts. A nominal
+font without nukta coverage isolates ten precomposed scalar plan witnesses
+from the separate known normalization gap. Rich-font
+`927-check-devanagari-script-render.py --diagnostic-normalization` remains
+0/10, exit1; `--diagnostic-context` remains0/2 for Latin word-spaced danda.
+Neither red diagnostic is converted into a passing floor.
+
+Run `927-build-cli-fixture.py` after `make all`, then the checker. The native
+`tests/suites/927-devanagari-script-itemization.cpp` additionally guards
+owners, UTF8 clusters, bounded matching, source/style/range/member order and
+actual layout. The final Common resolver preserves Dev2 at either Indic
+boundary and retains its legacy no-boundary plan for isolated word shaping;
+this is bounded compatibility, not general ScriptExtensions/browser parity.
+
+`927-build-browser-trial.py` plus `tools/watch/try.sh` independently compares
+209 real browser/main/PR geometry questions: ten mended, zero LOST; eight
+existing mismatches remain. The initial Common-only draft lost four mixed
+cases and was rejected before landing. See
+[Phase 927](../../docs/phases/927-devanagari-script-itemization.md),
+[the normalization task](../../docs/tasks/927-devanagari-nukta-normalization.md)
+and [the word/digit-context task](../../docs/tasks/927-danda-loses-paragraph-context.md).
+
+## Phase 955: font-aware Indic normalization
+
+`955-make-nukta-fixtures.py` pins fontTools4.61.1, unicodedata2 17.0.0 and
+uharfbuzz0.52.0/HarfBuzz12.1.0. Seven Ahem-derived fonts distinguish nominal
+composites, components, missing coverage, absent CGJ and absent space.
+237 direct-face contracts plus six two-face fragment ink contracts cover
+Indic no-short-circuit normalization, U+0931 exemption, original-mark
+recomposition, selectors, clusters, anchors and the32-mark sort cap. No
+engine shaping answers or Unicode tables generate the oracle.
+
+Native and canonical published sanitizer: **10273 checks**; configured CLI
+**89/162 →162/162**. After `make all`, build the host with
+`927-build-cli-fixture.py --output build/955-cli`, then run
+`955-check-nukta-render.py`. Phase927 script controls remain211/211;
+its formerly red normalization diagnostic is now10/10. The separate context
+diagnostic is not declared fixed.
+
+`955-build-browser-trial.py` and `tools/watch/try.sh` ask375 independent
+Chromium/main/candidate questions: **73 mended, zero LOST**. Fourteen
+unchanged disagreements remain: eight old927 context cases and six
+inherited-only face-fragment geometries (browser52px vs engine32px).
+Rejected drafts lost two absent-CGJ widths or painted extra no-space ink;
+all witnesses remain in the controls, not follow-up regressions.
+
+Indic ignorables without a space glyph are omitted after GSUB/GPOS and
+attachment propagation, preserving barriers and indices. CGJ retention
+requires strong Devanagari in the selected face fragment; inherited-only
+fallback fragments keep their old matching policy. The
+[unchanged non-Indic counterpart](../../docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)
+remains open. Final-source broad915 suites, earlier CLI controls, strict119
+same-main pixel pages, exclusive fuzz and isolated main/copy/candidate costs
+are tracked in [Phase955](../../docs/phases/955-font-aware-devanagari-nukta-normalization.md).
+
+## Phase 977: invisible output without a space glyph
+
+`977-make-ignorable-fixtures.py` builds six tiny CC0 geometric fonts from
+scratch using fontTools4.61.1 and pins uharfbuzz0.52.0/HarfBuzz12.1.0 for690
+independent contracts. The native suite checks690 direct and576 public
+cases (16992 checks), including real missing notdef, real-space slots,
+GSUB-consumed controls, cmap14, source clusters, owners, marks/ligatures,
+16 script witnesses and both logical/visual RTL. No Unicode classification,
+normalization or font matching policy changes.
+
+After `make all`, use `927-build-cli-fixture.py --output build/977-cli`.
+`977-check-ignorable-render.py` gives339/516 main→516/516 candidate against
+HB-derived spatial ink. `--diagnostic-fragments` keeps ten intentionally red
+pre-existing RTL joiner paint/context cases separately; they are not
+output-policy failures or converted to a passing floor.
+
+`977-build-browser-trial.py` with `tools/watch/try.sh` asks526 independent
+geometry questions; all widths already agree on main and candidate.
+`977-check-browser-ink.py` independently materializes all526 pages and
+compares full-viewport Chromium PNGs with main/candidate ink (Pillow11.3.0
+for RGB/RGBA decoding). The actual ink trial finds177 mended, zero LOST,
+with ten unchanged paint/context mismatches; it does not clip ink to the
+advance width. Do not replace it with the width trial. See
+[Phase977](../../docs/phases/977-default-ignorables-without-space.md) for final
+published sanitizer, broad/fuzz/pixel gates, costs and completion status.

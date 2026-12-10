@@ -28,7 +28,34 @@ tried twice and then asked. And the landing session needed six runs for the
 three pull requests it landed: three times an agent's own merge moved
 `main` under what it was testing.
 
-So since 23 November, **while a watch is on, one session merges and nobody
+**Since 10 December 2026 only a landing session merges, watch or no watch:
+nobody merges their own pull request.** Until then an agent that was
+finished while no watch was on merged its own, when `merge N` had said
+"ready": main in the head and every job of CI passed on it. Neither is the
+trial a watch runs, in the reference browser, on `main` and with the pull
+request (`docs/rules/landing.md`). From 8 to 9 December five pull requests
+merged that way each lost cases `main` had as the browser has them: #940
+(sixteen of 44 questions about text in an svg), #944, #949 (23 media
+queries that were true), #952 (two painted boxes) and #983 (five values of
+`column-count`). Each had passed everything it was asked. On 9 December the
+person decided that everything lands through a watch, now that there are two
+landing sessions and one of them runs long watches. With no watch on, a
+finished pull request waits as it is; `merge N` says so and never "ready".
+
+**GitHub itself refuses the merge** since 10 December 2026, 03:20 UTC,
+when the person added the gate to the rule on `main` ("the base branch
+policy prohibits the merge" is what `gh pr merge` prints, and "Required
+status check "Lands through a watch" is expected" is GitHub's own
+answer): the commit status `Lands through a watch` on the head,
+which no run of a pull request gives and a watch gets right before it lands
+it (`tools/ci/gate.py`; `docs/rules/landing.md`, "The gate"). It was built
+on 10 December because the rule alone did not hold for twenty minutes: #1004
+and #1014 were merged by their agent under two watches, with "do not merge"
+as the tool's last line. Under the gate GitHub reports BLOCKED of every
+finished pull request until a watch takes it; `merge N` says that this is
+the gate, that nothing is wrong and that nobody is to be told.
+
+Since 23 November, **while a watch is on, one session merges and nobody
 else does**. It takes every pull request that is finished and green,
 without being asked, tests those that are waiting together in one run, and
 merges each as it is. No test is given up for that: `main` still only ever
@@ -133,14 +160,21 @@ within the hour, and the first lot was started again four times.
        a merge carried the mark and was taken with no run of its own.
        Since that minute GitHub merges no head commit without one (the
        rule the person set on `main`: "it reports BLOCKED", below);
-     - no watch is on any more: go on as in the next point;
+     - no watch is on any more: #N waits for the next one, as in the next
+       point;
      - nothing yet: run it again. After an hour of that, end the turn and
        tell the person that #N is finished and with the landing session.
-   - **`ready: gh pr merge N --merge`** No watch is on. Merge it yourself.
-   - **`not ready`**, because `main` has moved (it says so only when no
-     watch is on): merge `main`, push, and wait for CI, twice at the most.
-     The third time leave #N as it is, finished and green, end the turn and
-     tell the person: the next watch takes it.
+   - **`do not merge: no watch is on …`** #N is finished, and the next
+     watch takes it as it is: push nothing more to it, do not merge `main`
+     into it, however far `main` has moved, end the turn and tell the
+     person that #N is finished and waits for a watch. Until 10 December
+     2026 this line was `ready: gh pr merge N --merge`, and the agent
+     merged; `merge N` then also said `not ready` when `main` had moved,
+     and the agent merged `main` in, twice at the most. Neither is said to
+     an agent any more: a `main` that has moved is the landing session's,
+     which tests the pull request merged with `main` as it then is. Only a
+     landing session's own asking (`merge N --landing`, from
+     `tools/watch/watch.sh`) is answered "ready".
    - **`not ready`, because GitHub will not merge it** ("it reports
      BLOCKED"): since 28 November, 11:28 UTC, a rule of the person's is
      on `main`. GitHub merges a head commit only when `Build & unit
@@ -279,9 +313,9 @@ within the hour, and the first lot was started again four times.
      8 December it landed, with a row for what it made worse and a line
      that asked its agent why. Four landed so: #845 (a `not` or a name
      in a container query dropped; mended a day later, by another
-     agent), #857 (mended by its agent in half an hour), #817
-     (`all: revert`; on `main` for two days, until #893), and #876, of
-     which the landing session was wrong: it had judged by its own
+     agent, in #876), #857 (mended by its agent the same day, in #864),
+     #817 (`all: revert`; on `main` for two days, until #893), and #876,
+     of which the landing session was wrong: it had judged by its own
      reading of a standard, and the pull request was right. A fifth,
      #870, was carried on the person's word after a trial of the same
      kind ("42 of 45 queries, none lost"), lost 28 of 96 queries a page
@@ -300,11 +334,27 @@ within the hour, and the first lot was started again four times.
        request back, with the case in the line that does. A line that
        turns the wrong way inside a case `main` already had wrong is no
        loss: #893 read `margin-left: 40px` of a `ul` under `all: revert`
-       where `main` read `0px`, in a case that was wrong on `main` in
-       twelve other properties and is wrong in that one now. Counted by
-       the line it would have gone back, and `main` would have kept
-       1,072 wrong lines for six. Such a line is told to the agent and
-       written into the row it was working on;
+       where `main` read `0px`, in a case that was wrong on `main` too
+       and is wrong in that line now. Counted by the line it would have
+       gone back, and `main` would have kept the 1,072 lines of 5,880
+       in which it differed from the browser, where it differs in 86
+       now (the note of 8 December in #893 has the count). Such a line
+       is told to the agent and written into the row it was working on;
+     - **right is what the page gets, whatever gives it to `main`.** A
+       case that `main` answers as the browser does only by coincidence
+       is right all the same, and losing it sends the pull request back.
+       On 8 December 2026 #930 made `getComputedStyle(el, '::after')`
+       answer for the generated box: `main`, which answered for the
+       element, had the width of a clearfix and of an overlay right
+       because the element is as wide, and #930 read `auto`. #951 made
+       a container's height queries work: `main`, for which none was
+       ever true, had `(height > 50)` right. Each went back for those.
+       The person left the reading to the landing session ("I want you
+       to decide that. I agree with whatever you decide"), and it is
+       this one for two reasons: the page that asks gets a wrong answer
+       where it had a right one, whatever the cause; and the other
+       reading has the landing session judge why `main` is right, which
+       is its own reading of the code where a measure is wanted;
      - **the browser is not followed where it is the one that
        deviates**, and each time that is said, in #N and in the report:
        a `td` under `all: revert` reads `padding: 1px` here and in
@@ -326,7 +376,14 @@ within the hour, and the first lot was started again four times.
        references disagree, the other answer breaks more, the write-up
        said it would. "Every suite passes" is none. The report to the
        person names the agent and the reason, or that none was given.
-       Retiring is the person's, as closing is;
+       Retiring is the person's, as closing is. **A revert is a pull
+       request like any other: it is tried in the browser before it is
+       recommended or made.** On 8 December 2026 the landing session
+       recommended reverting #940 for four lost cases, the person
+       agreed, and the revert, which passed every suite and lane, took
+       the text of a floated or absolutely positioned `span` out of the
+       paint (16 of 54 words on a page of 22 shapes). #940 stayed, and
+       what it left wrong is a row;
      - and it goes back, as it always did, when what it is for does not
        hold, for a page that does not finish (#820, 6 December: a nest
        of fourteen `div`s under one `@container` rule was not laid out
@@ -438,10 +495,12 @@ within the hour, and the first lot was started again four times.
      was not in it, and which member of the lot it was had to be found by
      building each alone, while five others waited. With the corpus jobs in its
      own run, such a pull request fails by itself two minutes after its push.
-     When no watch is on, `merge N` starts every job on your head (it
-     puts the label `lot` on and takes it off: a run that taking a label
-     off started is the whole one) and says "not ready" until they have
-     passed: nobody merges on a short run. The reason is the queue: a run was
+     Until 10 December 2026, when no watch was on, `merge N` started every
+     job on the agent's head (it put the label `lot` on and took it off: a
+     run that taking a label off started is the whole one) and said "not
+     ready" until they had passed: nobody merged on a short run. Since then
+     an agent merges nothing, and every job runs on the lot. The reason for
+     the short run is the queue: a run was
      twelve jobs and no more than twenty were seen running at once. At
      04:57 on 24 November 19 were running and 25 waiting, in
      six runs, and the lot that five finished pull requests were in had
@@ -533,7 +592,8 @@ within the hour, and the first lot was started again four times.
      is finished waits with `landed N` as before, and the person's next
      "watch" in the landing session's chat takes up where it stopped. If
      that word does not come, half an hour after the last look every
-     agent is told that no watch is on (point 5), and merges its own.
+     agent is told that no watch is on (point 5), and that its finished
+     pull request waits for the next one.
 
    **Carried.** A finished pull request whose agent is gone (a quarter
    of an hour without an answer, or known to be gone: "what it cannot
@@ -685,3 +745,106 @@ without one, and leaves the board and a watch out of the claims.
   NO for its own name stops and tells the person. The search of point 1
   already kept another chat from taking such a name: every pull request the
   retired chat opened still carries it.
+- **8 December 2026: a second landing session, and one status comment.**
+  The person made Junco a landing session beside Lander: "you are the
+  which has the bigger authority, it doesn't make rules or change
+  anything, it just lands only that's why it will run longer. You are
+  both watching together and you are the supervisor." Until then every
+  tool took the landing session to be one. They take their name from
+  `WATCH_NAME`, so a second could run them as they were, and that was the
+  fault: the board has one status comment, every agent's answer hangs on
+  its last line, and `check_pr.py watch --beat` rewrote it for whoever
+  asked. Two watches at once would have taken it from one another at
+  every look, and the first of them to end would have told every agent
+  "no watch is on" while the other's lot was in its run, which is how
+  #478 and #481 came to merge `main` into heads that a lot was testing.
+  Since that evening's watch `--beat` and `--off` refuse a name that is not
+  the one the status bears while that watch is on (`anothers_watch`):
+  one watch holds `main` at a time, and the other session works beside
+  it with notes alone. The first version of this did nothing when it was
+  tried: `watch.sh` had never passed its name to `check_pr.py`, so a
+  watch under `WATCH_NAME=Junco` signed the status "Lander" and was told
+  nothing (the trial, at 23:00, moved the hour of the watch that was on
+  for two minutes). It passes the name now, and when the status is
+  refused it ends with 8 before anything is built, sent back or merged. Who does what, how one asks the other, and how a
+  watch is run step by step, with what each step came of, is
+  `docs/rules/landing.md`.
+
+## Until 10 December 2026: an agent merged its own when no watch was on
+
+On 9 December the person decided that everything lands through a watch
+(the reasons are at the head of this file). These are the lines that said
+otherwise, as they stood until then, for whoever reads an older pull
+request or a line of the board from that time. None of them holds any more.
+
+From `AGENTS.md`:
+
+```text
+**While a watch is on, one session merges and nobody else does.** That
+session, the *landing session*, takes every pull request that is finished,
+without being asked, tests those that are waiting together with `main` in
+one CI run (a *lot*), and merges each as it is: `main` only ever gets a tree
+that a whole run passed on. With no watch on, a finished agent merges its
+own.
+     - no watch is on any more: go on as in the next point;
+   - **`ready: gh pr merge N --merge`** No watch is on. Merge it yourself.
+   - **`not ready`**, because `main` has moved: merge `main`, push, and wait
+     for CI, twice at the most. The third time leave #N as it is, finished
+     and green, end the turn and tell the person: the next watch takes it.
+     are that, and nothing to mend.** Every job of CI runs before the merge:
+     on the lot while a watch is on, and with no watch because `merge N`
+     starts them on your head and says "not ready" until they have passed.
+2. **Before a merge of your own, merge `main` into your branch.** Resolve,
+   run the checks again, push, and let CI pass on that commit. A merge that
+   compiles is not yet a merge that is right: your suite says.
+- **Then `python3 tools/ci/check_pr.py merge N` says who merges** ("Working
+  together", point 3): the landing session while a watch is on, you when
+  none is. When it is you: with a merge commit (`gh pr merge N --merge`),
+  right after it has said "ready", **and the merge comes last**: minutes
+  after it GitHub is out of reach until the person presses Continue. When
+  `main` has moved, ask `merge N` before you merge `main` again: it says
+  when no new run is needed. When it has said "not ready" twice because
+  `main` had moved, leave the pull request finished and green for the next
+  is what the run on the lot is for. With no watch on: merge `main` *last*,
+  build and run the checks on that tree, push, let CI pass on that commit,
+  and merge at once.
+- **`gh pr merge` is never run before `check_pr.py merge N` has said
+  "ready"**, and a pull request whose last commit carries `[skip ci]` has
+  not been tested by anything.
+  `gh pr merge`, or after its pull request is closed, the platform cuts the
+  branch off, in the middle of the turn. Everything that needs GitHub comes
+  before it. After it comes the reply: what is merged, that the run on
+  `main` has not been seen, and that the next task begins when the person
+  presses Continue.
+```
+
+From `docs/rules/gone-wrong-claims.md`:
+
+```text
+python3 tools/ci/check_pr.py merge N    # right before `gh pr merge N --merge`
+```
+
+From `docs/rules/gone-wrong-turn.md`:
+
+```text
+  watch.
+- **The merge is the last thing an agent does with GitHub.** Minutes after
+```
+
+From `docs/rules/working-together.md`:
+
+```text
+So since 23 November, **while a watch is on, one session merges and nobody
+3. **When your pull request is finished, ask whether a watch is on.**
+     - no watch is on any more: go on as in the next point;
+   - **`ready: gh pr merge N --merge`** No watch is on. Merge it yourself.
+   - **`not ready`**, because `main` has moved (it says so only when no
+     watch is on): merge `main`, push, and wait for CI, twice at the most.
+     The third time leave #N as it is, finished and green, end the turn and
+     tell the person: the next watch takes it.
+     When no watch is on, `merge N` starts every job on your head (it
+     puts the label `lot` on and takes it off: a run that taking a label
+     off started is the whole one) and says "not ready" until they have
+     passed: nobody merges on a short run. The reason is the queue: a run was
+     agent is told that no watch is on (point 5), and merges its own.
+```

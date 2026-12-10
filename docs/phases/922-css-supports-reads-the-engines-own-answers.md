@@ -60,9 +60,20 @@ on declarations it had never been asked about:
   16 / 9`, `display: flow-root`, `object-fit: cover`, `clip-path: circle(5px)`,
   `mix-blend-mode: multiply`, `fill: red`, and 73 besides — while `main` said
   true of all 148 (by the stub) and Chromium 158 of 79 of the 81. CSS
-  Conditional Rules 3 §6 defines a supported declaration as one the processor
-  accepts *in a style rule*, and this engine's style object accepts those: the
-  declaration API's table has **308** names, the cascade's had 147.
+  Conditional Rules 3's "Definition of support" defines a supported declaration
+  as one the processor accepts *within a style rule*, and this engine's style object accepts those: the
+  declaration API's table has **312** names (308 when this head was written; `mask-image` and
+  `mask-repeat` are among the four `main` added), the cascade's had 147.
+- **The shape of the grammar was not read, only its terms.** The landing
+  session's second page (head `04a863c`) found three conditions that are no
+  conditions answering true: `(display: grid) and (display: flex) or (display:
+  block)`, `selector(a, b)` and `not(display: nonsense)`. The specification's
+  source settles all three — `<supports-condition>` is `not <supports-in-parens>`
+  or a chain of **one** operator (`[and …]*` or `[or …]*`), so the operators are
+  not mixed without a layer of parentheses; `not` "must be followed by space", so
+  `not(` is a single function token, a `<general-enclosed>` whose result is
+  false; and `selector()` takes one selector. Each was a page told that
+  something it could not read was supported.
 
 ## 2. What changed
 
@@ -91,6 +102,13 @@ on declarations it had never been asked about:
   `CSS.supports(p, v)` cannot be false of a declaration the style object keeps,
   nor of one layout applies. `@supports (p: v)` is the same call and is fixed by
   the same line.
+- **The operators' shape.** `and`/`or` mixed at one level, and a bare `not` as
+  one operand of a chain (`not (a) and (b)`), now answer false: the split into
+  operands is made once and both operators present at a level is not a
+  `<supports-condition>` (WPT at-supports-016, css-supports-013/014).
+  `not(x)` is refused as a function token (WPT at-supports-014,
+  css-supports-038), and `selector()` refuses a top-level comma while
+  `selector(div > p)` and `selector(a b)` stay true.
 - **One grammar for `display`.** `supports_declaration` had a second `display`
   keyword list beside `css_keyword_value_is_valid`'s, and the second one was
   missing `flow-root` and the two-keyword forms — which is how `display:
@@ -126,8 +144,9 @@ on declarations it had never been asked about:
 
 ## 4. Verification
 
-- `make -j2 all`: exit 0. `make -j2 test`: **896/896 suites** pass (895 on `main`
-  after the merge below: this phase adds the 896th), 114 cross-origin checks, 0
+- `make -j2 all`: exit 0. `make -j2 test`: **948/948 suites** pass (947 on `main`
+  after the last merge: this phase adds the 948th), 114 cross-origin checks, 0
+  failures.
   failures.
 - `main` moved ahead three times while this was open — eleven pull requests,
   then thirty-five more, then six — and was merged at `3d20e9a1`, `0082292b`
@@ -160,6 +179,19 @@ on declarations it had never been asked about:
 - The page the review ran, over its 16 named pairs and 45 more: `style.setProperty`
   keeps the declaration exactly when `CSS.supports` says true, 0 disagreements
   (this is part 5 of the suite, pinned).
+- The three conditions of the second review, by `build/litebird --run-script`:
+  `(display: grid) and (display: flex) or (display: block)`, `selector(a, b)` and
+  `not(display: nonsense)` are false, and `not (display: nonsense)`,
+  `(not (display: nonsense)) and (color: red)`,
+  `((display: grid) and (display: flex)) or (bogus-prop: 1)`,
+  `(display: grid) and ((color: red) or (bogus-prop: 1))` and
+  `(display: grid !important)` are true.
+- **Merging `main` on 10 December found the table stale within a day.** The
+  copy in `CssParser.cpp` was taken on 8 December; `main` had since added
+  `mask-image` and `mask-repeat` to the style object's table, and suite 1005
+  (`mask-repeat`) failed on the merge — the style object kept the declaration and
+  the answer was false. The table now comes from `main`'s own, 312 names. That is the row's point exactly: a copy of a hand-kept table drifts,
+  and a suite noticed rather than a person.
 
 ## 5. What is still open
 

@@ -122,6 +122,21 @@ TEST(css_supports_reads_the_engines_own_answers) {
     assert(!supports_condition("not garbage"));
     assert(!supports_condition("garbage"));
     assert(!supports_condition(""));
+    // The shape of the grammar, not only its terms (the landing session's page
+    // of 10 December found the three of these that answered true): `and`, `or`
+    // and `not` are not mixed without a layer of parentheses; `not` is followed
+    // by a space, so `not(` is one function token, a `<general-enclosed>`, and
+    // false; and `selector()` takes one selector, not a list.
+    assert(!supports_condition("(display: grid) and (display: flex) or (display: block)"));
+    assert(supports_condition("((display: grid) and (display: flex)) or (bogus-prop: 1)"));
+    assert(supports_condition("(display: grid) and ((color: red) or (bogus-prop: 1))"));
+    assert(!supports_condition("not(display: nonsense)"));
+    assert(supports_condition("not (display: nonsense)"));
+    assert(!supports_condition("not (display: nonsense) and (color: red)"));
+    assert(supports_condition("(not (display: nonsense)) and (color: red)"));
+    assert(!supports_condition("selector(a, b)"));
+    assert(supports_condition("selector(div > p)"));
+    assert(supports_condition("(display: grid !important)"));
 
     // 3. The at-rule applies what the script is told. Each of these is a rule
     //    whose condition `CSS.supports` was asked above; layout must agree.
@@ -153,7 +168,8 @@ TEST(css_supports_reads_the_engines_own_answers) {
 
     // 5. The style object's side: a declaration `style.setProperty(p, v)` keeps
     //    is one the engine has, and the answer may not be false of it (CSS
-    //    Conditional Rules 3 §6: supported is what the processor accepts in a
+    //    Conditional Rules 3's "Definition of support": supported is what the
+    //    processor accepts within a
     //    style rule). The list is the one the review measured -- the names the
     //    style object keeps that the cascade's own list never had.
     const std::string disagreements = js.eval(R"JS(

@@ -89,10 +89,15 @@ SHEETS = [
     {"group": "text", "text": "/* x */ p { color: red }", "rules": 1},
     {"group": "text", "text": "p { color: red; } div{color:blue;}", "rules": 2},
     # -- a sheet with a `media` attribute (Phase 857): the sheet exists whatever
-    #    the query answers, and its MediaList starts as the attribute's text
+    #    the query answers, and its MediaList starts as the attribute's text.
+    #    Phase 949 asks `not` and an unknown type among the attributes too:
+    #    the object model does not turn on what the query answers.
     {"group": "media-sheet", "text": "p { color: red }", "rules": 1, "attr": "print"},
     {"group": "media-sheet", "text": "em { margin: 2px }", "rules": 1, "attr": "screen"},
     {"group": "media-sheet", "text": "div { }", "rules": 1, "attr": "print"},
+    {"group": "media-sheet", "text": "p { color: red }", "rules": 1, "attr": "not print"},
+    {"group": "media-sheet", "text": "em { color: blue }", "rules": 1, "attr": "not all"},
+    {"group": "media-sheet", "text": "div { }", "rules": 1, "attr": "bogus"},
 ]
 
 # What a case does to its sheet. `code` runs in order with `sheet` already bound;
@@ -149,14 +154,21 @@ WRITES = [
                 ("m:attr", "document.querySelector('style') ?"
                  " document.querySelector('style').getAttribute('media') : 'no-el'")]},
     {"group": "media", "name": "attr-change-print",
-     "try": "document.querySelector('style').setAttribute('media', 'print');",
-     "probes": [("m:color", "getComputedStyle(document.getElementById('p')).color"),
+     # A repeated attribute write must replace a list edit even when its text
+     # equals the attribute's old text. Read the live list before the cascade.
+     "try": "document.querySelector('style').setAttribute('media', 'print'); "
+            "sheet.media.mediaText = 'screen'; "
+            "document.querySelector('style').setAttribute('media', 'print');",
+     "probes": [("m:early", "sheet.media.mediaText"),
+                ("m:earlyItem", "String(sheet.media.item(0))"),
+                ("m:color", "getComputedStyle(document.getElementById('p')).color"),
                 ("m:mediaText", "sheet.media ? sheet.media.mediaText : 'none'"),
                 ("m:attr", "document.querySelector('style') ?"
                  " document.querySelector('style').getAttribute('media') : 'no-el'")]},
     {"group": "media", "name": "attr-remove",
      "try": "document.querySelector('style').removeAttribute('media');",
-     "probes": [("m:color", "getComputedStyle(document.getElementById('p')).color"),
+     "probes": [("m:early", "sheet.media.mediaText"),
+                ("m:color", "getComputedStyle(document.getElementById('p')).color"),
                 ("m:mediaText", "sheet.media ? sheet.media.mediaText : 'none'"),
                 ("m:attr", "document.querySelector('style') ?"
                  " document.querySelector('style').getAttribute('media') : 'no-el'")]},

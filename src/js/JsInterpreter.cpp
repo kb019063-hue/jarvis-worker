@@ -1165,8 +1165,22 @@ void JsInterpreter::init_builtins() {
         // by OffscreenCanvas already has the context's complete Path2D dispatch;
         // without these constructors a worker simply had no objects to pass it.
         m_global_env->define("OffscreenCanvas", dom_realm.ctor("OffscreenCanvas"));
+        m_global_env->define("OffscreenCanvasRenderingContext2D", dom_realm.ctor("OffscreenCanvasRenderingContext2D"));
         m_global_env->define("Path2D", dom_realm.ctor("Path2D"));
         m_global_env->define("ImageData", dom_realm.ctor("ImageData"));
+        // The event family of a DedicatedWorkerGlobalScope: the base pair every
+        // event-target interface inherits (`WebSocket.prototype` reaches
+        // EventTarget.prototype here since Phase 756, but the realm had no
+        // binding for a script to name), and the event classes a worker's
+        // scope exposes. UIEvent and its subclasses carry a `view` window and
+        // stay page-only. Row 87's remainder.
+        m_global_env->define("Event", dom_realm.ctor("Event"));
+        m_global_env->define("EventTarget", dom_realm.ctor("EventTarget"));
+        m_global_env->define("CustomEvent", dom_realm.ctor("CustomEvent"));
+        m_global_env->define("MessageEvent", dom_realm.ctor("MessageEvent"));
+        m_global_env->define("ErrorEvent", dom_realm.ctor("ErrorEvent"));
+        m_global_env->define("CloseEvent", dom_realm.ctor("CloseEvent"));
+        m_global_env->define("PromiseRejectionEvent", dom_realm.ctor("PromiseRejectionEvent"));
     }
 
     // Worker built-in
@@ -1574,6 +1588,17 @@ void JsInterpreter::init_language_builtins() {
                                 "mode functions or the arguments objects for calls to them");
         });
         js_mark_as_method(thrower);
+        // %ThrowTypeError% integrity (§9.2.9.1, §17 and the frozen-function
+        // shape test262 pins): `name` and `length` are non-configurable
+        // (`js_make_native` leaves them Configurable), and the function is
+        // non-extensible, so `Object.isFrozen(thrower)` holds. It is read
+        // back off this prototype by unmapped arguments objects, which is
+        // why the one function has to carry the final attributes here.
+        if (JsObject* thrower_cell = thrower.function_cell()) {
+            thrower_cell->properties.entry("length").flags = 0;
+            thrower_cell->properties.entry("name").flags = 0;
+            thrower_cell->extensible = false;
+        }
         JsValue function_proto = JsValue::make_object(m_realm->function_proto);
         for (const char* key : {"caller", "arguments"}) {
             function_proto.define_accessor(key, thrower, thrower, PropertyMap::Configurable);

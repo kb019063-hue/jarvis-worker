@@ -273,6 +273,26 @@ general joining/bidi/matching. See
 [phase](../phases/912-arabic-extended-c-itemization.md) and
 [finding](../findings/912-arabic-extended-c-lost-its-script.md).
 
+**Phase 927 (finding 927)** gives shared danda
+local context without losing Indic boundaries. The exact core Script
+predicate excludes Common U+0964/U+0965, while the resolver retains their
+supported Dev2 ScriptExtensions preference at either Indic boundary and
+the legacy plan when isolated word shaping supplies neither boundary.
+All164 strong Devanagari scalars and Inherited U+0951..0954 are preserved.
+Same-main CLI **201/211 →211/211**, **5917 native checks** pass; independent
+Chromium158 trial: **209 questions, ten mended, zero LOST**, eight existing
+mismatches retained. The initial Common-only draft lost four browser cases
+and was rejected before landing. Final published-head5917-check sanitizer, all895 suites, broad gates,
+strict119-page pixels, exclusive fuzz and24 earlier CLI checks pass. Two
+isolated31-repetition cost runs retain ten invariant RGBA rows; slower
+controls remain recorded without an optimization claim.
+Pre-existing [normalization](927-devanagari-nukta-normalization.md) and
+[word/digit-context](927-danda-loses-paragraph-context.md) gaps stay open with
+separate red diagnostics, not passing floors. This is not general
+ScriptExtensions/Indic/browser parity. See
+[phase](../phases/927-devanagari-script-itemization.md) and
+[finding](../findings/927-danda-punctuation-forced-devanagari.md).
+
 **Still open:** platform font discovery beyond the current directories/cap.
 Complete UAX #29/Indic-conjunct and script-specific cluster matching, runs over
 32 input scalars, larger canonical clusters, aggregation across composite subset members,

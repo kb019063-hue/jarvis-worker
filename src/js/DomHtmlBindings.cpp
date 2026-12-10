@@ -2951,29 +2951,37 @@ void drop_own(JsValue& object, const std::string& name) {
 /// Without the second half the context keeps answering with the colour it had
 /// before the reset, which is what a test that only checks `.lineWidth` catches
 /// and one that only checks that `reset` exists does not.
+/// Writes the four own data properties mirrored onto a 2D context JS object
+/// back to their reset values so they cannot shadow the renderer's default
+/// state after `reset()` or after resizing the canvas via `width`/`height`.
+void sync_canvas_2d_reset_properties(JsValue& object, const CanvasRenderingContext2D& c) {
+    // A reset leaves colours, never gradient/pattern paints; drop any shadowed
+    // own slots first so reads cannot observe stale objects.
+    drop_own(object, "fillStyle");
+    drop_own(object, "strokeStyle");
+    drop_own(object, "lineWidth");
+    drop_own(object, "globalCompositeOperation");
+    object.set_property("fillStyle", JsValue::make_string(c.fill_style.to_hex()));
+    object.set_property("strokeStyle", JsValue::make_string(c.stroke_style.to_hex()));
+    object.set_property("lineWidth", JsValue::make_number(c.line_width));
+    object.set_property("globalCompositeOperation",
+                        JsValue::make_string(c.global_composite_operation));
+}
+
 void install_canvas_reset(Realm& r, JsValue context_object,
                           const std::shared_ptr<CanvasRenderingContext2D>& context) {
     auto get_ctx = [context]() -> CanvasRenderingContext2D* { return context.get(); };
-    // The object is captured through a shared_ptr because a native function's
-    // body must be callable when it is const, and writing these four
-    // properties is a write to the object.
-    auto self = std::make_shared<JsValue>(context_object);
-    context_object.set_property("reset", make_function(r, "reset", 0,
-        [get_ctx, self](Realm&, Args) {
+    // Report the self edge to the collector. An opaque shared_ptr capture
+    // would root the context, and hence its newly associated canvas, forever.
+    JsValue reset = make_function(r, "reset", 0,
+        [get_ctx](Realm&, Args) {
+            JsValue self = JsValue::current_captured()[0];
             get_ctx()->reset();
-            // The four `to_js_value` copies, from the state reset left.
-            const CanvasRenderingContext2D* c = get_ctx();
-            // `reset()` leaves a colour, never a paint, so both are colours here;
-            // a slot left from before is cleared so the read cannot find one.
-            drop_own(*self, "fillStyle");
-            drop_own(*self, "strokeStyle");
-            self->set_property("fillStyle", JsValue::make_string(c->fill_style.to_hex()));
-            self->set_property("strokeStyle", JsValue::make_string(c->stroke_style.to_hex()));
-            self->set_property("lineWidth", JsValue::make_number(c->line_width));
-            self->set_property("globalCompositeOperation",
-                              JsValue::make_string(c->global_composite_operation));
+            sync_canvas_2d_reset_properties(self, *get_ctx());
             return undefined();
-        }));
+        });
+    reset.set_payload_captured({context_object});
+    context_object.set_property("reset", reset);
 }
 
 /// `save()` and `restore()`, wrapped here for the same reason `reset()` is:
@@ -2987,11 +2995,10 @@ void install_canvas_reset(Realm& r, JsValue context_object,
 void install_canvas_save_restore(Realm& r, JsValue context_object,
                                  const std::shared_ptr<CanvasRenderingContext2D>& context) {
     auto get_ctx = [context]() -> CanvasRenderingContext2D* { return context.get(); };
-    auto self = std::make_shared<JsValue>(context_object);
     // The two styles are the only state `to_js_value` copies that `save()` can
     // change; `lineWidth` and `globalCompositeOperation` are here for the day a
     // saved state carries them, and cost two writes.
-    auto sync = [get_ctx, self]() {
+    auto sync = [get_ctx](JsValue& self) {
         const CanvasRenderingContext2D* c = get_ctx();
         // A style is a colour, a gradient or a pattern, and only the first has a
         // string form here. Writing `to_hex()` over a restored gradient or
@@ -3003,18 +3010,25 @@ void install_canvas_save_restore(Realm& r, JsValue context_object,
         // answers a gradient set by `createLinearGradient` today.
         const bool fill_is_colour = !c->fill_gradient && !c->fill_pattern;
         const bool stroke_is_colour = !c->stroke_gradient && !c->stroke_pattern;
-        if (fill_is_colour) self->set_property("fillStyle", JsValue::make_string(c->fill_style.to_hex()));
-        else drop_own(*self, "fillStyle");
-        if (stroke_is_colour) self->set_property("strokeStyle", JsValue::make_string(c->stroke_style.to_hex()));
-        else drop_own(*self, "strokeStyle");
-        self->set_property("lineWidth", JsValue::make_number(c->line_width));
-        self->set_property("globalCompositeOperation",
-                           JsValue::make_string(c->global_composite_operation));
+        if (fill_is_colour) self.set_property("fillStyle", JsValue::make_string(c->fill_style.to_hex()));
+        else drop_own(self, "fillStyle");
+        if (stroke_is_colour) self.set_property("strokeStyle", JsValue::make_string(c->stroke_style.to_hex()));
+        else drop_own(self, "strokeStyle");
+        self.set_property("lineWidth", JsValue::make_number(c->line_width));
+        self.set_property("globalCompositeOperation",
+                          JsValue::make_string(c->global_composite_operation));
     };
     context_object.set_property("save", make_function(r, "save", 0,
-        [get_ctx, sync](Realm&, Args) { get_ctx()->save(); (void)sync; return undefined(); }));
-    context_object.set_property("restore", make_function(r, "restore", 0,
-        [get_ctx, sync](Realm&, Args) { get_ctx()->restore(); sync(); return undefined(); }));
+        [get_ctx](Realm&, Args) { get_ctx()->save(); return undefined(); }));
+    JsValue restore = make_function(r, "restore", 0,
+        [get_ctx, sync](Realm&, Args) {
+            JsValue self = JsValue::current_captured()[0];
+            get_ctx()->restore();
+            sync(self);
+            return undefined();
+        });
+    restore.set_payload_captured({context_object});
+    context_object.set_property("restore", restore);
 }
 
 // --- WebGL 1.0 / 2.0 WebIDL bindings (Khronos WebGL 1.0 §5 / 2.0 §3) --------
@@ -4082,6 +4096,60 @@ void install_webgl_common_members(Iface& I, bool webgl2) {
 void setup_webgl_rendering_context(Iface& I) { install_webgl_common_members(I, false); }
 void setup_webgl2_rendering_context(Iface& I) { install_webgl_common_members(I, true); }
 
+int canvas_attribute_dimension(const Element& el, const char* name, unsigned long fallback) {
+    unsigned long value = 0;
+    const std::string* text = el.attribute(name);
+    const unsigned long parsed = (text && parse_html_non_negative_integer(*text, value)) ? value : fallback;
+    return static_cast<int>(std::min<unsigned long>(std::max<unsigned long>(parsed, 1UL), 2147483647UL));
+}
+
+void reset_canvas_for_attribute_change(Realm& realm, Element& canvas) {
+    auto context = canvas.canvas_context();
+    if (!context) return;
+    const int w = canvas_attribute_dimension(canvas, "width", 300);
+    const int h = canvas_attribute_dimension(canvas, "height", 150);
+    context->resize(w, h);
+    if (canvas.script_object()) {
+        JsValue wrapper = wrap(realm, canvas);
+        // Only the 2D rendering context resets drawing state on bitmap resize;
+        // WebGL shares the backing ImageData without 2D drawing state.
+        if (const JsValue* locked = slot(wrapper, "contextKind"); locked && to_str(*locked) != "2d") {
+            return;
+        }
+        context->reset_drawing_state();
+        if (const JsValue* cached_ctx = slot(wrapper, "context2d");
+            cached_ctx && cached_ctx->is_object_like()) {
+            JsValue obj = *cached_ctx;
+            sync_canvas_2d_reset_properties(obj, *context);
+        }
+        return;
+    }
+    context->reset_drawing_state();
+}
+
+// The owner is a traced JS edge, not a native lambda capture or the renderer's
+// weak direction-inheritance owner. It keeps a detached canvas's wrapper alive
+// while its context is reachable, and lets the collector reclaim the cycle.
+// Separate slots brand the two WebIDL interfaces even if script changes a
+// context's prototype; neither getter accepts an inheriting/forged receiver.
+void setup_canvas_2d_context(Iface& I) {
+    const bool offscreen = std::string_view(I.def.name) == "OffscreenCanvasRenderingContext2D";
+    const char* owner_slot = offscreen ? "offscreen2dCanvas" : "html2dCanvas";
+    const char* interface_name = I.def.name;
+    I.getter("canvas", [owner_slot, interface_name](Realm&) {
+        const JsValue receiver = JsValue::current_this();
+        const JsValue* owner = slot(receiver, owner_slot);
+        if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
+        return *owner;
+    });
+}
+
+void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& canvas, bool offscreen) {
+    js_set_prototype(context.property_cell(), realm.proto(offscreen ?
+        "OffscreenCanvasRenderingContext2D" : "CanvasRenderingContext2D"));
+    set_slot(context, offscreen ? "offscreen2dCanvas" : "html2dCanvas", canvas);
+}
+
 void setup_canvas(Iface& I) {
     ElementMembers<&is_canvas> C(I);
     for (const char* name : {"width", "height"}) {
@@ -4093,16 +4161,18 @@ void setup_canvas(Iface& I) {
                 const std::string* text = el.attribute(attribute);
                 return num(static_cast<double>(text && parse_html_non_negative_integer(*text, value) ? value : fallback));
             },
-            [attribute](Realm&, Element& el, const JsValue& value) {
+            [attribute](Realm& r, Element& el, const JsValue& value) {
                 // Any number may be assigned; one that does not fit an int
                 // is brought into range first. A size the canvas cannot have
                 // is kept as its size and leaves it blank (RasterBudget.hpp).
+                // Updating the content attribute routes through
+                // `note_canvas_attribute_changed` to resize the bitmap and
+                // reset any 2D rendering context (HTML §4.12.5.1.1).
                 const double asked = to_double(value);
                 const int size = asked >= 1.0 ? static_cast<int>(std::min(asked, 2147483647.0)) : 0;
                 el.set_attribute(attribute, std::to_string(size));
-                if (auto context = el.canvas_context()) {
-                    if (attribute == "width") context->resize(std::max(size, 1), context->height());
-                    else context->resize(context->width(), std::max(size, 1));
+                if (Realm* own = realm_if_any(el); !own || !own->alive) {
+                    reset_canvas_for_attribute_change(r, el);
                 }
             });
     }
@@ -4123,6 +4193,7 @@ void setup_canvas(Iface& I) {
                 // `dir`, so the context is told which element it belongs to.
                 backing->set_owner_element(el.shared_from_this());
                 JsValue object = backing->to_js_value(backing);
+                associate_canvas_2d(r, object, wrapper, false);
                 // ImageData needs a realm, so the three methods that speak it are
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
@@ -4297,19 +4368,29 @@ JsValue construct_offscreen_canvas(Realm& r, const InterfaceDef&, Args args, con
 }
 
 void setup_offscreen_canvas(Iface& I) {
+    auto reset_offscreen = [](OffscreenCanvasState& st) {
+        if (!st.context) return;
+        st.context->resize(std::max(st.width, 1), std::max(st.height, 1));
+        if (st.context_kind == "2d") {
+            st.context->reset_drawing_state();
+            if (st.context_obj.is_object_like()) {
+                sync_canvas_2d_reset_properties(st.context_obj, *st.context);
+            }
+        }
+    };
     I.accessor("width",
         [](Realm&) { return num(static_cast<double>(this_state<OffscreenCanvasState>("OffscreenCanvas").width)); },
-        [](Realm&, const JsValue& val) {
+        [reset_offscreen](Realm&, const JsValue& val) {
             auto& st = this_state<OffscreenCanvasState>("OffscreenCanvas");
             st.width = clamp_offscreen_dim(val);
-            if (st.context) st.context->resize(std::max(st.width, 1), st.context->height());
+            reset_offscreen(st);
         });
     I.accessor("height",
         [](Realm&) { return num(static_cast<double>(this_state<OffscreenCanvasState>("OffscreenCanvas").height)); },
-        [](Realm&, const JsValue& val) {
+        [reset_offscreen](Realm&, const JsValue& val) {
             auto& st = this_state<OffscreenCanvasState>("OffscreenCanvas");
             st.height = clamp_offscreen_dim(val);
-            if (st.context) st.context->resize(st.context->width(), std::max(st.height, 1));
+            reset_offscreen(st);
         });
     I.method("getContext", 1, [](Realm& r, Args args) {
         require_args(args, 1, "OffscreenCanvas.getContext");
@@ -4323,6 +4404,7 @@ void setup_offscreen_canvas(Iface& I) {
             st.context_kind = type;
             if (type == "2d") {
                 JsValue object = st.context->to_js_value(st.context);
+                associate_canvas_2d(r, object, JsValue::current_this(), true);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
                 st.context_obj = object;
@@ -5030,6 +5112,8 @@ void register_html_interfaces() {
     register_interface({"HTMLAreaElement", "HTMLElement", setup_hyperlink, element_ctor, 0, nullptr});
     register_interface({"HTMLImageElement", "HTMLElement", setup_image, element_ctor, 0, nullptr});
     register_interface({"HTMLScriptElement", "HTMLElement", setup_script, element_ctor, 0, nullptr});
+    register_interface({"CanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});
+    register_interface({"OffscreenCanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});
     register_interface({"HTMLCanvasElement", "HTMLElement", setup_canvas, element_ctor, 0, nullptr});
     register_interface({"OffscreenCanvas", nullptr, setup_offscreen_canvas, construct_offscreen_canvas, 2, nullptr});
     register_interface({"Path2D", nullptr, setup_path2d, construct_path2d, 0, nullptr});
@@ -5065,6 +5149,10 @@ void register_html_interfaces() {
 
 JsValue make_time_ranges_with(Realm& realm, std::vector<std::pair<double, double>> ranges) {
     return make_time_ranges(realm, std::move(ranges));
+}
+
+void note_canvas_attribute_changed(Realm& realm, Element& canvas) {
+    reset_canvas_for_attribute_change(realm, canvas);
 }
 
 } // namespace dom

@@ -50,8 +50,9 @@ At `6a52156` the answer was false of **81 of the 148** — `writing-mode:
 vertical-rl`, `aspect-ratio: 16 / 9`, `display: flow-root`, `object-fit: cover`,
 `text-overflow: ellipsis`, `clip-path: circle(5px)`, `mix-blend-mode: multiply`,
 `fill: red` and 73 more — where `main` said true of all 148 (by the stub, right
-by accident) and Chromium 158 of 79 of the 81. CSS Conditional Rules 3 §6
-defines a supported declaration as one the processor accepts in a style rule,
+by accident) and Chromium 158 of 79 of the 81. CSS Conditional Rules 3's "Definition of
+support" defines a supported declaration as one the processor accepts *within
+a style rule*,
 and this engine's style object accepts those: the declaration API's table
 (`known_properties()` in `src/js/DomStyleBindings.cpp`) has **308** names, the
 cascade's list had 143 and has 175 now.
@@ -65,6 +66,29 @@ something the style object keeps. A second `display` keyword list inside
 `supports_declaration` went at the same time — it was missing `flow-root`, which
 is how `display: flow-root` was kept and answered false — and `!important` is
 stripped before the grammar sees the value.
+
+**The shape of the grammar, found on the second trip.** The landing session's
+page of 10 December (head `04a863c`) found three conditions that are no
+conditions answering true: `(display: grid) and (display: flex) or (display:
+block)`, `selector(a, b)` and `not(display: nonsense)`. Reading the
+specification's source settles each: `<supports-condition>` is
+`not <supports-in-parens>` **or** a chain of one operator — `[and …]*` or
+`[or …]*` — so "the syntax does not allow and, or, and not operators to be mixed
+without a layer of parentheses" (WPT at-supports-016, css-supports-013/014);
+`not` "must be followed by space", so `not(` is one function token, a
+`<general-enclosed>` whose result is false (WPT at-supports-014,
+css-supports-038); and `selector()` takes one selector, not a list. The
+evaluator now refuses all three, refuses a bare `not` as one operand of a chain
+(`not (a) and (b)` is not a `<supports-condition>`), and keeps
+`not (display: nonsense)`, `(not (display: nonsense)) and (color: red)` and
+`(display: grid !important)` true.
+
+The write-up carried "CSS Conditional Rules 3 §6" for the definition of
+support. That number came from the landing session's note, which it wrote from
+memory and corrected; the sentence is there — "A CSS processor is considered to
+support a declaration … if it accepts that declaration … within a style rule",
+under the heading **Definition of support** — and the number is gone, the
+heading cited instead.
 
 **The measurement that pinned it.** Three hunks, three builds of the test binary,
 three failures: with the binding put back,
@@ -82,9 +106,12 @@ named.
   for the property. On `#a { width: nonsense } #b { width: 100px }` the cascade
   computes `a` 784px (`auto`) and `b` 100px, and `CSS.supports('width',
   'nonsense')` says true.
-- There are still two lists — the style object's 308 and the cascade's 175, 8
+- There are still two lists — the style object's 312 and the cascade's 175, 8
   names in one and not the other — and each is hand-kept. The suite pins their
-  agreement where it is asked; one source of truth is the row's.
+  agreement where it is asked; one source of truth is the row's. The drift is
+  not hypothetical: merging `main` on 10 December found the copy of the style
+  table in `CssParser.cpp` a day stale (`main` had added `mask-image` and
+  `mask-repeat`), and suite 1005 failed on it.
 
 And one that is the landing session's row, older than this phase:
 `getComputedStyle` reads a stylesheet whose `@supports` blocks are flattened

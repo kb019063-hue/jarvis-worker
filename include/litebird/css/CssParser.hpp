@@ -12,11 +12,18 @@ namespace litebird {
 bool css_keyword_value_is_valid(std::string_view property, std::string_view value);
 
 /// Whether this engine keeps a declaration of this property in a style: the
-/// names `element.style`, a `style` attribute and `setProperty` accept. CSS
-/// Conditional Rules 3 §6 defines a supported declaration by what the
-/// processor accepts in a style rule, so `CSS.supports` and `@supports` ask
-/// this table as well as the cascade's own.
+/// names `element.style`, a `style` attribute and `setProperty` accept.
+/// CSS Conditional Rules 3 defines a declaration as supported when the
+/// processor accepts it in a style rule (the landing session's note, 10
+/// December 2026: the paragraph number was wrong in an earlier head), so
+/// `CSS.supports` and `@supports` ask this table as well as the cascade's own.
 bool css_property_is_known(std::string_view property);
+/// Whether the property is one whose value GridGrammar.hpp parses from the
+/// source text with its escapes intact: `grid-column-end: \31st` is the
+/// ident `1st` and `grid-column-end: 1st` is a number and an ident and
+/// invalid, and only the source says which was written. A value of one of
+/// these is not decoded before the grammar sees it (Phase 944).
+bool is_grid_property(const std::string& property);
 
 /// The prelude of an `@container` at-rule, read whole (CSS Containment 3
 /// §4.4): an optional `<container-name>` and a `<container-condition>` of

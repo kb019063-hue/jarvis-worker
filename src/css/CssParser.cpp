@@ -1,6 +1,7 @@
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/CssText.hpp"
 #include "litebird/dom/Selector.hpp"
+#include <algorithm>
 #include <cctype>
 #include <sstream>
 #include <unordered_map>
@@ -143,6 +144,16 @@ void register_layer_name(std::vector<std::string>& layers, const std::string& na
 
 } // namespace
 
+bool is_grid_property(const std::string& property) {
+    static const std::unordered_set<std::string> kNames = {
+        "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows",
+        "grid-template", "grid-template-areas", "grid", "grid-auto-flow",
+        "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
+        "grid-column", "grid-row", "grid-area",
+    };
+    return kNames.count(property) != 0;
+}
+
 bool css_keyword_value_is_valid(std::string_view property, std::string_view value) {
     using Keywords = std::unordered_set<std::string_view>;
     static const std::unordered_map<std::string_view, Keywords> s_keyword_values = [] {
@@ -207,11 +218,29 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         add("pointer-events", {"auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted",
                                 "fill", "stroke", "all", "bounding-box"});
         add("user-select", {"auto", "text", "none", "contain", "all"});
+        // CSS Flexbox §3.1.1 keeps the legacy `-webkit-box-orient` as a
+        // property of its own (Phase 962): the two axis keywords name the
+        // same orientations the physical ones do, and both references take
+        // all four and nothing else.
+        add("-webkit-box-orient", {"horizontal", "vertical", "inline-axis", "block-axis"});
         add("resize", {"none", "both", "horizontal", "vertical", "block", "inline"});
         add("list-style-type", {"none", "disc", "circle", "square", "decimal", "decimal-leading-zero", "lower-roman",
                                  "upper-roman", "lower-alpha", "upper-alpha", "lower-latin", "upper-latin", "lower-greek",
                                  "georgian", "armenian", "disclosure-open", "disclosure-closed"});
         add("background-repeat", {"repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round"});
+        // `<repeat-style>` is one keyword or two (CSS Backgrounds 3 §3.4), and
+        // the two-word form is what a page writes when its axes differ — and
+        // what `round round` is, which every `background-repeat-round-*` pair
+        // states. The set holds `string_view`s, so these point at literals.
+        for (const char* pair : {"repeat no-repeat", "no-repeat repeat", "repeat repeat",
+                                 "no-repeat no-repeat", "space space", "round round",
+                                 "space repeat", "round repeat", "space no-repeat", "round no-repeat",
+                                 "repeat space", "repeat round", "no-repeat space", "no-repeat round",
+                                 "space round", "round space"}) {
+            values["background-repeat"].insert(pair);
+        }
+        // CSS Masking uses the same <repeat-style> grammar as backgrounds.
+        values["mask-repeat"] = values["background-repeat"];
         add("background-attachment", {"scroll", "fixed", "local"});
         add("background-clip", {"border-box", "padding-box", "content-box", "text"});
         add("background-origin", {"border-box", "padding-box", "content-box"});
@@ -251,13 +280,42 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         return true;
     }
     if (lower.size() > 4 && lower.compare(0, 4, "var(") == 0 && lower.back() == ')') return true;
+    // `cursor` (CSS UI 4 §5.7): every entry but the last is an image, a
+    // `url()` and an optional hot spot of two numbers, and the last is a
+    // keyword of the table. The image's own text is not checked here.
+    if (name == "cursor" && lower.find("url(") != std::string::npos) {
+        const auto items = split_top_level(lower, ',');
+        if (items.empty()) return false;
+        for (std::size_t k = 0; k + 1 < items.size(); ++k) {
+            const std::string_view item = css_trim_view(items[k]);
+            if (item.size() < 4 || item.substr(0, 4) != "url(") return false;
+            const std::size_t close = item.find(')');
+            if (close == std::string_view::npos) return false;
+            std::size_t p = close + 1;
+            std::size_t numbers = 0;
+            while (p < item.size()) {
+                while (p < item.size() && item[p] == ' ') ++p;
+                if (p >= item.size()) break;
+                const std::size_t start = p;
+                while (p < item.size() && item[p] != ' ') ++p;
+                const std::string_view token = item.substr(start, p - start);
+                if (token.empty() || token.find_first_not_of("0123456789.") != std::string_view::npos) return false;
+                ++numbers;
+            }
+            if (numbers != 0 && numbers != 2) return false;
+        }
+        return found->second.count(ascii_lower(css_trim_view(items.back()))) != 0;
+    }
     // A list property (one entry per layer, CSS Backgrounds 3 §3.3, §3.7 and
     // §3.8): every entry is a keyword of its own, and an empty entry is
     // invalid.
     if (name == "background-clip" || name == "background-origin" ||
-        name == "background-repeat" || name == "background-attachment") {
+        name == "background-repeat" || name == "mask-repeat" || name == "background-attachment") {
         for (const auto item : split_top_level(lower, ',')) {
-            if (found->second.count(ascii_lower(css_trim_view(item))) == 0) return false;
+            // CSS whitespace between the two mask axes is not significant.
+            const std::string entry = name == "mask-repeat" ? collapse_unquoted_space(item)
+                                                            : ascii_lower(css_trim_view(item));
+            if (found->second.count(entry) == 0) return false;
         }
         return true;
     }
@@ -393,8 +451,12 @@ std::string CssParser::read_prelude_before_brace_or_semicolon() {
 bool css_property_is_known(std::string_view property) {
     // The names the declaration API keeps in a style (`element.style`, a
     // `style` attribute, `setProperty`), which is the set CSS Conditional
-    // Rules 3 §6 asks about: a declaration is supported when the processor
-    // accepts it in a style rule. `dom::is_css_property` asks this, and so
+    // Rules 3's "Definition of support" asks about: "A CSS processor is
+    // considered to support a declaration ... if it accepts that declaration
+    // ... within a style rule." (The heading, not a paragraph number: the
+    // number an earlier head carried came from the landing session's note and
+    // was wrong; the sentence was read in the specification's source on 10
+    // December 2026.) `dom::is_css_property` asks this, and so
     // does `CssParser::supports_declaration` -- one table, two readers.
     static const std::unordered_set<std::string> s_names = {
         "accent-color", "content-visibility",
@@ -429,7 +491,7 @@ bool css_property_is_known(std::string_view property) {
         "left", "letter-spacing", "line-break", "line-height", "list-style", "list-style-image",
         "list-style-position", "list-style-type", "margin", "margin-block", "margin-block-end",
         "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end", "margin-inline-start",
-        "margin-left", "margin-right", "margin-top", "mask", "mask-image", "max-block-size", "max-height",
+        "margin-left", "margin-right", "margin-top", "mask", "mask-image", "mask-repeat", "max-block-size", "max-height",
         "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
         "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "orphans", "outline",
         "outline-color", "outline-offset", "outline-style", "outline-width", "overflow", "overflow-anchor",
@@ -445,15 +507,28 @@ bool css_property_is_known(std::string_view property) {
         "stroke-linejoin", "stroke-opacity", "stroke-width", "tab-size", "table-layout", "text-align",
         "text-align-last", "text-decoration", "text-decoration-color", "text-decoration-line",
         "text-decoration-style", "text-decoration-thickness", "text-indent", "text-overflow", "text-rendering",
-        "text-shadow", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
-        "transform-box", "transform-origin", "transform-style", "transition", "transition-delay",
+        "text-shadow", "text-size-adjust", "text-transform", "text-underline-offset", "text-underline-position", "top", "touch-action", "transform",
+        "transform-box", "transform-origin", "transform-style", "transition", "transition-behavior", "transition-delay",
         "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
         "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
         "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
+        // The vendor-prefixed names the two references accept. A name that is
+        // not here is refused like any unknown property, however much it
+        // looks like a property: `-moz-appearance`, `-moz-user-select` and
+        // `-webkit-overflow-scrolling` were listed so `el.style.MozAppearance`
+        // and its like had a property to write, but jsdom 31.0.0 and Chromium
+        // 158.0 both refuse every value of them, and a camel accessor that
+        // stands for no property is an expando in both (`d.style.MozAppearance
+        // = 'none'` reads `none` back and serialises nothing). Four of these
+        // are properties of their own and keep their prefix —
+        // `-webkit-text-fill-color`, `-webkit-box-orient`, `-webkit-line-clamp`
+        // and `-webkit-tap-highlight-color` — and the rest are aliases routed
+        // to the base name below (Phase 962, finding 962).
         "-webkit-appearance", "-webkit-box-shadow", "-webkit-line-clamp", "-webkit-box-orient",
-        "-webkit-overflow-scrolling", "-webkit-tap-highlight-color", "-webkit-text-fill-color",
+        "-webkit-border-top-left-radius", "-webkit-border-top-right-radius",
+        "-webkit-border-bottom-left-radius", "-webkit-border-bottom-right-radius",
+        "-webkit-tap-highlight-color", "-webkit-text-fill-color",
         "-webkit-text-size-adjust", "-webkit-transform", "-webkit-transition", "-webkit-user-select",
-        "-moz-appearance", "-moz-user-select",
     };
     return s_names.count(std::string(property)) != 0;
 }
@@ -621,7 +696,27 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
         return parts;
     };
 
+    // `<supports-condition>` is `not <supports-in-parens>`, or a chain of one
+    // operator: `<supports-in-parens> [and ...]*` or `[... or ...]*`. The
+    // operators are not mixed without a layer of parentheses -- "the syntax
+    // does not allow and, or, and not operators to be mixed without a layer of
+    // parentheses" (CSS Conditional Rules 3, `@supports`; WPT at-supports-016,
+    // css-supports-013/014) -- and a bare `not` is not one operand of a chain
+    // (`not (a) and (b)` is `not` of `(a) and (b)`, which is not a
+    // `<supports-in-parens>`). Both read as one condition, and a condition that
+    // does not parse is false: `(display: grid) and (display: flex) or
+    // (display: block)` was true here and false in Chromium.
     auto or_parts = split_bool_op(s, "or");
+    auto and_parts = split_bool_op(s, "and");
+    const auto bare_not = [](std::string_view part) {
+        part = css_trim_view(part);
+        return part.size() > 3 && (part[0] | 0x20) == 'n' && (part[1] | 0x20) == 'o' &&
+               (part[2] | 0x20) == 't' && css_is_space(part[3]);
+    };
+    if (or_parts.size() > 1 && and_parts.size() > 1) return false;
+    if (or_parts.size() > 1) for (const auto& part : or_parts) if (bare_not(part)) return false;
+    if (and_parts.size() > 1) for (const auto& part : and_parts) if (bare_not(part)) return false;
+
     if (or_parts.size() > 1) {
         for (auto part : or_parts) {
             if (evaluate_supports_condition(part, depth + 1)) return true;
@@ -629,7 +724,6 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
         return false;
     }
 
-    auto and_parts = split_bool_op(s, "and");
     if (and_parts.size() > 1) {
         for (auto part : and_parts) {
             if (!evaluate_supports_condition(part, depth + 1)) return false;
@@ -642,8 +736,15 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
     // not a condition at all (CSS Conditional Rules 3 §3.1). Negating "nothing
     // here parses" made `not garbage` answer true, so a page -- or a `@supports`
     // prelude -- that said `not` and then nothing it could read applied.
+    // `not(` is a single function token, not `not` and a parenthesis: "Not must
+    // be followed by space" (CSS Conditional Rules 3, WPT at-supports-014 and
+    // css-supports-038), and a function this engine does not know is a
+    // `<general-enclosed>`, whose result is false. `not(display: nonsense)` was
+    // true here and false in Chromium.
+    if (s.size() > 3 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
+        ((s[2] | 0x20) == 't') && s[3] == '(') return false;
     if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
-        ((s[2] | 0x20) == 't') && (css_is_space(s[3]) || s[3] == '(')) {
+        ((s[2] | 0x20) == 't') && css_is_space(s[3])) {
         const std::string_view rest = css_trim_view(s.substr(3));
         if (rest.empty() || (rest.front() != '(' && ascii_lower(rest.substr(0, 9)) != "selector(")) {
             return false;
@@ -654,6 +755,24 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
     // selector(...)
     if (s.size() >= 10 && ascii_lower(s.substr(0, 9)) == "selector(" && s.back() == ')') {
         std::string_view inner = css_trim_view(s.substr(9, s.size() - 10));
+        // `selector()` takes one selector; a comma is a list and no selector at
+        // all ("selector() takes one selector and not a list" -- the landing
+        // session's reading, 10 December; `selector(a, b)` was true here and
+        // false in Chromium).
+        int depth = 0;
+        char quote = '\0';
+        for (size_t i = 0; i < inner.size(); ++i) {
+            const char c = inner[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < inner.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(' || c == '[') ++depth;
+            else if (c == ')' || c == ']') --depth;
+            else if (c == ',' && depth == 0) return false;
+        }
         if (inner == ":host" || inner.starts_with(":host(")) return true;
         SelectorList tmp;
         return SelectorList::parse(inner, tmp);
@@ -1774,7 +1893,12 @@ SimpleSelector CssParser::parse_simple_selector(std::string& raw_out, bool& has_
                            compact_arg.find(" of ") != std::string::npos) {
                     s.has_dynamic_specificity = true;
                 }
+                // CSS Shadow 1 §3.1: `:host(arg)` is a pseudo-class plus the
+                // specificity of its argument; the static count takes it here.
+                const long argument_specificity =
+                    (pseudo_name == "host" && compiled_arg) ? std::max(0L, compiled_arg->most_specific()) : 0L;
                 s.pseudo_classes.push_back({std::move(pseudo_name), std::move(compact_arg), std::move(compiled_arg), backdrop});
+                s.pseudo_classes.back().argument_specificity = argument_specificity;
             }
         } else {
             break;
@@ -1801,7 +1925,18 @@ Declaration CssParser::parse_declaration() {
     Declaration decl;
 
     consume_whitespace_and_comments();
-    while (m_cursor < m_css.size() && peek() != ':' && peek() != ';' && peek() != '}' && !css_is_space(peek())) {
+    // The property name, escapes decoded as they are read (CSS Syntax 3
+    // §4.3.8): `\63 olor` is `color`, and the whitespace that ends its hex is
+    // part of the escape, not the space that ends the name (Phase 944).
+    while (m_cursor < m_css.size() && peek() != ':' && peek() != ';' && peek() != '}') {
+        if (peek() == '\\') {
+            const std::size_t from = m_cursor;
+            std::size_t escape = 0;
+            css_consume_escape(std::string_view(m_css).substr(from), escape, decl.property);
+            m_cursor = from + escape;
+            continue;
+        }
+        if (css_is_space(peek())) break;
         decl.property += advance();
     }
     std::transform(decl.property.begin(), decl.property.end(), decl.property.begin(),
@@ -1878,6 +2013,12 @@ Declaration CssParser::parse_declaration() {
             }
         }
     }
+
+    // The value, escapes decoded the same way and after the important test,
+    // which is the literal `!`'s to make; a quoted string keeps its source,
+    // and so does a grid property's value, which GridGrammar reads from the
+    // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
+    if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes(decl.value);
 
     if (peek() == ';') advance();
 

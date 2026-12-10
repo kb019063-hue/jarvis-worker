@@ -69,6 +69,8 @@ public:
     virtual SetResult set(JsObject* self, const std::string& name, const JsValue& value) { (void)self; (void)name; (void)value; return SetResult::NotHandled; }
     /// True when `name` is a computed property: `name in obj`, hasOwnProperty.
     virtual bool has(JsObject* self, const std::string& name) { (void)self; (void)name; return false; }
+    /// True when `name` is handled by this exotic object and must NOT delegate to prototypes (e.g. TypedArray canonical numeric indices).
+    virtual bool blocks_prototype(JsObject* self, const std::string& name) { (void)self; (void)name; return false; }
     /// `delete obj[name]`. True when dealt with; `result` is what delete yields.
     virtual bool remove(JsObject* self, const std::string& name, bool& result) { (void)self; (void)name; (void)result; return false; }
     /// Appends the computed property names that enumerate, in order. They come
@@ -141,6 +143,22 @@ public:
     /// read it.
     virtual bool host_value(JsObject* self, const std::string& name, JsValue& value) {
         (void)self; (void)name; (void)value;
+        return false;
+    }
+    /// Override for exotic [[DefineOwnProperty]] (e.g. TypedArray §10.4.5.3).
+    /// Returns true when the exotic handled the definition (setting `result`
+    /// to whether the definition succeeded); returns false to fall through to
+    /// ordinary property definition.
+    virtual bool define_own_property(JsObject* self, const std::string& name,
+                                     bool wants_accessor, bool has_writable, bool writable,
+                                     bool has_enumerable, bool enumerable,
+                                     bool has_configurable, bool configurable,
+                                     bool has_value, const JsValue& value, bool& result) {
+        (void)self; (void)name; (void)wants_accessor;
+        (void)has_writable; (void)writable;
+        (void)has_enumerable; (void)enumerable;
+        (void)has_configurable; (void)configurable;
+        (void)has_value; (void)value; (void)result;
         return false;
     }
     /// Reports every value held outside the property table to the collector.
@@ -411,6 +429,17 @@ public:
     void mark_value(const JsValue& val);
     void mark_object(HeapObject* obj);
     void mark_property_map(const PropertyMap* map);
+
+    /// A weak collection's entry, reported while the collector is marking
+    /// (Phase 931). An ephemeron's value is not a root: it is followed only
+    /// when its key is reached some other way, and the entry is dropped when
+    /// the key is not. The pair is queued rather than marked, and the queue is
+    /// drained once the ordinary mark has run -- marking a key can uncover
+    /// another ephemeron, so one pass is not enough.
+    ///
+    /// `owner` is the storage the entry lives in (a `CollectionData`), so a
+    /// collection two cells share is not walked twice.
+    void mark_ephemeron(const JsValue& key, const JsValue& value, void* owner);
     /// Reports a value that several holders may share through a shared_ptr
     /// (an accessor's setter).
     void mark_shared_value(const std::shared_ptr<JsValue>& value);
@@ -462,6 +491,17 @@ public:
         void (*clear)(void* env){nullptr};
     };
     static void set_environment_tracer(EnvironmentTracer tracer);
+
+    /// How the collector drops a weak collection's entry once its key is
+    /// found unreachable (Phase 931). The entry storage belongs to the
+    /// collections code, so the collector asks rather than reaches into it.
+    struct WeakEntryDropper {
+        /// Removes the entry for `key` from the collection whose entry
+        /// storage is `owner`. Answers false when `owner` is not one of its
+        /// own, which is what makes the call safe to make blind.
+        bool (*drop)(void* owner, const JsValue& key){nullptr};
+    };
+    static void set_weak_entry_dropper(WeakEntryDropper dropper);
     void mark_environment(void* env);
     /// Records `refs` heap-owned `shared_ptr<JsEnvironment>` references to `env`
     /// during the counting pass (e.g. a generator frame owned solely by an
@@ -490,6 +530,12 @@ private:
     };
     void count_value(const JsValue& val);
     void mark_payload(const PayloadInfo& info);
+    /// Whether `value` came out of the mark that has just run (Phase 931).
+    bool is_marked_reachable(const JsValue& value) const;
+    /// Runs the gray work list to exhaustion; true when it traced anything.
+    bool drain_gray();
+    /// Marks `value`; true when that marked something new.
+    bool mark_value_reporting(const JsValue& value);
 
     std::unordered_map<const void*, PayloadInfo> m_payloads;
     std::unordered_map<void*, ScopeInfo> m_scopes;
@@ -505,6 +551,22 @@ private:
     std::vector<const PropertyMap*> m_gray_maps;
     std::vector<const PropertyMap*> m_visited_maps;
     std::unordered_set<const void*> m_visited_storage;
+    /// Weak-collection entries waiting for their key (Phase 931): queued
+    /// while the mark runs, drained to a fixed point after it. Drained
+    /// entries are dropped; the survivor is only when its key is reached,
+    /// another way or by an entry before it.
+    struct Ephemeron {
+        JsValue key;
+        JsValue value;
+        void* owner{nullptr};
+        bool done{false};
+    };
+    std::vector<Ephemeron> m_ephemerons;
+    static WeakEntryDropper s_weak_entry_dropper;
+    /// True once the mark has finished tracing cells and is draining the
+    /// ephemeron queue. A dead-marker's `release_contents` may run destructors
+    /// that report entries, so this must be off again before the sweep.
+    bool m_draining_ephemerons{false};
     bool m_counting{false};
     std::vector<JsValue*> m_registered_roots;
     GCStats m_stats;

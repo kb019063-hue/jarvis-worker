@@ -1,0 +1,80 @@
+# The canvas interfaces keep their members on the object: `CanvasRenderingContext2D.prototype` has 2 own names where the browser has 75, and `CanvasGradient`, `CanvasPattern`, `TextMetrics`, `BroadcastChannel` and `SharedWorker` are not defined
+
+Found by the landing session on 10 December 2026 on the page that tried
+#1001 (a 2D context answers for its canvas; Virel) and #997 (a worker
+realm exposes the event family; Sandpiper), and older than both. The
+numbers are those of `main` with the two, which landed with that watch. On
+`main` before them (`1ebde4d`) every line that differs here differed too,
+and `CanvasRenderingContext2D` and `OffscreenCanvasRenderingContext2D`
+were not defined at all: #1001 defined the two, each with `canvas` and
+`constructor` on its prototype, which are the 2 of the table. In Chromium
+158.
+
+**What is asked**, of each of nineteen interfaces of the page: `typeof`,
+the name and length of the constructor, the descriptors of the global and
+of `prototype`, the parent, `Symbol.toStringTag`, a call without `new`,
+`new` without arguments, the own names of the prototype with the kind of
+each (a value, a getter, a setter; enumerable, configurable), and the
+statics. Of 529 lines 285 differ.
+
+| interface | here | own names of the prototype: Chromium, here | parent: Chromium, here | lines that differ |
+| :--- | :--- | ---: | :--- | ---: |
+| `CanvasRenderingContext2D` | a function | 75, 2 | Object, Object | 74 of 85 |
+| `OffscreenCanvasRenderingContext2D` | a function | 74, 2 | Object, Object | 73 of 84 |
+| `HTMLCanvasElement` | a function | 17, 6 | HTMLElement, HTMLElement | 12 of 27 |
+| `OffscreenCanvas` | a function | 11, 6 | EventTarget, Object | 7 of 21 |
+| `Path2D` | a function | 12, 1 | Object, Object | 12 of 22 |
+| `ImageData` | a function | 6, 5 | Object, Object | 2 of 16 |
+| `CanvasGradient` | not defined | 2, none | Object, none | 12 of 12 |
+| `CanvasPattern` | not defined | 2, none | Object, none | 12 of 12 |
+| `TextMetrics` | not defined | 11, none | Object, none | 21 of 21 |
+| `Worker` | a function | 5, 0 | EventTarget, threw TypeError | 11 of 15 |
+| `BroadcastChannel` | not defined | 6, none | EventTarget, none | 16 of 16 |
+| `SharedWorker` | not defined | 3, none | EventTarget, none | 13 of 13 |
+| `MessageEvent` | a function | 8, 6 | Event, Event | 3 of 18 |
+| `EventTarget` | a function | 5, 4 | Object, Object | 2 of 15 |
+| `UIEvent` | a function | 7, 5 | Event, Event | 3 of 17 |
+| `MouseEvent` | a function | 26, 22 | UIEvent, UIEvent | 5 of 36 |
+| `KeyboardEvent` | a function | 18, 17 | UIEvent, UIEvent | 2 of 28 |
+| `DOMException` | a function | 29, 26 | Error, Error | 4 of 39 |
+| `Event` | a function | 22, 23 | Object, Object | 1 of 32 |
+
+**What it means for a page.** The methods and attributes of a 2D context
+are properties of each context object here: `ctx.fillRect` is there, and
+`CanvasRenderingContext2D.prototype.fillRect` is not, so a library that
+wraps or tests the interface (`'filter' in CanvasRenderingContext2D.prototype`,
+`Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'fillStyle')`,
+a patch of `prototype.drawImage`) finds nothing. The same holds for
+`OffscreenCanvasRenderingContext2D`, `Path2D` (1 of 12),
+`HTMLCanvasElement` (6 of 17) and `OffscreenCanvas` (6 of 11, and its
+parent is `Object` where the browser has `EventTarget`). `Worker.prototype`
+has no name of its own, and asking for its parent throws a TypeError.
+`x instanceof CanvasGradient`, `CanvasPattern` or `TextMetrics` throws a
+ReferenceError, since the three are not defined; neither are
+`BroadcastChannel` and `SharedWorker`.
+
+Smaller, on the same page: `Event.prototype` has `isTrusted` as a name of
+its own (in the browser it is on each event); `EventTarget.prototype` has
+4 names of 5, `MessageEvent.prototype` 6 of 8, `UIEvent.prototype` 5 of 7,
+`MouseEvent.prototype` 22 of 26, `KeyboardEvent.prototype` 17 of 18,
+`DOMException.prototype` 26 of 29, `ImageData.prototype` 5 of 6.
+
+Beside it, eight lines about a canvas that are wrong on `main` and with
+#1001: a `for … in` over a context finds 68 names (the browser 74);
+`getContext('bitmaprenderer')` is `null`; a context has no
+`getContextAttributes`; a canvas has no `transferControlToOffscreen`.
+
+**To see it.** For each name `N` of the table:
+
+```js
+function kind(d) { return !d ? 'none' : ('value' in d ? 'value:' + typeof d.value + (d.writable ? ' w' : '') : (d.get ? 'get' : '') + (d.set ? ' set' : '')) + (d.enumerable ? ' e' : '') + (d.configurable ? ' c' : ''); }
+var C = window[N], names = Object.getOwnPropertyNames(C.prototype).sort();
+console.log(N + ': how many own names => ' + names.length);
+names.forEach(function (m) { console.log(N + ': own ' + m + ' => ' + kind(Object.getOwnPropertyDescriptor(C.prototype, m))); });
+var p = Object.getPrototypeOf(C.prototype); console.log(N + ': parent => ' + (p === Object.prototype ? 'Object' : p.constructor.name));
+```
+
+`tools/watch/try.sh DIR/NAME` runs such a page in the browser, on `main`
+and with a change. A change that moves the members to the prototypes must
+keep what the object answers: `ctx.fillRect`, `'fillStyle' in ctx`, and
+every line of the canvas lanes (`make render-conformance`).

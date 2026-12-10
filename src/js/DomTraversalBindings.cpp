@@ -1049,19 +1049,35 @@ void setup_selection(Iface& I) {
     // (Selection API §5.6.6), which is what shift-click and a keyboard
     // extension do — so it keeps whichever end the direction model calls the
     // anchor and stores the range in document order with `backwards` set
-    // when the focus landed before it, as setBaseAndExtent does. An empty
-    // selection throws InvalidStateError, as both references do (the row's
-    // guess of TypeError was the missing method's answer), and an offset
-    // past the end is IndexSizeError, as collapse's is.
-    I.method("extend", 2, [](Realm& r, Args args) {
-        require_args(args, 2, "Selection.extend");
+    // when the focus landed before it, as setBaseAndExtent does. The offset
+    // is an optional argument: it defaults to 0, so the method's length is
+    // one, as both references report (measured 8 December 2026 — the row's
+    // line for `extend(b)` with no offset was this arity error). The checks
+    // run in the order the references run them: a node whose root is not
+    // the document is ignored before anything else, even on an empty
+    // selection (both references return without effect there); only then
+    // does an empty selection throw InvalidStateError; a doctype cannot be
+    // a boundary point, so it throws InvalidNodeTypeError before the offset
+    // is even looked at; and an offset past the end is IndexSizeError, as
+    // collapse's is.
+    I.method("extend", 1, [](Realm& r, Args args) {
+        require_args(args, 1, "Selection.extend");
         auto node = range_node_argument(args, 0, "Selection.extend");
+        // Step 1: a node whose root is not the document is ignored. The root
+        // is the one scripts see, walking `script_parent` — a doctype's root
+        // is its document even though it has no parent in the raw tree.
+        std::shared_ptr<Node> root = node;
+        while (auto up = script_parent(*root)) root = std::move(up);
+        if (root != r.document) return undefined();
         SelectionState& selection = this_selection();
         RangeState* range = selection.state();
         if (!range) {
             throw_dom(r, "InvalidStateError", "This Selection object doesn't have any Ranges.");
         }
-        const std::size_t offset = to_ulong(js_arg(args, 1));
+        if (node->is_document_type()) {
+            throw_dom(r, "InvalidNodeTypeError", "The node provided is a doctype.");
+        }
+        const std::size_t offset = to_ulong(js_arg(args, 1)); // absent: 0
         if (offset > node_length(*node)) {
             throw_dom(r, "IndexSizeError", "The offset is larger than the node's length.");
         }

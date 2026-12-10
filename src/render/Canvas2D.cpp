@@ -135,6 +135,17 @@ int canvas_width_class(const std::string& stretch) {
     return 5;
 }
 
+/// The y-down displacement from the requested text baseline to the
+/// alphabetic baseline. Drawing and TextMetrics both use this so the reported
+/// box is measured from the baseline fillText/strokeText actually draw at.
+float canvas_text_baseline_offset(const std::string& baseline, float ascent, float descent) {
+    if (baseline == "top") return ascent;
+    if (baseline == "hanging") return 0.8f * ascent;
+    if (baseline == "middle") return (ascent - descent) * 0.5f;
+    if (baseline == "bottom" || baseline == "ideographic") return -descent;
+    return 0.0f;
+}
+
 inline bool canvas_is_space(unsigned char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
 }
@@ -1973,20 +1984,11 @@ void CanvasRenderingContext2D::draw_text_run(const std::string& text, float x, f
         pen_user_x = x - layout.advance;
     } // "left" (and anything else) draw from x
 
-    float baseline_user_y;
-    if (text_baseline == "top") {
-        baseline_user_y = y + layout.ascent;
-    } else if (text_baseline == "hanging") {
-        // Hanging baseline approximated at 0.8em above the alphabetic baseline.
-        baseline_user_y = y + 0.8f * layout.ascent;
-    } else if (text_baseline == "middle") {
-        baseline_user_y = y + (layout.ascent - layout.descent) * 0.5f;
-    } else if (text_baseline == "bottom" || text_baseline == "ideographic") {
-        // Ideographic baseline approximated at the bottom of the em box.
-        baseline_user_y = y - layout.descent;
-    } else {
-        baseline_user_y = y; // "alphabetic"
-    }
+    // Keep the renderer and measureText on one baseline model. The helper
+    // returns the alphabetic-baseline displacement in the canvas's y-down
+    // coordinate system; it also makes unknown direct writes fall back to the
+    // alphabetic baseline, as the validated IDL setter does.
+    const float baseline_user_y = y + canvas_text_baseline_offset(text_baseline, layout.ascent, layout.descent);
     blit_text(layout, pen_user_x, baseline_user_y, stroke);
 }
 
@@ -2002,16 +2004,39 @@ CanvasRenderingContext2D::TextMetrics CanvasRenderingContext2D::measure_text(con
     TextMetrics metrics;
     const TextLayout layout = layout_text(text, -1.0f);
     metrics.width = layout.advance;
-    metrics.actual_bounding_box_left = layout.ink_left;
-    metrics.actual_bounding_box_right = layout.ink_right;
-    metrics.actual_bounding_box_ascent = layout.ink_ascent;
-    metrics.actual_bounding_box_descent = layout.ink_descent;
-    metrics.font_bounding_box_ascent = layout.ascent;
-    metrics.font_bounding_box_descent = layout.descent;
-    metrics.em_height_ascent = layout.ascent;
-    metrics.em_height_descent = layout.descent;
-    metrics.hanging_baseline = 0.8f * layout.ascent;
-    metrics.ideographic_baseline = layout.descent;
+
+    // The ink bounds are distances from the text alignment point, not from
+    // the run's pen origin. This is the same resolved alignment draw_text_run
+    // applies (including start/end and inherited RTL direction).
+    const bool rtl = text_direction_is_rtl();
+    const std::string align =
+        (text_align == "start") ? (rtl ? "right" : "left")
+        : (text_align == "end") ? (rtl ? "left" : "right")
+                                : text_align;
+    float alignment_offset = 0.0f;
+    if (align == "center") {
+        alignment_offset = layout.advance * 0.5f;
+    } else if (align == "right") {
+        alignment_offset = layout.advance;
+    }
+    metrics.actual_bounding_box_left = alignment_offset - layout.ink_left;
+    metrics.actual_bounding_box_right = layout.ink_right - alignment_offset;
+
+    // These are distances from the alphabetic baseline. The selected
+    // textBaseline moves that baseline relative to the point passed to draw;
+    // negate the renderer's y-down displacement to get TextMetrics' positive-
+    // up baseline distance, then rebase the boxes and the other baselines.
+    const float alphabetic_baseline =
+        -canvas_text_baseline_offset(text_baseline, layout.ascent, layout.descent);
+    metrics.actual_bounding_box_ascent = layout.ink_ascent + alphabetic_baseline;
+    metrics.actual_bounding_box_descent = layout.ink_descent - alphabetic_baseline;
+    metrics.font_bounding_box_ascent = layout.ascent + alphabetic_baseline;
+    metrics.font_bounding_box_descent = layout.descent - alphabetic_baseline;
+    metrics.em_height_ascent = layout.ascent + alphabetic_baseline;
+    metrics.em_height_descent = layout.descent - alphabetic_baseline;
+    metrics.hanging_baseline = 0.8f * layout.ascent + alphabetic_baseline;
+    metrics.alphabetic_baseline = alphabetic_baseline;
+    metrics.ideographic_baseline = -layout.descent + alphabetic_baseline;
     return metrics;
 }
 
@@ -5212,7 +5237,10 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
     }));
 
     ctx.set_property("measureText", JsValue::make_native_function([get_ctx](const std::vector<JsValue>& args) {
-        const std::string text = args.empty() ? std::string() : args[0].to_string();
+        if (args.empty()) {
+            js_throw_type_error("Failed to execute 'measureText' on 'CanvasRenderingContext2D': 1 argument required, but only 0 present.");
+        }
+        const std::string text = js_to_string(args[0]);
         const auto m = get_ctx()->measure_text(text);
         JsValue out = JsValue::make_object();
         out.set_property("width", JsValue::make_number(m.width));
@@ -5225,7 +5253,7 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
         out.set_property("emHeightAscent", JsValue::make_number(m.em_height_ascent));
         out.set_property("emHeightDescent", JsValue::make_number(m.em_height_descent));
         out.set_property("hangingBaseline", JsValue::make_number(m.hanging_baseline));
-        out.set_property("alphabeticBaseline", JsValue::make_number(0.0));
+        out.set_property("alphabeticBaseline", JsValue::make_number(m.alphabetic_baseline));
         out.set_property("ideographicBaseline", JsValue::make_number(m.ideographic_baseline));
         return out;
     }));

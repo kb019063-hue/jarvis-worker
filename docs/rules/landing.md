@@ -123,6 +123,10 @@ written into a note in #N or on the board before the turn ends.**
    `tools/watch/readpr.sh N 30 > $STATE/rec/N.read`, and **a page of your
    own** in `$STATE/pg`: what its pull request says it mends, asked
    widely, and what stands next to it that `main` already answers.
+   **Every door and every window**, by what the pull request changes
+   (below, "What a page asks"): on 10 December three pull requests in a
+   row passed a wide page and lost lines on one that asked through one
+   more door.
 5. One trial of all of them: in `/tmp/sandbox`,
    `git checkout -q --detach origin/main`, `git merge -q --no-edit prN`
    for each, `sandbox.sh --here --as all "make -j2 all" "make reference-diff" "make diff-computed" "make reftests" "make wpt"`
@@ -162,6 +166,28 @@ A pull request of Lander's that is ready is not tried: it is the
 supervisor's, and lands as it is (`echo "N SHORTSHA" >> $STATE/carry`
 before `full`). So does one of which a line `Lander: carry #N` on the
 board says so.
+
+## What a page asks
+
+A page is generated (every input by every position, a thousand cases cost
+nothing), and it is wide in three ways, not one: its **inputs**, the
+**doors** a value comes in by, and the **windows** it is read through.
+Many inputs through one door and one window find what that pair shows.
+Each line of this table is a pull request that passed a page and lost on
+the next one.
+
+| the pull request changes | doors | windows | and |
+| :--- | :--- | :--- | :--- |
+| how a declaration is read or written | the style attribute, `setProperty`, a rule of a style sheet (and `insertRule`, `cssText =`) | the value, the priority, `cssText` of the declaration and of the rule, **the computed value** | `!important`, a value the browser drops (the declaration must be gone, not kept as written), the shorthand and each longhand (#993: the computed value was not read) |
+| layout of a kind of box | every kind of container (a block of fixed width, an inline-block, a float, a flex and a grid container, a table cell, an absolute box) and every `display` and `float` of the box itself | `getBoundingClientRect`, `offsetWidth` and its kin, the computed size and margins, and where its neighbours and its container end up | the box with no size given, so that what sizes it is its content (#1006: a floated image with no height) |
+| images, fonts, anything loaded | a fixture **the engine reads**: the pull request's own suite has one; a picture or a font it cannot decode asks nothing | the same answer for every case (`0 0` for every image) is the sign that the fixture was not read | for a font: each hint (`opentype`, `otf`, `truetype`, `ttf`, none, a wrong one) and a list of two sources (#995: `format("otf")`) |
+| a function or an interface of the script side | every receiver (the right one, `undefined`, a primitive, a plain object), no argument, a wrong one, too many | the value, its type, what it throws, the property's descriptor, **what it asks of its argument and in which order** (a logging object) | under `timeout`, with the exit status read: an engine that ends is worse than any answer (#943) |
+| what is painted | the picture read back (`--render-png`, a canvas), one picture a case | by the picture, not by the pixel, when `main` has the picture wrong as a whole; by the pixel when it has it right | several sizes and offsets, so that an edge does not sit on a pixel boundary by luck (#975) |
+
+Cases are cut to one thing that is asked (`tools/watch/compare.py` says
+why, and says so when they are cut too wide). `LOST 0` with `mended 0`
+has tried nothing. What the page could not reach is written in the note
+as **not tried**, and it is a reason to wait, not a caveat.
 
 ## The gate
 
@@ -381,3 +407,17 @@ before `LOST 0` is believed; and `tools/watch/compare.py` now says when
 lost then, and answers with status 2. Counting by the case stands where
 the case is one thing: the same hour #995's four pictures, each a
 fallback glyph on `main`, were rightly not counted by the pixel.
+
+**The same watch, twenty minutes later: every face declared with a hint
+that works.** #995 (a plain OTTO webfont renders its own glyphs) was in
+Junco's next lot, on pictures of seven faces, each declared
+`format("opentype")` or a `woff` hint. Lander's page declared one face
+`format("otf")`, which no browser knows: 2,257 lines, 345 mended, 55 lost,
+all of that face. `main` takes that hint already and then cannot read the
+font, so it falls to the next source as the browser does; with #995 it
+reads it, and a list of two sources is the first where the browser takes
+the second. #995 was made a draft before `land`, as #1006 had been. Three
+pull requests in a row (#993, #1006, #995) had passed a wide page of
+Junco's and lost on Lander's, each through one more door or window. So:
+**"What a page asks"** (above), a table by the kind of change, and step 4
+points to it.

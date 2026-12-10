@@ -27,6 +27,32 @@ the supervisor."
 | a pull request of its own | never lands its own: Lander's watch does | lands with its watch, or is carried as it is |
 | closing a pull request, retiring an agent | the person's | the person's |
 
+**From 10 December 2026, 04:10 UTC, until Lander lifts it on the board:
+Junco lands a pull request that changes an engine file (`src/`,
+`include/`) only when a line `Lander: #N holds (head abc1234)` stands on
+the board for that head.** Of seven such pull requests that Junco had
+tried and found without loss and that Lander tried too, five lost lines
+on Lander's page: #991 and #993 had landed by then; #1006, #995 and
+#1018 were stopped before `land` on 10 December, two of them out of a lot
+whose run was going. #963 and #982 held. Junco's pages were generated
+and wide in their inputs each time, and each time the loss came in by a
+door or was read through a window they did not have ("What a page asks",
+below). What Junco does meanwhile is most of a watch:
+
+- it tries everything that is finished, as before, with that table;
+- it sends back what its own page finds, at once and by itself (its
+  send-backs have all been sound);
+- what holds on its page it puts to Lander: `Junco: for Lander: #N (head
+  abc1234): LOST 0 of …, mended …; asked through …; not tried: …`. That
+  is the queue, and Lander's watch tries it first and writes `holds` or
+  the note;
+- it lands at once what changes no engine file (a suite, a corpus, a
+  document, a tool: the lot's run is what tries those), and what has
+  Lander's line.
+
+It is lifted when five pull requests in a row that Junco queued as
+holding also hold on Lander's page.
+
 **Since 10 December 2026 everything lands through a watch: nobody merges
 their own pull request.** The person's word of 9 December, on Lander's
 recommendation: from 8 to 9 December five pull requests that their agents

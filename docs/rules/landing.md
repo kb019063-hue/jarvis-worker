@@ -346,7 +346,14 @@ brings is the housekeeping (`full` writes it again for the next lot).
   that is Lander's to say, each time, in #N and in the report (a `td`
   under `all: revert`; `(hover)` with no pointer; on 8 December
   `removeProperty` of a shorthand, which returns the empty string in
-  Chromium and the value it removed here and in jsdom).
+  Chromium and the value it removed here and in jsdom; on 10 December,
+  on the person's word, `emHeightAscent` and `emHeightDescent` of a
+  measured text, which the HTML standard has and Chromium 158 lacks:
+  #1019 made them read-only accessors like the other ten members, and
+  the six lines that changed with that were not counted). **Where it
+  hangs on a reading of a standard and no second browser can be asked,
+  the pull request waits for the person's word**: Lander puts it to the
+  person with a recommendation, and Junco does not take it.
 
 **10 December 2026, three of six candidates lost something their own pages
 had not asked.** Each agent had run `try.sh` on a page of its own and
@@ -471,3 +478,26 @@ hosts. So: **"What a page asks"** (above), a table by the kind of change,
 and step 4 points to it; and a note that sends a pull request back says
 what the change is about as a whole, not only the cases that were lost,
 and asks for a page as wide as that before it comes back.
+
+**10 December 2026, 05:11 to 05:31: a merge that waited nineteen minutes
+for its session.** Junco's `land` opened the gate for #995 and printed the
+merge at 05:11; its session paused there, and when it went on, at 05:31,
+it ran the printed merge without looking at the clock or the board: six
+minutes after its watch's announced hour, with the gate open for that
+head all the while. Nothing had moved (the same head, no merge between,
+`main` got the tree the lot's run had passed on), and Junco said so
+itself, in a correction, before it ended the watch. So: `land` says with
+the merge it prints that it is run **now**, and that after five minutes
+`land` is run again first; `merged N` says `!!` and for how long the
+gate stood open when a merge came later than that. A status cannot be
+taken back once it is posted, so the minutes between the gate and the
+merge are the session's to keep short.
+
+**The same morning: what `between` could not read of Junco's lots.** A
+lot's head is not under any branch once the watch's branch is built
+again, and Junco keeps one `WATCH:` pull request for all its watches, so
+`between` said of #995 that the lot's commit "is not to be had"; and
+`main` after a lot's last member is `main` with the members as they
+were, not the lot's head, which also has what only the watch's own pull
+request brings. `between` asks GitHub for the commit by its whole name
+now, and compares with the lot's last `Lot: merge #N` commit.

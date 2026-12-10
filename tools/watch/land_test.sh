@@ -349,6 +349,11 @@ world && said="$(cd "$W/clone" && "$script" land 2>&1)" && (cd "$W/clone" && gh 
 said="$(cd "$W/clone" && "$script" merged 7 2>&1)"; rc=$?
 same "main got something else between the two merges: \`merged 7\` prints no merge of the last, and says what main with it would be" \
      "$(echo "$said" | grep -c 'STOP before #8: main with it gives'; echo "$said" | grep -c '^  gh pr merge'; echo $rc)" "$(printf '1\n0\n7')"
+world && said="$(cd "$W/clone" && "$script" land 2>&1)" && (cd "$W/clone" && gh pr merge 7 --merge --match-head-commit "$(jq -r .headRefOid "$W/pr7.json")" --body-file "$W/state/land/body7.txt") > /dev/null 2>&1 \
+  && echo "$(( $(date +%s) - 1140 ))" > "$W/state/land/printed"
+same "the merge was run nineteen minutes after it was printed (a session that paused: #995, 10 December): \`merged\` says for how long the gate stood open" \
+     "$(cd "$W/clone" && "$script" merged 7 2>&1 | grep -c '^!! the merge of #7 was run 19 minutes after it was printed')" "1"
+same "...and \`land\` says with the merge it prints what to do when it cannot be run at once" "$(echo "$said" | grep -c 'If more than five minutes pass before you can run it')" "1"
 
 # The end of a watch: `endcheck N` of the watch's own pull request, #9 here.
 endtry() {  # endtry "what the case is" STATUS "words in what it printed"
@@ -636,6 +641,18 @@ echo "$(( $(date +%s) - 3600 ))" > "$W/state/began"; echo "2099-01-01 00:00" > "
 merged_by_its_agent 7
 betweentry "merged by its agent while this watch is on (#859): !!" 1 "!! #7 " "while this watch was on, and not by the landing session"
 rm -f "$W/state/began" "$W/state/end"
+# A lot whose head has more than its members (the watch's own commits, README's
+# count), landed by `land`: main after the last member is main with the members
+# as they were, which is the lot's last `Lot: merge #N` commit and not its head.
+world && SINCE="$(git -C "$W/origin.git" rev-parse refs/heads/main)" && echo own > "$W/clone/own.txt" && git -C "$W/clone" add -A \
+  && git -C "$W/clone" commit -q -m "the watch's own commit" && git -C "$W/clone" rev-parse HEAD > "$W/state/lot.head" && checks "$(cat "$W/state/lot.head")" whole \
+  && git -C "$W/clone" push -q origin HEAD:refs/heads/lot && land_all > /dev/null 2>&1
+betweentry "a lot whose head carries the watch's own commit, landed with \`land\`: the last member is read by main with the members as they were" 0 "ok #8 " \
+    "the last: main's tree after it is main with the lot's members as they were"
+world && SINCE="$(git -C "$W/origin.git" rev-parse refs/heads/main)" && land_all > /dev/null 2>&1 && git -C "$W/work" checkout -q main && git -C "$W/work" pull -q "$W/origin.git" main \
+  && echo new > "$W/work/src/new.txt" && git -C "$W/work" add -A && git -C "$W/work" commit -q --amend -m "$(git -C "$W/work" log -1 --format=%B)" && git -C "$W/work" push -q -f "$W/origin.git" main
+betweentry "...and when main after the last member is neither that nor the lot's head: !!" 1 "!! #8 " "nor that of main with its members"
+
 # A watch's own pull request, merged after its lot landed with `land last`:
 # main has the members as GitHub's merges and the head as the lot's own.
 own_merged() {  # the lot lands, the branch is pushed, #9 is merged as GitHub merges it; SINCE is main before the watch

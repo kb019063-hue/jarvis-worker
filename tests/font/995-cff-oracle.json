@@ -1,0 +1,1993 @@
+{
+ "ahem": {
+  "glyphs": {
+   ".notdef": {
+    "advance": 1000,
+    "xMax": 875,
+    "xMin": 125,
+    "yMax": 800,
+    "yMin": 0
+   },
+   "A": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "AE": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Aacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Acircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Adieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Agrave": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Aring": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Atilde": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "B": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "C": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Ccedilla": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "D": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "DEL": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Delta": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "E": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Eacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": 0
+   },
+   "Ecircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Edieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Egrave": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Eth": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "F": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "G": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "H": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "HT": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "I": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Iacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Icircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Idieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Igrave": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "J": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "K": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "L": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "M": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "N": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "NULL": {
+    "advance": 0,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "Ntilde": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "O": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "OE": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Oacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Ocircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Odieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Ograve": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Omega": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Oslash": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Otilde": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "P": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Q": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "R": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "S": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "T": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Thorn": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "U": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Uacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Ucircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Udieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Ugrave": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "V": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "W": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "X": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Y": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Yacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Ydieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "Z": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "a": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "aacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "acircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "acute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "adieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ae": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "afii301": {
+    "advance": 0,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "afii61664": {
+    "advance": 0,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "agrave": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ampersand": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "apple": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "approxequal": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "aring": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "asciicircum": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "asciitilde": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "asterisk": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "at": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "atilde": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "b": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "backslash": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "bar": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "braceleft": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "braceright": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "bracketleft": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "bracketright": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "breve": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "brokenbar": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "bullet": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "c": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "caron": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ccedilla": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "cedilla": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "cent": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "circumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "colon": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "comma": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "copyright": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "currency": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "d": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "dagger": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "daggerdbl": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "degree": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "dieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "divide": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "dollar": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "dotaccent": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "dotlessi": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "e": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "eacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ecircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "edieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "egrave": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "eight": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ellipsis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "emdash": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "endash": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "equal": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "eth": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "exclam": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "exclamdown": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "f": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "fi": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "five": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "fl": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "florin": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "four": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "fraction": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "g": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "germandbls": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "glyph204": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "glyph205": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "glyph243": {
+    "advance": 1000,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "grave": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "greater": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "greaterequal": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "guillemotleft": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "guillemotright": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "guilsinglleft": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "guilsinglright": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "h": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "hungarumlaut": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "hyphen": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "i": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "iacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "icircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "idieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "igrave": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "infinity": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "integral": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "j": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "k": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "l": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "less": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "lessequal": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "logicalnot": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "lozenge": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "m": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "macron": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "minus": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "mu": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "multiply": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "n": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "nine": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "nonbreakingspace": {
+    "advance": 1000,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "nonmarkingreturn": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "notequal": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ntilde": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "numbersign": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "o": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "oacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ocircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "odieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "oe": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ogonek": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ograve": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "one": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "onehalf": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "onequarter": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "onesuperior": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ordfeminine": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ordmasculine": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "oslash": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "otilde": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "p": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 0,
+    "yMin": -200
+   },
+   "paragraph": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "parenleft": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "parenright": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "partialdiff": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "percent": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "period": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "periodcentered": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "perthousand": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "pi": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "plus": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "plusminus": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "product": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "q": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "question": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "questiondown": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "quotedbl": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "quotedblbase": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "quotedblleft": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "quotedblright": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "quoteleft": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "quoteright": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "quotesinglbase": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "r": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "radical": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "registered": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ring": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "s": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "section": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "semicolon": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "seven": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "six": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "slash": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "space": {
+    "advance": 1000,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "sterling": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "summation": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "t": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "thorn": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "three": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "threequarters": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "threesuperior": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "tilde": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "trademark": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "two": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "twosuperior": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "u": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ucircumflex": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "udieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ugrave": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "underscore": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni03A5": {
+    "advance": 1000,
+    "xMax": 400,
+    "xMin": 200,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni03A7": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 600,
+    "yMin": 400
+   },
+   "uni2002": {
+    "advance": 500,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "uni2003": {
+    "advance": 1000,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "uni2004": {
+    "advance": 333,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "uni2005": {
+    "advance": 250,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "uni2006": {
+    "advance": 167,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "uni2009": {
+    "advance": 200,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "uni200A": {
+    "advance": 100,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "uni200B": {
+    "advance": 0,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "uni3000": {
+    "advance": 1000,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "uni3007": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni4E00": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni4E03": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni4E09": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni4E5D": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni4E8C": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni4E94": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni516B": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni516D": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni5341": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni56D7": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni56DB": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni571F": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni6728": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni6A2A": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 600,
+    "yMin": 400
+   },
+   "uni6C34": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni706B": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni7EB5": {
+    "advance": 1000,
+    "xMax": 400,
+    "xMin": 200,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uni91D1": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "uniFEFF": {
+    "advance": 0,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "v": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "w": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "x": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "y": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "yacute": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "ydieresis": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "yen": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "z": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   },
+   "zero": {
+    "advance": 1000,
+    "xMax": 1000,
+    "xMin": 0,
+    "yMax": 800,
+    "yMin": -200
+   }
+  },
+  "upem": 1000
+ },
+ "curve": {
+  "glyphs": {
+   ".notdef": {
+    "advance": 600,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   },
+   "I": {
+    "advance": 400,
+    "xMax": 350,
+    "xMin": 150,
+    "yMax": 720,
+    "yMin": -20
+   },
+   "O": {
+    "advance": 800,
+    "xMax": 700,
+    "xMin": 100.0,
+    "yMax": 720.0,
+    "yMin": -20.0
+   },
+   "S": {
+    "advance": 700,
+    "xMax": 600,
+    "xMin": 225.0,
+    "yMax": 659.9999961853027,
+    "yMin": -19.999954223632812
+   },
+   "space": {
+    "advance": 600,
+    "xMax": null,
+    "xMin": null,
+    "yMax": null,
+    "yMin": null
+   }
+  },
+  "upem": 1000
+ }
+}

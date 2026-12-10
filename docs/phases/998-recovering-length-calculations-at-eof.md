@@ -33,9 +33,10 @@ controls match both references. The suite
 `tests/suites/998-unclosed-calc-at-eof.cpp` additionally covers the property
 setter, priority, existing-value preservation, and margin.
 
-`make diff-values` passes: 200 cases, 5,426 graded answers and 402 existing
-disagreements, down from 602. All 200 removed lines were the original
-`unclosed-value` question. Four added controls cover sums, nesting, an invalid
+`make diff-values` passes on the combined tree: 200 cases, 5,426 graded answers
+and zero disagreements. Main had 200 lines after Phase 996 fixed the 402
+`border-radius` disagreements; this phase removes all 200 remaining
+`unclosed-value` lines. Before Phase 996, the same fix took 602 to 402. Four added controls cover sums, nesting, an invalid
 write and a bang inside an unclosed function. The focused suite passes.
 
 The normal local checks passed: 932 engine suites and 114 cross-origin

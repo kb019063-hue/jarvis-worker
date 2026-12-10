@@ -40,4 +40,13 @@ TEST(unclosed_calc_at_eof) {
     assert(page.js.eval("s.getPropertyValue('margin-left')").to_string() == "calc(1px)");
     page.js.eval("s.setProperty('width','calc(1px', 'important')");
     assert(page.js.eval("s.getPropertyPriority('width')").to_string() == "important");
+
+    // Recovery shares declaration parsing with Phase 993's source-preserving
+    // custom values and Phase 996's two-axis radius shorthand.
+    page.js.eval(R"JS(s.cssText='--proof: r\\65 d; border-radius: 50% / 25%; width: calc(1px')JS");
+    assert(page.js.eval("s.getPropertyValue('--proof')").to_string() == "r\\65 d");
+    assert(page.js.eval("s.borderRadius").to_string() == "50% / 25%");
+    assert(page.js.eval("s.width").to_string() == "calc(1px)");
+    page.js.eval(R"JS(s.cssText='width\\: calc(1px')JS");
+    assert(page.js.eval("s.width").to_string().empty());
 }

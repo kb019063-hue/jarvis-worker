@@ -401,6 +401,10 @@ bool function_has_implicit_property(const JsValue& fn, const std::string& name) 
 bool lookup_chain(JsObject* start, const std::string& name, const JsValue& receiver, JsValue& out) {
     int guard = 0;
     for (JsObject* obj = start; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+        if (obj->exotic) {
+            if (obj->exotic->get(obj, name, out)) return true;
+            if (obj->exotic->blocks_prototype(obj, name)) return false;
+        }
         auto it = obj->properties.find(name);
         if (it != obj->properties.end()) {
             out = read_entry(*it, receiver);
@@ -1098,8 +1102,25 @@ static bool is_wrapped_string_index(const JsObject* cell, const std::string& nam
 }
 
 bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValue& value, const JsValue& receiver) {
+    JsObject* receiver_cell = receiver.is_object_like() ? receiver.property_cell(false) : nullptr;
     int guard = 0;
     for (JsObject* obj = start; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+        if (obj->exotic && obj->exotic->blocks_prototype(obj, name)) {
+            if (obj == receiver_cell) {
+                switch (obj->exotic->set(obj, name, value)) {
+                    case JsExotic::SetResult::Handled: return true;
+                    case JsExotic::SetResult::Refused: return false;
+                    case JsExotic::SetResult::NotHandled: break;
+                }
+            } else {
+                if (!obj->exotic->has(obj, name)) return true;
+                bool enumerable = true, writable = true;
+                if (obj->exotic->computed_property(obj, name, enumerable, writable) && !writable) {
+                    return false;
+                }
+                break;
+            }
+        }
         auto it = obj->properties.find(name);
         if (it != obj->properties.end()) {
             if (it->flags & PropertyMap::Accessor) {
@@ -1139,6 +1160,15 @@ bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValu
     JsValue target = receiver;
     JsObject* cell = target.property_cell(true);
     if (!cell) return false;
+
+    if (cell->exotic) {
+        bool exotic_result = false;
+        if (cell->exotic->define_own_property(
+                cell, name, false, false, false, false, false, false, false,
+                true, value, exotic_result)) {
+            return exotic_result;
+        }
+    }
 
     if (auto existing = cell->properties.find(name); existing != cell->properties.end()) {
         if (existing->flags & PropertyMap::Accessor) return false;
@@ -1243,6 +1273,9 @@ bool JsValue::has_own_property(const std::string& name) const {
 
 bool JsValue::has_property(const std::string& name) const {
     if (has_own_property(name)) return true;
+    if (object_val && object_val->exotic && object_val->exotic->blocks_prototype(object_val, name)) {
+        return false;
+    }
     if (object_val && object_val->is_array && (name == "@@iterator" || name == "Symbol.iterator")) return true;
     JsObject* proto = nullptr;
     const auto& intrinsics = JsIntrinsics::get();
@@ -1258,6 +1291,10 @@ bool JsValue::has_property(const std::string& name) const {
     // store them itself because %Function.prototype% carries the pair as real
     // accessors (Phase 269), not because of anything here.
     for (JsObject* obj = proto; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
+        if (obj->exotic) {
+            if (obj->exotic->has(obj, name)) return true;
+            if (obj->exotic->blocks_prototype(obj, name)) return false;
+        }
         if (obj->properties.find(name) != obj->properties.end()) return true;
         if (obj->is_array) {
             // `length` and the indices are both kept in `array_elements` and
@@ -1894,12 +1931,30 @@ bool set_through_prototype(const JsValue& receiver, const std::string& name, con
     // count of them is the same one the hole-read question keeps (above), so
     // an ordinary program — whose maps hold no index at all — pays one
     // relaxed load per element write and no walk.
-    if (g_index_named_keys.load(std::memory_order_relaxed) == 0) return false;
     const JsObject* cell = receiver.object_val.get();
     if (cell == nullptr || cell->prototype == nullptr) return false;
+    const auto& intrinsics = JsIntrinsics::get();
+    if (g_index_named_keys.load(std::memory_order_relaxed) == 0 &&
+        cell->prototype == intrinsics.array_proto &&
+        intrinsics.array_proto &&
+        intrinsics.array_proto->prototype == intrinsics.object_proto) {
+        return false;
+    }
     int guard = 0;
     for (JsObject* proto = cell->prototype; proto && guard < kMaxPrototypeChain;
          proto = proto->prototype, ++guard) {
+        if (proto->exotic && proto->exotic->blocks_prototype(proto, name)) {
+            if (!proto->exotic->has(proto, name)) {
+                handled = true;
+                return true;
+            }
+            bool enumerable = true, writable = true;
+            if (proto->exotic->computed_property(proto, name, enumerable, writable) && !writable) {
+                handled = true;
+                return false;
+            }
+            return false;
+        }
         const auto found = proto->properties.find(name);
         if (found == proto->properties.end()) continue;
         if (found->flags & PropertyMap::Accessor) {
@@ -2275,6 +2330,14 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         // `p` has `ro` as `{value:1}` should not create `o.ro`).
         int guard = 0;
         for (JsObject* proto = obj->prototype; proto && guard < kMaxPrototypeChain; proto = proto->prototype, ++guard) {
+            if (proto->exotic && proto->exotic->blocks_prototype(proto, name)) {
+                if (!proto->exotic->has(proto, name)) return true;
+                bool enumerable = true, writable = true;
+                if (proto->exotic->computed_property(proto, name, enumerable, writable) && !writable) {
+                    return false;
+                }
+                break;
+            }
             auto pit = proto->properties.find(name);
             if (pit == proto->properties.end()) continue;
             if (pit->flags & PropertyMap::Accessor) {

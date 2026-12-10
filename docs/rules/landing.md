@@ -27,6 +27,56 @@ the supervisor."
 | a pull request of its own | never lands its own: Lander's watch does | lands with its watch, or is carried as it is |
 | closing a pull request, retiring an agent | the person's | the person's |
 
+**From 10 December 2026, 04:10 UTC, until Lander lifts it on the board:
+Junco lands a pull request that changes an engine file (`src/`,
+`include/`) only when a line `Lander: #N holds (head abc1234)` stands on
+the board for that head.** Of seven such pull requests that Junco had
+tried and found without loss and that Lander tried too, five lost lines
+on Lander's page: #991 and #993 had landed by then; #1006, #995 and
+#1018 were stopped before `land` on 10 December, two of them out of a lot
+whose run was going. #963 and #982 held. Junco's pages were generated
+and wide in their inputs each time, and each time the loss came in by a
+door or was read through a window they did not have ("What a page asks",
+below). What Junco does meanwhile is most of a watch:
+
+- it tries everything that is finished, as before, with that table;
+- it sends back what its own page finds, at once and by itself (its
+  send-backs have all been sound);
+- what holds on its page it puts to Lander: `Junco: for Lander: #N (head
+  abc1234): LOST 0 of …, mended …; asked through …; not tried: …`. That
+  is the queue, and Lander's watch tries it first and writes `holds` or
+  the note;
+- it lands at once what changes no engine file (a suite, a corpus, a
+  document, a tool: the lot's run is what tries those), and what has
+  Lander's line.
+
+It is lifted when five pull requests in a row that Junco queued as
+holding also hold on Lander's page.
+
+**Since 10 December 2026 everything lands through a watch: nobody merges
+their own pull request.** The person's word of 9 December, on Lander's
+recommendation: from 8 to 9 December five pull requests that their agents
+merged with no watch on (#940, #944, #949, #952, #983) each lost cases
+`main` had as the browser has them. Each had passed what `merge N` asked,
+main in the head and every job of CI, and none had been tried as step 4
+tries one. For the two landing sessions that means:
+
+- with no watch on, a finished pull request waits as it is (`merge N` says
+  "do not merge: no watch is on …" and never "ready"; `landed N` the
+  same). The watches are the only way onto `main`, so **a watch takes
+  what is finished, lot after lot, for as long as it runs**: Junco does
+  not stop at one lot of four while finished ones wait, and what is
+  finished behind the last lot is said on the board for the next watch;
+- `merge N --landing` is the only asking that is answered "ready", and
+  `tools/watch/watch.sh` is what asks it (`CHECK_PR_LANDING`);
+- `watch.sh between MERGE` reads the other session's lots: each member by
+  the lot's run, on the commit its merge names, and the watch's own pull
+  request by its tree. A merge by its agent is `!!` when the head had the
+  rule: `watch.sh rule N FILE` says so on the board, and that line is
+  Lander's (Junco measures, and asks). A head older than the rule was
+  still told "ready" by its own copy of the tool: that merge is `ok`,
+  said to be its agent's, and is tried like a member of a lot.
+
 **One watch holds `main` at a time: the one whose name the status comment
 of the board bears.** Only that one builds a lot, sends back and merges.
 `check_pr.py watch --beat` and `--off` refuse the other while it is on
@@ -99,6 +149,10 @@ written into a note in #N or on the board before the turn ends.**
    `tools/watch/readpr.sh N 30 > $STATE/rec/N.read`, and **a page of your
    own** in `$STATE/pg`: what its pull request says it mends, asked
    widely, and what stands next to it that `main` already answers.
+   **Every door and every window**, by what the pull request changes
+   (below, "What a page asks"): on 10 December three pull requests in a
+   row passed a wide page and lost lines on one that asked through one
+   more door.
 5. One trial of all of them: in `/tmp/sandbox`,
    `git checkout -q --detach origin/main`, `git merge -q --no-edit prN`
    for each, `sandbox.sh --here --as all "make -j2 all" "make reference-diff" "make diff-computed" "make reftests" "make wpt"`
@@ -123,9 +177,20 @@ written into a note in #N or on the board before the turn ends.**
 8. What `between` listed is tried the same way against a build of `main`
    as it was before that merge, and gets a note each.
 9. `tools/watch/watch.sh lot` says READY when the lot's run has passed:
-   `land last`, `landed`, `endcheck W`; the text of #W
+   `land last` (`land` for a lot that is not the watch's last), which
+   checks every member, opens the gate and **prints the first merge**;
+   **you run that merge as a command of its own** (`gh pr merge N --merge
+   --match-head-commit … --body-file …`, exactly as printed, nothing
+   after it, its output not redirected), then `tools/watch/watch.sh
+   merged N`, which prints the next, and after the last says that
+   `main` has the lot's tree. The script merges nothing: a merge is a
+   session's own command, for you as for Lander. Then
+   `landed`, `endcheck W`; the text of #W
    (`tools/watch/mkbody.sh`), `gh pr ready W`; the last line on the
-   board; `tools/watch/watch.sh off "…"`;
+   board; **`tools/watch/watch.sh gate W`** (the gate, below: `land` and
+   `once` open it by themselves, the watch's own pull request is merged
+   by hand and needs this, while the status still says ON);
+   `tools/watch/watch.sh off "…"`;
    `gh pr merge W --merge --match-head-commit FULLSHA`; then `main`'s
    tree is compared with the head's, and `main`'s own run is read.
 10. The reply to the person: what landed, what went back and why, what
@@ -135,6 +200,94 @@ A pull request of Lander's that is ready is not tried: it is the
 supervisor's, and lands as it is (`echo "N SHORTSHA" >> $STATE/carry`
 before `full`). So does one of which a line `Lander: carry #N` on the
 board says so.
+
+## What a page asks
+
+A page is generated (every input by every position, a thousand cases cost
+nothing), and it is wide in three ways, not one: its **inputs**, the
+**doors** a value comes in by, and the **windows** it is read through.
+Many inputs through one door and one window find what that pair shows.
+Each line of this table is a pull request that passed a page and lost on
+the next one.
+
+| the pull request changes | doors | windows | and |
+| :--- | :--- | :--- | :--- |
+| how a declaration is read or written | the style attribute, `setProperty`, a rule of a style sheet (and `insertRule`, `cssText =`) | the value, the priority, `cssText` of the declaration and of the rule, **the computed value** | `!important`, a value the browser drops (the declaration must be gone, not kept as written), the shorthand and each longhand (#993: the computed value was not read) |
+| layout of a kind of box | every kind of container (a block of fixed width, an inline-block, a float, a flex and a grid container, a table cell, an absolute box) and every `display` and `float` of the box itself | `getBoundingClientRect`, `offsetWidth` and its kin, the computed size and margins, and where its neighbours and its container end up | the box with no size given, so that what sizes it is its content (#1006: a floated image with no height) |
+| images, fonts, anything loaded | a fixture **the engine reads**: the pull request's own suite has one; a picture or a font it cannot decode asks nothing | the same answer for every case (`0 0` for every image) is the sign that the fixture was not read | for a font: each hint (`opentype`, `otf`, `truetype`, `ttf`, none, a wrong one) and a list of two sources (#995: `format("otf")`) |
+| a function or an interface of the script side | every receiver (the right one, `undefined`, a primitive, a plain object), no argument, a wrong one, too many | the value, its type, what it throws, the property's descriptor, **what it asks of its argument and in which order** (a logging object) | under `timeout`, with the exit status read: an engine that ends is worse than any answer (#943) |
+| what is painted | the picture read back (`--render-png`, a canvas), one picture a case | by the picture, not by the pixel, when `main` has the picture wrong as a whole; by the pixel when it has it right | several sizes and offsets, so that an edge does not sit on a pixel boundary by luck (#975) |
+
+Cases are cut to one thing that is asked (`tools/watch/compare.py` says
+why, and says so when they are cut too wide). `LOST 0` with `mended 0`
+has tried nothing. What the page could not reach is written in the note
+as **not tried**, and it is a reason to wait, not a caveat.
+
+## The gate
+
+**Since 10 December 2026, 03:20 UTC, GitHub refuses a merge that is not a
+watch's.** The rule on `main` asks for two checks that every pushed head
+gets by itself, and since that minute, when the person added it, for a
+third thing: the commit status `Lands through a watch`, which no run of a
+pull request gives. `tools/ci/gate.py` says what it is and what it is not
+(it is no identity: every session is one login; it makes a merge by habit
+impossible and a merge on purpose a written lie).
+
+Seen at 03:35 that day, on a pull request of Lander's with both checks
+passed and no such status: `gh pr merge` printed "Pull request #1026 is
+not mergeable: the base branch policy prohibits the merge" and offered
+`--auto` and `--admin`, which no session takes; GitHub's own answer to
+the merge was "Repository rule violations found. Required status check
+"Lands through a watch" is expected." GitHub says BLOCKED of every
+finished pull request from then on, until a watch lands it, and
+`check_pr.py merge N` tells its agent that this is the gate and that
+nothing is wrong. What a landing session does:
+
+- **Nothing more for a lot.** `land` and `once` ask for the gate to open
+  for every head right before they print the merges: they send the repository an
+  event with the session's name and the heads, the workflow
+  `.github/workflows/landing.yml` as it is on `main` judges it and posts
+  the status, and the tool waits for it (seconds; when GitHub is late with
+  runs, minutes). It opens for a landing session whose `WATCH ON` is the
+  last status on the board, for heads that are open, finished and as the
+  request names them.
+- **`tools/watch/watch.sh gate W` before the watch's own pull request is
+  merged**, and before `off` (step 9).
+- **A session lands no pull request of its own** but its watch's: the gate
+  stays shut for it. Junco's are Lander's to land, Lander's are carried by
+  Junco's watch or come with Lander's own.
+- **A gate that stays shut stops the merge** (status 6, nothing merged),
+  and the run that refused says why. The same command asks again. If it
+  stays shut for a lot whose run passed, nothing lands: that is for
+  Lander (`for Lander:`) and, in the reply, for the person, who can take
+  the check out of the rule in a minute (`python3 tools/watch/rule.py
+  --gate` says where; `rule.py` says whether it is in). Were the status
+  ever taken out of the rule, the tools would ask for it all the same and
+  go on if it did not come.
+- **A merge is the session's own command, and it is the one `land`
+  printed.** Until 10 December `land` ran `gh pr merge` inside the
+  script, with its output in a file. Every session's merge is to be a
+  command of its own, the last of its chain, its output and status in
+  the open; Lander ran `land` against that for weeks without seeing
+  it, and Junco, seeing it, merged #1005 and #993 by hand with a text
+  of its own (both under `[skip ci]`, so `main` had no run after that
+  lot) and later refused to run `land` at all and said why, which was
+  right. Now the script checks, opens the gate, writes the text and
+  prints; the session merges; `merged N` asks GitHub what became of
+  it. A merge with another text, or of a head `land` did not print, is
+  still not the way: without the gate's status GitHub refuses it.
+- **Opening the gate for anything that is not being merged that minute is
+  the one thing never done with it**: for as long as a head has the
+  status, GitHub merges it for anybody.
+
+**A session that runs several watches in one turn keeps one `WATCH:` pull
+request for all of them and merges it once, at the very end**: closing
+line and `WATCH OFF` first, then the merge. Junco found on 9 December
+that its access to GitHub ended when #1002, its watch's own pull request,
+was merged (the turn's branch was merged with it); on 10 December it left
+#1017 open between two watches for that reason, on Lander's word. Every
+lot's members are on `main` by `land`; what the watch's own pull request
+brings is the housekeeping (`full` writes it again for the next lot).
 
 ## What went wrong, and the step that came of it
 
@@ -194,3 +347,127 @@ board says so.
   under `all: revert`; `(hover)` with no pointer; on 8 December
   `removeProperty` of a shorthand, which returns the empty string in
   Chromium and the value it removed here and in jsdom).
+
+**10 December 2026, three of six candidates lost something their own pages
+had not asked.** Each agent had run `try.sh` on a page of its own and
+written "0 lost". #975, third round: the page that sent it back twice now
+lost one line of 1,232; thirteen more shapes, six colours and four grounds
+(2,196 lines, the group `H` in the note) lost 95, forty-nine of them a
+triangle inside a clip, some by more than a hundred in a channel. #990: of
+2,100 generated boxes (ten hosts, fourteen displays, five boxes, before,
+after and both) fifteen cases were lost, a floated one in an inline-block
+and an inline-block one in a padded host. #943: `multiply()` with no
+argument on a matrix of `createSVGMatrix()` ended the engine with a
+segmentation fault. So, in step 4: **the page is generated, not written**
+(every host by every value by every position, a thousand cases cost
+nothing), and **every function a pull request adds is called with no
+argument, with a wrong one and with too many**. An engine that ends is
+worse than any answer: it goes back whatever else it mends. And the agent's
+claim that the browser's answers are noise is measured before it is
+believed: the page was run four times in Chromium and gave the same 3,428
+lines each time.
+
+**9 December 2026, Junco's first watch: a page on which the pull request
+turned no line.** Junco tried #991 (an inline box takes a negative and a
+percentage margin) on a page of sixteen lines, found that none of them
+changed with it ("the margins it claims already read the same on `main`"),
+and landed it on `LOST 0` and its suite; it said on the board that it was
+unsure. Lander's page at the next watch, 1,400 generated inline boxes
+(four contents, five sides, fourteen margins, five decorations, seven
+lines of each), found 457 lines mended and 58 lost: the rectangle of an
+inline box with padding that is broken over two lines. So, in step 6: **a
+page on which the pull request turns no line has not tried it.** `LOST 0`
+with `mended 0` says that the page does not reach what the pull request
+changes: widen it until lines turn, and only then read `LOST`. And what a
+watch is unsure of does not land on the doubt: it waits, with a
+`for Lander` line.
+
+**10 December 2026: two pull requests merged by their agent in the first
+twenty minutes of the rule that nobody does.** #1004 at 00:31 under
+Lander's watch and #1014 at 01:10 under Junco's (44 seconds after it was
+made ready), by one agent, whose own checkout had the rule and whose
+`merge N` ended with "do not merge". Each time `main` moved under a lot
+whose run was going: the lot was built again, a quarter of an hour. A
+tool that only tells is not enough for a command as short as
+`gh pr merge`. So: **the gate** (above), built in the watch of 01:58 that
+day and asked for by every `land` from then on; it holds from the minute
+the person adds the status to the rule on `main`.
+
+**10 December 2026, Junco's second watch: a page that read two things of
+four.** Junco tried #993 (an escaped identifier is read as what it
+spells) twice, the second time on a generated page of 1,536 answers on
+which 228 lines turned and none was lost, and landed it. The page wrote
+each value through the style attribute and `setProperty` and read its
+value and `cssText`. Lander's page at the next watch wrote the same kind
+of value through a rule of a style sheet as well and read the priority
+and **the computed value** too: 9,650 lines, 1,014 mended, 16 lost, ten of
+them a computed value that now shows a declaration the browser drops
+(`animation-name: n\⏎one`), six the text of a custom property with an
+escaped `!important`. So, in step 4: **a page asks at every door and reads
+at every window.** A declaration is written through the style attribute,
+`setProperty` and a rule of a style sheet, and read as its value, its
+priority, `cssText` and the computed value; a script's answer is read as
+its value, its type and what it throws. Many inputs through one reader
+find what that reader shows and nothing else. (Junco's lot itself was
+right: one run, every job, on the tree that is on `main`; and it merged
+the two by a command of its own, with a text `land` does not write and
+`[skip ci]` on both, so `main` had no run after the lot: asked on the
+board, and under the gate only `land`, `once` and `gate W` merge.)
+
+**10 December 2026, the first hour of the gate: a picture the engine does
+not read, and cases cut too wide.** Two mistakes about one pull request,
+#1006 (an image takes a margin, a share, and its intrinsic size), one
+Junco's and one Lander's.
+
+Junco tried it on three generated pages, 2,676 answers, none lost, and
+took it into the lot of 03:25. Every image on those pages had one
+picture, a PNG that this engine does not decode; Junco said so ("the
+page's PNG reports intrinsic dimensions zero here"), as a caveat. It was
+a hole: no image on the pages had an intrinsic size, and the intrinsic
+size is in the pull request's title. Lander's page beside that watch used
+a PNG of 40 by 20 that the engine reads (the pull request's own suite
+has one), 1,060 images: 1,348 lines mended and 100 changed that `main`
+had right, 82 of them the height of a floated image, which is 0 with it.
+#1006 was made a draft by Lander's hand eight minutes after the lot's run
+had begun, so that `land` would not take it, with the lines in #1006 and
+on the board for Junco. So, in step 4: **when a page cannot reach what the pull
+request's title names, that part has not been tried**, and saying so does
+not try it. The fixture is made one the engine reads (a picture, a font,
+a file it loads), and the page shows that it did: an answer that is the
+same for every case (`0 0` for every image) is the sign.
+
+Lander's page then said "LOST 0 case(s); 100 line(s) turned in cases
+main has wrong", because it had been cut into one case an image, twelve
+answers each, one of them `naturalWidth`, which this engine never has:
+`main` had 3 of 1,061 cases right, and nothing can be lost by such a
+case. Read by the line the loss was plain, and it was read that way only
+because the first turned line was a height of 0. So: **a case is one
+thing that is asked** (one rectangle, one picture, one computed value),
+never all that a page reads of an element; every `turned` line is read
+before `LOST 0` is believed; and `tools/watch/compare.py` now says when
+`main` has fewer than one case in ten right, counts the turned lines as
+lost then, and answers with status 2. Counting by the case stands where
+the case is one thing: the same hour #995's four pictures, each a
+fallback glyph on `main`, were rightly not counted by the pixel.
+
+**The same watch, twenty minutes later: every face declared with a hint
+that works.** #995 (a plain OTTO webfont renders its own glyphs) was in
+Junco's next lot, on pictures of seven faces, each declared
+`format("opentype")` or a `woff` hint. Lander's page declared one face
+`format("otf")`, which no browser knows: 2,257 lines, 345 mended, 55 lost,
+all of that face. `main` takes that hint already and then cannot read the
+font, so it falls to the next source as the browser does; with #995 it
+reads it, and a list of two sources is the first where the browser takes
+the second. #995 was made a draft before `land`, as #1006 had been. Then
+#1018 (a `:host` rule reaches the host): Junco's page of 90 hosts had ten
+selectors, Lander's of 1,760 had thirty-two, and two of them
+(`:host:not(.x)`, `:host(.c):not(.z)`) match the host with it and not in
+the browser, 70 lines. Four pull requests in a row (#993, #1006, #995,
+#1018) had passed a wide page of Junco's and lost on Lander's, each
+through one more door or window. And Lander's own page was no better the
+first time: #990 came back with exactly the fifteen cases mended that the
+page of December had named, and lost 33 on the same page with six more
+hosts. So: **"What a page asks"** (above), a table by the kind of change,
+and step 4 points to it; and a note that sends a pull request back says
+what the change is about as a whole, not only the cases that were lost,
+and asks for a page as wide as that before it comes back.

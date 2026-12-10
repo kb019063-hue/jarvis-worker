@@ -1165,6 +1165,7 @@ void JsInterpreter::init_builtins() {
         // by OffscreenCanvas already has the context's complete Path2D dispatch;
         // without these constructors a worker simply had no objects to pass it.
         m_global_env->define("OffscreenCanvas", dom_realm.ctor("OffscreenCanvas"));
+        m_global_env->define("OffscreenCanvasRenderingContext2D", dom_realm.ctor("OffscreenCanvasRenderingContext2D"));
         m_global_env->define("Path2D", dom_realm.ctor("Path2D"));
         m_global_env->define("ImageData", dom_realm.ctor("ImageData"));
         // The event family of a DedicatedWorkerGlobalScope: the base pair every

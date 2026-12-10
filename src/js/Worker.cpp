@@ -2927,6 +2927,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     // so mirror worker-exposed canvas constructors just as the host functions
     // above are mirrored. Bare names were installed by JsInterpreter.
     self_obj.set_property("OffscreenCanvas", env->get("OffscreenCanvas"));
+    self_obj.set_property("OffscreenCanvasRenderingContext2D", env->get("OffscreenCanvasRenderingContext2D"));
     self_obj.set_property("Path2D", env->get("Path2D"));
     self_obj.set_property("ImageData", env->get("ImageData"));
     // The event family the interpreter installed above, mirrored the same way:

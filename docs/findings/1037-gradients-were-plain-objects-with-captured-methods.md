@@ -28,10 +28,13 @@ PNG samples still mend 162, zero LOST. All 48 interpolated-pixel differences
 and three offscreen restored-style reads stay unchanged; the latter are
 visibly red and separately queued.
 
-Fresh canonical own ASan/UBSan, 952 native suites + 114 cross-origin checks,
-twelve broad gates, strict 119-page pixels and seven exclusive fuzz lanes
-passed. Native regression tests include real classic/module-worker clone/post
-refusals and transfer atomicity. Fresh creation cost is within control noise;
-repeated method lookup is 6.65% slower, with equal RSS medians. This is an
+After resolving a documents-only integration conflict, source `643a4ed6`
+includes main `879df67` and retains the same clone repair. All three browser
+trials pass again with the same zero-LOST results. Fresh canonical own
+ASan/UBSan, **955 native suites + 114 cross-origin checks**, twelve broad gates,
+strict 119-page pixels and seven exclusive fuzz lanes all pass again. Native
+regression tests include real classic/module-worker clone/post refusals and
+transfer atomicity. Integrated costs show 2.43% creation overhead and 8.37%
+slower repeated method lookup, with equal RSS medians (34256 KiB). This is an
 interface fix, not a speedup. Every other part of the wider canvas-interface
 task stays open.

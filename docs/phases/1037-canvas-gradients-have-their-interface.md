@@ -125,9 +125,17 @@ small creation overhead and the inherited-lookup cost, not a speedup. The
 extra intrinsic state allocation is not free. No optimization is claimed.
 The canonical own sanitizer passed again on the merged source, alone, with
 no ASan/UBSan report; the normal run now passes **955 suites plus 114
-cross-origin checks**. Integration broad/strict/fuzz reruns are still in
-progress. Logs use `build/1037-integrated-`. Only the landing session merges
-after final-head CI and its integration/lot.
+cross-origin checks**. All twelve integration broad gates pass with the same
+scores/exceptions documented above: JS 1154/1158, DOM 678/678, WPT 9570/9824
+with no unlisted failures, render 77/78 + 41/41, Chromium 35 pages/308 boxes,
+computed-style ledger exact at 13 existing disagreements, selectors all
+5542 questions/18992 answers with zero disagreements. Strict pixels again
+pass **119 pages, zero different/errors, tolerance 0**; jsdom controls remain
+**80/80 on both**. All seven exclusive fuzz lanes passed again with the same
+counts listed above and zero findings/crashes, with no other heavy work
+alongside. Logs use `build/1037-integrated-`. Integrated local acceptance is
+complete; the final-head CI run and landing session's lot remain before merge.
+Only the landing session merges.
 The original acceptance below is historical, not evidence that the returned
 head was safe.
 

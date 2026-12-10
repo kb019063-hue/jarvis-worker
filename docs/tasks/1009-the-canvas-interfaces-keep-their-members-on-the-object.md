@@ -114,8 +114,9 @@ host state preserves `DataCloneError` from both structured-clone paths:
 repaired source `291831f5` passes the same 752-answer page (358 mended,
 zero LOST) and a wider 1734-answer clone page (218 mended, zero LOST).
 The expanded own page mends 253 answers and 162 real PNG samples, zero LOST;
-canonical own sanitizer, 952 suites + 114 cross-origin checks, twelve broad
-gates, strict 119-page pixels and seven exclusive fuzz lanes all pass again.
+canonical own sanitizer, 955 suites + 114 cross-origin checks, twelve broad
+gates, strict 119-page pixels and seven exclusive fuzz lanes all pass again
+after integrating main `879df67` as `643a4ed6`.
 The older offscreen restored-style read remains explicitly queued in
 [task 1037](1037-an-offscreen-context-reads-the-wrong-paint-after-restore.md).
 

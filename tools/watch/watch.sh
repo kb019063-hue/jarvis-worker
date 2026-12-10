@@ -249,7 +249,9 @@ gate_open() {  # gate_open SECONDS N:FULLSHA...: ask for the gate to open for th
         if [ -z "$(gate_missing $need)" ]; then echo "the gate: open for $said, $(( $(date +%s) - start )) s after it was asked for"; return 0; fi
         echo "the gate stays shut for $said (run $id of landing.yml):"
         for job in $(timeout 30 gh api "repos/$R/actions/runs/$id/jobs" --jq '.jobs[].id' 2>/dev/null); do
-          timeout 30 gh api "repos/$R/check-runs/$job/annotations" --jq '.[] | "   " + .message' 2>/dev/null
+          # Its own lines are the errors; a runner's warnings are annotations too (on 10 December 2026 the
+          # first refusal was printed with "Node.js 20 is deprecated ..." above it, which is actions/checkout's).
+          timeout 30 gh api "repos/$R/check-runs/$job/annotations" --jq '.[] | select(.annotation_level == "failure") | "   " + .message' 2>/dev/null
         done
         return 1
       fi
@@ -1304,10 +1306,19 @@ between)
     fi
     # A watch's own pull request: its merge says so in the first line of its text.
     own_watch=""; echo "$text" | sed -n 3p | grep -q -E '^(WATCH:|The watch of )' && own_watch=1
-    runs="$(runs_of "$p2")"; why=""; meant=""
+    runs="$(runs_of "$p2")"; why=""; meant=""; lotted=""
     if ! git merge-base --is-ancestor "$p1" "$p2"; then
       behind="$(git rev-list --count "$p2..$p1")"; base="$(git merge-base "$p1" "$p2")"
-      if quick_only "$base" "$p1"; then meant="main had $behind commit(s) that the head had not, and they change only documents and the checks that read them"
+      # A watch's own pull request after `land last`: main has its lot's
+      # members as GitHub's merges, the head has them as the lot's own, so
+      # main is never in the head by its commits, and the merge puts the
+      # head's tree on main: the tree every job passed on. Until 10 December
+      # 2026 this was read by the commits alone, and Junco's `between` said
+      # `!! #1023 ... main was not in the head (2 commits behind)` of
+      # Lander's watch, whose two members had landed a minute before.
+      if [ -n "$own_watch" ] && [ "$(git rev-parse "$m^{tree}")" = "$(git rev-parse "$p2^{tree}")" ]; then
+        lotted="main had $behind commit(s) that the head had not, GitHub's merges of what its lot landed, and the merge's tree is the head's"
+      elif quick_only "$base" "$p1"; then meant="main had $behind commit(s) that the head had not, and they change only documents and the checks that read them"
       elif quick_only "$base" "$p2"; then meant="main had $behind commit(s) that the head had not, and the pull request changes only documents and the checks that read them"
       else why="main was not in the head ($behind commits behind)"
       fi
@@ -1350,6 +1361,8 @@ between)
     fi
     if [ -n "$why" ]; then
       echo "!! $what ${p2:0:7}: $why. main's own run on ${m:0:7}: $own"; bad=1
+    elif [ -n "$lotted" ]; then
+      echo "ok $what ${p2:0:7}: $lotted; on the head: $runs$who"
     elif [ -n "$meant" ]; then
       echo "ok $what ${p2:0:7}: $meant: \`merge N\` asks no new run for that. On the head: $runs; main's own run on ${m:0:7}: ${own:-none yet}$who"
     else

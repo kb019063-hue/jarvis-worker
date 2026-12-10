@@ -115,7 +115,7 @@ case "${a[0]:-} ${a[1]:-}" in
         if [ -f "$W/gaterun" ]; then jq '{workflow_runs: [{id: 77, status: "completed", display_title: ("The gate: " + .client_payload.line)}]}' "$W/dispatched"
         else echo '{"workflow_runs":[]}'; fi | say ;;
       */actions/runs/77/jobs) echo '{"jobs":[{"id":5}]}' | say ;;
-      */check-runs/5/annotations) echo '[{"message":"#8 is a draft"}]' | say ;;
+      */check-runs/5/annotations) echo '[{"annotation_level":"warning","message":"Node.js 20 is deprecated."},{"annotation_level":"failure","title":"The gate stays shut","message":"#8 is a draft"}]' | say ;;
       */commits/*/check-runs*)
         sha="$(echo "${a[1]}" | sed -E 's#.*/commits/([0-9a-f]+)/check-runs.*#\1#')"
         if [ -f "$W/checks.$sha" ]; then cat "$W/checks.$sha"; else echo '{"check_runs":[]}'; fi | say ;;
@@ -272,6 +272,7 @@ world && gate open && touch "$W/rule"
 try "the rule asks for it (GitHub says BLOCKED of both and would refuse either merge): it opens, then both are merged" 0 "the gate: open for #7 " "7 8" lot
 world && gate refuse && touch "$W/rule"
 try "...the gate stays shut: nothing merged, and why is read from the run that refused" 6 "#8 is a draft" "" before
+same "...and a runner's warning among the run's annotations is not printed as a reason" "$(cd "$W/clone" && "$script" gate 7 2>&1 | grep -c 'Node.js')" "0"
 world && gate late && touch "$W/rule"
 GATE_WAIT=0 try "...no run answers: nothing merged, and it says that the same command asks again" 6 "The same command asks again" "" before
 world && touch "$W/rule"
@@ -591,6 +592,21 @@ echo "$(( $(date +%s) - 3600 ))" > "$W/state/began"; echo "2099-01-01 00:00" > "
 merged_by_its_agent 7
 betweentry "merged by its agent while this watch is on (#859): !!" 1 "!! #7 " "while this watch was on, and not by the landing session"
 rm -f "$W/state/began" "$W/state/end"
+# A watch's own pull request, merged after its lot landed with `land last`:
+# main has the members as GitHub's merges and the head as the lot's own.
+own_merged() {  # the lot lands, the branch is pushed, #9 is merged as GitHub merges it; SINCE is main before the watch
+  world && SINCE="$(git -C "$W/origin.git" rev-parse refs/heads/main)" \
+    && (cd "$W/clone" && "$script" land last > /dev/null 2>&1 && "$script" push > /dev/null 2>&1) && own_pr && pr 9 isDraft false || return 1
+  [ -z "${1:-}" ] || { git -C "$W/work" checkout -q main && git -C "$W/work" pull -q "$W/origin.git" main && echo new > "$W/work/src/new.txt" \
+    && git -C "$W/work" add -A && git -C "$W/work" commit -q -m "somebody's change" && git -C "$W/work" push -q "$W/origin.git" main; }
+  printf "Merge pull request #9 from the watch's branch\n\nWATCH: a watch\n\nThe landing session's own pull request.\n" > "$W/body.txt"
+  (cd "$W/clone" && gh pr merge 9 --match-head-commit "$LOT" --body-file "$W/body.txt") && checks "$(git -C "$W/origin.git" rev-parse refs/heads/main)" whole
+}
+own_merged
+betweentry "a watch's own pull request after \`land last\` (#1023, 10 December, called !! then): main has the members as GitHub's merges, the merge's tree is the head's: ok" 0 \
+    "ok #9 " "GitHub's merges of what its lot landed, and the merge's tree is the head's; on the head: completed/success x18; a watch's own pull request"
+own_merged another
+betweentry "...and when main got something else before it was merged, so that the merge's tree is not the head's: !!" 1 "!! #9 " "main was not in the head (3 commits behind)"
 
 # The hour of a watch (`hour`, which `start` asks first): said once, moved
 # once. No GitHub is asked.

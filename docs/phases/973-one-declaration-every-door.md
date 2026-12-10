@@ -37,9 +37,10 @@ A value is interesting where it is not one token but a **structure**:
 ## The result
 
 [Finding 973](../findings/973-what-a-value-gives-back.md) records it: **4,626
-answers graded, 0 excluded, 1,081 disagreements**, in three causes — one of which
-Phase 983 closed, taking the ledger to 602 — the first two
-of which are the rows this lane opens.
+answers graded, 0 excluded, 200 disagreements**, in three causes, two of which are
+since closed — Phase 983 took the `columns` shorthand, taking the ledger to 602, and
+Phase 996 took the elliptical `border-radius`, taking it to 200. The row this lane
+leaves open is the unclosed `calc(`.
 
 | cause | answers | refs | engine |
 | :--- | ---: | :--- | :--- |

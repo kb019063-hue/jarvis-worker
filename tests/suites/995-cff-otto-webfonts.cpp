@@ -120,25 +120,26 @@ TEST(cff_otto_webfonts_reach_the_glyph_pipeline) {
     litebird::TrueTypeFont curve_ttf;
     require(curve_ttf.load_memory(read("tests/font/995-curve.ttf")), __LINE__);
     {
-        const auto bt = curve_ttf.rasterize_glyph('I', 20);
-        const auto bo = curve.rasterize_glyph('I', 20);
-        require(bt.coverage == bo.coverage, __LINE__);
-        for (const char glyph : {'O', 'S'}) {
-            const auto bt2 = curve_ttf.rasterize_glyph(glyph, 20);
-            const auto bo2 = curve.rasterize_glyph(glyph, 20);
-            require(bt2.width == bo2.width && bt2.height == bo2.height, __LINE__);
-            // The curves are graded, not byte-graded: the quad-to-cubic
-            // conversion that wrote the CFF face has error of its own, and at
-            // 20 px it can move a curve extreme by one pixel of bearing.
-            require(std::labs(bt2.bearing_x - bo2.bearing_x) <= 1 &&
-                        std::labs(bt2.bearing_y - bo2.bearing_y) <= 1, __LINE__);
-            long sum_t = 0, sum_o = 0;
-            for (std::size_t i = 0; i < bt2.coverage.size(); ++i) {
-                sum_t += bt2.coverage[i];
-                sum_o += bo2.coverage[i];
+        // A quadratic curve is exactly a cubic, and the fixtures elevate each
+        // quad on its own, unrounded; the renderer recognizes that cubic form,
+        // recovers the quad control (its two candidates agree to within a
+        // thousandth of a pixel), and flattens it with the quad flattener the
+        // glyf path uses. The twins therefore rasterize byte for byte, bitmap
+        // placement included. The sizes below are the trial sizes; at 100 px
+        // two pixels of the S disagree by one coverage count each -- the
+        // charstring's 16.16 grid against float accumulation -- which the
+        // write-up records rather than forces away.
+        for (const int px : {20, 40}) {
+            for (const char glyph : {'I', 'O', 'S'}) {
+                const auto bt2 = curve_ttf.rasterize_glyph(glyph, px);
+                const auto bo2 = curve.rasterize_glyph(glyph, px);
+                require(bt2.width == bo2.width && bt2.height == bo2.height, __LINE__);
+                require(bt2.bearing_x == bo2.bearing_x && bt2.bearing_y == bo2.bearing_y, __LINE__);
+                require(bt2.coverage == bo2.coverage, __LINE__);
+                long sum_t = 0;
+                for (std::size_t i = 0; i < bt2.coverage.size(); ++i) sum_t += bt2.coverage[i];
+                require(sum_t > 0, __LINE__);
             }
-            require(sum_o > 0 && sum_t > 0, __LINE__);
-            require(std::labs(sum_t - sum_o) * 100 <= sum_t, __LINE__);
         }
     }
 

@@ -60,9 +60,20 @@ def dict_op(op, operands=b""):
 
 
 def t2_charstring(glyph, glyph_set):
-    """A glyph's TrueType outline as compiled Type 2 charstring bytes."""
-    t2pen = T2CharStringPen(width=None, glyphSet=glyph_set)
-    glyph_set[glyph].draw(Qu2CuPen(t2pen, 1.0))
+    """A glyph's TrueType outline as compiled Type 2 charstring bytes.
+
+    A quadratic curve is exactly a cubic -- the cubic control points sit two
+    thirds of the way from the endpoints to the quad control -- so the
+    conversion is asked for per-segment and unrounded: max_err 1e-6 keeps
+    qu2cu from merging neighbouring quads into an approximating cubic (the
+    1.0-unit default cost it four counts of ink on fringe pixels against the
+    TrueType face and Chromium), all_cubic=True makes every segment a cubic
+    as Type 2 needs, and roundTolerance=0 keeps the two-thirds form out of
+    the integer rounder. The charstring compiler itself stores the resulting
+    thirds as 16.16 fixed reals, which is what Type 2's number 255 is for.
+    """
+    t2pen = T2CharStringPen(width=None, glyphSet=glyph_set, roundTolerance=0)
+    glyph_set[glyph].draw(Qu2CuPen(t2pen, 1e-6, all_cubic=True))
     cs = t2pen.getCharString()
     cs.compile()
     return cs.bytecode
@@ -233,15 +244,30 @@ def build_curve_ttf(path):
     glyphs["S"] = pen.glyph()
 
     fb.setupGlyf(glyphs)
+    # The left side bearing must equal the outline's true xMin: the CFF
+    # twin is built from fontTools' glyphSet draw, which places outlines at
+    # the declared lsb, and a declared lsb the points do not honour would
+    # silently build the CFF face at a different position than the TrueType
+    # face stores -- S used to declare 100 with its points at xMin 150.
     fb.setupHorizontalMetrics({
         ".notdef": (600, 0), "space": (600, 0), "I": (400, 150),
-        "O": (800, 100), "S": (700, 100),
+        "O": (800, 100), "S": (700, 150),
     })
     fb.setupHorizontalHeader(ascent=800, descent=-200)
     fb.setupNameTable({"familyName": "Curve995", "styleName": "Regular"})
     fb.setupOS2()
     fb.setupPost()
     fb.save(path)
+
+    check = TTFont(path)
+    for name in ("I", "O", "S"):
+        lsb = check["hmtx"][name][1]
+        if check["glyf"][name].xMin != lsb:
+            raise SystemExit(
+                f"{name}: hmtx lsb {lsb} != glyf header xMin "
+                f"{check['glyf'][name].xMin} -- fontTools' glyphSet draw would "
+                "place the CFF twin at a different position than the TrueType "
+                "face stores")
 
 
 def main():
@@ -344,7 +370,14 @@ def main():
         want = pen.bounds
         got = oracle["ahem"]["glyphs"][name]
         got_tuple = None if got["xMin"] is None else (got["xMin"], got["yMin"], got["xMax"], got["yMax"])
-        if want != got_tuple:
+        # The CFF face stores its control points as 16.16 fixed reals, so an
+        # on-curve extreme can sit a 1/65536 unit off the TrueType integer;
+        # the bounds agree to well under a thousandth of a unit.
+        close = want is None and got_tuple is None or (
+            want is not None and got_tuple is not None
+            and all(abs(a - b) <= 1e-3 for a, b in zip(want, got_tuple))
+        )
+        if not close:
             raise SystemExit(f"bounds differ for {name}: ttf={want} cff={got_tuple}")
     (OUT / "995-cff-oracle.json").write_text(json.dumps(oracle, indent=1, sort_keys=True) + "\n")
     print("995-cff-oracle.json written; Ahem TTF bounds == CFF bounds for all glyphs")

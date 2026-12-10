@@ -52,14 +52,21 @@ make suite SUITE=tests/suites/995-cff-otto-webfonts.cpp
 The suite grades Ahem CFF against Ahem TrueType byte for byte (95
 codepoints, coverage vectors equal), the WOFF/WOFF 2 containers against the
 unwrapped face, a curve face against fontTools' own reading of its
-charstrings, a subroutine face against the same outlines drawn without a
+charstrings and against its own TrueType twin byte for byte at 20 px and
+40 px, a subroutine face against the same outlines drawn without a
 subroutine, a self-calling subroutine bomb against the depth guard, and a
-four-file refusal corpus against refusal. Curve parity is honestly graded
-(total coverage within 1%, bearing within 1 px at 20 px) rather than forced
-to byte equality, because the fixture generator converts the TrueType
-quadratics to cubics before writing the CFF face and the two fixtures'
-geometry differs before either parser sees it. Before this phase's
-acceptance existed, all fifteen fixtures — valid and malformed alike —
-failed `load_memory` and drew the fallback glyph; that base-binary behavior
-was demonstrated on the branch before the fix and is recorded in the phase
+four-file refusal corpus against refusal. The byte parity on curves is by
+construction: a quad is exactly a cubic, the fixtures elevate each quad
+individually and unrounded, and the renderer recovers the quad control from
+that form and flattens it with the quad flattener the glyf path uses. The
+landing session's Chromium screenshot trial of the first cut found eight
+individual pixels lost to two defects — a fixture face whose declared
+`hmtx` bearing its points did not honour (so the CFF twin sat half a pixel
+off the TrueType twin) and a cubic flattening tolerance a sixth of a pixel
+wide — both fixed here; 9,248 of the trial's 10,333 differing pixel
+answers were already mended by the first cut, and the eight lost ones now
+paint what the TrueType face paints. Before this phase's acceptance
+existed, all fifteen fixtures — valid and malformed alike — failed
+`load_memory` and drew the fallback glyph; that base-binary behavior was
+demonstrated on the branch before the fix and is recorded in the phase
 write-up.

@@ -162,9 +162,14 @@ void flatten_quad_bezier(
 
 /// Flattens a cubic bezier the way the quad flattener above flattens a conic:
 /// adaptively, until both control points sit close enough to the chord that
-/// the remaining error is under a hundredth of a pixel, or the subdivision
+/// the remaining error is far under a hundredth of a pixel, or the subdivision
 /// depth gives out. CFF charstrings draw cubics; this is what turns them into
-/// the same polyline the glyf path feeds the scanliner.
+/// the same polyline the glyf path feeds the scanliner. The tolerance is set
+/// so that a Type 2 face rasterizes its curves to the same eight-bit coverage
+/// the TrueType face of the same outlines does: a quad is exactly a cubic
+/// (the control points land two thirds of the way to it), so any visible
+/// difference is this flattener's error, and a coarser first cut put four
+/// counts of ink on fringe pixels Chromium and the TrueType path agree on.
 void flatten_cubic_bezier(
     float x0, float y0,
     float c1x, float c1y,
@@ -193,7 +198,7 @@ void flatten_cubic_bezier(
         d1x = c1x - x0; d1y = c1y - y0;
         d2x = c2x - x0; d2y = c2y - y0;
     }
-    if (depth >= 8 || (d1x * d1x + d1y * d1y) + (d2x * d2x + d2y * d2y) <= 0.03f) {
+    if (depth >= 14 || (d1x * d1x + d1y * d1y) + (d2x * d2x + d2y * d2y) <= 1e-4f) {
         pts.emplace_back(x1, y1);
         return;
     }
@@ -5357,7 +5362,25 @@ struct TrueTypeFont::CffState {
             failed = true;
             return;
         }
-        flatten_cubic_bezier(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, 0, current);
+        // A quadratic curve is exactly a cubic: the control points of the
+        // cubic form are two thirds of the way from the endpoints to the quad
+        // control. Faces whose TrueType twin carries quads -- the common CFF
+        // webfont, converted by every web pipeline -- arrive as exactly that
+        // cubic form, so recover the quad control and flatten with the quad
+        // flattener the glyf path uses: the same polyline, hence the same
+        // eight-bit coverage, fringe pixel for fringe pixel. A control point
+        // that does not round-trip (a genuine cubic) keeps the cubic
+        // flattener.
+        const float qx1 = 1.5f * p1.x - 0.5f * p0.x;
+        const float qy1 = 1.5f * p1.y - 0.5f * p0.y;
+        const float qx2 = 1.5f * p2.x - 0.5f * p3.x;
+        const float qy2 = 1.5f * p2.y - 0.5f * p3.y;
+        if (std::fabs(qx1 - qx2) <= 1e-3f && std::fabs(qy1 - qy2) <= 1e-3f) {
+            flatten_quad_bezier(p0.x, p0.y, 0.5f * (qx1 + qx2), 0.5f * (qy1 + qy2),
+                                p3.x, p3.y, 0, current);
+        } else {
+            flatten_cubic_bezier(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, 0, current);
+        }
         x = ex;
         y = ey;
     }

@@ -97,11 +97,27 @@ suite list by its file) proves, against the same fixtures:
 - The curve face (upem 1000; rectangle I, circle O, wave S) is graded
   against `995-cff-oracle.json`, which is fontTools' own reading of the
   CFF charstrings: advances and outline bounds. The same face as TrueType
-  rasterizes the same ink: the rectangle byte-exact; the curves, whose
-  quads fontTools converted to cubics to write the CFF face, agree to
-  within the conversion's own error (total coverage within 1%, bearing
-  within 1 px at 20 px) — recorded honestly rather than forced to equality,
-  because the two fixtures' geometry differs before either parser sees it.
+  rasterizes byte-identically — width, height, bearings and full coverage
+  vectors — at 20 px and 40 px, for the rectangle and both curves. That is
+  by construction, not by luck: a quadratic curve is exactly a cubic, the
+  fixtures elevate each quad on its own and unrounded, and the renderer
+  recognizes that cubic form, recovers the quad control and flattens it
+  with the quad flattener the glyf path uses. Two defects were found on the
+  way and fixed here. The first was in the fixtures: fontTools' glyphSet
+  draw places an outline at the declared `hmtx` left side bearing, and the
+  curve face declared S at 100 while its points sat at 150, so the CFF twin
+  was built half a pixel away from the TrueType face — the landing
+  session's Chromium 158 screenshot trial caught eight individual pixels
+  lost to that (66,107 of 67,200 pixel answers equal to Chromium, 9,248
+  mended over main, 8 lost), and the fixtures now declare bearings the
+  outlines honour. The second was in the renderer: a cubic flattening
+  tolerance of a sixth of a pixel put four counts of ink on fringe pixels
+  the TrueType path and Chromium agree on; the cubic flattener now converges
+  an order of magnitude further (and genuine, non-quad-form cubics flatten
+  with it), and the trial's eight pixels paint what the TrueType face
+  paints. At 100 px two pixels of the S disagree by one coverage count each
+  — the charstring's 16.16 grid against float accumulation — recorded here
+  rather than forced away.
 - The subroutine face proves `callsubr`, the bias and the Private-relative
   Subrs offset: O's and S's whole outlines live in local subroutines, and
   their rasterizations are byte-equal to the same outlines drawn without a

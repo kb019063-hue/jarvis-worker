@@ -142,7 +142,66 @@ void register_layer_name(std::vector<std::string>& layers, const std::string& na
     }
 }
 
+// The style layer's parser for a declaration, once it has handed itself over:
+// null in a program that links the CSS layer alone (a tool that reads
+// stylesheets), which is the one case the older table in
+// `supports_declaration` still answers.
+CssDeclarationValidator g_declaration_validator = nullptr;
+
+// A `<supports-decl>` is `( <declaration> )`, and a declaration is read with
+// CSS Syntax 3's component values. Two things follow that a text scan for the
+// colon does not: a `;` outside every block is not part of a value (it would
+// have ended the declaration), and a block has to be closed by its own kind —
+// `(--a: [)` closes a `[` with a `)` and `(--a: ])` a `(` with a `]`. Chromium
+// refuses `(width: 1px;)`, `(width: 1px; height: 1px)`, `(--a: [)` and
+// `(--a: ])`, and this function answered true to all four.
+bool declaration_is_well_formed(std::string_view text) {
+    std::vector<char> open;
+    char quote = '\0';
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = '\0';
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; continue; }
+        if (c == '(' || c == '[' || c == '{') { open.push_back(c); continue; }
+        if (c == ')' || c == ']' || c == '}') {
+            const char want = c == ')' ? '(' : c == ']' ? '[' : '{';
+            if (open.empty() || open.back() != want) return false;
+            open.pop_back();
+            continue;
+        }
+        if (c == ';' && open.empty()) return false;
+    }
+    return quote == '\0' && open.empty();
+}
+
+// `<dashed-ident>`: `--` and at least one name character. `(--: x)` and
+// `(--a b: x)` are not custom property declarations, and this answered true to
+// both. An escape is taken as one name character, whatever it stands for.
+bool is_custom_property_name(std::string_view name) {
+    if (name.size() <= 2 || name[0] != '-' || name[1] != '-') return false;
+    for (std::size_t i = 2; i < name.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(name[i]);
+        if (c == '\\') {
+            if (i + 1 >= name.size()) return false;
+            ++i;
+            continue;
+        }
+        if (c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c >= 0x80) continue;
+        return false;
+    }
+    return true;
+}
+
 } // namespace
+
+void install_css_declaration_validator(CssDeclarationValidator validator) {
+    g_declaration_validator = validator;
+}
 
 bool is_grid_property(const std::string& property) {
     static const std::unordered_set<std::string> kNames = {
@@ -477,7 +536,7 @@ bool css_property_is_known(std::string_view property) {
         "bottom", "box-shadow", "box-sizing", "break-after", "break-before", "break-inside", "caption-side",
         "caret-color", "clear", "clip", "clip-path", "color", "color-scheme", "column-count", "column-fill",
         "column-gap", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span",
-        "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "cursor", "direction",
+        "column-width", "columns", "contain", "container", "container-name", "container-type", "content", "counter-increment", "counter-reset", "counter-set", "cursor", "direction",
         "display", "empty-cells", "fill", "fill-opacity", "filter", "flex", "flex-basis", "flex-direction",
         "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "font", "font-family", "font-feature-settings",
         "font-kerning", "font-size", "font-size-adjust", "font-stretch", "font-style", "font-variant",
@@ -534,6 +593,7 @@ bool css_property_is_known(std::string_view property) {
 }
 
 bool CssParser::supports_declaration(std::string_view decl) const {
+    if (!declaration_is_well_formed(decl)) return false;
     auto colon = decl.find(':');
     if (colon == std::string_view::npos) return false;
     std::string prop = ascii_lower(css_trim_view(decl.substr(0, colon)));
@@ -545,10 +605,23 @@ bool CssParser::supports_declaration(std::string_view decl) const {
     // already holds, not a second in this function.
     if (const auto bang = val.find('!'); bang != std::string::npos) {
         val = std::string(css_trim_view(std::string_view(val).substr(0, bang)));
-        if (val.empty()) return false;
     }
-    if (prop.empty() || val.empty()) return false;
-    if (prop.starts_with("--")) return true;
+    if (prop.empty()) return false;
+    // A custom property's value is any token sequence, empty included: `(--v:)`
+    // is a declaration and Chromium says true to it, which is why `not (--v:)`
+    // is false. Its name is a `<dashed-ident>` all the same.
+    if (prop.starts_with("--")) {
+        if (!is_custom_property_name(prop)) return false;
+        return true;
+    }
+    if (val.empty()) return false;
+
+    // The style layer's parser answers when it is installed: the name as the
+    // style object knows it -- `-webkit-flex` is `flex` -- and the value by the
+    // same grammars that decide whether a rule keeps the declaration. A value
+    // check of this function's own would be a second answer to the question the
+    // page asks when it writes the rule.
+    if (g_declaration_validator) return g_declaration_validator(prop, val);
 
     static const std::unordered_set<std::string> supported_props = {
         "display", "position", "float", "clear", "overflow", "overflow-x", "overflow-y",
@@ -746,7 +819,27 @@ bool CssParser::evaluate_supports_condition(std::string_view cond, int depth) co
     if (s.size() >= 4 && ((s[0] | 0x20) == 'n') && ((s[1] | 0x20) == 'o') &&
         ((s[2] | 0x20) == 't') && css_is_space(s[3])) {
         const std::string_view rest = css_trim_view(s.substr(3));
-        if (rest.empty() || (rest.front() != '(' && ascii_lower(rest.substr(0, 9)) != "selector(")) {
+        // What `not` negates is a `<supports-in-parens>`: a parenthesised
+        // condition, `selector(...)`, or a `<general-enclosed>` -- a function
+        // token with balanced brackets, or a parenthesised anything. A
+        // general-enclosed is false as a feature, so `not foo(bar)` and `not
+        // font-format(nonsense)` are true and their rules apply, as they do in
+        // Chromium; this answered false to both and a page's `@supports not
+        // font-format(...)` rule stopped applying. A bare ident is not a
+        // general-enclosed and still ends the condition.
+        const bool parenthesised = !rest.empty() && rest.front() == '(';
+        const bool function = [](std::string_view text) {
+            std::size_t i = 0;
+            if (i < text.size() && (text[i] == '-' || text[i] == '_' || std::isalpha(static_cast<unsigned char>(text[i])))) {
+                while (i < text.size() && (text[i] == '-' || text[i] == '_' ||
+                                           std::isalnum(static_cast<unsigned char>(text[i])))) ++i;
+            } else {
+                return false;
+            }
+            if (i >= text.size() || text[i] != '(') return false;
+            return declaration_is_well_formed(text) && text.back() == ')';
+        }(rest);
+        if (rest.empty() || (!parenthesised && !function && ascii_lower(rest.substr(0, 9)) != "selector(")) {
             return false;
         }
         return !evaluate_supports_condition(rest, depth + 1);

@@ -41,22 +41,60 @@ exactly that. At the first
   rule it has — the suite pins the agreement over 61 pairs, and no pair is a
   property nobody has written yet. One source of truth, something a
   `StyleResolver` can answer and `supports_declaration` can read, is the fix.
-- **A value is checked only where a keyword table names one.**
-  `css_keyword_value_is_valid` has a table for some 40 properties; the rest
-  accept any non-empty value. `CSS.supports('width', 'nonsense')` and
-  `CSS.supports('grid-template-rows', 'repeat(2, nonsense)')` are true, and on
-  `#a { width: nonsense } #b { width: 100px }` the cascade computes `a` 784px
-  (`auto`) and `b` 100px — the value refused where the answer said yes. Answering
-  a value means asking the same grammar `apply_longhand` parses, property by
-  property.
+- **The value is no longer a table of the query's own** (10 December). The CSS
+  layer hands the question to the style layer's `Block::set`, the path a rule's
+  declaration takes, so `CSS.supports('width', 'nonsense')`,
+  `('grid-template-rows', 'repeat(2, nonsense)')`, `(font: 12px)` and
+  `(border: 1px 1px)` are false. What that exposed is the other half: **for 106
+  names the engine keeps, the style object has no grammar and takes any value**,
+  so `style.setProperty('accent-color', 'nonsense')` keeps the declaration here
+  and Chromium 158 drops it, and the query says true with the engine. The names
+  are:
+
+  `-webkit-transform` `accent-color` `all` `animation-delay`
+  `animation-direction` `animation-duration` `animation-fill-mode`
+  `animation-iteration-count` `animation-play-state`
+  `animation-timing-function` `backdrop-filter` `backface-visibility`
+  `background` `background-blend-mode` `background-image`
+  `background-position` `background-position-x` `background-position-y`
+  `background-size` `block-size` `border-image` `border-image-outset`
+  `border-image-repeat` `border-image-slice` `border-image-source`
+  `border-image-width` `break-after` `break-before` `break-inside` `clip`
+  `column-fill` `column-rule` `column-rule-color` `column-rule-style`
+  `column-span` `columns` `container-type` `content-visibility` `fill`
+  `fill-opacity` `font-feature-settings` `font-kerning` `font-size-adjust`
+  `font-stretch` `font-variant` `font-variant-caps` `font-variant-numeric`
+  `gap` `grid-column-gap` `grid-gap` `grid-row-gap` `inline-size` `inset`
+  `inset-block` `inset-inline` `justify-self` `line-break` `list-style-image`
+  `mask-image` `max-block-size` `max-inline-size` `min-block-size`
+  `min-inline-size` `object-position` `orphans` `overflow` `overflow-anchor`
+  `overscroll-behavior` `page-break-after` `page-break-before`
+  `page-break-inside` `perspective-origin` `place-content` `place-items`
+  `place-self` `rotate` `scale` `scroll-margin` `scroll-padding`
+  `scroll-snap-align` `scroll-snap-type` `scrollbar-width` `shape-outside`
+  `stroke` `stroke-dasharray` `stroke-dashoffset` `stroke-linecap`
+  `stroke-linejoin` `stroke-opacity` `tab-size` `text-align-last`
+  `text-decoration-style` `text-overflow` `text-shadow`
+  `text-underline-position` `transform` `transform-box` `transform-origin`
+  `transform-style` `transition-delay` `transition-duration`
+  `transition-timing-function` `translate` `widows` `word-wrap` `zoom`
+
+  Teaching them grammars is a phase of its own: it changes
+  what the style object keeps, and the review's page is the oracle for it.
+- **Two shorthands the engine answers two ways.** `(background: red red)` and
+  `(transition: 1s 1s 1s)` are refused by the style attribute's grammar
+  (`inline_shorthands()`) and taken by the rule's (`shorthands()`), so the two
+  paths of `Block::set` disagree and the query can only follow one — it follows
+  the rule, which is what a feature query asks about.
 - **System colours are the other direction** and are on row 714: a system-colour
   keyword `@supports` accepts and `StyleResolver` drops.
 
 ## Files
 
-`src/css/CssParser.cpp` (`supports_declaration`, `supported_props`,
-`css_property_is_known`), `src/css/StyleResolver.cpp` (`apply_longhand`),
-`src/js/DomStyleBindings.cpp` (`is_css_property`)
+`src/css/CssParser.cpp` (`supports_declaration`, `supports_props`,
+`css_property_is_known`, `install_css_declaration_validator`),
+`src/css/StyleResolver.cpp` (`apply_longhand`), `src/js/DomStyleBindings.cpp`
+(`is_css_property`, `Block::set`, `declaration_is_accepted`, `property_rules`)
 
 ## Described in
 

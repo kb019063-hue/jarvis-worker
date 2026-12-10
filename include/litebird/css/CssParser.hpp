@@ -18,6 +18,18 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
 /// December 2026: the paragraph number was wrong in an earlier head), so
 /// `CSS.supports` and `@supports` ask this table as well as the cascade's own.
 bool css_property_is_known(std::string_view property);
+
+/// The engine's own parser for `property: value` in a style rule, as the style
+/// layer holds it: does a rule keep this declaration? The style layer installs
+/// it, because it is the layer that owns the per-property value grammars.
+/// `CssParser::supports_declaration` asks it, so that a feature query cannot
+/// answer yes to a declaration the engine would drop -- CSS Conditional Rules 3
+/// makes support exactly that question: a processor supports a declaration if
+/// it accepts it in a style rule. The name is asked as the style object knows
+/// it, aliases resolved, and the value is checked as well as the name.
+using CssDeclarationValidator = bool (*)(std::string_view property, std::string_view value);
+void install_css_declaration_validator(CssDeclarationValidator validator);
+
 /// Whether the property is one whose value GridGrammar.hpp parses from the
 /// source text with its escapes intact: `grid-column-end: \31st` is the
 /// ident `1st` and `grid-column-end: 1st` is a number and an ident and

@@ -92,6 +92,14 @@ support a declaration … if it accepts that declaration … within a style rule
 under the heading **Definition of support** — and the number is gone, the
 heading cited instead.
 
+**The third review's sentence is the finding's own.** The landing session, 10
+December: *a condition is true when the engine's own parser takes that
+declaration, the name as the style object knows it and the value, and this page
+run again.* The query had a parser of its own, a keyword table with 175 names;
+it now has none, and asks the style object's — which is also why the answer is
+true for 108 names where the engine is lax and false for 378 where the engine
+has nothing, the two halves of one rule.
+
 **The measurement that pinned it.** Three hunks, three builds of the test binary,
 three failures: with the binding put back,
 `tests/suites/922-css-supports-reads-the-engines-own-answers.cpp` fails at line
@@ -104,10 +112,16 @@ named.
 **Seen and not fixed here**, on
 `docs/tasks/922-the-supports-property-list-is-kept-by-hand.md`:
 
-- A value is checked only where `css_keyword_value_is_valid` has a keyword table
-  for the property. On `#a { width: nonsense } #b { width: 100px }` the cascade
-  computes `a` 784px (`auto`) and `b` 100px, and `CSS.supports('width',
-  'nonsense')` says true.
+- A value was checked only where `css_keyword_value_is_valid` had a keyword
+  table for the property: on `#a { width: nonsense } #b { width: 100px }` the
+  cascade computed `a` 784px (`auto`) and `b` 100px while
+  `CSS.supports('width', 'nonsense')` said true. **Mended in the third review
+  (10 December)**: the CSS layer no longer checks the value itself, it hands the
+  declaration to the style layer's `Block::set` — the parser a rule's
+  declaration goes through — so the answer and the engine cannot disagree. What
+  that exposed in its place is 108 names the engine keeps with no grammar of
+  their own, so its parser takes any value for them; the list and the reason
+  are on the row.
 - There are still two lists — the style object's 312 and the cascade's 175, 8
   names in one and not the other — and each is hand-kept. The suite pins their
   agreement where it is asked; one source of truth is the row's. The drift is

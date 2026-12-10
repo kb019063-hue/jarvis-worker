@@ -98,6 +98,7 @@ const std::unordered_map<std::string, std::string>& webkit_aliases() {
         // one pages have written for years, and it is the same property as the
         // plain one -- read, written and read back as `background-clip`.
         {"-webkit-background-clip", "background-clip"},
+        {"-webkit-backdrop-filter", "backdrop-filter"},
         {"-webkit-flex", "flex"},
         {"-webkit-flex-basis", "flex-basis"},
         {"-webkit-flex-direction", "flex-direction"},
@@ -217,6 +218,28 @@ bool normalize_length(const std::string& text, std::string& out) {
     const std::string lower = ascii_lower(text);
     if (is_function_value(lower, "calc") || is_function_value(lower, "min") || is_function_value(lower, "max") ||
         is_function_value(lower, "clamp")) {
+        // A math function has to parse: `calc(1px + )` is not a length, and
+        // this kept it as one. What the grammar does not understand at all --
+        // a function of its own, a `var()` inside -- is left to the buyer, as
+        // before: the parse is asked only of the functions that are math.
+        litebird::CalcNode ast;
+        if (!litebird::calc_parse(lower, ast)) {
+            // A form the folder cannot read is not a grammar error: Phase 932
+            // keeps it as it was written, and the suite pins that for a value
+            // written 100,000 parentheses deep, past the 32 levels Calc.hpp's
+            // parser reads. What is refused is a math function shallow enough
+            // to be read and still not a length -- `calc(1px + )`.
+            int depth = 0;
+            int deepest = 0;
+            for (const char c : lower) {
+                if (c == '(') deepest = std::max(deepest, ++depth);
+                else if (c == ')' && depth > 0) --depth;
+            }
+            // A `var()` or an `env()` is not a number the folder can read, and
+            // a declaration with one in it is kept for the cascade to resolve.
+            const bool deferred = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
+            if (!deferred && deepest <= 32) return false;
+        }
         // The echo is the folded, sorted form both references write (Phase 932,
         // include/litebird/css/Calc.hpp). A form that form does not cover keeps
         // the text as it was written.
@@ -1427,6 +1450,106 @@ bool canonical_content_strings(const std::string& value, std::string& out) {
     return true;
 }
 
+// `<ratio> | auto`, `<ratio> = <number [0,∞]> [ / <number [0,∞]> ]?`
+// (CSS Sizing 4 §4.1). `16 / 9`, `16` and `auto 16 / 9` are ratios; `16 /` is
+// a number and a slash and nothing else, and this answered true to it
+// (Chromium 158 refuses it).
+bool normalize_aspect_ratio(const std::string& text, std::string& out) {
+    const std::string lower = ascii_lower(trim(text));
+    if (lower.empty()) return false;
+    const auto plain_number = [](std::string_view part) {
+        std::size_t at = 0;
+        double number = 0;
+        return parse_css_number(std::string(part), at, number) && at == part.size() && number >= 0;
+    };
+    std::string_view rest = lower;
+    bool has_auto = false;
+    if (rest.size() > 4 && rest.substr(0, 5) == "auto ") {
+        has_auto = true;
+        rest = css_trim_view(rest.substr(5));
+    } else if (rest == "auto") {
+        out = "auto";
+        return true;
+    }
+    if (rest.empty()) return has_auto ? (out = "auto", true) : false;
+    if (const std::size_t slash = rest.find('/'); slash != std::string_view::npos) {
+        if (rest.find('/', slash + 1) != std::string_view::npos) return false;
+        const std::string_view before = css_trim_view(rest.substr(0, slash));
+        const std::string_view after = css_trim_view(rest.substr(slash + 1));
+        if (before.empty() || after.empty()) return false;
+        if (!plain_number(before) || !plain_number(after)) return false;
+        // A ratio of zero is a ratio (`0 / 1` is what a browser stores), and
+        // the text is kept as written, as a ratio serializes.
+        out = text;
+        return true;
+    }
+    if (!plain_number(rest)) return false;
+    out = text;
+    return true;
+}
+
+// `<content-list> = [ <string> | <image> | <counter> | <quote> | <target> |
+// <attr()> | contents ]+ | none | normal` (CSS Generated Content 3 §2). A bare
+// ident is none of those: `content: a` was a declaration here and is not one in
+// Chromium 158. A string list is what `canonical_content_strings` already
+// writes back, so what is left here is the keyword and the function forms.
+bool content_value_is_valid(const std::string& value, std::string& out) {
+    // `<content-list> [ / <string> ]?` (CSS Generated Content 3 §2): what
+    // follows a bare `/` is the alternative text, read but not drawn, and a
+    // string is the only thing it can be. `content: "x" / "alt"` is the
+    // declaration Phase 930's suite asks for.
+    std::string body = trim(value);
+    {
+        int depth = 0;
+        char quote = '\0';
+        for (std::size_t i = 0; i < body.size(); ++i) {
+            const char c = body[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < body.size()) ++i;
+                else if (c == quote) quote = '\0';
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; continue; }
+            if (c == '(') ++depth;
+            else if (c == ')') { if (depth > 0) --depth; }
+            else if (c == '/' && depth == 0) {
+                const std::string alt = trim(body.substr(i + 1));
+                if (alt.size() < 2 || (alt.front() != '"' && alt.front() != '\'') || alt.back() != alt.front()) {
+                    return false;
+                }
+                body = trim(body.substr(0, i));
+                break;
+            }
+        }
+    }
+    if (body.empty()) return false;
+    const std::string lower = ascii_lower(body);
+    static const std::unordered_set<std::string> s_keywords = {
+        "normal", "none", "open-quote", "close-quote", "no-open-quote", "no-close-quote", "contents",
+    };
+    if (s_keywords.count(lower)) {
+        out = lower;
+        return true;
+    }
+    for (const auto& part : split_components(body)) {
+        const std::string word = ascii_lower(trim(part));
+        if (word.empty()) continue;
+        if (word.front() == '"' || word.front() == '\'') {
+            if (word.size() < 2 || word.back() != word.front()) return false;
+            continue;
+        }
+        if (s_keywords.count(word)) continue;
+        // `attr()`, `counter()`, `counters()`, `url()` and the image functions:
+        // a function token is taken as one, the way every other unimplemented
+        // grammar of this layer takes a function it does not open.
+        const std::size_t open = word.find('(');
+        if (open == std::string::npos || open == 0 || word.back() != ')') return false;
+        if (!balanced_parens(word)) return false;
+    }
+    out = value;
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped.
 bool normalize_value(const std::string& property, const std::string& text, std::string& out, bool inline_mode = false) {
@@ -1454,6 +1577,8 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         return grid_property_canonical(property, value, out);
     }
     if (property == "content" && canonical_content_strings(value, out)) return true;
+    if (property == "content") return content_value_is_valid(value, out);
+    if (property == "aspect-ratio") return normalize_aspect_ratio(value, out);
     if (is_global_keyword(lower)) {
         out = lower;
         return true;
@@ -1655,6 +1780,9 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             if (parse_css_number(lower, at, number)) {
                 const std::string unit = lower.substr(at);
                 if (!unit.empty() && !(unit == "%" && property == "opacity")) return false;
+                // `font-weight` is `<number [1,1000]>` (CSS Fonts 4 §2.2): a
+                // weight of 0 or of 1001 is not one, and this kept both.
+                if (property == "font-weight" && (number < 1 || number > 1000)) return false;
                 out = format_number(number);
                 return true;
             }
@@ -9486,6 +9614,30 @@ void setup_style_sheet(Iface& I) {
     });
     I.alias("removeRule", "deleteRule");
 }
+
+// The question `CSS.supports` and `@supports` ask, answered by the parser that
+// decides whether a rule keeps a declaration: the name as the style object
+// knows it -- `-webkit-flex` is `flex`, `-webkit-border-radius` is
+// `border-radius`, and the four `-webkit-` names that are properties of their
+// own stay themselves -- and the value by the same grammars, shorthands
+// included, that decide whether the style attribute and a rule keep it. What
+// is asked here is a style rule's declaration, so `inline_mode` is false. A
+// block of its own, thrown away: the question is about the declaration and not
+// about what the element had.
+bool declaration_is_accepted(std::string_view property, std::string_view value) {
+    const std::string name = canonicalize_property_name(std::string(property));
+    if (!is_css_property(name)) return false;
+    Block block;
+    return block.set(name, std::string(value), false, false);
+}
+
+// Handed to the CSS layer when the program starts, so that a binary which
+// links this layer answers a feature query as the layer does, whichever of
+// `@supports` and `CSS.supports` asks.
+struct DeclarationValidatorInstaller {
+    DeclarationValidatorInstaller() { install_css_declaration_validator(&declaration_is_accepted); }
+};
+const DeclarationValidatorInstaller k_declaration_validator_installer;
 
 JsValue make_style(Realm& realm, Element& element, bool computed, std::string_view pseudo_element = {}) {
     auto state = std::make_shared<StyleState>();

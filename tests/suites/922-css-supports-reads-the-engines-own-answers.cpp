@@ -52,13 +52,19 @@ TEST(css_supports_reads_the_engines_own_answers) {
         "@supports not (display: nonsense) { #y { color: rgb(1, 2, 3) } }"
         "@supports (display: grid) and (color: red) { #a { color: rgb(1, 2, 3) } }"
         "@supports (display: grid) or (bogus-prop: 1) { #o { color: rgb(1, 2, 3) } }"
-        "@supports selector(div > p) { #s { color: rgb(1, 2, 3) } }";
+        "@supports selector(div > p) { #s { color: rgb(1, 2, 3) } }"
+        // A function this engine does not know is a `<general-enclosed>`, false
+        // as a feature, so `not` of it is true and the rule applies -- as it does
+        // in Chromium (the landing session's page, 10 December: this rule stopped
+        // applying).
+        "@supports not foo(bar) { #t { color: rgb(1, 2, 3) } }"
+        "@supports not font-format(nonsense) { #u { color: rgb(1, 2, 3) } }";
 
     std::string html = "<!doctype html><html><head><style>" + css + "</style></head><body>";
     for (std::size_t i = 0; i < std::size(pairs); ++i) html += "<div id=p" + std::to_string(i) + "></div>";
     html +=
         "<div id=g></div><div id=n></div><div id=x></div><div id=x2></div><div id=y></div>"
-        "<div id=a></div><div id=o></div><div id=s></div></body></html>";
+        "<div id=a></div><div id=o></div><div id=s></div><div id=t></div><div id=u></div></body></html>";
 
     auto document = HtmlParser::parse(html);
     StyleResolver resolver = DocumentStyles::build_resolver(*document, nullptr, 800.0f, 600.0f);
@@ -72,11 +78,22 @@ TEST(css_supports_reads_the_engines_own_answers) {
     TestPage page;
     page.load("<!doctype html><html><body><p>x</p></body></html>");
     JsInterpreter& js = page.js;
+    // A condition can carry a quote of its own (`(content: "a")`), so it goes
+    // into the script as an escaped string literal and not as it is written.
+    const auto escaped = [](const std::string& text, char quote) {
+        std::string out;
+        for (const char c : text) {
+            if (c == '\\' || c == quote) out += '\\';
+            out += c;
+        }
+        return out;
+    };
     auto supports = [&](const std::string& property, const std::string& value) {
-        return js.eval("CSS.supports('" + property + "', '" + value + "')").to_string() == "true";
+        return js.eval("CSS.supports('" + escaped(property, '\'') + "', '" + escaped(value, '\'') + "')")
+                   .to_string() == "true";
     };
     auto supports_condition = [&](const std::string& condition) {
-        return js.eval("CSS.supports(\"" + condition + "\")").to_string() == "true";
+        return js.eval("CSS.supports(\"" + escaped(condition, '"') + "\")").to_string() == "true";
     };
 
     // 1. A declaration's answer. The value is the engine's grammar, and a
@@ -148,6 +165,8 @@ TEST(css_supports_reads_the_engines_own_answers) {
     assert(applies("a"));
     assert(applies("o"));
     assert(applies("s"));
+    assert(applies("t"));
+    assert(applies("u"));
 
     // 4. The invariant this phase exists for: the two surfaces agree, for every
     //    pair. The pairs include names the list had lost (`background-clip`,
@@ -209,7 +228,107 @@ TEST(css_supports_reads_the_engines_own_answers) {
 )JS").to_string();
     assert(disagreements.empty());
 
-    // 6. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
+    // 6. The review's page and the 589 lines that sent this back (the landing
+    //    session, 10 December): a condition is true when the engine's own parser
+    //    takes the declaration -- the name as the style object knows it *and*
+    //    the value -- and not when it only knows the name. Every answer below
+    //    was the other one on head 42d80c2 and is Chromium 158's.
+    assert(!supports_condition("(color: nonsense)"));
+    assert(!supports_condition("(width: -1px)"));
+    assert(!supports_condition("(width: -moz-fit-content)"));
+    assert(!supports_condition("(margin: red)"));
+    assert(!supports_condition("(z-index: 1.5)"));
+    assert(!supports_condition("(font: 12px)"));
+    assert(!supports_condition("(border: 1px 1px)"));
+    assert(!supports_condition("(margin: 1px 2px 3px 4px 5px)"));
+    assert(!supports_condition("(opacity: nonsense)"));
+    assert(!supports_condition("(order: 1.5)"));
+    assert(!supports_condition("(line-height: -1)"));
+    // The value a property still refuses on its own: `font-weight` is a number
+    // in [1, 1000] (CSS Fonts 4 §2.2), and 1001 and 0 are not weights.
+    assert(!supports_condition("(font-weight: 1001)"));
+    assert(!supports_condition("(font-weight: 0)"));
+    assert(supports_condition("(font-weight: 1000)"));
+    // `aspect-ratio` is a `<ratio>`: a slash with nothing after it is none, and
+    // `content` takes a list of strings and functions, not a bare ident.
+    assert(!supports_condition("(aspect-ratio: 16 /)"));
+    assert(supports_condition("(aspect-ratio: 16 / 9)"));
+    assert(supports_condition("(aspect-ratio: auto 16 / 9)"));
+    assert(!supports_condition("(content: a)"));
+    assert(supports_condition("(content: \"a\")"));
+    assert(supports_condition("(content: \"a\" / \"alt\")"));
+    // The wrong `true` used to go on through `and`, `or` and `not`.
+    assert(!supports_condition("(display: grid) and (color: nonsense)"));
+    assert(!supports_condition("(color: nonsense) or (display: bogus)"));
+    assert(supports_condition("not (color: nonsense)"));
+    assert(!supports_condition("not (not (color: nonsense))"));
+    assert(!supports_condition("(color: nonsense) and (--v: anything)"));
+    // A `;` outside every block is not part of a value, and a block is closed by
+    // its own kind: none of these five is a declaration.
+    assert(!supports_condition("(width: 1px;)"));
+    assert(!supports_condition("(width: 1px; height: 1px)"));
+    assert(!supports_condition("(--a: [)"));
+    assert(!supports_condition("(--a: ])"));
+    assert(!supports_condition("(--a: ;)"));
+    // A custom property's name is a `<dashed-ident>` and its value is any token
+    // sequence, empty included: `(--v:)` is a declaration, which is why
+    // `not (--v:)` is false.
+    assert(!supports_condition("(--: x)"));
+    assert(!supports_condition("(--a b: x)"));
+    assert(supports_condition("(--v:)"));
+    assert(!supports_condition("not (--v:)"));
+    assert(supports_condition("(--v: anything)"));
+    // A `<general-enclosed>` is false as a feature and `not` of it is true.
+    assert(!supports_condition("(foo)"));
+    assert(supports_condition("not (foo)"));
+    assert(supports_condition("not foo(bar)"));
+    assert(supports_condition("not font-format(nonsense)"));
+    // `:has()` may not be nested (Selectors 4 §4.5).
+    assert(!supports_condition("selector(a:has(:has(b)))"));
+    assert(supports_condition("selector(div:has(a))"));
+    // A math function has to parse: `calc(1px + )` is not a length, and a form
+    // the folder cannot read -- a `var()`, an `env()`, a nesting deeper than it
+    // reads -- stays for the cascade, which is Phase 932's rule.
+    assert(!supports_condition("(width: calc(1px + ))"));
+    assert(supports_condition("(width: calc(100% - 10px))"));
+    assert(supports_condition("(width: calc(var(--x) * 2))"));
+    // The twenty-two `-webkit-` names the style object takes as other names for
+    // its own properties: `CSS.supports` did not know one of them.
+    assert(supports("-webkit-flex", "inherit"));
+    assert(supports("-webkit-border-radius", "1px"));
+    assert(supports("-webkit-box-shadow", "1px 1px red"));
+    assert(supports("-webkit-align-items", "center"));
+    assert(supports("-webkit-user-select", "none"));
+    assert(supports("-webkit-appearance", "none"));
+    assert(supports("-webkit-background-clip", "text"));
+    assert(supports("-webkit-text-size-adjust", "100%"));
+    assert(supports("-webkit-tap-highlight-color", "red"));
+    assert(supports("-webkit-line-clamp", "2"));
+    assert(supports("-webkit-text-fill-color", "red"));
+    assert(supports("-webkit-transform", "rotate(45deg)"));
+    assert(supports("-webkit-transition", "none"));
+    assert(supports("-webkit-justify-content", "center"));
+    assert(supports("-webkit-border-top-left-radius", "4px"));
+    assert(supports("-webkit-align-self", "center"));
+    assert(supports("-webkit-flex-grow", "1"));
+    assert(supports("-webkit-flex-shrink", "1"));
+    assert(supports("-webkit-flex-wrap", "wrap"));
+    assert(supports("-webkit-order", "1"));
+    assert(supports("-webkit-flex-basis", "auto"));
+    assert(supports("-webkit-animation", "1s"));
+    // The one-argument form asks the same question as the two-argument form.
+    const Pair same_question[] = {
+        {"-webkit-flex", "inherit"}, {"color", "nonsense"}, {"color", "red"}, {"border-block", "1px"},
+    };
+    for (const Pair& pair : same_question) {
+        assert(supports(pair.property, pair.value) ==
+               supports_condition("(" + std::string(pair.property) + ": " + pair.value + ")"));
+    }
+    // `counter-set` is a property the cascade reads (`StyleResolver`), and the
+    // style object did not know its name.
+    assert(supports("counter-set", "1"));
+
+    // 7. No arguments is a TypeError (WebIDL `supports(CSSOMString, CSSOMString)`).
     assert(js.eval("(function () { try { CSS.supports(); return 'no throw'; } catch (e) { return e.name; } })()")
                .to_string() == "TypeError");
 }

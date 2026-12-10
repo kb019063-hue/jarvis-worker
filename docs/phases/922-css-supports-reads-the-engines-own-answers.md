@@ -1,9 +1,10 @@
 # Phase 922 — `CSS.supports` reads the engine's own answers
 
 Task: "`CSS.supports` is a stub: it answers true for every property and value and
-false for every condition". Finding 922; agent Chough. Taken back once by the
-landing session (head `6a52156`, the review of 8 December 2026), and this is
-that fix in it.
+false for every condition". Finding 922; agent Chough. Taken back three times by
+the landing session (head `6a52156`, the review of 8 December 2026; head
+`2f32de80`, the review of 9 December; head `42d80c2`, the review of 10
+December), and this is that fix in it.
 
 ## 1. What was wrong
 
@@ -204,10 +205,17 @@ on declarations it had never been asked about:
 
 ## 5. What is still open
 
-- **A value is checked only where a keyword table names one.** On
-  `#a { width: nonsense } #b { width: 100px }` the cascade reads
-  `getComputedStyle(a).width` as 784px (the containing block — `auto`) and `b`'s
-  as 100px, while `CSS.supports('width', 'nonsense')` answers true.
+- **The value is checked by the style layer's parser, and that parser is lax
+  where the engine has no grammar for a property.** The answer is now the
+  engine's own — `declaration_is_accepted` in `DomStyleBindings.cpp` asks the
+  very `Block::set` a rule and a style attribute go through — so the two can no
+  longer disagree. What that leaves is a gap between the engine and a browser
+  rather than between two surfaces: for 106 of the names a browser has and this
+  engine keeps, the engine's grammar takes any value, so `(accent-color:
+  nonsense)` is true here and false in Chromium 158. Teaching the engine those
+  grammars is what closes it, and that is a phase of its own; answering `false`
+  in the query instead would be the same mistake the 378 absent properties were
+  (see section 6).
 - **Two lists, and the cascade's is the one that can drift.** `supported_props`
   is hand-kept beside the style object's table; the suite pins the agreement over
   61 pairs, and a property added to `apply_longhand` and to neither list is still
@@ -218,3 +226,98 @@ on declarations it had never been asked about:
   system-colour keyword that `@supports` accepts and `StyleResolver` drops.
 
 The row: `docs/tasks/922-the-supports-property-list-is-kept-by-hand.md`.
+
+## 6. The third review, 10 December 2026
+
+Head `42d80c2` was sent back with 589 lines of the review's page (comment on
+#922, 20:48Z): with it a condition was true for a value a browser refuses —
+`(color: nonsense)`, `(width: -1px)`, `(width: -moz-fit-content)`, `(margin:
+red)`, `(z-index: 1.5)`, `(transform: rotate(10))` — `@supports not foo(bar)`
+stopped applying its rules, and `CSS.supports('-webkit-flex', 'inherit')` was
+false for twenty-two `-webkit-` names the style object takes. The landing
+session's sentence is the mend: *a condition is true when the engine's own
+parser takes that declaration, the name as the style object knows it and the
+value*. Three answers were false or true for the wrong reason:
+
+1. **The value was checked for some properties and not for the rest**, because
+   `supports_declaration` had a second value check of its own —
+   `css_keyword_value_is_valid`, a keyword table with 175 names in a 244-name
+   question. The check is gone from the query's path: the CSS layer now hands
+   the question to the style layer (`install_css_declaration_validator`,
+   `CssParser.hpp`), which installs `declaration_is_accepted` at program start.
+   It resolves the name the way the style object does (`-webkit-flex` is
+   `flex`), then asks `Block::set(name, value, false, inline_mode = false)` — the
+   path a style rule's declaration takes, shorthands and all. One parser, one
+   answer: `(font: 12px)` and `(border: 1px 1px)` are false because the
+   shorthand grammar refuses them, `(color: #12)` because the colour grammar
+   does.
+2. **`not` over a `<general-enclosed>` was refused rather than negated.** A
+   function token this engine does not know is a general-enclosed, false as a
+   feature, so `not foo(bar)` and `not font-format(nonsense)` are true and their
+   rules apply, as in Chromium. The `not` branch read only `(` and
+   `selector(` as operands; it now reads a function token too, balanced to its
+   last `)`. `not garbage` is still false — a bare ident is not a
+   general-enclosed.
+3. **The twenty-two `-webkit-` names** are resolved through the style object's
+   own alias tables (`canonicalize_property_name`) before the grammar sees them,
+   so `-webkit-flex`, `-webkit-animation`, `-webkit-border-radius` and the rest
+   answer as their base properties do. Two more names joined the style object's
+   table on the way: `counter-set`, which `StyleResolver` has read all along, and
+   `-webkit-backdrop-filter`, which is the same property as `backdrop-filter`.
+
+The page's condition grammar had five more answers wrong, all of them now
+pinned:
+
+| condition | Chromium 158 | `42d80c2` | now |
+| :--- | :--- | :--- | :--- |
+| `(width: 1px;)`, `(width: 1px; height: 1px)` | false | true | false |
+| `(--a: [)`, `(--a: ])` | false | true | false |
+| `(--a: ;)`, `(--: x)`, `(--a b: x)` | false | true | false |
+| `(--v:)`, `not (--v:)` | true, false | false, true | true, false |
+| `selector(a:has(:has(b)))` | false | true | false |
+
+The first three rows are CSS Syntax 3's component values, which is what a
+`<declaration>` is read with: a `;` outside every block is not part of a value,
+and a block is closed by its own kind. The fourth is the other way round — a
+custom property's value is any token sequence and the empty one is a sequence —
+and the fifth is Selectors 4 §4.5, where `:has()` may not be nested.
+
+Four properties the engine kept anything for were given the grammar the review
+named, and each is a browser answer rather than a guess: `font-weight` is a
+number in [1, 1000] (CSS Fonts 4 §2.2), `aspect-ratio` is a `<ratio>` (CSS
+Sizing 4 §4.1), `content` is a `<content-list>`, and a math function has to
+parse (`calc(1px + )` is not a length). The last one is careful about what it
+refuses: a `calc()` carrying a `var()` or an `env()`, or nested deeper than the
+folder reads, stays for the cascade, which is Phase 932's rule and is pinned by
+`computed_style_answers_for_every_property`.
+
+**What is not mended, and why.** 106 names the engine keeps still answer true
+to a value a browser refuses (`accent-color`, `animation-delay`, `transform`,
+`fill`, `tab-size`, `zoom`, …). Every one of them is the engine's own answer:
+`style.setProperty('accent-color', 'nonsense')` keeps it in this engine and
+`style.setProperty` in Chromium does not. The query is measured against what the
+engine does — the person's answer of 10 December on the 378 absent properties —
+so the mend is the engine's grammar and not the query's answer, and answering
+`false` here would be the same lie in the other direction. The list is in
+`docs/tasks/922-the-supports-property-list-is-kept-by-hand.md`.
+
+Two more lines remain of that kind and are the engine disagreeing with itself:
+`(background: red red)` and `(transition: 1s 1s 1s)` are refused by the style
+attribute's grammar and taken by the rule's, because `Block::set` has two
+shorthand tables and the rule's is the looser. The two paths agreeing is a
+shorthand-grammar phase; the query has to pick one, and a feature query asks
+about a rule.
+
+**Verification on this head.** `make -j2 test`: 948/948 and 114/114.
+`make wpt` 9570/9824 with 254 listed and none unlisted; js 1154/1158, dom
+678/678, url 1188/1188, xml 1718/1718, conformance 1973/1973, diff-trees
+6000/6000, canvas 45016/45016; the three differentials (`diff-computed`,
+`diff-declarations`, `diff-style-api`) agree with their ledgers exactly, and
+`diff-selectors` has 0 cascade drift in 794 pairs. `make asan-suite` on this
+suite: PASSED. Four negative controls bite in their own builds: with the
+validator not asked, `922-…cpp:236 Assertion '!supports_condition("(color:
+nonsense)")' failed`; with the `not` branch's function arm removed,
+`922-…cpp:168 Assertion 'applies("t")' failed`; with the custom property's name
+check removed, `922-…cpp:276 Assertion '!supports_condition("(--: x)")' failed`;
+with the `:has` nesting refusal removed, `922-…cpp:287 Assertion
+'!supports_condition("selector(a:has(:has(b)))")' failed`.

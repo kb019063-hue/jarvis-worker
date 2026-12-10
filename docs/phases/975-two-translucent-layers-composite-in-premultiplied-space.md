@@ -139,7 +139,7 @@ Phase 954's read-back leaves them.
   alpha at once, two half-covered diagonal pixels, and the half-covered clip
   edge. Every one was measured from Chromium on a fresh canvas first and then
   asserted; all 21 assertions pass.
-- `make -j2 test`: **946 engine test suites passed**, plus **114/114**
+- `make -j2 test`: **956 engine test suites passed**, plus **114/114**
   cross-origin Window/Location and MessageChannel checks — including Phase 954's
   store suite and `571-drop-shadow-reads-the-css-color-grammar`, both of which
   pin the premultiplied store from their own side.
@@ -262,10 +262,11 @@ What the round does establish, and what the next phase can start from:
   `bezierCurveTo` quarter arcs reads 191 at the same pixel where `arc()` reads
   207 and a 32-gon reads 255.
 - the measurement harness for the next phase is
-  `tools/watch/chrome.sh PAGE SCRIPT.js` against Chromium 158, with
-  `LB_TRACE_COV`-style instrumentation removed again — a per-case coverage dump
-  is what made this round's numbers trustworthy, and the two pages of 9 and 10
-  December are now recorded in `/tmp/probe` as `pageD.js` and `hpage.js`.
+  `tools/watch/chrome.sh PAGE SCRIPT.js` against Chromium 158, with all
+  instrumentation removed again — a per-case coverage dump is what made this
+  round's numbers trustworthy. The page of 10 December (2,196 lines) and its
+  scoring script live in `.probe/` (`hpage.js`, `score.py`, `ph.html`), so a
+  later session does not have to rebuild them.
 
 ## What is still open
 
@@ -283,3 +284,59 @@ The read-back's exact-tie behaviour is Phase 954's store, not this composite:
 at alpha 102, `round(1 × 255 / 102)` is 2.5 and Chromium reads **2**, while at
 alpha 26, 127.5 reads **128**. No single half-up, half-even or Skia-style rule
 fits all of them, which is why the three pair cases above stay where they are.
+
+## The fifth round: the clip is sixteen levels, and a fast path hid it
+
+Two defects, both measured against Chromium 158 on the 2,196-line page of
+10 December, and both now fixed.
+
+**An opaque shape under a partially-covering clip was not blended at all.** The
+source-over fast path wrote a fully-covered pixel of a fully-opaque colour at
+`globalAlpha` 1 straight into the store — and it did so *regardless of the clip*.
+A blue rectangle inside a clip whose corner covers a quarter of the pixel read
+`0,0,255,255` where the browser reads `128,128,255,255`; a clipped circle read
+`0,0,255,7` at a pixel the browser leaves white. The path now asks the clip's
+share as well. This is the third time a fast path in this file has hidden a new
+feature, and the first time it hid one that lost lines the base tree had right.
+
+**A clip's coverage is quantised to sixteen levels where a shape's is not.** On a
+black ground with an opaque shape inside the clip, a clip edge at a fraction `f`
+of a pixel reads `round(q * 255 / 16)` for `q = round_half_to_even((1-f) * 16)`:
+sixteen levels, and the bytes 32, 48, 64, 112 and 128 are each made by *two*
+quarter levels, which is the half-to-even tie-break and not area. A circle of
+radius 3 clipped rather than filled reads 32, 64, 112, 207 on its rim where its
+area is 29, 60, 110, 204. Fitted against all 64 values of `f = k/64`, the model
+is exact; half-up, floor and truncation are each wrong at 8 or more of the 64.
+
+The quantisation is applied where a mask becomes a clip, **not** in
+`rasterize_paths_to_mask`, which is also the mask `clear_rect` walks: a cleared
+rectangle is area.
+
+### The page
+
+| | lines | `main` | this tree | mended | lost |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| H, 10 December | 2,196 | 1,101 | **1,414** | 401 | 88 |
+
+The clip quantisation alone mended 47 lines without losing one; the fast-path fix
+recovered the six the clip fix had uncovered. Round four ended at 1,367 / 360 /
+94, so this round is +47 right, +41 mended, −6 lost.
+
+### What the 88 are
+
+**The alpha byte is right in every one of them.** All 88 differ in colour only,
+69 of them by at most two in a channel. That is the signature of a coverage that
+is one or two levels out, not of a blend that is wrong — and it is the same
+phenomenon on the other side of the fold.
+
+Filled opaque white on black, Chromium's channel *is* the pixel's coverage. On
+the shallow-slope triangle `1,1 7,2 3,7` Chromium's coverage is on the sixteen
+grid (191, 128, 64 where `191 = round(11.98 * 255 / 16)`), while the exact area
+under the same polygon is 198, 149, 43. The two disagree by up to **three
+levels**, and Chromium's own two answers on the same shape disagree with it in
+both directions. Forcing the sixteen grid onto every shape's coverage is
+measurably not the answer: over the triangle's whole 8 by 8 it wins four pixels
+and 35 of total error, and over the quadratic's it loses six of error. So the
+grid is right for some primitives and not others, and this round does not claim
+to know which. That is the next phase's question, and it is a coverage-model
+question, not a composite one.

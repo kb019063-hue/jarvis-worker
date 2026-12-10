@@ -33,7 +33,7 @@ JsValue species_constructor(const JsValue& obj, const JsValue& default_ctor) {
     }
     JsValue s = c.get_property(kSymbolSpeciesKey);
     if (s.is_nullish()) return default_ctor;
-    if (!s.is_function()) js_throw_type_error("Symbol.species is not a constructor");
+    if (!js_is_constructor(s)) js_throw_type_error("Symbol.species is not a constructor");
     return s;
 }
 
@@ -1934,12 +1934,35 @@ bool holds_installed_next(const JsObject* proto, const JsValue& installed) {
            it->second.is_function() && it->second.identity() == installed.identity();
 }
 
+/// Whether a value whose `Symbol.iterator` is the installed one may be walked
+/// by reading its places directly.
+///
+/// Every array may; a **mapped** `arguments` object may not. It is an Array
+/// exotic with dense elements (`make_arguments_object` builds it with
+/// `make_array`) and it carries the installed `@@iterator`, so both tests below
+/// pass for it — but a place that is mapped onto a parameter is not the
+/// element, it is the environment binding (Phase 950), and the dense copy is a
+/// snapshot taken when the call was entered. A loop that reads the snapshot
+/// answers the parameter's first value however often the body writes it:
+///
+///     (function (a, b) { for (var v of arguments) { if (v === 1) b = 9;
+///                         log(v) } })(1, 2)      Node v22.22.3: 1, 9; here: 1, 2
+///
+/// The installed `next` reads the place by name (`receiver.get_property`), and
+/// a name read goes through `MappedArguments::get`, so the protocol is what
+/// asks the binding. test262's `for-of/arguments-mapped-*` are that shape.
+bool reads_places_directly(const JsValue& value) {
+    if (!value.is_array()) return value.type == JsType::String;
+    const JsObject* cell = value.object_val.get();
+    return !(cell && cell->klass == ObjectClass::Arguments && cell->exotic);
+}
+
 /// The second question, for a value the first one could not answer without
 /// running script: `method` is what the lookup found for it.
 bool method_is_installed(const JsValue& value, const JsValue& method) {
     if (!method.is_function()) return false;
     const JsIntrinsics& realm = JsIntrinsics::get();
-    if (value.is_array()) {
+    if (value.is_array() && reads_places_directly(value)) {
         return method.identity() == realm.array_iterator_method.identity() &&
                holds_installed_next(realm.array_iterator_proto, realm.array_iterator_next);
     }
@@ -1978,6 +2001,9 @@ bool js_iterates_as_builtin(const JsValue& value) {
                holds_installed_next(realm.string_iterator_proto, realm.string_iterator_next);
     }
     if (!value.is_array()) return false;
+    // A mapped `arguments` object has the installed method and must still be
+    // walked by it: its places are its parameters, not its elements.
+    if (!reads_places_directly(value)) return false;
     // The lookup an array's `Symbol.iterator` would take, step by step, given
     // up at the first thing that is not the plain case: a host object, a
     // property of the array's own by that name (found without running it), or
@@ -2014,8 +2040,10 @@ void js_iterate(const JsValue& iterable, const std::function<bool(const JsValue&
 
 void iterate_with_method(const JsValue& iterable, const JsValue& method,
                          const std::function<bool(const JsValue&)>& visit) {
-    if (js_iterates_as_builtin(iterable)) {
-        js_iterate(iterable, visit);
+    const bool is_string = iterable.type == JsType::String;
+    if (js_iterates_as_builtin(iterable) || method_is_installed(iterable, method)) {
+        if (is_string) visit_code_points(iterable, visit);
+        else visit_elements(iterable, visit);
         return;
     }
     iterate_with(iterable, method, visit);

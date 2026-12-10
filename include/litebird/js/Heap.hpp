@@ -69,6 +69,8 @@ public:
     virtual SetResult set(JsObject* self, const std::string& name, const JsValue& value) { (void)self; (void)name; (void)value; return SetResult::NotHandled; }
     /// True when `name` is a computed property: `name in obj`, hasOwnProperty.
     virtual bool has(JsObject* self, const std::string& name) { (void)self; (void)name; return false; }
+    /// True when `name` is handled by this exotic object and must NOT delegate to prototypes (e.g. TypedArray canonical numeric indices).
+    virtual bool blocks_prototype(JsObject* self, const std::string& name) { (void)self; (void)name; return false; }
     /// `delete obj[name]`. True when dealt with; `result` is what delete yields.
     virtual bool remove(JsObject* self, const std::string& name, bool& result) { (void)self; (void)name; (void)result; return false; }
     /// Appends the computed property names that enumerate, in order. They come
@@ -141,6 +143,22 @@ public:
     /// read it.
     virtual bool host_value(JsObject* self, const std::string& name, JsValue& value) {
         (void)self; (void)name; (void)value;
+        return false;
+    }
+    /// Override for exotic [[DefineOwnProperty]] (e.g. TypedArray §10.4.5.3).
+    /// Returns true when the exotic handled the definition (setting `result`
+    /// to whether the definition succeeded); returns false to fall through to
+    /// ordinary property definition.
+    virtual bool define_own_property(JsObject* self, const std::string& name,
+                                     bool wants_accessor, bool has_writable, bool writable,
+                                     bool has_enumerable, bool enumerable,
+                                     bool has_configurable, bool configurable,
+                                     bool has_value, const JsValue& value, bool& result) {
+        (void)self; (void)name; (void)wants_accessor;
+        (void)has_writable; (void)writable;
+        (void)has_enumerable; (void)enumerable;
+        (void)has_configurable; (void)configurable;
+        (void)has_value; (void)value; (void)result;
         return false;
     }
     /// Reports every value held outside the property table to the collector.

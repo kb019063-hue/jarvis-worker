@@ -35,7 +35,7 @@ text by UAX #9 (`make bidi-conformance` 861,948/861,948 of Unicode's own
 suites) with `direction` and `unicode-bidi` as cascade properties since
 Phase 468; JavaScript
 interpreted on a tree-walking evaluator (plus a half-finished bytecode VM),
-1,154<!--metrics:js.pass/num-->/1,158<!--metrics:js.total/num--> on its recorded corpus and 38,799<!--metrics:t262.full.pass/num-->/47,967<!--metrics:t262.full.total/num--> of test262; TrueType
+1,154<!--metrics:js.pass/num-->/1,158<!--metrics:js.total/num--> on its recorded corpus and 38,987<!--metrics:t262.full.pass/num-->/47,967<!--metrics:t262.full.total/num--> of test262; TrueType
 rasterization with an 8×8 bitmap fallback when no `.ttf` exists on the host;
 a terminal/ANSI renderer; `http://` **and `https://`** (OpenSSL loaded at run
 time, certificate and hostname verified); `fetch()` and `XMLHttpRequest` over
@@ -126,7 +126,7 @@ because the last third of it has no oracle to converge on.
 | 3 | **Windowed shell** — a real window with keyboard/mouse/touch, focus, scrolling, cursor; terminal renderer kept as a fallback. | L |
 | 4 | **Image codecs** — PNG, JPEG, GIF and WebP all decode today (`src/render/ImageDecoder.cpp` sniffs PNG/JPEG/GIF/WebP/BMP/PPM). GIF decodes all frames with disposal handling (`GifDecoder::decode_frames`), and **animated-GIF playback landed in Phase 653** ([`docs/phases/653-gif-animation-plays.md`](docs/phases/653-gif-animation-plays.md), finding 653): the paint answers the frame the moment asks for, with the browser's ≤ 20 ms → 100 ms delay normalization, `LITEBIRD_ANIMATION_CLOCK_MS` freezing the elapsed clock for the oracle, and `make verify-gif-animation` (independent pure-Python LZW decode against `tests/media/gif/corpus.json`, then engine renders at frozen instants) in CI. AVIF still pictures decode to pixels since Phase 745 (`Av1IntraDecoder`, graded against libheif by `make verify-avif`, 9/9), and alpha, grids, animations and `irot`/`imir`/`clap` stay refused with a recorded reason; `make verify-avif` (Phase 218) grades container, picture and refusals. Oracle: WPT `image/`. | M–L |
 | 5 | **Compositor / tiling + damage tracking** — tile raster, repaint regions, scroll compositing; GPU path (Skia/ANGLE) or CPU tiles first. | L–XL |
-| 6 | **Canvas 2D completion** — path/hit-test gaps vs WPT `canvas/`. The text gap (`fillText`/`strokeText`/`measureText` and the `font`/`textAlign`/`textBaseline` state) is done — Phase 46. | M |
+| 6 | **Canvas 2D completion** — path/hit-test gaps vs WPT `canvas/`. The text gap (`fillText`/`strokeText`/`measureText` and the `font`/`textAlign`/`textBaseline` state) is done — Phase 46. **Associated canvas (Phase 1001):** HTML and offscreen 2D contexts expose a readonly prototype `canvas` getter with wrapper identity and traced lifetime ([phase](docs/phases/1001-a-2d-context-answers-for-its-canvas.md)). | M |
 
 ## Wave 2 — JavaScript is a platform
 

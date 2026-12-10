@@ -1444,6 +1444,97 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         return accumulator;
     });
 
+    js_define_method(ip, "includes", 1, [](Args args) {
+        JsValue obj = self();
+        require_object(obj, "Iterator.prototype.includes");
+
+        JsValue search_element = js_arg(args, 0);
+        JsValue skipped_arg = js_arg(args, 1);
+
+        double to_skip = 0.0;
+        if (!skipped_arg.is_undefined()) {
+            if (skipped_arg.type != JsType::Number) {
+                iterator_close_abrupt(obj);
+                js_throw_type_error("Iterator.prototype.includes: skippedElements must be a number");
+            }
+            double d = skipped_arg.number_val;
+            if (std::isnan(d) || (std::isfinite(d) && std::trunc(d) != d)) {
+                iterator_close_abrupt(obj);
+                js_throw_type_error("Iterator.prototype.includes: skippedElements must be an integer or Infinity");
+            }
+            if (d < 0.0) {
+                iterator_close_abrupt(obj);
+                js_throw_range_error("Iterator.prototype.includes: skippedElements must not be negative");
+            }
+            constexpr double kMaxSafeInt = 9007199254740991.0; // 2^53 - 1
+            if (std::isfinite(d) && d > kMaxSafeInt) {
+                iterator_close_abrupt(obj);
+                js_throw_range_error("Iterator.prototype.includes: skippedElements exceeds MAX_SAFE_INTEGER");
+            }
+            to_skip = d;
+        }
+
+        double skipped = 0.0;
+        IteratorRecord iterated = get_iterator_direct(obj);
+        JsValue value;
+        while (iterator_step_value(iterated, value)) {
+            if (skipped < to_skip) {
+                skipped += 1.0;
+            } else if (js_same_value_zero(search_element, value)) {
+                iterator_close_normal(iterated.iterator);
+                return JsValue::make_boolean(true);
+            }
+        }
+        return JsValue::make_boolean(false);
+    });
+
+    js_define_method(ip, "join", 1, [](Args args) {
+        JsValue obj = self();
+        require_object(obj, "Iterator.prototype.join");
+
+        JsString separator;
+        JsValue sep_arg = js_arg(args, 0);
+        if (sep_arg.is_undefined()) {
+            separator = JsString(",");
+        } else {
+            try {
+                separator = js_to_js_string(sep_arg);
+            } catch (const std::exception& ex) {
+                if (js_is_internal_unwind(ex)) throw;
+                iterator_close_abrupt(obj);
+                throw;
+            }
+        }
+
+        IteratorRecord iterated = get_iterator_direct(obj);
+        JsString result;
+        bool first = true;
+        JsValue value;
+        while (iterator_step_value(iterated, value)) {
+            if (first) {
+                first = false;
+            } else {
+                try {
+                    result = JsString::concat(result, separator);
+                } catch (const std::exception& ex) {
+                    if (js_is_internal_unwind(ex)) throw;
+                    iterator_close_abrupt(iterated.iterator);
+                    throw;
+                }
+            }
+            if (!value.is_nullish()) {
+                try {
+                    result = JsString::concat(result, js_to_js_string(value));
+                } catch (const std::exception& ex) {
+                    if (js_is_internal_unwind(ex)) throw;
+                    iterator_close_abrupt(iterated.iterator);
+                    throw;
+                }
+            }
+        }
+        return JsValue::make_string(result);
+    });
+
     realm.add_global("Iterator", iterator_ctor);
 }
 

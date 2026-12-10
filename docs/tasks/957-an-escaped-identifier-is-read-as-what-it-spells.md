@@ -34,4 +34,4 @@ or what is written is not what was read. A custom property keeps its value
 as it was written. And a backslash at the end of the text, before a colon or
 before a newline does not vanish in Chromium: the declaration goes.
 
-**Still open:** the eight. The page is in #944 (the note of 8 December).
+**Done in Phase 993** ([phase](docs/phases/993-an-escaped-identifier-is-read-as-what-it-spells.md), [finding](docs/findings/993-the-escape-that-spells-a-digit.md)): the eight, as Chromium 158 answers them.

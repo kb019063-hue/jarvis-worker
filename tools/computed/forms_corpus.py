@@ -12,7 +12,10 @@ dirty flag, `willValidate` and a disabled `fieldset`, `label.control`, `<output>
 `type` switched under a live control, `stepUp`, the selection range, and `FormData`
 (`append`/`set`/`delete`/`getAll`, and one built from a form). Phase 992 asks the
 value sanitisers of a `date`, `time`, `datetime-local`, `month`, `week` and
-`color` input on their own detached controls.
+`color` input on their own detached controls. Phase 1020 asks a `datalist`: its
+`options` collection and an input's `list`. Every question owns its own ids, as
+well as its own controls — two questions sharing an id would read each other's
+element, since `get_element_by_id` answers in tree order.
 
 **Every question makes its own form** — a fresh one, from the template `FORM`,
 appended to the page — so no question can see another's dirty flag, a `reset`
@@ -251,6 +254,61 @@ READS: list[tuple[str, str]] = [
      " a.type = 'text'; out.push('[' + a.value + ']');"
      " a.type = 'color'; out.push('[' + a.value + ']');"
      " return out.join(' ');"),
+
+    # -- a datalist and its options, and an input's `list` (row 15's open list;
+    #    Phase 1020). The options questions own a detached datalist; the `list`
+    #    questions own a container appended to the page, because an id is only
+    #    found in the document's tree. The narrow edges (an option under a
+    #    span, a `list` written over) are questions of their own, so a place
+    #    where the two references answer differently excludes one probe.
+    ("datalist-options",
+     "var d = document.createElement('datalist');"
+     " d.innerHTML = '<option value=a><option value=b disabled>';"
+     " var o = d.options;"
+     " return o.length + ' ' + o[0].value + ' ' + o[1].value + ' '"
+     " + String(o[1].disabled) + ' ' + String(o instanceof HTMLCollection);"),
+    ("datalist-options-live",
+     "var d = document.createElement('datalist');"
+     " d.innerHTML = '<option value=a>';"
+     " var o = d.options; var before = o.length;"
+     " d.appendChild(document.createElement('option'));"
+     " var added = before + '->' + o.length;"
+     " d.removeChild(d.firstElementChild);"
+     " return added + ' ' + o.length + ' [' + o[0].value + ']';"),
+    ("datalist-options-nested",
+     "var d = document.createElement('datalist');"
+     " d.innerHTML = '<option value=direct><span><option value=deep></span>';"
+     " var o = d.options; var out = [o.length];"
+     " for (var i = 0; i < o.length; i++) out.push(o[i].value);"
+     " return out.join(' ');"),
+    ("datalist-option-fields",
+     "var d = document.createElement('datalist');"
+     " d.innerHTML = '<option label=L value=v>x</option><option>';"
+     " var o = d.options;"
+     " return o[0].label + ' ' + o[0].value + ' ' + o[0].text + ' '"
+     " + String(o[0].disabled) + ' [' + o[1].label + '] [' + o[1].value + ']';"),
+    ("input-list-datalist",
+     "var w = document.createElement('div');"
+     " w.innerHTML = '<input list=dlR><datalist id=dlR><option value=a></datalist>';"
+     " document.getElementById('pile').appendChild(w);"
+     " var i = w.querySelector('input'); var d = w.querySelector('datalist');"
+     " return String(i.list === d) + ' ' + i.list.id + ' '"
+     " + String(i.list instanceof HTMLDataListElement);"),
+    ("input-list-missing",
+     "var w = document.createElement('div');"
+     " w.innerHTML = '<input list=nope><input list=elE><input>';"
+     " var e = document.createElement('div'); e.id = 'elE'; w.appendChild(e);"
+     " document.getElementById('pile').appendChild(w);"
+     " var all = w.querySelectorAll('input');"
+     " return String(all[0].list) + ' ' + String(all[1].list) + ' '"
+     " + String(all[2].list);"),
+    ("input-list-readonly",
+     "var w = document.createElement('div');"
+     " w.innerHTML = '<input list=dlW><datalist id=dlW></datalist>';"
+     " document.getElementById('pile').appendChild(w);"
+     " var i = w.querySelector('input'); var d = w.querySelector('datalist');"
+     " i.list = 5;"
+     " return String(i.list === d) + ' ' + String(i.list);"),
 ]
 
 MUTATIONS: list[tuple[str, str]] = [

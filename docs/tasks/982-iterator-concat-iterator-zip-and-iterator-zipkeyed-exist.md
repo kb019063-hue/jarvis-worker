@@ -31,17 +31,26 @@ suspended-start. 103 of the 122 pass, +99 with 0 lost on the paired run;
 the 19 left fail identically before and after (BigInt literals that never
 parse, `Proxy` traps the engine does not have).
 
-**Still open:** `Iterator.prototype.includes` and `.join` (26 tests, same
-oracle); `Promise.allKeyed`/`allSettledKeyed` (undefined in Chromium too).
-`windows` and `chunks` moved to their own task ([1013](1013-iterator-windows-and-chunks-exist.md))
+**Done in Phase 1008** ([phase](docs/phases/1008-iterator-prototype-includes-and-join.md),
+[finding](docs/findings/1008-iterator-prototype-lacked-includes-and-join.md)):
+`Iterator.prototype.includes` and `Iterator.prototype.join` in
+`src/js/BuiltinsIterator.cpp`, with no-coercion `skippedElements` validation,
+`SameValueZero`, `ToString(separator)` before `next` lookup, nullish element
+elision, UTF-16 surrogate concatenation, and spec normal/abrupt `IteratorClose`.
+60 of the 62 tests in `built-ins/Iterator/prototype/{includes,join}` pass
+(+55 gained, 0 lost; `built-ins/Iterator` moves from 516 to 571 / 684); the
+2 remaining failures parse a `0n` BigInt literal.
+
+**Still open:** `Promise.allKeyed`/`allSettledKeyed` (undefined in Chromium
+too). `windows` and `chunks` moved to their own task ([1013](1013-iterator-windows-and-chunks-exist.md))
 and are done in Phase 1013 ([phase](../phases/1013-iterator-prototype-windows-and-iterator-prototype-chunks-exist.md)):
 73 tests, no oracle anywhere — Chromium 158 answers `undefined` — so the
 Stage 4 proposal text led instead.
 
 ## Files
 
-`src/js/BuiltinsIterator.cpp` (three helper kinds, three statics),
-`tests/suites/982-*.cpp`
+`src/js/BuiltinsIterator.cpp` (three helper kinds, three statics,
+`includes` and `join`), `tests/suites/982-*.cpp`, `tests/suites/1008-*.cpp`
 
 ## Described in
 

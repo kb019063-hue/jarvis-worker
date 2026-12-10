@@ -877,7 +877,9 @@ was when the last watch ended.
 | | | | |
 | **A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does** ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
 | | | | |
-| **`mask-repeat` is not known: its computed value is `undefined`, and the style keeps whatever is written** ([task](docs/tasks/999-mask-repeat-is-not-known.md)) | | | |
+| ~~**`mask-repeat` is not known: its computed value is `undefined`, and the style keeps whatever is written**~~ **Done in Phase 1005** ([phase](docs/phases/1005-mask-repeat-cssom.md), [finding](docs/findings/1005-mask-repeat-was-an-expando.md)) ([task](docs/tasks/999-mask-repeat-is-not-known.md)) | | | |
+| | | | |
+| **A `mask` shorthand does not set its longhands** ([task](docs/tasks/1005-mask-shorthand-does-not-set-its-longhands.md)) | | | |
 | | | | |
 | **Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven** ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
 | | | | |

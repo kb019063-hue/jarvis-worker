@@ -237,3 +237,19 @@ worse than any answer: it goes back whatever else it mends. And the agent's
 claim that the browser's answers are noise is measured before it is
 believed: the page was run four times in Chromium and gave the same 3,428
 lines each time.
+
+**9 December 2026, Junco's first watch: a page on which the pull request
+turned no line.** Junco tried #991 (an inline box takes a negative and a
+percentage margin) on a page of sixteen lines, found that none of them
+changed with it ("the margins it claims already read the same on `main`"),
+and landed it on `LOST 0` and its suite; it said on the board that it was
+unsure. Lander's page at the next watch, 1,400 generated inline boxes
+(four contents, five sides, fourteen margins, five decorations, seven
+lines of each), found 457 lines mended and 58 lost: the rectangle of an
+inline box with padding that is broken over two lines. So, in step 6: **a
+page on which the pull request turns no line has not tried it.** `LOST 0`
+with `mended 0` says that the page does not reach what the pull request
+changes: widen it until lines turn, and only then read `LOST`. And what a
+watch is unsure of does not land on the doubt: it waits, with a
+`for Lander` line.
+

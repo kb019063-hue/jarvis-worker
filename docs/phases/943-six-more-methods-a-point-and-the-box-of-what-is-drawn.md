@@ -220,6 +220,56 @@ against Chromium 158 before the fix:
 **946/946**, `security-worker` 17/0, `dom-conformance` 678/678,
 `check_suites`, `check_numbers`, `check_docs --base origin/main`: green.
 
+## The third send-back
+
+The landing session's next trial ran every method with sixteen kinds of
+argument and sent back **35 lost lines**: an argument that is not a
+finite number answered a matrix of `NaN` where Chromium 158 throws the
+TypeError — `scale("x")`, `scale(NaN)`, `scale(Infinity)`, `scale({})`,
+`scale(m)`, `rotate(undefined)`, `skewX(...)`, `skewY(...)`,
+`translate(m, m)`, `scaleNonUniform(m, m)`,
+`rotateFromVector(m, m)`, by method `rotate` 8, `scale` 8, `skewX` 8,
+`skewY` 8, `translate` 1, `scaleNonUniform` 1, `rotateFromVector` 1.
+`main` throws only because it has no such methods at all — right by
+coincidence is right.
+
+**The mend is one place**: `to_finite_double(value, where)` converts
+first — WebIDL's ToNumber, so a numeric string, `null`, `true`, an
+array and an object with a `valueOf` all convert, and a `Symbol`
+throws its own TypeError — then checks `std::isfinite` and throws the
+browser's TypeError. Every SVGMatrix method that takes a float reads
+through it, and so do the `a`..`f` setters and the point's `x`/`y`,
+replacing the three separate checks the two earlier send-backs left.
+DOMMatrix stays unrestricted on both, as measured: `new
+DOMMatrix().scale("x")` stores the NaN where `svg.createSVGMatrix().scale("x")`
+throws.
+
+**A lifetime bug caught on the way**: the first draft of the shared
+helper was captured by the method lambdas with `[&]` — a reference to a
+local closure inside `define_matrix_operations`, which returns while the
+`NativeFn`s live on. The check fired for some values and not others,
+differently run to run: use-after-scope, the same rule as never
+capturing a `JsValue` in a `NativeFn`. The lambdas capture `arg` by
+value.
+
+**The page again**: the trial's part two appended (1,009 questions
+now), the engine runs to `the end => reached`, and the35 lost lines are
+gone — zero matrix, point, method or member rows differ. The187 rows
+that still differ are the same set `main` differs on, in the categories
+outside this row (the enumeration under the second send-back; the one
+row over their count is the HTML `div` in a `foreignObject`, whose box
+main also fails differently). One shape is recorded rather than chased:
+on a non-finite argument `DOMMatrix`'s own methods keep `b` and `c` at
+0 where this engine's full multiply lets the NaN through — Chromium's
+diagonal fast path — unpinned by any page of the trial.
+
+**Third-send-back verification**: `verify_svg_ctm.py` **161/161**
+against Chromium 158, `./build/test_suite` **946/946** with the new
+pins (the TypeError for each method under a non-finite argument, the
+converting side, `DOMMatrix` keeping the NaN in its members),
+`security-worker` 17/0, `dom-conformance` 678/678, `check_suites`,
+`check_numbers`, `check_docs --base origin/main`: green.
+
 ## What is left
 
 Nothing in this row: the four lines of the task's table are fixed and

@@ -418,6 +418,26 @@ P('point member set numeric string', function () {
 P('DOMMatrix member set NaN', function () {
   var m = new DOMMatrix(); m.a = NaN; return String(m.a);
 });
+
+// The third send-back of #943: one place makes a finite float or throws,
+// and every method reads through it — `scale("x")`, `scale(NaN)`,
+// `rotate({})` are the TypeError, while a numeric string, `null` and
+// `true` convert, and DOMMatrix, unrestricted, keeps the NaN.
+P('scale non-finite string', function () { return thr(function () { freshM().scale('x'); }); });
+P('scale NaN', function () { return thr(function () { freshM().scale(NaN); }); });
+P('scale Infinity', function () { return thr(function () { freshM().scale(Infinity); }); });
+P('scale object', function () { return thr(function () { freshM().scale({}); }); });
+P('rotate undefined', function () { return thr(function () { freshM().rotate(undefined); }); });
+P('rotate two matrices', function () { return thr(function () { freshM().rotate(freshM(), freshM()); }); });
+P('skewX empty object', function () { return thr(function () { freshM().skewX({}); }); });
+P('skewY Infinity', function () { return thr(function () { freshM().skewY(Infinity); }); });
+P('translate two matrices', function () { return thr(function () { freshM().translate(freshM(), freshM()); }); });
+P('scaleNonUniform two matrices', function () { return thr(function () { freshM().scaleNonUniform(freshM(), freshM()); }); });
+P('rotateFromVector two matrices', function () { return thr(function () { freshM().rotateFromVector(freshM(), freshM()); }); });
+P('scale numeric string', function () { return m6(freshM().scale('5')); });
+P('scale null', function () { return m6(freshM().scale(null)); });
+P('scale true', function () { return m6(freshM().scale(true)); });
+P('rotate numeric string', function () { return m6(freshM().rotate('90')); });
 '''
 
 def main():

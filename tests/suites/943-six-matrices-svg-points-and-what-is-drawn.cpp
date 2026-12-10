@@ -242,6 +242,25 @@ TEST(a_matrix_has_six_more_methods_svg_points_and_svg_boxes) {
               "p.x='5';return String(p.x);})()") == "5");
     assert(Se("(function(){var m=new DOMMatrix();m.a=NaN;return String(m.a);})()") == "NaN");
 
+    // The third send-back: the methods read the same one place — a value
+    // that is not a finite number after conversion is the TypeError the
+    // browser names, and DOMMatrix, unrestricted, keeps the NaN.
+    assert(throws(M + ".scale('x')") == "TypeError");
+    assert(throws(M + ".scale(NaN)") == "TypeError");
+    assert(throws(M + ".scale(Infinity)") == "TypeError");
+    assert(throws(M + ".scale({})") == "TypeError");
+    assert(throws(M + ".rotate(undefined)") == "TypeError");
+    assert(throws(M + ".rotate('x')") == "TypeError");
+    assert(throws(M + ".skewX({})") == "TypeError");
+    assert(throws(M + ".skewY(Infinity)") == "TypeError");
+    assert(throws(M + ".translate(" + M + "," + M + ")") == "TypeError");
+    assert(throws(M + ".scaleNonUniform(" + M + "," + M + ")") == "TypeError");
+    assert(throws(M + ".rotateFromVector(" + M + "," + M + ")") == "TypeError");
+    // What converts still converts: a numeric string, null and true.
+    assert(six(call("scale", "'5'")) == "100,0,0,100,50,50");
+    assert(six(call("scale", "null")) == "0,0,0,0,50,50");
+    assert(six(call("rotate", "'90'")) == "0,20,-20,0,50,50");
+
     // --- What getBBox answers, next to what getBoundingClientRect does. ---
     auto bbox = [&](const char* id) {
         return Se("([document.getElementById('" + std::string(id) +

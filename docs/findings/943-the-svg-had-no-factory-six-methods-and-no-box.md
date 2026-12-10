@@ -80,3 +80,22 @@ the row's table did not carry:
   (their content) and withholds it from `clipPath`, `mask`, `pattern`,
   `marker`, `title`, `desc` and the gradients — the interface chain,
   not the tag's shape, decides.
+
+## One place for a finite float
+
+The third send-back added the rule the two earlier ones pointed at: an
+argument becomes a finite float in exactly one function, or it throws.
+The conversion is WebIDL's first — everything that converts (numeric
+strings, `null`, `true`, arrays, a `valueOf`) still converts — and the
+finite check is Chromium 158's after it. Two things worth keeping:
+
+- **A `[&]` capture of a local helper is the same bug as capturing a
+  `JsValue` in a `NativeFn`.** The methods are registered as
+  `NativeFn`s that outlive the function that defines them; a reference
+  to a closure on that function's stack is use-after-scope, and it
+  showed up as a check that fired for some values and not others,
+  differently on each run. Capture by value.
+- **SVGMatrix and DOMMatrix differ on both sides of the rule.** The
+  SVGMatrix methods and members throw the TypeError for a non-finite
+  value; DOMMatrix's members and methods store the NaN. One shared
+  helper with the interface's flag, not one behaviour for both.

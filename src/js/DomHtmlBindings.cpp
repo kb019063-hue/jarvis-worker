@@ -742,6 +742,21 @@ static const auto six = [](const TransformMatrix2D& m) {
     return std::array<float, 6>{m.a, m.b, m.c, m.d, m.e, m.f};
 };
 
+// One place where an argument becomes a finite float or throws — the
+// landing session's third send-back of #943 asked for it by name.
+// WebIDL's conversion comes first (a numeric string, `null`, `true`, an
+// array and an object with a `valueOf` all convert, a `Symbol` throws
+// its own TypeError), then Chromium 158's finite check: `scale("x")`,
+// `scale(NaN)`, `scale(Infinity)` are the TypeError the browser names.
+// SVGMatrix's members and methods read through here; DOMMatrix's are
+// unrestricted and do not.
+double to_finite_double(const JsValue& value, const std::string& where) {
+    const double number = to_double(value);
+    if (!std::isfinite(number))
+        js_throw_type_error(where + ": The provided double value is non-finite.");
+    return number;
+}
+
 // The six members `a`…`f`; the interface's name only reaches a page that
 // borrows the accessor and calls it on something else. `finite_only` is
 // Chromium 158's split: SVGMatrix takes a finite double — `m.a = 'x'`,
@@ -756,17 +771,28 @@ void define_matrix_members(Iface& I, const char* interface_name, bool finite_onl
             return num(state.values[i]);
         }, [i, interface_name, finite_only](Realm&, const JsValue& value) {
             auto& state = this_state<SvgMatrixState>(interface_name);
-            const double number = to_double(value);
-            if (finite_only && !std::isfinite(number))
-                js_throw_type_error(std::string("Failed to set the '") + names[i] +
-                                    "' property on '" + interface_name +
-                                    "': The provided double value is non-finite.");
+            const double number =
+                finite_only
+                    ? to_finite_double(value, std::string("Failed to set the '") +
+                                                  names[i] + "' property on '" +
+                                                  interface_name + "'")
+                    : to_double(value);
             state.values[i] = static_cast<float>(number);
         });
     }
 }
 
-void define_matrix_operations(Iface& I) {
+void define_matrix_operations(Iface& I, bool finite_only) {
+    // Every float argument of the eleven methods converts once, here:
+    // Chromium 158's SVGMatrix throws the TypeError for a value that is
+    // not a finite number after conversion, and its DOMMatrix stores the
+    // NaN (the split the members have).
+    auto arg = [finite_only](const JsValue& value, const char* name) {
+        if (finite_only)
+            return to_finite_double(value, std::string("Failed to execute '") + name +
+                                               "' on 'SVGMatrix'");
+        return to_double(value);
+    };
     I.method("inverse", 0, [](Realm& r, Args) {
         const TransformMatrix2D m = mine();
         const float det = m.a * m.d - m.b * m.c;
@@ -788,20 +814,20 @@ void define_matrix_operations(Iface& I) {
                                        other->values[3], other->values[4], other->values[5]);
         return fresh_matrix(r, six(mine().multiply(theirs)));
     });
-    I.method("translate", 2, [](Realm& r, Args args) {
+    I.method("translate", 2, [arg](Realm& r, Args args) {
         require_args(args, 2, "SVGMatrix.translate");
-        const auto tx = static_cast<float>(to_double(args[0]));
-        const auto ty = static_cast<float>(to_double(args[1]));
+        const auto tx = static_cast<float>(arg(args[0], "translate"));
+        const auto ty = static_cast<float>(arg(args[1], "translate"));
         return fresh_matrix(r, six(mine().multiply(TransformMatrix2D::translation(tx, ty))));
     });
-    I.method("scale", 1, [](Realm& r, Args args) {
+    I.method("scale", 1, [arg](Realm& r, Args args) {
         require_args(args, 1, "SVGMatrix.scale");
-        const auto s = static_cast<float>(to_double(args[0]));
+        const auto s = static_cast<float>(arg(args[0], "scale"));
         return fresh_matrix(r, six(mine().multiply(TransformMatrix2D::scale(s, s))));
     });
-    I.method("rotate", 1, [](Realm& r, Args args) {
+    I.method("rotate", 1, [arg](Realm& r, Args args) {
         require_args(args, 1, "SVGMatrix.rotate");
-        const double rad = to_double(args[0]) * 3.14159265358979323846 / 180.0;
+        const double rad = arg(args[0], "rotate") * 3.14159265358979323846 / 180.0;
         const double cs = std::cos(rad);
         const double sn = std::sin(rad);
         const TransformMatrix2D turn(static_cast<float>(cs), static_cast<float>(sn),
@@ -815,10 +841,10 @@ void define_matrix_operations(Iface& I) {
     // skews shear by the tangent of their angle, and `rotateFromVector`
     // turns by the direction of the vector — post-multiplied like the rest,
     // with the zero-component `InvalidAccessError` above.
-    I.method("scaleNonUniform", 2, [](Realm& r, Args args) {
+    I.method("scaleNonUniform", 2, [arg](Realm& r, Args args) {
         require_args(args, 2, "SVGMatrix.scaleNonUniform");
-        const auto sx = static_cast<float>(to_double(args[0]));
-        const auto sy = static_cast<float>(to_double(args[1]));
+        const auto sx = static_cast<float>(arg(args[0], "scaleNonUniform"));
+        const auto sy = static_cast<float>(arg(args[1], "scaleNonUniform"));
         return fresh_matrix(r, six(mine().multiply(TransformMatrix2D::scale(sx, sy))));
     });
     I.method("flipX", 0, [](Realm& r, Args) {
@@ -827,22 +853,22 @@ void define_matrix_operations(Iface& I) {
     I.method("flipY", 0, [](Realm& r, Args) {
         return fresh_matrix(r, six(mine().multiply(TransformMatrix2D::scale(1.0f, -1.0f))));
     });
-    I.method("skewX", 1, [](Realm& r, Args args) {
+    I.method("skewX", 1, [arg](Realm& r, Args args) {
         require_args(args, 1, "SVGMatrix.skewX");
-        const double rad = to_double(args[0]) * 3.14159265358979323846 / 180.0;
+        const double rad = arg(args[0], "skewX") * 3.14159265358979323846 / 180.0;
         return fresh_matrix(r, six(mine().multiply(
             TransformMatrix2D::skew(static_cast<float>(rad), 0.0f))));
     });
-    I.method("skewY", 1, [](Realm& r, Args args) {
+    I.method("skewY", 1, [arg](Realm& r, Args args) {
         require_args(args, 1, "SVGMatrix.skewY");
-        const double rad = to_double(args[0]) * 3.14159265358979323846 / 180.0;
+        const double rad = arg(args[0], "skewY") * 3.14159265358979323846 / 180.0;
         return fresh_matrix(r, six(mine().multiply(
             TransformMatrix2D::skew(0.0f, static_cast<float>(rad)))));
     });
-    I.method("rotateFromVector", 2, [](Realm& r, Args args) {
+    I.method("rotateFromVector", 2, [arg](Realm& r, Args args) {
         require_args(args, 2, "SVGMatrix.rotateFromVector");
-        const float x = static_cast<float>(to_double(args[0]));
-        const float y = static_cast<float>(to_double(args[1]));
+        const float x = static_cast<float>(arg(args[0], "rotateFromVector"));
+        const float y = static_cast<float>(arg(args[1], "rotateFromVector"));
         if (x == 0.0f || y == 0.0f)
             throw_dom(r, "InvalidAccessError",
                       "rotateFromVector: a component is zero, so the vector has no direction.");
@@ -858,32 +884,27 @@ void define_matrix_operations(Iface& I) {
 
 void setup_svg_matrix(Iface& I) {
     define_matrix_members(I, "SVGMatrix", true);
-    define_matrix_operations(I);
+    define_matrix_operations(I, true);
 }
 
 // `SVGPoint`'s members and `matrixTransform`, on its own prototype —
 // Chromium 158 answers `new SVGPoint()` with a TypeError (only
 // `createSVGPoint()` makes one) and writes to `x` and `y`.
 void setup_svg_point(Iface& I) {
-    // Chromium 158 takes a finite double in the point's members too:
-    // `p.x = 'a'` throws the TypeError, `'5'` converts, `null` is 0.
+    // Chromium 158 takes a finite double in the point's members too —
+    // through the same one place: `p.x = 'a'` throws the TypeError, `'5'`
+    // converts, `null` is 0.
     I.accessor("x",
         [](Realm&) { return num(this_state<SvgPointState>("SVGPoint").x); },
         [](Realm&, const JsValue& value) {
-            const double number = to_double(value);
-            if (!std::isfinite(number))
-                js_throw_type_error("Failed to set the 'x' property on 'SVGPoint': "
-                                    "The provided double value is non-finite.");
-            this_state<SvgPointState>("SVGPoint").x = static_cast<float>(number);
+            this_state<SvgPointState>("SVGPoint").x =
+                static_cast<float>(to_finite_double(value, "Failed to set the 'x' property on 'SVGPoint'"));
         });
     I.accessor("y",
         [](Realm&) { return num(this_state<SvgPointState>("SVGPoint").y); },
         [](Realm&, const JsValue& value) {
-            const double number = to_double(value);
-            if (!std::isfinite(number))
-                js_throw_type_error("Failed to set the 'y' property on 'SVGPoint': "
-                                    "The provided double value is non-finite.");
-            this_state<SvgPointState>("SVGPoint").y = static_cast<float>(number);
+            this_state<SvgPointState>("SVGPoint").y =
+                static_cast<float>(to_finite_double(value, "Failed to set the 'y' property on 'SVGPoint'"));
         });
     // The point on the right of the matrix: (x·a + y·c + e, x·b + y·d + f),
     // as a fresh SVGPoint. Chromium 158 takes an SVGMatrix — a plain
@@ -938,7 +959,7 @@ JsValue construct_dom_matrix(Realm& r, const InterfaceDef&, Args args, const JsV
 
 void setup_dom_matrix(Iface& I) {
     define_matrix_members(I, "DOMMatrix", false);
-    define_matrix_operations(I);
+    define_matrix_operations(I, false);
     // `is2D` is DOMMatrix's own (SVGMatrix has none — Chromium 158 answers
     // `undefined` there): false for a matrix built from sixteen numbers,
     // true for the 2D ones and everything the shared operations keep.

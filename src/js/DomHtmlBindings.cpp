@@ -4127,6 +4127,50 @@ void reset_canvas_for_attribute_change(Realm& realm, Element& canvas) {
     context->reset_drawing_state();
 }
 
+// DOM gradients keep the renderer's existing native paint payload. Only the
+// WebIDL surface changes: methods live on the realm's prototype and use the
+// actual receiver, never a per-instance lambda's captured paint.
+void setup_canvas_gradient(Iface& I) {
+    I.method("addColorStop", 2, [](Realm& r, Args args) {
+        auto gradient = JsValue::current_this().canvas_gradient_value();
+        if (!gradient) throw_illegal_invocation("CanvasGradient");
+        require_args(args, 2, "CanvasGradient.addColorStop");
+        const double offset = to_double(args[0]);
+        if (!std::isfinite(offset))
+            js_throw_type_error("CanvasGradient.addColorStop: offset is not a finite double.");
+        // WebIDL converts both arguments before the method's range check.
+        const std::string color_text = to_str(args[1]);
+        if (offset < 0.0 || offset > 1.0)
+            throw_dom(r, "IndexSizeError", "The offset is outside the range [0, 1].");
+        Color color;
+        if (!Color::try_parse(color_text, color, Color::black()))
+            throw_dom(r, "SyntaxError", "The color could not be parsed.");
+        gradient->add_color_stop(static_cast<float>(offset), color);
+        return undefined();
+    });
+}
+
+void install_canvas_gradient_factories(Realm& realm, JsValue object) {
+    static constexpr std::pair<const char*, int> factories[] = {
+        {"createLinearGradient", 4}, {"createRadialGradient", 6}, {"createConicGradient", 3}
+    };
+    for (const auto& [name, length] : factories) {
+        JsValue original = object.get_property(name);
+        JsValue factory = make_function(realm, name, length, [](Realm& r, Args args) {
+            // Keep factory argument conversion, native geometry and sampling
+            // exactly as before. Upgrade the returned object in place, retaining
+            // the payload recognised by fillStyle/strokeStyle and save/restore.
+            JsValue gradient = litebird::js_call(JsValue::current_captured()[0],
+                                                JsValue::current_this(), args);
+            gradient.property_cell()->properties.erase("addColorStop");
+            gradient.property_cell()->prototype = r.proto("CanvasGradient");
+            return gradient;
+        });
+        factory.set_payload_captured({original});
+        object.set_property(name, factory);
+    }
+}
+
 // TextMetrics is an independent numeric snapshot, not an owner/context edge.
 // Keep the existing renderer's twelve measurements, including the em-height
 // attributes (specified by HTML but not exposed by every browser).
@@ -4240,6 +4284,7 @@ void setup_canvas(Iface& I) {
                 JsValue object = backing->to_js_value(backing);
                 associate_canvas_2d(r, object, wrapper, false);
                 install_canvas_text_metrics(r, object, backing);
+                install_canvas_gradient_factories(r, object);
                 // ImageData needs a realm, so the three methods that speak it are
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
@@ -4452,6 +4497,7 @@ void setup_offscreen_canvas(Iface& I) {
                 JsValue object = st.context->to_js_value(st.context);
                 associate_canvas_2d(r, object, JsValue::current_this(), true);
                 install_canvas_text_metrics(r, object, st.context);
+                install_canvas_gradient_factories(r, object);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
                 st.context_obj = object;
@@ -5159,6 +5205,7 @@ void register_html_interfaces() {
     register_interface({"HTMLAreaElement", "HTMLElement", setup_hyperlink, element_ctor, 0, nullptr});
     register_interface({"HTMLImageElement", "HTMLElement", setup_image, element_ctor, 0, nullptr});
     register_interface({"HTMLScriptElement", "HTMLElement", setup_script, element_ctor, 0, nullptr});
+    register_interface({"CanvasGradient", nullptr, setup_canvas_gradient, nullptr, 0, nullptr});
     register_interface({"TextMetrics", nullptr, setup_text_metrics, nullptr, 0, nullptr});
     register_interface({"CanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});
     register_interface({"OffscreenCanvasRenderingContext2D", nullptr, setup_canvas_2d_context, nullptr, 0, nullptr});

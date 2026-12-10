@@ -1,0 +1,133 @@
+// Phase 1024, finding 1024: a `<meta charset>` the 1024-byte encoding prescan
+// window never reaches still changes the document's encoding (HTML §13.2.6.5,
+// the change-the-encoding rule of the tree-construction phase): the parse asks
+// for the change, the raw bytes are re-decoded with the asked encoding, and
+// the parse is restarted with the new text — once, and only while no script
+// element has been reached, since a fresh parse cannot keep what a script has
+// already executed and written. A transport label keeps its authority over a
+// late meta (the restart's own determination consults it first), and of two
+// late metas the first one that names another encoding wins.
+TEST(a_late_meta_charset_restarts_the_parse_with_its_encoding) {
+    using namespace litebird;
+
+    // A comment filler that keeps `<head>` in head: once in the page, so a
+    // meta after it starts past byte 1024, where the prescan has stopped.
+    const std::string filler = "<!-- " + std::string(600, 'x') + " -->\n";
+    // 0xE4 0xE9 0xF9 are äéù in windows-1252 and three broken UTF-8 sequences.
+    const std::string body_bytes = "<p>\xe4\xe9\xf9</p>";
+
+    std::string failures;
+    const auto eval = [](JsInterpreter& js, const std::string& expr) {
+        return js.eval(expr).to_string();
+    };
+    const auto check = [&failures](const std::string& label, const std::string& got, const std::string& want) {
+        if (got != want) failures += label + ": " + got + " != " + want + "; ";
+    };
+
+    // ---- the finding: without the raw bytes there is no restart ----
+    // The meta sits past the prescan window, so the load decodes the bytes as
+    // UTF-8: the document keeps the transport encoding and the text it builds
+    // is three replacement characters.
+    std::string raw = "<!doctype html><html><head><title>t</title>" + filler + filler +
+                      "<meta charset=\"windows-1252\"></head><body>" + body_bytes + "</body></html>";
+    {
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(raw, "", "UTF-8"));
+        check("no restart keeps UTF-8", eval(page.js, "document.characterSet"), "UTF-8");
+        check("no restart loses the text", eval(page.js, "document.querySelector('p').textContent.length"), "3");
+    }
+
+    // ---- the fix: with the raw bytes the parse is restarted ----
+    {
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(raw, "", "UTF-8"), raw);
+        check("restart changes the encoding", eval(page.js, "document.characterSet"), "windows-1252");
+        check("restarted text", eval(page.js, "document.querySelector('p').textContent"),
+              "\xc3\xa4\xc3\xa9\xc3\xb9");
+        // The re-parse's tree is the page: it built the title and the meta.
+        check("restart rebuilt the page", eval(page.js, "document.title"), "t");
+        check("one meta element", eval(page.js, "document.querySelectorAll('meta').length"), "1");
+    }
+
+    // ---- a late meta in the body asks for the change too ----
+    {
+        const std::string in_body = "<!doctype html><html><head><title>t</title></head><body>" + filler + filler +
+                                    "<meta charset=\"windows-1252\">" + body_bytes + "</body></html>";
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(in_body, "", "UTF-8"), in_body);
+        check("body meta restarts", eval(page.js, "document.characterSet"), "windows-1252");
+        check("body meta text", eval(page.js, "document.querySelector('p').textContent"),
+              "\xc3\xa4\xc3\xa9\xc3\xb9");
+    }
+
+    // ---- a transport label keeps its authority over a late meta ----
+    // The header says windows-1252; the late meta says koi8-r, where 0xE4 is
+    // Cyrillic Д. The header settles the confidence (§13.2.3.1), and a
+    // certain encoding is the document's own: the late meta cannot change it.
+    {
+        const std::string with_header = "<!doctype html><html><head><title>t</title>" + filler + filler +
+                                        "<meta charset=\"koi8-r\"></head><body><p>\xe4</p></body></html>";
+        TestPage page;
+        std::string resolved;
+        bool certain = false;
+        const std::string decoded = HtmlParser::decode_bytes(with_header, "windows-1252", "UTF-8", &resolved, &certain);
+        page.document().set_character_set(resolved);
+        page.document().set_encoding_confidence_certain(certain);
+        page.js.load_page(decoded, true, nullptr, &with_header, "windows-1252");
+        page.js.notify_document_loaded();
+        check("header keeps authority", eval(page.js, "document.characterSet"), "windows-1252");
+        check("header's text", eval(page.js, "document.querySelector('p').textContent"), "\xc3\xa4");
+    }
+
+    // ---- an encoding the prescan found keeps its authority too ----
+    // The early meta sits inside the 1024-byte prescan window, so the load
+    // decodes the bytes with windows-1252 already: the confidence is certain
+    // before the parse begins, and the late meta cannot change it — the
+    // first parse's tree stands.
+    {
+        const std::string early_and_late = "<!doctype html><html><head><meta charset=\"windows-1252\"><title>t</title>" +
+                                           filler + filler +
+                                           "<meta charset=\"koi8-r\"></head><body><p>\xe4</p></body></html>";
+        TestPage page;
+        std::string resolved;
+        bool certain = false;
+        const std::string decoded = HtmlParser::decode_bytes(early_and_late, "", "UTF-8", &resolved, &certain);
+        page.document().set_character_set(resolved);
+        page.document().set_encoding_confidence_certain(certain);
+        page.js.load_page(decoded, true, nullptr, &early_and_late);
+        page.js.notify_document_loaded();
+        check("prescan keeps authority", eval(page.js, "document.characterSet"), "windows-1252");
+        check("prescan's text", eval(page.js, "document.querySelector('p').textContent"), "\xc3\xa4");
+    }
+
+    // ---- of two late metas, the first that names another encoding wins ----
+    {
+        const std::string two = "<!doctype html><html><head><title>t</title>" + filler +
+                                "<meta charset=\"windows-1252\">" + filler +
+                                "<meta charset=\"koi8-r\"></head><body><p>\xe4</p></body></html>";
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(two, "", "UTF-8"), two);
+        check("first late meta wins", eval(page.js, "document.characterSet"), "windows-1252");
+        check("first late meta's text", eval(page.js, "document.querySelector('p').textContent"), "\xc3\xa4");
+    }
+
+    // ---- a script that has been reached refuses the change ----
+    // The meta asks, but a script element follows it in the parse: a fresh
+    // parse cannot keep what the script has executed and written, so there is
+    // no restart — the script ran once, the transport encoding stands, and
+    // the page keeps the text the first parse built.
+    {
+        const std::string with_script = "<!doctype html><html><head>" + filler + filler +
+                                        "<meta charset=\"windows-1252\">" +
+                                        "<script>window.__runs = (window.__runs || 0) + 1;</script></head>" +
+                                        "<body>" + body_bytes + "</body></html>";
+        TestPage page;
+        page.load(HtmlParser::decode_bytes(with_script, "", "UTF-8"), with_script);
+        check("a reached script refuses the change", eval(page.js, "document.characterSet"), "UTF-8");
+        check("the script ran once", eval(page.js, "window.__runs"), "1");
+        check("no restart keeps the broken text",
+              eval(page.js, "document.querySelector('p').textContent.length"), "3");
+    }
+
+    assert(failures.empty());
+}

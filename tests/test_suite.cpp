@@ -469,6 +469,16 @@ public:
         return js;
     }
 
+    /// The same, with the raw source bytes the decoded `html` came from: the
+    /// load then carries the §13.2.6.5 restart, so a late `<meta charset>`
+    /// re-decodes and re-parses the page (the default labels match a
+    /// transport-less load: the bytes are read as UTF-8 first).
+    litebird::JsInterpreter& load(const std::string& html, const std::string& source_bytes) {
+        js.load_page(html, true, nullptr, &source_bytes);
+        js.notify_document_loaded();
+        return js;
+    }
+
     litebird::Document& document() { return *m_doc; }
 
     /// The document, declared before `js` so that it outlives it: members are

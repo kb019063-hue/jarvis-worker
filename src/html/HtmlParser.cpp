@@ -159,12 +159,70 @@ std::shared_ptr<Document> HtmlParser::parse(std::string_view html, bool scriptin
 }
 
 void HtmlParser::parse_into(const std::shared_ptr<Document>& document, std::string_view html, bool scripting,
-                            HtmlTreeBuilder::ScriptHandler on_script) {
+                            HtmlTreeBuilder::ScriptHandler on_script, std::string* pending_encoding_out) {
     HtmlTreeBuilder builder;
     builder.set_scripting(scripting);
     builder.set_document(document);
     builder.set_script_handler(std::move(on_script));
     builder.parse(html);
+    if (pending_encoding_out) {
+        // HTML §13.2.6.5: a meta the prescan window never reached still names
+        // the document's encoding. The restart happens above this layer —
+        // whoever holds the raw bytes re-decodes and parses again — so this
+        // layer only reports the request. The builder refuses it once a
+        // script element has been reached (`m_script_ran`): a fresh parse
+        // cannot keep what a script's execution and its document.write have
+        // already done, so the change would break what the parse got right.
+        // The partial restart that keeps them is the follow-up task.
+        *pending_encoding_out = builder.pending_encoding_change();
+    }
+}
+
+std::shared_ptr<Document> HtmlParser::parse_document_bytes(const std::string& bytes,
+                                                           std::string_view transport_charset_label,
+                                                           std::string_view fallback_encoding_label,
+                                                           bool scripting,
+                                                           std::string* resolved_encoding_out,
+                                                           bool* confidence_certain_out) {
+    // §13.2.3.1 gives the first attempt; §13.2.6.5 gives at most one restart.
+    // No script handler is involved, so nothing executed can be lost: the
+    // second attempt's document is the whole answer. The document carries its
+    // encoding and its confidence into the parse, so the tree builder's
+    // change-the-encoding rule reads what the determination chose.
+    std::string resolved;
+    bool certain = false;
+    std::string text = decode_bytes(bytes, transport_charset_label, fallback_encoding_label, &resolved, &certain);
+    auto document = std::make_shared<Document>();
+    document->set_character_set(resolved);
+    document->set_encoding_confidence_certain(certain);
+    std::string pending;
+    parse_into(document, text, scripting, nullptr, &pending);
+    if (pending.empty()) {
+        // Nothing asked for a change: either no meta named another encoding,
+        // or the rule refused one (the same encoding, a certain confidence).
+        if (resolved_encoding_out) *resolved_encoding_out = document->character_set();
+        if (confidence_certain_out) *confidence_certain_out = document->encoding_confidence_certain();
+        return document;
+    }
+    // The restart's own determination runs first: the transport label still
+    // comes before the meta (§13.2.3.1's order), so a header keeps authority
+    // over a late meta. When it does not change the encoding, nothing changes.
+    std::string redecoded = decode_bytes(bytes, transport_charset_label, pending, &resolved);
+    if (resolved != pending) {
+        if (resolved_encoding_out) *resolved_encoding_out = resolved;
+        if (confidence_certain_out) *confidence_certain_out = certain;
+        return document;
+    }
+    auto document2 = std::make_shared<Document>();
+    document2->set_character_set(resolved);
+    // §13.2.6.5: the change settles the confidence — nothing asks again.
+    document2->set_encoding_confidence_certain(true);
+    // The second attempt takes no further restart: the cannot-change flag of
+    // §13.2.3.5 is what the one restart stands for.
+    parse_into(document2, redecoded, scripting, nullptr, nullptr);
+    if (resolved_encoding_out) *resolved_encoding_out = resolved;
+    if (confidence_certain_out) *confidence_certain_out = true;
+    return document2;
 }
 
 std::shared_ptr<Node> HtmlParser::parse_fragment_with_context(std::string_view html,
@@ -325,24 +383,68 @@ std::string HtmlParser::prescan_meta_charset(std::string_view bytes) {
     return {};
 }
 
+std::string HtmlParser::encoding_from_meta_attributes(
+    const std::vector<std::pair<std::string, std::string>>& attributes) {
+    // §13.2.3.2's per-meta steps, on the attributes the tokenizer kept (its
+    // duplicate-attribute rule has already left one name once): a `charset`
+    // attribute needs no pragma; an `http-equiv="Content-Type"` pragma with a
+    // `content` that carries a charset needs the pragma. The first `content`
+    // with an extractable encoding is the one, and a `charset` attribute
+    // wherever it stands wins over what `content` took.
+    std::string charset;
+    bool got_pragma = false;
+    bool need_pragma = false;
+    for (const auto& [key, value] : attributes) {
+        if (key == "charset") {
+            charset = value;
+            need_pragma = false;
+        } else if (key == "http-equiv") {
+            if (value == "content-type") got_pragma = true;
+        } else if (key == "content") {
+            if (charset.empty()) {
+                std::string extracted = extract_meta_content_encoding(value);
+                if (!extracted.empty()) {
+                    charset = std::move(extracted);
+                    need_pragma = true;
+                }
+            }
+        }
+    }
+    if (charset.empty()) return {};
+    if (need_pragma && !got_pragma) return {};
+    EncodingId enc = EncodingId::Utf8;
+    if (!get_encoding_from_label(charset, enc)) return {};
+    if (enc == EncodingId::Utf16BE || enc == EncodingId::Utf16LE) {
+        enc = EncodingId::Utf8;
+    } else if (enc == EncodingId::XUserDefined) {
+        enc = EncodingId::Windows1252;
+    }
+    return std::string(canonical_encoding_name(enc));
+}
+
 std::string HtmlParser::decode_bytes(std::string_view bytes,
                                      std::string_view transport_charset_label,
                                      std::string_view fallback_encoding_label,
-                                     std::string* resolved_encoding_out) {
+                                     std::string* resolved_encoding_out,
+                                     bool* confidence_certain_out) {
     EncodingId chosen = EncodingId::Utf8;
     std::size_t bom_len = 0;
+    bool certain = false;
 
     if (sniff_bom_encoding(bytes, chosen, bom_len)) {
         bytes.remove_prefix(bom_len);
+        certain = true;
     } else {
         bool resolved = false;
         if (!transport_charset_label.empty() && get_encoding_from_label(transport_charset_label, chosen)) {
             resolved = true;
+            certain = true;
         }
         if (!resolved) {
             std::string meta_cs = prescan_meta_charset(bytes);
             if (!meta_cs.empty() && get_encoding_from_label(meta_cs, chosen)) {
                 resolved = true;
+                certain = true;
             }
         }
         if (!resolved) {
@@ -354,6 +456,9 @@ std::string HtmlParser::decode_bytes(std::string_view bytes,
 
     if (resolved_encoding_out) {
         *resolved_encoding_out = std::string(canonical_encoding_name(chosen));
+    }
+    if (confidence_certain_out) {
+        *confidence_certain_out = certain;
     }
 
     std::string out_utf8;

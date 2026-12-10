@@ -713,7 +713,7 @@ was when the last watch ended.
 | **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
 | | | | |
-| **An elliptical `border-radius` is dropped, and a rule loses the declaration** ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
+| ~~**An elliptical `border-radius` is dropped, and a rule loses the declaration**~~ **Done in Phase 996** ([phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [finding](docs/findings/996-two-radii-on-every-corner.md)) ([task](docs/tasks/973-an-elliptical-border-radius-is-dropped.md)) | | | |
 | | | | |
 | **An unclosed `calc(` is dropped here, and both references keep it** ([task](docs/tasks/973-an-unclosed-calc-is-dropped.md)) | | | |
 | | | | |
@@ -727,7 +727,7 @@ was when the last watch ended.
 | | | | |
 | **`transition` sets four longhands where both references set five** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
-| **The computed value of a `-webkit-` property of its own is not mapped** ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
+| ~~**The computed value of a `-webkit-` property of its own is not mapped**~~ **Done in Phase 989** ([phase](docs/phases/989-computed-legacy-webkit.md), [finding](docs/findings/989-legacy-webkit-computed-values.md)) ([task](docs/tasks/962-a-computed-webkit-property-value-is-not-mapped.md)) | | | |
 | | | | |
 | **A transition, animation or transform value is stored where both references refuse it** ([task](docs/tasks/962-a-transition-animation-or-transform-value-is-stored.md)) | | | |
 | | | | |
@@ -829,6 +829,8 @@ was when the last watch ended.
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
+| **`Iterator.concat`, `Iterator.zip` and `Iterator.zipKeyed` exist** ([task](docs/tasks/982-iterator-concat-iterator-zip-and-iterator-zipkeyed-exist.md)) | | | |
+| | | | |
 | **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
@@ -847,7 +849,7 @@ was when the last watch ended.
 | | | | |
 | **WebSocket binary frames, `permessage-deflate`, typed event delivery, and HTTP CONNECT tunneling for `wss://` are done.** ([task](docs/tasks/websocket-binary-frames-permessage-deflate-typed-event.md)) | | | |
 | | | | |
-| **What is left of `DataView` and `%TypedArray%.prototype` after Phases 126, 157 and 177.** ([task](docs/tasks/what-is-left-of-dataview-and-typedarray-prototype-after.md)) | | | |
+| ~~**What is left of `DataView` and `%TypedArray%.prototype` after Phases 126, 157 and 177.**~~ **Done in Phase 981** ([phase](docs/phases/981-typed-array-exotics-dataview-and-uint8array.md), [finding](docs/findings/981-typed-array-exotic-slots-dataview-and-uint8array.md)) ([task](docs/tasks/what-is-left-of-dataview-and-typedarray-prototype-after.md)) | | | |
 | | | | |
 | **A built-in constructor refuses a call since Phase 396** ([task](docs/tasks/a-built-in-constructor-refuses-a-call-since-phase-396.md)) | | | |
 | | | | |
@@ -857,7 +859,7 @@ was when the last watch ended.
 | | | | |
 | **A generated box is always an inline run: `display: block`, a height, a vertical margin and `clear` do nothing on `::before` and `::after`, and a clearfix does not contain its floats** ([task](docs/tasks/972-a-generated-box-is-always-an-inline-run.md)) | | | |
 | | | | |
-| **Three of a function's scope: the inner of two block functions of one name does not reach the function, a block function named `arguments` does not replace the object, and a default parameter's closure does not see what the body assigns** ([task](docs/tasks/972-three-of-a-functions-scope.md)) | | | |
+| ~~**Three of a function's scope: the inner of two block functions of one name does not reach the function, a block function named `arguments` does not replace the object, and a default parameter's closure does not see what the body assigns**~~ **Done in Phase 988** ([phase](docs/phases/988-what-a-block-installs-and-what-a-default-closure-sees.md), [finding](docs/findings/988-the-inner-block-installed-nothing-the-arguments-object-kept-its-name-and-a-default-closure-copied.md)) ([task](docs/tasks/972-three-of-a-functions-scope.md)) | | | |
 | | | | |
 | **The computed `content` of an element is its text as written: a list of strings is not one string, `attr()` is not the attribute's text, `none` is not `normal`; and a `content` that is none is kept** ([task](docs/tasks/972-the-computed-content-of-an-element-is-its-text-as-written.md)) | | | |
 | | | | |
@@ -867,15 +869,23 @@ was when the last watch ended.
 | | | | |
 | **Twelve of the sixteen composite operations of a canvas do not paint what the browser paints: eight paint as `source-over`, three paint something else, and `destination-over` is one off in one channel** ([task](docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md)) | | | |
 | | | | |
+| **The tree a rule comes from, after Phase 909: `:host-context()` is painted over the document's rule, an inline `!important` over the tree's, a host inside a shadow tree is not styled by its own tree, a `::slotted()` rule paints nothing, and `:host(.c) span` loses to `span`** ([task](docs/tasks/999-the-tree-a-rule-comes-from-what-phase-909-left.md)) | | | |
+| | | | |
+| **What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`: each is right where the other is wrong** ([task](docs/tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md)) | | | |
+| | | | |
+| **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
+| | | | |
+| **A ligature is formed across seven default-ignorable code points where the browser forms none, and not across four where it does** ([task](docs/tasks/999-a-ligature-across-a-default-ignorable.md)) | | | |
+| | | | |
+| **`mask-repeat` is not known: its computed value is `undefined`, and the style keeps whatever is written** ([task](docs/tasks/999-mask-repeat-is-not-known.md)) | | | |
+| | | | |
 | ~~**Since Phase 944 an escaped identifier is read as what it spells: `width: \31 px` is taken for `1px`, `animation-name: \31 23` is written back as `123`, a custom property's value is decoded, and three malformed escapes are forgiven**~~ **Done in Phase 993** ([phase](docs/phases/993-an-escaped-identifier-is-read-as-what-it-spells.md), [finding](docs/findings/993-the-escape-that-spells-a-digit.md)) ([task](docs/tasks/957-an-escaped-identifier-is-read-as-what-it-spells.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
 | **In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does** ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
-| **A computed `url()` is not made absolute, and a `cursor` with a `url()` computes to `auto`** ([task](docs/tasks/947-a-computed-url-is-not-made-absolute.md)) | | | |
-| | | | |
-| ~~**The bytecode VM throws `ReferenceError` where a function reads a `let` of the block it stands in**~~ **Done in Phase 958** ([phase](docs/phases/958-vm-refuses-closures-and-block-functions-hoist.md), [finding](docs/findings/958-vm-fell-back-to-globals-and-block-functions-never-hoisted.md)) ([task](docs/tasks/947-the-bytecode-vm-throws-where-a-function-reads-a-let-of-its-block.md)) | | | |
+| **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
@@ -915,8 +925,6 @@ was when the last watch ended.
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
-| ~~**`getComputedStyle` does not answer for `::before` or `::after`**~~ **Done in Phase 930** ([phase](docs/phases/930-getcomputedstyle-answers-for-before-and-after.md), [finding](docs/findings/930-a-generated-box-had-a-cascade-no-script-could-read.md)) ([task](docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md)) | | | |
-| | | | |
 | **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)) | | | |
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
@@ -927,8 +935,6 @@ was when the last watch ended.
 | | | | |
 | **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **`matchMedia` and a sheet's `media` ask a window 1024 by 768, where the page is laid out 800 by 600** ([task](docs/tasks/915-matchmedia-asks-a-window-1024-wide-where-the-page-is-800.md)) | | | |
-| | | | |
 | ~~**A media feature a browser knows and this engine does not is false: `resolution`, `aspect-ratio`, `scripting`, a bare `(width)`, `or`, a nested condition**~~ **No longer so: Phase 870 is reverted (#923)** ([task](docs/tasks/915-a-media-feature-this-engine-does-not-know-is-false.md)) | | | |
 | | | | |
 | **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
@@ -937,8 +943,6 @@ was when the last watch ended.
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
-| **An inline box takes no negative margin and no percentage margin, and its rectangle leaves its padding out** ([task](docs/tasks/898-an-inline-box-takes-no-negative-and-no-percentage-margin.md)) | | | |
-| | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
 | **Adjacent Latin composition asks the font (Phase 234, finding 238).** ([task](docs/tasks/adjacent-latin-composition-asks-the-font-phase-234-finding.md)) | | | |
@@ -946,10 +950,6 @@ was when the last watch ended.
 | **WOFF2 and CFF webfonts remain unsupported (Phase 652)** ([task](docs/tasks/652-woff2-and-cff-webfonts.md)) | | | |
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
-| | | | |
-| ~~**Covered Devanagari nukta composites do not decompose for shaping**~~ **Done in Phase 955** ([phase](docs/phases/955-font-aware-devanagari-nukta-normalization.md), [finding](docs/findings/955-covered-indic-composites-skipped-normalization.md)) ([task](docs/tasks/927-devanagari-nukta-normalization.md)) | | | |
-| | | | |
-| ~~**Non-Indic default ignorables paint notdef when the font has no space glyph**~~ **Done in Phase 977** ([phase](docs/phases/977-default-ignorables-without-space.md), [finding](docs/findings/977-invisible-controls-painted-missing-glyphs.md)) ([task](docs/tasks/955-non-indic-ignorables-without-space-paint-notdef.md)) | | | |
 | | | | |
 | **An RTL joiner can lose its script in a layout fragment** ([task](docs/tasks/977-rtl-joiner-loses-its-script-in-layout.md)) | | | |
 | | | | |

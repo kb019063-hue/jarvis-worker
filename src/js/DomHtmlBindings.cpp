@@ -4147,7 +4147,7 @@ void setup_text_metrics(Iface& I) {
         {"emHeightAscent", &TextMetricValues::em_height_ascent},
         {"emHeightDescent", &TextMetricValues::em_height_descent},
         {"hangingBaseline", &TextMetricValues::hanging_baseline},
-        {"alphabeticBaseline", nullptr},
+        {"alphabeticBaseline", &TextMetricValues::alphabetic_baseline},
         {"ideographicBaseline", &TextMetricValues::ideographic_baseline}
     };
     for (const auto& [name, field] : fields) {
@@ -4164,10 +4164,11 @@ void install_canvas_text_metrics(Realm& realm, JsValue object,
                                  const std::shared_ptr<CanvasRenderingContext2D>& context) {
     object.set_property("measureText", make_function(realm, "measureText", 1,
         [context](Realm& r, Args args) {
+            require_args(args, 1, "CanvasRenderingContext2D.measureText");
             auto state = std::make_shared<TextMetricsState>();
-            // Preserve the renderer binding's conversion and measurement path;
-            // this change gives the result its WebIDL object, not new numbers.
-            state->values = context->measure_text(args.empty() ? std::string() : args[0].to_string());
+            // DOMString uses ECMAScript ToString: in particular, a Symbol is
+            // not converted to its descriptive spelling and instead throws.
+            state->values = context->measure_text(to_str(args[0]));
             return r.make("TextMetrics", state);
         }));
 }

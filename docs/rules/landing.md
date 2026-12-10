@@ -149,7 +149,10 @@ written into a note in #N or on the board before the turn ends.**
 9. `tools/watch/watch.sh lot` says READY when the lot's run has passed:
    `land last`, `landed`, `endcheck W`; the text of #W
    (`tools/watch/mkbody.sh`), `gh pr ready W`; the last line on the
-   board; `tools/watch/watch.sh off "…"`;
+   board; **`tools/watch/watch.sh gate W`** (the gate, below: `land` and
+   `once` open it by themselves, the watch's own pull request is merged
+   by hand and needs this, while the status still says ON);
+   `tools/watch/watch.sh off "…"`;
    `gh pr merge W --merge --match-head-commit FULLSHA`; then `main`'s
    tree is compared with the head's, and `main`'s own run is read.
 10. The reply to the person: what landed, what went back and why, what
@@ -159,6 +162,51 @@ A pull request of Lander's that is ready is not tried: it is the
 supervisor's, and lands as it is (`echo "N SHORTSHA" >> $STATE/carry`
 before `full`). So does one of which a line `Lander: carry #N` on the
 board says so.
+
+## The gate
+
+Since 10 December 2026 GitHub can be made to refuse a merge that is not a
+watch's. The rule on `main` asks for two checks that every pushed head
+gets by itself; the gate is a third thing it can ask for, the commit
+status `Lands through a watch`, which no run of a pull request gives.
+`tools/ci/gate.py` says what it is and what it is not (it is no identity:
+every session is one login; it makes a merge by habit impossible and a
+merge on purpose a written lie). What a landing session does:
+
+- **Nothing more for a lot.** `land` and `once` ask for the gate to open
+  for every head right before they merge: they send the repository an
+  event with the session's name and the heads, the workflow
+  `.github/workflows/landing.yml` as it is on `main` judges it and posts
+  the status, and the tool waits for it (seconds; when GitHub is late with
+  runs, minutes). It opens for a landing session whose `WATCH ON` is the
+  last status on the board, for heads that are open, finished and as the
+  request names them.
+- **`tools/watch/watch.sh gate W` before the watch's own pull request is
+  merged**, and before `off` (step 9).
+- **A session lands no pull request of its own** but its watch's: the gate
+  stays shut for it. Junco's are Lander's to land, Lander's are carried by
+  Junco's watch or come with Lander's own.
+- **While the rule does not ask for the status** (the person adds it:
+  `python3 tools/watch/rule.py --gate` says where; `rule.py` says whether
+  it is in), the tools ask for it all the same and go on if it does not
+  come, with a line to write for Lander. **Once the rule asks for it**, a
+  gate that stays shut stops the merge (status 6, nothing merged) and the
+  run that refused says why. The same command asks again. If it stays
+  shut for a lot whose run passed, nothing lands: that is for Lander
+  (`for Lander:`) and, in the reply, for the person, who can take the
+  check out of the rule in a minute.
+- **Opening the gate for anything that is not being merged that minute is
+  the one thing never done with it**: for as long as a head has the
+  status, GitHub merges it for anybody.
+
+**A session that runs several watches in one turn keeps one `WATCH:` pull
+request for all of them and merges it once, at the very end**: closing
+line and `WATCH OFF` first, then the merge. Junco found on 9 December
+that its access to GitHub ended when #1002, its watch's own pull request,
+was merged (the turn's branch was merged with it); on 10 December it left
+#1017 open between two watches for that reason, on Lander's word. Every
+lot's members are on `main` by `land`; what the watch's own pull request
+brings is the housekeeping (`full` writes it again for the next lot).
 
 ## What went wrong, and the step that came of it
 
@@ -253,3 +301,13 @@ changes: widen it until lines turn, and only then read `LOST`. And what a
 watch is unsure of does not land on the doubt: it waits, with a
 `for Lander` line.
 
+**10 December 2026: two pull requests merged by their agent in the first
+twenty minutes of the rule that nobody does.** #1004 at 00:31 under
+Lander's watch and #1014 at 01:10 under Junco's (44 seconds after it was
+made ready), by one agent, whose own checkout had the rule and whose
+`merge N` ended with "do not merge". Each time `main` moved under a lot
+whose run was going: the lot was built again, a quarter of an hour. A
+tool that only tells is not enough for a command as short as
+`gh pr merge`. So: **the gate** (above), built in the watch of 01:58 that
+day and asked for by every `land` from then on; it holds from the minute
+the person adds the status to the rule on `main`.

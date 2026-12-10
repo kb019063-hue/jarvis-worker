@@ -78,7 +78,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_pr  # noqa: E402  (the board, and what a status line is: one definition)
 
-CONTEXT = "Lands through a watch"       # the name the rule on `main` asks for; tools/watch/watch.sh and rule.py have it too
+CONTEXT = check_pr.GATE                 # "Lands through a watch", the name the rule on `main` asks for; watch.sh and rule.py have it too
 TRIED = "The gate, tried"               # what a pull request that changes the gate posts on its own head
 EVENT = "landing"                       # the `repository_dispatch` type .github/workflows/landing.yml listens for
 LANDING = ("Lander", "Junco")           # docs/rules/landing.md; a third is added there and here, on the person's word

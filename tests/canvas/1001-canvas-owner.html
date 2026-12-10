@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style></head><body><canvas id="screen" width="240" height="120"></canvas><script>
+var screenCanvas = document.getElementById('screen');
+var screenContext = screenCanvas.getContext('2d');
+screenContext.fillStyle = '#ff0000'; screenContext.fillRect(0,0,240,120);
+for (var cell = 0; cell < 12; cell++) {
+    try {
+        var source = cell % 3 === 0 ? new OffscreenCanvas(20,20) : document.createElement('canvas');
+        source.width = 20; source.height = 20;
+        if (cell % 3 === 2) document.body.appendChild(source);
+        var context = source.getContext('2d');
+        if (cell % 3 === 2) source.remove();
+        if (cell >= 3 && cell < 6) context.canvas.width = 20;
+        if (cell >= 6 && cell < 9) context.canvas = screenCanvas;
+        if (cell >= 9) { source = null; source = context.canvas; }
+        context.fillStyle = '#00cc66'; context.fillRect(0,0,20,20);
+        if (context.canvas === source && context.canvas.width === 20 && context.canvas.getContext('2d') === context) {
+            // OffscreenCanvas is not yet a supported drawImage source here;
+            // use a direct fill for those identity cells, a copy for HTML ones.
+            if (cell % 3 === 0) { screenContext.fillStyle = '#00cc66'; screenContext.fillRect((cell%6)*40,Math.floor(cell/6)*60,40,60); }
+            else screenContext.drawImage(context.canvas,0,0,20,20,(cell%6)*40,Math.floor(cell/6)*60,40,60);
+        }
+    } catch(e) {}
+}
+</script></body></html>

@@ -75,7 +75,11 @@ TEST(vm_refuses_closures_and_block_functions_hoist) {
     agree("switch (2) { case 1: function g() { return 4; } } typeof g + ':' + g", "undefined:undefined");
     agree("var f = 1; { f = 2; function f() { return 3; } } f", "2");
     agree("var f = 1; { function f() { return 2; } f = 3; } typeof f + ':' + f()", "function:2");
-    agree("function o() { { function f() { return 1; } { function f() { return 2; } } } return f(); } o()", "1");
+    // Both blocks' functions install: the inner block's runs later, so the
+    // function scope keeps 2 — Chromium and Node's answer, and row 93's
+    // first program (this suite's first cut had the nested install
+    // blocked and asserted 1).
+    agree("function o() { { function f() { return 1; } { function f() { return 2; } } } return f(); } o()", "2");
     agree("for (var i = 0; i < 1; i++) { break; function f() { return 1; } } typeof f + ':' + f", "undefined:undefined");
     agree("try { throw 1; function f() { return 1; } } catch (e) {} typeof f + ':' + f", "undefined:undefined");
     agree("1; { function g() { return 1; } }", "1");
@@ -95,7 +99,10 @@ TEST(vm_refuses_closures_and_block_functions_hoist) {
     ast_eq("switch (1) { case 1: let g = 9; { function g() { return 2; } } } typeof g", "undefined");
     ast_eq("try { throw 1; } catch (g) { { function g() { return 2; } } } g()", "2");
     ast_eq("try { throw {g:1}; } catch ({g}) { { function g() { return 2; } } } typeof g", "undefined");
-    ast_eq("(function() { { function arguments() { return 2; } } return arguments.toString(); })()", "[object Arguments]");
+    // The block's `function arguments` installs: with no parameter of that
+    // name it replaces the arguments object, as Chromium and Node answer
+    // (row 93; this suite's first cut had the replacement blocked).
+    ast_eq("(function() { { function arguments() { return 2; } } return arguments.toString(); })()", "function arguments() { return 2; }");
     ast_eq("(() => { { function arguments() { return 2; } } return arguments(); })()", "2");
 
     // Block-scoped binding independence, `with` bypass, global descriptors, and direct/indirect eval.

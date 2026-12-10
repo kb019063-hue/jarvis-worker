@@ -93,6 +93,12 @@ elif command -v jq > /dev/null; then
     "{\"check_runs\": [$(run 1 Build completed '"failure"'), $(run 2 Documents completed '"success"'), $(run 5 Build in_progress null)]}"
   said "a job that passed and then failed when it ran again: failed" "completed/failure x1" \
     "{\"check_runs\": [$(run 1 Build completed '"success"'), $(run 5 Build completed '"failure"')]}"
+  # #941 on 8 December: the short run (suite 1) was cancelled by the full one (suite 2) three seconds into
+  # it, and wrote a `skipped` record after the full run's job had its own, so with the higher number (31)
+  srun() { printf '{"id": %s, "name": "%s", "status": "%s", "conclusion": %s, "check_suite": {"id": %s}}' "$2" "$3" "$4" "$5" "$1"; }
+  said "two runs on one commit, and the cancelled one wrote a skipped record last: the later run's jobs all the same" "completed/success x2" \
+    "{\"check_runs\": [$(srun 2 21 Build completed '"success"'), $(srun 2 22 Deep completed '"success"'),
+                       $(srun 1 11 Build completed '"cancelled"'), $(srun 1 31 Deep completed '"skipped"')]}"
   said "no check run at all: nothing" "" '{"check_runs": []}'
 else echo "  (no jq here: runs_of was not asked)"; fi
 echo; echo "$((cases - failed))/$cases pass"

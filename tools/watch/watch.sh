@@ -149,7 +149,19 @@ BOARD="${CHECK_PR_BOARD:-$(timeout 30 gh pr list --state open --limit 100 --json
 # GitHub reported CLEAN. Counted all together they were "not green" here for
 # good, and on the head of a lot the same would have read as a job that
 # failed. (tools/watch/takeable_test.sh asks this of what GitHub answered.)
-RUNS_JQ='[.check_runs | group_by(.name)[] | max_by(.id) | "\(.status)/\(.conclusion)"] | group_by(.) | map("\(.[0]) x\(length)") | join(", ")'
+#
+# "Came last" is the later run, and not the higher number of a check run.
+# Until 8 December 2026 this took the highest `.id` of each name. On #941's
+# head (`87b2743`) a short run was cancelled three seconds into it by the
+# full one, and GitHub wrote six of the cancelled run's `skipped` records
+# after the full run's jobs had theirs, so they had the higher numbers:
+# "16 passed, 6 skipped" where all 22 had passed. `between` took that for a
+# merge on the short run, the landing session wrote
+# `#941 was merged against a rule` at 12:55, and the report to the person
+# named its agent for it. The agent said at 20:11 what had happened; the
+# line was taken back at 22:50. A check run names its suite, one suite a
+# run, and the later run has the higher suite: that is asked first now.
+RUNS_JQ='[.check_runs | group_by(.name)[] | max_by([.check_suite.id, .id]) | "\(.status)/\(.conclusion)"] | group_by(.) | map("\(.[0]) x\(length)") | join(", ")'
 runs_of() {  # runs_of FULLSHA -> "completed/success x12" and the like
   timeout 30 gh api "repos/$R/commits/$1/check-runs?per_page=100" --jq "$RUNS_JQ"
 }

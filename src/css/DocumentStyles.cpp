@@ -101,16 +101,19 @@ std::string sniff_css_at_charset(std::string_view bytes) {
 /// page uses (a handful of weights of one or two families).
 constexpr std::size_t kMaxFontFacesPerDocument = 64;
 
-/// Whether the engine can read the format a source claims. A `format()` hint
-/// identifies a container/outline format the engine can attempt. WOFF 1 is
-/// unpacked to SFNT before the existing TrueType `glyf` parser; WOFF 2 is
-/// reconstructed to SFNT the same way (TrueType outlines only; CFF/OTTO and
-/// collections are refused with a recorded reason). A source that claims
-/// nothing is fetched and judged by its bytes, as before.
+/// Whether the engine can read the format a source claims. The known hints
+/// are CSS Fonts 4's own keywords -- `woff2`, `woff`, `truetype`,
+/// `opentype`, `collection` -- the set a browser accepts; a hint outside it
+/// (`otf`, `ttf` and the rest are not keywords any browser knows) skips the
+/// source without fetching it, as CSS Fonts 4 asks. A source that claims
+/// nothing is fetched and judged by its bytes, as before. WOFF 1 is unpacked
+/// to SFNT before the outline layer; WOFF 2 is reconstructed to SFNT the same
+/// way; since Phase 995 an OTTO flavor reaches the CFF interpreter instead of
+/// being refused.
 bool font_format_is_readable(const std::string& format) {
     return format.empty() || format == "woff" || format == "woff2" ||
            format == "truetype" || format == "opentype" ||
-           format == "collection" || format == "ttf" || format == "otf";
+           format == "collection";
 }
 
 /// Registers a document's `@font-face` rules with the rasterizer.

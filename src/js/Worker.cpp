@@ -2927,8 +2927,20 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     // so mirror worker-exposed canvas constructors just as the host functions
     // above are mirrored. Bare names were installed by JsInterpreter.
     self_obj.set_property("OffscreenCanvas", env->get("OffscreenCanvas"));
+    self_obj.set_property("OffscreenCanvasRenderingContext2D", env->get("OffscreenCanvasRenderingContext2D"));
     self_obj.set_property("Path2D", env->get("Path2D"));
     self_obj.set_property("ImageData", env->get("ImageData"));
+    // The event family the interpreter installed above, mirrored the same way:
+    // a DedicatedWorkerGlobalScope is an EventTarget whose scope exposes the
+    // constructors, so `self.Event` and `self.MessageEvent` answer as the bare
+    // names do.
+    self_obj.set_property("Event", env->get("Event"));
+    self_obj.set_property("EventTarget", env->get("EventTarget"));
+    self_obj.set_property("CustomEvent", env->get("CustomEvent"));
+    self_obj.set_property("MessageEvent", env->get("MessageEvent"));
+    self_obj.set_property("ErrorEvent", env->get("ErrorEvent"));
+    self_obj.set_property("CloseEvent", env->get("CloseEvent"));
+    self_obj.set_property("PromiseRejectionEvent", env->get("PromiseRejectionEvent"));
     self_obj.set_property("onmessage", JsValue::make_null());
     self_obj.set_property("onerror", JsValue::make_null());
 

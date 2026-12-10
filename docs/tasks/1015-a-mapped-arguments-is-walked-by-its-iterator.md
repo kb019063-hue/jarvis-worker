@@ -15,12 +15,15 @@ Measured on `main` at `1ebde4d` against Node v22.22.3:
 | `(function (a) { a = 9; return [...arguments].join(','); })(1, 2)` | `9,2` | `1,2` |
 | `(function (a) { a = 9; return Array.from(arguments).join(','); })(1, 2)` | `9,2` | `1,2` |
 
-`make test` **939/939** suites (the new one alone, and with the whole run);
-`make js-conformance` **1,154/1,158** and `make dom-conformance` **678/678**
-unchanged. test262, two builds, `language/arguments-object`,
-`language/eval-code`, `language/statements/for`, `for-of`, `for-in`
-(1,859 tests): **1,743 → 1,744**, one gained
-(`language/statements/for-of/arguments-mapped-aliasing.js`), none lost.
+`make test` **942/942** suites on `main` at `04a7292` (and **939/939** on
+`1ebde4d` before the merge), the new one alone and in the whole run, and alone
+under `make asan-suite`; `make js-conformance` **1,154/1,158** and
+`make dom-conformance` **678/678** unchanged. test262, two builds: the whole suite of 15,686 tests run through both,
+**15,448 → 15,448**, none gained and none lost — the change is not in the
+default directories — and the directories it is in,
+`language/arguments-object`, `language/eval-code`,
+`language/statements/for`, `for-of`, `for-in`, **1,743 → 1,744** of 1,859, one
+gained (`language/statements/for-of/arguments-mapped-aliasing.js`), none lost.
 
 **Still open:** the second defect found beside this one, and not fixed here —
 an `arguments` object's `length` follows a place written past its end:

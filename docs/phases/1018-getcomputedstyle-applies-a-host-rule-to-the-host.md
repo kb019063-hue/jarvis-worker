@@ -28,7 +28,9 @@ it, in the computed path, at parse time.
   `src/dom/Selector.cpp`): a `Pseudo::Host` kind parses the bare pseudo-class
   (`{"host", Pseudo::Host}` in the simple table) and the functional one
   (`:host( <compound-selector> )` compiles its argument as a selector list, where
-  `skip_balanced()` used to discard it). A script query still matches nothing:
+  `skip_balanced()` used to discard it — and only a compound is a selector there:
+  a list, a `:has()`, an empty argument and a combinator list drop the rule, as
+  the browser drops them). A script query still matches nothing:
   `SelectorMatcher` carries a `host_context` flag, false everywhere but the host
   matcher below, and `case Pseudo::Host: return host_context;` — so
   `document.querySelector(':host')` answers `null` as it always did, and
@@ -72,7 +74,24 @@ it, in the computed path, at parse time.
   names — inheritance into the tree, `:host .inner`'s reach, and the one CSS
   Nesting question the page surfaced (`&:host`: the browser keeps the rule, this
   engine's stylesheet parser drops every `&` rule — a nesting feature, not a host
-  one; the host's own computed answers agree).
+  one; the host's own computed answers agree). Grown a third time (5,401 hosts,
+  23,630 answers), the page took the branch back once more — eight selector
+  families, twenty lines each — and the watch asked for **the rule, not the
+  list**. The rule the browser answers, branch by branch: a compound can be
+  about the host only through `:host`-family parts and through an `:is()`,
+  `:where()` or `:not()` whose qualifying branches are judged the same way —
+  a branch that is not about the host (`:is(*):host`, `:is(:host):not(.z)`)
+  is no question and answers nothing, so the list answers no unless one of
+  its branches does (`:is(:host(.nomatch), .inner)`) — and any other simple
+  selector in the compound, `*` included, fails it (`:host:is(*)`,
+  `:host:not(*)`). `:host()` takes **one compound and nothing else**: a list
+  (`:host(.c,.d)`), a `:has()` (`:host(:has(i))`) and an empty argument are
+  no selectors and their rules are dropped, a combinator list
+  (`:host(.a .b)`) is dropped with them, and `:host(:not(.nomatch))` is kept
+  and matches. The page answers **mended 4,444, LOST 20** — the twenty the
+  one `@namespace url(…svg); :host(x-a)` selector, a default-namespace
+  question this engine does not parse anywhere (a stylesheet feature of its
+  own, left on the open row).
 - **the shadow tree's sheet joins the host's cascade**
   (`src/js/DomStyleBindings.cpp`): `compute_block`, after the document's and the
   adopted sheets, walks the element's own `shadow_root()` for `<style>` elements and
@@ -115,9 +134,11 @@ where it was — `querySelector(':host')` and a shadow-root query both `null`,
 
 ## Verification
 
-- **Unit suites:** `All 944 engine test suites passed successfully!` on the merged
+- **Unit suites:** `All 947 engine test suites passed successfully!` on the merged
   head, `tests/suites/1018-getcomputedstyle-applies-a-host-rule-to-the-host.cpp`
-  new among them — the row's table line by line, and the meanings above.
+  new among them — the row's table line by line, the meanings above, and the
+  three takes of the landing watch pinned (rows h18–h22 the first, h23–h29 the
+  second, h30–h42 the third).
 - **Corpora:** DOM `678/678` (`100.0%`), JS `1154/1158` (`99.7%`, 0 crashes, 0
   timeouts) — the numbers main had before the phase, moved by nothing.
 - **Paint:** unchanged. The layout resolver has its own selector parse and its own

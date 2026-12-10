@@ -164,23 +164,30 @@ public:
 
     /// For the cascade of a shadow host (CSS Scoping 1 §3.2): the
     /// specificity of the most specific selector of the list that names
-    /// `:host` — or `:host(...)` — as its subject, with no combinators,
-    /// and whose every other part `element` matches, or -1 when there is
-    /// none. The `:host` pseudo-class itself is taken as matching (the
-    /// caller has established that the sheet belongs to `element`'s own
-    /// shadow tree) and its argument, a selector list, is asked of the
-    /// element like any other match; §3.1 gives `:host()` the specificity
-    /// of a pseudo-class plus its argument, which the static count below
-    /// already packs.
+    /// the host as the browser lets a compound name it — a compound whose
+    /// every part is `:host`, `:host(...)` or an `:is()`, `:where()`,
+    /// `:not()` judged branch by branch the same way, with at least one
+    /// `:host`-family part answering yes — or -1 when there is none.
+    /// §3.1 gives `:host()` the specificity of a pseudo-class plus its
+    /// argument, which the static count below already packs.
     long matching_specificity_for_host(const Element& element) const;
 
-    /// Whether the list matches `element` with `:host` matchable — the
-    /// matcher the host cascade asks the arguments of `:is()`, `:where()`
-    /// and `:not()` with: the `:host` branches of the argument match the
-    /// host (the sheet is its own tree's) and every other branch asks the
-    /// host's features, of which it has none.
-    bool matches_for_host_context(const Element& element) const;
+private:
+    /// The host-context judgment, branch by branch: 0 when the list holds
+    /// no question about the host at all, 1 when every question answers
+    /// no, 2 when some question answers yes. A question about the host is
+    /// a `:host` / `:host(...)` / `:host-context(...)` part, or an
+    /// `:is()`, `:where()` or `:not()` whose qualifying branches are
+    /// judged the same way; a type, a universal, a class, an id, an
+    /// attribute, any other pseudo-class and any pseudo-element is not a
+    /// question, and neither is a `:has()`. `names` is true when a
+    /// `:host`-family part anywhere under the list has its own argument
+    /// match the element's own features.
+    static int host_question(const SelectorList& list, const Element& element, bool& names);
+    static int host_question_compound(const selector_detail::Compound& compound,
+                                      const Element& element, bool& names);
 
+public:
     /// The descendants of `root` that match, in tree order; `root` itself is
     /// never among them. `first_only` stops at the first.
     std::vector<std::shared_ptr<Element>> select(const Node& root, bool first_only) const;

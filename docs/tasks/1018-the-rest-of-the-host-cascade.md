@@ -16,16 +16,19 @@ names the host) and lost none; the rest stand on `main` as they stand with
 - `:host .inner` and `:host > .inner` do not reach the child: a `:host`-rooted
   compound matches nothing in the computed cascade, where in the browser the
   rest of the compound is matched against the child from the host;
-- `:host-context(…)`, `:is(:host)` and `:where(:host)` do not match the host
-  (the first needs the nearest shadow-host ancestor, the second and third
-  need `:host` to be matchable wherever its sheet's context says it is);
-- `:host(.a .b)` is kept as a rule where the browser drops the rule — the
-  argument is a `<compound-selector>`, and a list with a combinator in it is
-  not one;
+- `:host-context(…)` does not match the host (it needs the nearest shadow-host
+  ancestor); `:host:has(.inner)` and `:host:has(*)` style the host in the browser
+  and not here — a `:has()` beside a `:host` is a question about the tree this
+  engine's host judgment does not ask, uncounted by the watch (as on `main`) and
+  left with the rest of the † set;
 - `matches()` and `querySelector` throw `SyntaxError` where the browser
   answers: `el.matches(':host')` on the host is `false` from the document and
   `:not(:host)` matches the elements that are not hosts, inside a tree and
   out;
+- a default namespace in the tree's sheet (`@namespace url(…svg); :host(x-a)`)
+  leaves the host styled here where the browser leaves it alone: the engine has
+  no `@namespace` support at all, so the type in `:host()` is never qualified —
+  a stylesheet feature of its own, not a host one;
 - `&:host` in the tree's sheet: the browser keeps the rule (CSS Nesting's
   parent selector, with no nesting context here), this engine's stylesheet
   parser drops every `&` rule — the host's own computed answers agree either

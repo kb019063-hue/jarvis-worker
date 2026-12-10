@@ -31,6 +31,10 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "<div id=h21></div><div id=h22 class=k></div>"
         "<div id=h23 class=k></div><div id=h24 class=k></div><div id=h25 class=k></div>"
         "<div id=h26 class=k></div><div id=h27 class=k></div><div id=h28 class=k></div><div id=h29></div>"
+        "<div id=h30 class=k></div><div id=h31 class=k></div><div id=h32 class=k></div><div id=h33 class=k></div>"
+        "<div id=h34 class=k></div><div id=h35 class=k></div><div id=h36 class=k></div><div id=h37 class=k></div>"
+        "<div id=h38 class=k></div><div id=h39></div><div id=h40></div><div id=h41 class=c></div>"
+        "<div id=h42 class=k></div>"
         "<div id=hd style=\"color:rgb(7,0,0)\"></div>"
         "<script>"
         "function tree(id, css, mode) {"
@@ -63,6 +67,19 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         "tree('h27', ':where(:host, .inner){color:rgb(1,2,3)}');"
         "tree('h28', ':not(:host, .inner){color:rgb(1,2,3)}');"
         "tree('h29', ':is(:host){color:rgb(1,2,3)}');"
+        "tree('h30', ':is(*):host{color:rgb(1,2,3)}');"
+        "tree('h31', ':is(:host(.nomatch), .inner){color:rgb(1,2,3)}');"
+        "tree('h32', ':is(:host):not(.z){color:rgb(1,2,3)}');"
+        "tree('h33', ':is(:host, .inner):not(.z){color:rgb(1,2,3)}');"
+        "tree('h34', ':host(:has(i)){color:rgb(1,2,3)}');"
+        "tree('h35', ':host(.c,.d){color:rgb(1,2,3)}');"
+        "tree('h36', ':host(.c, .nomatch){color:rgb(1,2,3)}');"
+        "tree('h37', ':host(:not(.nomatch)){color:rgb(1,2,3)}');"
+        "tree('h38', ':host:not(:host(.nomatch)){color:rgb(1,2,3)}');"
+        "tree('h39', ':not(:not(:host)){color:rgb(1,2,3)}');"
+        "tree('h40', ':is(:is(:host)){color:rgb(1,2,3)}');"
+        "tree('h41', ':host:is(:host(.c)){color:rgb(1,2,3)}');"
+        "tree('h42', ':host(.a .b){color:rgb(1,2,3)}');"
         "</script></body></html>");
     js.notify_document_loaded();
     js.eval(R"JS(
@@ -147,6 +164,32 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         ok('where with a host branch matches', color('h27'), 'rgb(1, 2, 3)');
         ok('not with a host branch matches nothing', color('h28'), 'rgb(0, 0, 0)');
         ok('is of nothing but :host matches', color('h29'), 'rgb(1, 2, 3)');
+
+        // ---- the watch's third take: the rule, not the list. A compound
+        // can be about the host only through :host-family parts and an
+        // :is/:where/:not judged branch by branch the same way; any other
+        // simple selector fails the compound, and :host() takes one
+        // compound — no list, no :has() — whose rule the browser drops. ----
+        ok('is of * beside host matches nothing', color('h30'), 'rgb(0, 0, 0)');
+        ok('is with no answering host branch matches nothing', color('h31'), 'rgb(0, 0, 0)');
+        ok('not beside is with a feature branch matches nothing', color('h32'), 'rgb(0, 0, 0)');
+        ok('the same with the answering shape', color('h33'), 'rgb(0, 0, 0)');
+        var sheet34 = document.getElementById('h34').shadowRoot.querySelector('style');
+        ok('host of a :has is dropped', color('h34'), 'rgb(0, 0, 0)');
+        ok('host of a :has drops the rule', sheet34.sheet.cssRules.length, 0);
+        var sheet35 = document.getElementById('h35').shadowRoot.querySelector('style');
+        ok('host of a list is dropped', color('h35'), 'rgb(0, 0, 0)');
+        ok('host of a list drops the rule', sheet35.sheet.cssRules.length, 0);
+        var sheet36 = document.getElementById('h36').shadowRoot.querySelector('style');
+        ok('host of a two-entry list is dropped', color('h36'), 'rgb(0, 0, 0)');
+        ok('host of a two-entry list drops the rule', sheet36.sheet.cssRules.length, 0);
+        ok('host of a :not is kept and matches', color('h37'), 'rgb(1, 2, 3)');
+        ok('host beside not of a host question matches', color('h38'), 'rgb(1, 2, 3)');
+        ok('not of not of host matches', color('h39'), 'rgb(1, 2, 3)');
+        ok('is of is of host matches', color('h40'), 'rgb(1, 2, 3)');
+        ok('host beside is of a host question matches', color('h41'), 'rgb(1, 2, 3)');
+        var sheet42 = document.getElementById('h42').shadowRoot.querySelector('style');
+        ok('host of a combinator argument drops the rule', sheet42.sheet.cssRules.length, 0);
         // A `:host` rule of the document styles nothing: the host is matched
         // from its own tree, and the document has none of it. The head's
         // `:host` is !important on purpose — had it matched, it would have
@@ -163,5 +206,7 @@ TEST(getcomputedstyle_applies_a_host_rule_to_the_host) {
         ok('shadow querySelector :host',
            JSON.stringify(document.getElementById('h1').shadowRoot.querySelector(':host')), 'null');
     )JS");
-        assert(js.eval("failures.join('; ')").to_string().empty());
+        auto failures = js.eval("failures.join('; ')").to_string();
+    if (!failures.empty()) std::fprintf(stderr, "FAILURES: %s\n", failures.c_str());
+    assert(failures.empty());
 }

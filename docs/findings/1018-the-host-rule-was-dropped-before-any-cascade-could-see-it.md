@@ -36,7 +36,19 @@ other) — and with the refusal shaped as the browser has it (a `:host`-family p
 beside another of the family and beside nothing else; the argument of an
 `:is()`/`:where()` asked with `:host` matchable, so `:is(:host, .nomatch)` matches
 and `:is(.nomatch)` does not) the page, grown to 3,355 hosts and 14,797 answers,
-answers **mended 2,697, LOST 0**. What it still finds around the mend is
+answers **mended 2,697, LOST 0**. The third take (5,401 hosts, 23,630 answers)
+found eight families more, twenty lines each — every one `:host` somewhere with
+something beside it the host cannot match — and asked for the rule and not the
+list. The rule, branch by branch: a compound can be about the host only through
+`:host`-family parts and an `:is()`/`:where()`/`:not()` whose qualifying branches
+are judged the same way; a branch that is not about the host is no question and
+answers nothing (`:is(*):host` refuses where `*:is(:host)` styles — the universal
+in the compound is the difference), and any other simple selector in the compound
+fails it. `:host()` takes one compound and nothing else — a list, a `:has()`, an
+empty argument and a combinator list are no selectors and their rules are dropped
+— and with that the page answers **mended 4,444, LOST 20**, the twenty the one
+`@namespace url(…svg); :host(x-a)` selector, a default-namespace question the
+engine does not parse anywhere. What it still finds around the mend is
 [another row](../tasks/1018-the-rest-of-the-host-cascade.md).
 
 ## What it leaves
